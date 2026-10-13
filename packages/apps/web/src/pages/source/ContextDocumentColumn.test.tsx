@@ -60,15 +60,15 @@ test('the attached files precede the table inventory and show each document’s 
   expect(rows[1]).toHaveTextContent('용어.xlsx내용 읽기 3/10');
   expect(rows[2]).toHaveTextContent('가이드.xlsx분석 실패');
   expect(rows[2]).toHaveAttribute('data-failed', 'true');
-  expect(document.querySelector('.analysis-flow-columns')?.firstElementChild).toHaveAttribute(
+  expect(document.querySelector('.analysis-flow-attachments')?.firstElementChild).toHaveAttribute(
     'data-column',
     'documents',
   );
-  expect(document.querySelector('.analysis-flow-columns')?.children[1]).toHaveAttribute(
+  expect(document.querySelector('.analysis-flow-attachments')?.children[1]).toHaveAttribute(
     'data-column',
     'files',
   );
-  expect(
-    within(screen.getByRole('list', { name: '목록 1' })).getAllByRole('listitem'),
-  ).toHaveLength(1);
+  expect(within(screen.getByRole('list', { name: '목록' })).getAllByRole('listitem')).toHaveLength(
+    1,
+  );
 });

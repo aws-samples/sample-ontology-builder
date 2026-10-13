@@ -41,6 +41,13 @@ export default {
   },
   analysis: {
     flow: {
+      search: 'テーブル名で検索',
+      needsAttention: '要確認 {{count}}',
+      noMatches: '条件に一致するテーブルはありません。',
+      pages: 'テーブル一覧のページ',
+      previous: '前のテーブル',
+      next: '次のテーブル',
+      range: '{{from}}–{{to}} / {{count}}件',
       failed: '失敗',
       label: 'テーブルがナレッジになる過程',
       help: '一覧の表示について',

@@ -190,3 +190,33 @@ test('saving opens and focuses an unfinished collapsed criterion', async () => {
   expect(screen.getByRole('alert')).toHaveTextContent('응답 시간의 기준을 입력해 주세요.');
   expect(fetch).not.toHaveBeenCalled();
 });
+
+test('closing and reopening restores only this question’s draft, and explicit discard resets it', async () => {
+  const client = new QueryClient();
+  const editor = (open: boolean, id = 'q1') => (
+    <QueryClientProvider client={client}>
+      {open && (
+        <ReferenceEditor
+          key={id}
+          projectId="p"
+          draftId={id}
+          seed={{ question: '원래 질문' }}
+          onCancel={() => {}}
+        />
+      )}
+    </QueryClientProvider>
+  );
+  const { rerender } = render(editor(true));
+  await userEvent.type(screen.getByLabelText('질문'), ' 추가 조건');
+  rerender(editor(false));
+  rerender(editor(true));
+  expect(screen.getByLabelText('질문')).toHaveValue('원래 질문 추가 조건');
+  rerender(editor(true, 'q2'));
+  expect(screen.getByLabelText('질문')).toHaveValue('원래 질문');
+  rerender(editor(true));
+  expect(screen.getByLabelText('질문')).toHaveValue('원래 질문 추가 조건');
+  await userEvent.click(screen.getByRole('button', { name: '작성 내용 버리기' }));
+  rerender(editor(false));
+  rerender(editor(true));
+  expect(screen.getByLabelText('질문')).toHaveValue('원래 질문');
+});

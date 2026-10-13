@@ -130,6 +130,8 @@ export default {
   },
   title: '知識の評価',
   editor: {
+    draftKept: 'このウィンドウを閉じても、下書きはこのセッション中保持されます。',
+    discardDraft: '下書きを破棄',
     editTitle: '基準質問を編集',
     intro: '質問と期待する結果を残して、知識やモデルが変わったときに再確認できます。',
     back: '基準質問の一覧',

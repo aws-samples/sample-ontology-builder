@@ -223,6 +223,7 @@ export default {
     apisCaption: 'Registered call contracts',
   },
   panel: {
+    loading: 'Loading knowledge summary',
     deck: {
       concepts: 'Concepts',
       metrics: 'Checked metrics',

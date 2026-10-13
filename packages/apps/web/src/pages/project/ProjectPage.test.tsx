@@ -342,53 +342,31 @@ test('with the answerer on, a reply to a question asked back is streamed too', a
   expect(replies).toEqual([]);
 });
 
-test('a read that fails or never answers does not hold the page: it comes in after a few seconds', async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+test('slow supporting reads do not delay the ready conversation', async () => {
   failing = true;
   renderPage([source]);
-  const said = () =>
-    screen.queryAllByRole('status').filter((s) => s.textContent === '프로젝트를 불러오는 중');
-  // The project read, its other reads in (the question box offers to be asked, its sources
-  // and knowledge read): only the failing and the hanging hold it, and the wait's limit is
-  // running.
-  await waitUntil(() =>
-    expect(screen.getByLabelText('질문', { exact: true })).toHaveAttribute(
-      'placeholder',
-      '예: 7월 국가별 매출 상위 5개',
-    ),
-  );
-  expect(said()).toHaveLength(1);
-  // Past the limit on the test's clock, not the machine's: each look moves it on, so a
-  // busy machine only takes longer to get there, never past the look.
-  await waitUntil(() => {
-    act(() => {
-      vi.advanceTimersByTime(4_100);
-    });
-    expect(said()).toHaveLength(0);
-  });
-  expect(screen.getByRole('button', { name: '소스 보기' }).closest('[inert]')).toBeNull();
-});
-
-test('the project waits in one place until what shapes it is read, never showing the way to begin first', async () => {
-  let release = () => {};
-  holdSources = new Promise((done) => (release = done));
-  renderPage([source]);
-  const said = () =>
-    screen.queryAllByRole('status').filter((s) => s.textContent === '프로젝트를 불러오는 중');
-  await waitUntil(() => expect(said()).toHaveLength(1));
-  // The project itself is read, but not yet its sources: still the one wait, the page laid
-  // out but out of reach.
-  await act(() => new Promise((done) => setTimeout(done, 30)));
-  expect(said()).toHaveLength(1);
-  expect(screen.queryByRole('heading', { name: '먼저 데이터를 이어 주세요' })).toBeNull();
-  expect(screen.getByLabelText('질문', { exact: true }).closest('form')).toHaveAttribute('inert');
-  expect(screen.getByRole('button', { name: '소스 보기' }).closest('[inert]')).not.toBeNull();
-  release();
-  await waitUntil(() => expect(said()).toHaveLength(0));
+  await waitUntil(() => expect(screen.getByLabelText('질문', { exact: true })).toBeEnabled());
   expect(screen.getByLabelText('질문', { exact: true }).closest('form')).not.toHaveAttribute(
     'inert',
   );
-  expect(screen.getByRole('button', { name: '소스 보기' }).closest('[inert]')).toBeNull();
+  expect(
+    screen.queryAllByRole('status').filter((s) => s.textContent === '프로젝트를 불러오는 중'),
+  ).toHaveLength(0);
+});
+
+test('a pending source read does not claim an empty project or block the panel', async () => {
+  let release = () => {};
+  holdSources = new Promise((done) => (release = done));
+  renderPage([source]);
+  await waitUntil(() =>
+    expect(screen.getByLabelText('질문', { exact: true }).closest('form')).not.toHaveAttribute(
+      'inert',
+    ),
+  );
+  expect(screen.queryByRole('heading', { name: '먼저 데이터를 이어 주세요' })).toBeNull();
+  expect(screen.getByLabelText('질문', { exact: true })).toBeDisabled();
+  release();
+  await waitUntil(() => expect(screen.getByLabelText('질문', { exact: true })).toBeEnabled());
   expect(screen.queryByRole('heading', { name: '먼저 데이터를 이어 주세요' })).toBeNull();
 });
 

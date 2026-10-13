@@ -9,7 +9,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
@@ -43,6 +43,7 @@ export function ReferenceEditor({
   onDraftSave,
   saveLabel,
   disabled = false,
+  draftId,
 }: {
   projectId: string;
   current?: ReferenceCase;
@@ -52,12 +53,13 @@ export function ReferenceEditor({
   onDraftSave?: (input: ReferenceInput) => Promise<void>;
   saveLabel?: string;
   disabled?: boolean;
+  draftId?: string;
 }) {
   const { t } = useTranslation('evaluation');
   const client = useQueryClient();
   const prefix = useId();
   const question = useRef<HTMLTextAreaElement>(null);
-  const [draft, setDraft] = useState<ReferenceInput>(() => ({
+  const initial: ReferenceInput = {
     title: '',
     question: '',
     suite: 'default',
@@ -65,7 +67,21 @@ export function ReferenceEditor({
     reference_source: 'business',
     ...(current ? referenceInput(current) : {}),
     ...seed,
-  }));
+  };
+  const draftKey = ['project', projectId, 'reference-editor-draft', draftId ?? ''];
+  const [draft, setDraft] = useState<ReferenceInput>(
+    () => (draftId && client.getQueryData<ReferenceInput>(draftKey)) || initial,
+  );
+  const kept = useRef(false);
+  const signature = JSON.stringify(draft);
+  const initialSignature = JSON.stringify(initial);
+  useEffect(() => {
+    if (!draftId || kept.current) return;
+    const key = ['project', projectId, 'reference-editor-draft', draftId];
+    client.setQueryDefaults(['project', projectId, 'reference-editor-draft'], { gcTime: Infinity });
+    if (signature === initialSignature) client.removeQueries({ queryKey: key, exact: true });
+    else client.setQueryData(key, JSON.parse(signature));
+  }, [client, projectId, draftId, signature, initialSignature]);
   const [checkKeys, setCheckKeys] = useState(() => draft.checks.map((_, i) => `${prefix}-${i}`));
   const counter = useRef(draft.checks.length);
   const [expanded, setExpanded] = useState<string | null>(checkKeys[0]);
@@ -124,6 +140,10 @@ export function ReferenceEditor({
       return evaluationsApi.save(projectId, input, current);
     },
     onSuccess: (saved) => {
+      if (draftId) {
+        kept.current = true;
+        client.removeQueries({ queryKey: draftKey, exact: true });
+      }
       if (!saved) return;
       void client.invalidateQueries({ queryKey: evaluationKeys.cases(projectId) });
       onSaved?.(saved);
@@ -161,6 +181,28 @@ export function ReferenceEditor({
         submit();
       }}
     >
+      {draftId && (
+        <div className="reference-draft-notice">
+          <span>{t('editor.draftKept')}</span>
+          {signature !== initialSignature && (
+            <button
+              type="button"
+              disabled={save.isPending}
+              onClick={() => {
+                setDraft(initial);
+                setError('');
+                setAdding(false);
+                const keys = initial.checks.map(() => `${prefix}-${counter.current++}`);
+                setCheckKeys(keys);
+                setExpanded(keys[0]);
+                client.removeQueries({ queryKey: draftKey, exact: true });
+              }}
+            >
+              {t('editor.discardDraft')}
+            </button>
+          )}
+        </div>
+      )}
       <div className="reference-question-block">
         <div className="reference-field">
           <div className="reference-section-heading">

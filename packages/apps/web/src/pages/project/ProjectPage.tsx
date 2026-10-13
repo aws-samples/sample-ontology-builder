@@ -61,6 +61,7 @@ export function ProjectPage() {
     role,
     canImprove,
     arriving,
+    panelLoading,
     failed,
   } = useProjectReads(projectId);
   // The conversation's way to ask, for what asks from the sources window.
@@ -100,6 +101,7 @@ export function ProjectPage() {
         <div className="glass-workspace" data-arriving={arriving || undefined}>
           <div className="arrival-part" inert={arriving}>
             <KnowledgePanel
+              loading={panelLoading}
               snapshot={knowledge.data?.snapshot}
               changes={changes.data?.changes ?? []}
               versions={versions.data?.versions ?? []}

@@ -1159,3 +1159,21 @@
     margin-left: 0;
   }
 }
+
+.reference-draft-notice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 18px;
+}
+.reference-draft-notice button {
+  border: 0;
+  background: transparent;
+  color: var(--link);
+  cursor: pointer;
+  padding: 8px;
+}

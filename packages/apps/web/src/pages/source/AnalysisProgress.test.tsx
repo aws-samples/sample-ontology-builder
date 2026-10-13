@@ -224,7 +224,7 @@ test("a CSV source's import is the first step and has its own column beside the 
   const tiles = within(screen.getByRole('region', { name: '파일' })).getAllByRole('listitem');
   expect(tiles.map((li) => li.dataset.state)).toEqual(['done', 'active', 'failed']);
   expect(tiles[0]).toHaveTextContent('t0.csv');
-  expect(document.querySelectorAll('.analysis-flow-column')).toHaveLength(5);
+  expect(screen.getByRole('list', { name: '목록' })).toBeInTheDocument();
 });
 
 test('imported files remain visible once table analysis has started', async () => {
@@ -233,7 +233,7 @@ test('imported files remain visible once table analysis has started', async () =
   const files = screen.getByRole('region', { name: '파일' });
   expect(within(files).getAllByRole('listitem')).toHaveLength(2);
   expect(within(files).getByText('t0.csv')).toBeInTheDocument();
-  expect(document.querySelectorAll('.analysis-flow-column')).toHaveLength(5);
+  expect(screen.getByRole('list', { name: '목록' })).toBeInTheDocument();
 });
 
 test('checks the engine turned away are counted beside the metrics, and said why', async () => {
@@ -277,7 +277,7 @@ test('a table the analysis could not read says so in words and a mark, not by it
     ],
   } as never;
   render(<AnalysisFlow tables={['db.orders', 'db.stores']} run={run} />);
-  const failed = screen.getByRole('listitem', { name: 'stores · 실패' });
+  const failed = screen.getByRole('listitem', { name: 'db.stores · 실패' });
   expect(failed).toHaveTextContent('실패');
   expect(failed.querySelector('svg')).not.toBeNull();
   expect(failed.tabIndex).toBe(0);
@@ -292,15 +292,16 @@ test('stage lists retain tables as they progress and keep failures out of later 
     interpreted_tables: ['dw.sales'],
   });
   const { rerender } = render(<AnalysisFlow tables={tables} run={progress} />);
-  const count = (name: string, total: number) => {
-    const list = screen.getByRole('list', { name: `${name} ${total}` });
+  const count = async (name: string, total: number) => {
+    await userEvent.click(screen.getByRole('button', { name: `${name} ${total}` }));
+    const list = screen.getByRole('list', { name });
     expect(within(list).queryAllByRole('listitem')).toHaveLength(total);
     return list;
   };
-  count('목록', 3);
-  count('읽음', 3);
-  count('해석됨', 1);
-  count('지식', 0);
+  await count('목록', 3);
+  await count('읽음', 3);
+  await count('해석됨', 1);
+  await count('지식', 0);
 
   rerender(
     <AnalysisFlow
@@ -317,12 +318,13 @@ test('stage lists retain tables as they progress and keep failures out of later 
       }}
     />,
   );
-  count('목록', 3);
-  count('읽음', 3);
-  count('해석됨', 2);
-  const knowledge = count('지식', 2);
+  await count('목록', 3);
+  await count('읽음', 3);
+  await count('해석됨', 2);
+  const knowledge = await count('지식', 2);
   expect(within(knowledge).queryByText('users')).not.toBeInTheDocument();
-  expect(screen.getAllByRole('listitem', { name: 'users · 실패' })).toHaveLength(1);
+  await userEvent.click(screen.getByRole('checkbox', { name: '확인 필요 1' }));
+  expect(screen.getAllByRole('listitem', { name: 'dw.users · 실패' })).toHaveLength(1);
 });
 
 test('before an analysis starts, its budget and what it may cost are said beside the button', async () => {
@@ -419,4 +421,23 @@ test('knowledge waiting as a candidate is said to wait, not to be applied', asyn
   );
   expect(await screen.findByText('지식 v3 후보 · 검토 대기')).toBeInTheDocument();
   expect(screen.queryByText('지식 v3 적용')).toBeNull();
+});
+
+test('large table inventories render one page and search across the whole source', async () => {
+  const { AnalysisFlow } = await import('./AnalysisFlow');
+  render(
+    <AnalysisFlow
+      tables={Array.from({ length: 202 }, (_, i) => `db.table_${String(i).padStart(3, '0')}`)}
+      run={undefined}
+    />,
+  );
+  expect(screen.getAllByRole('listitem')).toHaveLength(50);
+  await userEvent.click(screen.getByRole('button', { name: '다음 테이블' }));
+  expect(screen.getByText('db.table_050')).toBeVisible();
+  await userEvent.type(
+    screen.getByRole('searchbox', { name: '테이블 이름으로 찾기' }),
+    'table_201',
+  );
+  expect(screen.getAllByRole('listitem')).toHaveLength(1);
+  expect(screen.getByText('db.table_201')).toBeVisible();
 });

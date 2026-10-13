@@ -72,6 +72,7 @@ export function SaveReference({ projectId, question }: { projectId: string; ques
               <ReferenceEditor
                 projectId={projectId}
                 seed={seed}
+                draftId={`question:${question.id}`}
                 onCancel={() => setOpen(false)}
                 onSaved={() => setOpen(false)}
               />

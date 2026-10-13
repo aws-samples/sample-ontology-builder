@@ -1,3 +1,4 @@
+import { LoadError } from '../../components/LoadError';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -152,6 +153,7 @@ export function DocumentDetail({
   onBack,
   closeable = false,
   history,
+  usage,
 }: {
   projectId: string;
   documentId: string;
@@ -160,6 +162,7 @@ export function DocumentDetail({
   /** Beside the list, as a panel of its own: it closes rather than going back. */
   closeable?: boolean;
   history?: ReactNode;
+  usage?: { source_id: string; source_name: string }[];
 }) {
   const { t } = useTranslation('documents');
   const queryClient = useQueryClient();
@@ -251,9 +254,7 @@ export function DocumentDetail({
           </button>
         )}
         {doc.isError ? (
-          <p className="form-error" role="alert">
-            {doc.error.message}
-          </p>
+          <LoadError error={doc.error} onRetry={() => void doc.refetch()} />
         ) : (
           <div role="status">
             <LoaderCircle size={22} aria-hidden="true" />
@@ -307,6 +308,14 @@ export function DocumentDetail({
               model: analysis.data.model,
             })}
         </p>
+        {usage && (
+          <p className="document-purpose-note">
+            {t('list.connectionMaterial', {
+              name: usage.map((c) => c.source_name).join(' · ') || t('list.unconnected'),
+            })}{' '}
+            · {t('detail.usedForConnection')}
+          </p>
+        )}
         <div className="document-actions">
           <Button variant="secondary" onClick={() => void openFile()}>
             <ExternalLink size={14} aria-hidden="true" />
@@ -327,13 +336,18 @@ export function DocumentDetail({
                   variant="secondary"
                   className="document-delete"
                   onClick={() => remove.mutate()}
-                  disabled={remove.isPending}
+                  disabled={remove.isPending || working || usage !== undefined}
                 >
                   <Trash2 size={14} aria-hidden="true" />
                   {t('detail.confirmDelete')}
                 </Button>
               ) : (
-                <Button variant="secondary" onClick={() => setConfirming(true)}>
+                <Button
+                  variant="secondary"
+                  disabled={working || usage !== undefined}
+                  title={usage ? t('detail.usedForConnection') : undefined}
+                  onClick={() => setConfirming(true)}
+                >
                   <Trash2 size={14} aria-hidden="true" />
                   {t('detail.delete')}
                 </Button>

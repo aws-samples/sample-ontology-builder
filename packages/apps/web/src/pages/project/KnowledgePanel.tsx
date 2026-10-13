@@ -95,6 +95,7 @@ export function displayValue(value: SourceSummary['value']) {
  * it grew.
  */
 export function KnowledgePanel({
+  loading = false,
   snapshot,
   changes,
   versions,
@@ -109,6 +110,7 @@ export function KnowledgePanel({
   onOpenProposals,
   onOpenOverlaps,
 }: {
+  loading?: boolean;
   snapshot: KnowledgeSnapshot | undefined;
   changes: ChangeSet[];
   versions: KnowledgeVersion[];
@@ -229,6 +231,8 @@ export function KnowledgePanel({
           className="glass glass-card drill-card"
           data-refract=""
           aria-label={t('panel.openGraph')}
+          disabled={loading}
+          aria-busy={loading}
           aria-describedby="deck-knowledge-gist"
           onPointerMove={specular}
           onClick={() => onOpenKnowledge()}
@@ -244,7 +248,16 @@ export function KnowledgePanel({
               </span>
               <ArrowUpRight size={16} aria-hidden="true" />
             </span>
-            {snapshot?.tables.length ? (
+            {loading ? (
+              <span className="deck-loading" role="status">
+                {t('panel.loading')}
+                <span className="deck-placeholder" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </span>
+              </span>
+            ) : snapshot?.tables.length ? (
               <>
                 <TracedGraphGlance snapshot={snapshot} recent={lit} />
                 <span className="deck-figures">

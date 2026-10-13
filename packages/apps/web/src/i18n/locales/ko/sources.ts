@@ -37,6 +37,13 @@ export default {
   },
   analysis: {
     flow: {
+      search: '테이블 이름으로 찾기',
+      needsAttention: '확인 필요 {{count}}',
+      noMatches: '이 조건에 맞는 테이블이 없습니다.',
+      pages: '테이블 목록 페이지',
+      previous: '이전 테이블',
+      next: '다음 테이블',
+      range: '{{from}}–{{to}} / {{count}}개',
       failed: '실패',
       label: '테이블이 지식이 되는 과정',
       help: '목록 표시 안내',

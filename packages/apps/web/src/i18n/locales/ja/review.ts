@@ -2,6 +2,9 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/review';
 
 export default {
+  moreInGroup: '残り{{count}}件をさらに表示',
+  autoNext: '選択後に次の項目へ',
+  nextWaiting: '次の未確認項目',
   knowledgeDetail: 'ナレッジの詳細',
   knowledgeBack: '前の項目へ',
   returnToReview: 'レビューに戻る',

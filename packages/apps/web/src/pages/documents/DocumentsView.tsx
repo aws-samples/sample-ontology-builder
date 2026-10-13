@@ -6,7 +6,6 @@ import {
   FileImage,
   FileText,
   FileVideo,
-  History,
   Plus,
   Presentation,
   Search,
@@ -14,7 +13,6 @@ import {
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
-import { HistoryPicker } from '../../components/HistoryPicker';
 import { locale } from '../../i18n';
 import { refetchWhile } from '../../lib/activity';
 import {
@@ -32,8 +30,9 @@ import { jobError } from '../../lib/jobs';
 import { keys } from '../../lib/query-keys';
 import { useRealtimeQuery } from '../../lib/useRealtime';
 import { liveInterval } from '../../lib/realtime';
+import { LoadError } from '../../components/LoadError';
 
-// One row per name; earlier attempts are selected inside the document detail.
+// Distinct uploads remain distinct even when their file names match.
 export const PAGE_SIZE = 20;
 
 const uploadedAt = () =>
@@ -46,6 +45,8 @@ const uploadedAt = () =>
 
 export function useDocuments(projectId: string, enabled = true) {
   const live = useRealtimeQuery(projectId, 'document', keys.documents(projectId), '', enabled);
+  useRealtimeQuery(projectId, 'source_context', keys.documents(projectId), '', enabled);
+  useRealtimeQuery(projectId, 'source', keys.documents(projectId), '', enabled);
   return useQuery({
     queryKey: keys.documents(projectId),
     enabled,
@@ -85,24 +86,9 @@ function size(bytes: number): string {
   return `${bytes}B`;
 }
 
-/** Documents of the same name, newest first: the one to read, and earlier attempts. */
-export function byName(
-  documents: DocumentRecord[],
-): { current: DocumentRecord; earlier: DocumentRecord[] }[] {
-  const groups = new Map<string, DocumentRecord[]>();
-  for (const doc of [...documents].sort((a, b) => b.uploaded_at.localeCompare(a.uploaded_at))) {
-    groups.set(doc.name, [...(groups.get(doc.name) ?? []), doc]);
-  }
-  return [...groups.values()].map((docs) => {
-    // The newest analysed one is what the document says; a newer failure is shown beside it.
-    const current = docs.find((d) => d.status !== 'failed') ?? docs[0];
-    return { current, earlier: docs.filter((d) => d !== current) };
-  });
-}
-
-/** The document to read for each name. */
+/** Each upload has its own identity; an analysis retry retains that identity. */
 export function currentDocuments(documents: DocumentRecord[]): DocumentRecord[] {
-  return byName(documents).map((g) => g.current);
+  return [...documents].sort((a, b) => b.uploaded_at.localeCompare(a.uploaded_at));
 }
 
 function DocumentRow({
@@ -132,6 +118,16 @@ function DocumentRow({
         <small>
           {documentKind(doc)} · {size(doc.size)} · {uploadedAt().format(new Date(doc.uploaded_at))}
         </small>
+        {doc.connection_material !== undefined && (
+          <small className="document-purpose">
+            {doc.connection_material
+              ? t('list.connectionMaterial', {
+                  name:
+                    doc.connections?.map((c) => c.source_name).join(' · ') || t('list.unconnected'),
+                })
+              : t('list.generalDocument')}
+          </small>
+        )}
         {doc.status === 'failed' && doc.error && (
           <small className="document-error">
             {jobError(doc.error).split('\n')[0].slice(0, 90)}
@@ -186,14 +182,18 @@ export function DocumentsView({
   const [adding, setAdding] = useState(false);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
+  const [purpose, setPurpose] = useState<'all' | 'general' | 'connection'>('all');
   const words = search.trim().toLocaleLowerCase(locale());
-  const all = documents.data ? byName(documents.data) : [];
-  const openedGroup = all.find(
-    ({ current, earlier }) => current.id === opened || earlier.some((doc) => doc.id === opened),
+  const all = currentDocuments(documents.data ?? []);
+  const groups = all.filter(
+    (doc) =>
+      (purpose === 'all' || doc.connection_material === (purpose === 'connection')) &&
+      [doc.name, ...(doc.connections ?? []).map((c) => c.source_name)]
+        .join(' ')
+        .toLocaleLowerCase(locale())
+        .includes(words),
   );
-  const groups = words
-    ? all.filter(({ current }) => current.name.toLocaleLowerCase(locale()).includes(words))
-    : all;
+  const openedRecord = all.find((doc) => doc.id === opened);
   const pages = Math.max(1, Math.ceil(groups.length / PAGE_SIZE));
   const at = Math.min(page, pages - 1);
   const shown = groups.slice(at * PAGE_SIZE, (at + 1) * PAGE_SIZE);
@@ -223,25 +223,38 @@ export function DocumentsView({
             </Button>
           )}
         </div>
+        <div className="document-purpose-filters" role="group" aria-label={t('list.purpose')}>
+          {(['all', 'general', 'connection'] as const).map((value) => (
+            <button
+              type="button"
+              key={value}
+              aria-pressed={purpose === value}
+              onClick={() => {
+                setPurpose(value);
+                setPage(0);
+              }}
+            >
+              {t(`list.filter.${value}`)}
+            </button>
+          ))}
+        </div>
         {documents.isPending ? (
           <p className="page-status">{t('list.loading')}</p>
         ) : documents.isError ? (
-          <p className="form-error" role="alert">
-            {documents.error.message}
-          </p>
+          <LoadError error={documents.error} onRetry={() => void documents.refetch()} />
         ) : all.length === 0 ? (
           <p className="sources-empty-copy">{t('list.empty')}</p>
         ) : groups.length === 0 ? (
           <p className="sources-empty-copy">{t('list.noMatch')}</p>
         ) : (
           <ul className="document-list">
-            {shown.map(({ current, earlier }) => (
+            {shown.map((current) => (
               <li key={current.id}>
                 <DocumentRow
                   doc={current}
                   onOpen={setOpened}
                   proposals={proposals(current.id)}
-                  current={opened === current.id || earlier.some((doc) => doc.id === opened)}
+                  current={opened === current.id}
                 />
               </li>
             ))}
@@ -285,35 +298,7 @@ export function DocumentsView({
             canEdit={canEdit}
             closeable
             onBack={() => setOpened(null)}
-            history={
-              openedGroup && openedGroup.earlier.length > 0 ? (
-                <HistoryPicker
-                  className="document-history"
-                  icon={<History size={15} aria-hidden="true" />}
-                  value={opened}
-                  triggerTitle={
-                    opened === openedGroup.current.id
-                      ? t('list.earlier', { count: openedGroup.earlier.length })
-                      : t('history.viewingEarlier')
-                  }
-                  labels={{
-                    history: t('history.label'),
-                    current: (title) => title,
-                    find: t('history.search'),
-                    none: t('list.noMatch'),
-                    empty: t('list.noMatch'),
-                    count: t('history.count', { count: openedGroup.earlier.length + 1 }),
-                  }}
-                  items={[openedGroup.current, ...openedGroup.earlier].map((doc) => ({
-                    id: doc.id,
-                    title: `${doc.id === openedGroup.current.id ? `${t('history.current')} · ` : ''}${uploadedAt().format(new Date(doc.uploaded_at))}`,
-                    description: `${doc.name} · ${documentProgress(doc)}`,
-                    detail: <small>{documentProgress(doc)}</small>,
-                  }))}
-                  onPick={setOpened}
-                />
-              ) : undefined
-            }
+            usage={openedRecord?.connection_material ? (openedRecord.connections ?? []) : undefined}
           />
         </section>
       )}

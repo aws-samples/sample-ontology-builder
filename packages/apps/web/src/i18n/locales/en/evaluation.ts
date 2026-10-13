@@ -146,6 +146,8 @@ export default {
   },
   title: 'Knowledge evaluations',
   editor: {
+    draftKept: 'Closing this window keeps your draft for this session.',
+    discardDraft: 'Discard draft',
     editTitle: 'Edit reference question',
     intro:
       'Keep a question and its expected result to check again when knowledge or models change.',

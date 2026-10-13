@@ -14,6 +14,7 @@ const record = (id: string, status: DocumentRecord['status'], at: string): Docum
   project_id: 'p1',
   name: 'memo.md',
   media_type: 'text/markdown',
+  connection_material: false,
   size: 1200,
   uploaded_by: 'alice',
   uploaded_at: at,
@@ -185,29 +186,17 @@ function renderDocuments(
   );
 }
 
-test('a document stays one list row while its earlier records are selected in the detail panel', async () => {
-  const user = userEvent.setup();
+test('uploads with the same filename remain separate and can each be opened', async () => {
   renderDocuments();
   const rows = await screen.findAllByRole('button', { name: /memo\.md/ });
-  expect(rows).toHaveLength(1);
+  expect(rows).toHaveLength(2);
   expect(rows[0]).toHaveTextContent('분석 완료');
-  expect(screen.queryByRole('button', { name: '이전 기록 1' })).not.toBeInTheDocument();
-  await user.click(rows[0]);
-  const panel = await screen.findByRole('region', { name: '문서' });
-  await user.click(await within(panel).findByRole('button', { name: '이전 기록 1' }));
-  const history = within(panel).getByRole('region', { name: '문서 기록' });
-  await user.click(within(history).getByRole('button', { name: /분석 실패/ }));
+  expect(rows[1]).toHaveTextContent('분석 실패');
+  await userEvent.click(rows[1]);
   expect(await screen.findByRole('alert')).toHaveTextContent('추출 결과를 읽지 못했습니다');
-  expect(screen.getAllByRole('button', { name: /memo\.md/ })).toHaveLength(1);
-  expect(screen.getByRole('button', { name: /memo\.md/ })).toHaveAttribute('aria-current', 'true');
-  await user.click(screen.getByRole('button', { name: '이전 기록 보는 중' }));
-  await user.click(
-    within(screen.getByRole('region', { name: '문서 기록' })).getByRole('button', {
-      name: /현재 기록/,
-    }),
-  );
+  await userEvent.click(rows[0]);
   expect(await screen.findByRole('complementary', { name: '분석 결과' })).toBeInTheDocument();
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /이전 기록/ })).not.toBeInTheDocument();
 });
 
 test('a legacy schema summary is explained once without implying empty instance extraction failed', async () => {
@@ -225,7 +214,7 @@ test('a legacy schema summary is explained once without implying empty instance 
         })
       : null,
   );
-  await userEvent.click(await screen.findByRole('button', { name: /memo\.md/ }));
+  await userEvent.click((await screen.findAllByRole('button', { name: /memo\.md/ }))[0]);
   expect(await screen.findByText(/DB 연결을 설명하는 스키마 문서입니다/)).toBeInTheDocument();
   expect(screen.queryByText(/스키마 설명 자료 스키마 설명 자료/)).not.toBeInTheDocument();
   expect(screen.queryByText('데이터와 이어진 개체')).not.toBeInTheDocument();
@@ -266,7 +255,7 @@ test('document overview shows schema coverage, reading issues and clickable grou
         })
       : null,
   );
-  await userEvent.click(await screen.findByRole('button', { name: /memo\.md/ }));
+  await userEvent.click((await screen.findAllByRole('button', { name: /memo\.md/ }))[0]);
   expect(await screen.findByText('테이블·컬렉션 2개 · 필드 4개')).toBeInTheDocument();
   expect(screen.getByText('읽은 내용 중 확인이 필요한 부분이 있습니다')).toBeInTheDocument();
   await userEvent.click(screen.getByText('확인이 필요한 항목 1개'));
@@ -321,7 +310,7 @@ test('switching documents keeps the open panel and loads only its contents', asy
     if (url.endsWith('/documents/d-next')) return loading;
     return null;
   });
-  await user.click(await screen.findByRole('button', { name: /memo\.md/ }));
+  await user.click((await screen.findAllByRole('button', { name: /memo\.md/ }))[0]);
   const panel = screen.getByRole('region', { name: '문서' });
   await within(panel).findByRole('heading', { name: 'memo.md' });
   await user.click(screen.getByRole('button', { name: /guide\.md/ }));
@@ -385,7 +374,7 @@ test('page reading is separate from the original and the reader can expand and r
       total: pages.length,
     });
   });
-  await user.click(await screen.findByRole('button', { name: /memo\.md/ }));
+  await user.click((await screen.findAllByRole('button', { name: /memo\.md/ }))[0]);
   const results = await screen.findByRole('complementary', { name: '분석 결과' });
   await user.click(within(results).getByRole('tab', { name: '분석' }));
   expect(await within(results).findByText('현재 원문에 대한 분석입니다.')).toBeInTheDocument();
@@ -569,3 +558,47 @@ test('a document analysed again shows as running at once, and reads stay so unti
   settled = true;
   await waitUntil(() => expect(status()).toContain('분석 완료'));
 }, 20_000);
+
+test('connection materials show their source and can be filtered without hiding same-name documents', async () => {
+  renderDocuments((url) =>
+    url.endsWith('/documents')
+      ? Response.json({
+          documents: [
+            {
+              ...record('d-new', 'analyzed', '2026-10-01T00:00:00Z'),
+              connection_material: true,
+              connections: [{ source_id: 's1', source_name: '운영 DB' }],
+            },
+            record('d-old', 'failed', '2026-09-01T00:00:00Z'),
+          ],
+        })
+      : null,
+  );
+  expect(await screen.findByText('연결 설명 자료 · 운영 DB')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '연결 자료' }));
+  expect(screen.getAllByRole('button', { name: /memo\.md/ })).toHaveLength(1);
+  await userEvent.click(screen.getByRole('button', { name: /memo\.md/ }));
+  expect(await screen.findByRole('button', { name: '삭제' })).toBeDisabled();
+  await userEvent.click(screen.getByRole('button', { name: '일반 문서' }));
+  expect(screen.getAllByRole('button', { name: /memo\.md/ })).toHaveLength(1);
+  expect(screen.getByRole('button', { name: /memo\.md/ })).toHaveTextContent('분석 실패');
+});
+
+test('an older API without use metadata does not mislabel a document as general', async () => {
+  renderDocuments((url) =>
+    url.endsWith('/documents')
+      ? Response.json({
+          documents: [
+            {
+              ...record('d-new', 'analyzed', '2026-10-01T00:00:00Z'),
+              connection_material: undefined,
+            },
+          ],
+        })
+      : null,
+  );
+  const row = await screen.findByRole('button', { name: /memo\.md/ });
+  expect(row).not.toHaveTextContent('일반 문서');
+  await userEvent.click(screen.getByRole('button', { name: '일반 문서' }));
+  expect(screen.queryByRole('button', { name: /memo\.md/ })).not.toBeInTheDocument();
+});

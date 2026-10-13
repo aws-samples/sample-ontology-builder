@@ -2,6 +2,9 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/review';
 
 export default {
+  moreInGroup: 'Show {{count}} more remaining items',
+  autoNext: 'Next item after choosing',
+  nextWaiting: 'Next unreviewed item',
   knowledgeDetail: 'Knowledge details',
   knowledgeBack: 'Back to previous item',
   returnToReview: 'Back to review',

@@ -60,6 +60,11 @@ export default {
     none: { label: '잇지 못함', note: '어느 개체인지 정하지 못했습니다' },
   },
   list: {
+    purpose: '문서 용도',
+    filter: { all: '전체', general: '일반 문서', connection: '연결 자료' },
+    connectionMaterial: '연결 설명 자료 · {{name}}',
+    generalDocument: '일반 문서',
+    unconnected: '연결 준비 중',
     add: '문서 추가',
     search: '문서 이름으로 찾기',
     count: '문서 {{count}}',
@@ -90,6 +95,8 @@ export default {
     viewingEarlier: '이전 기록 보는 중',
   },
   detail: {
+    usedForConnection:
+      '연결 자료에서 사용 중입니다. 삭제하려면 연결 자료의 사용 여부를 먼저 확인하세요.',
     loading: '문서를 불러오는 중',
     close: '문서 닫기',
     backToList: '문서 목록',
@@ -195,6 +202,19 @@ export default {
   },
   sourceText: { label: '원문' },
   upload: {
+    failed: '파일을 올리지 못했습니다.',
+    received: '업로드 완료',
+    retryFile: '이 파일 다시 시도',
+    retryFailed: '실패한 {{count}}개 다시 시도',
+    fileProgress: '{{name}} 업로드 진행률',
+    close: '닫기',
+    phase: {
+      submitted: '분석 시작됨',
+      queued: '업로드 대기',
+      uploading: '업로드 중',
+      starting: '분석 시작 중',
+      failed: '업로드 또는 분석 시작 실패',
+    },
     title: '문서 추가',
     hint: '올린 문서는 목록에서 분석이 이어집니다. 창을 닫아도 됩니다.',
   },
