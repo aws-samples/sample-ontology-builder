@@ -61,7 +61,8 @@ test('a document analysed again shows as running at once, without a reload', asy
   };
   const at = (path: string) => `**/api/projects/${id}/documents${path}`;
   const section = { kind: 'page', page: 1, start_s: null, end_s: null, title: 'Page 1' };
-  await page.route(at(''), (r) => r.fulfill({ json: { documents: [doc] } }));
+  // The window lists the project's own documents; a collection's are listed by it.
+  await page.route(at('?standalone=true'), (r) => r.fulfill({ json: { documents: [doc] } }));
   await page.route(at('/d1'), (r) => r.fulfill({ json: doc }));
   await page.route(at('/d1/reanalyze'), (r) => r.fulfill({ json: doc }));
   await page.route(at('/d1/segments**'), (r) =>
