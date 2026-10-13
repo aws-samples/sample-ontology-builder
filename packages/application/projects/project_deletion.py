@@ -27,6 +27,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Protocol
 
 from application.analysis.analysis_store import AnalysisRepository
+from application.documents.collection_store import CollectionRepository
 from application.documents.document_store import DocumentRepository
 from application.projects.csv_import import glue_database_for
 from application.projects.repository import ProjectRepository
@@ -195,6 +196,7 @@ def busy_with(
     sources: SourceRepository,
     analyses: AnalysisRepository,
     documents: DocumentRepository,
+    collections: CollectionRepository | None = None,
 ) -> str:
     """What is still running in the project, in words; empty when nothing is."""
     for source in sources.list(project_id):
@@ -204,8 +206,18 @@ def busy_with(
         if any(run.status == "running" for run in analyses.list(project_id, source.id)):
             return f"'{source.name}' 분석이 진행 중입니다."
     for document in documents.list(project_id):
-        if document.status in ("uploaded", "processing"):
+        # A collection's document waits as uploaded until its import is confirmed, or for
+        # good when it is not: only one being analyzed is running.
+        if document.status == "processing" or (
+            document.status == "uploaded" and document.source is None
+        ):
             return f"문서 '{document.name}'을(를) 분석하는 중입니다."
+    for collection in collections.list(project_id) if collections else []:
+        running = collection.pending_import and collections.get_import(
+            project_id, collection.pending_import
+        )
+        if running and running.phase in ("preparing", "analyzing"):
+            return f"자료 묶음 '{collection.name}'을(를) 처리하는 중입니다."
     return ""
 
 
