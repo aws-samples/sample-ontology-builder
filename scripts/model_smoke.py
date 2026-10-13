@@ -19,6 +19,7 @@ import ast
 import asyncio
 import contextlib
 import copy
+import json
 import os
 import pathlib
 import struct
@@ -58,6 +59,8 @@ from application.projects.repository import InMemoryProjectRepository, Project
 from core.analysis import interpret
 from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
 from core.documents import extract, overview, page_tools, pages
+from core.documents.bundle import CASE_MEDIA
+from core.documents.bundle_reading import read_bundle_document
 from core.documents.model import Segment
 from core.documents.prepare import prepare
 from core.knowledge import translate
@@ -156,6 +159,38 @@ SQL = (
 )
 PAGE_TEXT = "환불 정책\n결제 후 7일 이내에 환불을 요청할 수 있다. 담당: 운영팀."
 # A docs-site Markdown file, its shortcodes rendered away and its pictures not uploaded.
+# A synthetic support case of a document collection, as its export's rows make one
+# (core.documents.bundle.case_units).
+SUPPORT_CASE = {
+    "case_number": "00001",
+    "case": {
+        "row": 2,
+        "values": {
+            "Case__r.CaseNumber": "00001",
+            "Case__r.Subject": "기기 등록 실패",
+            "Case__r.Description__c": "<p>새 단말이 등록 화면에서 멈춥니다.</p>",
+            "Case__r.Category__c": "기기 관리",
+        },
+    },
+    "comments": [
+        {
+            "row": 2,
+            "values": {
+                "Id": "c-1",
+                "Case__r.CaseNumber": "00001",
+                "CreatedDate": "2026-01-02T00:00:00Z",
+                "CommentBody__c": "등록 프로필을 다시 배포한 뒤 해결되었습니다.",
+                "IsCaseDescription__c": "False",
+            },
+        }
+    ],
+    "summary": None,
+    "sources": {"cases.csv": "0" * 64, "comments.csv": "1" * 64},
+    "case_file": "cases.csv",
+    "comments_file": "comments.csv",
+    "summary_file": "",
+}
+
 MARKDOWN_TEXT = """# 대시보드 개요
 
 **Note:** 대시보드는 1분마다 새로 고친다.
@@ -556,6 +591,20 @@ def paths(model: str) -> list[Path]:
     )
     segment = Segment(index=0, kind="page", page=1, title="환불 정책", text=PAGE_TEXT)
     [section] = prepare("overview.md", "text/markdown", MARKDOWN_TEXT.encode()).segments
+    # A collection's case, read with its context as the pipeline gives it (document_pipeline).
+    case = read_bundle_document(CASE_MEDIA, json.dumps(SUPPORT_CASE).encode()).segments[0]
+    case = case.model_copy(
+        update={
+            "document_context": {
+                "product": "기기 관리",
+                "audience": "",
+                "document_type": "support_case",
+                "modified": "",
+                "api_version": "",
+                "synthetic": True,
+            }
+        }
+    )
     asked = Clarification(term="큰손", question="큰손은 누구를 말하나요?")
 
     def read_page(client: Recorder, model_id: str) -> Any:
@@ -670,6 +719,11 @@ def paths(model: str) -> list[Path]:
         Path(
             "pages.analyze_page (markdown)",
             lambda c, m: pages.analyze_page(section, None, c.converse, m),
+            page_answer,
+        ),
+        Path(
+            "pages.analyze_page (collection case)",
+            lambda c, m: pages.analyze_page(case, None, c.converse, m),
             page_answer,
         ),
         Path(

@@ -1315,8 +1315,8 @@ TypeScript 검사, ESLint, Prettier를 통과했다. 브라우저 자동 실행�
 | YAML 메타데이터·원본 URL·독자·제품·수정일·별칭을 보존한다. 템플릿 탭 이름을 조건으로 유지하며 본문이 없는 목차/API 연결 페이지는 메타데이터만 읽었다고 표시한다. 많은 소제목은 본문을 버리지 않고 묶는다. 원본에 없는 그림은 읽었다고 하지 않는다 | 실제 자료에서 비어 있는 별칭, API 연결 전용 페이지, 445/869개 소제목 문서를 발견해 보완. 전체 읽기 검증 및 소제목 내용 보존 테스트 | 문서별 원문과 분석은 버전 경로로 보존 |
 | 사건·요약·댓글 CSV는 컬럼과 사건 번호로 연결한다. 설명을 반복한 댓글은 내용까지 같은 경우만 합치며 원본 행 위치를 보존한다. 원본 표 조회와 건수/평균/합계/최솟값/최댓값 계산은 모델과 분리한다. 합성 사례의 사업 정의는 운영 정의로 제안하지 않고, 자동 운영 답변 근거에서도 제외한다 | 100개 사건 키가 세 CSV에서 일치, 댓글 594개. 고아 댓글/중복 식별자 거절, 원본 행 해시·시간순 이력, 빈 숫자를 0으로 처리하지 않는 계산 테스트 | 고객 DB로 자동 적재하거나 운영 키/인롤 이력을 만들어 내지 않음 |
 | 변경된 자료만 개별 분석한다. 묶음 문서는 기존 `DOCUMENT#`와 분리된 `COLLECTION_DOCUMENT#`에 저장하고 완료된 문서 목록을 조건부 공개한다. 실패한 교체는 이전 문서로 유지하고 빠진 파일은 기본 유지한다. 문서 예약은 조건부 생성이며, 준비/분석 토큰이 늦은 이전 작업을 막는다 | 동일 입력 분석 재시작 없음, 실패 교체·명시적 제외·과거 분석 보존·중복 예약·이전 실패/공개 뒤 늦은 실패 거절 테스트 | 이전 릴리스의 문서 목록에 묶음 문서가 섞이지 않음. 진행 작업을 끝낸 뒤 App 되돌림; 추가 기록/파일은 유지 가능 |
-| 묶음 전체의 문서 벡터로 먼저 순위를 매겨 근거를 검색한다. 완료된 문서는 묶음 종료 전에도 검색하며 부분 범위/미색인/cursor를 표시한다. 제품별 신규 개념 식별자를 구분하고 동일 제안·다른 정의를 근거와 함께 모아 기존 지식 변경 검토로 보낸다. 자동 지식 적용은 하지 않는다 | 앞선 이름 순서에 묻히던 관련 문서 검색, 범위 제한, 충돌 정의·긴 이름 충돌 방지·다른 배치의 관계 참조, 검토 제출 중복 방지 검사. 폴더 탐색·요약·문서별 분석·CSV 보기 제공 | 기존 문자 검색과 단독 문서 분석 유지 |
-| **보안 diff (합성 템플릿 기준):** App에 Standard `DocumentCollection` 상태 머신·역할·로그 그룹·실패 알람 추가. API는 해당 상태 머신 StartExecution. 묶음 역할은 기존 AnalysisWorker InvokeFunction, 기존 DocumentAnalysis와 자신의 분산 실행 StartExecution, 중첩 실행의 DescribeExecution/StopExecution 및 CDK 관리 EventBridge 실행 알림 권한. Distributed Map은 동시 4개이고 문서별 실행 이력을 분리한다. 전체 48시간·각 문서 2시간. MCP/answerer는 문서 버킷의 `projects/*/document-collections/*/imports/*/` 아래 manifest·summary·proposals·routing·routing-batches·raw만 GetObject 추가. answerer에 정확한 us-east-1 Nova 임베딩 모델 ARN InvokeModel 추가. 읽기 전용 MCP는 작업 실행기를 구성하지 않는다 | 범위가 좁은 사용자 거절, 버전 충돌·읽기 역할 쓰기 거절, 기존 문서 키 열거 분리, AWS 호출/좁은 역할 검사 및 infra 테스트. Data·Graph·Edge·Cognito 변경, 테이블 교체, 새 Lambda/예약 동시 실행 변경 없음 | App 코드·IAM 함께 되돌림. CSP 확대 불필요. 실제 업로드·모델 분석·브라우저 확인·push·배포는 사용자 진행 |
+| 묶음 검색은 문서 의미 검색의 S3 Vectors 색인을 쓴다(main 86bef4eb 위로 옮김). 묶음 문서의 벡터에 `collection_id`를 필터 가능 메타데이터로 두고, 한 묶음은 프로젝트·묶음으로 거른 질의 한 번으로 전체 순위를 매긴다. 바뀌었거나 제외된 문서의 벡터는 결과에서 빠지며, 그 때문에 현재 문서가 밀렸을 수 있으면 incomplete로 표시한다. 완료된 문서는 묶음 종료 전에도 검색하며 부분 범위/미색인/cursor를 표시한다. 제품별 신규 개념 식별자를 구분하고 동일 제안·다른 정의를 근거와 함께 모아 기존 지식 변경 검토로 보낸다. 자동 지식 적용은 하지 않는다 | 앞선 이름 순서에 묻히던 관련 문서가 질의 한 번에 찾아짐(필터는 프로젝트·묶음 2개), 바뀐 문서의 벡터가 결과에 나오지 않음, 범위 제한, 충돌 정의·긴 이름 충돌 방지·다른 배치의 관계 참조, 검토 제출 중복 방지 검사. 폴더 탐색·요약·문서별 분석·CSV 보기 제공 | 기존 문자 검색과 단독 문서 분석 유지. 단독 문서의 벡터 메타데이터는 그대로 |
+| **보안 diff (7698afa8 배포 템플릿과 이 트리의 합성 비교):** App에 Standard `DocumentCollection` 상태 머신·역할(`states.amazonaws.com`)·로그 그룹(1개월)·실패 알람 추가. API 역할: 이 상태 머신 `states:StartExecution`. 묶음 역할: 기존 AnalysisWorker `lambda:InvokeFunction`(함수와 버전), 기존 DocumentAnalysis `states:StartExecution`과 그 실행의 `DescribeExecution`/`StopExecution`(.sync), 자신의 분산 실행 `StartExecution`·`DescribeExecution`·`StopExecution`·`RedriveExecution`, CDK 관리 EventBridge 규칙(`StepFunctionsGetEventsForStepFunctionsExecutionRule`) Put/DescribeRule·PutTargets, 로그 전달·X-Ray(`*`, 다른 상태 머신과 같음). MCP·answerer 역할: 문서 버킷 `projects/*/document-collections/*/imports/*/`의 `manifest.json`·`summary.json`·`proposals.json`·`raw/*`만 GetObject 추가(라우팅 파일 권한은 S3 Vectors로 옮기며 뺐다). worker·API의 문서 버킷·테이블·벡터 권한, answerer의 Nova 임베딩·벡터 질의 권한은 이미 있다(변경 없음). Distributed Map 동시 4개·문서별 실행 이력 분리, 전체 48시간·각 문서 2시간. 읽기 전용 MCP는 작업 실행기를 구성하지 않는다. 새 Lambda·예약 동시 실행 변경 없음. Data·Graph·Edge 템플릿은 배포본과 같다(Data 바이트 동일). Ontop은 translator 코드 자산만 다르다(App 배포에 포함되지 않음) | 위 비교(`docs/local/collections/iam-diff.txt`), 범위가 좁은 사용자 거절, 버전 충돌·읽기 역할 쓰기 거절, 기존 문서 키 열거 분리, AWS 호출/좁은 역할 검사 및 infra 101 tests | App 코드·IAM 함께 되돌림. CSP 확대 불필요. 실제 업로드·모델 분석·브라우저 확인은 사용자 진행 |
 
 첫 화면 에이전트의 도구 허용 목록·MCP 전송 경로에도 자료 묶음 조회와 표 계산을 연결했다.
 `agent-chat-5`는 명시적인 첨부 CSV 계산을 원본 행 계산 도구로 보내고 운영 DB 계산은 기존
@@ -1325,3 +1325,12 @@ TypeScript 검사, ESLint, Prettier를 통과했다. 브라우저 자동 실행�
 검증: 전체 웹 504 tests, 인프라 99 tests, 채팅·MCP 173 tests와 로컬 stdio 1 test 통과.
 API·worker·문서 회귀 929 tests 통과 후 발견한 AWS 호출 역할 선언 불일치는 수정하고 해당 검사를 재통과했다.
 Python/웹/인프라 타입 검사, lint, 웹 프로덕션 빌드와 동일 출처 압축 worker 번들 생성도 확인했다.
+
+통합(2026-10-14, main 7698afa8 위): 묶음 검색을 S3 Vectors로 옮겼다(위 표). 묶음의 Markdown·HTML은
+단독 파일과 같은 읽기(`markdown-2`: 탭의 `tab-name`도 이름으로 남김)로 읽어 소제목을 묶고, 그림의
+위치를 함께 옮긴다. 그림 미포함·합성 표시는 부분 읽음 issue가 아니라 메모와 문서 문맥으로 둔다.
+압축은 중앙 디렉터리 크기를 열기 전에 확인하고(ZIP64 거절), UTF-8 표시가 없는 이름은 UTF-8, CP949
+순으로 읽으며, CRC·크기 불일치는 그 항목 이름으로 거절한다. CSV는 UTF-8, CP949 순으로 읽고 csv 모듈
+오류를 값 오류로 바꾼다. 표로 읽히지 않는 CSV나 읽을 수 없는 YAML 하나가 묶음 전체를 거절하지 않는다
+(경고·건너뜀). 확인하지 않은 묶음의 대기 문서가 프로젝트 삭제를 막지 않고, 준비/분석 중인 묶음은 막는다.
+rollback_check에 묶음 기록과 묶음 문서를 더했다(이전 릴리스는 목록·조회에서 보지 않음).
