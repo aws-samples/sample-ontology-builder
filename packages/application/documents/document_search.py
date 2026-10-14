@@ -45,6 +45,7 @@ from application.documents.document_store import (
     DocumentFiles,
     DocumentRepository,
     content_prefix,
+    load_analysis,
     load_segment,
 )
 from application.documents.document_vectors import (
@@ -105,9 +106,10 @@ def _terms(text: str) -> set[str]:
 
 def _context(document: Document, title: str, summary: str, segment_summary: str) -> str:
     # What a chunk is embedded with, and what its literal score reads beside it. A
-    # collection's document leads with its product: one name is often several products'.
-    product = document.source.product if document.source else ""
-    parts = [product] if product else []
+    # collection's document leads with its folder: one file name is often several
+    # folders' (the path is structure; nothing is read into its names).
+    folder = document.source.path.rpartition("/")[0] if document.source else ""
+    parts = [folder] if folder else []
     return " · ".join([*parts, document.name, title, summary[:600], segment_summary[:500]])[:1400]
 
 
@@ -243,6 +245,21 @@ class DocumentSearch:
             ),
         )
         return VECTORS
+
+    def reindex(self, document: Document) -> str:
+        """Puts the vectors of the document's published version again, from what it was
+        analyzed into (no model reads it again): one whose vectors a collection's publish
+        deleted (Collections.retire), included again by a later import."""
+        if document.status != "analyzed" or not document.analysis_version:
+            raise ValueError("Only an analyzed document is indexed again")
+        analysis = load_analysis(
+            self.files, document.project_id, document.id, document.analysis_version
+        )
+        segments = [
+            load_segment(self.files, document.project_id, document.id, i, document.content_version)
+            for i in range(document.segments)
+        ]
+        return self.index(document, analysis, segments)
 
     @staticmethod
     def _stored(

@@ -66,6 +66,7 @@ glue GetPartitions | glue:GetPartitions | worker api customer
 glue GetTable | glue:GetTable | worker api customer
 glue GetTables | glue:GetTables | worker api customer
 lambda Invoke | lambda:InvokeFunction | worker api steward answerer mcp
+s3 CopyObject | s3:GetObjectVersion s3:PutObject | worker
 s3 DeleteObject | s3:DeleteObject | worker api steward answerer evaluator mcp
 s3 DeleteObjects | s3:DeleteObject s3:DeleteObjectVersion | worker api steward evaluator mcp
 s3 GetBucketLocation | s3:GetBucketLocation | customer
@@ -79,7 +80,8 @@ s3 upload_fileobj | s3:PutObject s3:AbortMultipartUpload | worker api
 s3vectors DeleteVectors | s3vectors:DeleteVectors | worker api operator
 s3vectors PutVectors | s3vectors:PutVectors | worker operator
 s3vectors QueryVectors | s3vectors:QueryVectors s3vectors:GetVectors | api mcp answerer operator
-stepfunctions StartExecution | states:StartExecution | api
+sqs SendMessageBatch | sqs:SendMessage | worker api operator
+stepfunctions StartExecution | states:StartExecution | worker api operator
 sts AssumeRole | sts:AssumeRole | worker
 sts GetCallerIdentity | - | operator worker
 s3 AbortMultipartUpload | s3:AbortMultipartUpload | worker

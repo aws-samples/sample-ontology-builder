@@ -2044,8 +2044,32 @@ export interface paths {
         /** List Collections */
         get: operations["list_collections_projects__project_id__document_collections_get"];
         put?: never;
-        /** Create */
+        /**
+         * Create
+         * @description A new import of a picked folder: which of its files to upload (each on its own,
+         *     links from /uploads) and which are not, with why (an archive, too large, ...).
+         */
         post: operations["create_projects__project_id__document_collections_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/document-collections/imports/{import_id}/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Links
+         * @description Links to upload the import's files, each signed for its size (at most 500 MB).
+         */
+        post: operations["upload_links_projects__project_id__document_collections_imports__import_id__uploads_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4030,6 +4054,8 @@ export interface components {
              * @default
              */
             collection_id: string;
+            /** Files */
+            files: components["schemas"]["PickedFile"][];
         };
         /** CreateContext */
         CreateContext: {
@@ -4428,6 +4454,8 @@ export interface components {
             step?: ("summarize" | "index") | null;
             /** Started At */
             started_at?: string | null;
+            /** Queue Ticket */
+            queue_ticket?: number | null;
             /**
              * Segments
              * @default 0
@@ -4814,7 +4842,12 @@ export interface components {
             object: string;
             evidence: components["schemas"]["Evidence"];
         };
-        /** DocumentSource */
+        /**
+         * DocumentSource
+         * @description Where a collection's document came from: its path in the folder (structure, no
+         *     meaning by its name), what kind of file it is read as, and its free-form metadata
+         *     (its front matter, a manifest's columns: strings, bounded by core.documents.bundle).
+         */
         DocumentSource: {
             /** Collection Id */
             collection_id: string;
@@ -4833,50 +4866,17 @@ export interface components {
              */
             title: string;
             /**
-             * Product
-             * @default
-             */
-            product: string;
-            /**
-             * Audience
-             * @default
-             */
-            audience: string;
-            /**
              * Document Type
              * @default
              */
             document_type: string;
             /**
-             * Source Url
-             * @default
+             * Metadata
+             * @default {}
              */
-            source_url: string;
-            /**
-             * Modified
-             * @default
-             */
-            modified: string;
-            /**
-             * Date
-             * @default
-             */
-            date: string;
-            /**
-             * Api Version
-             * @default
-             */
-            api_version: string;
-            /**
-             * Aliases
-             * @default []
-             */
-            aliases: string[];
-            /**
-             * Synthetic
-             * @default false
-             */
-            synthetic: boolean;
+            metadata: {
+                [key: string]: string;
+            };
             /**
              * Referenced Media
              * @default false
@@ -6418,6 +6418,8 @@ export interface components {
             step?: ("summarize" | "index") | null;
             /** Started At */
             started_at?: string | null;
+            /** Queue Ticket */
+            queue_ticket?: number | null;
             /**
              * Segments
              * @default 0
@@ -6483,6 +6485,8 @@ export interface components {
             connection_material: boolean;
             /** Connections */
             connections?: components["schemas"]["DocumentConnection"][];
+            /** Queue Position */
+            queue_position?: number | null;
         };
         /** MaterialInput */
         MaterialInput: {
@@ -7213,6 +7217,16 @@ export interface components {
              * @description 이 날짜를 말한 질문의 말 그대로, 연도까지(2026년 7월, 2026-07-03~07-15). 연도 없는 날짜(7월)는 period가 아니라 period_relative
              */
             quote?: string | null;
+        };
+        /**
+         * PickedFile
+         * @description A file of the picked folder: its path in the folder and its size in bytes.
+         */
+        PickedFile: {
+            /** Path */
+            path: string;
+            /** Size */
+            size: number;
         };
         /**
          * PlanCrash
@@ -9790,6 +9804,19 @@ export interface components {
             archived: boolean;
             /** Revision */
             revision: number;
+        };
+        /** UploadLinks */
+        UploadLinks: {
+            /**
+             * Offset
+             * @default 0
+             */
+            offset: number;
+            /**
+             * Limit
+             * @default 200
+             */
+            limit: number;
         };
         /** UploadOrigin */
         UploadOrigin: {
@@ -14501,6 +14528,44 @@ export interface operations {
             };
         };
     };
+    upload_links_projects__project_id__document_collections_imports__import_id__uploads_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UploadLinks"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     read_projects__project_id__document_collections_imports__import_id__get: {
         parameters: {
             query?: {
@@ -14508,7 +14573,6 @@ export interface operations {
                 offset?: number;
                 limit?: number;
                 query?: string;
-                product?: string;
                 failures?: boolean;
                 directory?: string;
             };

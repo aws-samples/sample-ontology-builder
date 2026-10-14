@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from application.analysis.deadlines import START_FAILED
 from application.documents.content_snapshot import legacy_content_version
+from application.documents.document_queue import queued
 from application.documents.document_store import (
     DocumentBusy,
     DocumentFiles,
@@ -76,7 +77,12 @@ def media_type_of(name: str) -> str:
 
 
 class DocumentAnalysisStarter(Protocol):
+    """The analysis queue (application.documents.document_queue): a document takes a
+    ticket, is written waiting with it, and is then queued."""
+
+    def ticket(self) -> int: ...
     def start(self, document: Document) -> None: ...
+    def serving(self) -> int: ...
 
 
 class UploadRequest(BaseModel):
@@ -101,6 +107,9 @@ class ListedDocument(Document):
     # Read-only display metadata; never written back into a document record.
     connection_material: bool = False
     connections: list[DocumentConnection] = Field(default_factory=list)
+    # Waiting its turn in the analysis queue: how many documents are before it and it
+    # (1: it is next), from its ticket and the one being served; None otherwise.
+    queue_position: int | None = None
 
 
 class DocumentList(BaseModel):
@@ -227,21 +236,12 @@ def reanalyze(
 def _start(
     documents: DocumentRepository, starter: DocumentAnalysisStarter, document: Document
 ) -> Document:
-    started_at = datetime.now(UTC)
-    started = document.model_copy(
-        update={
-            "status": "processing",
-            "stage": "prepare",
-            "step": None,
-            "extracted": 0,
-            "error": "",
-            "started_at": started_at,
-            "processing_started_at": started_at,
-            "processing_version": max(document.processing_version, document.analysis_version or 0)
-            + 1,
-            "previous_publication": document.publication(),
-        }
-    )
+    # It waits its turn in the analysis queue: documents are analyzed one at a time.
+    try:
+        started = queued(document, starter.ticket())
+    except Exception:
+        log.exception("document analysis could not be queued")
+        raise HTTPException(503, "분석을 시작하지 못했습니다. 다시 시도해 주세요.") from None
     try:
         documents.start(started, seen=document.status)
     except DocumentBusy as busy:
@@ -288,16 +288,33 @@ def list_documents(
         if standalone
         else getattr(request.app.state, "document_reads", documents).list(project_id)
     )
+    places = queue_positions(request, shown)
     return DocumentList(
         documents=[
             ListedDocument(
                 **document.model_dump(),
                 connection_material=document.id in uses,
                 connections=list(uses.get(document.id, {}).values()),
+                queue_position=places.get(document.id),
             )
             for document in shown
         ]
     )
+
+
+def queue_positions(request: Request, documents: list[Document]) -> dict[str, int]:
+    """Each waiting document's place in the analysis queue (1: next), from the ticket
+    being served, read once and only when one of `documents` is waiting."""
+    waiting = [d for d in documents if d.status == "processing" and d.queue_ticket is not None]
+    starter = getattr(request.app.state, "document_starter", None)
+    if not waiting or starter is None:
+        return {}
+    try:
+        serving = starter.serving()
+    except Exception:
+        log.warning("document queue position could not be read")
+        return {}
+    return {d.id: max(1, (d.queue_ticket or 0) - serving) for d in waiting}
 
 
 @router.get("/search/meaning")

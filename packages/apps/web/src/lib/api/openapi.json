@@ -7166,6 +7166,7 @@
      "document-collections"
     ],
     "summary": "Create",
+    "description": "A new import of a picked folder: which of its files to upload (each on its own,\nlinks from /uploads) and which are not, with why (an archive, too large, ...).",
     "operationId": "create_projects__project_id__document_collections_post",
     "parameters": [
      {
@@ -7197,6 +7198,70 @@
          "type": "object",
          "additionalProperties": true,
          "title": "Response Create Projects  Project Id  Document Collections Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/document-collections/imports/{import_id}/uploads": {
+   "post": {
+    "tags": [
+     "document-collections"
+    ],
+    "summary": "Upload Links",
+    "description": "Links to upload the import's files, each signed for its size (at most 500 MB).",
+    "operationId": "upload_links_projects__project_id__document_collections_imports__import_id__uploads_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "import_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Import Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UploadLinks"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Upload Links Projects  Project Id  Document Collections Imports  Import Id  Uploads Post"
         }
        }
       }
@@ -7288,17 +7353,6 @@
        "maxLength": 200,
        "default": "",
        "title": "Query"
-      }
-     },
-     {
-      "name": "product",
-      "in": "query",
-      "required": false,
-      "schema": {
-       "type": "string",
-       "maxLength": 200,
-       "default": "",
-       "title": "Product"
       }
      },
      {
@@ -12073,11 +12127,21 @@
       "pattern": "^[a-zA-Z0-9_-]*$",
       "title": "Collection Id",
       "default": ""
+     },
+     "files": {
+      "items": {
+       "$ref": "#/components/schemas/PickedFile"
+      },
+      "type": "array",
+      "maxItems": 5000,
+      "minItems": 1,
+      "title": "Files"
      }
     },
     "type": "object",
     "required": [
-     "name"
+     "name",
+     "files"
     ],
     "title": "Create"
    },
@@ -12997,6 +13061,17 @@
       ],
       "title": "Started At"
      },
+     "queue_ticket": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Queue Ticket"
+     },
      "segments": {
       "type": "integer",
       "title": "Segments",
@@ -13726,53 +13801,18 @@
       "title": "Title",
       "default": ""
      },
-     "product": {
-      "type": "string",
-      "title": "Product",
-      "default": ""
-     },
-     "audience": {
-      "type": "string",
-      "title": "Audience",
-      "default": ""
-     },
      "document_type": {
       "type": "string",
       "title": "Document Type",
       "default": ""
      },
-     "source_url": {
-      "type": "string",
-      "title": "Source Url",
-      "default": ""
-     },
-     "modified": {
-      "type": "string",
-      "title": "Modified",
-      "default": ""
-     },
-     "date": {
-      "type": "string",
-      "title": "Date",
-      "default": ""
-     },
-     "api_version": {
-      "type": "string",
-      "title": "Api Version",
-      "default": ""
-     },
-     "aliases": {
-      "items": {
+     "metadata": {
+      "additionalProperties": {
        "type": "string"
       },
-      "type": "array",
-      "title": "Aliases",
-      "default": []
-     },
-     "synthetic": {
-      "type": "boolean",
-      "title": "Synthetic",
-      "default": false
+      "type": "object",
+      "title": "Metadata",
+      "default": {}
      },
      "referenced_media": {
       "type": "boolean",
@@ -13794,7 +13834,8 @@
      "import_id",
      "path"
     ],
-    "title": "DocumentSource"
+    "title": "DocumentSource",
+    "description": "Where a collection's document came from: its path in the folder (structure, no\nmeaning by its name), what kind of file it is read as, and its free-form metadata\n(its front matter, a manifest's columns: strings, bounded by core.documents.bundle)."
    },
    "DocumentStatement": {
     "properties": {
@@ -17108,6 +17149,17 @@
       ],
       "title": "Started At"
      },
+     "queue_ticket": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Queue Ticket"
+     },
      "segments": {
       "type": "integer",
       "title": "Segments",
@@ -17234,6 +17286,17 @@
       },
       "type": "array",
       "title": "Connections"
+     },
+     "queue_position": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Queue Position"
      }
     },
     "type": "object",
@@ -18926,6 +18989,28 @@
      "end"
     ],
     "title": "Period"
+   },
+   "PickedFile": {
+    "properties": {
+     "path": {
+      "type": "string",
+      "maxLength": 1000,
+      "minLength": 1,
+      "title": "Path"
+     },
+     "size": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Size"
+     }
+    },
+    "type": "object",
+    "required": [
+     "path",
+     "size"
+    ],
+    "title": "PickedFile",
+    "description": "A file of the picked folder: its path in the folder and its size in bytes."
    },
    "PlanCrash": {
     "properties": {
@@ -24420,6 +24505,25 @@
      "revision"
     ],
     "title": "UpdateCase"
+   },
+   "UploadLinks": {
+    "properties": {
+     "offset": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Offset",
+      "default": 0
+     },
+     "limit": {
+      "type": "integer",
+      "maximum": 200.0,
+      "minimum": 1.0,
+      "title": "Limit",
+      "default": 200
+     }
+    },
+    "type": "object",
+    "title": "UploadLinks"
    },
    "UploadOrigin": {
     "properties": {

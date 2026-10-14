@@ -173,6 +173,24 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 조각·manifest 쓰기를 지운다. 모든 문서에 `search_index`가 달린 것을 확인한 뒤
 `vectors-backfill`과 `DocumentSearch.backfill`도 지운다. 남은 조각 파일은 문서와 함께 지워진다.
 
+## 문서 분석 큐 (DocumentQueue, 한 번에 한 문서)
+
+문서 분석은 모두 SQS FIFO 큐(메시지 그룹 1개)를 지나 한 번에 한 문서씩 돈다
+(`docs/DOCUMENT-COLLECTIONS.md`). 배포 전에 분석 중인 묶음이 없는지 본다: 실행은 시작할 때의
+정의로 끝까지 도는데, 이전 DocumentCollection의 분산 Map은 이 릴리스의 worker에 없는 단계
+(`collection_batch` 등)를 불러 실패한다. 이전 릴리스가 시작한 단독 문서의 DocumentAnalysis는 그대로 끝난다.
+
+- **대기 확인**: 큐의 `ApproximateNumberOfMessages`(대기)와 `…NotVisible`(차례 중, 0 또는 1).
+  `DocumentQueueTurns` 실행이 RUNNING 하나여야 한다. 대기 메시지가 있는데 실행이 없으면 10분 안에
+  sweep이 하나를 시작한다. 바로 시작하려면 `aws stepfunctions start-execution` (입력 `{}`).
+- **dead letter 알람**(`DocumentQueueDeadLetters`): 다섯 번 꺼내져도 끝나지 않은 작업이다. 메시지
+  본문의 문서를 확인하고(대개 `job.start_failed`로 이미 실패 처리됨), 다시 분석하려면 그 문서를
+  화면에서 다시 분석한다. DLQ 메시지는 원인을 확인한 뒤 지운다(redrive 하지 않는다).
+- **막힌 차례**: 한 차례는 최대 150분이다. 그보다 오래 `NotVisible` 1이면 그 실행을 보고, 필요하면
+  실행을 중지한다. 메시지는 160분 뒤 다시 보이고 다음 차례가 이를 끝난 작업으로 정리한다.
+- **되돌리기**: 이전 릴리스는 큐를 모른다. 큐가 비고 분석 중인 묶음이 없을 때 되돌린다. 남은 대기
+  문서는 이전 릴리스에서 `processing`으로 보이다가 기한(2시간 10분) 뒤 실패로 읽힌다.
+
 ## 빌드 고정값 갱신 (supply-pins)
 
 빌드는 검토된 것만 받는다. 이미지는 digest로, 내려받는 파일은 SHA-256으로, Python 패키지는 해시로 고정한다. `scripts/tests/test_supply_chain.py`가 이것을 지킨다.

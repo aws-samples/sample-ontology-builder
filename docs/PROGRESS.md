@@ -1334,3 +1334,19 @@ Python/웹/인프라 타입 검사, lint, 웹 프로덕션 빌드와 동일 출�
 오류를 값 오류로 바꾼다. 표로 읽히지 않는 CSV나 읽을 수 없는 YAML 하나가 묶음 전체를 거절하지 않는다
 (경고·건너뜀). 확인하지 않은 묶음의 대기 문서가 프로젝트 삭제를 막지 않고, 준비/분석 중인 묶음은 막는다.
 rollback_check에 묶음 기록과 묶음 문서를 더했다(이전 릴리스는 목록·조회에서 보지 않음).
+
+### 자료 묶음 후속: 고객사 규칙 제거, 파일별 업로드, 분석 큐 (2026-10-14, ac36b6bb 기준)
+
+사용자 결정: 고객사 규칙과 프로젝트별 설정 없이 일반 규칙으로 읽는다. 압축 파일은 받지 않고 폴더의
+파일을 하나씩 올린다(파일당 500 MB, 전체 상한 없음). 문서는 큐에 넣어 한 번에 하나씩 분석하고 쪽은
+동시에 읽는다. 오래된 벡터는 정리한다. 머리말만 있는 페이지는 안내 메모로 남긴다.
+설계는 `docs/DOCUMENT-COLLECTIONS.md`, 운영은 `docs/RUNBOOK.md`의 "문서 분석 큐".
+
+| 무엇 | 근거 | 되돌리기 |
+|---|---|---|
+| 폴더·파일·컬럼 이름의 고정 의미(독자 폴더, 매니페스트 컬럼 목록, 상담 CSV 컬럼, 합성 경로 표시)를 없앴다. 매니페스트는 경로 컬럼을 내용으로 찾고 나머지 컬럼은 자유 메타데이터(제한된 문자열)로 둔다. CSV는 표 문서 하나이며, 기록 식별자처럼 반복하는 컬럼이 있으면 그 값으로 묶고 이유를 메타데이터에 남긴다. 행·컬럼·해시 근거는 유지한다. 프롬프트·도구 설명의 도메인 단어를 뺐다 | core 23 tests(임의 이름의 경로 컬럼, 우연히 일부 파일을 가리키는 컬럼은 목록 아님, 날짜·범주·작은 숫자는 묶지 않음, 같은 열 개수 동점은 왼쪽, CP949·불규칙 행), 묶음 계산의 빈 값 비숫자 처리 | 코드 되돌림. 새 문서 기록의 `source.metadata`는 이전 릴리스가 무시한다 |
+| 압축 가져오기를 지웠다(ZIP 읽기·브라우저 압축 worker·`fflate`). 폴더 목록을 서버가 다시 검사해 숨김·압축·500 MB 초과·미지원 파일을 이유와 함께 건너뛰고, 파일마다 길이를 서명한 PUT 링크(`Content-Length` 서명, 서버가 정한 키 `files/{n}`)를 준다. 준비는 파일 크기·버전을 고정하고 해시를 스트림으로 계산하며, 원본은 S3 CopyObject로 복사한다. CSV는 한 번 스트림으로 읽어 5,000행 페이지로 저장하고, 행 보기는 그 페이지만, 계산은 묶음별 누적값만 둔다 | application 18 tests(링크의 길이 서명, 빠진 파일 이름으로 거절, 표 페이지 하나만 읽기), API·answerer 표 계산 tests, 웹 tests(압축·500 MB 초과 안내, 파일별 업로드 순서) | 이전 릴리스로 되돌리면 이 릴리스로 만든 가져오기의 표·원본 보기는 열리지 않는다(문서·분석은 읽힘) |
+| 모든 문서 분석을 SQS FIFO 큐(그룹 1개)로 돌린다: 한 번에 한 문서, 그 문서의 쪽은 최대 30개 동시(`ReadPages`·새 `AnalyzePages` Map). 차례마다 `DocumentQueueTurns`가 메시지를 꺼내 시작 확인(`document_queue_claim`) → DocumentAnalysis `.sync` → 끝 기록(`document_queue_done`) → 삭제 → 다음 차례. 묶음은 분산 Map·DynamoDB 확인 루프 대신 문서를 큐에 넣고(`collection_enqueue`), 마지막 문서가 finish를 시작한다. 번호표로 "대기 n번째"를 보여주고, 차례를 기다리는 문서는 프로젝트 삭제를 막지 않는다. 모델 스로틀링은 단계 재시도(30초부터, 4회, full jitter)로 이어진다 | application 큐 tests(순서·한 번에 하나·기다리는 동안 기한 없음, 시작 재표시·중복·3회 초과 실패·취소, 끝을 못 쓴 분석 실패 처리), infra test(FIFO·DLQ 5회·보존 14일·가시성 > 차례 150분·Map 30·스로틀 재시도), 웹 대기 순번 test | 큐가 비고 분석 중인 묶음이 없을 때 App 되돌림 |
+| 묶음 공개 뒤 구성원이 아닌 문서(교체된 버전·제외·실패한 새 버전)의 벡터를 지우고 `retired`로 표시한다. 실패는 로그만 남기고 다음 공개에서 다시 지운다. 다시 들어온 문서는 모델 분석 없이 벡터만 다시 만든다 | application tests(교체·제외 벡터 삭제 후 새 문서만 검색, 삭제 실패에도 가져오기 완료·다음 공개에서 삭제, 다시 포함 시 재분석 없이 재색인) | 벡터는 다시 만들 수 있다(재색인). 문서·분석 파일은 지우지 않는다 |
+| 머리말만 있는 Markdown은 그 값을 읽고 `quality.notes`에 안내를 남기며 부분 읽음으로 만들지 않는다 | core test, 합성 측정의 머리말 전용 페이지 complete + 안내 | 코드 되돌림 |
+| **보안 diff (배포된 Knoria-App 템플릿과 이 트리의 합성 비교, `docs/local/collections-2/iam-diff-app.txt`):** App에 SQS FIFO `DocumentQueue`와 dead letter 큐(SSE-SQS, TLS 강제 QueuePolicy 2개), Standard 상태 머신 `Knoria-App-DocumentQueue`(이름 고정: 자신·API·worker가 순환 참조 없이 시작)와 역할·로그 그룹·실패 알람, DLQ 알람, 10분 sweep 규칙과 그 역할(`states:StartExecution` 이 상태 머신만) 추가. 새 상태 머신 역할: 큐 `sqs:ReceiveMessage`·`DeleteMessage`·`ChangeMessageVisibility`, AnalysisWorker `lambda:InvokeFunction`, DocumentAnalysis `StartExecution`·`DescribeExecution`·`StopExecution`(.sync)과 CDK 관리 이벤트 규칙, DocumentCollection·자신 `StartExecution`, 로그 전달·X-Ray. API 역할과 worker 역할(`text2sql-api-role`): 그 큐 `sqs:SendMessage`와 큐 상태 머신 `states:StartExecution` 추가. **제거:** API의 DocumentAnalysis `StartExecution`(API가 직접 분석을 시작하지 않음), DocumentCollection 역할의 DocumentAnalysis·자신의 분산 실행 권한 전부. MCP·answerer의 문서 버킷 읽기는 `…/imports/*/raw/*` 대신 `…/imports/*/tables/*`(표 페이지만). worker는 기존 문서 버킷 권한으로 CopyObject(GetObjectVersion·PutObject). 예약 동시 실행·Lambda·고객 계정 신뢰·DynamoDB 권한 변경 없음. Knoria-Data 템플릿은 배포본과 리소스·출력이 같다 | `aws-calls.txt`(sqs SendMessageBatch, s3 CopyObject, StartExecution worker), 합성 정책 대조 infra 101 tests, AWS 호출·좁은 역할 tests | App 코드·IAM 함께 되돌림. 큐와 상태 머신은 남는 데이터 없이 제거된다(대기 메시지는 되돌리기 전에 비운다) |

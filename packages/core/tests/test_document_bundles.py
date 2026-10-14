@@ -1,12 +1,21 @@
 import csv
 import io
-import zipfile
+import json
 from datetime import UTC, datetime
 
 import pytest
 
-from core.documents.bundle import CASE_MEDIA, inspect, unpack
-from core.documents.bundle_reading import read_bundle_document
+from core.documents.bundle import (
+    INSPECT_BYTES,
+    MAX_FILE_BYTES,
+    TABLE_DOCUMENT_BYTES,
+    Stored,
+    digest,
+    inspect,
+    listing,
+)
+from core.documents.bundle_reading import METADATA_ONLY, read_bundle_document
+from core.documents.bundle_tables import aggregate, row_grouping, table_rows
 from core.documents.collection_knowledge import proposal_groups
 from core.documents.model import (
     Document,
@@ -17,14 +26,6 @@ from core.documents.model import (
 )
 
 
-def archive(files):
-    out = io.BytesIO()
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
-        for path, data in files.items():
-            z.writestr(path, data)
-    return out.getvalue()
-
-
 def csv_file(rows):
     out = io.StringIO(newline="")
     writer = csv.DictWriter(out, fieldnames=list(rows[0]))
@@ -33,146 +34,248 @@ def csv_file(rows):
     return out.getvalue()
 
 
-def test_folder_and_existing_zip_members_are_analyzed_once_with_metadata():
-    body = (
-        '---\ntitle: Profiles\naliases: ["/old-profile"]\n---\n'
-        "# Profiles\n{{< note >}}Use a product profile.{{< /note >}}"
-    )
-    manifest = csv_file(
+def folder(files: dict[str, str | bytes]):
+    """The uploaded files and what reads one, as the import's preparation gives them."""
+    data = {p: b.encode() if isinstance(b, str) else b for p, b in files.items()}
+    return [Stored(p, len(b), digest(b)) for p, b in data.items()], data.__getitem__
+
+
+def grouping_of(data: bytes):
+    columns, rows = table_rows(io.BytesIO(data))
+    return row_grouping(columns, rows)
+
+
+def test_a_listing_keeps_paths_as_structure_and_says_why_a_file_is_not_uploaded():
+    picked = listing(
         [
-            {
-                "file": "admin/product/README.md",
-                "sourceUrl": "https://docs.example/profiles",
-                "title": "Profiles",
-                "serviceGroup": "product",
-            }
+            ("Docs/guide/setup.md", 10),
+            ("Docs/guide/.DS_Store", 1),
+            ("Docs/export.zip", 10),
+            ("Docs/old.tar.gz", 10),
+            ("Docs/video.pdf", MAX_FILE_BYTES + 1),
+            ("Docs/notes.exe", 1),
+            ("Docs/catalog.json", 1),
         ]
     )
-    files = {
-        "admin/product/README.md": body,
-        "admin/_manifest.csv": manifest,
-        "admin/README.md": "Bundle instructions",
+    # The folder picked is no part of any path; nothing else is changed or read into.
+    assert [f.path for f in picked.files] == ["catalog.json", "guide/setup.md"]
+    assert {s["path"]: s["reason"] for s in picked.skipped} == {
+        "export.zip": "archive",
+        "old.tar.gz": "archive",
+        "video.pdf": "too_large",
+        "notes.exe": "unsupported",
+        "guide/.DS_Store": "hidden",
     }
-    bundle = inspect(
-        archive(
-            {**{f"bundle/{p}": b for p, b in files.items()}, "bundle/archive.zip": archive(files)}
-        )
-    )
-    assert len(bundle.units) == 1
-    [unit] = bundle.units
-    assert unit.path == "admin/product/README.md"
-    assert unit.metadata["product"] == "product" and unit.metadata["audience"] == "admin"
-    assert unit.metadata["source_url"] == "https://docs.example/profiles"
-    assert unit.metadata["aliases"] == ["/old-profile"]
-    assert sum(s["reason"] == "duplicate_archive_member" for s in bundle.skipped) == 3
-    read = read_bundle_document(unit.media_type, unit.data)
-    assert "Use a product profile." in read.segments[0].text
-    assert "{{<" not in read.segments[0].text and "aliases:" not in read.segments[0].text
+    assert listing([("a.pdf", MAX_FILE_BYTES)]).files[0].size == MAX_FILE_BYTES
 
 
 @pytest.mark.parametrize(
     "path", ["../escape.md", "/absolute.md", "a/../escape.md", "C:/escape.md", "a\\..\\escape.md"]
 )
-def test_archive_paths_cannot_escape_their_collection(path):
+def test_a_listed_path_cannot_escape_its_collection(path):
     with pytest.raises(ValueError, match="path"):
-        unpack(archive({path: "no"}))
+        listing([(path, 1)])
 
 
-def test_conflicting_duplicates_and_yaml_aliases_are_refused():
-    with pytest.raises(ValueError, match="Different files"):
-        inspect(archive({"a.md": "first", "copy.zip": archive({"a.md": "different"})}))
-    with pytest.raises(ValueError, match="aliases"):
-        inspect(archive({"a.md": "---\ntitle: &a [one]\naliases: *a\n---\ntext"}))
+def test_a_listing_refuses_two_files_of_one_path_and_too_many_files():
+    with pytest.raises(ValueError, match="same path"):
+        listing([("a/b.md", 1), ("a/b.md", 2), ("c.md", 1)])
+    with pytest.raises(ValueError, match="at most"):
+        listing([(f"{i}.md", 1) for i in range(5001)])
 
 
-def cases():
-    return {
-        "synthetic_cases.csv": csv_file(
-            [
-                {
-                    "Case__r.CaseNumber": "1",
-                    "Case__r.Subject": "Enrollment issue",
-                    "Case__r.Description__c": "<p>Cannot enroll.</p>",
-                    "Case__r.Category__c": "Enrollment",
-                    "Hours": "2.5",
-                }
-            ]
-        ),
-        "synthetic_comments.csv": csv_file(
-            [
-                {
-                    "Id": "2",
-                    "Case__r.CaseNumber": "1",
-                    "CreatedDate": "2026-01-02T00:00:00Z",
-                    "CommentBody__c": "Confirmed recovery.",
-                    "IsCaseDescription__c": "False",
-                },
-                {
-                    "Id": "0",
-                    "Case__r.CaseNumber": "1",
-                    "CreatedDate": "2026-01-01T00:00:00Z",
-                    "CommentBody__c": "<b>[Description]</b><br><p>Cannot enroll.</p>",
-                    "IsCaseDescription__c": "True",
-                },
-                {
-                    "Id": "1",
-                    "Case__r.CaseNumber": "1",
-                    "CreatedDate": "2026-01-01T01:00:00Z",
-                    "CommentBody__c": "Proposed a test.",
-                    "IsCaseDescription__c": "False",
-                },
-            ]
-        ),
-        "synthetic_summary.csv": csv_file([{"CaseNumber": "1", "SourceRecordId": "device-123"}]),
-    }
-
-
-def test_case_exports_join_by_id_keep_chronology_and_original_row_locations():
-    bundle = inspect(archive(cases()))
-    assert len(bundle.units) == 1 and len(bundle.tables) == 3
-    [unit] = bundle.units
-    assert unit.media_type == CASE_MEDIA and unit.metadata["synthetic"]
-    assert unit.metadata["source_record_id"] == "device-123"
-    read = read_bundle_document(unit.media_type, unit.data)
-    text = "\n".join(s.text for s in read.segments)
-    assert text.index("Proposed a test") < text.index("Confirmed recovery")
-    assert text.count("Cannot enroll") == 1
-    assert any(
-        loc.path == "synthetic_comments.csv" and loc.row == 3
-        for loc in read.segments[0].source_locations
+def test_no_folder_name_means_anything_and_front_matter_is_the_document_s_own_metadata():
+    stored, read = folder(
+        {
+            "admin/product/setup.md": "---\ntitle: Setup\nreviewed: 2026-01-02\n---\n# Setup\nText",
+            "partner/x/notes.md": "# Notes\nText",
+        }
     )
-    assert all(loc.source_sha256 for segment in read.segments for loc in segment.source_locations)
+    bundle = inspect(stored, read)
+    by_path = {u.path: u for u in bundle.units}
+    setup = by_path["admin/product/setup.md"]
+    assert setup.title == "Setup"
+    assert setup.metadata == {"title": "Setup", "reviewed": "2026-01-02"}
+    # A folder of any name is structure only: no audience, product or kind from it.
+    assert by_path["partner/x/notes.md"].metadata == {}
+    assert by_path["partner/x/notes.md"].title == "notes"
+    assert {u.document_type for u in bundle.units} == {"document"}
 
 
-def test_orphan_comments_do_not_silently_disappear():
-    files = cases()
-    files["synthetic_comments.csv"] = files["synthetic_comments.csv"].replace(",1,", ",unknown,")
-    with pytest.raises(ValueError, match="outside"):
-        inspect(archive(files))
+def test_a_manifest_is_found_by_a_column_naming_the_folder_s_files_whatever_it_is_called():
+    listed = csv_file(
+        [
+            {"Pfad": "guide/a.md", "Owner": "Team A", "Stage": "draft"},
+            {"Pfad": "guide/b.md", "Owner": "Team B", "Stage": "final"},
+        ]
+    )
+    as_json = json.dumps({"items": [{"doc": "./c.md", "label": "Third", "n": 3}]})
+    stored, read = folder(
+        {
+            "guide/a.md": "# A\nText",
+            "guide/b.md": "# B\nText",
+            "c.md": "# C\nText",
+            "lists/catalog.csv": listed,
+            "catalog.json": as_json,
+            "data.csv": csv_file([{"id": "1", "value": "x"}]),
+        }
+    )
+    bundle = inspect(stored, read)
+    assert sorted(bundle.manifests) == ["catalog.json", "lists/catalog.csv"]
+    meta = {u.path: u.metadata for u in bundle.units}
+    assert meta["guide/a.md"] == {"Owner": "Team A", "Stage": "draft"}
+    assert meta["c.md"] == {"label": "Third", "n": "3"}
+    # A table naming no file is no manifest: a table, and a document.
+    assert "data.csv" in bundle.tables and "data.csv" in meta
+    assert {"path": "lists/catalog.csv", "reason": "manifest"} in bundle.skipped
+    assert all(isinstance(v, str) for m in meta.values() for v in m.values())
+
+
+def test_a_column_naming_some_files_by_chance_is_not_a_manifest():
+    rows = [{"name": "a.md", "note": "x"}] + [{"name": f"other {i}", "note": "y"} for i in range(5)]
+    stored, read = folder({"a.md": "# A\nText", "people.csv": csv_file(rows)})
+    bundle = inspect(stored, read)
+    assert bundle.manifests == []
+    assert {u.path for u in bundle.units} == {"a.md", "people.csv"}
+
+
+def test_large_files_are_taken_by_their_type_never_read_whole():
+    stored = [
+        Stored("big.pdf", MAX_FILE_BYTES, "a" * 64),
+        Stored("big.csv", INSPECT_BYTES + 1, "b" * 64),
+        Stored("mid.csv", TABLE_DOCUMENT_BYTES + 1, "c" * 64),
+        Stored("small.md", 9, digest(b"# A\nText.")),
+    ]
+
+    def read(path):
+        assert path in {"small.md", "mid.csv"}, f"{path} was read whole"
+        return b"# A\nText." if path == "small.md" else b"a,b\n1,2\n"
+
+    bundle = inspect(stored, read)
+    assert {u.path for u in bundle.units} == {"big.pdf", "small.md"}
+    assert set(bundle.tables) == {"big.csv", "mid.csv"}
+    assert {"path": "big.csv", "reason": "table_only"} in bundle.skipped
+
+
+def test_rows_that_repeat_a_record_identifier_are_grouped_by_it_and_said_why():
+    rows = []
+    for record in range(10):
+        for event in range(3):
+            rows.append(
+                {
+                    "Ref": f"R-{1000 + record}",
+                    "When": f"2026-01-{event + 1:02d}",
+                    "Kind": ["open", "note", "close"][event],
+                    "Qty": str(event + 1),
+                    "Text": f"Event {event} of record {record}",
+                }
+            )
+    data = csv_file(rows).encode()
+    grouping = grouping_of(data)
+    # Dates, a category of three values and small numbers repeat too, but are no record.
+    assert (grouping.column, grouping.groups, grouping.smallest, grouping.largest) == (
+        "Ref",
+        10,
+        3,
+        3,
+    )
+    assert "grouped by 'Ref'" in grouping.metadata()["row_grouping"]
+    reading = read_bundle_document("text/csv", data, "events/log.csv")
+    text = "\n\n".join(s.text for s in reading.segments)
+    assert (
+        text.index("## Ref: R-1000")
+        < text.index("Event 2 of record 0")
+        < text.index("## Ref: R-1001")
+    )
+    locations = [loc for s in reading.segments for loc in s.source_locations]
+    assert {(loc.path, loc.source_sha256) for loc in locations} == {
+        ("events/log.csv", digest(data))
+    }
+    assert any(loc.row == 2 and loc.column == "Text" for loc in locations)
+
+
+def test_rows_without_an_obvious_record_stand_alone_the_same_way_each_time():
+    rows = [{"Id": str(i), "Status": ["a", "b"][i % 2], "Day": "2026-01-01"} for i in range(9)]
+    data = csv_file(rows).encode()
+    grouping = grouping_of(data)
+    assert grouping.column == "" and "stands alone" in grouping.reason
+    assert "## Row 2" in read_bundle_document("text/csv", data, "t.csv").segments[0].text
+    # Two columns tied: the leftmost groups the rows, every time.
+    tied = [{"A": f"x{i // 2}", "B": f"y{i // 2}"} for i in range(16)]
+    assert grouping_of(csv_file(tied).encode()).column == "A"
+
+
+def test_a_table_is_read_as_a_stream_in_either_encoding_and_a_ragged_one_is_refused():
+    columns, rows = table_rows(io.BytesIO("제품,시간\nA,2\nB,3\n".encode("cp949")))
+    assert columns == ["제품", "시간"] and list(rows) == [["A", "2"], ["B", "3"]]
+    columns, rows = table_rows(io.BytesIO(b"a,b\n1,2,3\n"))
+    with pytest.raises(ValueError, match="shape"):
+        list(rows)
+    with pytest.raises(ValueError, match="unique named columns"):
+        table_rows(io.BytesIO(b"a,a\n1,2\n"))
+
+
+def test_calculations_use_the_rows_as_written_and_never_take_a_blank_as_zero():
+    rows = [["A", "2"], ["A", "4"], ["A", ""], ["B", "1"]]
+    _fields, result = aggregate(["Group", "Hours"], iter(rows), "Group", "average", "Hours")
+    assert result == [
+        {"Group": "A", "average(Hours)": "3", "numeric_rows": 2},
+        {"Group": "B", "average(Hours)": "1", "numeric_rows": 1},
+    ]
+    assert aggregate(["Group", "Hours"], iter(rows), "Group", "count", "")[1] == [
+        {"Group": "A", "count": 3},
+        {"Group": "B", "count": 1},
+    ]
+    assert aggregate(["Group", "Hours"], iter(rows), "", "max", "Hours")[1] == [
+        {"max(Hours)": "4", "numeric_rows": 3}
+    ]
+    with pytest.raises(ValueError, match="non-numeric"):
+        aggregate(["Group", "Hours"], iter(rows), "", "average", "Group")
 
 
 def test_openapi_is_read_as_operations_and_schemas_without_fetching_refs():
-    unit = inspect(
-        archive(
-            {
-                "dev/product/api.yml": (
-                    'openapi: 3.0.0\ninfo: {title: Device API, version: "2"}\n'
-                    "paths:\n  /devices:\n    get:\n      summary: List devices\n"
-                    "components:\n  schemas:\n    Device:\n"
-                    "      $ref: https://never-fetch.example/model\n"
-                )
-            }
-        )
-    ).units[0]
-    assert unit.metadata["document_type"] == "api_spec"
-    text = "\n".join(s.text for s in read_bundle_document(unit.media_type, unit.data).segments)
+    spec = (
+        'openapi: 3.0.0\ninfo: {title: Device API, version: "2"}\n'
+        "paths:\n  /devices:\n    get:\n      summary: List devices\n"
+        "components:\n  schemas:\n    Device:\n"
+        "      $ref: https://never-fetch.example/model\n"
+    )
+    stored, read = folder({"api.yml": spec, "settings.yaml": "a: 1\n"})
+    bundle = inspect(stored, read)
+    [unit] = bundle.units
+    assert unit.document_type == "api_spec" and unit.title == "Device API"
+    assert unit.metadata == {"api_version": "2"}
+    assert {"path": "settings.yaml", "reason": "configuration"} in bundle.skipped
+    text = "\n".join(s.text for s in read_bundle_document(unit.media_type, spec.encode()).segments)
     assert "List devices" in text and "https://never-fetch.example/model" in text
 
 
-def test_conflicting_definitions_are_grouped_with_scoped_products_and_evidence():
+def test_a_page_of_front_matter_alone_is_read_as_that_metadata_said_once_not_partial():
+    page = b"---\ntitle: API reference\nspec: ../assets/api.yml\ndescription: REST.\n---\n"
+    stored, read = folder({"api.md": page, "empty.md": ""})
+    bundle = inspect(stored, read)
+    assert [u.path for u in bundle.units] == ["api.md"]
+    assert {"path": "empty.md", "reason": "empty_document"} in bundle.skipped
+    [segment] = read_bundle_document("text/markdown", page).segments
+    assert "../assets/api.yml" in segment.text and "description: REST." in segment.text
+    assert segment.document_context == {"source_format": METADATA_ONLY}
+    assert segment.issues == []
+
+
+def test_many_short_headings_are_packed_without_inventing_body():
+    content = "\n\n".join(f"## Policy {i}\nUnique condition {i}." for i in range(900))
+    packed = read_bundle_document("text/markdown", content.encode())
+    assert len(packed.segments) < 300
+    assert all(len(s.text) <= 6000 for s in packed.segments)
+    text = "\n\n".join(s.text for s in packed.segments)
+    for i in range(900):
+        assert f"Unique condition {i}." in text
+
+
+def test_conflicting_definitions_are_grouped_with_their_evidence_and_sources():
     now = datetime.now(UTC)
 
-    def entry(id, product, meaning, synthetic=False):
+    def entry(id, path, meaning):
         doc = Document(
             id=id,
             project_id="p",
@@ -180,13 +283,7 @@ def test_conflicting_definitions_are_grouped_with_scoped_products_and_evidence()
             media_type="text/markdown",
             uploaded_by="u",
             uploaded_at=now,
-            source=DocumentSource(
-                collection_id="c",
-                import_id="i",
-                path=f"{product}/profile.md",
-                product=product,
-                synthetic=synthetic,
-            ),
+            source=DocumentSource(collection_id="c", import_id="i", path=path),
         )
         analysis = DocumentAnalysis(
             project_id="p",
@@ -207,38 +304,22 @@ def test_conflicting_definitions_are_grouped_with_scoped_products_and_evidence()
         )
         return doc, analysis
 
-    groups = proposal_groups(
+    [group] = proposal_groups(
         [
-            entry("1", "enrollment", "Enrollment configuration"),
-            entry("2", "enrollment", "Another definition"),
-            entry("3", "configure", "Customization configuration"),
-            entry("4", "synthetic", "Unverified", True),
+            entry("1", "a/profile.md", "Enrollment configuration"),
+            entry("2", "b/profile.md", "Another definition"),
+            entry("3", "c/profile.md", "Enrollment configuration"),
         ]
     )
-    assert len(groups) == 2
-    group = next(g for g in groups if g["product"] == "enrollment")
     assert group["conflict"] and len(group["alternatives"]) == 2
+    assert "product" not in group
+    first = next(a for a in group["alternatives"] if a["value"]["meaning"].startswith("Enroll"))
+    assert [s["path"] for s in first["sources"]] == ["a/profile.md", "c/profile.md"]
     assert {ref for a in group["alternatives"] for ref in a["evidence"]} == {
         "document:1#segment-0",
         "document:2#segment-0",
+        "document:3#segment-0",
     }
-
-
-def test_structured_case_metrics_use_rows_and_do_not_treat_missing_numbers_as_zero():
-    from core.documents.bundle_tables import aggregate_rows
-
-    rows = [
-        {"Product": "A", "Hours": "2"},
-        {"Product": "A", "Hours": "4"},
-        {"Product": "A", "Hours": ""},
-    ]
-    _fields, result = aggregate_rows(["Product", "Hours"], rows, "Product", "average", "Hours")
-    assert result == [{"Product": "A", "average(Hours)": "3", "numeric_rows": 2}]
-    assert aggregate_rows(["Product", "Hours"], rows, "Product", "count", "")[1] == [
-        {"Product": "A", "count": 3}
-    ]
-    with pytest.raises(ValueError, match="non-numeric"):
-        aggregate_rows(["Product", "Hours"], rows, "", "average", "Product")
 
 
 def test_template_tab_names_remain_conditions_for_their_content():
@@ -263,7 +344,7 @@ def test_scoped_names_do_not_collapse_long_names_or_cross_batch_relations():
     from core.documents.extract import Validated
     from core.documents.model import ClassProposal, RelationProposal
 
-    assert scoped_name("product", "a" * 40 + "x") != scoped_name("product", "a" * 40 + "y")
+    assert scoped_name("c", "a" * 40 + "x") != scoped_name("c", "a" * 40 + "y")
     evidence = Evidence(segment=0, start=0, end=1, quote="x")
     empty = Validated(
         summary="",
@@ -299,31 +380,12 @@ def test_scoped_names_do_not_collapse_long_names_or_cross_batch_relations():
         media_type="text/markdown",
         uploaded_by="u",
         uploaded_at=datetime.now(UTC),
-        source=DocumentSource(collection_id="c", import_id="i", path="a.md", product="product"),
+        source=DocumentSource(collection_id="collection-1", import_id="i", path="a.md"),
     )
     a, b = scoped_parts([first, second], doc)
     assert b.relation_proposals[0].domain == a.class_proposals[0].name
+    assert a.class_proposals[0].name.startswith("collection_1_")
     assert b.relation_proposals[0].range == "device"
-
-
-def test_metadata_only_api_pages_and_many_headings_are_read_without_inventing_body():
-    page = (
-        b"---\ntitle: API reference\napiReference: ../assets/api.yml\n"
-        b"description: REST specification.\naliases:\n -\n---\n"
-    )
-    bundle = inspect(archive({"dev/api.md": page, "empty.md": ""}))
-    assert bundle.units[0].metadata["aliases"] == []
-    assert any(item["reason"] == "empty_document" for item in bundle.skipped)
-    metadata = read_bundle_document("text/markdown", page)
-    assert "../assets/api.yml" in metadata.segments[0].text
-    assert metadata.segments[0].document_context["source_format"] == "metadata_only"
-    content = "\n\n".join(f"## Policy {i}\nUnique condition {i}." for i in range(900))
-    packed = read_bundle_document("text/markdown", content.encode())
-    assert len(packed.segments) < 300
-    assert all(len(s.text) <= 6000 for s in packed.segments)
-    text = "\n\n".join(s.text for s in packed.segments)
-    for i in range(900):
-        assert f"Unique condition {i}." in text
 
 
 def test_a_collection_markdown_file_is_read_as_a_standalone_one_its_pictures_kept_in_place():
@@ -338,53 +400,16 @@ def test_a_collection_markdown_file_is_read_as_a_standalone_one_its_pictures_kep
     assert segment.issues == []
 
 
-def test_an_entry_named_in_the_archivers_code_page_keeps_its_korean_name():
-    # Korean Windows writes CP949 names without the UTF-8 flag; macOS writes UTF-8 alike.
-    for encoding in ("cp949", "utf-8"):
-        name = "안내/등록.md".encode(encoding)
-        placeholder = b"x" * (len(name) - 3) + b".md"
-        raw = archive({placeholder.decode(): "# 등록\n본문"}).replace(placeholder, name)
-        files, _ = unpack(raw)
-        assert list(files) == ["안내/등록.md"]
-
-
-def test_a_link_a_broken_entry_or_an_oversized_directory_is_refused():
-    out = io.BytesIO()
-    with zipfile.ZipFile(out, "w") as z:
-        link = zipfile.ZipInfo("link.md")
-        link.external_attr = (0o120777 << 16) | 0x20
-        z.writestr(link, "/etc/passwd")
-    with pytest.raises(ValueError, match="Links"):
-        unpack(out.getvalue())
-    broken = archive({"a.md": "intact text"}).replace(b"intact text", b"broken text")
-    with pytest.raises(ValueError, match=r"Cannot read archive entry: a\.md"):
-        unpack(broken)
-    raw = bytearray(archive({"a.md": "A"}))
-    end = raw.rfind(b"PK\x05\x06")
-    raw[end + 12 : end + 16] = (100 * 1024**2).to_bytes(4, "little")
-    with pytest.raises(ValueError, match="Too many archive entries"):
-        unpack(bytes(raw))
-    raw[end + 10 : end + 12] = b"\xff\xff"
-    with pytest.raises(ValueError, match="ZIP64"):
-        unpack(bytes(raw))
-
-
 def test_one_unreadable_table_or_spec_does_not_refuse_its_whole_bundle():
-    korean = "제품,시간\nA,2\n".encode("cp949")
-    ragged = "a,b\n1,2,3\n"
-    bundle = inspect(
-        archive(
-            {
-                "guide.md": "# Guide\nText",
-                "korean.csv": korean,
-                "ragged.csv": ragged,
-                "config.yaml": "a: &x 1\nb: *x\n",
-            }
-        )
+    stored, read = folder(
+        {
+            "guide.md": "# Guide\nText",
+            "ragged.csv": "a,b\n1,2,3\n",
+            "config.yaml": "a: &x 1\nb: *x\n",
+        }
     )
-    assert {t["path"]: t["columns"] for t in bundle.tables} == {"korean.csv": ["제품", "시간"]}
-    assert any("ragged.csv" in w for w in bundle.warnings)
+    bundle = inspect(stored, read)
     assert {"path": "config.yaml", "reason": "unreadable_yaml"} in bundle.skipped
-    [ragged_unit] = [u for u in bundle.units if u.path == "ragged.csv"]
-    read = read_bundle_document(ragged_unit.media_type, ragged_unit.data)
-    assert "1,2,3" in read.segments[0].text
+    assert {u.path for u in bundle.units} == {"guide.md", "ragged.csv"}
+    reading = read_bundle_document("text/csv", b"a,b\n1,2,3\n", "ragged.csv")
+    assert "1,2,3" in reading.segments[0].text

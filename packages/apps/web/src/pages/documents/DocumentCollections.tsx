@@ -1,19 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, FileArchive, FolderOpen, Plus, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FolderOpen, Plus, Search } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { LoadError, isAbsent } from '../../components/LoadError';
 import {
+  MAX_FILES,
   collectionApi,
   collectionKeys,
-  folderArchive,
-  putFile,
+  pickFolder,
+  uploadFiles,
   type BundleProposal,
   type BundleTable,
   type CollectionImport,
   type DocumentCollection,
+  type SkippedFile,
 } from '../../lib/document-collections';
 import { documentProgress } from '../../lib/documents';
 import { keys } from '../../lib/query-keys';
@@ -167,40 +169,42 @@ function CollectionUpload({
   onPrepared: (item: CollectionImport, name: string) => void;
 }) {
   const { t } = useTranslation('documents');
-  const folder = useRef<HTMLInputElement>(null),
-    archive = useRef<HTMLInputElement>(null);
+  const folder = useRef<HTMLInputElement>(null);
   const [name, setName] = useState('');
-  const [files, setFiles] = useState<File[]>([]);
+  const [chosen, setChosen] = useState<ReturnType<typeof pickFolder>>({
+    picked: [],
+    skipped: [],
+  });
   const [progress, setProgress] = useState('');
   const ticket = useRef<Awaited<ReturnType<typeof collectionApi.create>> | undefined>(undefined);
-  const packed = useRef<File | undefined>(undefined);
   const sent = useRef(false);
-  const choose = (chosen: FileList | null) => {
-    if (!chosen?.length) return;
-    setFiles([...chosen]);
-    setName(
-      target?.name ??
-        (chosen[0].webkitRelativePath?.split('/')[0] || chosen[0].name.replace(/\.zip$/i, '')),
-    );
+  const choose = (list: FileList | null) => {
+    if (!list?.length) return;
+    setChosen(pickFolder([...list]));
+    setName(target?.name ?? (list[0].webkitRelativePath?.split('/')[0] || list[0].name));
     ticket.current = undefined;
-    packed.current = undefined;
     sent.current = false;
     upload.reset();
   };
   const upload = useMutation({
     mutationFn: async () => {
-      setProgress(t('collection.packing'));
-      packed.current ??= await folderArchive(files, (done, total) =>
-        setProgress(t('collection.packingProgress', { done, total })),
+      if (chosen.picked.length > MAX_FILES) throw new Error(t('collection.tooManyFiles'));
+      ticket.current ??= await collectionApi.create(
+        projectId,
+        name.trim(),
+        chosen.picked,
+        target?.id,
       );
-      ticket.current ??= await collectionApi.create(projectId, name.trim(), target?.id);
       if (!sent.current) {
-        await putFile(
-          ticket.current.url,
-          packed.current,
-          (fraction) =>
-            setProgress(t('collection.uploadProgress', { percent: Math.round(fraction * 100) })),
-          'application/zip',
+        const refused = new Set(ticket.current.skipped.map((f) => f.path));
+        await uploadFiles(
+          projectId,
+          ticket.current.import.id,
+          chosen.picked.filter((f) => !refused.has(f.inFolder)),
+          (done, total, fraction) =>
+            setProgress(
+              t('collection.uploadFiles', { done, total, percent: Math.round(fraction * 100) }),
+            ),
         );
         sent.current = true;
       }
@@ -209,12 +213,12 @@ function CollectionUpload({
         ? await collectionApi.prepare(projectId, latest.import)
         : latest.import;
       onPrepared(item, name.trim());
-      setFiles([]);
-      packed.current = undefined;
+      setChosen({ picked: [], skipped: [] });
       ticket.current = undefined;
       sent.current = false;
     },
   });
+  const skipped = ticket.current?.skipped ?? chosen.skipped;
   return (
     <Dialog
       open={open}
@@ -232,14 +236,6 @@ function CollectionUpload({
             <FolderOpen size={16} />
             {t('collection.folder')}
           </Button>
-          <Button
-            variant="secondary"
-            disabled={upload.isPending}
-            onClick={() => archive.current?.click()}
-          >
-            <FileArchive size={16} />
-            {t('collection.zip')}
-          </Button>
         </div>
         <input
           ref={(element) => {
@@ -255,18 +251,7 @@ function CollectionUpload({
             event.target.value = '';
           }}
         />
-        <input
-          ref={archive}
-          type="file"
-          accept=".zip"
-          hidden
-          aria-label={t('collection.zip')}
-          onChange={(event) => {
-            choose(event.target.files);
-            event.target.value = '';
-          }}
-        />
-        {!!files.length && (
+        {!!chosen.picked.length && (
           <label className="field">
             <span>{t('collection.name')}</span>
             <input
@@ -274,14 +259,15 @@ function CollectionUpload({
               disabled={upload.isPending}
               onChange={(event) => setName(event.target.value)}
             />
-            <small>{t('collection.fileCount', { count: files.length })}</small>
+            <small>{t('collection.fileCount', { count: chosen.picked.length })}</small>
           </label>
         )}
+        <SkippedFiles files={skipped} />
         {upload.isPending && <p role="status">{progress}</p>}
         {upload.isError && <LoadError error={upload.error} />}
         <div className="edit-actions">
           <Button
-            disabled={!files.length || !name.trim() || upload.isPending}
+            disabled={!chosen.picked.length || !name.trim() || upload.isPending}
             onClick={() => upload.mutate()}
           >
             {t('collection.prepare')}
@@ -289,6 +275,30 @@ function CollectionUpload({
         </div>
       </div>
     </Dialog>
+  );
+}
+
+/** The files not uploaded or not read, each with why. */
+function SkippedFiles({ files }: { files: SkippedFile[] }) {
+  const { t } = useTranslation('documents');
+  const shown = files.filter((f) => f.reason !== 'hidden');
+  if (!shown.length) return null;
+  return (
+    <details className="collection-skipped">
+      <summary>{t('collection.skippedFiles', { count: shown.length })}</summary>
+      <ul>
+        {shown.slice(0, 200).map((f) => (
+          <li key={f.path}>
+            <span>{f.path}</span>
+            <small>
+              {t(`collection.skipReason.${f.reason}` as never, {
+                defaultValue: t('collection.skipReason.unsupported'),
+              })}
+            </small>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -306,8 +316,7 @@ function CollectionContents({
   const { t } = useTranslation('documents');
   const cache = useQueryClient();
   const [offset, setOffset] = useState(0),
-    [query, setQuery] = useState(''),
-    [product, setProduct] = useState('');
+    [query, setQuery] = useState('');
   const [failures, setFailures] = useState(false),
     [removals, setRemovals] = useState<string[]>([]);
   const [documentId, setDocumentId] = useState('');
@@ -315,14 +324,7 @@ function CollectionContents({
   const [tab, setTab] = useState<'documents' | 'summary' | 'search' | 'proposals' | 'tables'>(
     'documents',
   );
-  const key = [
-    ...collectionKeys.imported(projectId, importId),
-    offset,
-    query,
-    product,
-    failures,
-    directory,
-  ];
+  const key = [...collectionKeys.imported(projectId, importId), offset, query, failures, directory];
   const live = useRealtimeQuery(
     projectId,
     'document_collection',
@@ -333,8 +335,7 @@ function CollectionContents({
   );
   const read = useQuery({
     queryKey: key,
-    queryFn: () =>
-      collectionApi.read(projectId, importId, { offset, query, product, failures, directory }),
+    queryFn: () => collectionApi.read(projectId, importId, { offset, query, failures, directory }),
     refetchInterval: (q) =>
       liveInterval(
         live,
@@ -400,6 +401,7 @@ function CollectionContents({
           })}
         </p>
       )}
+      <SkippedFiles files={view.skipped ?? []} />
       {!!view.warnings?.length && (
         <details>
           <summary>{t('collection.warnings', { count: view.warnings.length })}</summary>
@@ -425,7 +427,7 @@ function CollectionContents({
               {t('collection.retryPrepare')}
             </Button>
           )}
-          {['uploaded', 'ready', 'failed'].includes(item.phase) && (
+          {['uploaded', 'ready', 'analyzing', 'failed'].includes(item.phase) && (
             <Button
               variant="secondary"
               disabled={action.isPending}
@@ -481,19 +483,6 @@ function CollectionContents({
                 }}
               />
             </label>
-            <select
-              aria-label={t('collection.product')}
-              value={product}
-              onChange={(event) => {
-                setProduct(event.target.value);
-                setOffset(0);
-              }}
-            >
-              <option value="">{t('collection.allProducts')}</option>
-              {view.products?.map((name) => (
-                <option key={name}>{name}</option>
-              ))}
-            </select>
             <label>
               <input
                 type="checkbox"
@@ -555,10 +544,20 @@ function CollectionContents({
                   <span>
                     <strong>{unit.title || unit.path}</strong>
                     <small>{unit.path}</small>
-                    {unit.metadata.synthetic && <small>{t('collection.synthetic')}</small>}
+                    {!!Object.keys(unit.metadata ?? {}).length && (
+                      <small className="collection-metadata">
+                        {Object.entries(unit.metadata)
+                          .filter(([name]) => name !== 'row_grouping')
+                          .slice(0, 4)
+                          .map(([name, value]) => `${name}: ${value}`)
+                          .join(' · ')}
+                      </small>
+                    )}
                   </span>
                   <small>
-                    {unit.document ? documentProgress(unit.document) : t('list.loading')}
+                    {unit.document
+                      ? documentProgress({ ...unit.document, queue_position: unit.queue_position })
+                      : t('list.loading')}
                   </small>
                 </button>
               </li>
@@ -668,7 +667,6 @@ function CollectionProposals({
         {list.data?.items.map((group: BundleProposal) => (
           <li key={group.id}>
             <strong>
-              {group.product} ·{' '}
               {String(
                 group.alternatives[0]?.value.label ||
                   group.alternatives[0]?.value.term ||
@@ -699,16 +697,10 @@ function CollectionProposals({
                       group.name,
                   )}
                   <small>{t('collection.evidence', { count: option.evidence.length })}</small>
-                  {option.sources?.some((source) => source.synthetic) && (
-                    <small>{t('collection.synthetic')}</small>
-                  )}
                   <small>
                     {option.sources
                       ?.slice(0, 5)
-                      .map(
-                        (source) =>
-                          `${source.path}${source.modified ? ` · ${source.modified}` : ''}${source.api_version ? ` · v${source.api_version}` : ''}`,
-                      )
+                      .map((source) => source.path)
                       .join(' / ')}
                   </small>
                 </span>
@@ -779,7 +771,6 @@ function CollectionSearch({
               <span>
                 <strong>{match.source?.path || match.name}</strong>
                 <small>{match.evidence.quote}</small>
-                {match.source?.synthetic && <small>{t('collection.synthetic')}</small>}
               </span>
             </button>
           </li>
@@ -853,6 +844,11 @@ function CollectionTables({
           ))}
         </select>
       </div>
+      {table?.grouping?.row_grouping && (
+        <p className="field-hint">
+          {t('collection.grouping')}: {table.grouping.row_grouping}
+        </p>
+      )}
       {rows.isError && <LoadError error={rows.error} onRetry={() => void rows.refetch()} />}
       <div className="collection-table">
         <table>
@@ -905,8 +901,8 @@ function CollectionSummary({
           conflicts: summary.data.summary.conflicts,
         })}
       </p>
-      <div className="collection-products">
-        {Object.entries(summary.data.summary.products).map(([name, count]) => (
+      <div className="collection-types">
+        {Object.entries(summary.data.summary.types ?? {}).map(([name, count]) => (
           <span key={name}>
             {name} · {count}
           </span>

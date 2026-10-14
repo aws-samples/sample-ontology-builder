@@ -170,7 +170,7 @@ export class McpEndpoint extends Construct {
           props.documents.arnForObjects(
             'projects/*/document-collections/*/imports/*/proposals.json',
           ),
-          props.documents.arnForObjects('projects/*/document-collections/*/imports/*/raw/*'),
+          props.documents.arnForObjects('projects/*/document-collections/*/imports/*/tables/*'),
         ],
       }),
     );

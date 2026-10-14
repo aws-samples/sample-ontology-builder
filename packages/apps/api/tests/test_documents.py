@@ -499,7 +499,7 @@ def test_a_scanned_page_is_read_once_so_a_run_cut_short_goes_on_from_where_it_wa
     analysis again reads none."""
     from application.documents import document_pipeline
 
-    monkeypatch.setattr(document_pipeline, "READ_WORKERS", 1)  # the pages in order
+    monkeypatch.setattr(document_pipeline, "PAGE_WORKERS", 1)  # the pages in order
     pipeline = documents_app.state.document_starter._pipeline
     read, failing = [], {"page": 2}
 

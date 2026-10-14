@@ -39,6 +39,7 @@ from application.projects.repository import STORED_LANGUAGES
 from application.projects.source_context_objects import material_key, missing
 from application.projects.source_store import SourceRepository
 from core.analysis.athena import QueryResult
+from core.documents.bundle_reading import METADATA_ONLY
 from core.documents.extract import (
     PROMPT_VERSION,
     Validated,
@@ -90,7 +91,13 @@ log = logging.getLogger(__name__)
 # (extract.extract_split). The batch before 2026-10-11, 14k, was cut at its 16k.
 BATCH_CHARS = 6_000
 BATCH_SEGMENTS = 8
-READ_WORKERS = 8
+# A document's pages read at once, each its own call (its text from its image, then the
+# page as a whole: ReadPages and AnalyzePages, app-stack.ts): documents are analyzed one
+# at a time (document_queue), so this is all the model is asked for documents at once.
+# 30, as the reference IDP pipeline's per-segment map. Each call reserves its input and
+# its maxTokens from the model's tokens-a-minute quota as it starts (core.bedrock), so
+# the page reading's ceiling is pages.PAGE_OUTPUT_TOKENS, not LONG_OUTPUT_TOKENS.
+PAGE_WORKERS = 30
 # The most pages (segments) a document may have: past it, it is refused by its code
 # before any page is read.
 MOST_PAGES = 300
@@ -148,11 +155,15 @@ def batches(segments: list[Segment]) -> list[list[int]]:
 def reading_notes(segments: list[Segment]) -> list[str]:
     """What the document's quality says once, as information: what was read as it is
     meant to be, and so is no reason for it to be partial. A Markdown file's pictures not
-    uploaded with it were read by their alt text, as the page reading was told."""
+    uploaded with it were read by their alt text, as the page reading was told; a page of
+    front matter alone (core.documents.bundle_reading) was read as that metadata."""
+    notes = []
+    if any(s.document_context.get("source_format") == METADATA_ONLY for s in segments):
+        notes.append("본문 없이 머리말(메타데이터)만 있는 페이지라 그 정보만 반영했습니다.")
     missing = {image.src for segment in segments for image in segment.referenced_images}
-    if not missing:
-        return []
-    return [f"이미지 {len(missing)}개는 함께 올라오지 않아 alt 텍스트만 반영했습니다."]
+    if missing:
+        notes.append(f"이미지 {len(missing)}개는 함께 올라오지 않아 alt 텍스트만 반영했습니다.")
+    return notes
 
 
 def _work_prefix(document: Document, version: int) -> str:
@@ -342,28 +353,30 @@ class DocumentPipeline:
         else:
             from core.documents.bundle_reading import read_bundle_document
 
-            bundle_reading = read_bundle_document(media_type, native) if document.source else None
+            bundle_reading = (
+                read_bundle_document(media_type, native, document.source.path)
+                if document.source
+                else None
+            )
             prepared = (
                 bundle_reading
                 if bundle_reading is not None
                 else prepare(document.name, media_type, native, image_sink=image_sink)
             )
         if document.source:
-            # A collection's file is read in its context: its product, audience and kind, and
-            # whether it is a synthetic example (the page reader is told; the screens and the
-            # answers' evidence say it from the source). Pictures it refers to are its
-            # segments' referenced_images, a note as for any Markdown file, not an issue.
+            # A collection's file is read in its context: where it was in its folder, what
+            # kind of file it is read as, and its own metadata (its front matter, a
+            # manifest's columns), each as given, none of it with a meaning of its own.
+            # Pictures it refers to are its segments' referenced_images, a note as for any
+            # Markdown file, not an issue.
             context = document.source
             for part in prepared.segments:
                 part.title = f"{context.title} · {part.title}"
                 part.document_context = {
                     **part.document_context,
-                    "product": context.product,
-                    "audience": context.audience,
+                    "path": context.path,
                     "document_type": context.document_type,
-                    "modified": context.modified,
-                    "api_version": context.api_version,
-                    "synthetic": context.synthetic,
+                    **{f"metadata.{k}": v for k, v in context.metadata.items()},
                 }
         if rendered is not None:
             native_first = media_type.endswith("spreadsheetml.sheet")
@@ -514,7 +527,8 @@ class DocumentPipeline:
         return {"index": segment.index, "read": True}
 
     def batches(self, event: dict[str, Any]) -> dict[str, Any]:
-        """Its segments, every page read, cut into the batches the extraction reads."""
+        """Its segments, every page read, cut into the batches the extraction reads, and
+        the pages to read as a whole before it (each its own call, many at once)."""
         document = self._document(event)
         segments = [
             load_segment(self.files, document.project_id, document.id, i, document.content_version)
@@ -525,32 +539,46 @@ class DocumentPipeline:
                 update={"stage": "extract", "segments": len(segments), "extracted": 0}
             )
         )
+        cut = batches(segments)
+        schema = self._schema_segments(document, event["version"], [i for b in cut for i in b])
         return {
             "project_id": document.project_id,
             "document_id": document.id,
             "version": event["version"],
-            "batches": [
-                {"number": n, "segments": b} for n, b in enumerate(batches(segments), start=1)
-            ],
+            "batches": [{"number": n, "segments": b} for n, b in enumerate(cut, start=1)],
+            "pages": [i for b in cut for i in b if i not in schema],
         }
+
+    def _schema_segments(self, document: Document, version: int, segments: list[int]) -> set[int]:
+        """The segments of a schema material read from its rows (exact, typed evidence):
+        no page or extraction call reads them."""
+        purpose = self.material_purpose(document.project_id, document.id)
+        if not purpose:
+            return set()
+        try:
+            return set(json.loads(self.files.get_json(_schema_segments_key(document, version))))
+        except Exception as error:
+            # Documents already in flight before automatic reading have no manifest.
+            if not missing(error):
+                raise
+            return set(segments) if purpose == "schema" else set()
+
+    def analyze_page(self, event: dict[str, Any]) -> dict[str, Any]:
+        """One page read as a whole (its pictures included), before its batch is
+        extracted: the state machine's AnalyzePages, many at once. A page read already is
+        not read again (asked twice, or a run cut short and asked again)."""
+        document = self._document(event)
+        segment = load_segment(
+            self.files, document.project_id, document.id, event["index"], document.content_version
+        )
+        if segment.analysis is not None or not segment.text.strip():
+            return {"index": segment.index, "read": False}
+        self._read_pages(document, [segment])
+        return {"index": segment.index, "read": True}
 
     def extract(self, event: dict[str, Any]) -> dict[str, Any]:
         document = self._document(event)
-        purpose = self.material_purpose(document.project_id, document.id)
-        schema_segments: set[int] = set()
-        if purpose:
-            try:
-                schema_segments.update(
-                    json.loads(
-                        self.files.get_json(_schema_segments_key(document, event["version"]))
-                    )
-                )
-            except Exception as error:
-                # Documents already in flight before automatic reading have no manifest.
-                if not missing(error):
-                    raise
-                if purpose == "schema":
-                    schema_segments.update(event["segments"])
+        schema_segments = self._schema_segments(document, event["version"], event["segments"])
         reference_segments = [i for i in event["segments"] if i not in schema_segments]
         if not reference_segments:
             # Schema rows already carry exact, typed evidence. No page/model extraction.
@@ -1104,6 +1132,12 @@ class DocumentPipeline:
             return {"stale": document.id}
         return {"failed": document.id}
 
+    def _page(self, event: dict[str, Any], index: int) -> None:
+        try:
+            self.analyze_page({**event, "index": index})
+        except Exception:
+            log.exception("page reading failed; its batch reads it again")
+
     def _each(self, batch: dict[str, Any]) -> dict[str, Any]:
         """A batch extracted, or failed alone, as the state machine's Map catches it."""
         try:
@@ -1126,7 +1160,7 @@ class DocumentPipeline:
         try:
             prepared = self.prepare(ids)
             # As the state machine's ReadPages, one page an item.
-            with ThreadPoolExecutor(max_workers=READ_WORKERS) as pool:
+            with ThreadPoolExecutor(max_workers=PAGE_WORKERS) as pool:
                 list(
                     pool.map(
                         lambda i: self.read_page({**ids, "index": i, "reader": prepared["reader"]}),
@@ -1134,6 +1168,14 @@ class DocumentPipeline:
                     )
                 )
             cut = self.batches({**ids, **prepared})
+            # As the state machine's AnalyzePages, one page an item: one it could not
+            # read is read again by its batch, or fails that batch alone.
+            with ThreadPoolExecutor(max_workers=PAGE_WORKERS) as pool:
+                list(
+                    pool.map(
+                        lambda i: self._page({**ids, "version": cut["version"]}, i), cut["pages"]
+                    )
+                )
             with ThreadPoolExecutor(max_workers=EXTRACT_WORKERS) as pool:
                 list(pool.map(lambda b: self._each({**cut, **b}), cut["batches"]))
             self.publish(cut)
@@ -1143,8 +1185,22 @@ class DocumentPipeline:
 
 
 class InlineDocumentStarter:
+    """Local runs and tests: a document waits its turn in the in-process queue, analyzed
+    one at a time in the order asked (document_queue.InlineDocumentQueue)."""
+
     def __init__(self, pipeline: DocumentPipeline) -> None:
+        from application.documents.document_queue import InlineDocumentQueue
+
         self._pipeline = pipeline
+        self.queue = InlineDocumentQueue(pipeline.documents, lambda d: self._pipeline.run(d))
+
+    def ticket(self) -> int:
+        return self.queue.tickets(1)[0]
+
+    def serving(self) -> int:
+        return self.queue.serving()
 
     def start(self, document: Document) -> None:
-        self._pipeline.run(document)
+        from application.documents.document_queue import job_of
+
+        self.queue.send([job_of(document)])

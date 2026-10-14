@@ -36,7 +36,16 @@ from core.query.answer import MOST_PARTS
 WORKER_TIMEOUT_SECONDS = 900  # the AnalysisWorker Lambda: questions and comparisons
 API_TIMEOUT_SECONDS = 29  # the API Lambda: a request, as a knowledge change's decision
 PIPELINE_TIMEOUT_SECONDS = 7200  # one analysis, CSV import or document
-COLLECTION_TIMEOUT_SECONDS = 172800  # a collection of individually bounded document jobs
+# One stage of a collection import (preparing it, queuing its documents, finishing it):
+# a worker run or two (app-stack.ts DocumentCollection).
+COLLECTION_TIMEOUT_SECONDS = 3600
+# One turn of the analysis queue: a document's analysis and the turn's own begin and end
+# (app-stack.ts DocumentQueue).
+QUEUE_TURN_TIMEOUT_SECONDS = 9000
+# How long a document may wait its turn in the analysis queue: the queue's own message
+# retention (SQS's most, 14 days). Documents are analyzed one at a time, so a
+# collection's analysis lasts as long as its documents' turns.
+QUEUE_TIMEOUT_SECONDS = 1209600
 # An analysis's link and its publish, each run again while it says "continue"
 # (round_reads.py), one worker invocation a round: this many rounds at most of each. Both
 # fit the pipeline's timeout with a quarter hour left for the stages around them (prepare,
@@ -54,6 +63,7 @@ PARTS_AT_ONCE = 2
 # run and each turn of the parts before it: its deadline is that many runs and its own.
 PART_WAITING_DEADLINE = QUESTION_DEADLINE * (2 + (MOST_PARTS - 1) // PARTS_AT_ONCE)
 PIPELINE_DEADLINE = timedelta(seconds=PIPELINE_TIMEOUT_SECONDS) + timedelta(minutes=10)
+QUEUE_DEADLINE = timedelta(seconds=QUEUE_TIMEOUT_SECONDS) + timedelta(minutes=10)
 # A document's upload URL lasts an hour (documents.URL_TTL_S).
 UPLOAD_DEADLINE = timedelta(hours=1) + timedelta(minutes=10)
 
@@ -61,6 +71,8 @@ UPLOAD_DEADLINE = timedelta(hours=1) + timedelta(minutes=10)
 # the screen says in its own words.
 DEADLINE_PASSED = "job.deadline_passed"
 START_FAILED = "job.start_failed"
+# A queued document whose collection import was cancelled or failed before its turn.
+CANCELLED = "job.cancelled"
 
 log = logging.getLogger(__name__)
 
@@ -107,7 +119,9 @@ def run(found: AnalysisRun, now: datetime) -> AnalysisRun:
 def document(found: Document, now: datetime) -> Document:
     """A document processing past its deadline, or never completed after its upload."""
     since = found.started_at or found.uploaded_at
-    processing = found.status == "processing" and _past(since, PIPELINE_DEADLINE, now)
+    # Waiting its turn, it has not begun: its deadline is the queue's.
+    deadline = PIPELINE_DEADLINE if found.queue_ticket is None else QUEUE_DEADLINE
+    processing = found.status == "processing" and _past(since, deadline, now)
     unfinished = found.status == "uploaded" and _past(found.uploaded_at, UPLOAD_DEADLINE, now)
     if processing or unfinished:
         return found.model_copy(update={"status": "failed", "error": DEADLINE_PASSED})

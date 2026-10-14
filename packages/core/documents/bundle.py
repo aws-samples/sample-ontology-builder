@@ -1,27 +1,40 @@
-"""Bounded document bundles: preserve paths and evidence, infer units from structure."""
+"""A folder of documents as it was uploaded, one file at a time: its paths kept as the
+folder's structure, its manifests and tables found by what they contain.
+
+No folder, file or column name means anything by itself. A path is where a file was;
+the screens show it as a tree. A CSV or JSON file whose column (or key) holds the paths of
+the folder's own files is a manifest: its other columns become those files' metadata,
+whatever they are called. YAML front matter is a Markdown file's own metadata. Archives
+are not opened: a person unpacks one and uploads the folder.
+"""
 
 import csv
 import hashlib
 import io
 import json
 import re
-import stat
-import struct
 import unicodedata
-import zipfile
-import zlib
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import date, datetime
+from math import ceil
 from pathlib import PurePosixPath
-from urllib.parse import urlparse
+from typing import Any
 
 import yaml
 from yaml.events import AliasEvent
 
+# Files one import may list, and the most one file may be (each is uploaded on its own,
+# its length signed into its upload link: adapters.persistence.document_store).
 MAX_FILES = 5000
-MAX_BYTES = 256 * 1024**2
-MAX_FILE_BYTES = 32 * 1024**2
-MAX_ARCHIVE_BYTES = 128 * 1024**2
-CASE_MEDIA = "application/vnd.knoria.case+json"
+MAX_FILE_BYTES = 500 * 1024**2
+# A file read whole to learn what it is (its front matter, whether it lists the folder's
+# files, whether an API specification): larger ones are taken by their type alone.
+INSPECT_BYTES = 32 * 1024**2
+# A CSV the model also reads as a document, its rows as text. One past it is kept as a
+# table for calculation only: its rows would be more pages than a document may have
+# (document_pipeline.MOST_PAGES of prepare.MAX_SECTION_CHARS).
+TABLE_DOCUMENT_BYTES = 1024**2
 TEXT_TYPES = {
     ".md": "text/markdown",
     ".txt": "text/plain",
@@ -41,6 +54,18 @@ TEXT_TYPES = {
     ".yaml": "application/yaml",
     ".yml": "application/yaml",
 }
+# Read only to find a manifest in it; never a document of its own.
+LISTING_TYPES = {".json"}
+# Never opened: unpacked by the person, the folder uploaded instead.
+ARCHIVES = {".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst", ".jar"}
+# A document's free-form metadata: string keys and values, bounded.
+METADATA_KEYS = 40
+METADATA_KEY_CHARS = 80
+METADATA_VALUE_CHARS = 1000
+METADATA_BYTES = 8 * 1024
+# A manifest's path column: at least this share of its filled values are the folder's files.
+MANIFEST_SHARE = 0.9
+_IMAGE_REFERENCE = re.compile(rb"(?:!\[[^\]]*\]\(|<img\b)")
 
 
 def path_of(value: str) -> str:
@@ -56,6 +81,14 @@ def path_of(value: str) -> str:
     ):
         raise ValueError("Invalid bundle path")
     return path
+
+
+def suffix_of(path: str) -> str:
+    return PurePosixPath(path).suffix.lower()
+
+
+def digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 class LimitedLoader(yaml.SafeLoader):
@@ -78,132 +111,106 @@ def yaml_object(text: str) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-def digest(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+# The listing: what a person picked, before any file is uploaded.
+
+
+@dataclass(frozen=True)
+class Listed:
+    path: str
+    size: int
+
+
+@dataclass
+class Listing:
+    files: list[Listed]
+    skipped: list[dict[str, str]]
+
+
+def listing(entries: list[tuple[str, int]]) -> Listing:
+    """The files of a picked folder to upload, each by its path in the folder, and those
+    not uploaded with why. A folder picker names the folder itself first; that shared
+    root is not part of any path."""
+    if not entries:
+        raise ValueError("Choose a folder with files")
+    if len(entries) > MAX_FILES:
+        raise ValueError(f"A collection may list at most {MAX_FILES} files")
+    paths = []
+    for raw, size in entries:
+        try:
+            paths.append((path_of(raw), size))
+        except ValueError as error:
+            raise ValueError(f"Invalid file path: {raw[:200]}") from error
+    roots = {p.split("/", 1)[0] for p, _ in paths}
+    if len(roots) == 1 and all("/" in p for p, _ in paths):
+        paths = [(p.split("/", 1)[1], size) for p, size in paths]
+    if len({p for p, _ in paths}) != len(paths):
+        raise ValueError("Two files have the same path")
+    files, skipped = [], []
+    for path, size in sorted(paths):
+        if type(size) is not int or size < 0:
+            raise ValueError(f"Invalid file size: {path}")
+        suffix = suffix_of(path)
+        if any(part.startswith(".") or part == "__MACOSX" for part in path.split("/")):
+            skipped.append({"path": path, "reason": "hidden"})
+        elif suffix in ARCHIVES:
+            skipped.append({"path": path, "reason": "archive"})
+        elif size > MAX_FILE_BYTES:
+            skipped.append({"path": path, "reason": "too_large"})
+        elif suffix not in TEXT_TYPES and suffix not in LISTING_TYPES:
+            skipped.append({"path": path, "reason": "unsupported"})
+        else:
+            files.append(Listed(path, size))
+    if not files:
+        raise ValueError("No file in this folder can be read")
+    return Listing(files, skipped)
+
+
+# Inspection: the uploaded files, each read whole only when it is small.
+
+
+@dataclass(frozen=True)
+class Stored:
+    """A file of the folder as it was uploaded: its path, size and content digest."""
+
+    path: str
+    size: int
+    sha256: str
+
+
+Read = Callable[[str], bytes]
 
 
 @dataclass
 class Unit:
     path: str
-    data: bytes
     media_type: str
+    file_sha256: str
+    size: int
     title: str = ""
-    metadata: dict = field(default_factory=dict)
-    inputs: list[str] = field(default_factory=list)
+    document_type: str = "document"
+    metadata: dict[str, str] = field(default_factory=dict)
+    referenced_media: bool = False
 
     @property
     def sha256(self) -> str:
-        # Interpretation metadata changing matters even when the body is unchanged.
-        return digest(self.data + json.dumps(self.metadata, sort_keys=True, default=str).encode())
+        # What the document is read from: its bytes and what it is said to be. Metadata
+        # changing matters even when the body is unchanged.
+        said = {
+            "title": self.title,
+            "document_type": self.document_type,
+            "metadata": self.metadata,
+        }
+        return digest((self.file_sha256 + "\n" + json.dumps(said, sort_keys=True)).encode())
 
 
 @dataclass
 class Bundle:
-    files: dict[str, bytes]
     units: list[Unit]
     skipped: list[dict[str, str]]
     warnings: list[str]
-    tables: list[dict]
-
-
-# A ZIP's central directory, at most: every entry it may list (MAX_FILES * 3) with a
-# path of its longest and room for extra fields. ZipFile reads the whole directory into
-# objects before any entry is looked at: an archive of 128 MiB of empty entries would be
-# millions of them.
-MAX_DIRECTORY_BYTES = MAX_FILES * 3 * 1536
-# Bit 11 of an entry's flags: its name is UTF-8. Without it the name is the archiver's
-# code page: CP437 by the format, though Korean Windows writes CP949 and macOS UTF-8.
-_UTF8_NAME = 0x800
-
-
-def _directory_size(body: bytes) -> int:
-    """The central directory's size its end record states (the last 64 KiB hold it)."""
-    tail = body[-(65535 + 22) :]
-    at = tail.rfind(b"PK\x05\x06")
-    if at < 0 or len(tail) - at < 22:
-        raise ValueError("Cannot read ZIP archive")
-    entries, size = struct.unpack("<HI", tail[at + 10 : at + 16])
-    if entries == 0xFFFF or size == 0xFFFFFFFF:
-        # ZIP64: never needed within these bounds, and its own record would be read.
-        raise ValueError("ZIP64 archives are not supported; split the archive")
-    return int(size)
-
-
-def _name(item: zipfile.ZipInfo) -> str:
-    """An entry's name as its archiver wrote it."""
-    if item.flag_bits & _UTF8_NAME:
-        return item.filename
-    raw = item.filename.encode("cp437")
-    for encoding in ("utf-8", "cp949"):
-        try:
-            return raw.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return item.filename
-
-
-def unpack(data: bytes) -> tuple[dict[str, bytes], list[dict[str, str]]]:
-    if len(data) > MAX_ARCHIVE_BYTES:
-        raise ValueError("Archive exceeds 128 MiB")
-    files: dict[str, bytes] = {}
-    skipped: list[dict[str, str]] = []
-    expanded = 0
-    entries = 0
-
-    def read_archive(body: bytes, depth: int, parent: str = "") -> None:
-        nonlocal expanded, entries
-        if _directory_size(body) > MAX_DIRECTORY_BYTES:
-            raise ValueError("Too many archive entries")
-        try:
-            archive = zipfile.ZipFile(io.BytesIO(body))
-        except zipfile.BadZipFile as error:
-            raise ValueError("Cannot read ZIP archive") from error
-        with archive:
-            for item in archive.infolist():
-                if item.is_dir():
-                    continue
-                entries += 1
-                if entries > MAX_FILES * 3:
-                    raise ValueError("Too many archive entries")
-                path = path_of(_name(item))
-                if depth and str(PurePosixPath(parent).parent) != ".":
-                    path = path_of(str(PurePosixPath(parent).parent / path))
-                if any(part.startswith(".") or part == "__MACOSX" for part in path.split("/")):
-                    skipped.append({"path": path, "reason": "hidden"})
-                    continue
-                if stat.S_ISLNK(item.external_attr >> 16) or item.flag_bits & 1:
-                    raise ValueError("Links and encrypted ZIP entries are not supported")
-                if item.file_size > MAX_FILE_BYTES or item.file_size > max(
-                    1_000_000, item.compress_size * 200
-                ):
-                    raise ValueError("Archive entry exceeds its expansion bound")
-                expanded += item.file_size
-                if expanded > MAX_BYTES:
-                    raise ValueError("Expanded archive exceeds 256 MiB")
-                try:
-                    content = archive.read(item)
-                except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError) as error:
-                    # A bad CRC, a size other than declared, or a method not supported.
-                    raise ValueError(f"Cannot read archive entry: {path}") from error
-                if path.lower().endswith(".zip"):
-                    if depth >= 1:
-                        skipped.append({"path": path, "reason": "nested_archive"})
-                        continue
-                    read_archive(content, depth + 1, path)
-                    skipped.append({"path": path, "reason": "archive_expanded"})
-                    continue
-                previous = files.get(path)
-                if previous is not None:
-                    if previous != content:
-                        raise ValueError(f"Different files occupy the same path: {path}")
-                    skipped.append({"path": path, "reason": "duplicate_archive_member"})
-                else:
-                    files[path] = content
-                    if len(files) > MAX_FILES:
-                        raise ValueError("A bundle may contain at most 5000 files")
-
-    read_archive(data, 0)
-    return files, skipped
+    # The CSV files kept as tables (their rows read for calculation), manifests included.
+    tables: list[str]
+    manifests: list[str]
 
 
 def frontmatter(data: bytes) -> tuple[dict, str]:
@@ -218,36 +225,42 @@ def frontmatter(data: bytes) -> tuple[dict, str]:
     return yaml_object(match[1]), text[match.end() :]
 
 
-def metadata_of(path: str, data: bytes, declared: dict) -> dict:
-    head = frontmatter(data)[0] if path.endswith(".md") else {}
-    parts = PurePosixPath(path).parts
-    metadata = {
-        "title": declared.get("title") or head.get("title") or PurePosixPath(path).stem,
-        "product": declared.get("serviceGroup")
-        or head.get("serviceGroup")
-        or (parts[1] if len(parts) > 2 else ""),
-        "audience": parts[0] if parts[0] in {"admin", "dev", "partner"} else "",
-        "document_type": declared.get("docType") or head.get("type") or "article",
-        "source_url": declared.get("sourceUrl") or "",
-        "modified": str(declared.get("lastmod") or head.get("lastmod") or ""),
-        "date": str(declared.get("date") or head.get("date") or ""),
-        "description": declared.get("description") or head.get("description") or "",
-        "aliases": [a for a in head.get("aliases", []) if isinstance(a, str) and a.strip()]
-        if isinstance(head.get("aliases"), list)
-        else [],
-        "api_spec": declared.get("apiSpec") or "",
-        "synthetic": "synthetic" in path.lower(),
-        "referenced_media": bool(re.search(rb"(?:!\[[^\]]*\]\(|<img\b|image-block)", data))
-        if path.endswith((".md", ".html"))
-        else False,
-    }
-    if metadata["source_url"] and urlparse(str(metadata["source_url"])).scheme not in {
-        "https",
-        "http",
-    }:
-        raise ValueError("Document source URL must be HTTP(S)")
-    # Do not preserve unbounded template configuration as document context.
-    return json.loads(json.dumps(metadata, default=str))
+def _text(value: Any) -> str:
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int | float):
+        return str(value)
+    if isinstance(value, datetime | date):
+        return value.isoformat()
+    if value is None:
+        return ""
+    if isinstance(value, list) and all(
+        isinstance(v, str | int | float | bool | date) or v is None for v in value
+    ):
+        return ", ".join(t for v in value if (t := _text(v)))
+    return json.dumps(value, ensure_ascii=False, default=str, separators=(",", ":"))
+
+
+def bounded(values: dict[Any, Any]) -> dict[str, str]:
+    """Free-form metadata as strings, bounded: the keys first given kept, each value cut
+    to its length, nothing empty and nothing past the whole's size."""
+    kept: dict[str, str] = {}
+    size = 2
+    for key, value in values.items():
+        name = " ".join(str(key).split())[:METADATA_KEY_CHARS]
+        text = _text(value)
+        if len(text) > METADATA_VALUE_CHARS:
+            text = text[: METADATA_VALUE_CHARS - 1] + "…"
+        if not name or not text or name in kept:
+            continue
+        cost = len(json.dumps({name: text}, ensure_ascii=False).encode())
+        if len(kept) >= METADATA_KEYS or size + cost > METADATA_BYTES:
+            break
+        kept[name] = text
+        size += cost
+    return kept
 
 
 def csv_text(data: bytes) -> str:
@@ -262,8 +275,9 @@ def csv_text(data: bytes) -> str:
 
 
 def csv_rows(data: bytes) -> tuple[list[str], list[dict[str, str]]]:
-    if len(data) > MAX_FILE_BYTES:
-        raise ValueError("CSV exceeds file bound")
+    """A small CSV's columns and rows, read whole (a manifest, a table document)."""
+    if len(data) > INSPECT_BYTES:
+        raise ValueError("CSV exceeds the size read whole")
     reader = csv.DictReader(io.StringIO(csv_text(data), newline=""))
     try:
         fields = reader.fieldnames or []
@@ -279,181 +293,197 @@ def csv_rows(data: bytes) -> tuple[list[str], list[dict[str, str]]]:
     return fields, rows
 
 
-def case_units(
-    files: dict[str, bytes],
-) -> tuple[list[Unit], set[str], list[dict], list[str]]:
-    # Detect a relational export by its columns, not a vendor folder name.
-    csvs: dict[str, tuple[list[str], list[dict[str, str]]]] = {}
-    unread: list[str] = []
-    for p, b in files.items():
-        if p.lower().endswith(".csv") and PurePosixPath(p).name != "_manifest.csv":
+def _records(path: str, data: bytes) -> list[dict[str, Any]]:
+    """A listing's records: a CSV's rows, or a JSON array of objects (alone, or the one
+    array its top-level object holds)."""
+    if suffix_of(path) == ".csv":
+        return list(csv_rows(data)[1])
+    try:
+        value = json.loads(data.decode("utf-8-sig"))
+    except (UnicodeDecodeError, ValueError, RecursionError) as error:
+        raise ValueError("Cannot read JSON") from error
+    if isinstance(value, dict):
+        arrays = [v for v in value.values() if isinstance(v, list)]
+        value = arrays[0] if len(arrays) == 1 else []
+    if not isinstance(value, list) or len(value) > 100_000:
+        return []
+    return [v for v in value if isinstance(v, dict)]
+
+
+def _resolver(paths: set[str], listing_path: str) -> Callable[[Any], str | None]:
+    """A value as one of the folder's files: as written, or relative to the listing."""
+    beside = PurePosixPath(listing_path).parent
+
+    def resolve(value: Any) -> str | None:
+        if not isinstance(value, str) or not value.strip() or len(value) > 1000:
+            return None
+        text = value.strip()
+        while text.startswith(("./", "/")):
+            text = text[1:] if text.startswith("/") else text[2:]
+        for candidate in (text, str(beside / text)):
             try:
-                csvs[p] = csv_rows(b)
-            except ValueError as error:
-                # Not a table to calculate from, nor one of a case export: still a file.
-                unread.append(f"{p}: {error}")
-    cases = [
-        p
-        for p, (cols, _) in csvs.items()
-        if {"Case__r.CaseNumber", "Case__r.Subject", "Case__r.Description__c"} <= set(cols)
-    ]
-    comments = [
-        p
-        for p, (cols, _) in csvs.items()
-        if {"Case__r.CaseNumber", "CommentBody__c", "CreatedDate", "Id"} <= set(cols)
-    ]
-    units: list[Unit] = []
-    used: set[str] = set()
-    tables = [
-        {"path": p, "columns": cols, "rows": len(rows), "sha256": digest(files[p])}
-        for p, (cols, rows) in csvs.items()
-    ]
-    for case_path in cases:
-        parent = PurePosixPath(case_path).parent
-        related = [p for p in comments if PurePosixPath(p).parent == parent]
-        summaries = [
-            p
-            for p, (cols, _) in csvs.items()
-            if PurePosixPath(p).parent == parent and {"CaseNumber", "SourceRecordId"} <= set(cols)
-        ]
-        if len(related) != 1 or len(summaries) > 1:
-            raise ValueError("Case export requires one unambiguous comments table per folder")
-        comment_path = related[0]
-        by_id: dict[str, tuple[int, dict]] = {}
-        for row_number, row in enumerate(csvs[case_path][1], 2):
-            key = row["Case__r.CaseNumber"].strip()
-            if not key or key in by_id:
-                raise ValueError("Case numbers must be unique and nonempty")
-            by_id[key] = (row_number, row)
-        attached: dict[str, list[dict]] = {k: [] for k in by_id}
-        comment_ids = set()
-        for row_number, row in enumerate(csvs[comment_path][1], 2):
-            if not row["Id"] or row["Id"] in comment_ids:
-                raise ValueError("Comment IDs must be unique and nonempty")
-            comment_ids.add(row["Id"])
-            key = row["Case__r.CaseNumber"].strip()
-            if key not in by_id:
-                raise ValueError("A comment refers to a case outside this export")
-            attached[key].append({"row": row_number, "values": row})
-        summary_rows = {}
-        if summaries:
-            for row_number, row in enumerate(csvs[summaries[0]][1], 2):
-                key = row["CaseNumber"].strip()
-                if key not in by_id or key in summary_rows:
-                    raise ValueError("Summary case numbers do not match the cases table")
-                summary_rows[key] = {"row": row_number, "values": row}
-        inputs = [case_path, comment_path, *summaries]
-        used.update(inputs)
-        for key, (row_number, row) in by_id.items():
-            events = sorted(
-                attached[key],
-                key=lambda item: (item["values"]["CreatedDate"], item["values"]["Id"], item["row"]),
-            )
-            body = {
-                "case_number": key,
-                "case": {"row": row_number, "values": row},
-                "comments": events,
-                "summary": summary_rows.get(key),
-                "sources": {p: digest(files[p]) for p in inputs},
-                "case_file": case_path,
-                "comments_file": comment_path,
-                "summary_file": summaries[0] if summaries else "",
-            }
-            unit_path = str(parent / "cases" / (re.sub(r"[^a-zA-Z0-9_-]", "_", key) + ".case.json"))
-            metadata = {
-                "title": row["Case__r.Subject"],
-                "product": row.get("Case__r.Category__c", ""),
-                "document_type": "support_case",
-                "synthetic": any("synthetic" in p.lower() for p in inputs),
-                "case_number": key,
-                "source_record_id": summary_rows.get(key, {})
-                .get("values", {})
-                .get("SourceRecordId", ""),
-            }
-            units.append(
-                Unit(
-                    unit_path,
-                    json.dumps(body, ensure_ascii=False).encode(),
-                    CASE_MEDIA,
-                    str(metadata["title"]),
-                    metadata,
-                    inputs,
-                )
-            )
-    return units, used, tables, [f"CSV not read as a table: {u}" for u in unread]
-
-
-def inspect(data: bytes) -> Bundle:
-    files, skipped = unpack(data)
-    # A folder picker includes its root; manifests commonly refer to paths beneath it.
-    roots = {p.split("/")[0] for p in files}
-    if len(roots) == 1 and all("/" in p for p in files):
-        root = next(iter(roots))
-        # Preserve meaningful site audience roots when a single audience is uploaded.
-        if root not in {"admin", "dev", "partner"}:
-            files = {p.split("/", 1)[1]: b for p, b in files.items()}
-    declared: dict[str, dict] = {}
-    for p, body in files.items():
-        if PurePosixPath(p).name != "_manifest.csv":
-            continue
-        _, rows = csv_rows(body)
-        for row in rows:
-            if "file" not in row:
+                path = path_of(candidate)
+            except ValueError:
                 continue
-            target = path_of(row["file"])
-            if target not in files:
-                alternate = str(PurePosixPath(p).parent / target)
-                if alternate in files:
-                    target = alternate
-                else:
-                    raise ValueError(f"Manifest refers to missing file: {target}")
-            if target in declared and declared[target] != row:
-                raise ValueError(f"Conflicting metadata for {target}")
-            declared[target] = row
-    units, used, tables, warnings = case_units(files)
-    for path, body in sorted(files.items()):
-        if path in used:
-            continue
-        name = PurePosixPath(path).name
-        suffix = PurePosixPath(path).suffix.lower()
-        if name == "_manifest.csv" or (
-            name.lower() == "readme.md" and declared and path not in declared
+            if path in paths and path != listing_path:
+                return path
+        return None
+
+    return resolve
+
+
+def manifest_entries(
+    path: str, data: bytes, paths: set[str]
+) -> tuple[str, dict[str, dict[str, str]], int] | None:
+    """When the file lists the folder's own files: the column naming them, each listed
+    file's metadata (its record's other columns, whatever they are called), and how many
+    records named none.
+
+    The column is one whose filled values are files of the folder, at least
+    MANIFEST_SHARE of them and two (one, for a file of one record); of those, the one
+    naming most, the first of those tied. None when no column is."""
+    try:
+        records = _records(path, data)
+    except ValueError:
+        return None
+    if not records:
+        return None
+    resolve = _resolver(paths, path)
+    columns = list(dict.fromkeys(k for record in records for k in record))
+    best: tuple[int, str] | None = None
+    for column in columns:
+        filled = [r[column] for r in records if _text(r.get(column))]
+        named = sum(resolve(v) is not None for v in filled)
+        if (
+            filled
+            and named >= ceil(MANIFEST_SHARE * len(filled))
+            and (named >= 2 or len(records) == 1)
+            and (best is None or named > best[0])
         ):
-            skipped.append({"path": path, "reason": "catalog_metadata"})
+            best = (named, column)
+    if best is None:
+        return None
+    column = best[1]
+    entries: dict[str, dict[str, str]] = {}
+    unnamed = 0
+    for record in records:
+        target = resolve(record.get(column))
+        if target is None:
+            unnamed += 1
+            continue
+        kept = entries.setdefault(target, {})
+        for key, value in bounded({k: v for k, v in record.items() if k != column}).items():
+            kept.setdefault(key, value)
+    return column, entries, unnamed
+
+
+def _title(metadata: dict[str, str], path: str) -> str:
+    """A document's title: the one its metadata gives, else its file name."""
+    for key, value in metadata.items():
+        if key.casefold() == "title":
+            return value
+    return PurePosixPath(path).stem
+
+
+def inspect(files: list[Stored], read: Read) -> Bundle:
+    """What each uploaded file is: a document (with its metadata), a table, a manifest,
+    or skipped with why. `read` returns a file's bytes; it is called only for a file of
+    at most INSPECT_BYTES whose contents decide what it is."""
+    paths = {f.path for f in files}
+    if len(paths) != len(files) or len(files) > MAX_FILES:
+        raise ValueError("Bundle file count or identity is invalid")
+    ordered = sorted(files, key=lambda f: f.path)
+    skipped: list[dict[str, str]] = []
+    warnings: list[str] = []
+    declared: dict[str, dict[str, str]] = {}
+    manifests: list[str] = []
+    for f in ordered:
+        if suffix_of(f.path) not in {".csv", *LISTING_TYPES} or f.size > INSPECT_BYTES:
+            continue
+        found = manifest_entries(f.path, read(f.path), paths)
+        if found is None:
+            continue
+        column, entries, unnamed = found
+        manifests.append(f.path)
+        if unnamed:
+            warnings.append(
+                f"{f.path}: {unnamed} record(s) name no file of this folder in '{column}'."
+            )
+        for target, said in entries.items():
+            kept = declared.setdefault(target, {})
+            for key, value in said.items():
+                if kept.setdefault(key, value) != value:
+                    warnings.append(
+                        f"{f.path}: '{key}' of {target} differs from an earlier listing; "
+                        "the earlier value is kept."
+                    )
+    units: list[Unit] = []
+    tables: list[str] = []
+    for f in ordered:
+        suffix = suffix_of(f.path)
+        if f.path in manifests:
+            skipped.append({"path": f.path, "reason": "manifest"})
+            if suffix == ".csv":
+                tables.append(f.path)
             continue
         media = TEXT_TYPES.get(suffix)
-        if not media:
-            skipped.append({"path": path, "reason": "unsupported"})
+        if media is None:
+            skipped.append({"path": f.path, "reason": "unsupported"})
             continue
-        if suffix in {".md", ".txt", ".html", ".htm"} and not body.strip():
-            skipped.append({"path": path, "reason": "empty_document"})
-            continue
-        metadata = metadata_of(path, body, declared.get(path, {}))
-        if suffix in {".yaml", ".yml"}:
+        own: dict[str, Any] = {}
+        document_type = "document"
+        referenced = False
+        title = ""
+        if suffix == ".csv":
+            tables.append(f.path)
+            document_type = "table"
+            if f.size > TABLE_DOCUMENT_BYTES:
+                skipped.append({"path": f.path, "reason": "table_only"})
+                continue
+        elif suffix in {".md", ".txt", ".html", ".htm"} and f.size <= INSPECT_BYTES:
+            body = read(f.path)
+            if not body.strip():
+                skipped.append({"path": f.path, "reason": "empty_document"})
+                continue
+            if suffix == ".md":
+                try:
+                    own = frontmatter(body)[0]
+                except ValueError:
+                    warnings.append(f"{f.path}: its front matter could not be read.")
+            referenced = suffix != ".txt" and bool(_IMAGE_REFERENCE.search(body))
+        elif suffix in {".yaml", ".yml"}:
+            if f.size > INSPECT_BYTES:
+                skipped.append({"path": f.path, "reason": "configuration"})
+                continue
             try:
-                spec = yaml_object(body.decode("utf-8-sig"))
-            except ValueError:
-                skipped.append({"path": path, "reason": "unreadable_yaml"})
+                spec = yaml_object(read(f.path).decode("utf-8-sig"))
+            except ValueError, UnicodeDecodeError:
+                skipped.append({"path": f.path, "reason": "unreadable_yaml"})
                 continue
             if not (spec.get("openapi") or spec.get("swagger")):
-                skipped.append({"path": path, "reason": "configuration"})
+                skipped.append({"path": f.path, "reason": "configuration"})
                 continue
-            metadata.update(
-                document_type="api_spec",
-                title=spec.get("info", {}).get("title", name),
-                api_version=str(spec.get("info", {}).get("version", "")),
+            info = spec.get("info") if isinstance(spec.get("info"), dict) else {}
+            document_type = "api_spec"
+            title = _text(info.get("title"))
+            own = {"api_version": info.get("version")}
+        metadata = bounded({**own, **declared.get(f.path, {})})
+        units.append(
+            Unit(
+                path=f.path,
+                media_type=media,
+                file_sha256=f.sha256,
+                size=f.size,
+                title=title or _title(metadata, f.path),
+                document_type=document_type,
+                metadata=metadata,
+                referenced_media=referenced,
             )
-        units.append(Unit(path, body, media, str(metadata["title"]), metadata, [path]))
-    if any(
-        re.search(rb"(?:!\[[^\]]*\]\(|<img\b|image-block)", u.data)
-        for u in units
-        if u.media_type in {"text/markdown", "text/html"}
-    ):
+        )
+    if any(u.referenced_media for u in units):
         warnings.append(
             "Referenced images are not fetched automatically; missing assets remain unverified."
         )
-    if len(units) > MAX_FILES or len({u.path for u in units}) != len(units):
-        raise ValueError("Bundle unit count or identity is invalid")
     if not units:
         raise ValueError("No analyzable documents in this bundle")
-    return Bundle(files, units, skipped, warnings, tables)
+    return Bundle(units, skipped, warnings, tables, manifests)

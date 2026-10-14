@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
+  ArnFormat,
   CfnOutput,
   Duration,
   RemovalPolicy,
@@ -32,7 +33,7 @@ import {
 } from 'aws-cdk-lib/aws-cognito';
 import type { ITableV2 } from 'aws-cdk-lib/aws-dynamodb';
 import { Rule, RuleTargetInput, Schedule } from 'aws-cdk-lib/aws-events';
-import { LambdaFunction } from 'aws-cdk-lib/aws-events-targets';
+import { LambdaFunction, SfnStateMachine } from 'aws-cdk-lib/aws-events-targets';
 import {
   ArnPrincipal,
   Effect,
@@ -60,17 +61,22 @@ import {
   JsonPath,
   LogLevel,
   Map as MapState,
-  DistributedMap,
   Parallel,
   Pass,
   Result,
   StateMachine,
   Succeed,
   TaskInput,
+  Timeout,
   Wait,
   WaitTime,
 } from 'aws-cdk-lib/aws-stepfunctions';
-import { LambdaInvoke, StepFunctionsStartExecution } from 'aws-cdk-lib/aws-stepfunctions-tasks';
+import {
+  CallAwsService,
+  LambdaInvoke,
+  StepFunctionsStartExecution,
+} from 'aws-cdk-lib/aws-stepfunctions-tasks';
+import { Queue, QueueEncryption } from 'aws-cdk-lib/aws-sqs';
 import { CfnWorkGroup } from 'aws-cdk-lib/aws-athena';
 import {
   AgentRuntimeArtifact,
@@ -1206,8 +1212,15 @@ export class AppStack extends Stack {
       'segments.$': '$.segments',
       'request.$': '$$.Execution.Input',
     };
-    // Each page without a text layer read on its own (OCR and the vision model), eight at
-    // once: a run cut short is asked again from the pages not yet read.
+    // A document's pages are read many at once, each its own model call: documents are
+    // analyzed one at a time (DocumentQueue below), so this is all the model is asked for
+    // documents at once (document_pipeline.PAGE_WORKERS, 30, as the reference IDP
+    // pipeline's per-segment map). Each call reserves its input and its maxTokens from
+    // Sonnet's tokens-a-minute quota as it starts: 30 page reads at the page ceiling
+    // (pages.PAGE_OUTPUT_TOKENS) are well inside it (docs/DOCUMENT-COLLECTIONS.md).
+    const PAGES_AT_ONCE = 30;
+    // Each page without a text layer read on its own (OCR and the vision model): a run cut
+    // short is asked again from the pages not yet read.
     const readPages = new MapState(this, 'ReadPages', {
       itemsPath: JsonPath.stringAt('$.unread'),
       itemSelector: {
@@ -1216,15 +1229,43 @@ export class AppStack extends Stack {
         'index.$': '$$.Map.Item.Value',
         'reader.$': '$.reader',
       },
-      maxConcurrency: 8,
+      maxConcurrency: PAGES_AT_ONCE,
       resultPath: '$.read',
     }).itemProcessor(
-      stage('DocumentReadPage', 'document_read_page', {
+      modelRetried(
+        stage('DocumentReadPage', 'document_read_page', {
+          'project_id.$': '$.project_id',
+          'document_id.$': '$.document_id',
+          'index.$': '$.index',
+          'reader.$': '$.reader',
+          'request.$': '$$.Execution.Input',
+        }),
+      ),
+    );
+    // Each page then read as a whole (its pictures included), on its own, before the
+    // batches are extracted from them. A page this could not read is read again by its
+    // batch's extraction (which keeps the pages read already), or fails that batch alone.
+    const analyzePages = new MapState(this, 'AnalyzePages', {
+      itemsPath: JsonPath.stringAt('$.pages'),
+      itemSelector: {
         'project_id.$': '$.project_id',
         'document_id.$': '$.document_id',
-        'index.$': '$.index',
-        'reader.$': '$.reader',
-        'request.$': '$$.Execution.Input',
+        'version.$': '$.version',
+        'index.$': '$$.Map.Item.Value',
+      },
+      maxConcurrency: PAGES_AT_ONCE,
+      resultPath: JsonPath.DISCARD,
+    }).itemProcessor(
+      modelRetried(
+        stage('DocumentAnalyzePage', 'document_analyze_page', {
+          'project_id.$': '$.project_id',
+          'document_id.$': '$.document_id',
+          'version.$': '$.version',
+          'index.$': '$.index',
+          'request.$': '$$.Execution.Input',
+        }),
+      ).addCatch(new Pass(this, 'DocumentPageLeftToItsBatch'), {
+        resultPath: JsonPath.DISCARD,
       }),
     );
     const extractBatches = new MapState(this, 'ExtractBatches', {
@@ -1241,7 +1282,7 @@ export class AppStack extends Stack {
     }).itemProcessor(
       // A batch whose extraction crashed (the worker timed out, after its retries) is
       // written as extracting nothing, with why: the document is analyzed from the rest.
-      stage('DocumentExtract', 'document_extract', batch).addCatch(
+      modelRetried(stage('DocumentExtract', 'document_extract', batch)).addCatch(
         stage('DocumentExtractFailed', 'document_extract_failed', {
           ...batch,
           'error.$': '$.error',
@@ -1260,13 +1301,16 @@ export class AppStack extends Stack {
               'segments.$': '$.segments',
             }),
           )
+          .next(analyzePages)
           .next(extractBatches)
           .next(
-            stage('DocumentPublish', 'document_publish', {
-              ...documentIds,
-              'version.$': '$.version',
-              'batches.$': '$.batches',
-            }),
+            modelRetried(
+              stage('DocumentPublish', 'document_publish', {
+                ...documentIds,
+                'version.$': '$.version',
+                'batches.$': '$.batches',
+              }),
+            ),
           ),
       )
       .addCatch(
@@ -1284,78 +1328,15 @@ export class AppStack extends Stack {
       definitionBody: DefinitionBody.fromChainable(documentPipeline),
       timeout: Duration.hours(2),
     });
-    new Policy(this, 'StartDocumentAnalysis', {
-      roles: [apiRole],
-      statements: [
-        new PolicyStatement({
-          actions: ['states:StartExecution'],
-          resources: [documentAnalysis.stateMachineArn],
-        }),
-      ],
-    });
-
-    // An import runs documents in bounded batches, reusing the document workflow.
+    // A collection import's stages, each a worker run: prepare it; queue its documents
+    // (each analyzed in its turn in the DocumentQueue below, whose last ends the import);
+    // finish it (publish its members, then delete the vectors of those it no longer has).
     const collectionIds = {
       'project_id.$': '$$.Execution.Input.project_id',
       'import_id.$': '$$.Execution.Input.import_id',
       'token.$': '$$.Execution.Input.token',
     };
-    const collectionBatch = stage('CollectionBatch', 'collection_batch', collectionIds);
-    const collectionRecordDocument = stage(
-      'CollectionRecordDocument',
-      'collection_record_document',
-      {
-        'project_id.$': '$.project_id',
-        'import_id.$': '$.import_id',
-        'document_id.$': '$.document_id',
-        'attempt.$': '$.attempt',
-        'token.$': '$.token',
-      },
-    );
-    const childDocument = new StepFunctionsStartExecution(this, 'AnalyzeCollectionDocument', {
-      stateMachine: documentAnalysis,
-      integrationPattern: IntegrationPattern.RUN_JOB,
-      name: JsonPath.stringAt('$.execution_name'),
-      input: TaskInput.fromObject({
-        'project_id.$': '$.project_id',
-        'document_id.$': '$.document_id',
-        'started_at.$': '$.started_at',
-      }),
-      resultPath: JsonPath.DISCARD,
-    }).addCatch(new Pass(this, 'CollectionDocumentFailed').next(collectionRecordDocument), {
-      resultPath: JsonPath.DISCARD,
-    });
-    childDocument.next(collectionRecordDocument);
-    const collectionDocuments = new DistributedMap(this, 'CollectionDocuments', {
-      itemsPath: '$.documents',
-      maxConcurrency: 4,
-      resultPath: JsonPath.DISCARD,
-      itemSelector: { ...collectionIds, 'document_id.$': '$$.Map.Item.Value' },
-    }).itemProcessor(
-      stage('CollectionStartDocument', 'collection_start_document', {
-        'project_id.$': '$.project_id',
-        'import_id.$': '$.import_id',
-        'document_id.$': '$.document_id',
-        'token.$': '$.token',
-      }).next(
-        new Choice(this, 'CollectionDocumentNeeded')
-          .when(Condition.booleanEquals('$.skip', true), collectionRecordDocument)
-          .otherwise(childDocument),
-      ),
-    );
-    const collectionRecorded = stage('CollectionRecordBatch', 'collection_record_batch', {
-      ...collectionIds,
-      'cursor.$': '$.cursor',
-    });
-    collectionDocuments.next(collectionRecorded).next(collectionBatch);
-    collectionBatch.next(
-      new Choice(this, 'CollectionBatchesFinished')
-        .when(
-          Condition.booleanEquals('$.done', true),
-          stage('CollectionFinish', 'collection_finish', collectionIds),
-        )
-        .otherwise(collectionDocuments),
-    );
+    const collectionFinish = stage('CollectionFinish', 'collection_finish', collectionIds);
     const collectionWork = new Parallel(this, 'CollectionWork', { outputPath: '$[0]' })
       .branch(
         new Choice(this, 'CollectionMode')
@@ -1363,7 +1344,14 @@ export class AppStack extends Stack {
             Condition.stringEquals('$.mode', 'prepare'),
             stage('CollectionPrepare', 'collection_prepare', collectionIds),
           )
-          .otherwise(collectionBatch),
+          .when(Condition.stringEquals('$.mode', 'finish'), collectionFinish)
+          .otherwise(
+            stage('CollectionEnqueue', 'collection_enqueue', collectionIds).next(
+              new Choice(this, 'CollectionNothingQueued')
+                .when(Condition.booleanEquals('$.finish', true), collectionFinish)
+                .otherwise(new Succeed(this, 'CollectionQueued')),
+            ),
+          ),
       )
       .addCatch(
         stage('CollectionRecordFailure', 'collection_fail', {
@@ -1379,9 +1367,192 @@ export class AppStack extends Stack {
         includeExecutionData: false,
       },
       definitionBody: DefinitionBody.fromChainable(collectionWork),
-      timeout: Duration.hours(48),
+      // One stage of an import, each a worker run or two (deadlines.py).
+      timeout: Duration.hours(1),
     });
     documentCollection.grantStartExecution(apiRole);
+
+    // The analysis queue: every document to analyze, uploaded alone or in a collection,
+    // waits its turn here, and one is analyzed at a time in the order asked (its pages
+    // many at once: PAGES_AT_ONCE). A FIFO queue of one message group hands out no
+    // message of the group while one is taken and not deleted: a turn ends by deleting
+    // its message, and whichever execution of DocumentQueue asks next takes the next.
+    // Sending starts one; an execution that finds nothing to take ends, one that ends a
+    // turn starts the next, and the sweep below starts one every ten minutes, so a job
+    // is never left waiting with nobody to take it. A job taken five times without its
+    // turn ending (an execution stopped each time) goes to the dead letters (alarmed).
+    const documentDeadLetters = new Queue(this, 'DocumentQueueDeadLetters', {
+      fifo: true,
+      retentionPeriod: Duration.days(14),
+      encryption: QueueEncryption.SQS_MANAGED,
+      enforceSSL: true,
+    });
+    // A turn lives at most this long (deadlines.py QUEUE_TURN_TIMEOUT_SECONDS): its
+    // document's analysis (2 hours) and the turn's own begin and end. Its message stays
+    // taken a little longer, so another execution never takes it while it is running.
+    const turn = Duration.minutes(150);
+    const documentQueue = new Queue(this, 'DocumentQueue', {
+      fifo: true,
+      // SQS's most: a document may wait behind a large collection (deadlines.py QUEUE_*).
+      retentionPeriod: Duration.days(14),
+      visibilityTimeout: turn.plus(Duration.minutes(10)),
+      deadLetterQueue: { queue: documentDeadLetters, maxReceiveCount: 5 },
+      encryption: QueueEncryption.SQS_MANAGED,
+      enforceSSL: true,
+    });
+    // Named, so the API and the worker that start it, and it its next turn, refer to it
+    // by name: a reference would be a cycle (it invokes the worker).
+    const documentQueueName = `${this.stackName}-DocumentQueue`;
+    const documentQueueArn = Stack.of(this).formatArn({
+      service: 'states',
+      resource: 'stateMachine',
+      resourceName: documentQueueName,
+      arnFormat: ArnFormat.COLON_RESOURCE_NAME,
+    });
+    const nextTurn = new CallAwsService(this, 'DocumentQueueNextTurn', {
+      service: 'sfn',
+      action: 'startExecution',
+      parameters: { StateMachineArn: documentQueueArn, Input: '{}' },
+      iamResources: [documentQueueArn],
+      iamAction: 'states:StartExecution',
+      resultPath: JsonPath.DISCARD,
+    });
+    const take = new CallAwsService(this, 'DocumentQueueTake', {
+      service: 'sqs',
+      action: 'receiveMessage',
+      parameters: {
+        QueueUrl: documentQueue.queueUrl,
+        MaxNumberOfMessages: 1,
+        VisibilityTimeout: turn.plus(Duration.minutes(10)).toSeconds(),
+        AttributeNames: ['ApproximateReceiveCount'],
+      },
+      iamResources: [documentQueue.queueArn],
+      iamAction: 'sqs:ReceiveMessage',
+      resultPath: '$.taken',
+    });
+    const job = new Pass(this, 'DocumentQueueJob', {
+      parameters: {
+        'job.$': 'States.StringToJson($.taken.Messages[0].Body)',
+        'receipt.$': '$.taken.Messages[0].ReceiptHandle',
+        'turns.$': '$.taken.Messages[0].Attributes.ApproximateReceiveCount',
+      },
+    });
+    const turnIds = { 'project_id.$': '$.job.project_id', 'job.$': '$.job' };
+    const claim = stage(
+      'DocumentQueueClaim',
+      'document_queue_claim',
+      { ...turnIds, 'turns.$': '$.turns' },
+      '$.claim',
+    );
+    const done = stage(
+      'DocumentQueueDone',
+      'document_queue_done',
+      { ...turnIds, 'claim.$': '$.claim' },
+      '$.done',
+    );
+    const analyze = new StepFunctionsStartExecution(this, 'DocumentQueueAnalyze', {
+      stateMachine: documentAnalysis,
+      integrationPattern: IntegrationPattern.RUN_JOB,
+      name: JsonPath.stringAt('$.claim.execution_name'),
+      input: TaskInput.fromJsonPathAt('$.claim.input'),
+      resultPath: JsonPath.DISCARD,
+      taskTimeout: Timeout.duration(Duration.minutes(130)),
+    });
+    // Its end read whatever it was: the document's own record says it (done fails one
+    // whose analysis wrote no end).
+    analyze.addCatch(done, { resultPath: JsonPath.DISCARD });
+    const deleted = new CallAwsService(this, 'DocumentQueueDelete', {
+      service: 'sqs',
+      action: 'deleteMessage',
+      parameters: { QueueUrl: documentQueue.queueUrl, 'ReceiptHandle.$': '$.receipt' },
+      iamResources: [documentQueue.queueArn],
+      iamAction: 'sqs:DeleteMessage',
+      resultPath: JsonPath.DISCARD,
+    });
+    // An import whose last document this was: its finish (once: named by its attempt).
+    const finishImport = new StepFunctionsStartExecution(this, 'DocumentQueueFinishImport', {
+      stateMachine: documentCollection,
+      name: JsonPath.stringAt('$.done.finish.name'),
+      input: TaskInput.fromJsonPathAt('$.done.finish.input'),
+      resultPath: JsonPath.DISCARD,
+    });
+    finishImport.addCatch(nextTurn, {
+      errors: ['StepFunctions.ExecutionAlreadyExistsException'],
+      resultPath: JsonPath.DISCARD,
+    });
+    // A turn that could not begin is given back: taken again shortly, counted each time
+    // (QueueTurns.claim fails the document past MOST_TURNS; the dead letters past five).
+    const giveBack = new CallAwsService(this, 'DocumentQueueGiveBack', {
+      service: 'sqs',
+      action: 'changeMessageVisibility',
+      parameters: {
+        QueueUrl: documentQueue.queueUrl,
+        'ReceiptHandle.$': '$.receipt',
+        VisibilityTimeout: 30,
+      },
+      iamResources: [documentQueue.queueArn],
+      iamAction: 'sqs:ChangeMessageVisibility',
+      resultPath: JsonPath.DISCARD,
+    });
+    claim.addCatch(giveBack, { resultPath: JsonPath.DISCARD });
+    giveBack.next(
+      new Wait(this, 'DocumentQueueWaitToTakeAgain', {
+        time: WaitTime.duration(Duration.seconds(35)),
+      }).next(take),
+    );
+    done.addCatch(deleted, { resultPath: JsonPath.DISCARD });
+    done.next(deleted);
+    deleted.next(
+      new Choice(this, 'DocumentQueueImportEnded')
+        .when(Condition.isPresent('$.done.finish.name'), finishImport.next(nextTurn))
+        .otherwise(nextTurn),
+    );
+    const documentTurns = new StateMachine(this, 'DocumentQueueTurns', {
+      stateMachineName: documentQueueName,
+      tracingEnabled: true,
+      logs: {
+        destination: machineLogs('DocumentQueue'),
+        level: LogLevel.ERROR,
+        includeExecutionData: false,
+      },
+      definitionBody: DefinitionBody.fromChainable(
+        take.next(
+          new Choice(this, 'DocumentQueueHasJob')
+            .when(
+              Condition.isPresent('$.taken.Messages[0]'),
+              job.next(claim).next(
+                new Choice(this, 'DocumentQueueRuns')
+                  .when(
+                    Condition.and(
+                      Condition.isPresent('$.claim.run'),
+                      Condition.booleanEquals('$.claim.run', true),
+                    ),
+                    analyze.next(done),
+                  )
+                  .otherwise(done),
+              ),
+            )
+            .otherwise(new Succeed(this, 'DocumentQueueIdle')),
+        ),
+      ),
+      timeout: turn,
+    });
+    new Rule(this, 'DocumentQueueSweep', {
+      schedule: Schedule.rate(Duration.minutes(10)),
+      targets: [new SfnStateMachine(documentTurns, { input: RuleTargetInput.fromObject({}) })],
+    });
+    // The API and the worker queue documents: send, and start a turn.
+    new Policy(this, 'QueueDocuments', {
+      roles: [apiRole, workerRole],
+      statements: [
+        new PolicyStatement({ actions: ['sqs:SendMessage'], resources: [documentQueue.queueArn] }),
+        new PolicyStatement({ actions: ['states:StartExecution'], resources: [documentQueueArn] }),
+      ],
+    });
+    for (const fn of [apiFunction, worker]) {
+      fn.addEnvironment('KNORIA_DOCUMENT_QUEUE_URL', documentQueue.queueUrl);
+      fn.addEnvironment('KNORIA_DOCUMENT_QUEUE_DISPATCHER_ARN', documentQueueArn);
+    }
 
     // Only CloudFront reaches the API: its origin requests carry this secret, which the
     // API's entry point checks, so the execute-api address alone (past the web ACL) is
@@ -1564,10 +1735,6 @@ export class AppStack extends Stack {
       Object.entries(props.trustedRoles ?? {})
         .map(([role, project]) => `${role}=${project}`)
         .join(','),
-    );
-    apiFunction.addEnvironment(
-      'KNORIA_DOCUMENT_STATE_MACHINE_ARN',
-      documentAnalysis.stateMachineArn,
     );
     apiFunction.addEnvironment(
       'KNORIA_DOCUMENT_COLLECTION_STATE_MACHINE_ARN',
@@ -1848,7 +2015,7 @@ export class AppStack extends Stack {
           props.documents.arnForObjects(
             'projects/*/document-collections/*/imports/*/proposals.json',
           ),
-          props.documents.arnForObjects('projects/*/document-collections/*/imports/*/raw/*'),
+          props.documents.arnForObjects('projects/*/document-collections/*/imports/*/tables/*'),
         ],
       }),
     );
@@ -2010,6 +2177,8 @@ export class AppStack extends Stack {
     monitoring.watchMachine('SourceContext', sourceContext);
     monitoring.watchMachine('DocumentAnalysis', documentAnalysis);
     monitoring.watchMachine('DocumentCollection', documentCollection);
+    monitoring.watchMachine('DocumentQueue', documentTurns);
+    monitoring.watchDeadLetters('DocumentQueue', documentDeadLetters);
     monitoring.watchApi(httpApi);
     monitoring.watchAnswers();
 
@@ -2199,6 +2368,23 @@ export function rendererReader(repoRoot: string): string {
  * function's concurrency full) is asked again, waiting longer each time; the retries the
  * task has for the service's own errors (retryOnServiceExceptions) do not cover it.
  */
+/**
+ * A worker invocation the model throttled (Bedrock's ThrottlingException, its tokens or
+ * requests a minute spent: the worker's own client already retried it, adaptively) is
+ * asked again later, waiting longer each time, rather than failing its page, batch or
+ * document. What it read before is kept (a page read is not read again).
+ */
+function modelRetried<T extends LambdaInvoke>(task: T): T {
+  task.addRetry({
+    errors: ['ThrottlingException', 'ServiceUnavailableException', 'ModelNotReadyException'],
+    interval: Duration.seconds(30),
+    maxAttempts: 4,
+    backoffRate: 2,
+    jitterStrategy: JitterType.FULL,
+  });
+  return task;
+}
+
 function throttledAgain<T extends LambdaInvoke>(task: T): T {
   task.addRetry({
     errors: ['Lambda.TooManyRequestsException'],

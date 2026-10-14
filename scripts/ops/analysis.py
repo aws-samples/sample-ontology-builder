@@ -171,14 +171,15 @@ def republish_run(args: argparse.Namespace) -> None:
 
 
 def analyze_document(args: argparse.Namespace) -> None:
-    """Upload and analyze a document through the deployed state machine, as the API does."""
+    """Upload and analyze a document through the deployed analysis queue, as the API does."""
     import uuid
     from pathlib import Path
 
     from knoria_ops import deployed_settings
 
-    from adapters.execution.document_pipeline import StepFunctionsDocumentStarter
+    from adapters.execution.document_queue import SqsDocumentQueue
     from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+    from application.documents.document_queue import job_of, queued
     from application.documents.document_store import original_key
     from core.documents.model import Document
     from knoria_api.documents import media_type_of
@@ -196,14 +197,16 @@ def analyze_document(args: argparse.Namespace) -> None:
         size=len(content),
         uploaded_by=args.by,
         uploaded_at=now,
-        status="processing",
-        stage="prepare",
     )
     S3DocumentFiles(settings.document_bucket).write(
         original_key(record), content, record.media_type
     )
+    queue = SqsDocumentQueue(
+        settings.document_queue_url, settings.table_name, settings.document_queue_dispatcher_arn
+    )
+    record = queued(record, queue.tickets(1)[0])
     documents.put(record)
-    StepFunctionsDocumentStarter(settings.document_state_machine_arn).start(record)
+    queue.send([job_of(record)])
     started = time.monotonic()
     while True:
         time.sleep(5)

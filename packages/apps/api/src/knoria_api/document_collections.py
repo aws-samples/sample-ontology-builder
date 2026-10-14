@@ -1,4 +1,4 @@
-"""Whole-project collection reads, explicit archive preparation and reviewed analysis."""
+"""Whole-project collection reads, folder uploads with their preparation, reviewed analysis."""
 
 import json
 from typing import Any, Literal
@@ -7,9 +7,11 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from application.documents.collection_store import CollectionChanged
-from application.documents.collections import prefix
+from application.documents.collections import UPLOAD_LINKS, prefix
 from application.projects.access import Role, require_whole_data
+from core.documents.bundle import MAX_FILES
 from knoria_api.auth import CurrentPrincipal
+from knoria_api.documents import queue_positions
 from knoria_api.projects import Repository as ProjectRepo
 
 router = APIRouter(
@@ -17,9 +19,22 @@ router = APIRouter(
 )
 
 
+class PickedFile(BaseModel):
+    """A file of the picked folder: its path in the folder and its size in bytes."""
+
+    path: str = Field(min_length=1, max_length=1000)
+    size: int = Field(ge=0)
+
+
 class Create(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     collection_id: str = Field(default="", max_length=100, pattern=r"^[a-zA-Z0-9_-]*$")
+    files: list[PickedFile] = Field(min_length=1, max_length=MAX_FILES)
+
+
+class UploadLinks(BaseModel):
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=UPLOAD_LINKS, ge=1, le=UPLOAD_LINKS)
 
 
 class Version(BaseModel):
@@ -93,15 +108,39 @@ def create(
     principal: CurrentPrincipal,
     projects: ProjectRepo,
 ) -> dict[str, Any]:
+    """A new import of a picked folder: which of its files to upload (each on its own,
+    links from /uploads) and which are not, with why (an archive, too large, ...)."""
     require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
-    head, item, url = call(
-        service(request).create, project_id, body.name.strip(), principal.sub, body.collection_id
+    head, item, listed = call(
+        service(request).create,
+        project_id,
+        body.name.strip(),
+        principal.sub,
+        body.collection_id,
+        [(f.path, f.size) for f in body.files],
     )
     return {
         "collection": head.model_dump(exclude={"document_ids"}),
         "import": item.model_dump(exclude={"finished_ids"}),
-        "url": url,
+        **listed,
     }
+
+
+@router.post("/imports/{import_id}/uploads")
+def upload_links(
+    request: Request,
+    project_id: str,
+    import_id: str,
+    body: UploadLinks,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+) -> dict[str, Any]:
+    """Links to upload the import's files, each signed for its size (at most 500 MB)."""
+    require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
+    result: dict[str, Any] = call(
+        service(request).upload_links, project_id, import_id, body.offset, body.limit
+    )
+    return result
 
 
 @router.get("/imports/{import_id}")
@@ -115,7 +154,6 @@ def read(
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
     query: str = Query("", max_length=200),
-    product: str = Query("", max_length=200),
     failures: bool = False,
     directory: str = Query("", max_length=1000),
 ) -> dict[str, Any]:
@@ -150,16 +188,21 @@ def read(
             for u in plan["units"]
             if (not query or query.casefold() in f"{u['path']} {u['title']}".casefold())
             and u["path"].startswith(start)
-            and (not product or u["metadata"].get("product") == product)
             and (
                 not failures
                 or (docs.get(u["document_id"]) and docs[u["document_id"]].status == "failed")
             )
         ]
+        shown = units[offset : offset + limit]
+        places = queue_positions(request, [d for u in shown if (d := docs.get(u["document_id"]))])
         result.update(
             items=[
-                {**u, "document": docs.get(u["document_id"])}
-                for u in units[offset : offset + limit]
+                {
+                    **u,
+                    "document": docs.get(u["document_id"]),
+                    "queue_position": places.get(u["document_id"]),
+                }
+                for u in shown
             ],
             total=len(units),
             directories=[
@@ -170,15 +213,17 @@ def read(
             skipped_count=len(plan["skipped"]),
             skipped=plan["skipped"][:50],
             warnings=plan["warnings"],
-            products=sorted({u["metadata"].get("product", "") for u in plan["units"]} - {""}),
-            tables=plan["tables"],
+            tables=[{k: t[k] for k in ("path", "columns", "rows")} for t in plan["tables"]],
             counts={
                 kind: sum(u["change"] == kind for u in plan["units"])
                 for kind in ("new", "changed", "unchanged")
             },
         )
     elif part == "tables":
-        result.update(items=plan["tables"], total=len(plan["tables"]))
+        tables = [
+            {k: t.get(k) for k in ("path", "columns", "rows", "grouping")} for t in plan["tables"]
+        ]
+        result.update(items=tables, total=len(tables))
     elif item.phase == "review":
         data = json.loads(svc.files.get_json(root + f"/{part}.json"))
         if part == "proposals":
@@ -291,10 +336,8 @@ def file(
     projects: ProjectRepo,
 ) -> dict[str, str]:
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
-    svc = service(request)
-    item = call(svc.imported, project_id, import_id)
-    plan = call(svc.manifest, item)
-    if path not in {f["path"] for f in plan["files"]}:
-        raise HTTPException(404, "자료 묶음에 없는 파일입니다.")
-    key = prefix(project_id, item.collection_id, import_id) + "/raw/" + path
-    return {"url": svc.files.view_url(key, 3600)}
+    try:
+        url = service(request).file_link(project_id, import_id, path)
+    except LookupError as error:
+        raise HTTPException(404, "자료 묶음에 없는 파일입니다.") from error
+    return {"url": url}

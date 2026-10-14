@@ -1160,24 +1160,21 @@ def test_agent_chat_finds_a_document_by_meaning_through_its_semantic_search(
 def test_collection_tables_are_available_to_chat_and_calculate_from_original_rows(
     app, client, as_user, connected, enabled, source_queries
 ):
-    import io
-    import zipfile
-
     from application.documents.collections import prefix
 
     connected = client.post(
         "/projects", json={"name": "Documents only"}, headers=as_user("alice")
     ).json()["id"]
     collections = app.state.document_collections
-    head, imported, _ = collections.create(connected, "Support export", "alice")
-    archive = io.BytesIO()
-    with zipfile.ZipFile(archive, "w") as zipped:
-        zipped.writestr("support.csv", "Product,Hours\nA,2\nA,4\n")
-    app.state.document_files.write(
-        prefix(connected, head.id, imported.id) + "/archive.zip",
-        archive.getvalue(),
-        "application/zip",
+    table = b"Product,Hours\nA,2\nA,4\n"
+    head, imported, _ = collections.create(
+        connected, "Records", "alice", "", [("records/support.csv", len(table))]
     )
+    listing = json.loads(
+        app.state.document_files.get_json(prefix(connected, head.id, imported.id) + "/listing.json")
+    )
+    [entry] = listing["files"]
+    app.state.document_files.write(entry["key"], table, "application/octet-stream")
     collections.uploaded(connected, imported.id, imported.version)
     collections.prepare({"project_id": connected, "import_id": imported.id})
     routing = Model(

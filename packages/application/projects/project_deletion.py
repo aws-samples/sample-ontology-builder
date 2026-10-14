@@ -207,8 +207,10 @@ def busy_with(
             return f"'{source.name}' 분석이 진행 중입니다."
     for document in documents.list(project_id):
         # A collection's document waits as uploaded until its import is confirmed, or for
-        # good when it is not: only one being analyzed is running.
-        if document.status == "processing" or (
+        # good when it is not; one waiting its turn in the analysis queue runs nothing
+        # yet (its turn, taken after the project is deleted, is never begun): only one
+        # being analyzed is running.
+        if (document.status == "processing" and document.queue_ticket is None) or (
             document.status == "uploaded" and document.source is None
         ):
             return f"문서 '{document.name}'을(를) 분석하는 중입니다."
@@ -216,7 +218,8 @@ def busy_with(
         running = collection.pending_import and collections.get_import(
             project_id, collection.pending_import
         )
-        if running and running.phase in ("preparing", "analyzing"):
+        # An import analyzing is its documents' turns, each said above while it runs.
+        if running and running.phase == "preparing":
             return f"자료 묶음 '{collection.name}'을(를) 처리하는 중입니다."
     return ""
 

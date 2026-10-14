@@ -49,16 +49,18 @@ export type DocumentRecord = {
   content_version?: number | null;
   connection_material?: boolean;
   connections?: { source_id: string; source_name: string }[];
+  /** Waiting its turn in the analysis queue: its ticket, and (in a list) its place in
+   * line, 1 being next. Documents are analyzed one at a time. */
+  queue_ticket?: number | null;
+  queue_position?: number | null;
+  /** A collection's document: its path in the folder and its free-form metadata. */
   source?: {
     collection_id: string;
     import_id: string;
     path: string;
     title: string;
-    product: string;
-    audience: string;
     document_type: string;
-    synthetic: boolean;
-    source_url: string;
+    metadata?: Record<string, string>;
   } | null;
 };
 
@@ -347,6 +349,10 @@ export function documentProgress(doc: DocumentRecord): string {
         : 'documents:progress.analyzed',
     );
   if (doc.status === 'uploaded') return i18n.t('documents:progress.uploading');
+  if (doc.queue_ticket != null)
+    return doc.queue_position
+      ? i18n.t('documents:progress.queued', { position: doc.queue_position })
+      : i18n.t('documents:progress.waiting');
   const shown = doc.step ?? doc.stage;
   const stage = shown ? stageLabel(shown) : i18n.t('documents:progress.preparing');
   return doc.stage === 'extract' && doc.segments

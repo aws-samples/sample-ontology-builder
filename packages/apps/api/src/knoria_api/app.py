@@ -10,7 +10,8 @@ from mcp_contract.client import McpCallError
 from adapters.execution import question_starters as lambda_starters
 from adapters.execution.analysis import StepFunctionsStarter, worker_query, worker_scoped_query
 from adapters.execution.csv_import import StepFunctionsCsvImportStarter
-from adapters.execution.document_pipeline import StepFunctionsDocumentStarter, lambda_graph_loader
+from adapters.execution.document_pipeline import lambda_graph_loader
+from adapters.execution.document_queue import QueuedDocumentStarter, SqsDocumentQueue
 from adapters.execution.evaluations import evaluation_starter
 from adapters.execution.json_import import LambdaJsonPreparer
 from adapters.execution.office_renderer import docker_renderer
@@ -419,9 +420,13 @@ def create_app(
             else InMemoryDocumentVectors(DIMENSIONS).index()
         ),
     )
-    if settings.document_state_machine_arn:
-        app.state.document_starter = StepFunctionsDocumentStarter(
-            settings.document_state_machine_arn
+    if settings.document_queue_url:
+        app.state.document_starter = QueuedDocumentStarter(
+            SqsDocumentQueue(
+                settings.document_queue_url,
+                settings.table_name,
+                settings.document_queue_dispatcher_arn,
+            )
         )
     else:
         app.state.document_starter = InlineDocumentStarter(

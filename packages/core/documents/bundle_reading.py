@@ -1,34 +1,44 @@
-"""Native readings of bundle documents, with original row references for case exports."""
+"""A collection's own readings of its files: a table's rows (alone, or in the groups they
+form) with each value's place in the original, a page that is only metadata, a site's
+Markdown packed, an API specification by its parts."""
 
 import json
-import re
 from dataclasses import replace
 
-from core.documents.bundle import CASE_MEDIA, csv_rows, csv_text, frontmatter, yaml_object
+from core.documents.bundle import csv_rows, csv_text, digest, frontmatter, yaml_object
+from core.documents.bundle_tables import row_grouping
 from core.documents.model import Segment, SourceLocation
 from core.documents.prepare import (
     MAX_SECTION_CHARS,
     Prepared,
     UnsupportedDocument,
-    _html,
+    _cut,
     _sections,
     prepare,
 )
 
+# What a segment of only front matter says of itself (DocumentPipeline's reading notes
+# turn it into the document's note, not an issue: such a page is read as it is meant).
+METADATA_ONLY = "metadata_only"
 
-def read_bundle_document(media_type: str, data: bytes) -> Prepared | None:
-    """A collection's own reading of a file, or None for the standalone one (prepare)."""
+
+def read_bundle_document(media_type: str, data: bytes, path: str = "") -> Prepared | None:
+    """A collection's own reading of a file, or None for the standalone one (prepare).
+    `path` is the file's place in its collection, what a table's rows cite."""
     if media_type == "text/markdown":
         head, text = frontmatter(data)
         if not text.strip() and head:
-            # A navigation or API page: its front matter is all it says.
-            fields = {
-                k: head[k] for k in ("title", "description", "apiReference", "menu") if head.get(k)
-            }
-            metadata = _sections(json.dumps(fields, ensure_ascii=False, indent=2, default=str))
+            # A page whose front matter is all it says: read as what it is, said once.
+            lines = "\n".join(
+                f"{key}: {_said(value)}"
+                for key, value in head.items()
+                if value not in (None, "", [], {})
+            )
+            if not lines:
+                raise UnsupportedDocument("문서에 읽을 글이 없습니다.")
+            metadata = _sections(lines)
             for segment in metadata.segments:
-                segment.document_context = {"source_format": "metadata_only"}
-                segment.issues.append("This page contains metadata/navigation only; no body text.")
+                segment.document_context = {"source_format": METADATA_ONLY}
             return metadata
         # Read as a standalone Markdown file is (core.documents.markdown: its site's syntax
         # rendered, its pictures listed), its many small sections packed.
@@ -52,65 +62,75 @@ def read_bundle_document(media_type: str, data: bytes) -> Prepared | None:
                     )
         return _sections("\n\n".join(parts))
     if media_type == "text/csv":
+        return _table(data, path)
+    return None
+
+
+def _said(value: object) -> str:
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def _table(data: bytes, path: str) -> Prepared:
+    """A table's rows as text, each value cited by its row and column. Rows that form
+    groups (core.documents.bundle_tables.RowGroups) are read a group together, in the
+    order each group first appears; otherwise each row stands alone."""
+    try:
+        columns, records = csv_rows(data)
+    except ValueError:
+        # Not a table (rows of another shape, a field too long): read as its text.
         try:
-            fields, rows = csv_rows(data)
-        except ValueError:
-            # Not a table (rows of another shape, a field too long): read as its text.
-            try:
-                return _sections(csv_text(data))
-            except ValueError as error:
-                raise UnsupportedDocument("CSV 파일을 글로 읽지 못했습니다.") from error
-        return _sections(
-            "\n\n".join(
-                f"## Row {i}\n" + "\n".join(f"{k}: {r[k]}" for k in fields)
-                for i, r in enumerate(rows, 2)
-            )
-        )
-    if media_type != CASE_MEDIA:
-        return None
-    body = json.loads(data)
-    segments = []
+            return _sections(csv_text(data))
+        except ValueError as error:
+            raise UnsupportedDocument("CSV 파일을 글로 읽지 못했습니다.") from error
+    rows = [[r[c] for c in columns] for r in records]
+    grouping = row_grouping(columns, rows)
+    sha = digest(data)
+    blocks: dict[str, list[int]] = {}
+    for at, row in enumerate(rows):
+        key = row[columns.index(grouping.column)] if grouping.column else str(at)
+        blocks.setdefault(key, []).append(at)
+    segments: list[Segment] = []
+    text, title, locations = "", "", []
 
-    def add(title: str, row: dict, path: str, fields: list[str] | None = None) -> None:
-        values = row["values"]
-        selected = fields or list(values)
-        text = "\n".join(f"{k}: {_html(values[k])}" for k in selected if values.get(k))
-        locations = [
-            SourceLocation(path=path, row=row["row"], column=k, source_sha256=body["sources"][path])
-            for k in selected
-            if values.get(k)
-        ]
-        for segment in _sections(f"# {title}\n{text}").segments:
-            segments.append(
-                segment.model_copy(update={"index": len(segments), "source_locations": locations})
-            )
-
-    add(f"Case {body['case_number']}", body["case"], body["case_file"])
-    if body.get("summary"):
-        add("Structured case summary", body["summary"], body["summary_file"])
-    for item in body["comments"]:
-        row = item["values"]
-        # The original description already has a source. Preserve its second occurrence's
-        # location without interpreting it as a new support event.
-        description = " ".join(
-            _html(body["case"]["values"].get("Case__r.Description__c", "")).split()
-        )
-        repeated = " ".join(
-            re.sub(
-                r"^\s*\[Description\]\s*", "", _html(row.get("CommentBody__c", "")), flags=re.I
-            ).split()
-        )
-        if row.get("IsCaseDescription__c", "").lower() == "true" and description == repeated:
-            segments[0].source_locations.append(
-                SourceLocation(
-                    path=body["comments_file"],
-                    row=item["row"],
-                    column="CommentBody__c",
-                    source_sha256=body["sources"][body["comments_file"]],
+    def close() -> None:
+        nonlocal text, title, locations
+        if text.strip():
+            for piece in _cut(text.strip()):
+                segments.append(
+                    Segment(
+                        index=len(segments),
+                        kind="section",
+                        title=title,
+                        text=piece,
+                        source_locations=locations,
+                    )
                 )
+        text, title, locations = "", "", []
+
+    for key, members in blocks.items():
+        heading = f"{grouping.column}: {key}" if grouping.column else f"Row {members[0] + 2}"
+        body = [f"## {heading}"]
+        cited = []
+        for at in members:
+            values = [(c, v) for c, v in zip(columns, rows[at], strict=True) if v.strip()]
+            if grouping.column:
+                body.append(f"### Row {at + 2}")
+            body.extend(f"{c}: {v}" for c, v in values)
+            cited.extend(
+                SourceLocation(path=path, row=at + 2, column=c, source_sha256=sha)
+                for c, _ in values
             )
-            continue
-        add(f"Comment {row['Id']} · {row['CreatedDate']}", item, body["comments_file"])
+        block = "\n".join(body)
+        if text and len(text) + len(block) + 2 > MAX_SECTION_CHARS:
+            close()
+        title = title or heading
+        text = f"{text}\n\n{block}" if text else block
+        locations = [*locations, *cited]
+    close()
+    if not segments:
+        raise UnsupportedDocument("문서에 읽을 글이 없습니다.")
     return Prepared(segments=segments)
 
 

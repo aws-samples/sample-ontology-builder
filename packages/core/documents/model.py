@@ -47,20 +47,17 @@ class DocumentPublication(BaseModel):
 
 
 class DocumentSource(BaseModel):
+    """Where a collection's document came from: its path in the folder (structure, no
+    meaning by its name), what kind of file it is read as, and its free-form metadata
+    (its front matter, a manifest's columns: strings, bounded by core.documents.bundle)."""
+
     collection_id: str
     fingerprint: str = ""
     import_id: str
     path: str
     title: str = ""
-    product: str = ""
-    audience: str = ""
     document_type: str = ""
-    source_url: str = ""
-    modified: str = ""
-    date: str = ""
-    api_version: str = ""
-    aliases: list[str] = []
-    synthetic: bool = False
+    metadata: dict[str, str] = {}
     referenced_media: bool = False
     inputs: list[str] = []
 
@@ -88,8 +85,12 @@ class Document(BaseModel):
     status: DocumentStatus = "uploaded"
     stage: DocumentStage | None = None
     step: DocumentStep | None = None
-    # When its analysis last started: past its deadline processing, it failed.
+    # When its analysis last started: past its deadline processing, it failed. A queued
+    # document's is when it was queued; its turn starts it again (document_queue).
     started_at: datetime | None = None
+    # Its place in the analysis queue while it waits its turn (processing, not begun):
+    # the queue serves tickets in order, one document at a time. None once begun.
+    queue_ticket: int | None = None
     segments: int = 0
     extracted: int = 0
     analysis_version: int | None = None

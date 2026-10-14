@@ -1,19 +1,46 @@
-"""Prepare, analyze and publish document collections without replacing historical evidence."""
+"""Prepare, analyze and publish document collections without replacing historical evidence.
+
+A collection is imported from a folder a person picks: each file is uploaded on its own
+(at most core.documents.bundle.MAX_FILE_BYTES, its length signed into its link), under
+the import's prefix by its place in the listing, never by a name the browser chose. Its
+preparation reads what each file is (core.documents.bundle.inspect), streams each CSV
+once into pages of rows for calculation, and records the documents to analyze. Its
+analysis queues them (application.documents.document_queue): one document at a time
+across the whole stage, its pages many at once; the last to end starts the import's
+finish, which publishes the collection's members with one conditional write and then
+deletes the vectors of the documents it no longer has.
+"""
 
 import json
+import logging
 import uuid
 from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
-from application.analysis.deadlines import COLLECTION_TIMEOUT_SECONDS, PIPELINE_TIMEOUT_SECONDS
+from application.analysis.deadlines import (
+    CANCELLED,
+    PIPELINE_TIMEOUT_SECONDS,
+    QUEUE_TIMEOUT_SECONDS,
+)
 from application.documents.collection_store import (
     Collection,
     CollectionChanged,
     CollectionImport,
     CollectionRepository,
 )
+from application.documents.collection_tables import read_table, write_table
+from application.documents.document_queue import (
+    RETIRED,
+    CollectionJob,
+    DocumentQueue,
+    QueueJob,
+    queued,
+)
 from application.documents.document_store import (
+    CollectionFiles,
     DocumentFiles,
     DocumentRepository,
     load_analysis,
@@ -21,17 +48,31 @@ from application.documents.document_store import (
 )
 from application.knowledge.change_store import ChangeRepository, new_change_set
 from application.knowledge.knowledge_store import KnowledgeRepository, load_snapshot
-from core.documents.bundle import MAX_ARCHIVE_BYTES, csv_rows, digest, inspect
+from core.documents.bundle import INSPECT_BYTES, Stored, bounded, digest, inspect, listing
 from core.documents.collection_knowledge import proposal_groups
 from core.documents.model import Document, DocumentSource
 from core.knowledge.edit import ConceptAdd, RelationTypeAdd, TermAdd, TermUpdate
 from core.knowledge.model import RelationType, TermKnowledge
 
-BATCH = 40
+log = logging.getLogger(__name__)
+
+# What a document of a collection is read with: a change of it reads every one again.
+READER = "bundle-reader-2"
+# Upload links one request hands out, and how long each lasts.
+UPLOAD_LINKS = 200
+UPLOAD_TTL_S = 3600
+# Files read at once while preparing: digests streamed, small files read whole.
+READERS = 8
 
 
 def prefix(project: str, collection: str, import_id: str) -> str:
     return f"projects/{project}/document-collections/{collection}/imports/{import_id}"
+
+
+def upload_key(root: str, index: int) -> str:
+    """Where the listing's `index`-th file is uploaded: chosen by the server, the file's
+    path kept in the listing only."""
+    return f"{root}/files/{index:05d}"
 
 
 class Collections:
@@ -43,11 +84,15 @@ class Collections:
         knowledge: KnowledgeRepository,
         artifacts,
         changes: ChangeRepository | None = None,
-        analysis_profile: str = "bundle-reader-1",
+        analysis_profile: str = READER,
+        queue: DocumentQueue | None = None,
+        # Deletes a document's search vectors, every version (DocumentSearch.forget).
+        drop_vectors: Callable[[Document], int] | None = None,
     ):
         self.records, self.documents, self.files = records, documents, files
         self.knowledge, self.artifacts, self.changes = knowledge, artifacts, changes
         self.analysis_profile = analysis_profile
+        self.queue, self.drop_vectors = queue, drop_vectors
 
     def head(self, project, id) -> Collection:
         found = self.records.get(project, id)
@@ -59,13 +104,12 @@ class Collections:
         found = self.records.get_import(project, id)
         if found is None:
             raise LookupError("Import not found")
-        limit = (
-            COLLECTION_TIMEOUT_SECONDS if found.phase == "analyzing" else PIPELINE_TIMEOUT_SECONDS
-        )
+        # An import's analysis lasts as long as its documents' turns in the queue.
+        limit = QUEUE_TIMEOUT_SECONDS if found.phase == "analyzing" else PIPELINE_TIMEOUT_SECONDS
         if (
             found.phase in {"preparing", "analyzing"}
             and found.started_at
-            and (datetime.now(UTC) - found.started_at).total_seconds() > limit + 60
+            and (datetime.now(UTC) - found.started_at).total_seconds() > limit + 600
         ):
             if not getattr(self.records, "writable", True):
                 return found.model_copy(
@@ -95,6 +139,13 @@ class Collections:
             )
         )
 
+    def _listing(self, imported: CollectionImport) -> dict:
+        return json.loads(
+            self.files.get_json(
+                prefix(imported.project_id, imported.collection_id, imported.id) + "/listing.json"
+            )
+        )
+
     def _current(self, event, phase=None):
         item = self.imported(event["project_id"], event["import_id"])
         head = self.head(item.project_id, item.collection_id)
@@ -106,9 +157,19 @@ class Collections:
             raise CollectionChanged("Import is no longer current")
         return head, item
 
+    # Upload.
+
     def create(
-        self, project: str, name: str, user: str, collection_id: str = ""
-    ) -> tuple[Collection, CollectionImport, str]:
+        self,
+        project: str,
+        name: str,
+        user: str,
+        collection_id: str = "",
+        files: list[tuple[str, int]] | None = None,
+    ) -> tuple[Collection, CollectionImport, dict]:
+        """A new import of the picked folder's files (each path and size): the listing
+        of those to upload, and of those not uploaded with why."""
+        picked = listing(files or [])
         now = datetime.now(UTC)
         if collection_id:
             head = self.head(project, collection_id)
@@ -134,25 +195,47 @@ class Collections:
             created_at=now,
             created_by=user,
         )
-        item = self.records.put_import(item, None)
+        root = prefix(project, head.id, item.id)
+        listed = {
+            "files": [
+                {"path": f.path, "size": f.size, "key": upload_key(root, i)}
+                for i, f in enumerate(picked.files)
+            ],
+            "skipped": picked.skipped,
+        }
+        self.files.put_json(root + "/listing.json", json.dumps(listed, ensure_ascii=False))
+        item = self.records.put_import(item.model_copy(update={"total": len(picked.files)}), None)
         head = self.records.put(head.model_copy(update={"pending_import": item.id}), head.version)
-        url = self.files.upload_url(
-            prefix(project, head.id, item.id) + "/archive.zip", "application/zip", 3600
-        )
-        return head, item, url
+        return head, item, {"uploads": len(picked.files), "skipped": picked.skipped}
+
+    def upload_links(self, project: str, id: str, offset: int, limit: int) -> dict:
+        """Links to upload the listing's files from `offset`, each signed for its size."""
+        _, item = self._current({"project_id": project, "import_id": id})
+        if item.phase not in {"uploaded", "failed"}:
+            raise CollectionChanged("This import is no longer taking files")
+        files = self._listing(item)["files"]
+        chosen = files[offset : offset + min(limit, UPLOAD_LINKS)]
+        return {
+            "total": len(files),
+            "links": [
+                {
+                    "path": f["path"],
+                    "size": f["size"],
+                    "url": self.files.upload_url(
+                        f["key"], "application/octet-stream", UPLOAD_TTL_S, f["size"]
+                    ),
+                }
+                for f in chosen
+            ],
+        }
 
     def uploaded(self, project: str, id: str, version: int) -> CollectionImport:
         _, item = self._current({"project_id": project, "import_id": id})
         if item.version != version or item.phase not in {"uploaded", "failed"}:
             raise CollectionChanged("Import changed before preparation")
-        key = prefix(project, item.collection_id, id) + "/archive.zip"
-        stored = self.files.stat(key)
-        if stored is None or stored.size > MAX_ARCHIVE_BYTES:
-            raise ValueError("Upload a ZIP archive up to 128 MiB first")
         return self.records.put_import(
             item.model_copy(
                 update={
-                    "archive_version": item.archive_version or stored.version,
                     "phase": "preparing",
                     "run_token": uuid.uuid4().hex,
                     "started_at": datetime.now(UTC),
@@ -162,15 +245,76 @@ class Collections:
             item.version,
         )
 
+    # Preparation (the worker).
+
     def prepare(self, event: dict) -> dict:
         head, item = self._current(event)
         if item.phase == "ready":
             return {"project_id": item.project_id, "import_id": item.id, "done": True}
         if item.phase != "preparing":
             raise CollectionChanged("Import preparation has ended")
+        files = cast(CollectionFiles, self.files)
         root = prefix(item.project_id, head.id, item.id)
-        raw = self.files.read(root + "/archive.zip", item.archive_version)
-        bundle = inspect(raw)
+        listed = self._listing(item)
+
+        def pinned(entry: dict) -> dict:
+            stored = files.stat(entry["key"])
+            if stored is None or stored.size != entry["size"]:
+                return {**entry, "missing": True}
+            return {**entry, "version": stored.version}
+
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            entries = list(pool.map(pinned, listed["files"]))
+        missing = [e["path"] for e in entries if e.get("missing")]
+        if missing:
+            shown = ", ".join(missing[:5]) + (
+                f" 외 {len(missing) - 5}개" if len(missing) > 5 else ""
+            )
+            raise ValueError(f"올라오지 않은 파일이 있습니다: {shown}. 폴더를 다시 올려 주세요.")
+        by_path = {e["path"]: e for e in entries}
+        place = {e["path"]: i for i, e in enumerate(entries)}
+
+        def hashed(entry: dict) -> Stored:
+            self._current(event, "preparing")
+            with files.open(entry["key"], entry["version"]) as body:
+                sha = _sha256(body)
+            return Stored(entry["path"], entry["size"], sha)
+
+        with ThreadPoolExecutor(max_workers=READERS) as pool:
+            stored = list(pool.map(hashed, entries))
+        sha_of = {s.path: s.sha256 for s in stored}
+
+        def read(path: str) -> bytes:
+            entry = by_path[path]
+            if entry["size"] > INSPECT_BYTES:
+                raise ValueError("A file this large is not read whole")
+            return files.read(entry["key"], entry["version"])
+
+        bundle = inspect(stored, read)
+        warnings = list(bundle.warnings)
+
+        def tabled(path: str) -> dict | None:
+            self._current(event, "preparing")
+            entry = by_path[path]
+            try:
+                return write_table(
+                    files,
+                    f"{root}/tables/{place[path]:05d}",
+                    path,
+                    entry["key"],
+                    entry["version"],
+                    sha_of[path],
+                )
+            except ValueError as error:
+                warnings.append(f"CSV not read as a table: {path}: {error}")
+                return None
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            tables = [t for t in pool.map(tabled, bundle.tables) if t is not None]
+        groupings = {t["path"]: t["grouping"] for t in tables}
+        for unit in bundle.units:
+            if unit.path in groupings:
+                unit.metadata = bounded({**groupings[unit.path], **unit.metadata})
         previous = {}
         if head.active_import:
             previous = {
@@ -189,20 +333,10 @@ class Collections:
                     "sha256": document.source.fingerprint,
                     "title": document.source.title,
                 }
-        entries = []
-
-        # A retry writes the same verified bytes to the same import-owned keys.
-        def save_raw(pair):
-            self._current(event, "preparing")
-            path, body = pair
-            self.files.write(root + "/raw/" + path, body, "application/octet-stream")
-
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            list(pool.map(save_raw, bundle.files.items()))
 
         def save_unit(unit):
             self._current(event, "preparing")
-            fingerprint = digest(f"{unit.sha256}|{self.analysis_profile}|bundle-reader-1".encode())
+            fingerprint = digest(f"{unit.sha256}|{self.analysis_profile}|{READER}".encode())
             identity = digest(f"{head.id}\n{unit.path}\n{fingerprint}".encode())[:28]
             id = "bundle-document-" + identity
             old = self.documents.get(item.project_id, id)
@@ -214,56 +348,57 @@ class Collections:
                 else "new"
             )
             if old is None:
-                metadata = {
-                    k: v for k, v in unit.metadata.items() if k in DocumentSource.model_fields
-                }
                 source = DocumentSource(
                     fingerprint=fingerprint,
                     collection_id=head.id,
                     import_id=item.id,
                     path=unit.path,
-                    inputs=unit.inputs,
-                    **metadata,
+                    title=unit.title,
+                    document_type=unit.document_type,
+                    metadata=unit.metadata,
+                    referenced_media=unit.referenced_media,
+                    inputs=[unit.path],
                 )
-                name = unit.path.rsplit("/", 1)[-1]
                 document = Document(
                     id=id,
                     project_id=item.project_id,
-                    name=name,
+                    name=unit.path.rsplit("/", 1)[-1],
                     media_type=unit.media_type,
                     uploaded_by=item.created_by,
                     uploaded_at=item.created_at,
-                    size=len(unit.data),
-                    sha256=digest(unit.data),
+                    size=unit.size,
+                    sha256=unit.file_sha256,
                     source=source,
                 )
-                self.files.write(original_key(document), unit.data, unit.media_type)
-                stored = self.files.stat(original_key(document))
+                entry = by_path[unit.path]
+                files.copy(entry["key"], entry["version"], original_key(document), unit.media_type)
+                kept = files.stat(original_key(document))
                 self.documents.put_new(
-                    document.model_copy(update={"file_version": stored.version if stored else None})
+                    document.model_copy(update={"file_version": kept.version if kept else None})
                 )
             return {
                 "path": unit.path,
                 "document_id": id,
                 "sha256": fingerprint,
                 "title": unit.title,
+                "document_type": unit.document_type,
                 "metadata": unit.metadata,
-                "inputs": unit.inputs,
                 "change": change,
                 "previous_id": previous.get(unit.path, {}).get("document_id", ""),
             }
 
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            entries = list(pool.map(save_unit, bundle.units))
-        missing = [u for path, u in previous.items() if path not in {u.path for u in bundle.units}]
+        with ThreadPoolExecutor(max_workers=READERS) as pool:
+            units = list(pool.map(save_unit, bundle.units))
+        paths = {u["path"] for u in units}
+        missing_units = [u for path, u in previous.items() if path not in paths]
         # Include previously retained missing documents in the next comparison too.
         for id, document in active.items():
             if (
                 document.source
                 and document.source.path not in previous
-                and document.source.path not in {u["path"] for u in entries}
+                and document.source.path not in paths
             ):
-                missing.append(
+                missing_units.append(
                     {
                         "path": document.source.path,
                         "document_id": id,
@@ -271,13 +406,20 @@ class Collections:
                     }
                 )
         manifest = {
-            "units": entries,
-            "missing": missing,
-            "skipped": bundle.skipped,
-            "warnings": bundle.warnings,
-            "tables": bundle.tables,
+            "units": units,
+            "missing": missing_units,
+            "skipped": [*listed["skipped"], *bundle.skipped],
+            "warnings": warnings,
+            "tables": tables,
             "files": [
-                {"path": p, "sha256": digest(b), "bytes": len(b)} for p, b in bundle.files.items()
+                {
+                    "path": e["path"],
+                    "sha256": sha_of[e["path"]],
+                    "bytes": e["size"],
+                    "key": e["key"],
+                    "version": e["version"],
+                }
+                for e in entries
             ],
         }
         self.files.put_json(root + "/manifest.json", json.dumps(manifest, ensure_ascii=False))
@@ -286,15 +428,19 @@ class Collections:
             item.model_copy(
                 update={
                     "phase": "ready",
-                    "archive_sha256": digest(raw),
-                    "total": len(entries),
-                    "unchanged": sum(u["change"] == "unchanged" for u in entries),
-                    "warnings": bundle.warnings,
+                    "archive_sha256": digest(
+                        json.dumps(sorted(sha_of.items()), ensure_ascii=False).encode()
+                    ),
+                    "total": len(units),
+                    "unchanged": sum(u["change"] == "unchanged" for u in units),
+                    "warnings": warnings[:100],
                 }
             ),
             item.version,
         )
         return {"project_id": item.project_id, "import_id": item.id, "done": True}
+
+    # Analysis.
 
     def confirm(self, project, id, version, removals) -> CollectionImport:
         _, item = self._current({"project_id": project, "import_id": id})
@@ -334,78 +480,91 @@ class Collections:
             item.version,
         )
 
-    def batch(self, event: dict) -> dict:
+    def enqueue(self, event: dict) -> dict:
+        """Queue the import's documents to analyze, in its order; those analyzed already
+        are counted done. {"finish": True} when none is left to wait for. Asked again
+        (its stage retried), a document queued already is sent again as it was: the
+        queue takes one job a document attempt once."""
         _, item = self._current(event, "analyzing")
-        plan = self.manifest(item)
-        entries = plan["units"][item.cursor : item.cursor + BATCH]
-        return {
-            "project_id": item.project_id,
-            "import_id": item.id,
-            "cursor": item.cursor,
-            "token": item.run_token,
-            "documents": [
-                u["document_id"]
-                for u in entries
-                if (
-                    (doc := self.documents.get(item.project_id, u["document_id"])) is None
-                    or doc.status != "analyzed"
-                )
-            ],
-            "done": not entries,
+        if self.queue is None:
+            raise RuntimeError("Collections: no document queue assembled")
+        units = self.manifest(item)["units"]
+        collection = CollectionJob(import_id=item.id, token=item.run_token, attempt=item.attempt)
+        found = {
+            u["document_id"]: self.documents.get(item.project_id, u["document_id"]) for u in units
         }
-
-    def start_document(self, event: dict) -> dict:
-        _, item = self._current(event, "analyzing")
-        document = self.documents.get(item.project_id, event["document_id"])
-        if (
-            document is None
-            or not document.source
-            or document.source.collection_id != item.collection_id
-        ):
-            raise LookupError("Import document not found")
-        if document.status == "analyzed":
-            return {"skip": True, **event, "attempt": item.attempt}
-        if document.status != "processing":
-            now = datetime.now(UTC)
-            started = document.model_copy(
-                update={
-                    "status": "processing",
-                    "stage": "prepare",
-                    "extracted": 0,
-                    "error": "",
-                    "started_at": now,
-                    "processing_started_at": now,
-                    "processing_version": max(
-                        document.processing_version, document.analysis_version or 0
-                    )
-                    + 1,
-                    "previous_publication": document.publication(),
-                }
+        # Analyzed and searchable: done. Analyzed, its vectors deleted since (a collection
+        # excluded it): its turn indexes it again, without reading it again.
+        done = [d for d in found.values() if d and d.status == "analyzed"]
+        searchable = {d.id for d in done if d.search_index != RETIRED}
+        reindex = [d for d in done if d.id not in searchable]
+        fresh = [d for d in found.values() if d and d.status not in {"analyzed", "processing"}]
+        waiting = [d for d in found.values() if d and d.status == "processing"]
+        given = iter(self.queue.tickets(len(reindex) + len(fresh)))
+        jobs = [
+            QueueJob(
+                project_id=item.project_id,
+                document_id=d.id,
+                started_at=(d.started_at or d.uploaded_at).isoformat(),
+                ticket=next(given),
+                kind="reindex",
+                collection=collection,
             )
-            self.documents.start(started, document.status)
-            document = started
+            for d in reindex
+        ]
+        lost = {id for id, d in found.items() if d is None}
+        for document in fresh:
+            started = queued(document, next(given))
+            try:
+                self.documents.start(started, document.status)
+            except Exception:
+                log.exception("collection document %s could not be queued", document.id)
+                lost.add(document.id)
+                continue
+            waiting.append(started)
+        jobs.extend(
+            QueueJob(
+                project_id=item.project_id,
+                document_id=d.id,
+                started_at=d.started_at.isoformat(),
+                ticket=d.queue_ticket,
+                collection=collection,
+            )
+            for d in waiting
+            if d.queue_ticket is not None and d.started_at is not None
+        )
+        jobs.sort(key=lambda j: j.ticket)
+        _, item = self._current(event, "analyzing")
+        item = self.records.put_import(
+            item.model_copy(
+                update={
+                    "cursor": len(units),
+                    "completed": len(searchable),
+                    "failed": len(lost),
+                    "finished_ids": sorted(searchable | lost),
+                }
+            ),
+            item.version,
+        )
+        self.queue.send(jobs)
         return {
-            "skip": False,
-            "token": item.run_token,
-            "import_id": item.id,
-            "attempt": item.attempt,
             "project_id": item.project_id,
-            "document_id": document.id,
-            "started_at": document.started_at.isoformat(),
-            "execution_name": document.id
-            + "-"
-            + digest(document.started_at.isoformat().encode())[:16],
+            "import_id": item.id,
+            "token": item.run_token,
+            "finish": item.completed + item.failed >= item.total,
         }
 
     def record_document(self, event: dict) -> dict:
+        """A queued document of the import ended: counted once. {"finish": True} for the
+        import's last."""
         for _ in range(12):
             _, item = self._current(event, "analyzing")
             if item.attempt != event["attempt"] or event["document_id"] in item.finished_ids:
-                return {"recorded": True}
+                return {"recorded": True, "finish": False}
             doc = self.documents.get(item.project_id, event["document_id"])
             complete = bool(doc and doc.status == "analyzed")
             try:
-                self.records.put_import(
+                saved = self.records.put_import(
                     item.model_copy(
                         update={
                             "completed": item.completed + int(complete),
@@ -415,33 +574,10 @@ class Collections:
                     ),
                     item.version,
                 )
-                return {"recorded": True}
+                return {"recorded": True, "finish": saved.completed + saved.failed >= saved.total}
             except CollectionChanged:
                 continue
         raise CollectionChanged("Concurrent completion; retry this event")
-
-    def record_batch(self, event: dict) -> dict:
-        _, item = self._current(event, "analyzing")
-        if event["cursor"] != item.cursor:
-            return {"project_id": item.project_id, "import_id": item.id}
-        entries = self.manifest(item)["units"][item.cursor : item.cursor + BATCH]
-        pending = [u["document_id"] for u in entries if u["document_id"] not in item.finished_ids]
-        completed = sum(
-            (d := self.documents.get(item.project_id, id)) is not None and d.status == "analyzed"
-            for id in pending
-        )
-        self.records.put_import(
-            item.model_copy(
-                update={
-                    "cursor": item.cursor + len(entries),
-                    "finished_ids": [*item.finished_ids, *pending],
-                    "completed": item.completed + completed,
-                    "failed": item.failed + len(pending) - completed,
-                }
-            ),
-            item.version,
-        )
-        return {"project_id": item.project_id, "import_id": item.id}
 
     def finish(self, event: dict) -> dict:
         head, item = self._current(event)
@@ -449,9 +585,9 @@ class Collections:
             return {"done": True, "documents": len(head.document_ids)}
         if item.phase != "analyzing":
             raise CollectionChanged("Import analysis has ended")
+        if item.completed + item.failed < item.total:
+            raise ValueError("Documents of this import are still being analyzed")
         plan = self.manifest(item)
-        if item.cursor < len(plan["units"]):
-            raise ValueError("Document batches have not finished")
         current = {d.id: d for d in self.documents.list(item.project_id)}
         accepted = []
         for unit in plan["units"]:
@@ -464,7 +600,6 @@ class Collections:
             json.loads(self.files.get_json(item.selection_key)) if item.selection_key else []
         )
         accepted.extend(u["document_id"] for u in plan["missing"] if u["path"] not in removed_paths)
-        readings = []
 
         def read(id):
             doc = current[id]
@@ -484,9 +619,7 @@ class Collections:
         self.files.put_json(root + "/proposals.json", json.dumps(groups, ensure_ascii=False))
         summary = {
             "documents": len(accepted),
-            "products": dict(Counter(d.source.product for d, _ in readings if d.source)),
             "types": dict(Counter(d.source.document_type for d, _ in readings if d.source)),
-            "synthetic": sum(bool(d.source and d.source.synthetic) for d, _ in readings),
             "proposals": len(groups),
             "conflicts": sum(g["conflict"] for g in groups),
             "findings": [
@@ -519,7 +652,49 @@ class Collections:
                     and change.origin != f"collection:{head.id}:{item.id}"
                 ):
                     self.changes.put(change.model_copy(update={"status": "discarded"}))
+        self.retire(head)
         return {"done": True, "documents": len(accepted)}
+
+    def retire(self, head: Collection) -> int:
+        """Deletes the vectors of every document of the collection it no longer has: a
+        version a newer import replaced, a path removed or excluded, one whose analysis
+        failed. Only once the members are published, so a search never has a gap; and
+        searches return members alone, so a vector not yet deleted is never a result.
+        One not deleted is said and tried again at the next publish (it is not marked
+        RETIRED); the import is not failed for it. How many were deleted."""
+        if self.drop_vectors is None:
+            return 0
+        drop = self.drop_vectors
+        members = set(head.document_ids)
+        stale = [
+            d
+            for d in self.documents.list(head.project_id)
+            if d.source
+            and d.source.collection_id == head.id
+            and d.id not in members
+            and d.status != "processing"
+            and d.search_index != RETIRED
+        ]
+
+        def one(document: Document) -> bool:
+            try:
+                drop(document)
+                current = self.documents.get(document.project_id, document.id)
+                if current is not None and current.status != "processing":
+                    # Searched again only once its vectors are put again (a later import
+                    # that includes it: its turn indexes it, QueueTurns reindex).
+                    self.documents.put_if_current(
+                        current.model_copy(
+                            update={"search_indexed": False, "search_index": RETIRED}
+                        )
+                    )
+                return True
+            except Exception:
+                log.exception("collection vectors of %s were not deleted", document.id)
+                return False
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            return sum(pool.map(one, stale))
 
     def fail(self, event: dict) -> dict:
         try:
@@ -540,17 +715,60 @@ class Collections:
             ),
             item.version,
         )
+        self._unqueue(item)
         return {"failed": True}
+
+    def _unqueue(self, item: CollectionImport) -> None:
+        """The import's documents still waiting their turn, failed: their jobs, taken
+        later, find them so and run nothing."""
+        if not item.total or item.phase == "uploaded":
+            return
+        try:
+            units = self.manifest(item)["units"]
+        except Exception:
+            return  # never prepared: nothing was queued
+        for unit in units:
+            document = self.documents.get(item.project_id, unit["document_id"])
+            if document and document.status == "processing" and document.queue_ticket is not None:
+                self.documents.put_if_current(
+                    document.model_copy(
+                        update={"status": "failed", "error": CANCELLED, "queue_ticket": None}
+                    )
+                )
 
     def visible(self, project: str) -> list[Document]:
         active = {id for head in self.records.list(project) for id in head.document_ids}
         return [d for d in self.documents.list(project) if not d.source or d.id in active]
 
     def cancel(self, project, id, version):
+        """Ends the import: one analyzing stops queuing its documents (those waiting are
+        failed; the one being read ends as it is). What was published stays."""
         _, item = self._current({"project_id": project, "import_id": id})
-        if item.version != version or item.phase == "analyzing":
-            raise CollectionChanged("An active analysis cannot be cancelled here")
-        return self.records.put_import(item.model_copy(update={"phase": "cancelled"}), item.version)
+        if item.version != version or item.phase == "preparing":
+            raise CollectionChanged("This import cannot be cancelled now")
+        cancelled = self.records.put_import(
+            item.model_copy(update={"phase": "cancelled"}), item.version
+        )
+        if item.phase == "analyzing":
+            self._unqueue(item)
+        return cancelled
+
+    def current_job(self, job: QueueJob) -> bool:
+        """Whether a queued document's import is still analyzing, with this run."""
+        if job.collection is None:
+            return True
+        try:
+            self._current(
+                {
+                    "project_id": job.project_id,
+                    "import_id": job.collection.import_id,
+                    "token": job.collection.token,
+                },
+                "analyzing",
+            )
+        except CollectionChanged, LookupError:
+            return False
+        return True
 
     def propose(self, project, id, version, selections: dict[str, str]) -> list[str]:
         item = self.imported(project, id)
@@ -600,9 +818,7 @@ class Collections:
                     )
                 )
             elif group["kind"] == "term":
-                name = (
-                    f"{group['product']} · {value['term']}" if group["product"] else value["term"]
-                )
+                name = value["term"]
                 previous = terms.get(name.casefold())
                 if previous and previous.meaning != value["meaning"]:
                     change = TermUpdate(term=previous.term, meaning=value["meaning"])
@@ -670,6 +886,8 @@ class Collections:
         )
         return ids
 
+    # Reading.
+
     def table(
         self,
         project,
@@ -678,41 +896,22 @@ class Collections:
         offset=0,
         limit=50,
         group_by="",
-        aggregate="rows",
+        aggregate_as="rows",
         value_column="",
     ) -> dict:
         item = self.imported(project, import_id)
         plan = self.manifest(item)
         table = next((t for t in plan["tables"] if t["path"] == path), None)
-        if table is None:
+        if table is None or "prefix" not in table:
             raise LookupError("Table not found in this import")
-        data = self.files.read(prefix(project, item.collection_id, item.id) + "/raw/" + path)
-        if digest(data) != table["sha256"]:
-            raise ValueError("Table source changed")
-        columns, rows = csv_rows(data)
-        if group_by or aggregate != "rows":
-            from core.documents.bundle_tables import aggregate_rows
+        return read_table(self.files, table, offset, limit, group_by, aggregate_as, value_column)
 
-            fields, values = aggregate_rows(
-                columns, rows, group_by, "count" if aggregate == "rows" else aggregate, value_column
-            )
-            return {
-                "columns": fields,
-                "rows": values[offset : offset + limit],
-                "total": len(values),
-                "source_rows": len(rows),
-                "source_sha256": table["sha256"],
-                "synthetic": "synthetic" in path.lower(),
-                "operation": aggregate,
-                "value_column": value_column,
-            }
-        return {
-            "columns": columns,
-            "rows": rows[offset : offset + limit],
-            "total": len(rows),
-            "source_sha256": table["sha256"],
-            "synthetic": "synthetic" in path.lower(),
-        }
+    def file_link(self, project: str, import_id: str, path: str) -> str:
+        item = self.imported(project, import_id)
+        found = next((f for f in self.manifest(item)["files"] if f["path"] == path), None)
+        if found is None or "key" not in found:
+            raise LookupError("File not found in this import")
+        return self.files.view_url(found["key"], 3600, found.get("version"))
 
     def searchable(self, project: str, collection_id: str) -> list[Document]:
         head = self.head(project, collection_id)
@@ -726,3 +925,12 @@ class Collections:
             if doc.id in ids and doc.status == "analyzed" and doc.source:
                 by_path[doc.source.path] = doc
         return list(by_path.values())
+
+
+def _sha256(body) -> str:
+    import hashlib
+
+    found = hashlib.sha256()
+    for chunk in iter(lambda: body.read(1024 * 1024), b""):
+        found.update(chunk)
+    return found.hexdigest()

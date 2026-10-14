@@ -124,6 +124,7 @@ WRITES = frozenset(
         "create",
         "delete",
         "settle_overdue",
+        "restarted",
         "add_progress",
         "add_scanned",
         "add_extracted",
