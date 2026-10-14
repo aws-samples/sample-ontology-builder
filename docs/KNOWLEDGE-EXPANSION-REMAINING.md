@@ -34,7 +34,7 @@ F1·F2 및 공통 후보·판단 1~5단계를 하나의 검토·통합 묶음으
 ## 진행
 
 - [x] F1·F2: 호환 읽기, 명시적 범위, 가역 인코딩, 물리 위치와 내부 ID 분리 (`f479f607`)
-- [x] 이관 코드: registry, manifest, 참조 이전, 후보 비교·승격·롤백 (`32f2e021`)
+- [x] 이관 코드: registry, manifest, 참조 이전, 후보 비교·승격·롤백 (`e09a4155`)
 - [x] 1단계: Observation/Candidate/support와 입력 경로 연결
 - [x] 2단계: ReviewCase와 통합 검토 UI, 의존 ChangeSet 구성
 - [x] 3단계: DecisionRecord와 전제·반례·근거 수명주기
@@ -44,7 +44,7 @@ F1·F2 및 공통 후보·판단 1~5단계를 하나의 검토·통합 묶음으
 
 ## 후속 커밋과 검토 자료
 
-- 후보·판단, 추천 평가, 제한 자동화와 에셋의 기반은 `8f2cf3cb`에 있다.
+- 후보·판단, 추천 평가, 제한 자동화와 에셋의 기반은 `e8d49ced`에 있다.
   [계층 계약](KNOWLEDGE-EXPANSION-REGISTRY.md)에 입력·권한·재시도·배포 모드를 정리했다.
 - 뒤의 후속 커밋은 테이블별 입력, 읽기별 checkpoint, 변경 RDF 모듈 적재, Ontop 측정,
   프롬프트와 판단 전제 보완을 함께 담는다. [성능·운영 기록](KNOWLEDGE-EXPANSION-PERFORMANCE.md).
