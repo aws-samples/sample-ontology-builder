@@ -178,12 +178,15 @@ function CollectionUpload({
   const [progress, setProgress] = useState('');
   const ticket = useRef<Awaited<ReturnType<typeof collectionApi.create>> | undefined>(undefined);
   const sent = useRef(false);
+  // What the server refused of the picked files, once it has answered.
+  const [refusedFiles, setRefusedFiles] = useState<typeof chosen.skipped | undefined>(undefined);
   const choose = (list: FileList | null) => {
     if (!list?.length) return;
     setChosen(pickFolder([...list]));
     setName(target?.name ?? (list[0].webkitRelativePath?.split('/')[0] || list[0].name));
     ticket.current = undefined;
     sent.current = false;
+    setRefusedFiles(undefined);
     upload.reset();
   };
   const upload = useMutation({
@@ -195,6 +198,7 @@ function CollectionUpload({
         chosen.picked,
         target?.id,
       );
+      setRefusedFiles(ticket.current.skipped);
       if (!sent.current) {
         const refused = new Set(ticket.current.skipped.map((f) => f.path));
         await uploadFiles(
@@ -216,9 +220,10 @@ function CollectionUpload({
       setChosen({ picked: [], skipped: [] });
       ticket.current = undefined;
       sent.current = false;
+      setRefusedFiles(undefined);
     },
   });
-  const skipped = ticket.current?.skipped ?? chosen.skipped;
+  const skipped = refusedFiles ?? chosen.skipped;
   return (
     <Dialog
       open={open}

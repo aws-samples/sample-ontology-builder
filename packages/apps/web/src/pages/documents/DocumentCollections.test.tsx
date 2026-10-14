@@ -11,6 +11,7 @@ import {
   type CollectionView,
   type DocumentCollection,
 } from '../../lib/document-collections';
+import { waitUntil } from '../../test-wait';
 import { DocumentCollections } from './DocumentCollections';
 
 const item = {
@@ -155,7 +156,7 @@ test('each file of a folder is uploaded to its own link, then the import is prep
   ]);
   expect(screen.getByText('올리지 않는 파일 1개')).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: '구성 확인하기' }));
-  await vi.waitFor(() => expect(prepare).toHaveBeenCalled());
+  await waitUntil(() => expect(prepare).toHaveBeenCalled());
   expect(create.mock.calls[0][2].map((f) => f.path)).toEqual([
     'docs/a/overview.md',
     'docs/b/overview.md',
