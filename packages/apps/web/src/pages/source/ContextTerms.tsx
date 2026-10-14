@@ -290,10 +290,21 @@ function TermEditor({
           )}
         </div>
       )}
-      {value.citation && (
+      {(value.citations?.length || value.citation) && (
         <details className="context-citation">
           <summary>{t('evidence')}</summary>
-          <blockquote>{value.citation.quote}</blockquote>
+          {(value.citations?.length ? value.citations : value.citation ? [value.citation] : []).map(
+            (citation, index) => (
+              <blockquote key={index}>
+                {citation.quote}
+                <small>
+                  {[citation.document_id, citation.sheet, citation.cell]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </small>
+              </blockquote>
+            ),
+          )}
         </details>
       )}
     </article>
@@ -465,6 +476,7 @@ export function ContextTerms({
                   requirement: 'definition',
                   proof: 'unknown',
                   evidence_bindings: [],
+                  citations: [],
                 },
               },
             ])

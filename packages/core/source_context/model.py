@@ -222,6 +222,8 @@ class TermChoice(ContextModel):
     # These are logical collections, including ones not uploaded yet.
     collections: list[str] = Field(default=[], max_length=50)
     citation: Citation | None = None
+    # All supporting locations; citation remains the representative for older clients.
+    citations: list[Citation] = Field(default=[], exclude_if=lambda value: not value)
     requirement: Literal["definition", "resource", "definition_required", "lifetime"] = "definition"
     # A person's confirmation of the documented lifetime guarantee, not inferred from
     # a status label or an empty sample. Evidence names accepted physical bindings.
