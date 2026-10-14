@@ -23,17 +23,21 @@ away for its load (transient) is not kept: asked again, it is read again. A read
 knowledge in force asks differently (an edit applied in between) is new, and run.
 """
 
+import hashlib
 import json
 import logging
 import math
 import threading
 import time
+import uuid
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from application.analysis.analysis_store import AnalysisRun, run_prefix
 from application.artifacts import ArtifactStore
 from core.analysis.athena import QUERY_TIMEOUT_S, QueryFailed, QueryResult, ScanStopped
+from core.outside_errors import error_code
 
 log = logging.getLogger(__name__)
 
@@ -119,15 +123,34 @@ class RoundReads:
         resumed: bool,
         remaining_s: Callable[[], float] = lambda: math.inf,
         save_every_s: float | None = SAVE_EVERY_S,
+        incremental: bool = False,
     ) -> None:
         self._artifacts = artifacts
         self._key = key
         self._remaining_s = remaining_s
         self._save_every_s = save_every_s
         self._lock = threading.Lock()
+        self._read_locks: dict[tuple[int | None, str], Any] = {}
+        self._incremental = incremental
+        self._generation = uuid.uuid4().hex
+        self._pieces: dict[tuple[int | None, str], str] = {}
         self._reads: dict[tuple[int | None, str], dict[str, Any]] = {}
         if resumed:
-            for read in json.loads(artifacts.get_json(self._key))["reads"]:
+            base = self._optional(self._key)
+            index = self._optional(self._key + ".index") if incremental else None
+            if index and (base is None or base.get("generation") == index["generation"]):
+                self._generation = index["generation"]
+                self._pieces = {(item["cap"], item["sql"]): item["key"] for item in index["reads"]}
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    loaded = list(pool.map(artifacts.get_json, self._pieces.values()))
+                self._reads = {
+                    identity: json.loads(value)
+                    for identity, value in zip(self._pieces, loaded, strict=True)
+                }
+                base = None
+            elif base is None:
+                raise KeyError(self._key)
+            for read in (base or {}).get("reads", []):
                 self._reads[(read["cap"], read["sql"])] = read["outcome"]
         self.kept = len(self._reads)
         self.made = 0
@@ -139,8 +162,47 @@ class RoundReads:
 
     def _save(self) -> None:
         reads = [{"cap": c, "sql": s, "outcome": o} for (c, s), o in self._reads.items()]
-        self._artifacts.put_json(self._key, json.dumps({"reads": reads}, ensure_ascii=False))
+        self._artifacts.put_json(
+            self._key,
+            json.dumps(
+                {
+                    "reads": reads,
+                    **({"generation": self._generation} if self._incremental else {}),
+                },
+                ensure_ascii=False,
+            ),
+        )
         self._saved_at = time.monotonic()
+
+    def _optional(self, key: str) -> dict | None:
+        try:
+            return json.loads(self._artifacts.get_json(key))
+        except Exception as error:
+            if isinstance(error, KeyError) or error_code(error) in {"NoSuchKey", "404", "NotFound"}:
+                return None
+            raise
+
+    def _save_index(self) -> None:
+        for identity, outcome in self._reads.items():
+            if identity not in self._pieces:
+                digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+                key = f"{self._key}.pieces/{self._generation}/{digest}.json"
+                self._artifacts.put_json(key, json.dumps(outcome, ensure_ascii=False))
+                self._pieces[identity] = key
+        self._artifacts.put_json(
+            self._key + ".index",
+            json.dumps(
+                {
+                    "generation": self._generation,
+                    "cursor": len(self._pieces),
+                    "reads": [
+                        {"cap": cap, "sql": sql, "key": key}
+                        for (cap, sql), key in self._pieces.items()
+                    ],
+                },
+                ensure_ascii=False,
+            ),
+        )
 
     def factory(self, query_factory: Factory) -> Factory:
         """`query_factory`, each read answered by what was kept of it, or run (when the
@@ -149,7 +211,7 @@ class RoundReads:
         def factory(source: Any, consume: Callable[[int], None], cap: int | None = None) -> Query:
             live = query_factory(source, consume, cap)
 
-            def query(sql: str) -> QueryResult:
+            def once(sql: str) -> QueryResult:
                 with self._lock:
                     kept = self._reads.get((cap, sql))
                 if kept is not None:
@@ -168,6 +230,12 @@ class RoundReads:
                 self._keep(cap, sql, result)
                 return result
 
+            def query(sql: str) -> QueryResult:
+                with self._lock:
+                    lock = self._read_locks.setdefault((cap, sql), threading.Lock())
+                with lock:
+                    return once(sql)
+
             return query
 
         return factory
@@ -176,6 +244,9 @@ class RoundReads:
         with self._lock:
             self._reads[(cap, sql)] = _kept(outcome)
             self.made += 1
+            if self._incremental:
+                self._save_index()
+                return
             every = self._save_every_s
             if every is not None and time.monotonic() - self._saved_at >= every:
                 self._save()

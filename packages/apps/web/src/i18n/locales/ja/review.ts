@@ -3,6 +3,20 @@ import type ko from '../ko/review';
 
 export default {
   registry: {
+    reconcile: '現在の知識と照合',
+    reconciled: '反映済みの定義{{count}}件を確認しました。',
+    observeNote: '観察中はこの受信箱は確認専用です。変更は既存のレビュー画面で反映してください。',
+    fields: {
+      aggregation: '集計',
+      target_column: '集計列',
+      filters: '対象条件',
+      time_column: '期間基準',
+      divide_by: '分母',
+      refers: '適用範囲',
+      synonyms: '同義語',
+      domain: '始点の概念',
+      range: '終点の概念',
+    },
     tools: '評価・自動化・アセット',
     ownerOnly: 'プロジェクト所有者のみ設定を変更できます。',
     packageTitle: '名前',

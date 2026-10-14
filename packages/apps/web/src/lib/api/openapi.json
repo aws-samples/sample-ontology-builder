@@ -5918,6 +5918,23 @@
        "type": "string",
        "title": "Project Id"
       }
+     },
+     {
+      "name": "start",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "minimum": 0
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Start"
+      }
      }
     ],
     "requestBody": {
@@ -5956,6 +5973,60 @@
     }
    }
   },
+  "/projects/{project_id}/knowledge/review/reconcile": {
+   "post": {
+    "tags": [
+     "knowledge review"
+    ],
+    "summary": "Reconcile Known",
+    "operationId": "reconcile_known_projects__project_id__knowledge_review_reconcile_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReconcileInput"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Reconcile Known Projects  Project Id  Knowledge Review Reconcile Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/knowledge/review/assets/instantiate": {
    "post": {
     "tags": [
@@ -5971,6 +6042,23 @@
       "schema": {
        "type": "string",
        "title": "Project Id"
+      }
+     },
+     {
+      "name": "start",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "minimum": 0
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Start"
       }
      }
     ],
@@ -16049,10 +16137,14 @@
      },
      "id": {
       "type": "string",
+      "maxLength": 128,
+      "minLength": 1,
       "title": "Id"
      },
      "version": {
       "type": "integer",
+      "maximum": 999999999.0,
+      "minimum": 1.0,
       "title": "Version"
      },
      "title": {
@@ -16069,6 +16161,7 @@
        "type": "object"
       },
       "type": "array",
+      "maxItems": 5000,
       "title": "Definitions"
      },
      "parameters": {
@@ -16076,6 +16169,7 @@
        "type": "string"
       },
       "type": "array",
+      "maxItems": 50,
       "title": "Parameters"
      },
      "dependencies": {
@@ -16086,6 +16180,7 @@
        "type": "object"
       },
       "type": "array",
+      "maxItems": 20,
       "title": "Dependencies"
      },
      "expectations": {
@@ -16094,6 +16189,7 @@
        "type": "object"
       },
       "type": "array",
+      "maxItems": 5000,
       "title": "Expectations"
      },
      "digest": {
@@ -19334,6 +19430,11 @@
       "type": "string",
       "title": "Evidence Key",
       "default": ""
+     },
+     "graph_manifest_key": {
+      "type": "string",
+      "title": "Graph Manifest Key",
+      "default": ""
      }
     },
     "additionalProperties": true,
@@ -21501,7 +21602,6 @@
        "reject",
        "separate",
        "defer",
-       "retain",
        "reopen"
       ],
       "title": "Action"
@@ -22635,6 +22735,18 @@
     ],
     "title": "Recent",
     "description": "What the knowledge gained lately: since the version active `days` ago."
+   },
+   "ReconcileInput": {
+    "properties": {
+     "after": {
+      "type": "string",
+      "maxLength": 200,
+      "title": "After",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "title": "ReconcileInput"
    },
    "ReferenceCase": {
     "properties": {

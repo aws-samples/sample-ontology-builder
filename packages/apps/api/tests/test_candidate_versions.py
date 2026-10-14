@@ -434,12 +434,18 @@ def test_the_graph_is_not_loaded_for_a_candidate(
 
     candidate(app, client, project_id, as_user, connector)
     loaded: list[str] = []
+
+    def load_modules(endpoint, manifest, artifacts):
+        loaded.extend(manifest.graphs)
+        return {kind: 0 for kind in manifest.graphs}
+
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("KNORIA_GRAPH_ENDPOINT", "https://graph.test")
         patch.setattr(graph_loader, "get_settings", lambda: settings)
         patch.setattr(graph_loader, "DynamoKnowledgeRepository", lambda _: app.state.knowledge)
         patch.setattr(graph_loader, "S3ArtifactStore", lambda _: app.state.artifacts)
         patch.setattr(graph_loader, "load", lambda *a: loaded.append(a[1]) or 0)
+        patch.setattr(graph_loader, "load_modules", load_modules)
         patch.setattr(graph_loader, "drop_others", lambda *a: [])
         skipped = graph_loader.handler({"project_id": project_id, "version": 2}, None)
         assert skipped == {"loaded": False, "skipped": "candidate"} and loaded == []

@@ -38,7 +38,7 @@ from core.documents.pages import Converse
 from core.languages import LANGUAGE_NAMES
 from core.untrusted import BLOCK
 
-PROMPT_VERSION = "documents-read-4"
+PROMPT_VERSION = "documents-read-5"
 # The extraction's own tool: the same answer, framed the same way, with two fields more.
 TOOL = "record_extraction"
 

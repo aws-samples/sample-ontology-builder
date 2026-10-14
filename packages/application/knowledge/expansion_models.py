@@ -139,13 +139,13 @@ class AutomationPolicy(ExpansionModel):
 
 class DomainAsset(ExpansionModel):
     format: Literal[1] = 1
-    id: str
-    version: int
+    id: str = Field(min_length=1, max_length=128)
+    version: int = Field(ge=1, le=999_999_999)
     title: str
     description: str
-    definitions: list[dict[str, Any]]
-    parameters: list[str] = Field(default_factory=list)
-    dependencies: list[dict[str, str]] = Field(default_factory=list)
-    expectations: list[dict[str, Any]] = Field(default_factory=list)
+    definitions: list[dict[str, Any]] = Field(max_length=5000)
+    parameters: list[str] = Field(default_factory=list, max_length=50)
+    dependencies: list[dict[str, str]] = Field(default_factory=list, max_length=20)
+    expectations: list[dict[str, Any]] = Field(default_factory=list, max_length=5000)
     digest: str
     created_at: datetime

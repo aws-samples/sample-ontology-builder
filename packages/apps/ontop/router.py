@@ -71,6 +71,7 @@ class Served:
         self.process = process
         self.used = time.monotonic()
         self.leases = 0
+        self.requests = 0
         self.retired = False
         self.stopped = False
         self.stop_lock = threading.Lock()
@@ -196,6 +197,7 @@ def wait_until_listening(port: int, process: subprocess.Popen) -> None:
 
 
 def start(project: str, version: int) -> Served:
+    started_at = time.monotonic()
     reservation = ports.acquire()
     port = reservation.port
     # A folder of its own: a process stopped later removes its own files, never those
@@ -233,6 +235,17 @@ def start(project: str, version: int) -> Served:
         )
         wait_until_listening(port, process)
         log(f"serving {project} v{version} on {port}")
+        log(
+            json.dumps(
+                {
+                    "event": "ontop.start",
+                    "project": project,
+                    "version": version,
+                    "seconds": time.monotonic() - started_at,
+                    "rss_bytes": resident_bytes(process),
+                }
+            )
+        )
         return Served(project, version, reservation, process)
 
     except BaseException:
@@ -251,6 +264,20 @@ def _terminate(process):
     except subprocess.TimeoutExpired:
         process.kill()
         process.wait(timeout=20)
+
+
+def resident_bytes(process) -> int | None:
+    pid = getattr(process, "pid", None)
+    if not isinstance(pid, int):
+        return None
+    try:
+        with open(f"/proc/{pid}/status", encoding="utf-8") as stream:
+            for line in stream:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) * 1024
+    except OSError, ValueError:
+        pass
+    return None
 
 
 def stop(old: Served) -> None:
@@ -300,6 +327,16 @@ def _acquire(project: str, version: int) -> Served:
             if old:
                 old.retired = True
         if old:
+            if (old.project, old.version) != key:
+                log(
+                    json.dumps(
+                        {
+                            "event": "ontop.eviction",
+                            "project": old.project,
+                            "version": old.version,
+                        }
+                    )
+                )
             stop(old)
         fresh = start(project, version)
         with guard:
@@ -311,17 +348,36 @@ def _acquire(project: str, version: int) -> Served:
 @contextmanager
 def endpoint(project: str, version: int | None = None):
     """Lease the exact engine through forwarding AND reading the response body."""
+    began = time.monotonic()
     if version is None:
         version = wanted_version(project)
     else:
         check_version(project, version)
     target = _acquire(project, version)
+    acquired = time.monotonic()
+    with guard:
+        cold = target.requests == 0
+        target.requests += 1
     try:
         yield target
     finally:
+        rss = resident_bytes(target.process)
         with guard:
             target.leases -= 1
             target.used = time.monotonic()
+        log(
+            json.dumps(
+                {
+                    "event": "ontop.request",
+                    "project": project,
+                    "version": version,
+                    "cold": cold,
+                    "wait_seconds": acquired - began,
+                    "seconds": time.monotonic() - acquired,
+                    "rss_bytes": rss,
+                }
+            )
+        )
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -358,6 +414,7 @@ class Handler(BaseHTTPRequestHandler):
                     with error:
                         status, payload = error.code, error.read()
         except EngineBusy as error:
+            log(json.dumps({"event": "ontop.busy", "project": project}))
             status, payload = 503, str(error).encode()
         except Exception as error:  # reported to the caller, who says it did not answer
             status, payload = 502, f"{type(error).__name__}: {error}".encode()

@@ -3,6 +3,21 @@ import type ko from '../ko/review';
 
 export default {
   registry: {
+    reconcile: 'Compare with current knowledge',
+    reconciled: 'Confirmed {{count}} definitions already in the knowledge.',
+    observeNote:
+      'This inbox is read-only during observation. Apply changes through the existing review.',
+    fields: {
+      aggregation: 'Aggregation',
+      target_column: 'Value column',
+      filters: 'Included conditions',
+      time_column: 'Time basis',
+      divide_by: 'Denominator',
+      refers: 'Applies to',
+      synonyms: 'Synonyms',
+      domain: 'From concept',
+      range: 'To concept',
+    },
     tools: 'Evaluation, automation and assets',
     ownerOnly: 'Only the project owner can manage these settings.',
     packageTitle: 'Name',

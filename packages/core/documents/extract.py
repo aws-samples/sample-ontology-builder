@@ -43,7 +43,7 @@ RUNS_AS = {
 }
 
 
-PROMPT_VERSION = "documents-extract-5"
+PROMPT_VERSION = "documents-extract-6"
 MAX_KNOWN_NAMES = 40
 # The least text a cut extraction is split down to (extract_split): one segment's text in
 # a piece shorter than this, still cut, fails the batch.
@@ -148,6 +148,19 @@ Rules:
   word or a grouping means ("주요 국가는 한국·일본·대만", "NPU는 …") is a definition (or
   a metric) and names that word, as the document writes it, in `term`. Other
   statements leave `term` empty: never make up a name for a rule or a fact.
+- Separate reusable definitions from occurrences: a store's sales on one date, a
+  customer's purchase, and a particular review decision are facts, not definitions
+  of sales, customers or approval. Preserve their dates and applicable population.
+- A reusable definition retains its conditions, negation, exceptions, units, grain,
+  time window and denominator. If the text does not specify one, leave it uncertain
+  in the statement rather than filling it from another document or the ontology.
+  Keep literal codes exactly, including case, leading zeros and whitespace inside
+  quotes. A possessive apostrophe is not the start of a quoted code.
+- A document can disagree with the current ontology. Record its different definition
+  as stated with its own quote; do not rewrite it to match the current definition.
+  Similar names, shared numeric keys or repeated copies do not establish identity
+  across systems. Do not add an alias unless the text or an unambiguous known instance
+  establishes it.
 - Every mention, attribute, relation and statement has a quote: words copied exactly
   from that segment, short, in the original language. Never paraphrase a quote.
 - Extract what a knowledge graph of this company should hold: named things (products,

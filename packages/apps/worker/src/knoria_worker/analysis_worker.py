@@ -139,6 +139,7 @@ def _expansion() -> ExpansionIntake | None:
         ),
         settings.knowledge_review_mode,
         DynamoIdentifierRepository(settings.table_name),
+        DynamoKnowledgeRepository(settings.table_name),
     )
 
 

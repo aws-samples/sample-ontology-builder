@@ -1,6 +1,7 @@
 """Bounded automation of exact, already-approved meanings; semantic suggestions never publish."""
 
 from application.knowledge.evidence import declares
+from application.knowledge.expansion_basis import selected_matches
 from application.knowledge.expansion_models import AutomationPolicy, Candidate
 from core.knowledge.edit import ConceptAdd, RelationTypeAdd, TermAdd
 
@@ -37,6 +38,6 @@ def eligible_support_attachment(
         return False, "검토한 평가 기준을 충족하지 못했습니다."
     if not isinstance(change, TermAdd | ConceptAdd | RelationTypeAdd):
         return False, "자동화는 기존 정의의 근거 연결만 지원합니다."
-    if not declares(change, snapshot):
+    if not declares(change, snapshot) or not selected_matches(change, snapshot):
         return False, "현재 확정된 정의와 다릅니다."
     return True, "확정된 동일 정의에 유효한 근거를 연결합니다."

@@ -11,6 +11,7 @@ from pydantic import TypeAdapter
 from application.documents.proposal_review import units
 from application.knowledge.change_evidence import store as save_evidence
 from application.knowledge.change_store import ChangeSet, new_change_set
+from application.knowledge.expansion_basis import canonical_snapshot, review_basis
 from application.knowledge.expansion_models import (
     Candidate,
     DecisionRecord,
@@ -19,7 +20,15 @@ from application.knowledge.expansion_models import (
 )
 from application.knowledge.expansion_registry import ExpansionRegistry, body
 from application.knowledge.expansion_store import ExpansionConflict
-from core.knowledge.edit import Change, ConceptAdd, RelationTypeAdd
+from core.knowledge.edit import (
+    Change,
+    ConceptAdd,
+    MetricAdd,
+    MetricUpdate,
+    RelationTypeAdd,
+    TermAdd,
+    TermUpdate,
+)
 from core.knowledge.identifier_references import current_change
 from core.knowledge.model import STORED, KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
@@ -71,7 +80,11 @@ class ExpansionDecisions:
     ) -> DecisionRecord:
         if not reason.strip() or not operation_id.strip():
             raise ValueError("A decision requires a reason and a retry identity")
-        if action not in {"adopt", "reject", "separate", "defer", "retain", "reopen"}:
+        if action == "retain":
+            raise ValueError(
+                "Use the evidence review to confirm the current definition and source revision"
+            )
+        if action not in {"adopt", "reject", "separate", "defer", "reopen"}:
             raise ValueError("Unknown review action")
         if len(selected) > 10 or len({item.id for item in selected}) != len(selected):
             raise ValueError("Select at most ten distinct dependent definitions")
@@ -103,6 +116,8 @@ class ExpansionDecisions:
         candidates = []
         frozen_choices = []
         definitions = {}
+        canonical = canonical_snapshot(snapshot, self.identifiers)
+        bases = {}
         reverse = {}
         if snapshot.identifier_format == "legacy" and self.identifiers is not None:
             reverse = {
@@ -129,6 +144,11 @@ class ExpansionDecisions:
                 self.registry.artifacts.get_json(candidate.payload_key),
                 context=STORED,
             )
+            if action == "adopt" and not isinstance(
+                definition, TermAdd | ConceptAdd | RelationTypeAdd | MetricAdd
+            ):
+                raise ValueError("부분 편집은 기존 변경 검토에서 함께 반영하세요.")
+            bases[candidate.id] = review_basis(definition, canonical)
             definitions[candidate.id] = current_change(snapshot, definition)
             if reverse:
                 from core.knowledge.identifier_references import remap_references
@@ -184,6 +204,44 @@ class ExpansionDecisions:
             chosen = []
             for candidate, choice in candidates:
                 change = definitions[candidate.id]
+                if isinstance(change, TermAdd) and change.term.source.startswith("asset:"):
+                    local = next(
+                        (
+                            term
+                            for term in snapshot.terms
+                            if term.term.casefold() == change.term.term.casefold()
+                        ),
+                        None,
+                    )
+                    if local is not None and (local.refers or local.default_scope):
+                        if local.meaning.strip() != change.term.meaning.strip():
+                            raise ValueError(
+                                "정의가 달라지는 에셋 용어는 "
+                                "기존 지식 편집에서 적용 범위를 먼저 정하세요."
+                            )
+                        change = TermUpdate(
+                            term=local.term,
+                            meaning=change.term.meaning,
+                            synonyms=change.term.synonyms,
+                        )
+                if isinstance(change, MetricAdd):
+                    existing = next(
+                        (
+                            item
+                            for item in snapshot.metrics
+                            if (item.table, item.name) == (change.table, change.name)
+                        ),
+                        None,
+                    )
+                    if existing is not None:
+                        definition = change.definition
+                        change = MetricUpdate(
+                            metric=existing.id,
+                            **definition.model_dump(),
+                            clear_target=definition.target_column is None,
+                            clear_time=definition.time_column is None,
+                            clear_divide_by=definition.divide_by is None,
+                        )
                 refs = self._references(project, candidate, choice.support_revision)
                 chosen.append((change, refs, candidate.canonical_key))
             for index, unit in enumerate(units(chosen)):
@@ -269,6 +327,7 @@ class ExpansionDecisions:
                         update={
                             "status": status,
                             "decision_id": decision_id,
+                            "review_basis": bases[candidate.id],
                             "updated_at": now,
                         }
                     )

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { ApiError, request } from '../../lib/api';
@@ -17,6 +17,7 @@ type Report = {
 
 export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
   const { t } = useTranslation('review');
+  const client = useQueryClient();
   const root = `/projects/${encodeURIComponent(projectId)}/knowledge/review`;
   const [open, setOpen] = useState(false);
   const [after, setAfter] = useState('');
@@ -24,8 +25,27 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
   const [selection, setSelection] = useState<Record<string, string[]>>({});
   const [assetText, setAssetText] = useState('');
   const [fileError, setFileError] = useState('');
+  const [importCount, setImportCount] = useState(0);
   const [synthetic, setSynthetic] = useState(true);
   const [maxCases, setMaxCases] = useState(10);
+  const reconcile = useMutation({
+    mutationFn: async () => {
+      let after = '';
+      let matched = 0;
+      while (true) {
+        const page = await request<{ matched: number; next: string | null }>(`${root}/reconcile`, {
+          method: 'POST',
+          body: JSON.stringify({ after }),
+        });
+        matched += page.matched;
+        if (page.next == null) break;
+        if (page.next <= after) throw new Error(t('registry.failed'));
+        after = page.next;
+      }
+      return matched;
+    },
+    onSuccess: () => client.invalidateQueries({ queryKey: ['knowledge-review', projectId] }),
+  });
   const context = useQuery({
     queryKey: ['knowledge-review-tools', projectId, after],
     queryFn: () => request<Context>(`${root}/tools-context?after=${encodeURIComponent(after)}`),
@@ -93,11 +113,25 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
     },
   });
   const importAsset = useMutation({
-    mutationFn: () =>
-      request<{ candidate_ids: string[] }>(`${root}/assets/import`, {
-        method: 'POST',
-        body: JSON.stringify(JSON.parse(assetText)),
-      }),
+    mutationFn: async () => {
+      const body = JSON.stringify(JSON.parse(assetText));
+      const ids = new Set<string>();
+      let start = 0;
+      setImportCount(0);
+      while (true) {
+        const page = await request<{ candidate_ids: string[]; next?: number | null }>(
+          `${root}/assets/import?start=${start}`,
+          { method: 'POST', body },
+        );
+        page.candidate_ids.forEach((id) => ids.add(id));
+        setImportCount(ids.size);
+        if (page.next == null) break;
+        if (page.next <= start) throw new Error(t('registry.failed'));
+        start = page.next;
+      }
+      return { candidate_ids: [...ids] };
+    },
+    onSuccess: () => client.invalidateQueries({ queryKey: ['knowledge-review', projectId] }),
   });
   const denied = context.error instanceof ApiError && context.error.status === 403;
   const error =
@@ -106,6 +140,7 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
     evaluate.error ??
     automation.error ??
     run.error ??
+    reconcile.error ??
     exportAsset.error ??
     importAsset.error;
   return (
@@ -124,6 +159,12 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
               </label>
               <h3>{t('registry.assets')}</h3>
               <p>{t('registry.assetNote')}</p>
+              <Button disabled={reconcile.isPending} onClick={() => reconcile.mutate()}>
+                {t('registry.reconcile')}
+              </Button>
+              {reconcile.data != null && (
+                <p role="status">{t('registry.reconciled', { count: reconcile.data })}</p>
+              )}
               {Object.entries(context.data?.definitions ?? {}).map(([kind, values]) => (
                 <fieldset key={kind}>
                   <legend>
@@ -158,10 +199,13 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
                 {t('registry.importAsset')}
                 <input
                   type="file"
+                  disabled={importAsset.isPending}
                   accept=".json,application/json"
                   onChange={async (event) => {
                     const file = event.target.files?.[0];
                     if (!file) return;
+                    importAsset.reset();
+                    setImportCount(0);
                     try {
                       if (file.size > 5_000_000) throw new Error(t('registry.fileTooLarge'));
                       const text = await file.text();
@@ -186,6 +230,9 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
                 <p role="status">
                   {t('registry.imported', { count: importAsset.data.candidate_ids.length })}
                 </p>
+              )}
+              {importAsset.isPending && (
+                <p role="status">{t('registry.imported', { count: importCount })}</p>
               )}
               <h3>{t('registry.evaluate')}</h3>
               <p>{t('registry.evaluationNote')}</p>

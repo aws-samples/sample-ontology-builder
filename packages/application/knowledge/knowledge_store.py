@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from application.artifacts import ArtifactStore
 from application.knowledge import evidence as provenance
+from application.knowledge.graph_artifacts import GraphManifest, save_modules
 from application.knowledge.identifier_manifest import IdentifierManifest, empty_snapshot, migrated
 from application.knowledge.identifier_verification import MigrationVerification
 from application.knowledge.source_epoch import SourceEpoch
@@ -99,6 +100,7 @@ class KnowledgeVersion(BaseModel):
     decisions: list[VersionDecision] = []
     source_revision: int | None = Field(default=None, exclude_if=lambda value: value is None)
     evidence_key: str = Field(default="", exclude_if=lambda value: not value)
+    graph_manifest_key: str = Field(default="", exclude_if=lambda value: not value)
     registry_revision: int | None = Field(default=None, exclude=True)
 
 
@@ -397,6 +399,7 @@ def publish_version(
         base_version=replaces,
         source_revision=revision,
         evidence_key=provenance.key(snapshot.project_id, snapshot.version),
+        graph_manifest_key=f"{prefix}/graph-modules.json",
     )
     # The number first: another publish of the same number stops here, before any file.
     knowledge.claim(version)
@@ -415,10 +418,18 @@ def publish_version(
             provenance.key(snapshot.project_id, snapshot.version), manifest.model_dump_json()
         )
         artifacts.put_json(version.snapshot_key, snapshot.model_dump_json())
-        artifacts.put_json(
-            version.ontology_key, ontology_graph(snapshot).serialize(format="turtle")
+        graphs = {"ontology": ontology_graph(snapshot), "mapping": mapping_graph(snapshot)}
+        artifacts.put_json(version.ontology_key, graphs["ontology"].serialize(format="turtle"))
+        artifacts.put_json(version.mapping_key, graphs["mapping"].serialize(format="turtle"))
+        previous_graphs = (
+            GraphManifest.model_validate_json(artifacts.get_json(active.graph_manifest_key))
+            if active is not None and active.graph_manifest_key
+            else None
         )
-        artifacts.put_json(version.mapping_key, mapping_graph(snapshot).serialize(format="turtle"))
+        modules = save_modules(
+            artifacts, snapshot.project_id, snapshot.version, graphs, previous_graphs
+        )
+        artifacts.put_json(version.graph_manifest_key, modules.model_dump_json())
         # Beside the mapping: what Ontop needs to translate without reading the database.
         artifacts.put_json(
             f"{prefix}/ontop-metadata.json", json.dumps(db_metadata(snapshot), ensure_ascii=False)

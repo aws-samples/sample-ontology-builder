@@ -234,7 +234,10 @@ def create_app(
     )
     app.state.expansion_intake = (
         ExpansionIntake(
-            app.state.expansion_registry, settings.knowledge_review_mode, app.state.identifiers
+            app.state.expansion_registry,
+            settings.knowledge_review_mode,
+            app.state.identifiers,
+            app.state.knowledge,
         )
         if settings.knowledge_review_mode != "legacy"
         else None

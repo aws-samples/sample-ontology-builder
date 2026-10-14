@@ -9,6 +9,7 @@ import { DocumentDetail } from '../documents/DocumentDetail';
 import { Dialog } from '../../components/Dialog';
 import { ImpactView } from '../source/ImpactView';
 import type { Change, ReviewedImpact } from '../../lib/knowledge';
+import './knowledge-review-inbox.css';
 
 type ReviewCase = {
   id: string;
@@ -47,9 +48,11 @@ function base(project: string) {
 export function KnowledgeReviewInbox({
   projectId,
   canEdit,
+  observe = false,
 }: {
   projectId: string;
   canEdit: boolean;
+  observe?: boolean;
 }) {
   const { t } = useTranslation('review');
   const [after, setAfter] = useState('');
@@ -63,9 +66,10 @@ export function KnowledgeReviewInbox({
       ),
   });
   return (
-    <section aria-label={t('registry.title')}>
+    <section className="knowledge-review-inbox" aria-label={t('registry.title')}>
       <h2>{t('registry.title')}</h2>
       <p>{t('registry.intro')}</p>
+      {observe && <p role="status">{t('registry.observeNote')}</p>}
       <EvidenceReview projectId={projectId} canEdit={canEdit} />
       {canEdit && <KnowledgeReviewTools projectId={projectId} />}
       <label>
@@ -167,6 +171,7 @@ function ReviewCasePanel({
       setDecision(value);
       setOperation(crypto.randomUUID());
       await client.invalidateQueries({ queryKey: ['knowledge-review', projectId] });
+      await client.invalidateQueries({ queryKey: ['knowledge-review-history', projectId, id] });
       await item.refetch();
     },
   });
@@ -175,7 +180,7 @@ function ReviewCasePanel({
       {item.isError && <p role="alert">{String(item.error)}</p>}
       <h3>{item.data?.case.question ?? t('registry.loading')}</h3>
       {item.data?.candidates.map((candidate) => (
-        <div key={candidate.id}>
+        <div className="knowledge-review-alternative" key={candidate.id}>
           <label>
             <input
               type="radio"
@@ -192,6 +197,7 @@ function ReviewCasePanel({
             />
             {String(candidate.value.meaning ?? candidate.value.description ?? candidate.label)}
           </label>
+          <CandidateFields value={candidate.value} />
           <p>
             {t('registry.sourcesCount', { count: candidate.supports })} ·{' '}
             {t('registry.contradictionsCount', { count: candidate.contradictions })} ·{' '}
@@ -231,16 +237,18 @@ function ReviewCasePanel({
           </p>
         ),
       )}
-      <label>
-        {t('registry.reason')}
-        <textarea
-          value={reason}
-          onChange={(event) => {
-            setReason(event.target.value);
-            setOperation(crypto.randomUUID());
-          }}
-        />
-      </label>
+      {canEdit && (
+        <label>
+          {t('registry.reason')}
+          <textarea
+            value={reason}
+            onChange={(event) => {
+              setReason(event.target.value);
+              setOperation(crypto.randomUUID());
+            }}
+          />
+        </label>
+      )}
       {stale && <p role="alert">{t('registry.changed')}</p>}
       {canEdit && (
         <div>
@@ -307,6 +315,49 @@ function ReviewCasePanel({
         />
       )}
     </article>
+  );
+}
+
+function describe(value: unknown): string {
+  if (Array.isArray(value)) return value.map(describe).join(', ');
+  if (value && typeof value === 'object') {
+    const row = value as Record<string, unknown>;
+    if ('op' in row) return `${row.column ?? ''} ${row.op} ${describe(row.value)}`;
+    return Object.values(row)
+      .filter((item) => item != null)
+      .map(describe)
+      .join(' · ');
+  }
+  return value == null ? '—' : String(value);
+}
+
+function CandidateFields({ value }: { value: Record<string, unknown> }) {
+  const { t } = useTranslation('review');
+  const fields = [
+    'aggregation',
+    'target_column',
+    'filters',
+    'time_column',
+    'divide_by',
+    'refers',
+    'synonyms',
+    'domain',
+    'range',
+  ] as const;
+  return (
+    <dl className="knowledge-review-fields">
+      {fields
+        .filter(
+          (field) =>
+            value[field] != null && (!Array.isArray(value[field]) || value[field].length > 0),
+        )
+        .map((field) => (
+          <div key={field}>
+            <dt>{t(`registry.fields.${field}`)}</dt>
+            <dd>{describe(value[field])}</dd>
+          </div>
+        ))}
+    </dl>
   );
 }
 
@@ -452,6 +503,7 @@ function DecisionApply({ projectId, decision }: { projectId: string; decision: D
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: ['knowledge-review'] });
       await client.invalidateQueries({ queryKey: ['knowledge-review-case'] });
+      await client.invalidateQueries({ queryKey: ['knowledge-review-history'] });
     },
   });
   return (

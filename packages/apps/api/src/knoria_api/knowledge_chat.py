@@ -155,7 +155,13 @@ def accept_proposal(
     if proposal.decided:
         return chat
     intake = getattr(request.app.state, "expansion_intake", None)
-    unified = intake is not None and intake.mode == "review"
+    unified = (
+        intake is not None
+        and intake.mode == "review"
+        and intake.reviewable(proposal.changes)
+        and not proposal.applies
+        and not proposal.replaces
+    )
     if unified:
         require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
         if proposal.applies or proposal.replaces:
@@ -170,6 +176,7 @@ def accept_proposal(
             change.base_version,
             principal.sub,
             str(index),
+            legacy=bool(proposal.applies or proposal.replaces),
         )
     with decided(changes, withdrawn) as claims:
         for made in withdrawn:
@@ -209,7 +216,13 @@ def apply_proposal(
     if proposal.decided:
         return chat
     intake = getattr(request.app.state, "expansion_intake", None)
-    if intake is not None and intake.mode == "review" and proposal.changes:
+    if (
+        intake is not None
+        and intake.mode == "review"
+        and intake.reviewable(proposal.changes)
+        and not proposal.applies
+        and not proposal.replaces
+    ):
         raise HTTPException(409, "제안을 검토함으로 보낸 뒤 정의와 근거를 확인해 주세요.")
     withdrawn = _withdrawn(changes, chat, proposal, principal.sub, role)
     waiting = sorted(

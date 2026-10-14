@@ -7,7 +7,7 @@ from functools import partial
 from threading import RLock
 from typing import Any, Literal, cast
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field, TypeAdapter
 
 from adapters.models.expansion import compare_candidates
@@ -22,6 +22,7 @@ from application.knowledge.expansion_automation import (
     eligible_support_attachment,
     reviewed_evaluation,
 )
+from application.knowledge.expansion_basis import canonical_snapshot, matches_current, review_basis
 from application.knowledge.expansion_comparisons import compare_basis, pair_key, record_comparison
 from application.knowledge.expansion_models import (
     AutomationPolicy,
@@ -32,22 +33,40 @@ from application.knowledge.expansion_models import (
 )
 from application.knowledge.expansion_publication import publish_decision
 from application.knowledge.expansion_registry import ExpansionRegistry
-from application.knowledge.expansion_suggestions import CandidateIndex, LabelledPair, evaluate
+from application.knowledge.expansion_suggestions import (
+    CandidateIndex,
+    LabelledPair,
+    evaluate,
+)
 from application.projects.access import Role, require_whole_data
 from core.knowledge.edit import Change
 from core.knowledge.identifier_references import current_change
 from core.knowledge.model import STORED
 from knoria_api.auth import CurrentPrincipal
-from knoria_api.expansion import ReviewRoute, current, expanded_candidate, registry
+from knoria_api.expansion import (
+    ReviewRoute,
+    current,
+    expanded_candidate,
+    registry,
+    require_review_mode,
+)
 from knoria_api.projects import Repository as ProjectRepo
 
+_index_lock = RLock()
 router = APIRouter(
     prefix="/projects/{project_id}/knowledge/review",
     tags=["knowledge review"],
     route_class=ReviewRoute,
 )
 
-_index_lock = RLock()
+
+def candidate_payload(service: ExpansionRegistry, candidate: Candidate) -> dict[str, Any]:
+    return meaning(
+        TypeAdapter(Change).validate_json(
+            service.artifacts.get_json(candidate.payload_key),
+            context=STORED,
+        )
+    )
 
 
 def candidate_index(request: Request, project: str) -> CandidateIndex:
@@ -74,22 +93,17 @@ def candidate_index(request: Request, project: str) -> CandidateIndex:
         after = following
     index = CandidateIndex(
         candidates,
-        lambda candidate: json.dumps(
-            meaning(
-                TypeAdapter(Change).validate_json(
-                    service.artifacts.get_json(candidate.payload_key),
-                    context=STORED,
-                )
-            ),
-            ensure_ascii=False,
-        ),
+        lambda candidate: candidate.search_text or candidate.label,
     )
     latest = service.records.get(project, "SEMANTIC")
     if (latest.revision if latest else 0) != generation:
         raise HTTPException(409, "추천 색인을 만드는 동안 후보가 바뀌었습니다.")
     with _index_lock:
+        for prior in list(indexes):
+            if prior[0] == project:
+                indexes.pop(prior)
         indexes[cache_key] = index
-        while len(indexes) > 8:
+        while len(indexes) > 4:
             indexes.popitem(last=False)
     return index
 
@@ -154,8 +168,8 @@ def compare(
         runner.model_id,
         left,
         right,
-        json.loads(service.artifacts.get_json(left.payload_key)),
-        json.loads(service.artifacts.get_json(right.payload_key)),
+        candidate_payload(service, left),
+        candidate_payload(service, right),
     )
     if service.candidate(project_id, left.id).semantic_revision != left.semantic_revision or (
         service.candidate(project_id, right.id).semantic_revision != right.semantic_revision
@@ -271,8 +285,8 @@ def evaluate_recommendations(
             runner.model_id,
             left,
             right,
-            json.loads(service.artifacts.get_json(left.payload_key)),
-            json.loads(service.artifacts.get_json(right.payload_key)),
+            candidate_payload(service, left),
+            candidate_payload(service, right),
         )
 
     if body.semantic and len(body.labels) > 3:
@@ -373,6 +387,8 @@ def run_automation(
     policy = AutomationPolicy.model_validate(stored.data)
     if not policy.enabled:
         return {"items": [], "applied": 0}
+    if not body.dry_run:
+        require_review_mode(request)
     report = json.loads(service.artifacts.get_json(policy.evaluation_key))
     decisions = request.app.state.expansion_decisions
     from knoria_api.expansion_publish import publish
@@ -527,9 +543,10 @@ def import_asset(
     request: Request,
     principal: CurrentPrincipal,
     projects: ProjectRepo,
+    start: int | None = Query(default=None, ge=0),
 ) -> dict[str, Any]:
     require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
-    return import_definitions(project_id, asset, {}, request)
+    return import_definitions(project_id, asset, {}, request, start)
 
 
 def check_dependencies(service: ExpansionRegistry, project: str, asset: DomainAsset) -> None:
@@ -542,9 +559,21 @@ def check_dependencies(service: ExpansionRegistry, project: str, asset: DomainAs
 
 
 def import_definitions(
-    project_id: str, asset: DomainAsset, bindings: dict[str, str], request: Request
+    project_id: str,
+    asset: DomainAsset,
+    bindings: dict[str, str],
+    request: Request,
+    start: int | None = None,
 ) -> dict[str, Any]:
     definitions = instantiate(asset, bindings)
+    if start is None and len(definitions) > 20:
+        raise ValueError(
+            "Use the paged import (start=0) for an asset with more than twenty definitions"
+        )
+    begin = start or 0
+    if begin > len(definitions):
+        raise ValueError("Asset import cursor is outside its definitions")
+    end = min(begin + 20, len(definitions))
     service = registry(request)
     check_dependencies(service, project_id, asset)
     # Validate every definition before recording the import or any observation.
@@ -577,9 +606,11 @@ def import_definitions(
         )
     snapshot = current(request, project_id)
     candidates = []
+    basis_snapshot = canonical_snapshot(snapshot, request.app.state.identifiers)
     from core.knowledge.proposal_identity import fingerprint
 
-    for index, (value, change) in enumerate(zip(definitions, prepared, strict=True)):
+    for index in range(begin, end):
+        value, change = definitions[index], prepared[index]
         candidate = service.observe(
             project_id,
             change,
@@ -591,7 +622,16 @@ def import_definitions(
             run_id=fingerprint([asset.digest, bindings]),
             knowledge_version=0,
             original=value,
+            review_basis=review_basis(change, basis_snapshot),
         )
+        if not candidate.decision_id and matches_current(change, basis_snapshot):
+            candidate = service.known(
+                project_id,
+                candidate.id,
+                snapshot.version,
+                review_basis(change, basis_snapshot),
+                request.app.state.knowledge.source_revision(project_id),
+            )
         candidates.append(candidate.id)
     return {
         "candidate_ids": candidates,
@@ -599,12 +639,47 @@ def import_definitions(
         "expectations": asset.expectations,
         "bindings": bindings,
         "base_version": snapshot.version,
+        "next": end if end < len(definitions) else None,
     }
 
 
 class AssetImport(BaseModel):
     asset: DomainAsset
     bindings: dict[str, str] = Field(default_factory=dict)
+
+
+class ReconcileInput(BaseModel):
+    after: str = Field(default="", max_length=200)
+
+
+@router.post("/reconcile")
+def reconcile_known(
+    project_id: str,
+    body: ReconcileInput,
+    request: Request,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+) -> dict[str, Any]:
+    require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
+    service = registry(request)
+    snapshot = canonical_snapshot(current(request, project_id), request.app.state.identifiers)
+    revision = request.app.state.knowledge.source_revision(project_id)
+    rows, following = service.records.page(project_id, "CANDIDATE#", 20, body.after)
+    matched = 0
+    for row in rows:
+        candidate = Candidate.model_validate(row.data)
+        if candidate.decision_id or candidate.status != "open":
+            continue
+        change: Change = TypeAdapter(Change).validate_json(
+            service.artifacts.get_json(candidate.payload_key),
+            context=STORED,
+        )
+        if matches_current(change, snapshot):
+            service.known(
+                project_id, candidate.id, snapshot.version, review_basis(change, snapshot), revision
+            )
+            matched += 1
+    return {"matched": matched, "next": following}
 
 
 @router.post("/assets/instantiate")
@@ -614,6 +689,7 @@ def instantiate_asset(
     request: Request,
     principal: CurrentPrincipal,
     projects: ProjectRepo,
+    start: int | None = Query(default=None, ge=0),
 ) -> dict[str, Any]:
     require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
-    return import_definitions(project_id, body.asset, body.bindings, request)
+    return import_definitions(project_id, body.asset, body.bindings, request, start)

@@ -51,3 +51,198 @@ def test_document_replay_keeps_one_candidate_and_all_statement_sources():
     supports, cursor = registry.supports("project", first[0], limit=100, at=150)
     rest, end = registry.supports("project", first[0], cursor, limit=100, at=150)
     assert len(supports) + len(rest) == 150 and end is None
+
+
+def test_conversation_table_references_use_registry_ids_before_migration():
+    import json
+
+    from application.knowledge.identifier_store import InMemoryIdentifierRepository
+    from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
+    from core.knowledge.edit import TermAdd
+    from core.knowledge.model import KnowledgeSnapshot, TableKnowledge, TermKnowledge, TermRef
+
+    now = datetime(2026, 10, 1, tzinfo=UTC)
+    artifacts = InMemoryArtifactStore()
+    knowledge = InMemoryKnowledgeRepository()
+    identifiers = InMemoryIdentifierRepository()
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=now,
+        analysis_runs=[],
+        tables=[
+            TableKnowledge(id="db.users", database="db", name="users", source_id="s", columns=[])
+        ],
+        joins=[],
+        code_domains=[],
+        metrics=[],
+        concepts=[],
+    )
+    publish_version(
+        artifacts, knowledge, snapshot, origin="test", applied="approved", replaces=None
+    )
+    registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
+    intake = ExpansionIntake(registry, identifiers=identifiers, knowledge=knowledge)
+    change = TermAdd(
+        term=TermKnowledge(
+            term="Code",
+            meaning="Customer's code is 'A  B'",
+            refers=[TermRef(table="db.users", values=["A  B"])],
+            source="person:alice",
+            added_by="alice",
+            added_at=now,
+        )
+    )
+    [id] = intake.conversation("p", "chat", [change], 1, "alice", "message-1")
+    candidate = registry.candidate("p", id)
+    value = json.loads(artifacts.get_json(candidate.payload_key))["term"]
+    assert value["refers"][0]["table"] == identifiers.table("p", "s", "db", "users").id
+    assert value["refers"][0]["values"] == ["A  B"]
+    assert value["meaning"] == "Customer's code is 'A  B'"
+    assert intake.conversation("p", "chat", [change], 1, "alice", "message-1") == [id]
+
+
+def test_rejection_memory_ignores_unrelated_edits_but_expires_when_its_definition_changes():
+    from application.knowledge.expansion_basis import review_basis
+    from application.knowledge.expansion_decisions import ExpansionDecisions
+    from application.knowledge.expansion_models import ReviewedCandidate
+    from application.knowledge.identifier_manifest import empty_snapshot
+    from core.knowledge.edit import TermAdd
+    from core.knowledge.model import TermKnowledge
+
+    base = empty_snapshot("p")
+    term = TermKnowledge(
+        term="Customer",
+        meaning="Account holder",
+        source="person:alice",
+        added_by="alice",
+        added_at=datetime(2026, 10, 1, tzinfo=UTC),
+    )
+    change = TermAdd(term=term)
+    registry = ExpansionRegistry(InMemoryExpansionRepository(), InMemoryArtifactStore())
+
+    def observe(snapshot):
+        return registry.observe(
+            "p",
+            change,
+            source_kind="person",
+            source_id="alice",
+            content_version="1",
+            locator="term",
+            extractor="test",
+            run_id="r",
+            knowledge_version=0,
+            review_basis=review_basis(change, snapshot),
+        )
+
+    candidate = observe(base)
+    ExpansionDecisions(registry).prepare(
+        "p",
+        candidate.case_id,
+        1,
+        [ReviewedCandidate(id=candidate.id, semantic_revision=1, support_revision=1)],
+        "reject",
+        "Not our definition",
+        "alice",
+        "reject",
+        base,
+        0,
+    )
+    unrelated = base.model_copy(
+        update={"version": 1, "terms": [term.model_copy(update={"term": "Other"})]}
+    )
+    assert observe(unrelated).status == "rejected"
+    changed = base.model_copy(
+        update={"version": 2, "terms": [term.model_copy(update={"meaning": "A buyer"})]}
+    )
+    reopened = observe(changed)
+    assert reopened.id == candidate.id and reopened.status == "open"
+    assert reopened.support_revision == 1 and reopened.semantic_revision == 1
+    assert registry.review("p", candidate.case_id).state == "open"
+
+
+def test_existing_metric_candidate_prepares_update_and_explicitly_clears_old_denominator():
+    from application.knowledge.expansion_decisions import ExpansionDecisions
+    from application.knowledge.expansion_models import ReviewedCandidate
+    from application.knowledge.identifier_manifest import empty_snapshot
+    from core.knowledge.edit import MetricAdd, MetricDefinition, MetricUpdate, apply_changes
+    from core.knowledge.model import ColumnKnowledge, MetricKnowledge, TableKnowledge
+
+    snapshot = empty_snapshot("p").model_copy(
+        update={
+            "tables": [
+                TableKnowledge(
+                    id="db.sales",
+                    database="db",
+                    name="sales",
+                    source_id="s",
+                    columns=[ColumnKnowledge(name="amount", type="double")],
+                )
+            ],
+            "metrics": [
+                MetricKnowledge(
+                    id="db.sales.revenue",
+                    name="revenue",
+                    label="Revenue",
+                    table="db.sales",
+                    aggregation="sum",
+                    target_column="amount",
+                    divide_by="db.sales.payers",
+                    time_column=None,
+                )
+            ],
+        }
+    )
+    registry = ExpansionRegistry(InMemoryExpansionRepository(), InMemoryArtifactStore())
+    candidate = registry.observe(
+        "p",
+        MetricAdd(
+            table="db.sales",
+            name="revenue",
+            definition=MetricDefinition(label="Revenue", aggregation="sum", target_column="amount"),
+        ),
+        source_kind="person",
+        source_id="alice",
+        content_version="1",
+        locator="metric",
+        extractor="test",
+        run_id="r",
+        knowledge_version=0,
+    )
+    decisions = ExpansionDecisions(registry)
+    decision = decisions.prepare(
+        "p",
+        candidate.case_id,
+        1,
+        [ReviewedCandidate(id=candidate.id, semantic_revision=1, support_revision=1)],
+        "adopt",
+        "Revenue without a ratio",
+        "alice",
+        "metric",
+        snapshot,
+        0,
+    )
+    [prepared] = decisions.changes("p", decision.id)
+    [change] = prepared.changes
+    assert isinstance(change, MetricUpdate) and change.clear_divide_by
+    after = apply_changes(snapshot, prepared.changes)
+    assert after.metrics[0].id == "db.sales.revenue" and after.metrics[0].divide_by is None
+
+
+def test_partial_edits_keep_their_batch_and_do_not_become_competing_definitions():
+    import json
+
+    from core.knowledge.edit import ColumnUpdate
+
+    registry = ExpansionRegistry(InMemoryExpansionRepository(), InMemoryArtifactStore())
+    intake = ExpansionIntake(registry, mode="review")
+    changes = [
+        ColumnUpdate(table="db.users", column="a", label="A"),
+        ColumnUpdate(table="db.users", column="b", label="B"),
+    ]
+    assert intake.conversation("p", "chat", changes, 1, "alice", "m") == []
+    assert registry.cases("p")[0] == []
+    rows, _ = registry.records.page("p", "OBSERVATION#")
+    assert len(rows) == 1
+    original = json.loads(registry.artifacts.get_json(rows[0].data["observation"]["payload_key"]))
+    assert [change["column"] for change in original["changes"]] == ["a", "b"]

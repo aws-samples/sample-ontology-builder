@@ -174,7 +174,7 @@ def test_a_new_version_is_loaded_whole_before_the_ones_it_replaces_are_dropped(m
     assert graph_loader.load("graph", name, turtle) == 1
     dropped = graph_loader.drop_others("graph", "urn:knoria:p1:graph/document/d1", {name})
     assert dropped == ["urn:knoria:p1:graph/document/d1", "urn:knoria:p1:graph/document/d1/v0001"]
-    inserted = next(i for i, u in enumerate(sent) if u.startswith("INSERT DATA"))
+    inserted = next(i for i, u in enumerate(sent) if "INSERT DATA" in u)
     first_old_drop = sent.index("DROP SILENT GRAPH <urn:knoria:p1:graph/document/d1>")
     assert inserted < first_old_drop
 

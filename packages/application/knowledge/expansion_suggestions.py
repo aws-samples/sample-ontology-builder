@@ -9,7 +9,19 @@ from math import log
 from application.knowledge.expansion_models import Candidate, Suggestion
 from core.knowledge.proposal_identity import fingerprint
 
-MATCHER_VERSION = "candidate-bm25-1"
+MATCHER_VERSION = "candidate-bm25-2"
+
+
+def business_text(value) -> str:
+    if isinstance(value, dict):
+        return " ".join(
+            business_text(item)
+            for key, item in value.items()
+            if key not in {"kind", "source", "added_by", "added_at", "project_id", "table", "id"}
+        )
+    if isinstance(value, list):
+        return " ".join(business_text(item) for item in value)
+    return "" if value is None or isinstance(value, bool) else str(value)
 
 
 def words(value: str) -> list[str]:
@@ -28,7 +40,9 @@ class LabelledPair:
 class CandidateIndex:
     def __init__(self, candidates: list[Candidate], text: Callable[[Candidate], str]):
         self.items = {candidate.id: candidate for candidate in candidates}
-        self.tokens = {candidate.id: Counter(words(text(candidate))) for candidate in candidates}
+        self.tokens = {
+            candidate.id: Counter(words(text(candidate))[:256]) for candidate in candidates
+        }
         self.postings: dict[str, set[str]] = defaultdict(set)
         for id, tokens in self.tokens.items():
             for token in tokens:

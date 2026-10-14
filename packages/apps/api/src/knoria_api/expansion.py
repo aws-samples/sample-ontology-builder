@@ -9,7 +9,9 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 from starlette.responses import Response
 
+from application.knowledge.expansion_basis import validate_selected
 from application.knowledge.expansion_decisions import ExpansionDecisions
+from application.knowledge.expansion_evidence import ExpansionEvidence
 from application.knowledge.expansion_models import (
     Candidate,
     DecisionRecord,
@@ -72,6 +74,11 @@ def registry(request: Request) -> ExpansionRegistry:
     return stored
 
 
+def require_review_mode(request: Request) -> None:
+    if request.app.state.connection_settings.knowledge_review_mode != "review":
+        raise HTTPException(409, "병행 등록 중입니다. 변경 반영은 기존 검토 화면을 사용하세요.")
+
+
 def current(request: Request, project: str) -> KnowledgeSnapshot:
     knowledge = request.app.state.knowledge
     active = knowledge.active(project)
@@ -89,11 +96,15 @@ def cases(
     include_resolved: bool = False,
 ) -> dict[str, Any]:
     require_whole_data(projects, project_id, principal.sub)
+    from knoria_api.knowledge_evidence import service as evidence_service
+
+    source_review = ExpansionEvidence(registry(request), evidence_service(request))
     found: list[ReviewCase] = []
     following = after
     # Bound cold reads even when most historical cases are resolved.
     for _ in range(5):
         page, following = registry(request).cases(project_id, following, limit - len(found))
+        page = [source_review.view(project_id, item) for item in page]
         found.extend(
             item for item in page if include_resolved or item.state in {"open", "prepared"}
         )
@@ -110,7 +121,8 @@ def expanded_candidate(
     result = candidate.model_dump()
     result["case_revision"] = registry.review(candidate.project_id, candidate.case_id).revision
     value = json.loads(registry.artifacts.get_json(candidate.payload_key))
-    result["value"] = value.get("term", value.get("relation", value.get("definition", value)))
+    nested = value.get("term", value.get("relation", value.get("definition")))
+    result["value"] = nested if isinstance(nested, dict) else value
     result["requires"] = []
     if snapshot is not None and value.get("kind") == "relation_type.add":
         known = {concept.name for concept in snapshot.concepts}
@@ -146,6 +158,9 @@ def detail(
     require_whole_data(projects, project_id, principal.sub)
     service = registry(request)
     case = service.review(project_id, case_id)
+    from knoria_api.knowledge_evidence import service as evidence_service
+
+    case = ExpansionEvidence(service, evidence_service(request)).view(project_id, case)
     if revision is not None and case.revision != revision:
         raise HTTPException(409, "검토 목록을 읽는 동안 대안이 바뀌었습니다.")
     candidates, following = service.candidates(project_id, case_id, after, limit)
@@ -222,7 +237,7 @@ def history(
 class Prepare(BaseModel):
     revision: int = Field(ge=1)
     selected: list[ReviewedCandidate] = Field(default_factory=list, max_length=10)
-    action: Literal["adopt", "reject", "separate", "defer", "retain", "reopen"]
+    action: Literal["adopt", "reject", "separate", "defer", "reopen"]
     reason: str = Field(min_length=1, max_length=4000)
     operation_id: str = Field(min_length=1, max_length=100)
 
@@ -271,7 +286,8 @@ def impact(
     from knoria_api.knowledge_evidence import service as evidence_service
 
     checked_sources(evidence_service(request), sets)
-    prepare_snapshot(after, snapshot)
+    after = prepare_snapshot(after, snapshot)
+    validate_selected(changes, after)
     return {
         "base_version": snapshot.version,
         "impact_token": impact_token(
@@ -297,6 +313,7 @@ def apply(
     projects: ProjectRepo,
 ) -> DecisionRecord:
     require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
+    require_review_mode(request)
     decision: DecisionRecord = request.app.state.expansion_decisions.decision(
         project_id, decision_id
     )
