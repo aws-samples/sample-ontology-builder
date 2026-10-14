@@ -1,5 +1,7 @@
 """Document term alternatives, keeping each definition's scope and evidence together."""
 
+from pydantic import ValidationError
+
 from core.source_context.bind import normalized
 from core.source_context.model import ContextError, Material, TermChoice
 
@@ -108,7 +110,11 @@ def resolve_terms(materials: list[Material], terms: list[TermChoice]) -> list[Te
                 citations=selected.citations,
             )
             if len(choices) > 1:
-                fields["collections"] = selected.collections
+                fields["collections"] = (
+                    term.collections
+                    if set(term.collections) <= set(selected.collections)
+                    else selected.collections
+                )
                 documented = {normalized(s) for c in choices for s in c.synonyms}
                 fields["synonyms"] = unique_synonyms(
                     term.term,
@@ -119,5 +125,11 @@ def resolve_terms(materials: list[Material], terms: list[TermChoice]) -> list[Te
                 )
         elif len(choices) > 1 and OTHER_DEFINITION in term.meaning:
             fields.update(collections=[], citation=None, citations=[])
-        result.append(term.model_copy(update=fields))
+        try:
+            result.append(TermChoice.model_validate({**term.model_dump(), **fields}))
+        except ValidationError as error:
+            raise ContextError(
+                f"용어 {term.term}의 동의어·범위 보충 결과가 검토 한도를 초과했습니다. "
+                "항목을 줄인 뒤 다시 저장해 주세요."
+            ) from error
     return result

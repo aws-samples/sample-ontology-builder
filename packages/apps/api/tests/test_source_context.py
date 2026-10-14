@@ -97,10 +97,7 @@ def approved(client, as_user, project, view, *, term=True):
     return call(client, as_user, "post", path + "/confirm", version=selected["draft"]["version"])
 
 
-@pytest.mark.parametrize("different", [True, False])
-def test_term_selection_publishes_only_its_definition_scope_and_normalized_synonyms(
-    app, client, as_user, project, different
-):
+def term_review(app, client, as_user, project, *, different=True, narrow=False, synonyms=None):
     from core.source_context.model import Claim
 
     view = attach(app, client, as_user, project)
@@ -118,7 +115,7 @@ def test_term_selection_publishes_only_its_definition_scope_and_normalized_synon
             kind="term",
             term="Clients",
             description="Definition A",
-            synonyms=["Customer"],
+            synonyms=["Customer"] if synonyms is None else synonyms,
             citation=citation.model_copy(update={"quote": "Definition A"}),
         ),
         Claim(
@@ -131,6 +128,12 @@ def test_term_selection_publishes_only_its_definition_scope_and_normalized_synon
             citation=citation.model_copy(update={"quote": "Definition B", "segment": 1}),
         ),
     ]
+    if narrow:
+        claims.append(
+            claims[0].model_copy(
+                update={"id": "term-a2", "collection": b, "citation": claims[1].citation}
+            )
+        )
     service.files.put_json(
         material_key(project, ref),
         material.model_copy(update={"claims": [*material.claims, *claims]}).model_dump_json(),
@@ -147,10 +150,24 @@ def test_term_selection_publishes_only_its_definition_scope_and_normalized_synon
     )
     path = root + f"/source-context/{draft.id}"
     view = client.get(path, headers=as_user("alice")).json()
+    return root, path, view, a, b
+
+
+@pytest.mark.parametrize(("different", "narrow"), [(True, False), (False, False), (True, True)])
+def test_term_selection_publishes_only_its_definition_scope_and_normalized_synonyms(
+    app, client, as_user, project, different, narrow
+):
+    root, path, view, a, b = term_review(
+        app, client, as_user, project, different=different, narrow=narrow
+    )
     assert len(view["term_alternatives"]["Clients"]) == (2 if different else 1)
     [choice] = view["terms"]
     # An old client sends the former aggregate scope; the server must settle it too.
-    choice.update(meaning="Definition A", collections=[a, b], synonyms=["Customer", "customer"])
+    choice.update(
+        meaning="Definition A",
+        collections=[a] if narrow else [a, b],
+        synonyms=["Customer", "customer"],
+    )
     selected = call(
         client,
         as_user,
@@ -163,7 +180,7 @@ def test_term_selection_publishes_only_its_definition_scope_and_normalized_synon
     [term] = selected["terms"]
     assert set(term["collections"]) == ({a} if different else {a, b})
     assert term["synonyms"] == ["Customer"]
-    assert len(term["citations"]) == (1 if different else 2)
+    assert len(term["citations"]) == (1 if different and not narrow else 2)
     confirmed = call(
         client, as_user, "post", path + "/confirm", version=selected["draft"]["version"]
     )
@@ -176,6 +193,65 @@ def test_term_selection_publishes_only_its_definition_scope_and_normalized_synon
     assert {r["table"] for r in term["refers"]} == (
         {"game_dw.sales_txn"} if different else {"game_dw.sales_txn", "game_dw.user_mst"}
     )
+
+
+def test_synonym_supplement_overflow_preserves_readable_draft_and_allows_correction(
+    app, client, as_user, project, monkeypatch
+):
+    _, path, view, a, _ = term_review(
+        app, client, as_user, project, synonyms=["Document alias one", "Document alias two"]
+    )
+    service = app.state.source_context
+    old = service.get(project, view["draft"]["id"])
+    body = service.artifacts.get_json(old.body_key)
+    aliases = [f"User alias {i}" for i in range(30)]
+    choice = {
+        **view["terms"][0],
+        "meaning": "Definition A",
+        "collections": [a],
+        "synonyms": aliases,
+    }
+    # A rejected supplement must reach neither the artifact store nor the draft pointer.
+    with monkeypatch.context() as checked:
+        checked.setattr(
+            service.artifacts, "put_json", lambda *_: pytest.fail("wrote invalid draft")
+        )
+        rejected = client.patch(
+            path, json={"version": old.version, "terms": [choice]}, headers=as_user("alice")
+        )
+    assert rejected.status_code == 422, rejected.text
+    assert "동의어" in rejected.json()["detail"]
+    assert service.get(project, old.id) == old
+    assert service.artifacts.get_json(old.body_key) == body
+    assert client.get(path, headers=as_user("alice")).status_code == 200
+    choice["synonyms"] = aliases[:28]
+    repaired = call(client, as_user, "patch", path, version=old.version, terms=[choice])
+    assert len(repaired["terms"][0]["synonyms"]) == 30
+    reloaded = client.get(path, headers=as_user("alice"))
+    assert reloaded.status_code == 200
+    assert reloaded.json()["terms"] == repaired["terms"]
+
+
+def test_draft_write_revalidates_nested_models_before_any_write(
+    app, client, as_user, project, monkeypatch
+):
+    from core.source_context.model import ContextError
+
+    _, _, view, _, _ = term_review(app, client, as_user, project)
+    service = app.state.source_context
+    old = service.get(project, view["draft"]["id"])
+    context = service.body(old)
+    invalid = context.model_copy(
+        update={
+            "terms": [
+                context.terms[0].model_copy(update={"synonyms": [f"alias {i}" for i in range(32)]}),
+            ]
+        }
+    )
+    monkeypatch.setattr(service.artifacts, "put_json", lambda *_: pytest.fail("wrote invalid body"))
+    with pytest.raises(ContextError):
+        service._write_body(old, app.state.sources.get(project, old.source_id), invalid, [], [])
+    assert service.get(project, old.id) == old
 
 
 @pytest.mark.parametrize("purpose", ["schema", "guide"])
