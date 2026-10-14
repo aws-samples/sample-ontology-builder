@@ -1408,7 +1408,8 @@ describe('app', () => {
     for (const action of ['document_read_page', 'document_batches']) {
       expect(definition).toContain(`\\"action\\":\\"${action}\\"`);
     }
-    expect(definition).toContain('\\"ItemsPath\\":\\"$.unread\\"');
+    // In waves of what the shared model calls give (document_wave over $.unread).
+    expect(definition).toContain('\\"items.$\\":\\"$.unread\\"');
   });
 
   test('a document batch whose extraction crashed fails alone', () => {
@@ -1458,10 +1459,13 @@ describe('app', () => {
       JSON.stringify(d).includes('"action":"document_prepare"'),
     );
     const pipeline = documents.States.DocumentPipeline.Branches[0].States;
-    // As many pages at once as the turn was given (30 shared by the lanes).
-    for (const map of ['ReadPages', 'AnalyzePages', 'ExtractBatches'])
-      expect(pipeline[map].MaxConcurrencyPath).toBe('$.pages_at_once');
-    expect(pipeline.AnalyzePages.ItemsPath).toBe('$.pages');
+    // In waves, each as wide as the stage's shared model calls give it now (document_wave).
+    for (const map of ['ReadPages', 'AnalyzePages', 'ExtractBatches']) {
+      expect(pipeline[map].MaxConcurrencyPath).toBe('$.wave.width');
+      expect(pipeline[map].ItemsPath).toBe('$.wave.items');
+      expect(pipeline[`${map}Wave`].Parameters.action).toBe('document_wave');
+      expect(pipeline[`${map}Waves`].Choices[0].Next).toBe(`${map}Wave`);
+    }
     const retried = pipeline.AnalyzePages.ItemProcessor.States.DocumentAnalyzePage.Retry;
     expect(
       retried.some((r: { ErrorEquals: string[] }) => r.ErrorEquals.includes('ThrottlingException')),

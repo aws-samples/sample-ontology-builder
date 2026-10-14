@@ -17,7 +17,7 @@ import boto3
 from adapters.execution import logs
 from adapters.execution.deployed_runner import deployed_runner
 from adapters.execution.document_pipeline import lambda_graph_loader, lambda_ocr
-from adapters.execution.document_queue import SqsDocumentQueue
+from adapters.execution.document_queue import DynamoModelCalls, SqsDocumentQueue
 from adapters.execution.office_renderer import lambda_renderer
 from adapters.execution.ontop_engine import ontop_engine
 from adapters.execution.project_deletion import graph_counter, graph_dropper
@@ -268,6 +268,7 @@ def _turns() -> QueueTurns:
         collection_current=_collections().current_job,
         reindex=_document_search().reindex,
         lanes=settings.document_lanes,
+        calls=DynamoModelCalls(settings.table_name),
     )
 
 
@@ -305,6 +306,7 @@ def _documents() -> DocumentPipeline:
             DynamoProjectRepository(settings.table_name), project_id
         ),
         material_purpose=lambda project, document: _context().records.purpose(project, document),
+        calls=DynamoModelCalls(settings.table_name),
     )
 
 
@@ -1124,6 +1126,7 @@ ACTIONS = {
     "document_read_page": lambda: _documents().read_page,
     "document_batches": lambda: _documents().batches,
     "document_analyze_page": lambda: _documents().analyze_page,
+    "document_wave": lambda: _documents().wave,
     "document_extract": lambda: _documents().extract,
     "document_extract_failed": lambda: _documents().extract_failed,
     "document_publish": lambda: _documents().publish,

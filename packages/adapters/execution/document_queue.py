@@ -8,16 +8,24 @@ the state machine takes the next only once the document before has ended and its
 is deleted, whichever execution takes it. Sending starts an execution to take one; one
 that finds the queue empty, or its document's turn still taken by another, ends."""
 
+import json
+import time
+from collections.abc import Callable
 from typing import Any
 
 import boto3
 from botocore.exceptions import ClientError
 
-from application.documents.document_queue import QueueJob, job_of
+from application.documents.document_queue import (
+    WIDTH_LEASE_SECONDS,
+    QueueJob,
+    job_of,
+    width_of,
+)
 from core.documents.model import Document
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
-RUNS_AS = {"SqsDocumentQueue": ("api", "worker")}
+RUNS_AS = {"SqsDocumentQueue": ("api", "worker"), "DynamoModelCalls": ("worker",)}
 
 # A FIFO message group is a lane: its documents one at a time, in order. A document's
 # lane is its ticket's, so lanes fill evenly (KNORIA_DOCUMENT_LANES; 1: one line).
@@ -85,6 +93,55 @@ class SqsDocumentQueue:
         # job; one more ends at once (its lane's job is taken, or none is left).
         for _ in range(min(self.lanes, len(jobs))):
             self._sfn.start_execution(stateMachineArn=self._dispatcher, input="{}")
+
+
+class DynamoModelCalls:
+    """The stage's model calls at once (document_queue.ModelCalls) in one item beside the
+    tickets: each running document's width and until when it holds it, written with the
+    item's revision so two waves reserving at once do not both take what is left."""
+
+    def __init__(self, table_name: str) -> None:
+        self._table = boto3.resource("dynamodb").Table(table_name)
+        self.KEY = {"PK": "QUEUE#documents", "SK": "MODEL_CALLS"}
+
+    def _write(self, change: Callable[[dict[str, tuple[int, float]]], int | None]) -> int | None:
+        for _ in range(8):
+            item = self._table.get_item(Key=self.KEY, ConsistentRead=True).get("Item") or {}
+            revision = int(item.get("revision", 0))
+            held = {
+                d: (int(v["w"]), float(v["until"]))
+                for d, v in json.loads(str(item.get("held", "{}"))).items()
+            }
+            now = time.time()
+            held = {d: v for d, v in held.items() if v[1] > now}
+            result = change(held)
+            try:
+                self._table.put_item(
+                    Item={
+                        **self.KEY,
+                        "held": json.dumps({d: {"w": w, "until": u} for d, (w, u) in held.items()}),
+                        "revision": revision + 1,
+                    },
+                    ConditionExpression="attribute_not_exists(revision) OR revision = :seen",
+                    ExpressionAttributeValues={":seen": revision},
+                )
+                return result
+            except ClientError as error:
+                if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                    raise
+        return None
+
+    def reserve(self, document: str, floor: int) -> int:
+        def take(held: dict[str, tuple[int, float]]) -> int:
+            width = width_of(held, document, floor, time.time())
+            held[document] = (width, time.time() + WIDTH_LEASE_SECONDS)
+            return width
+
+        # Contended past its retries: the floor alone, which never goes past the bound.
+        return self._write(take) or floor
+
+    def release(self, document: str) -> None:
+        self._write(lambda held: held.pop(document, None) and None)
 
 
 class QueuedDocumentStarter:

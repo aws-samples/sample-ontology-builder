@@ -49,3 +49,25 @@ def test_jobs_are_queued_in_order_a_lane_a_message_group_and_a_turn_a_lane(monke
     queue.serve(2)
     queue.serve(1)  # never back
     assert queue.serving() == 2
+
+
+@mock_aws
+def test_widths_are_shared_through_one_item_and_given_back(monkeypatch):
+    from adapters.execution.document_queue import DynamoModelCalls
+
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
+    boto3.client("dynamodb").create_table(
+        TableName="t",
+        BillingMode="PAY_PER_REQUEST",
+        AttributeDefinitions=[{"AttributeName": k, "AttributeType": "S"} for k in ["PK", "SK"]],
+        KeySchema=[
+            {"AttributeName": "PK", "KeyType": "HASH"},
+            {"AttributeName": "SK", "KeyType": "RANGE"},
+        ],
+    )
+    calls = DynamoModelCalls("t")
+    assert calls.reserve("long", 3) == 30
+    assert calls.reserve("short", 3) == 3
+    assert calls.reserve("long", 3) == 27
+    calls.release("short")
+    assert calls.reserve("long", 3) == 30

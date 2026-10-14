@@ -235,3 +235,63 @@ def test_a_finding_can_keep_distinct_quotes_for_multiple_rows_or_sections():
     assert len(result.overview.findings) == 1
     assert len(result.overview.findings[0].evidence) == 2
     assert not result.statements  # Do not turn two sources into a one-quote statement.
+
+
+def test_a_long_document_s_overview_reads_its_segments_readings_not_its_text_again():
+    """IDP's summary: built from what each segment's reading said (its summary and its
+    statements with their quotes), a few large parts and their merge, never a call for
+    each part of the raw text; its findings still cite the segments' own words."""
+    import json
+
+    from core.documents.model import DocumentStatement, Evidence, PageAnalysis
+
+    segments, statements = [], []
+    for i in range(1000):
+        text = f"절 {i}: 기준 {i}은(는) 매주 검토한다. " + "세부 설명이 이어진다. " * 300
+        segments.append(
+            Segment(
+                index=i,
+                kind="section",
+                title=f"절 {i}",
+                text=text,
+                analysis=PageAnalysis(summary=f"절 {i}의 검토 기준"),
+            )
+        )
+        quote = f"기준 {i}은(는) 매주 검토한다."
+        at = text.index(quote)
+        statements.append(
+            DocumentStatement(
+                id=f"s{i}",
+                kind="rule",
+                text=f"기준 {i}은 매주 검토",
+                evidence=Evidence(segment=i, start=at, end=at + len(quote), quote=quote),
+            )
+        )
+    extracted = empty().model_copy(update={"statements": statements})
+    asked = []
+
+    def invoke(body):
+        asked.append(len(json.dumps(body, ensure_ascii=False)))
+        if "sections" in body:
+            first = body["sections"][0]
+            [said] = first["statements"]
+            found = [
+                {
+                    "text": said["text"],
+                    "quote": {"segment": first["segment"], "quote": said["quote"]},
+                }
+            ]
+        else:
+            found = body["section_findings"][:12]
+        return answer(found)
+
+    result = summarize_document(segments, extracted, invoke=invoke)
+    raw = sum(len(s.text) for s in segments)
+    # Some 4M characters of text; the overview reads a few hundred thousand, in a few calls.
+    assert raw > 3_500_000
+    assert len(asked) <= 40 and sum(asked) < raw / 10
+    assert max(asked) < 100_000
+    assert result.overview.findings and result.overview.method == "grounded"
+    for finding in result.overview.findings:
+        [evidence] = finding.evidence
+        assert segments[evidence.segment].text[evidence.start : evidence.end] == evidence.quote

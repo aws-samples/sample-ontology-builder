@@ -42,9 +42,52 @@ MODEL_CALLS_AT_ONCE = 30
 
 
 def pages_at_once(lanes: int) -> int:
-    """How many of its pages a document reads at once when `lanes` documents are
-    analyzed at once: never more model calls in all than MODEL_CALLS_AT_ONCE."""
+    """The pages a document always may read at once when `lanes` documents are analyzed
+    at once (its floor): the lanes' floors together are never more model calls than
+    MODEL_CALLS_AT_ONCE."""
     return max(1, MODEL_CALLS_AT_ONCE // max(1, lanes))
+
+
+# How long a wave's width is held without being renewed: a turn whose Lambda stopped
+# without releasing it gives it back by then (a wave is a few minutes at most).
+WIDTH_LEASE_SECONDS = 900
+
+
+def width_of(held: dict[str, tuple[int, float]], document: str, floor: int, now: float) -> int:
+    """A document's width for its next wave: what the other documents running now leave
+    of MODEL_CALLS_AT_ONCE, at least its floor. `held`: each document's width and until
+    when it holds it."""
+    others = sum(w for d, (w, until) in held.items() if d != document and until > now)
+    return max(floor, MODEL_CALLS_AT_ONCE - others)
+
+
+class ModelCalls(Protocol):
+    """The stage's model calls at once, shared by the documents running: each wave of a
+    document's pages reserves its width (`reserve`), its turn's end gives it back."""
+
+    def reserve(self, document: str, floor: int) -> int: ...
+    def release(self, document: str) -> None: ...
+
+
+class InMemoryModelCalls:
+    def __init__(self) -> None:
+        import threading
+
+        self.held: dict[str, tuple[int, float]] = {}
+        self._lock = threading.Lock()
+
+    def reserve(self, document: str, floor: int) -> int:
+        import time
+
+        with self._lock:
+            now = time.time()
+            width = width_of(self.held, document, floor, now)
+            self.held[document] = (width, now + WIDTH_LEASE_SECONDS)
+            return width
+
+    def release(self, document: str) -> None:
+        with self._lock:
+            self.held.pop(document, None)
 
 
 # What a document whose vectors a collection's publish deleted is marked
@@ -141,9 +184,10 @@ class QueueTurns:
         collection_current: Callable[[QueueJob], bool] | None = None,
         reindex: Callable[[Document], str] | None = None,
         lanes: int = 1,
+        calls: ModelCalls | None = None,
     ) -> None:
         self.documents, self.serve = documents, serve
-        self.lanes = lanes
+        self.lanes, self.calls = lanes, calls
         # Counts a collection document's end for its import (Collections.record_document).
         self.record = record
         self.collection_current = collection_current
@@ -211,6 +255,11 @@ class QueueTurns:
         """End the job's turn: a document whose analysis ended without writing its end
         (it timed out, was stopped, or never started) is failed; a collection's is
         counted for its import. {"finish": {...}} when it was its import's last."""
+        if claim.get("run") and self.calls is not None:
+            try:
+                self.calls.release(job.document_id)
+            except Exception:
+                log.exception("document queue: %s's width was not released", job.document_id)
         document = self.documents.get(job.project_id, job.document_id)
         if claim.get("run") and document is not None:
             begun = claim["input"]["started_at"]

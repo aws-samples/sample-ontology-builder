@@ -249,6 +249,9 @@ class DocumentPipeline:
     index_document: Callable[[Document, DocumentAnalysis, list[Segment]], str] | None = None
     # Deletes the vectors of the versions before the one published (DocumentSearch.retire).
     retire_index: Callable[[Document, int], int] | None = None
+    # The stage's model calls at once, shared by the documents running
+    # (document_queue.ModelCalls): what width each wave of a document's pages gets.
+    calls: Any = None
     # Reads a text segment (no page image) and extracts it in one call, and, `whole`, its
     # document's overview (core.documents.reading.read_segment, the model's by default).
     read_text: Callable[[Segment, dict[str, Any], bool], SegmentReading] | None = None
@@ -593,6 +596,25 @@ class DocumentPipeline:
             if not missing(error):
                 raise
             return set(segments) if purpose == "schema" else set()
+
+    def wave(self, event: dict[str, Any]) -> dict[str, Any]:
+        """The next wave of a document's pages or batches (`items` from `cursor`): as
+        many at once as the stage's shared model calls give it now (ModelCalls.reserve,
+        at least its turn's floor, pages_at_once), and twice that many items, so a
+        document left alone widens at its next wave and one among others narrows."""
+        self._document(event)
+        items = event["items"]
+        floor = _pages_at_once(event)
+        width = self.calls.reserve(event["document_id"], floor) if self.calls else floor
+        width = max(1, min(width, PAGE_WORKERS))
+        at = event.get("cursor", 0)
+        wave = items[at : at + 2 * width]
+        return {
+            "items": wave,
+            "width": width,
+            "cursor": at + len(wave),
+            "done": at + len(wave) >= len(items),
+        }
 
     def analyze_page(self, event: dict[str, Any]) -> dict[str, Any]:
         """One page read as a whole (its pictures included), before its batch is
