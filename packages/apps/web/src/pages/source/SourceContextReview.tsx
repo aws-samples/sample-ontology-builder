@@ -327,6 +327,7 @@ function ReviewContents({
                 rows={termRows}
                 needsPerson={(term) => termNeedsPerson(view, term)}
                 definitions={view.term_definitions}
+                alternatives={view.term_alternatives}
                 onChange={setTerms}
                 dirty={terms !== null}
                 disabled={disabled}

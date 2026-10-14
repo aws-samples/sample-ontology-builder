@@ -29,7 +29,7 @@ from core.knowledge.ontop import db_metadata
 from core.knowledge.ontop_rows import MAPPING_FORMAT, MAPPING_FORMAT_FILE
 from core.knowledge.publication import requires_review
 from core.knowledge.rdf import mapping_graph, ontology_graph, validate_iri_names
-from core.knowledge.references import validate_references
+from core.knowledge.references import annotate_missing_denominators, validate_references
 from core.outside_errors import answered, error_code, sdk_failed
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -166,7 +166,7 @@ def load_snapshot(store: ArtifactStore, version: KnowledgeVersion) -> KnowledgeS
             version.version,
             ", ".join(unknown[:20]),
         )
-    return snapshot
+    return annotate_missing_denominators(snapshot)
 
 
 def _unknown(model: BaseModel, at: str = "") -> list[str]:
@@ -243,6 +243,19 @@ def mapping_form(artifacts: ArtifactStore, version: KnowledgeVersion) -> int:
         raise
 
 
+def prepare_snapshot(
+    snapshot: KnowledgeSnapshot, previous: KnowledgeSnapshot | None = None
+) -> KnowledgeSnapshot:
+    """The same derived asset and integrity checks for previews and final publication."""
+    required_schema = max(snapshot.schema_version, 2 if snapshot.source_context else 1)
+    snapshot = settled(derive_concepts(snapshot)).model_copy(
+        update={"schema_version": required_schema}
+    )
+    snapshot = validate_references(snapshot, previous)
+    validate_iri_names(snapshot)
+    return snapshot
+
+
 def publish_version(
     artifacts: ArtifactStore,
     knowledge: KnowledgeRepository,
@@ -263,6 +276,9 @@ def publish_version(
     `candidate`: written the same way, made from `replaces`, but not made active.
     """
     active = knowledge.active(snapshot.project_id)
+    if (active.version if active else None) != replaces:
+        # Classifying stale output as a candidate must not bypass callers' rebase retry.
+        raise VersionConflict(snapshot.project_id)
     if active is not None and active.schema_version > SNAPSHOT_SCHEMA:
         raise NewerKnowledge(
             f"지식 v{active.version}은(는) 더 새로운 배포가 쓴 것이라 이 배포는 덮어쓰지 않습니다. "
@@ -270,13 +286,9 @@ def publish_version(
         )
     # What concepts are, where they appear and how they relate follows from the rest; each
     # item's words in other languages, from its own as they now are (forms.settled).
-    required_schema = max(snapshot.schema_version, 2 if snapshot.source_context else 1)
-    snapshot = settled(derive_concepts(snapshot)).model_copy(
-        update={"schema_version": required_schema}
-    )
-    validate_references(snapshot)
-    validate_iri_names(snapshot)
     previous = load_snapshot(artifacts, active) if active is not None else None
+    snapshot = prepare_snapshot(snapshot, previous)
+    required_schema = snapshot.schema_version
     if applied == "automatic" and previous is not None:
         candidate = candidate or requires_review(previous, snapshot)
     if (
@@ -327,7 +339,12 @@ def publish_version(
         # Nothing made active: the number is free again for the next publish.
         knowledge.release(version)
         raise
-    if not candidate:
+    if candidate:
+        if knowledge.pointer(snapshot.project_id) != replaces:
+            # Its immutable files are complete. Keep the record: an operator may have
+            # promoted it concurrently, and deleting it could strand an active pointer.
+            raise VersionConflict(snapshot.project_id)
+    else:
         try:
             knowledge.activate(version, replaces)
         except Exception as error:

@@ -21,6 +21,7 @@ from rdflib.collection import Collection
 from rdflib.namespace import OWL, SKOS, XSD
 
 from core.knowledge.concepts import entity_template
+from core.knowledge.integrity_errors import KnowledgeIntegrityError
 from core.knowledge.model import ConceptBinding, KnowledgeSnapshot, TableKnowledge, TextForm
 from core.knowledge.ontop_rows import (
     day_column,
@@ -117,13 +118,19 @@ def validate_iri_names(snapshot: KnowledgeSnapshot) -> None:
         ("metric", [m.id for m in snapshot.metrics]),
         ("term", [t.term for t in snapshot.terms]),
         ("relation", [r.id for r in snapshot.concept_relations]),
+        ("code_domain", [d.id for d in snapshot.code_domains]),
     ):
         encoded: dict[str, str] = {}
         for name in names:
             local = _local(name)
             previous = encoded.setdefault(local, name)
             if previous != name:
-                raise ValueError(f"RDF {kind} identifier collision: {previous!r}, {name!r}")
+                raise KnowledgeIntegrityError(
+                    "knowledge.rdf_identifier_collision",
+                    f"{kind}:{name}",
+                    f"RDF {kind} identifier collision: {previous!r}, {name!r}",
+                    [f"{kind}:{previous}"],
+                )
 
 
 def mention_property(snapshot: KnowledgeSnapshot, binding: ConceptBinding) -> URIRef:

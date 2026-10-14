@@ -34,6 +34,7 @@ from application.knowledge.knowledge_store import (
     KnowledgeRepository,
     load_snapshot,
     next_version,
+    prepare_snapshot,
     publish_version,
 )
 from application.projects.access import Role, require, require_whole_data
@@ -181,7 +182,7 @@ def apply_sets(
             edited = recorded(edited, change.changes)
         except EditError as error:
             raise HTTPException(422, f"{change.title}: {error}") from error
-    edited = verify(snapshot, edited)
+    edited = verify(snapshot, prepare_snapshot(edited, snapshot))
     now = datetime.now(UTC)
     edited = edited.model_copy(
         update={"version": next_version(knowledge, snapshot.project_id), "created_at": now}
@@ -248,9 +249,10 @@ def propose(
     snapshot = _active(knowledge, artifacts, project_id)
     _refuse_moved(project_id, body, snapshot.version)
     try:
-        apply_changes(snapshot, body.changes)  # checked now, so a proposal can apply
+        proposed = apply_changes(snapshot, body.changes)
     except EditError as error:
         raise HTTPException(422, str(error)) from error
+    prepare_snapshot(proposed, snapshot)  # checked now, so a proposal can apply
     change = new_change_set(
         project_id,
         body.changes,

@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
 import type { ColumnKnowledge, KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
 import { KnowledgeView } from './KnowledgeView';
+import { TableDetail } from './TableDetail';
 import { sideKnowledge, knowledgePage } from '../../test-knowledge';
 import type { AnalysisRun } from '../../lib/analyses';
 import { keys } from '../../lib/query-keys';
@@ -72,6 +73,36 @@ const metric = {
   problems: [],
   proposed: null,
 };
+
+test('an existing denominator warning is visible even when its historical status is valid', () => {
+  const warning = '분모 지표가 없습니다: dw.sales.payers';
+  const warned = {
+    ...snapshot,
+    metrics: [
+      {
+        ...metric,
+        divide_by: 'dw.sales.payers',
+        problems: [`knowledge.missing_denominator: ${warning}`],
+      },
+    ],
+  };
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TableDetail
+        table={sales}
+        snapshot={warned}
+        tables={new Map([[sales.id, sales]])}
+        tab="metrics"
+        item={metric.id}
+        drilled={false}
+        onFocus={() => {}}
+        onDrill={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText(warning)).toBeInTheDocument();
+  expect(screen.queryByText(/knowledge.missing_denominator/)).toBeNull();
+});
 const snapshot: KnowledgeSnapshot = {
   project_id: 'p1',
   version: 4,

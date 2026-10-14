@@ -28,7 +28,7 @@ from core.source_context.model import (
     TermChoice,
 )
 from core.source_context.project import runtime_view
-from core.source_context.terms import definitions
+from core.source_context.terms import definitions, term_alternatives
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.projects import Repository as ProjectRepo
 
@@ -96,6 +96,7 @@ class ContextReview(BaseModel):
     # Terms two materials define differently, each one's definition, for a person to keep
     # one (or state their own).
     term_definitions: dict[str, list[str]] = {}
+    term_alternatives: dict[str, list[TermChoice]] = {}
     counts: dict[str, int] = {}
     accepted: int = 0
     # Columns that declarations describe differently, none of them chosen yet.
@@ -162,6 +163,9 @@ def review_view(request: Request, draft: ContextDraft) -> ContextReview:
         )
         view.warnings = context.warnings
         view.term_definitions = definitions(context.terms)
+        view.term_alternatives = term_alternatives(
+            [service(request).material(draft.project_id, ref) for ref in context.materials]
+        )
         kept = service(request).matches(draft)
         if kept is not None:
             view.matches, view.choices, view.matched = kept.datasets, kept.choices, True

@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 CONFIG = {
@@ -18,6 +20,154 @@ TERM = {
         "added_at": "2026-09-25T10:00:00+00:00",
     },
 }
+
+
+def rewrite_active(app, project, edit):
+    version = app.state.knowledge.active(project)
+    snapshot = json.loads(app.state.artifacts.get_json(version.snapshot_key))
+    edit(snapshot)
+    app.state.artifacts.put_json(version.snapshot_key, json.dumps(snapshot))
+    return version
+
+
+@pytest.mark.parametrize("kind", ["denominator", "rdf"])
+def test_new_integrity_errors_are_structured_422_in_impact_propose_and_legacy_apply(
+    app, client, project_id, as_user, kind
+):
+    from pydantic import TypeAdapter
+
+    from application.knowledge.change_store import new_change_set
+    from core.knowledge.edit import Change
+    from knoria_api.knowledge_changes import impact_token
+
+    if kind == "denominator":
+
+        def edit(snapshot):
+            denominator = {**snapshot["metrics"][0], "id": "payers"}
+            snapshot["metrics"][0]["divide_by"] = denominator["id"]
+            snapshot["metrics"].append(denominator)
+
+        before = rewrite_active(app, project_id, edit)
+        raw = {"kind": "metric.remove", "metric": "payers"}
+        code = "knowledge.missing_denominator"
+    else:
+        before = rewrite_active(
+            app,
+            project_id,
+            lambda s: s["terms"].append(
+                {**TERM["term"], "term": "a.b"},
+            ),
+        )
+        raw = {**TERM, "term": {**TERM["term"], "term": "a__b"}}
+        code = "knowledge.rdf_identifier_collision"
+    paths = f"/projects/{project_id}/knowledge"
+    responses = [
+        client.post(paths + "/impact", json={"changes": [raw]}, headers=as_user("alice")),
+        client.post(paths + "/changes", json={"changes": [raw]}, headers=as_user("alice")),
+    ]
+    # A pending set created before the new guard still reaches the final apply boundary.
+    changes = TypeAdapter(list[Change]).validate_python([raw])
+    pending = new_change_set(
+        project_id,
+        changes,
+        title="Previously proposed",
+        author="alice",
+        base_version=before.version,
+    )
+    app.state.knowledge_changes.put(pending)
+    responses.append(
+        client.post(
+            paths + f"/changes/{pending.id}/apply",
+            json={
+                "base_version": before.version,
+                "impact_token": impact_token(
+                    project_id,
+                    before.version,
+                    changes,
+                    [pending.id],
+                ),
+            },
+            headers=as_user("alice"),
+        )
+    )
+    for response in responses:
+        assert response.status_code == 422, response.text
+        detail = response.json()["detail"]
+        assert detail["code"] == code
+        assert detail["target"] and detail["related"] and detail["message"]
+    assert app.state.knowledge.active(project_id).version == before.version
+    assert app.state.knowledge_changes.get(project_id, pending.id).status == "pending"
+
+
+def test_legacy_missing_denominator_allows_ordinary_edits_and_is_visible_in_problems(
+    app, client, project_id, as_user
+):
+    from core.knowledge.edit import MetricUpdate
+    from knoria_api.knowledge_changes import impact_token
+
+    before = rewrite_active(app, project_id, lambda s: s["metrics"][0].update(divide_by="missing"))
+    change = MetricUpdate(metric=ROWS_METRIC, label="Readable label")
+    paths = f"/projects/{project_id}/knowledge"
+    page = client.get(paths + "/pages", headers=as_user("alice")).json()["data"]["snapshot"]
+    existing = next(m for m in page["metrics"] if m["id"] == ROWS_METRIC)
+    assert any("knowledge.missing_denominator" in p for p in existing["problems"])
+    impact = client.post(
+        paths + "/impact", json={"changes": [change.model_dump()]}, headers=as_user("alice")
+    )
+    assert impact.status_code == 200, impact.text
+    result = client.post(
+        paths + "/changes",
+        json={
+            "changes": [change.model_dump()],
+            "apply": True,
+            "base_version": before.version,
+            "impact_token": impact_token(project_id, before.version, [change]),
+        },
+        headers=as_user("alice"),
+    )
+    assert result.status_code == 201, result.text
+    from application.knowledge.knowledge_store import load_snapshot
+
+    now = load_snapshot(app.state.artifacts, app.state.knowledge.active(project_id))
+    metric = next(m for m in now.metrics if m.id == ROWS_METRIC)
+    assert metric.label == "Readable label" and metric.divide_by == "missing"
+    assert any("knowledge.missing_denominator" in p for p in metric.problems)
+
+
+def test_final_publication_integrity_error_is_also_structured_422(
+    app, client, project_id, as_user, monkeypatch
+):
+    from core.knowledge.edit import TermAdd
+    from core.knowledge.model import TermKnowledge
+    from knoria_api import knowledge_changes
+
+    change = TermAdd(term=TermKnowledge.model_validate(TERM["term"]))
+    before = app.state.knowledge.active(project_id)
+
+    def bad_verification(_before, after):
+        return after.model_copy(
+            update={
+                "metrics": [
+                    after.metrics[0].model_copy(update={"divide_by": "missing"}),
+                    *after.metrics[1:],
+                ]
+            }
+        )
+
+    monkeypatch.setattr(knowledge_changes, "_verify", lambda *_: bad_verification)
+    response = client.post(
+        f"/projects/{project_id}/knowledge/changes",
+        json={
+            "changes": [TERM],
+            "apply": True,
+            "base_version": before.version,
+            "impact_token": knowledge_changes.impact_token(project_id, before.version, [change]),
+        },
+        headers=as_user("alice"),
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]["code"] == "knowledge.missing_denominator"
+    assert app.state.knowledge.active(project_id).version == before.version
 
 
 @pytest.fixture

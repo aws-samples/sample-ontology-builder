@@ -57,6 +57,7 @@ function draft(phase: ContextReview['draft']['phase'], change = {}): ContextRevi
     collections: [],
     terms: [],
     term_definitions: {},
+    term_alternatives: {},
     counts: {},
     accepted: 0,
     open_conflicts: 0,

@@ -3945,6 +3945,13 @@ export interface components {
                 [key: string]: string[];
             };
             /**
+             * Term Alternatives
+             * @default {}
+             */
+            term_alternatives: {
+                [key: string]: components["schemas"]["TermChoice"][];
+            };
+            /**
              * Counts
              * @default {}
              */

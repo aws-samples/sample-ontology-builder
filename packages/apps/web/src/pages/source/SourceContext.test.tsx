@@ -100,6 +100,7 @@ const initial: ContextReview = {
   collections: [collection],
   terms: [term],
   term_definitions: {},
+  term_alternatives: {},
   counts: { exact: 1 },
   accepted: 1,
   open_conflicts: 0,
@@ -197,6 +198,47 @@ test('a stale review keeps what was typed and does not confirm it', async () => 
   expect(await screen.findByRole('alert')).toHaveTextContent('다른 검토가 먼저 저장되었습니다.');
   expect(meaning).toHaveValue('할당 단말이 하나 이상 있는 프로파일');
   expect(confirm).not.toHaveBeenCalled();
+});
+
+test('choosing a definition sends only that alternative scope and citations', async () => {
+  const a = {
+    ...term,
+    term: '고객',
+    meaning: '정의 A',
+    collections: ['a'],
+    citation: { ...binding.claim.citation, quote: '원문 A' },
+    citations: [{ ...binding.claim.citation, quote: '원문 A' }],
+  };
+  const b = {
+    ...a,
+    meaning: '정의 B',
+    collections: ['b'],
+    citation: { ...binding.claim.citation, quote: '원문 B' },
+    citations: [{ ...binding.claim.citation, quote: '원문 B' }],
+  };
+  const view: ContextReview = {
+    ...structuredClone(initial),
+    collections: [
+      { ...collection, id: 'a' },
+      { ...collection, id: 'b' },
+    ],
+    terms: [{ ...a, meaning: '정의 A\n\n다른 자료의 정의: 정의 B', collections: ['a', 'b'] }],
+    term_definitions: { 고객: [a.meaning, b.meaning] },
+    term_alternatives: { 고객: [a, b] },
+  };
+  vi.spyOn(contextApi, 'get').mockResolvedValue(view);
+  const save = vi.spyOn(contextApi, 'review').mockResolvedValue({
+    ...view,
+    terms: [a],
+    term_definitions: {},
+  });
+  wrap(<SourceContextReviewDialog projectId="p" draftId="context" onClose={() => {}} />);
+  await screen.findByRole('region', { name: '검토 요약' });
+  await userEvent.click(screen.getByRole('tab', { name: /업무 용어/ }));
+  await userEvent.click(screen.getByRole('button', { name: /정의 A/ }));
+  await userEvent.click(screen.getByRole('button', { name: '업무 용어 저장' }));
+  await waitFor(() => expect(save).toHaveBeenCalled());
+  expect(save.mock.calls[0][2].terms).toEqual([a]);
 });
 
 test('attachments read automatically, reserve before completion and keep IDs with the same name', async () => {

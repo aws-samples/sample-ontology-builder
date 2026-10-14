@@ -149,6 +149,41 @@ def test_a_round_writes_every_missing_form_in_batches_as_one_version(world, monk
     assert job.run("p").version is None and len(model.calls) == 3
 
 
+def test_publish_retries_when_active_moves_after_translation_read_before_classification(
+    world, monkeypatch
+):
+    job, _, loaded = world
+    next_version = translation_module.next_version
+    raced = False
+
+    def allocate_after_other_publish(repo, project):
+        nonlocal raced
+        if not raced:
+            raced = True
+            before = active(job)
+            edited = before.model_copy(
+                update={
+                    "version": 2,
+                    "tables": [before.tables[0].model_copy(update={"label": "새 표"})],
+                }
+            )
+            publish_version(
+                job.artifacts, repo, edited, origin="person", applied="approved", replaces=1
+            )
+        # The stale translation gets the free number 3, so only the base check (not
+        # a duplicate-number claim) can trigger its retry.
+        return next_version(repo, project)
+
+    monkeypatch.setattr(translation_module, "next_version", allocate_after_other_publish)
+    record = job.run("p")
+    assert record.version == job.knowledge.active("p").version == 3
+    assert active(job).tables[0].label == "새 표"
+    assert record.missing == {"en": 1, "ja": 1}
+    assert record.fenced == 2
+    assert loaded == [3]
+    assert all(v.status == "published" for v in job.knowledge.list("p"))
+
+
 def test_a_round_stops_before_a_call_it_has_no_time_for_and_the_next_goes_on(world):
     job, model, _ = world
     left = iter([CALL_RESERVE_S + 1, CALL_RESERVE_S - 1])

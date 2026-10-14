@@ -53,7 +53,7 @@ from core.source_context.model import (
     stable_id,
 )
 from core.source_context.schema_sheet import read_schema
-from core.source_context.terms import suggest_terms
+from core.source_context.terms import OTHER_DEFINITION, resolve_terms, suggest_terms
 from core.sources.json_files import JsonManifest
 from core.sources.json_lineage import from_catalog, from_manifest, physical_catalog
 
@@ -528,6 +528,7 @@ class ContextService:
             choices = [c for c in self.person_choices(draft, before) if c.dataset in ids]
         if terms is None:
             terms = before.terms if before else suggest_terms(materials)
+        terms = resolve_terms(materials, terms)
         context, matched = bind_matched(
             source.id,
             source.capture.catalog_key,
@@ -635,7 +636,7 @@ class ContextService:
                 datasets,
                 origins,
                 person,
-                before.terms if terms is None else terms,
+                resolve_terms(materials, before.terms if terms is None else terms),
             )
             context = carry_resolved(before, context)
         else:
@@ -662,6 +663,13 @@ class ContextService:
             raise ContextError("검토 중 지식이 바뀌었습니다. 자료를 다시 대조해 주세요.")
         self._check_refs(project, draft.material_refs)
         context = self.body(draft)
+        materials = [self.material(project, ref) for ref in draft.material_refs]
+        if any(OTHER_DEFINITION in term.meaning for term in context.terms):
+            raise ContextError("서로 다른 용어 정의 중 적용할 정의를 먼저 선택해 주세요.")
+        if resolve_terms(materials, context.terms) != context.terms:
+            raise ContextError(
+                "선택한 정의의 범위·근거가 달라졌습니다. 용어 선택을 다시 저장하세요."
+            )
         if not any(b.accepted for b in context.bindings) and not context.terms:
             raise ContextError("적용할 설명이나 용어를 선택해 주세요.")
         words: set[str] = set()
