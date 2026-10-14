@@ -7,7 +7,7 @@ import { waitUntil } from '../../test-wait';
 
 afterEach(() => vi.unstubAllGlobals());
 
-function setup(canEdit = true, refuse = false) {
+function setup(canEdit = true, refuse = false, missing?: 'original' | 'analysis') {
   const sent: unknown[] = [];
   let retained = false;
   vi.stubGlobal(
@@ -49,7 +49,8 @@ function setup(canEdit = true, refuse = false) {
                     name: '고객 정의.md',
                     document_id: 'a',
                     analysis_version: 1,
-                    state: 'withdrawn',
+                    state: missing ? 'missing' : 'withdrawn',
+                    missing_part: missing,
                   },
                 ],
               },
@@ -109,4 +110,13 @@ test('viewers can inspect lost evidence without a confirmation control', async (
   await userEvent.click(screen.getByRole('button', { name: /원문 근거 검토/ }));
   expect(await screen.findByText('최근 7일 안에 결제한 고객')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '현재 정의를 직접 확정' })).not.toBeInTheDocument();
+});
+
+test.each([
+  ['original', '원문 없음'],
+  ['analysis', '분석 결과 없음'],
+] as const)('distinguishes missing %s objects', async (part, label) => {
+  setup(false, false, part);
+  await userEvent.click(screen.getByRole('button', { name: /원문 근거 검토/ }));
+  expect(await screen.findByText(new RegExp(`고객 정의.md.*${label}`))).toBeInTheDocument();
 });

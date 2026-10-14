@@ -3,6 +3,7 @@ import type ko from '../ko/knowledge';
 
 export default {
   evidence: {
+    analysisMissing: 'Analysis result missing',
     unknownSource: 'Source needs checking',
     analysis: 'Analysis v{{version}}',
     title: 'Review document evidence',

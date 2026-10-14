@@ -135,7 +135,9 @@ function EvidenceItem({
           {sources.map((source) => (
             <li key={source.reference}>
               {source.name || source.document_id || t('evidence.unknownSource')} ·{' '}
-              {t(`evidence.source.${source.state}`)}
+              {source.state === 'missing' && source.missing_part === 'analysis'
+                ? t('evidence.analysisMissing')
+                : t(`evidence.source.${source.state}`)}
               {source.analysis_version != null &&
                 ` · ${t('evidence.analysis', { version: source.analysis_version })}`}
             </li>

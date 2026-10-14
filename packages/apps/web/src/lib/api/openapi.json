@@ -9983,6 +9983,11 @@
       "type": "object",
       "title": "Evidence By Change",
       "default": {}
+     },
+     "evidence_key": {
+      "type": "string",
+      "title": "Evidence Key",
+      "default": ""
      }
     },
     "type": "object",
@@ -22987,6 +22992,21 @@
        "unverified"
       ],
       "title": "State"
+     },
+     "missing_part": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "original",
+         "analysis"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Missing Part"
      }
     },
     "type": "object",

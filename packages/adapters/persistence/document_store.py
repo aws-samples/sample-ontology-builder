@@ -34,19 +34,39 @@ class DynamoDocumentRepository:
         prefix = "COLLECTION_DOCUMENT" if document_id.startswith("bundle-document-") else "DOCUMENT"
         return {"PK": f"PROJECT#{project_id}", "SK": f"{prefix}#{document_id}"}
 
+    def _withdrawn_key(self, project_id: str, document_id: str) -> dict[str, str]:
+        return {"PK": f"PROJECT#{project_id}", "SK": f"WITHDRAWN_DOCUMENT#{document_id}"}
+
+    def _not_withdrawn(self, document: Document) -> dict[str, Any]:
+        return {
+            "ConditionCheck": {
+                "TableName": self._table.name,
+                "Key": self._withdrawn_key(document.project_id, document.id),
+                "ConditionExpression": "attribute_not_exists(PK)",
+            }
+        }
+
     def put_new(self, document: Document) -> bool:
         try:
-            self._table.put_item(
-                Item={
-                    **self._key(document.project_id, document.id),
-                    "document": document.model_dump_json(exclude={"extracted"}),
-                    "status": document.status,
-                    "extracted": document.extracted,
-                },
-                ConditionExpression="attribute_not_exists(SK)",
+            self._table.meta.client.transact_write_items(
+                TransactItems=[
+                    self._not_withdrawn(document),
+                    {
+                        "Put": {
+                            "TableName": self._table.name,
+                            "Item": {
+                                **self._key(document.project_id, document.id),
+                                "document": document.model_dump_json(exclude={"extracted"}),
+                                "status": document.status,
+                                "extracted": document.extracted,
+                            },
+                            "ConditionExpression": "attribute_not_exists(SK)",
+                        }
+                    },
+                ]
             )
         except ClientError as error:
-            if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            if conflicted(error):
                 return False
             raise
         return True
@@ -55,19 +75,27 @@ class DynamoDocumentRepository:
         # The record and its status set; the counter left to add_extracted (a put read
         # before a batch was counted would take that batch back).
         try:
-            self._table.update_item(
-                Key=self._key(document.project_id, document.id),
-                UpdateExpression=(
-                    "SET document = :document, #status = :status,"
-                    " extracted = if_not_exists(extracted, :zero)"
-                ),
-                ConditionExpression="attribute_not_exists(withdrawn)",
-                ExpressionAttributeNames={"#status": "status"},
-                ExpressionAttributeValues={
-                    ":document": document.model_dump_json(exclude={"extracted"}),
-                    ":status": document.status,
-                    ":zero": 0,
-                },
+            self._table.meta.client.transact_write_items(
+                TransactItems=[
+                    self._not_withdrawn(document),
+                    {
+                        "Update": {
+                            "TableName": self._table.name,
+                            "Key": self._key(document.project_id, document.id),
+                            "UpdateExpression": (
+                                "SET document = :document, #status = :status,"
+                                " extracted = if_not_exists(extracted, :zero)"
+                            ),
+                            "ConditionExpression": "attribute_not_exists(withdrawn)",
+                            "ExpressionAttributeNames": {"#status": "status"},
+                            "ExpressionAttributeValues": {
+                                ":document": document.model_dump_json(exclude={"extracted"}),
+                                ":status": document.status,
+                                ":zero": 0,
+                            },
+                        }
+                    },
+                ]
             )
         except ClientError as error:
             if conflicted(error):
@@ -217,6 +245,12 @@ class DynamoDocumentRepository:
         self._table.delete_item(Key=self._key(project_id, document_id))
 
     def withdrawn(self, project_id: str, document_id: str) -> Document | None:
+        removed = self._table.get_item(
+            Key=self._withdrawn_key(project_id, document_id), ConsistentRead=True
+        ).get("Item")
+        if removed:
+            return self._read(removed)
+        # Also recognize a development release's in-place marker so a retry migrates it.
         item = self._table.get_item(
             Key=self._key(project_id, document_id), ConsistentRead=True
         ).get("Item")
@@ -224,16 +258,20 @@ class DynamoDocumentRepository:
 
     def withdrawn_list(self, project_id: str) -> builtins.list[Document]:
         return [
+            *self._listed(project_id, "WITHDRAWN_DOCUMENT#"),
             *self._listed(project_id, "DOCUMENT#", withdrawn=True),
             *self._listed(project_id, "COLLECTION_DOCUMENT#", withdrawn=True),
         ]
 
     def withdraw(self, document: Document) -> Document:
+        removed = self._table.get_item(
+            Key=self._withdrawn_key(document.project_id, document.id), ConsistentRead=True
+        ).get("Item")
+        if removed:
+            return self._read(removed)
         item = self._table.get_item(
             Key=self._key(document.project_id, document.id), ConsistentRead=True
         ).get("Item")
-        if item and item.get("withdrawn"):
-            return self._read(item)
         current = self._read(item) if item else None
         if (
             current is None
@@ -246,14 +284,23 @@ class DynamoDocumentRepository:
             self._table.meta.client.transact_write_items(
                 TransactItems=[
                     {
-                        "Update": {
+                        "Delete": {
                             "TableName": self._table.name,
                             "Key": self._key(document.project_id, document.id),
-                            "UpdateExpression": "SET withdrawn = :yes",
-                            "ConditionExpression": (
-                                "document = :read AND attribute_not_exists(withdrawn)"
-                            ),
-                            "ExpressionAttributeValues": {":read": item["document"], ":yes": True},
+                            "ConditionExpression": "document = :read",
+                            "ExpressionAttributeValues": {":read": item["document"]},
+                        }
+                    },
+                    {
+                        "Put": {
+                            "TableName": self._table.name,
+                            "Item": {
+                                **self._withdrawn_key(document.project_id, document.id),
+                                "document": item["document"],
+                                "status": current.status,
+                                "extracted": item.get("extracted", 0),
+                            },
+                            "ConditionExpression": "attribute_not_exists(PK)",
                         }
                     },
                     advance(self._table.name, document.project_id),
@@ -279,7 +326,10 @@ class DynamoDocumentRepository:
             self._table.update_item(
                 Key=self._key(project_id, document_id),
                 UpdateExpression="ADD extracted :n, extracted_batches :batch",
-                ConditionExpression="NOT contains(extracted_batches, :number)"
+                ConditionExpression=(
+                    "attribute_exists(document) AND attribute_not_exists(withdrawn)"
+                    " AND NOT contains(extracted_batches, :number)"
+                )
                 + (" AND contains(document, :started)" if expected is not None else ""),
                 ExpressionAttributeValues={
                     ":n": count,
@@ -332,11 +382,17 @@ class S3DocumentFiles:
         )
         return url
 
-    def stat(self, key: str) -> Stored | None:
+    def stat(self, key: str, version: str | None = None) -> Stored | None:
         try:
-            head = self._s3.head_object(Bucket=self._bucket, Key=key)
+            if version is not None:
+                # A version read has its own IAM permission, recorded alongside read().
+                # Only its response metadata is needed; never download the whole file.
+                head = self._s3.get_object(Bucket=self._bucket, Key=key, VersionId=version)
+                head["Body"].close()
+            else:
+                head = self._s3.head_object(Bucket=self._bucket, Key=key)
         except ClientError as error:
-            if error.response["Error"]["Code"] in {"404", "NoSuchKey", "NotFound"}:
+            if error.response["Error"]["Code"] in {"404", "NoSuchKey", "NoSuchVersion", "NotFound"}:
                 return None
             raise
         # "null": an object put before the bucket kept versions, read as the key alone.

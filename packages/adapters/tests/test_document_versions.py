@@ -73,3 +73,62 @@ def test_a_file_is_read_as_the_version_stated_not_the_newest(s3):
     assert f"versionId={stored.version}" in files.view_url(key, 60, stored.version)
     assert "versionId" not in files.view_url(key, 60)
     assert files.stat("projects/p/documents/d1/none.pdf") is None
+
+
+def test_stat_checks_the_pinned_version_even_when_the_latest_key_survives(s3):
+    files = S3DocumentFiles(BUCKET)
+    key = "projects/p/documents/d1/original.pdf"
+    first = s3.put_object(Bucket=BUCKET, Key=key, Body=b"first")["VersionId"]
+    s3.put_object(Bucket=BUCKET, Key=key, Body=b"new version")
+    assert files.stat(key, first).size == 5
+    s3.delete_object(Bucket=BUCKET, Key=key, VersionId=first)
+    assert files.stat(key) is not None
+    assert files.stat(key, first) is None
+
+
+def test_a_delete_marker_does_not_hide_a_pinned_original_version(s3):
+    files = S3DocumentFiles(BUCKET)
+    key = "projects/p/documents/d1/original.pdf"
+    version = s3.put_object(Bucket=BUCKET, Key=key, Body=b"original")["VersionId"]
+    s3.delete_object(Bucket=BUCKET, Key=key)
+    assert files.stat(key) is None
+    assert files.stat(key, version).version == version
+
+
+def test_evidence_availability_follows_the_original_version(s3):
+    from datetime import UTC, datetime
+
+    from application.documents.collection_store import InMemoryCollectionRepository
+    from application.documents.document_store import (
+        InMemoryDocumentRepository,
+        analysis_key,
+        original_key,
+    )
+    from application.knowledge.evidence_review import EvidenceReview
+    from core.documents.model import Document
+
+    files, documents = S3DocumentFiles(BUCKET), InMemoryDocumentRepository()
+    document = Document(
+        id="d",
+        project_id="p",
+        name="memo.md",
+        media_type="text/markdown",
+        uploaded_by="u",
+        uploaded_at=datetime.now(UTC),
+        analysis_version=1,
+        status="analyzed",
+    )
+    key = original_key(document)
+    first = s3.put_object(Bucket=BUCKET, Key=key, Body=b"original")["VersionId"]
+    documents.put(document.model_copy(update={"file_version": first}))
+    files.put_json(analysis_key("p", "d", 1), "{}")
+    review = EvidenceReview(None, None, None, documents, InMemoryCollectionRepository(), files)
+    reference = ["document:d#analysis-1/segment-0"]
+    s3.delete_object(Bucket=BUCKET, Key=key)  # Latest is hidden, but the pinned version exists.
+    assert review.sources("p", reference)[0].state == "available"
+    s3.put_object(Bucket=BUCKET, Key=key, Body=b"replacement")
+    s3.delete_object(Bucket=BUCKET, Key=key, VersionId=first)
+    assert files.stat(key) is not None
+    assert files.stat(analysis_key("p", "d", 1)) is not None
+    state = review.sources("p", reference)[0]
+    assert (state.state, state.missing_part) == ("missing", "original")

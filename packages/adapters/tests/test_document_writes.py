@@ -138,3 +138,26 @@ def test_expected_admission_is_conditional_even_after_its_internal_read(document
     with pytest.raises(DocumentBusy):
         documents.start(attempted, original.status, expected=original)
     assert documents.get("p", original.id).knowledge_basis.version == 2
+
+
+def test_withdrawal_race_rolls_back_the_marker_delete_and_source_revision(documents, monkeypatch):
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from application.documents.document_queue import queued
+    from core.documents.model import DocumentKnowledgeBasis
+
+    original = document()
+    documents.put(original)
+    client = documents._table.meta.client
+    transact = client.transact_write_items
+
+    def race(**kwargs):
+        attempt = queued(original, 1, knowledge_basis=DocumentKnowledgeBasis())
+        documents.start(attempt, original.status, expected=original)
+        return transact(**kwargs)
+
+    monkeypatch.setattr(client, "transact_write_items", race)
+    with pytest.raises(DocumentBusy):
+        documents.withdraw(original)
+    assert documents.get("p", original.id).status == "processing"
+    assert documents.withdrawn("p", original.id) is None
+    assert DynamoKnowledgeRepository("t").source_revision("p") == 0

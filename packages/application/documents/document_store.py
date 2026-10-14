@@ -277,7 +277,7 @@ class DocumentFiles(Protocol):
         ...
 
     def view_url(self, key: str, expires_s: int, version: str | None = None) -> str: ...
-    def stat(self, key: str) -> Stored | None: ...
+    def stat(self, key: str, version: str | None = None) -> Stored | None: ...
     def read(self, key: str, version: str | None = None) -> bytes: ...
     def write(self, key: str, body: bytes, media_type: str) -> None: ...
     def delete_prefix(self, prefix: str) -> None: ...
@@ -314,9 +314,19 @@ class InMemoryDocumentFiles:
     def view_url(self, key: str, expires_s: int, version: str | None = None) -> str:
         return f"memory://view/{key}" + (f"?version={version}" if version else "")
 
-    def stat(self, key: str) -> Stored | None:
+    def stat(self, key: str, version: str | None = None) -> Stored | None:
         kept = self.items.get(key)
-        return Stored(len(kept[-1]), f"v{len(kept)}") if kept else None
+        if not kept:
+            return None
+        if version is not None:
+            try:
+                index = int(version.removeprefix("v")) - 1
+            except ValueError:
+                return None
+            if version != f"v{index + 1}" or not 0 <= index < len(kept):
+                return None
+            return Stored(len(kept[index]), version)
+        return Stored(len(kept[-1]), f"v{len(kept)}")
 
     def read(self, key: str, version: str | None = None) -> bytes:
         kept = self.items[key]

@@ -10,8 +10,14 @@ from application.knowledge.change_store import new_change_set
 from application.knowledge.knowledge_store import load_snapshot, publish_version
 from application.projects.access import Role
 from core.documents.model import Document, DocumentSource
-from core.knowledge.edit import TermAdd, TermUpdate
-from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
+from core.knowledge.edit import MetricAdd, MetricDefinition, RelationTypeAdd, TermAdd, TermUpdate
+from core.knowledge.model import (
+    Concept,
+    KnowledgeSnapshot,
+    RelationType,
+    TableKnowledge,
+    TermKnowledge,
+)
 
 
 @pytest.fixture
@@ -209,7 +215,10 @@ def test_personal_confirmation_preserves_definition_and_records_reason(world, cl
     )
 
 
-def test_synonym_edit_does_not_become_personal_but_definition_edit_does(world, client, as_user):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_synonym_edit_does_not_become_personal_but_definition_edit_does(
+    world, client, as_user, legacy
+):
     a = world.document("a")
     assert world.apply(world.proposal([ref(a)])).status_code == 200
 
@@ -231,8 +240,19 @@ def test_synonym_edit_does_not_become_personal_but_definition_edit_does(world, c
         )
 
     assert (
-        edit({"kind": "term.update", "term": "Active", "synonyms": ["Paying"]}).status_code == 201
+        edit(
+            {
+                "kind": "term.update",
+                "term": "Active",
+                "meaning": "Paid in 7 days",
+                "synonyms": ["Paying"],
+            }
+        ).status_code
+        == 201
     )
+    if legacy:
+        for version in world.state.knowledge.list(world.project):
+            world.state.artifacts.delete(evidence.key(world.project, version.version))
     assert world.delete(a).status_code == 204
     assert world.report()["definitions"][0]["ownership"] == "document"
     assert (
@@ -241,6 +261,194 @@ def test_synonym_edit_does_not_become_personal_but_definition_edit_does(world, c
     )
     assert world.report()["total"] == 0
     assert world.report(needs_review=False)["definitions"][0]["ownership"] == "person"
+
+
+def test_metric_full_form_relabel_preserves_document_authorship(
+    world, client, as_user, monkeypatch
+):
+    import knoria_api.knowledge_changes as changes
+
+    monkeypatch.setattr(changes, "_verify", lambda *_: lambda before, after: after)
+    initial = world.snapshot()
+    seeded = initial.model_copy(
+        update={
+            "version": 2,
+            "tables": [
+                TableKnowledge(
+                    id="db.events",
+                    source_id="s",
+                    database="db",
+                    name="events",
+                    columns=[],
+                )
+            ],
+        }
+    )
+    publish_version(
+        world.state.artifacts,
+        world.state.knowledge,
+        seeded,
+        origin="seed",
+        applied="approved",
+        replaces=initial.version,
+    )
+    a = world.document("metric")
+    proposal = new_change_set(
+        world.project,
+        [
+            MetricAdd(
+                table="db.events",
+                name="counted",
+                definition=MetricDefinition(
+                    label="Count",
+                    aggregation="count",
+                ),
+            )
+        ],
+        title="Metric",
+        author="alice",
+        base_version=2,
+        origin=f"document:{a.id}",
+        evidence_by_change={0: [ref(a)]},
+    )
+    world.state.knowledge_changes.put(proposal)
+    assert world.apply(proposal).status_code == 200
+    # The same shape as web metricUpdate(), including the unchanged calculation.
+    form = {
+        "kind": "metric.update",
+        "metric": "db.events.counted",
+        "label": "Events",
+        "description": "",
+        "synonyms": ["Occurrences"],
+        "aggregation": "count",
+        "filters": [],
+        "clear_target": True,
+        "clear_time": True,
+    }
+    reading = client.post(
+        world.base + "/impact", json={"changes": [form], "run": False}, headers=as_user("alice")
+    ).json()
+    applied = client.post(
+        world.base + "/changes",
+        json={
+            "changes": [form],
+            "apply": True,
+            "base_version": reading["base_version"],
+            "impact_token": reading["impact_token"],
+        },
+        headers=as_user("alice"),
+    )
+    assert applied.status_code == 201, applied.text
+    assert world.delete(a).status_code == 204
+    item = world.report()["definitions"][0]
+    assert item["target"] == "metric:db.events.counted"
+    assert (item["ownership"], item["status"]) == ("document", "needs_review")
+
+
+@pytest.mark.parametrize("difference", ["domain", "range", "description", None])
+def test_only_matching_relation_definitions_can_supply_another_source(world, difference):
+    initial = world.snapshot()
+    seeded = initial.model_copy(
+        update={
+            "version": 2,
+            "concepts": [
+                Concept(name=name, label=name) for name in ("person", "product", "organization")
+            ],
+        }
+    )
+    publish_version(
+        world.state.artifacts,
+        world.state.knowledge,
+        seeded,
+        origin="seed",
+        applied="approved",
+        replaces=initial.version,
+    )
+    a, b = world.document("original"), world.document("other")
+    for document in (a, b):
+        relation = RelationType(
+            name="works_for",
+            label="Works for",
+            domain="person",
+            range="organization",
+            description="Employment",
+            source=f"document:{document.id}",
+        )
+        if document.id == b.id and difference:
+            relation = relation.model_copy(
+                update={
+                    difference: "Different meaning" if difference == "description" else "product"
+                }
+            )
+        proposal = new_change_set(
+            world.project,
+            [RelationTypeAdd(relation=relation)],
+            title="Relation",
+            author="alice",
+            base_version=world.snapshot().version,
+            origin=f"document:{document.id}",
+            evidence_by_change={0: [ref(document)]},
+        )
+        world.state.knowledge_changes.put(proposal)
+        response = world.apply(proposal)
+        assert response.status_code == 200, response.text
+    assert world.delete(a).status_code == 204
+    relation = world.report(needs_review=False)["definitions"][0]
+    assert relation["target"] == "relation_type:works_for"
+    assert relation["available"] == (0 if difference else 1)
+    assert relation["status"] == ("needs_review" if difference else "supported")
+
+
+def test_missing_original_is_not_supported_by_an_analysis_file(world):
+    a = world.document("original")
+    assert world.apply(world.proposal([ref(a)])).status_code == 200
+    world.state.document_files.delete_prefix(original_key(a))
+    assert world.state.document_files.stat(analysis_key(world.project, a.id, 1)) is not None
+    item = world.report()["definitions"][0]
+    assert item["status"] == "needs_review"
+    assert (item["sources"][0]["state"], item["sources"][0]["missing_part"]) == (
+        "missing",
+        "original",
+    )
+
+
+def test_delete_racing_with_reanalysis_returns_conflict_and_keeps_original(world, monkeypatch):
+    from application.documents.document_queue import queued
+    from application.documents.knowledge_input import capture_basis
+
+    a = world.document("race")
+    documents = world.state.documents
+    withdraw = documents.withdraw
+    revision = world.state.knowledge.source_revision(world.project)
+
+    def race(read):
+        attempt = queued(
+            read, 1, knowledge_basis=capture_basis(world.state.knowledge, world.project)
+        )
+        documents.start(attempt, read.status, expected=read)
+        return withdraw(read)
+
+    monkeypatch.setattr(documents, "withdraw", race)
+    response = world.delete(a)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "document.busy"
+    assert documents.get(world.project, a.id).status == "processing"
+    assert documents.withdrawn(world.project, a.id) is None
+    assert world.state.knowledge.source_revision(world.project) == revision
+    assert world.state.document_files.stat(original_key(a)) is not None
+
+
+def test_missing_full_evidence_cannot_be_applied_from_its_preview(world):
+    from application.knowledge.change_evidence import store
+
+    a = world.document("a")
+    change = store(world.state.artifacts, world.proposal([ref(a)]))
+    world.state.knowledge_changes.put(change)
+    world.state.artifacts.delete(change.evidence_key)
+    response = world.impact(change)
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "knowledge.evidence_unavailable"
+    assert world.snapshot().version == 1
 
 
 def test_collection_exclusion_rechecks_support_and_stale_pending_review(world):

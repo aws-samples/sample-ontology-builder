@@ -110,6 +110,83 @@ def evidence_version(revision):
     )
 
 
+def test_standalone_repeated_evidence_fits_the_row_and_keeps_all_passages(kind):
+    from application.artifacts import InMemoryArtifactStore
+    from application.documents.document_pipeline import MOST_PAGES, DocumentPipeline
+    from application.documents.document_store import InMemoryDocumentFiles
+    from application.knowledge.change_evidence import expanded
+    from application.knowledge.knowledge_store import InMemoryKnowledgeRepository
+    from core.documents.model import DocumentAnalysis, DocumentStatement, Evidence
+    from core.documents.prepare import MAX_SECTION_CHARS, prepare
+
+    documents = InMemoryDocumentRepository()
+    changes = store(kind, InMemoryChangeRepository, DynamoChangeRepository)
+    artifacts = InMemoryArtifactStore()
+    pipeline = DocumentPipeline(
+        documents,
+        InMemoryDocumentFiles(),
+        artifacts,
+        InMemoryKnowledgeRepository(),
+        changes,
+        "fake",
+        query_factory=None,
+        model_client=None,
+    )
+    document = Document(
+        id="document-" + "1" * 32,
+        project_id="p",
+        name="manual.md",
+        media_type="text/markdown",
+        uploaded_by="u",
+        uploaded_at=AT,
+    )
+    definitions = [f"Term{i} means the definition number {i}." for i in range(20)]
+    text = "\n".join(definitions)
+    source = "\n\n".join(f"# Section {page}\n{text}" for page in range(MOST_PAGES)).encode()
+    segments = prepare(document.name, document.media_type, source).segments
+    assert len(source) < 240_000
+    assert len(segments) == MOST_PAGES == 300
+    assert all(len(segment.text) <= MAX_SECTION_CHARS for segment in segments)
+    statements = []
+    for segment in segments:
+        for index, meaning in enumerate(definitions):
+            start = segment.text.index(meaning)
+            statements.append(
+                DocumentStatement(
+                    id=f"s{segment.index}-{index}",
+                    kind="definition",
+                    term=f"Term{index}",
+                    text=meaning,
+                    evidence=Evidence(
+                        segment=segment.index,
+                        start=start,
+                        end=start + len(meaning),
+                        quote=meaning,
+                    ),
+                )
+            )
+    analysis = DocumentAnalysis(
+        project_id="p",
+        document_id=document.id,
+        version=1,
+        created_at=AT,
+        model="fake",
+        prompt_version="fake",
+        statements=statements,
+    )
+    [id] = pipeline._propose(document, analysis, None)
+    kept = changes.get("p", id)  # DynamoDB's real adapter must successfully write and read.
+    assert len(kept.model_dump_json().encode()) < 100_000
+    assert len(kept.changes) == 20 and kept.evidence_key
+    assert all(len(refs) == 24 for refs in kept.evidence_by_change.values())
+    full = expanded(artifacts, kept)
+    assert full.evidence_complete and len(full.evidence_by_change) == 20
+    assert all(len(refs) == 300 for refs in full.evidence_by_change.values())
+    assert len(full.model_dump_json().encode()) > 400 * 1024
+    artifacts.delete(kept.evidence_key)
+    assert not expanded(artifacts, kept).evidence_complete
+
+
 def test_document_withdrawal_is_atomic_with_source_revision_and_cannot_be_resurrected(kind):
     from application.documents.document_store import DocumentBusy
     from application.knowledge.knowledge_store import VersionConflict
@@ -144,6 +221,14 @@ def test_document_withdrawal_is_atomic_with_source_revision_and_cannot_be_resurr
     with pytest.raises(DocumentBusy):
         documents.start(document, "analyzed", expected=document)
     assert not documents.put_if_current(document)
+    documents.add_extracted("p", "d", 1, 8)
+    documents.add_extracted("p", "d", 1, 9, expected=document)
+    assert documents.get("p", "d") is None
+    assert documents.withdrawn("p", "d").extracted == document.extracted
+    if kind == "dynamo":
+        table = boto3.resource("dynamodb").Table(TABLE)
+        assert "Item" not in table.get_item(Key={"PK": "PROJECT#p", "SK": "DOCUMENT#d"})
+        assert "Item" in table.get_item(Key={"PK": "PROJECT#p", "SK": "WITHDRAWN_DOCUMENT#d"})
 
 
 def test_collection_cas_and_source_revision_change_together(kind):

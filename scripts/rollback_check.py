@@ -50,6 +50,7 @@ DOCUMENT = "document-rollback"
 FAILED_DOCUMENT = "document-rollback-failed"
 # A document waiting its turn in the analysis queue (2026-10-14): processing, a ticket.
 QUEUED_DOCUMENT = "document-rollback-queued"
+WITHDRAWN_DOCUMENT = "document-rollback-withdrawn"
 # A document collection (2026-10-14): its records and a document of its own record kind.
 COLLECTION = "collection-rollback"
 COLLECTION_IMPORT = "import-rollback"
@@ -970,6 +971,7 @@ def _write() -> dict[str, Any]:
     _document_content(artifacts)
     _document_index(artifacts)
     _collection(artifacts)
+    _withdrawn_document()
     DynamoVerifiedRepository(TABLE).put(
         VerifiedQuery(
             id=VERIFIED,
@@ -1436,6 +1438,35 @@ def _document_index(artifacts: Any) -> None:
         2,
     )
     search.index(document, analysis, [segment])
+
+
+def _withdrawn_document() -> None:
+    """Deletion must remain deletion when the reader does not know withdrawal markers."""
+    from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+    from application.documents.document_store import analysis_key, document_prefix, original_key
+    from core.documents.model import Document
+
+    document = Document(
+        id=WITHDRAWN_DOCUMENT,
+        project_id=PROJECT,
+        name="withdrawn.md",
+        media_type="text/markdown",
+        uploaded_by=USER,
+        uploaded_at=AT,
+        status="analyzed",
+        analysis_version=1,
+        search_indexed=True,
+        search_index="s3vectors-1",
+    )
+    documents, files = DynamoDocumentRepository(TABLE), S3DocumentFiles(BUCKET)
+    documents.put(document)
+    files.write(original_key(document), b"withdrawn original", "text/markdown")
+    files.put_json(analysis_key(PROJECT, document.id, 1), "{}")
+    documents.withdraw(document)
+    files.delete_prefix(document_prefix(PROJECT, document.id))
+    assert documents.get(PROJECT, document.id) is None
+    assert documents.withdrawn(PROJECT, document.id) is not None
+    assert files.stat(original_key(document)) is None
 
 
 def _collection(artifacts: Any) -> None:
@@ -1952,6 +1983,43 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         stored = _stored(f"DOCUMENT#{QUEUED_DOCUMENT}", "document")
         return f"processing{_lost(stored, got, beside='extracted')}"
 
+    def withdrawn_document() -> str:
+        import boto3
+
+        from adapters.persistence.document_store import S3DocumentFiles
+        from application.documents.document_search import DocumentSearch
+        from application.documents.document_store import document_prefix
+
+        repo = DynamoDocumentRepository(TABLE)
+        assert repo.get(PROJECT, WITHDRAWN_DOCUMENT) is None, "deleted document is readable"
+        assert WITHDRAWN_DOCUMENT not in {d.id for d in repo.list(PROJECT)}, (
+            "deleted document is listed"
+        )
+        files = S3DocumentFiles(BUCKET)
+        args: dict[str, Any] = {
+            "documents": repo,
+            "files": files,
+            "embed": lambda *_: [1.0],
+            "model": "rollback",
+        }
+        if "vectors" in inspect.signature(DocumentSearch).parameters:
+            args["vectors"] = None
+        search = DocumentSearch(**args)
+        try:
+            search.search(PROJECT, "withdrawn", document_id=WITHDRAWN_DOCUMENT)
+        except LookupError:
+            pass
+        else:
+            raise AssertionError("deleted document is searchable")
+        assert (
+            not boto3.client("s3")
+            .list_objects_v2(
+                Bucket=BUCKET, Prefix=document_prefix(PROJECT, WITHDRAWN_DOCUMENT) + "/"
+            )
+            .get("Contents")
+        )
+        return "absent from old detail, list and search; original and analysis purged"
+
     def failed_document() -> str:
         got = DynamoDocumentRepository(TABLE).get(PROJECT, FAILED_DOCUMENT)
         assert got is not None and got.status == "failed"
@@ -2180,6 +2248,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ("document", document),
         ("document failed mid-summary", failed_document),
         ("document waiting in the analysis queue", queued_document),
+        ("deleted document stays deleted", withdrawn_document),
         ("document segment + analysis", document_content),
         ("document semantic index (shards)", document_index),
         ("document collection + its document", collection),

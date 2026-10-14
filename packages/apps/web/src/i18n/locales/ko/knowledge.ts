@@ -1,5 +1,6 @@
 export default {
   evidence: {
+    analysisMissing: '분석 결과 없음',
     unknownSource: '출처 확인 필요',
     analysis: '분석 v{{version}}',
     title: '원문 근거 검토',
