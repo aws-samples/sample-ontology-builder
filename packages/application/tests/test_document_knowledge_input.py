@@ -290,6 +290,52 @@ def proposed_analysis(*meanings):
     )
 
 
+@pytest.mark.parametrize(
+    "template",
+    [
+        "Customer's code is '{}', unlike supplier's code",
+        "Don't use '{}' if it isn't supported",
+        "'Customer's code' uses '{}', unlike 'supplier's code'",
+        "코드 “{}”인 사용자",
+        "value b'{}'",
+    ],
+)
+def test_an_active_definition_does_not_hide_a_different_literal_with_apostrophes(world, template):
+    from application.knowledge.knowledge_store import load_snapshot
+    from core.knowledge.model import TermKnowledge
+
+    pipeline, document = world
+    initial = load_snapshot(pipeline.artifacts, publish(pipeline, 1))
+    initial = initial.model_copy(
+        update={
+            "version": 2,
+            "terms": [
+                TermKnowledge(
+                    term="AU",
+                    meaning=template.format("A  B"),
+                    source="document:original",
+                    added_by="editor",
+                    added_at=document.uploaded_at,
+                )
+            ],
+        }
+    )
+    active = publish_version(
+        pipeline.artifacts,
+        pipeline.knowledge,
+        initial,
+        origin="test",
+        applied="approved",
+        replaces=1,
+    )
+    current = load_snapshot(pipeline.artifacts, active)
+    assert pipeline._propose(document, proposed_analysis(template.format("A  B")), current) == []
+    [id] = pipeline._propose(document, proposed_analysis(template.format("A B")), current)
+    change = pipeline.changes.get("p", id)
+    assert change.status == "pending"
+    assert change.changes[0].meaning == template.format("A B")
+
+
 def test_proposal_replacement_does_not_overwrite_a_review_in_progress(world):
     from application.knowledge.change_store import ChangeBusy
 

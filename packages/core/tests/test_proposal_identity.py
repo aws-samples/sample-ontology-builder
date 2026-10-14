@@ -35,6 +35,63 @@ def test_plain_spacing_is_normalized_without_erasing_case_numbers_or_negation():
     assert prose("미결제 고객") != prose("결제 고객")
 
 
+@pytest.mark.parametrize(
+    "template",
+    [
+        "Customer's code is '{}', unlike supplier's code",
+        "Don't use '{}' if it isn't supported",
+        "Customers' code is '{}', unlike suppliers' code",
+        "'Customer's code' uses '{}', unlike 'supplier's code'",
+        "Code '{}' isn't the supplier's code",
+    ],
+)
+def test_apostrophes_mixed_with_literals_preserve_the_whole_ambiguous_sentence(template):
+    wide, narrow = template.format("A  B"), template.format("A B")
+    assert prose(wide) == wide
+    assert prose(narrow) == narrow
+    assert prose(wide) != prose(narrow)
+
+
+def test_analyses_with_possessives_keep_distinct_literal_alternatives():
+    now = datetime.now(UTC)
+    entries = []
+    for id, code in (("wide", "A  B"), ("narrow", "A B")):
+        text = f"Customer's code is '{code}', unlike supplier's code"
+        entries.append(
+            (
+                Document(
+                    id=id,
+                    project_id="p",
+                    name=f"{id}.md",
+                    media_type="text/markdown",
+                    uploaded_by="u",
+                    uploaded_at=now,
+                ),
+                DocumentAnalysis(
+                    project_id="p",
+                    document_id=id,
+                    version=1,
+                    created_at=now,
+                    model="fake",
+                    prompt_version="fake",
+                    statements=[
+                        DocumentStatement(
+                            id="s",
+                            kind="definition",
+                            term="Code",
+                            text=text,
+                            evidence=Evidence(segment=0, quote=text, start=0, end=len(text)),
+                        ),
+                    ],
+                ),
+            )
+        )
+    [group] = proposal_groups(entries)
+    assert group["conflict"] and len(group["alternatives"]) == 2
+    for option in group["alternatives"]:
+        assert len(option["sources"]) == len(option["evidence"]) == 1
+
+
 def test_case_and_prose_variants_keep_their_sources_and_original_families():
     now = datetime.now(UTC)
     entries = []
