@@ -30,6 +30,7 @@ from application.knowledge.identifier_verification import (
     MigrationVerification,
 )
 from application.knowledge.knowledge_store import (
+    DecisionRefused,
     KnowledgeRepository,
     KnowledgeVersion,
     VersionConflict,
@@ -37,6 +38,7 @@ from application.knowledge.knowledge_store import (
     next_version,
     promote_version,
     publish_version,
+    require_migration_artifacts,
 )
 from core.analysis.athena import QueryResult
 from core.knowledge.model import STORED, KnowledgeSnapshot
@@ -235,9 +237,27 @@ class IdentifierMigrations:
             run = self.identifiers.migration(project, manifest.id)
             assert run is not None
             self._basis(manifest)
+            origin = f"identifier-migration:{manifest.id}"
             if run.candidate_version is not None:
                 candidate = self.knowledge.get(project, run.candidate_version)
+                if candidate is not None and candidate.origin != origin:
+                    # The reservation is only a journal entry until claim succeeds.
+                    # A normal publication may have won that number. Never reuse or
+                    # release its files; fence a fresh reservation under this lease.
+                    run = self.identifiers.save_migration(
+                        run.model_copy(
+                            update={
+                                "candidate_version": None,
+                                "status": "prepared",
+                                "verification_key": "",
+                            }
+                        ),
+                        token,
+                    )
+                    candidate = None
                 if candidate is not None:
+                    if (candidate.base_version or 0) != manifest.base_version:
+                        raise IdentifierConflict("Migration candidate has a different basis")
                     if candidate.status == "discarded":
                         raise IdentifierConflict(
                             "This attempt was discarded; prepare a new attempt"
@@ -249,13 +269,17 @@ class IdentifierMigrations:
                                 run.model_copy(update={"status": "candidate"}), token
                             )
                         return manifest, candidate
-            origin = f"identifier-migration:{manifest.id}"
             # Recovery after the candidate published but its journal write lost its reply.
             found = [
                 version for version in self.knowledge.list(project) if version.origin == origin
             ]
             if len(found) > 1:
                 raise IdentifierConflict("Multiple candidates claim the same migration")
+            if found and (
+                (found[0].base_version or 0) != manifest.base_version
+                or found[0].status == "discarded"
+            ):
+                raise IdentifierConflict("Migration candidate is discarded or has another basis")
             if found and self._candidate_ready(found[0]):
                 candidate = found[0]
             else:
@@ -358,14 +382,9 @@ class IdentifierMigrations:
             return manifest, candidate
 
     def _candidate_ready(self, version: KnowledgeVersion) -> bool:
-        from application.knowledge.knowledge_store import mapping_form
-
         try:
-            load_snapshot(self.artifacts, version)
-            self.artifacts.get_json(version.ontology_key)
-            self.artifacts.get_json(version.mapping_key)
-            mapping_form(self.artifacts, version)
-        except Exception:
+            require_migration_artifacts(self.artifacts, version)
+        except DecisionRefused:
             return False
         return True
 
@@ -398,6 +417,8 @@ class IdentifierMigrations:
             if (
                 candidate is None
                 or candidate.status == "discarded"
+                or candidate.origin != f"identifier-migration:{manifest.id}"
+                or (candidate.base_version or 0) != manifest.base_version
                 or not self._candidate_ready(candidate)
             ):
                 raise IdentifierConflict("Migration candidate not found")
