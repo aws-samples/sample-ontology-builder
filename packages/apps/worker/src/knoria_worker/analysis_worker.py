@@ -44,6 +44,7 @@ from adapters.persistence.document_store import (
     S3DocumentFiles,
 )
 from adapters.persistence.document_vectors import VectorDelete, VectorPut
+from adapters.persistence.identifier_store import DynamoIdentifierRepository
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from adapters.persistence.project_deletion import DynamoRecords, S3Prefixes, SharedQueryResults
 from adapters.persistence.question_store import DynamoQuestionRepository
@@ -134,6 +135,7 @@ def _analysis() -> Pipeline:
         query_factory=source_query,
         interpret_fn=interpret_with_bedrock,
         knowledge=DynamoKnowledgeRepository(settings.table_name),
+        identifiers=DynamoIdentifierRepository(settings.table_name),
         semantics_budget_share=settings.semantics_budget_share,
         questions=DynamoQuestionRepository(
             settings.table_name, S3ArtifactStore(settings.artifact_bucket)

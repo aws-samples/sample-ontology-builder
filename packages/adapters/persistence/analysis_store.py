@@ -8,6 +8,8 @@ import boto3
 from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
 
+from adapters.persistence.source_epoch import advance, conflicted
+
 # Its SOURCE_HELD_FOR is read when a source is held: the rule is application's.
 from application.analysis import analysis_store as analysis_rules
 from application.analysis.analysis_store import (
@@ -37,20 +39,37 @@ class DynamoAnalysisRepository:
 
     def hold_source(self, run: AnalysisRun) -> None:
         now = datetime.now(UTC)
+        key = {"PK": f"PROJECT#{run.project_id}", "SK": f"RUNLOCK#{run.source_id}"}
+
+        def already_held() -> bool:
+            held = self._table.get_item(Key=key, ConsistentRead=True).get("Item", {})
+            return bool(held.get("run_id") == run.id and held.get("until", "") > now.isoformat())
+
+        if already_held():
+            return
         try:
-            self._table.put_item(
-                Item={
-                    "PK": f"PROJECT#{run.project_id}",
-                    "SK": f"RUNLOCK#{run.source_id}",
-                    "run_id": run.id,
-                    "until": (now + analysis_rules.SOURCE_HELD_FOR).isoformat(),
-                },
-                ConditionExpression="attribute_not_exists(SK) OR #until < :now OR run_id = :run",
-                ExpressionAttributeNames={"#until": "until"},
-                ExpressionAttributeValues={":now": now.isoformat(), ":run": run.id},
+            self._table.meta.client.transact_write_items(
+                TransactItems=[
+                    advance(self._table.name, run.project_id),
+                    {
+                        "Put": {
+                            "TableName": self._table.name,
+                            "Item": {
+                                **key,
+                                "run_id": run.id,
+                                "until": (now + analysis_rules.SOURCE_HELD_FOR).isoformat(),
+                            },
+                            "ConditionExpression": "attribute_not_exists(SK) OR #until < :now",
+                            "ExpressionAttributeNames": {"#until": "until"},
+                            "ExpressionAttributeValues": {":now": now.isoformat()},
+                        }
+                    },
+                ]
             )
         except ClientError as error:
-            if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            if conflicted(error):
+                if already_held():
+                    return
                 raise SourceBusy(run.source_id) from error
             raise
 

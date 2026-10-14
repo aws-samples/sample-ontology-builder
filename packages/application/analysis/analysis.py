@@ -35,6 +35,7 @@ from application.analysis.round_reads import (
     publish_reads_key,
 )
 from application.artifacts import ArtifactStore
+from application.knowledge.identifier_store import IdentifierRepository
 from application.knowledge.knowledge_store import (
     InMemoryKnowledgeRepository,
     KnowledgeRepository,
@@ -229,6 +230,7 @@ class Pipeline:
     translations: TranslationStarter | None = None
     # Separate, optional observation records. Older runs and workers need none.
     progress: ProgressRepository | None = None
+    identifiers: IdentifierRepository | None = None
 
     def _report(self, run: AnalysisRun) -> Reporter:
         return Reporter(self.progress, run.project_id, run.id)
@@ -659,11 +661,21 @@ class Pipeline:
             # After every version: a candidate may wait above the active one.
             number = next_version(self.knowledge, run.project_id)
             previous = load_snapshot(self.artifacts, active) if active else None
-            snapshot = replace_source(
+            from application.knowledge.identifier_source import registered_source
+
+            effective, held = registered_source(
                 previous,
                 fresh.model_copy(update={"version": number}),
                 run.source_id,
-                held=frozenset(failed),
+                source.name,
+                self.identifiers,
+                frozenset(failed),
+            )
+            snapshot = replace_source(
+                previous,
+                effective,
+                run.source_id,
+                held=held,
             )
             context = self.context_for_run(run) if self.context_for_run else None
             if context:

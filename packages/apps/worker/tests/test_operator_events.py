@@ -81,6 +81,8 @@ CLOCKED = {f"application/questions/{name}.py" for name in ("evaluation", "replay
 CLOCKED |= {
     "application/knowledge/evaluation_models.py",
     "application/knowledge/evaluation_runner.py",
+    # Identifier benchmarks are operator-only comparisons of frozen inputs.
+    "application/knowledge/identifier_verification.py",
 }
 
 

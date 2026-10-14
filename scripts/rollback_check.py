@@ -1299,7 +1299,9 @@ def _write() -> dict[str, Any]:
     newest_dates = {t.id: t.newest_date for t in newest.tables if t.newest_date}
 
     context_revision = _source_context(artifacts, key)
+    identifiers = _identifier_fixture()
     return {
+        "identifiers": identifiers,
         "source_checks": source_checks,
         "context_revision": context_revision,
         "codes": sorted(KO),
@@ -1308,6 +1310,60 @@ def _write() -> dict[str, Any]:
         "newest": newest_dates,
         "evaluation": evaluation,
         "plan": {"columns": planned.columns, "note_codes": [n.code for n in planned.notes]},
+    }
+
+
+def _identifier_fixture() -> dict[str, Any] | None:
+    """The writer stage's real candidate, read by the separately deployed reader stage."""
+    from core.knowledge.model import WRITE_SNAPSHOT_SCHEMA
+
+    if WRITE_SNAPSHOT_SCHEMA < 3:
+        return None
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.identifier_store import DynamoIdentifierRepository
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from application.knowledge.identifier_migration import IdentifierMigrations, ReferenceInventory
+    from application.knowledge.knowledge_store import publish_version
+    from core.knowledge.model import ColumnKnowledge, Concept, KnowledgeSnapshot, TableKnowledge
+
+    project = PROJECT + "-identifiers"
+    artifacts = S3ArtifactStore(BUCKET)
+    knowledge = DynamoKnowledgeRepository(TABLE)
+    before = KnowledgeSnapshot(
+        project_id=project,
+        version=1,
+        created_at=AT,
+        analysis_runs=[],
+        tables=[
+            TableKnowledge(
+                id="db.users",
+                source_id="source-ids",
+                database="db",
+                name="users",
+                columns=[ColumnKnowledge(name="id", type="string", role="identifier")],
+                key_columns=["id"],
+                key_verified=True,
+            )
+        ],
+        joins=[],
+        code_domains=[],
+        metrics=[],
+        concepts=[Concept(name="customer", label="Customer", identifiers=["db.users.id"])],
+    )
+    publish_version(artifacts, knowledge, before, origin="seed", applied="approved", replaces=None)
+    service = IdentifierMigrations(
+        artifacts,
+        knowledge,
+        DynamoIdentifierRepository(TABLE),
+        lambda _project, _snapshot: ReferenceInventory(),
+        lambda _project: {"source-ids": "Source"},
+    )
+    manifest, candidate = service.prepare(project, USER)
+    return {
+        "project": project,
+        "version": candidate.version,
+        "table": manifest.table_map["db.users"],
+        "manifest": manifest.key,
     }
 
 
@@ -2292,6 +2348,41 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         assert measured, "neither read nor measured again"
         return "not read (this release keeps its own file per version): measured again"
 
+    def identifier_snapshot() -> str:
+        from application.knowledge.knowledge_store import load_snapshot, mapping_form
+        from core.knowledge.rdf import KN, ontology_graph, table_class
+        from core.query.plan import compile_plan
+        from core.query.spec import Measure, QuerySpec
+
+        info = written["identifiers"]
+        repository = DynamoKnowledgeRepository(TABLE)
+        version = repository.get(info["project"], info["version"])
+        assert version is not None
+        asset = load_snapshot(artifacts, version)
+        assert asset.identifier_format == "scoped-v1"
+        assert asset.table("db.users").id == info["table"]
+        assert asset.concepts[0].bindings[0].identity_scope
+        assert mapping_form(artifacts, version) == 5
+        compiled = compile_plan(
+            asset,
+            QuerySpec(
+                answerable=True,
+                measures=[
+                    Measure(
+                        table=info["table"],
+                        aggregation="count_distinct",
+                        column="id",
+                        label="Customers",
+                    )
+                ],
+            ),
+            today_is=AT.date(),
+        )
+        assert compiled.base_table == info["table"] and '"db"."users"' in compiled.sql
+        graph = ontology_graph(asset)
+        assert str(graph.value(table_class(asset, info["table"]), KN.physicalTable)) == "db.users"
+        return "schema 3, mapping 5, scoped entities and physical SQL read; registry records remain"
+
     return [
         ("question", question),
         ("question kept in S3", large_question),
@@ -2323,6 +2414,11 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ("relationships", relationships),
         ("interpretation", interpretation),
         ("newest.json", newest),
+        *(
+            [("scoped identifier candidate", identifier_snapshot)]
+            if written.get("identifiers")
+            else []
+        ),
     ]
 
 

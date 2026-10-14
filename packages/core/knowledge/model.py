@@ -17,7 +17,7 @@ from core.knowledge.identifiers import IdentifierFormat
 # so a rollback cannot silently reinterpret their meaning.
 SNAPSHOT_SCHEMA = 3
 # The reader must reach production before the separate identifier migration writer.
-WRITE_SNAPSHOT_SCHEMA = 2
+WRITE_SNAPSHOT_SCHEMA = 3
 
 
 log = logging.getLogger(__name__)

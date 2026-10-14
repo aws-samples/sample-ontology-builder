@@ -9,6 +9,7 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel
 
 from application.artifacts import ArtifactStore
+from application.knowledge.source_epoch import SourceEpoch
 from core.analysis.profile import TableProfile
 from core.knowledge.definitions import PairRead
 from core.knowledge.discriminator import ScopeRead
@@ -32,6 +33,7 @@ class TableResult(BaseModel):
 
 # The stages whose queries scan: each keeps its own count beside the run's total.
 SCAN_STAGES = ("profile", "link", "publish", "semantics")
+IDENTIFIER_ANALYSIS_FENCE = 1
 
 
 class AnalysisRun(BaseModel):
@@ -187,6 +189,7 @@ class SourceBusy(Exception):
 
 class InMemoryAnalysisRepository:
     def __init__(self) -> None:
+        self.source_epoch = SourceEpoch()
         self._runs: dict[tuple[str, str], AnalysisRun] = {}
         self._held: dict[tuple[str, str], tuple[str, datetime]] = {}
         self._lock = threading.Lock()
@@ -194,11 +197,14 @@ class InMemoryAnalysisRepository:
 
     def hold_source(self, run: AnalysisRun) -> None:
         key, now = (run.project_id, run.source_id), datetime.now(UTC)
-        with self._lock:
+        with self.source_epoch.lock, self._lock:
             held = self._held.get(key)
+            if held and held[0] == run.id and held[1] > now:
+                return
             if held and held[0] != run.id and held[1] > now:
                 raise SourceBusy(run.source_id)
             self._held[key] = (run.id, now + SOURCE_HELD_FOR)
+            self.source_epoch.advance(run.project_id)
 
     def _let_go(self, run: AnalysisRun) -> None:
         with self._lock:

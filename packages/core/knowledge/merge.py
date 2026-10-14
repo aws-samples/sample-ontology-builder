@@ -157,6 +157,23 @@ def replace_source(
             "edits": active.edits,
             "source_context": {**active.source_context, **fresh.source_context},
             "schema_version": max(active.schema_version, fresh.schema_version),
+            # Analysis replaces source observations, not the project's reviewed
+            # identifier aliases or identity-issuer approvals.
+            "table_aliases": {**fresh.table_aliases, **active.table_aliases},
+            "identity_scopes": {**fresh.identity_scopes, **active.identity_scopes},
+        }
+    )
+    alive = {table.id for table in merged.tables}
+    merged = merged.model_copy(
+        update={
+            "table_aliases": {
+                old: new for old, new in merged.table_aliases.items() if new in alive
+            },
+            "identity_scopes": {
+                key: scope
+                for key, scope in merged.identity_scopes.items()
+                if json.loads(key)[1] in alive
+            },
         }
     )
     return _stamped(merged, run)
