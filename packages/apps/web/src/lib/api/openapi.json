@@ -23412,6 +23412,14 @@
        }
       ]
      },
+     "citations": {
+      "items": {
+       "$ref": "#/components/schemas/Citation"
+      },
+      "type": "array",
+      "title": "Citations",
+      "default": []
+     },
      "requirement": {
       "type": "string",
       "enum": [

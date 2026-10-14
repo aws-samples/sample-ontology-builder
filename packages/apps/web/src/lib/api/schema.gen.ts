@@ -9276,6 +9276,11 @@ export interface components {
             collections: string[];
             citation?: components["schemas"]["Citation"] | null;
             /**
+             * Citations
+             * @default []
+             */
+            citations: components["schemas"]["Citation"][];
+            /**
              * Requirement
              * @default definition
              * @enum {string}

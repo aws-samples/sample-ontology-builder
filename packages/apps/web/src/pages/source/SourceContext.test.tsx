@@ -35,6 +35,7 @@ const term = {
   requirement: 'resource' as const,
   proof: 'unknown' as const,
   evidence_bindings: [],
+  citations: [],
 };
 const initial: ContextReview = {
   draft: {
