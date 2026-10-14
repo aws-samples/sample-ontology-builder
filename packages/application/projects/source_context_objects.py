@@ -41,7 +41,9 @@ def read_revision(artifacts: ArtifactStore, project: str, source: str, revision:
     found = Revision.model_validate_json(
         artifacts.get_json(revision_key(project, source, revision))
     )
-    if (found.project_id, found.source_id, found.id) != (project, source, revision):
+    if (found.project_id, found.source_id, found.id) != (project, source, revision) or (
+        found.context.source_id != source
+    ):
         raise ContextError("설명 자료 revision의 범위가 다릅니다.")
     return found
 

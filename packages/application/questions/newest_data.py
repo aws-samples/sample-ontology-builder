@@ -27,7 +27,7 @@ from core.analysis.profile import TEMPORAL_PARTITION
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.query.answer import Answer
 from core.query.dates import as_day
-from core.query.evaluate import NotReadOnly, read_only_tables
+from core.query.evaluate import NotReadOnly
 from core.query.notes import note
 from core.sqltree import all_of, any_of, cast, fragment, render, string, subquery
 from core.sqltree import column as col
@@ -109,7 +109,9 @@ def _with_unmeasured(
     """`found`, saying which table it read had its newest day not measured: too large,
     or of a size no profile says."""
     try:
-        read = read_only_tables(found.sql) if found.sql else set()
+        from application.questions.pins import tables_read
+
+        read = tables_read(found.sql, snapshot, found.read)
     except NotReadOnly:
         return found
     said = []

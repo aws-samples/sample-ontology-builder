@@ -299,7 +299,7 @@ def _seen_tables(request: Request, project_id: str, scope: DataScope) -> set[str
     if version is None:
         return set()
     snapshot = visible(load_snapshot(request.app.state.artifacts, version), scope)
-    return {f"{t.source_id}/{t.id}" for t in snapshot.tables}
+    return {f"{t.source_id}/{t.database}.{t.name}" for t in snapshot.tables}
 
 
 def _as_seen(source: Source, role: Role, seen: set[str] | None) -> Source:

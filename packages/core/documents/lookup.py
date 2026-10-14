@@ -34,6 +34,7 @@ class Lookup:
     key: str
     columns: list[str]
     sql: str
+    identity_scope: str = ""
 
 
 def words(entity: DocumentEntity) -> set[str]:
@@ -54,38 +55,41 @@ def lookups(snapshot: KnowledgeSnapshot, entities: list[DocumentEntity]) -> list
     found = []
     for concept in snapshot.concepts:
         asked = sorted(by_concept.get(concept.name, set()))[:MAX_WORDS]
-        own = next((b for b in concept.bindings if b.identity and b.aligned), None)
-        if not asked or concept.key_size != 1 or own is None or own.table not in tables:
-            continue
-        table = tables[own.table]
-        [key] = own.columns
-        if natural_key(table) and natural_key(table) != [key]:
-            continue
-        text = [
-            c.name
-            for c in table.columns
-            if c.name != key
-            and not c.partition_key
-            and c.role in _ROLES
-            and _TEXT.match(c.type.lower())
-        ][:MAX_TEXT_COLUMNS]
-        columns = [key, *text]
-        listed = [string(w) for w in asked]
-        said = any_of(
-            [
-                fragment("lower(trim(CAST(:c AS VARCHAR)))", c=col(None, c)).isin(*listed)
-                for c in columns
-            ]
-        )
-        query = (
-            exp.select(*(col(None, c) for c in columns))
-            .distinct()
-            .from_(table_ref(table.database, table.name))
-            .where(all_of([said, *newest_partition(table)]))
-            .limit(MAX_ROWS)
-        )
-        sql = render(query)
-        found.append(Lookup(concept.name, table, key, columns, sql))
+        bindings = [b for b in concept.bindings if b.identity and b.aligned and len(b.columns) == 1]
+        if snapshot.identifier_format == "legacy":
+            bindings = bindings[:1] if concept.key_size == 1 else []
+        for own in bindings:
+            if not asked or own.table not in tables:
+                continue
+            table = tables[own.table]
+            [key] = own.columns
+            if natural_key(table) and natural_key(table) != [key]:
+                continue
+            text = [
+                c.name
+                for c in table.columns
+                if c.name != key
+                and not c.partition_key
+                and c.role in _ROLES
+                and _TEXT.match(c.type.lower())
+            ][:MAX_TEXT_COLUMNS]
+            columns = [key, *text]
+            listed = [string(w) for w in asked]
+            said = any_of(
+                [
+                    fragment("lower(trim(CAST(:c AS VARCHAR)))", c=col(None, c)).isin(*listed)
+                    for c in columns
+                ]
+            )
+            query = (
+                exp.select(*(col(None, c) for c in columns))
+                .distinct()
+                .from_(table_ref(table.database, table.name))
+                .where(all_of([said, *newest_partition(table)]))
+                .limit(MAX_ROWS)
+            )
+            sql = render(query)
+            found.append(Lookup(concept.name, table, key, columns, sql, own.identity_scope))
     return found
 
 

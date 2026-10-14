@@ -88,7 +88,7 @@ def probe(
             rows=len(found.rows),
             spec=found.spec,
             spec_hash=spec_hash(found.spec) if found.spec else "",
-            pins=pins.only(tables_read(found.sql)),
+            pins=pins.only(tables_read(found.sql, snapshot, found.read)),
         )
 
     with ThreadPoolExecutor(max_workers=workers) as pool:

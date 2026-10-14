@@ -61,8 +61,12 @@ log = logging.getLogger(__name__)
 # the forms it reads; one rolled back to must read every active version's
 # (scripts/rollback_to.py checks).
 MAPPING_FORMAT = 4
-READS_MAPPING_FORMATS = (1, 2, 3, 4)
+READS_MAPPING_FORMATS = (1, 2, 3, 4, 5)
 MAPPING_FORMAT_FILE = "mapping-format.json"
+
+
+def mapping_format(snapshot: KnowledgeSnapshot) -> int:
+    return 5 if snapshot.identifier_format == "scoped-v1" else MAPPING_FORMAT
 
 
 class ExpandError(ValueError):

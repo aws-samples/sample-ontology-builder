@@ -49,19 +49,22 @@ def asked_about(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[list[str]
     """(instance IRIs, words) an answer is about: the values its conditions pick on a
     column that holds a concept's key, and the metrics and terms it used."""
     keyed = {
-        (binding.table, binding.columns[0]): concept.name
+        (binding.table, binding.columns[0]): (concept.name, binding.identity_scope)
         for concept in snapshot.concepts
-        if concept.key_size == 1
+        if snapshot.identifier_format != "legacy" or concept.key_size == 1
         for binding in concept.bindings
         if binding.aligned and len(binding.columns) == 1
     }
     entities: list[str] = []
     for condition in spec.filters:
-        concept = keyed.get((condition.table, condition.column))
-        if concept is None or condition.op not in {"=", "in"}:
+        binding = keyed.get((condition.table, condition.column))
+        if binding is None or condition.op not in {"=", "in"}:
             continue
+        concept, scope = binding
         values = condition.value if isinstance(condition.value, list) else [condition.value]
-        entities += [entity_iri(snapshot.project_id, concept, [v]) for v in values if v]
+        entities += [
+            entity_iri(snapshot.project_id, concept, [v], scope=scope) for v in values if v
+        ]
     metrics = {m.id: m for m in snapshot.metrics}
     words: list[str] = []
     for measure in spec.measures:

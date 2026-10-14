@@ -26,9 +26,10 @@ from application.knowledge import evidence as provenance
 from application.knowledge.source_epoch import SourceEpoch
 from core.knowledge.concepts import derive_concepts
 from core.knowledge.forms import settled
-from core.knowledge.model import SNAPSHOT_SCHEMA, STORED, KnowledgeSnapshot
+from core.knowledge.identifiers import validate_read
+from core.knowledge.model import SNAPSHOT_SCHEMA, STORED, WRITE_SNAPSHOT_SCHEMA, KnowledgeSnapshot
 from core.knowledge.ontop import db_metadata
-from core.knowledge.ontop_rows import MAPPING_FORMAT, MAPPING_FORMAT_FILE
+from core.knowledge.ontop_rows import MAPPING_FORMAT_FILE, mapping_format
 from core.knowledge.publication import requires_review
 from core.knowledge.rdf import mapping_graph, ontology_graph, validate_iri_names
 from core.knowledge.references import annotate_missing_denominators, validate_references
@@ -164,6 +165,9 @@ def load_snapshot(store: ArtifactStore, version: KnowledgeVersion) -> KnowledgeS
     snapshot = KnowledgeSnapshot.model_validate_json(
         store.get_json(version.snapshot_key), context=STORED
     )
+    if max(snapshot.schema_version, version.schema_version) > SNAPSHOT_SCHEMA:
+        raise NewerKnowledge("이 지식 버전을 해석하려면 더 새로운 읽기 배포가 필요합니다.")
+    validate_read(snapshot)
     unknown = sorted(set(_unknown(snapshot)))
     if unknown:
         log.warning(
@@ -260,7 +264,11 @@ def prepare_snapshot(
     snapshot: KnowledgeSnapshot, previous: KnowledgeSnapshot | None = None
 ) -> KnowledgeSnapshot:
     """The same derived asset and integrity checks for previews and final publication."""
-    required_schema = max(snapshot.schema_version, 2 if snapshot.source_context else 1)
+    required_schema = max(
+        snapshot.schema_version,
+        2 if snapshot.source_context else 1,
+        3 if snapshot.identifier_format == "scoped-v1" else 1,
+    )
     snapshot = settled(derive_concepts(snapshot)).model_copy(
         update={"schema_version": required_schema}
     )
@@ -290,6 +298,8 @@ def publish_version(
 
     `candidate`: written the same way, made from `replaces`, but not made active.
     """
+    if snapshot.identifier_format != "legacy" or snapshot.schema_version > WRITE_SNAPSHOT_SCHEMA:
+        raise NewerKnowledge("새 식별자 형식은 읽기만 지원합니다. 이관 쓰기 배포가 필요합니다.")
     revision = knowledge.source_revision(snapshot.project_id)
     if source_revision is not None and revision != source_revision:
         raise VersionConflict(snapshot.project_id)
@@ -297,7 +307,7 @@ def publish_version(
     if (active.version if active else None) != replaces:
         # Classifying stale output as a candidate must not bypass callers' rebase retry.
         raise VersionConflict(snapshot.project_id)
-    if active is not None and active.schema_version > SNAPSHOT_SCHEMA:
+    if active is not None and active.schema_version > WRITE_SNAPSHOT_SCHEMA:
         raise NewerKnowledge(
             f"지식 v{active.version}은(는) 더 새로운 배포가 쓴 것이라 이 배포는 덮어쓰지 않습니다. "
             "새 배포로 돌아간 뒤에 바꿔 주세요."
@@ -305,6 +315,8 @@ def publish_version(
     # What concepts are, where they appear and how they relate follows from the rest; each
     # item's words in other languages, from its own as they now are (forms.settled).
     previous = load_snapshot(artifacts, active) if active is not None else None
+    if previous is not None and previous.schema_version > WRITE_SNAPSHOT_SCHEMA:
+        raise NewerKnowledge("이 지식 버전을 변경하려면 이관 쓰기 배포가 필요합니다.")
     snapshot = prepare_snapshot(snapshot, previous)
     required_schema = snapshot.schema_version
     if applied == "automatic" and previous is not None:
@@ -317,7 +329,7 @@ def publish_version(
         and evidence is None
         # The same knowledge in a mapping of an older form is published again, in this
         # release's: its Ontop path reads the form it writes.
-        and mapping_form(artifacts, active) == MAPPING_FORMAT
+        and mapping_form(artifacts, active) == mapping_format(snapshot)
     ):
         return active
     prefix = version_prefix(snapshot.project_id, snapshot.version)
@@ -367,7 +379,7 @@ def publish_version(
         )
         # The mapping's form: what a release rolled back to must read (rollback-to checks).
         artifacts.put_json(
-            f"{prefix}/{MAPPING_FORMAT_FILE}", json.dumps({"format": MAPPING_FORMAT})
+            f"{prefix}/{MAPPING_FORMAT_FILE}", json.dumps({"format": mapping_format(snapshot)})
         )
     except Exception:
         # Nothing made active: the number is free again for the next publish.
@@ -440,6 +452,8 @@ def promote_version(
     target = find_version(knowledge, project_id, number)
     if target is None:
         raise DecisionRefused(f"지식 v{number}이(가) 없습니다.")
+    if target.schema_version > WRITE_SNAPSHOT_SCHEMA:
+        raise DecisionRefused("이 형식의 승격은 이관 쓰기 배포 이후에 가능합니다.")
     if target.status == "discarded":
         raise DecisionRefused(f"v{number}은(는) 폐기된 버전입니다.")
     active = knowledge.active(project_id)

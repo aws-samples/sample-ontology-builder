@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from core.analysis.interpret import Aggregation, FilterOp
+from core.knowledge.identifiers import TABLE_ID, column_parts
 from core.knowledge.model import TermRef
 
 
@@ -47,8 +48,12 @@ class ColumnRef(BaseModel):
     @classmethod
     def _written_as_text(cls, value: Any) -> Any:
         """A column written as "database.table.column" is read as that column."""
-        if isinstance(value, str) and value.count(".") >= 2:
-            table, column = value.rsplit(".", 1)
+        if (
+            isinstance(value, str)
+            and (value.count(".") >= 2 or TABLE_ID.fullmatch(value.partition(".")[0]))
+            and "." in value
+        ):
+            table, column = column_parts(value)
             return {"table": table, "column": column}
         return value
 

@@ -96,8 +96,6 @@ export function foundTables(found: Found): Set<string> {
 /** What a list shows, lit on the map: the graph's nodes, the table map's tables, how many. */
 export type Lit = { nodes: Set<string>; tables: Set<string>; count: number };
 
-const tableOfMetric = (id: string) => id.slice(0, id.lastIndexOf('.'));
-
 /** What one answer was counted from, to light on the map: its tables and its terms. */
 export type AnswerTrace = { title: string; tables: string[]; terms: string[] };
 
@@ -176,7 +174,7 @@ export function listNodes(list: ListKind, scope: KnowledgeScope): Lit | null {
               term?: { refers?: { table?: string | null }[] };
             };
             if (c.table) return [c.table];
-            if (c.metric) return [tableOfMetric(c.metric)];
+            if (c.metric) return scope.metrics.filter((m) => m.id === c.metric).map((m) => m.table);
             // A word taught waits on the tables it points at.
             return (typeof c.term === 'object' ? (c.term.refers ?? []) : []).flatMap((r) =>
               r.table ? [r.table] : [],

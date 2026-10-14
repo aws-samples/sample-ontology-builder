@@ -12146,6 +12146,11 @@
       "type": "boolean",
       "title": "Aligned",
       "default": true
+     },
+     "identity_scope": {
+      "type": "string",
+      "title": "Identity Scope",
+      "default": ""
      }
     },
     "additionalProperties": false,
@@ -12233,6 +12238,11 @@
        }
       ],
       "title": "Coverage"
+     },
+     "object_scope": {
+      "type": "string",
+      "title": "Object Scope",
+      "default": ""
      },
      "i18n": {
       "additionalProperties": {
@@ -17446,6 +17456,34 @@
       "type": "integer",
       "title": "Schema Version",
       "default": 1
+     },
+     "identifier_format": {
+      "type": "string",
+      "enum": [
+       "legacy",
+       "scoped-v1"
+      ],
+      "title": "Identifier Format",
+      "default": "legacy"
+     },
+     "identity_scopes": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Identity Scopes"
+     },
+     "identifier_manifest": {
+      "type": "string",
+      "title": "Identifier Manifest",
+      "default": ""
+     },
+     "table_aliases": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Table Aliases"
      },
      "project_id": {
       "type": "string",
@@ -23844,6 +23882,11 @@
      "source_id": {
       "type": "string",
       "title": "Source Id"
+     },
+     "source_name": {
+      "type": "string",
+      "title": "Source Name",
+      "default": ""
      },
      "database": {
       "type": "string",

@@ -22,6 +22,7 @@ from core.analysis.athena import QueryFailed, QueryResult
 from core.bedrock import READING_ANSWER_TOKENS, tokens_of
 from core.knowledge.days import newest_day
 from core.knowledge.definitions import catalog_marks
+from core.knowledge.identifiers import physical_ids
 from core.knowledge.labels import table_labels
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.knowledge.row_identity import row_identity_of
@@ -514,7 +515,7 @@ def answer_directly(
     periods: tuple[StatedPeriod, ...] = (),
 ) -> PathAnswer:
     """SQL the model writes, run once and, when it fails, written again once."""
-    known = {f"{t.database}.{t.name}": t.id for t in snapshot.tables}
+    known = physical_ids(snapshot)
     if missing := grounding_check(snapshot, question):
         return PathAnswer(status="not_answerable", message=f"[{missing.code}] {missing.message}")
     tokens: dict[str, int] = {}
@@ -548,13 +549,16 @@ def answer_directly(
             return PathAnswer(status="not_answerable", message=said, tokens=tokens)
         try:
             tables = read_only_tables(sql)
-            if missing := grounding_check(snapshot, question, tables):
+            if any(t.lower() not in known for t in tables):
+                raise StopIteration("Unknown or ambiguous physical table")
+            logical = {known[t.lower()] for t in tables}
+            if missing := grounding_check(snapshot, question, logical):
                 return PathAnswer(
                     status="not_answerable",
                     message=f"[{missing.code}] {missing.message}",
                     tokens=tokens,
                 )
-            base = next(known[t] for t in sorted(tables) if t in known)
+            base = next(known[t.lower()] for t in sorted(tables) if t.lower() in known)
             found = run_sql(base, sql)
         except (NotReadOnly, StopIteration) as error:
             last_error = f"읽기 전용 SELECT 한 문장이 아니거나 아는 테이블이 없습니다: {error}"
@@ -578,7 +582,7 @@ def answer_directly(
                 tokens=tokens,
                 scanned_bytes=found.scanned_bytes,
                 # It says nothing of rules as a fact (unkept_rules reads names in the SQL).
-                read=answer_read(snapshot, sql, None),
+                read=answer_read(snapshot, sql, None, source_id=snapshot.table(base).source_id),
             )
         failed = (sql, last_error)
     return PathAnswer(

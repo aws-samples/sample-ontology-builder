@@ -193,11 +193,12 @@ def measure_definition_pairs(
     analysis (a publish tried again over a newer version), not asked again."""
     done = {} if done is None else done
     sources = {t.id: t.source_id for t in snapshot.tables}
+    owners = {metric.id: metric.table for metric in snapshot.metrics}
     before = {p.metrics: p for p in snapshot.definition_pairs}
     kept = [
         p
         for p in snapshot.definition_pairs
-        if any(sources.get(_table_of(i)) != source_id for i in p.metrics)
+        if any(sources.get(owners.get(i, "")) != source_id for i in p.metrics)
     ]
     reads: list[PairRead] = []
     pairs: list[DefinitionPair] = []
@@ -257,10 +258,6 @@ def measure_definition_pairs(
         done[ids] = (measured_pair(pair, read(result.rows)), measured)
         keep(*done[ids])
     return snapshot.model_copy(update={"definition_pairs": [*kept, *pairs]}), reads
-
-
-def _table_of(metric_id: str) -> str:
-    return metric_id.rsplit(".", 1)[0]
 
 
 def catalog_marks(

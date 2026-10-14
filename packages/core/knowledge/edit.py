@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from core.analysis.interpret import Aggregation, Filter
 from core.knowledge import forms
 from core.knowledge.forms import Kind as FormKind
+from core.knowledge.identifiers import column_parts
 from core.knowledge.labels import NAME_LENGTH, a_name, table_families
 from core.knowledge.model import (
     NO_SCOPE_PROPOSAL,
@@ -693,7 +694,7 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
             code_set = next((c for c in snapshot.code_sets if c.id == change.code_set), None)
             if code_set is None:
                 raise EditError(f"없는 코드 묶음 {change.code_set}")
-            table_id, _, name = change.column.rpartition(".")
+            table_id, name = column_parts(change.column)
             _column(snapshot, table_id, name)
             others = [c for c in code_set.columns if c != change.column]
             columns = [*others, change.column] if isinstance(change, CodeSetAttach) else others

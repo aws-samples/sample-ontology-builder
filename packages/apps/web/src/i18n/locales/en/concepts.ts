@@ -153,6 +153,7 @@ export default {
     noRecords: ' No table has one {{label}} per row; other tables only point to it.',
     isolated: ' It has no relation to another concept yet.',
     key: '{{count}} identifying columns · the same {{label}} is one IRI in every table',
+    scopedKey: '{{count}} identity scopes · only approved key mappings connect the same instance',
     key_one: '1 identifying column · the same {{label}} is one IRI in every table',
     synonyms: 'Also called',
     drill: 'Show which columns of which tables',

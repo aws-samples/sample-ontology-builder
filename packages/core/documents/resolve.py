@@ -105,37 +105,47 @@ def merge_within(parts: list[Validated]) -> Validated:
 
 
 def instance_names(snapshot: KnowledgeSnapshot) -> dict[str, dict[str, set[tuple[str, str]]]]:
-    """concept -> normalized name -> {(key value, why)}, for concepts one column identifies."""
+    """concept -> normalized name -> {(scoped instance IRI, why)}."""
     domains = {d.id: d for d in snapshot.code_domains}
     tables = {t.id: t for t in snapshot.tables}
     found: dict[str, dict[str, set[tuple[str, str]]]] = defaultdict(lambda: defaultdict(set))
-    bound: dict[tuple[str, str], str] = {}
+    bound: dict[tuple[str, str], tuple[str, str]] = {}
     for concept in snapshot.concepts:
-        if concept.key_size != 1:
+        if snapshot.identifier_format == "legacy" and concept.key_size != 1:
             continue
         for binding in concept.bindings:
             table = tables.get(binding.table)
             if table is None or not binding.aligned or len(binding.columns) != 1:
                 continue
-            bound[(binding.table, binding.columns[0])] = concept.name
+            bound[(binding.table, binding.columns[0])] = (concept.name, binding.identity_scope)
             column = next((c for c in table.columns if c.name == binding.columns[0]), None)
             if column is None:
                 continue
             where = f"{table.name}.{column.name}"
             for value in column.values:
-                found[concept.name][normalized(value)].add((value, f"key:{where} 값 {value}"))
+                iri = entity_iri(
+                    snapshot.project_id, concept.name, [value], scope=binding.identity_scope
+                )
+                found[concept.name][normalized(value)].add((iri, f"key:{where} 값 {value}"))
             domain = domains.get(column.code_domain or "")
             for code, name in (domain.values if domain else {}).items():
-                found[concept.name][normalized(code)].add((code, f"code:코드 {code}"))
-                found[concept.name][normalized(name)].add((code, f"code:코드 {code}의 이름 {name}"))
+                iri = entity_iri(
+                    snapshot.project_id, concept.name, [code], scope=binding.identity_scope
+                )
+                found[concept.name][normalized(code)].add((iri, f"code:코드 {code}"))
+                found[concept.name][normalized(name)].add((iri, f"code:코드 {code}의 이름 {name}"))
     for term in snapshot.terms:
         for ref in term.refers:
-            concept = bound.get((ref.table or "", ref.column or ""))
-            if concept is None or len(ref.values) != 1:
+            binding = bound.get((ref.table or "", ref.column or ""))
+            if binding is None or len(ref.values) != 1:
                 continue
+            concept, scope = binding
             for word in [term.term, *term.synonyms]:
                 found[concept][normalized(word)].add(
-                    (ref.values[0], f"term:용어 {term.term} = {ref.values[0]}")
+                    (
+                        entity_iri(snapshot.project_id, concept, ref.values, scope=scope),
+                        f"term:용어 {term.term} = {ref.values[0]}",
+                    )
                 )
     return found
 
@@ -157,12 +167,12 @@ def link(entity: DocumentEntity, project_id: str, names) -> EntityLink:
             normalized(w) in text and (value, why) in known.get(normalized(w), set()) for w in said
         )
         return EntityLink(
-            iri=entity_iri(project_id, entity.concept, [value]),
+            iri=value,
             by=by,  # type: ignore[arg-type]
             reason=reason,
             model_read=read,
         )
-    candidates = [entity_iri(project_id, entity.concept, [v]) for v in matches]
+    candidates = list(matches)
     return EntityLink(
         iri=document_entity_iri(project_id, entity.concept, entity.name),
         by="document",
@@ -192,7 +202,10 @@ def resolve(
         for word, keys in found.items():
             for value, why in keys.items():
                 names.setdefault(asked.concept, defaultdict(set))[normalized(word)].add(
-                    (value, why)
+                    (
+                        entity_iri(project_id, asked.concept, [value], scope=asked.identity_scope),
+                        why,
+                    )
                 )
     return merged.model_copy(
         update={

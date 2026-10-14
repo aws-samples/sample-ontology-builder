@@ -557,8 +557,12 @@ def check_i11(
     """`checked`: lowered without the hidden rules; `stripped`: the plan with its hidden
     rule Filters taken out, lowered: the two must be the same query."""
     sql = lowered.tree.sql(dialect=DIALECT)
-    if _tables(sql) != set(lowered.reads):
-        raise PlanBug("bug.reads", plan=sorted(lowered.reads), sql=sorted(_tables(sql)))
+    from core.knowledge.sql import execution_tables
+
+    locations = execution_tables(snapshot)
+    physical = {f"{locations[id].database}.{locations[id].name}" for id in lowered.reads}
+    if _tables(sql) != physical:
+        raise PlanBug("bug.reads", plan=sorted(physical), sql=sorted(_tables(sql)))
     shown = checked or lowered
     shown_sql = shown.tree.sql(dialect=DIALECT)
     if (
@@ -568,7 +572,9 @@ def check_i11(
     ):
         raise PlanBug("bug.scope", detail="checked_sql is not the plan without its hidden rules")
     try:
-        read = guard_sql(shown_sql, source_columns(snapshot))
+        sources = {snapshot.table(id).source_id for id in shown.reads}
+        source_id = next(iter(sources)) if len(sources) == 1 else None
+        read = guard_sql(shown_sql, source_columns(snapshot, source_id))
     except Refused as error:
         raise PlanBug("bug.reads", plan=sorted(shown.reads), sql=str(error)) from error
     if read != set(shown.reads):

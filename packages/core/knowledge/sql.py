@@ -574,6 +574,19 @@ def hidden_rule_reads(snapshot: KnowledgeSnapshot) -> dict[str, tuple[str, set[s
     return reads
 
 
+def execution_tables(snapshot: KnowledgeSnapshot) -> dict[str, TableKnowledge]:
+    """Physical descriptors for compilation, including private inherited rules.
+
+    This map is only for execution; its hidden tables must not enter a user's catalog.
+    """
+    tables = {table.id: table for table in snapshot.tables}
+    for table in snapshot.tables:
+        for inherited in row_rules(snapshot, table).inherited:
+            for other in (*inherited.read, *inherited.marks, inherited.parent):
+                tables.setdefault(other.id, other)
+    return tables
+
+
 def without_hidden_rules(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
     """The same view with the rules the person cannot see left out: a query compiled on
     it reads only what they may, which is what their scope is checked against."""

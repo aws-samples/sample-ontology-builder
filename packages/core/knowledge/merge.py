@@ -4,6 +4,7 @@ import json
 from collections import Counter
 from collections.abc import Callable
 
+from core.knowledge.identifiers import column_parts
 from core.knowledge.model import (
     NO_SCOPE_PROPOSAL,
     ColumnKnowledge,
@@ -69,7 +70,7 @@ def replace_source(
     concepts = {}
     fresh_concepts = _keep_names(active.concepts, fresh.concepts)
     for concept in active.concepts:
-        kept = [i for i in concept.identifiers if keeps(i.rsplit(".", 1)[0])]
+        kept = [i for i in concept.identifiers if keeps(column_parts(i)[0])]
         # A type a document introduced is not the analysis's to drop.
         if kept or concept.source:
             concepts[concept.name] = concept.model_copy(update={"identifiers": kept})
@@ -163,6 +164,7 @@ def replace_source(
 
 def _without(fresh: KnowledgeSnapshot, held: frozenset[str]) -> KnowledgeSnapshot:
     """`fresh` with nothing of the `held` tables: their knowledge is the active one's."""
+    metrics = {metric.id: metric.table for metric in fresh.metrics}
     return fresh.model_copy(
         update={
             "tables": [t for t in fresh.tables if t.id not in held],
@@ -186,7 +188,7 @@ def _without(fresh: KnowledgeSnapshot, held: frozenset[str]) -> KnowledgeSnapsho
             "definition_pairs": [
                 p
                 for p in fresh.definition_pairs
-                if all(i.rsplit(".", 1)[0] not in held for i in p.metrics)
+                if all(metrics.get(i) not in held for i in p.metrics)
             ],
         }
     )

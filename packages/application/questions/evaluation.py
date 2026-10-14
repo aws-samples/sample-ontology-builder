@@ -549,7 +549,14 @@ def run_gold(
     """A gold query, run where its tables live, if it only reads them."""
     try:
         tables = read_only_tables(sql)
-        return runner.sql_runner(project_id, snapshot)(next(iter(sorted(tables))), sql)
+        from core.knowledge.identifiers import physical_ids
+
+        known = physical_ids(snapshot)
+        if any(table.lower() not in known for table in tables):
+            raise GoldFailed("기준 SQL의 물리 테이블을 소스 하나로 식별할 수 없습니다.")
+        return runner.sql_runner(project_id, snapshot)(
+            known[next(iter(sorted(tables))).lower()], sql
+        )
     except (NotReadOnly, QueryFailed, StopIteration, LookupError) as error:
         raise GoldFailed(str(error)) from error
 
@@ -661,7 +668,7 @@ def _case(
         # Where it failed, kept to read again (its type and frames, never its message).
         log.warning("evaluation.case_failed %s", json.dumps({"case": case.id, **failure_of(error)}))
         return result.model_copy(update={"message": f"{type(error).__name__}: {error}"[:500]})
-    result.pins = pins.only(tables_read(answer.sql))
+    result.pins = pins.only(tables_read(answer.sql, snapshot, answer.read))
     rows = answer.rows if answer.status == "answered" else []
     # The answer with the engine's types for its columns: compared by them, not guessed.
     got = QueryResult(answer.columns, rows, 0, types=tuple(answer.column_types))

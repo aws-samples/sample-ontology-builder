@@ -93,6 +93,31 @@ test('what an answer read is what it recorded: tables and joins by their names t
   expect(answerTables({ read: null } as unknown as Answer)).toEqual([]);
 });
 
+test('internal table ids retain readable join labels and dotted column paths', () => {
+  const a = 'table_' + 'a'.repeat(32);
+  const b = 'table_' + 'b'.repeat(32);
+  const answer = {
+    spec: null,
+    read: {
+      knowledge_version: 3,
+      tables: [
+        { id: a, label: 'Orders' },
+        { id: b, label: 'Users' },
+      ],
+      joins: [{ child: `${a}.payload.user_id`, parent: `${b}.id`, join: 'j1' }],
+      joins_complete: true,
+      rules: [],
+      periods: [],
+      filters: [],
+      ratios: [],
+    },
+  } as unknown as Answer;
+  expect(answerBasis(answer, undefined).read?.joins).toEqual([
+    { from: 'Orders', to: 'Users', on: 'Orders.payload.user_id = Users.id' },
+  ]);
+  expect(answerTables(answer)).toEqual([a, b]);
+});
+
 test('a ratio the answer computed says what it divided by, read off its SQL', () => {
   const side = (over: object) => ({
     aggregation: 'count_distinct',

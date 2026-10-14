@@ -3936,6 +3936,11 @@ export interface components {
              * @default true
              */
             aligned: boolean;
+            /**
+             * Identity Scope
+             * @default
+             */
+            identity_scope: string;
         };
         /**
          * ConceptMerge
@@ -3977,6 +3982,11 @@ export interface components {
             join?: string | null;
             /** Coverage */
             coverage?: number | null;
+            /**
+             * Object Scope
+             * @default
+             */
+            object_scope: string;
             /**
              * I18N
              * @default {}
@@ -6415,6 +6425,25 @@ export interface components {
              * @default 1
              */
             schema_version: number;
+            /**
+             * Identifier Format
+             * @default legacy
+             * @enum {string}
+             */
+            identifier_format: "legacy" | "scoped-v1";
+            /** Identity Scopes */
+            identity_scopes?: {
+                [key: string]: string;
+            };
+            /**
+             * Identifier Manifest
+             * @default
+             */
+            identifier_manifest: string;
+            /** Table Aliases */
+            table_aliases?: {
+                [key: string]: string;
+            };
             /** Project Id */
             project_id: string;
             /**
@@ -9282,6 +9311,11 @@ export interface components {
             id: string;
             /** Source Id */
             source_id: string;
+            /**
+             * Source Name
+             * @default
+             */
+            source_name: string;
             /** Database */
             database: string;
             /** Name */

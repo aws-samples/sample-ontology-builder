@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { internalColumn } from '../../lib/identifier-reference';
 import type { Flight, Place } from '../../components/diorama/atoms';
 import type { AnswerRead } from '../../lib/answer-basis';
 import type { ColumnRole, KnowledgeSnapshot } from '../../lib/knowledge';
@@ -75,8 +76,8 @@ export type AnswerModel = {
   keyed: boolean[];
 };
 
-const column = (ref: string) => ref.split('.').slice(2).join('.');
-const tableOf = (ref: string) => ref.split('.').slice(0, 2).join('.');
+const column = (ref: string) => internalColumn(ref)?.column ?? ref.split('.').slice(2).join('.');
+const tableOf = (ref: string) => internalColumn(ref)?.table ?? ref.split('.').slice(0, 2).join('.');
 
 export function answerModel(
   answer: Answer,

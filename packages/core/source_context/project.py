@@ -11,6 +11,56 @@ def context_source(revision: Revision) -> str:
     return f"source-context:{revision.source_id}:{revision.id}"
 
 
+def located_context(snapshot: KnowledgeSnapshot, context: BoundContext) -> BoundContext:
+    """Read immutable old revisions through the reviewed, source-qualified ID mapping."""
+    if snapshot.identifier_format == "legacy":
+        return context
+    owned = {table.id for table in snapshot.tables if table.source_id == context.source_id}
+    physical: dict[str, list[str]] = defaultdict(list)
+    for table in snapshot.tables:
+        if table.id in owned:
+            physical[f"{table.database}.{table.name}"].append(table.id)
+    datasets = {
+        dataset.id for dataset in context.datasets if dataset.source_id == context.source_id
+    }
+
+    def located(table: str) -> str:
+        target = snapshot.table_aliases.get(table, table)
+        if target in owned:
+            return target
+        candidates = physical.get(table, [])
+        return candidates[0] if len(candidates) == 1 else table
+
+    return context.model_copy(
+        update={
+            "datasets": [
+                dataset.model_copy(
+                    update={
+                        "root_table": located(dataset.root_table),
+                        "tables": [located(table) for table in dataset.tables],
+                    }
+                )
+                if dataset.id in datasets
+                else dataset
+                for dataset in context.datasets
+            ],
+            "bindings": [
+                binding.model_copy(
+                    update={
+                        "targets": [
+                            target.model_copy(update={"table": located(target.table)})
+                            if target.dataset in datasets
+                            else target
+                            for target in binding.targets
+                        ],
+                    }
+                )
+                for binding in context.bindings
+            ],
+        }
+    )
+
+
 def identities(context: BoundContext) -> dict[str, dict[str, str]]:
     collections = {c.id: c for c in context.collections}
     result = {}
@@ -115,7 +165,7 @@ def enrich_catalog(catalog: Catalog, revision: Revision) -> Catalog:
 
 def apply_context(snapshot: KnowledgeSnapshot, revision: Revision) -> KnowledgeSnapshot:
     """Applied before people's recorded edits are replayed, so their corrections win."""
-    context = revision.context
+    context = located_context(snapshot, revision.context)
     columns = {
         (target.table, target.column): binding.claim
         for binding in context.bindings
@@ -197,7 +247,7 @@ def runtime_view(
     terms = []
     collections = []
     for revision in revisions:
-        context = revision.context
+        context = located_context(snapshot, revision.context)
         by_id = {c.id: c for c in context.collections}
         bindings = {b.id: b for b in context.bindings if b.accepted and b.status == "exact"}
         named = identities(context)

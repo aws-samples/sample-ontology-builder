@@ -42,6 +42,7 @@ from application.questions.scoped_sql import Billed
 from application.questions.verified_store import VerifiedQuery, VerifiedRepository
 from core.analysis.athena import QueryResult
 from core.knowledge.edit import TermAdd, apply_changes
+from core.knowledge.identifiers import on_source, physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.answer import Answer
 from core.query.evaluate import read_only_tables
@@ -50,6 +51,22 @@ from core.query.terms import term_from_text
 from core.stopping import Cancelled
 
 RUN_SECONDS = 600  # local runs; Lambda supplies its actual remaining time
+
+
+def sql_base(snapshot: KnowledgeSnapshot, sql: str, hints: list[str]) -> str:
+    """Bind SQL to its declared source, preserving canonical hints over old SQL names."""
+    ids = {table.id for table in snapshot.tables}
+    chosen = ids.intersection(hints)
+    if not chosen:
+        chosen = {snapshot.table_aliases[name] for name in hints if name in snapshot.table_aliases}
+    sources = {snapshot.table(table).source_id for table in chosen}
+    if len(sources) == 1:
+        snapshot = on_source(snapshot, next(iter(sources)))
+    names = physical_ids(snapshot)
+    tables = sorted(read_only_tables(sql))
+    if not tables or any(table.lower() not in names for table in tables):
+        raise ValueError("기준 SQL의 소스를 하나로 식별할 수 없습니다.")
+    return names[tables[0].lower()]
 
 
 class EvaluationExamples:
@@ -96,15 +113,13 @@ class ReferenceCache:
             raise ValueError(self.progress.reference_errors[sql])
         if sql not in self.progress.references:
             try:
-                tables = sorted(read_only_tables(sql))
-                if not tables:
-                    raise ValueError("기준 SQL은 프로젝트의 테이블을 읽어야 합니다.")
+                base = sql_base(self.snapshot, sql, self.case.tables)
                 result = self.runner.sql_runner(
                     self.control.run.project_id,
                     self.snapshot,
                     EVERYTHING,
                     stop=self.control.stop,
-                )(tables[0], sql)
+                )(base, sql)
                 kept = ReferenceRows(
                     columns=result.columns,
                     rows=result.rows,
@@ -207,11 +222,15 @@ def answer_case(
         ):
             sql = full_sql(answer)
             if sql:
-                tables = sorted(read_only_tables(sql))
                 try:
+                    base = sql_base(
+                        snapshot,
+                        sql,
+                        [table.id for table in answer.read.tables] if answer.read else [],
+                    )
                     actual = runner.sql_runner(
                         run.project_id, snapshot, EVERYTHING, stop=control.stop
-                    )(tables[0], sql)
+                    )(base, sql)
                 except Exception:
                     control.check()
 
