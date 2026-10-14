@@ -4859,6 +4859,1157 @@
     }
    }
   },
+  "/projects/{project_id}/knowledge/review/settings": {
+   "get": {
+    "tags": [
+     "knowledge review"
+    ],
+    "summary": "Settings",
+    "operationId": "settings_projects__project_id__knowledge_review_settings_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Settings Projects  Project Id  Knowledge Review Settings Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/review/cases": {
+   "get": {
+    "tags": [
+     "knowledge review"
+    ],
+    "summary": "Cases",
+    "operationId": "cases_projects__project_id__knowledge_review_cases_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "after",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "default": "",
+       "title": "After"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100,
+       "minimum": 1,
+       "default": 30,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "include_resolved",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Include Resolved"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Cases Projects  Project Id  Knowledge Review Cases Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/review/cases/{case_id}": {
+   "get": {
+    "tags": [
+     "knowledge review"
+    ],
+    "summary": "Detail",
+    "operationId": "detail_projects__project_id__knowledge_review_cases__case_id__get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "case_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Case Id"
+      }
+     },
+     {
+      "name": "after",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "default": "",
+       "title": "After"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100,
+       "minimum": 1,
+       "default": 50,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "revision",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Revision"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Detail Projects  Project Id  Knowledge Review Cases  Case Id  Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/review/candidates/{candidate_id}/sources": {
+   "get": {
+    "tags": [
+     "knowledge review"
+    ],
+    "summary": "Sources",
+    "operationId": "sources_projects__project_id__knowledge_review_candidates__candidate_id__sources_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "candidate_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Candidate Id"
+      }
+     },
+     {
+      "name": "after",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "default": "",
+       "title": "After"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100,
+       "minimum": 1,
+       "default": 50,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "revision",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Revision"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Sources Projects  Project Id  Knowledge Review Candidates  Candidate Id  Sources Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/review/cases/{case_id}/history": {
+   "get": {
+    "tags": [
+     "knowledge review"
+    ],
+    "summary": "History",
+    "operationId": "history_projects__project_id__knowledge_review_cases__case_id__history_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "case_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Case Id"
+      }
+     },
+     {
+      "name": "after",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "default": "",
+       "title": "After"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100,
+       "minimum": 1,
+       "default": 30,
+       "title": "Limit"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response History Projects  Project Id  Knowledge Review Cases  Case Id  History Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/review/cases/{case_id}/decisions": {
+   "post": {
+    "tags": [
+     "knowledge review"
+    ],
+    "summary": "Prepare",
+    "operationId": "prepare_projects__project_id__knowledge_review_cases__case_id__decisions_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "case_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Case Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Prepare"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DecisionRecord"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/review/decisions/{decision_id}/impact": {
+   "get": {
+    "tags": [
+     "knowledge review"
+    ],
+    "summary": "Impact",
+    "operationId": "impact_projects__project_id__knowledge_review_decisions__decision_id__impact_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "decision_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Decision Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Impact Projects  Project Id  Knowledge Review Decisions  Decision Id  Impact Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/review/decisions/{decision_id}/apply": {
+   "post": {
+    "tags": [
+     "knowledge review"
+    ],
+    "summary": "Apply",
+    "operationId": "apply_projects__project_id__knowledge_review_decisions__decision_id__apply_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "decision_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Decision Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Apply"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DecisionRecord"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/review/candidates/{candidate_id}/suggestions": {
+   "get": {
+    "tags": [
+     "knowledge review"
+    ],
+    "summary": "Suggestions",
+    "operationId": "suggestions_projects__project_id__knowledge_review_candidates__candidate_id__suggestions_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "candidate_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Candidate Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Suggestions Projects  Project Id  Knowledge Review Candidates  Candidate Id  Suggestions Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/review/candidates/{candidate_id}/compare": {
+   "post": {
+    "tags": [
+     "knowledge review"
+    ],
+    "summary": "Compare",
+    "operationId": "compare_projects__project_id__knowledge_review_candidates__candidate_id__compare_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "candidate_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Candidate Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Compare"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Compare Projects  Project Id  Knowledge Review Candidates  Candidate Id  Compare Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/review/candidates/{candidate_id}/comparison-decisions": {
+   "post": {
+    "tags": [
+     "knowledge review"
+    ],
+    "summary": "Decide Comparison",
+    "operationId": "decide_comparison_projects__project_id__knowledge_review_candidates__candidate_id__comparison_decisions_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "candidate_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Candidate Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ComparisonDecision"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Decide Comparison Projects  Project Id  Knowledge Review Candidates  Candidate Id  Comparison Decisions Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/review/tools-context": {
+   "get": {
+    "tags": [
+     "knowledge review"
+    ],
+    "summary": "Tools Context",
+    "operationId": "tools_context_projects__project_id__knowledge_review_tools_context_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "after",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "default": "",
+       "title": "After"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Tools Context Projects  Project Id  Knowledge Review Tools Context Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/review/recommendation-evaluations": {
+   "post": {
+    "tags": [
+     "knowledge review"
+    ],
+    "summary": "Evaluate Recommendations",
+    "operationId": "evaluate_recommendations_projects__project_id__knowledge_review_recommendation_evaluations_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/EvaluationInput"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Evaluate Recommendations Projects  Project Id  Knowledge Review Recommendation Evaluations Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/review/automation": {
+   "get": {
+    "tags": [
+     "knowledge review"
+    ],
+    "summary": "Automation Policy",
+    "operationId": "automation_policy_projects__project_id__knowledge_review_automation_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Automation Policy Projects  Project Id  Knowledge Review Automation Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "knowledge review"
+    ],
+    "summary": "Set Automation",
+    "operationId": "set_automation_projects__project_id__knowledge_review_automation_put",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PolicyInput"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Set Automation Projects  Project Id  Knowledge Review Automation Put"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/review/automation/run": {
+   "post": {
+    "tags": [
+     "knowledge review"
+    ],
+    "summary": "Run Automation",
+    "operationId": "run_automation_projects__project_id__knowledge_review_automation_run_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RunAutomation"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Run Automation Projects  Project Id  Knowledge Review Automation Run Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/review/assets/export": {
+   "post": {
+    "tags": [
+     "knowledge review"
+    ],
+    "summary": "Export",
+    "operationId": "export_projects__project_id__knowledge_review_assets_export_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AssetExport"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Export Projects  Project Id  Knowledge Review Assets Export Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/review/assets/import": {
+   "post": {
+    "tags": [
+     "knowledge review"
+    ],
+    "summary": "Import Asset",
+    "operationId": "import_asset_projects__project_id__knowledge_review_assets_import_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DomainAsset"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Import Asset Projects  Project Id  Knowledge Review Assets Import Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/review/assets/instantiate": {
+   "post": {
+    "tags": [
+     "knowledge review"
+    ],
+    "summary": "Instantiate Asset",
+    "operationId": "instantiate_asset_projects__project_id__knowledge_review_assets_instantiate_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AssetImport"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Instantiate Asset Projects  Project Id  Knowledge Review Assets Instantiate Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/knowledge/evidence": {
    "get": {
     "tags": [
@@ -9154,6 +10305,54 @@
     "title": "AnsweredScope",
     "description": "The data scope a question's answer was made within (core.query.firewall.DataScope,\nas it is stored): what its asker could read when the answer was computed, the reach\nof everything it says beside its SQL (its message, its reading of the question, a\nchoice asked back). answer_scope shows it again only while the reader's scope now\ncovers this one."
    },
+   "Apply": {
+    "properties": {
+     "evaluation_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 240
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Evaluation Id"
+     },
+     "evaluation_revision": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Evaluation Revision"
+     },
+     "acknowledge_unverified": {
+      "type": "boolean",
+      "title": "Acknowledge Unverified",
+      "default": false
+     },
+     "base_version": {
+      "type": "integer",
+      "title": "Base Version"
+     },
+     "impact_token": {
+      "type": "string",
+      "title": "Impact Token"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "base_version",
+     "impact_token"
+    ],
+    "title": "Apply"
+   },
    "ApplyInput": {
     "properties": {
      "evaluation_id": {
@@ -9265,6 +10464,81 @@
      "impact_token"
     ],
     "title": "ApplyReading"
+   },
+   "AssetExport": {
+    "properties": {
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "description": {
+      "type": "string",
+      "title": "Description",
+      "default": ""
+     },
+     "selected": {
+      "additionalProperties": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "type": "object",
+      "title": "Selected"
+     },
+     "asset_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Asset Id"
+     },
+     "expected_version": {
+      "type": "integer",
+      "title": "Expected Version",
+      "default": 0
+     },
+     "dependencies": {
+      "items": {
+       "additionalProperties": {
+        "type": "string"
+       },
+       "type": "object"
+      },
+      "type": "array",
+      "maxItems": 20,
+      "title": "Dependencies"
+     }
+    },
+    "type": "object",
+    "required": [
+     "title",
+     "selected"
+    ],
+    "title": "AssetExport"
+   },
+   "AssetImport": {
+    "properties": {
+     "asset": {
+      "$ref": "#/components/schemas/DomainAsset"
+     },
+     "bindings": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Bindings"
+     }
+    },
+    "type": "object",
+    "required": [
+     "asset"
+    ],
+    "title": "AssetImport"
    },
    "AssumedTerm": {
     "properties": {
@@ -11885,6 +13159,19 @@
     ],
     "title": "ColumnUpdate"
    },
+   "Compare": {
+    "properties": {
+     "other_candidate_id": {
+      "type": "string",
+      "title": "Other Candidate Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "other_candidate_id"
+    ],
+    "title": "Compare"
+   },
    "Compared": {
     "properties": {
      "columns": {
@@ -11950,6 +13237,49 @@
     },
     "type": "object",
     "title": "Compared"
+   },
+   "ComparisonDecision": {
+    "properties": {
+     "other_candidate_id": {
+      "type": "string",
+      "title": "Other Candidate Id"
+     },
+     "relation": {
+      "type": "string",
+      "enum": [
+       "possible_same",
+       "related",
+       "different_scope",
+       "conflict",
+       "separate"
+      ],
+      "title": "Relation"
+     },
+     "basis": {
+      "type": "string",
+      "title": "Basis"
+     },
+     "reason": {
+      "type": "string",
+      "maxLength": 4000,
+      "minLength": 1,
+      "title": "Reason"
+     },
+     "revision": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Revision",
+      "default": 0
+     }
+    },
+    "type": "object",
+    "required": [
+     "other_candidate_id",
+     "relation",
+     "basis",
+     "reason"
+    ],
+    "title": "ComparisonDecision"
    },
    "Concept": {
     "properties": {
@@ -13140,6 +14470,148 @@
     ],
     "title": "Decision",
     "description": "Why a candidate is applied or discarded: kept with the version (its decisions)."
+   },
+   "DecisionRecord": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "project_id": {
+      "type": "string",
+      "title": "Project Id"
+     },
+     "case_id": {
+      "type": "string",
+      "title": "Case Id"
+     },
+     "case_revision": {
+      "type": "integer",
+      "title": "Case Revision"
+     },
+     "action": {
+      "type": "string",
+      "enum": [
+       "adopt",
+       "reject",
+       "separate",
+       "defer",
+       "retain",
+       "reopen"
+      ],
+      "title": "Action"
+     },
+     "reason": {
+      "type": "string",
+      "title": "Reason"
+     },
+     "by": {
+      "type": "string",
+      "title": "By"
+     },
+     "selected": {
+      "items": {
+       "$ref": "#/components/schemas/ReviewedCandidate"
+      },
+      "type": "array",
+      "title": "Selected"
+     },
+     "scope": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Scope"
+     },
+     "base_version": {
+      "type": "integer",
+      "title": "Base Version"
+     },
+     "source_revision": {
+      "type": "integer",
+      "title": "Source Revision"
+     },
+     "premise_digest": {
+      "type": "string",
+      "title": "Premise Digest"
+     },
+     "operation_id": {
+      "type": "string",
+      "title": "Operation Id"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "prepared",
+       "applied",
+       "failed"
+      ],
+      "title": "State",
+      "default": "prepared"
+     },
+     "changesets": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Changesets"
+     },
+     "knowledge_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Knowledge Version"
+     },
+     "prepared_key": {
+      "type": "string",
+      "title": "Prepared Key",
+      "default": ""
+     },
+     "error": {
+      "type": "string",
+      "title": "Error",
+      "default": ""
+     },
+     "replaces": {
+      "type": "string",
+      "title": "Replaces",
+      "default": ""
+     },
+     "revision": {
+      "type": "integer",
+      "title": "Revision",
+      "default": 1
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "id",
+     "project_id",
+     "case_id",
+     "case_revision",
+     "action",
+     "reason",
+     "by",
+     "selected",
+     "scope",
+     "base_version",
+     "source_revision",
+     "premise_digest",
+     "operation_id",
+     "created_at"
+    ],
+    "title": "DecisionRecord"
    },
    "DefinitionDay": {
     "properties": {
@@ -14567,6 +16039,86 @@
     ],
     "title": "DocumentUploads"
    },
+   "DomainAsset": {
+    "properties": {
+     "format": {
+      "type": "integer",
+      "const": 1,
+      "title": "Format",
+      "default": 1
+     },
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "version": {
+      "type": "integer",
+      "title": "Version"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "description": {
+      "type": "string",
+      "title": "Description"
+     },
+     "definitions": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "type": "array",
+      "title": "Definitions"
+     },
+     "parameters": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Parameters"
+     },
+     "dependencies": {
+      "items": {
+       "additionalProperties": {
+        "type": "string"
+       },
+       "type": "object"
+      },
+      "type": "array",
+      "title": "Dependencies"
+     },
+     "expectations": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "type": "array",
+      "title": "Expectations"
+     },
+     "digest": {
+      "type": "string",
+      "title": "Digest"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "id",
+     "version",
+     "title",
+     "description",
+     "definitions",
+     "digest",
+     "created_at"
+    ],
+    "title": "DomainAsset"
+   },
    "DraftEdit": {
     "properties": {
      "revision": {
@@ -15192,6 +16744,41 @@
      "kind"
     ],
     "title": "EvaluationCheck"
+   },
+   "EvaluationInput": {
+    "properties": {
+     "labels": {
+      "items": {
+       "$ref": "#/components/schemas/PairLabel"
+      },
+      "type": "array",
+      "maxItems": 1000,
+      "minItems": 1,
+      "title": "Labels"
+     },
+     "title": {
+      "type": "string",
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Title"
+     },
+     "synthetic": {
+      "type": "boolean",
+      "title": "Synthetic",
+      "default": true
+     },
+     "semantic": {
+      "type": "boolean",
+      "title": "Semantic",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "labels",
+     "title"
+    ],
+    "title": "EvaluationInput"
    },
    "EvaluationRunPage": {
     "properties": {
@@ -19531,6 +21118,50 @@
     "title": "PageCheck",
     "description": "A bounded additional reading, including why and which image area it examined."
    },
+   "PairLabel": {
+    "properties": {
+     "left": {
+      "type": "string",
+      "title": "Left"
+     },
+     "right": {
+      "type": "string",
+      "title": "Right"
+     },
+     "expected": {
+      "type": "string",
+      "enum": [
+       "possible_same",
+       "related",
+       "different_scope",
+       "conflict"
+      ],
+      "title": "Expected"
+     },
+     "reason": {
+      "type": "string",
+      "minLength": 1,
+      "title": "Reason"
+     },
+     "split": {
+      "type": "string",
+      "enum": [
+       "training",
+       "validation"
+      ],
+      "title": "Split",
+      "default": "validation"
+     }
+    },
+    "type": "object",
+    "required": [
+     "left",
+     "right",
+     "expected",
+     "reason"
+    ],
+    "title": "PairLabel"
+   },
    "PairRead": {
     "properties": {
      "metrics": {
@@ -19798,6 +21429,104 @@
     ],
     "title": "PlanCrash",
     "description": "A plan.crash of one spec: what was compiled, the exception's type and words, and the\nframes of the plan compiler it passed through (file:function:line), to reproduce it."
+   },
+   "PolicyInput": {
+    "properties": {
+     "enabled": {
+      "type": "boolean",
+      "title": "Enabled"
+     },
+     "kinds": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 20,
+      "title": "Kinds"
+     },
+     "scopes": {
+      "items": {
+       "additionalProperties": {
+        "type": "string"
+       },
+       "type": "object"
+      },
+      "type": "array",
+      "maxItems": 50,
+      "title": "Scopes"
+     },
+     "max_cases": {
+      "type": "integer",
+      "maximum": 100.0,
+      "minimum": 1.0,
+      "title": "Max Cases",
+      "default": 10
+     },
+     "evaluation_key": {
+      "type": "string",
+      "title": "Evaluation Key",
+      "default": ""
+     },
+     "revision": {
+      "type": "integer",
+      "title": "Revision",
+      "default": 0
+     }
+    },
+    "type": "object",
+    "required": [
+     "enabled"
+    ],
+    "title": "PolicyInput"
+   },
+   "Prepare": {
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Revision"
+     },
+     "selected": {
+      "items": {
+       "$ref": "#/components/schemas/ReviewedCandidate"
+      },
+      "type": "array",
+      "maxItems": 10,
+      "title": "Selected"
+     },
+     "action": {
+      "type": "string",
+      "enum": [
+       "adopt",
+       "reject",
+       "separate",
+       "defer",
+       "retain",
+       "reopen"
+      ],
+      "title": "Action"
+     },
+     "reason": {
+      "type": "string",
+      "maxLength": 4000,
+      "minLength": 1,
+      "title": "Reason"
+     },
+     "operation_id": {
+      "type": "string",
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Operation Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "revision",
+     "action",
+     "reason",
+     "operation_id"
+    ],
+    "title": "Prepare"
    },
    "PreviewResponse": {
     "properties": {
@@ -22098,6 +23827,41 @@
     ],
     "title": "ReviewRejection"
    },
+   "ReviewedCandidate": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "semantic_revision": {
+      "type": "integer",
+      "title": "Semantic Revision"
+     },
+     "support_revision": {
+      "type": "integer",
+      "title": "Support Revision"
+     },
+     "case_revision": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Case Revision"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "id",
+     "semantic_revision",
+     "support_revision"
+    ],
+    "title": "ReviewedCandidate"
+   },
    "Role": {
     "type": "string",
     "enum": [
@@ -22437,6 +24201,17 @@
     ],
     "title": "RowsIn",
     "description": "Whether the counted row's subject has rows in a table (another, or the same one a\nperiod later): one shape wherever it is used. On the question it keeps the rows\n(players with a purchase), on a dimension it breaks them into those with and those\nwithout, on a measure it keeps that measure's rows (of this month's players, those\nback the next). With a period of its own and a condition on what the subject's rows\nthere come to, it is a population picked first and measured elsewhere (정의 표\n`rows_in.period`, `rows_in.having`)."
+   },
+   "RunAutomation": {
+    "properties": {
+     "dry_run": {
+      "type": "boolean",
+      "title": "Dry Run",
+      "default": true
+     }
+    },
+    "type": "object",
+    "title": "RunAutomation"
    },
    "RunLease": {
     "properties": {

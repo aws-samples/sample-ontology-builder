@@ -38,6 +38,7 @@ from adapters.persistence.document_store import DynamoDocumentRepository, S3Docu
 from adapters.persistence.document_vectors import VectorDelete, VectorQuery
 from adapters.persistence.evaluation_import_store import DynamoImportRepository
 from adapters.persistence.evaluation_store import DynamoEvaluationRepository
+from adapters.persistence.expansion_store import DynamoExpansionRepository
 from adapters.persistence.identifier_store import DynamoIdentifierRepository
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from adapters.persistence.project_deletion import S3Prefixes
@@ -74,6 +75,10 @@ from application.knowledge.chat_store import InMemoryChatRepository
 from application.knowledge.evaluation_import_service import Registration
 from application.knowledge.evaluation_import_store import InMemoryImportRepository
 from application.knowledge.evaluation_store import InMemoryEvaluationRepository
+from application.knowledge.expansion_decisions import ExpansionDecisions
+from application.knowledge.expansion_intake import ExpansionIntake
+from application.knowledge.expansion_registry import ExpansionRegistry
+from application.knowledge.expansion_store import ExpansionConflict, InMemoryExpansionRepository
 from application.knowledge.identifier_store import InMemoryIdentifierRepository
 from application.knowledge.knowledge_store import (
     InMemoryKnowledgeRepository,
@@ -196,6 +201,7 @@ def create_app(
         app.state.conversations = DynamoConversationRepository(settings.table_name)
         app.state.knowledge_changes = DynamoChangeRepository(settings.table_name)
         app.state.identifiers = DynamoIdentifierRepository(settings.table_name)
+        app.state.expansion_records = DynamoExpansionRepository(settings.table_name)
         app.state.knowledge_chats = DynamoChatRepository(settings.table_name)
         app.state.documents = DynamoDocumentRepository(settings.table_name)
         app.state.verified = DynamoVerifiedRepository(settings.table_name)
@@ -210,10 +216,36 @@ def create_app(
         app.state.conversations = InMemoryConversationRepository()
         app.state.knowledge_changes = InMemoryChangeRepository(app.state.knowledge)
         app.state.identifiers = InMemoryIdentifierRepository()
+        app.state.expansion_records = InMemoryExpansionRepository(
+            app.state.knowledge.source_epoch.lock
+        )
+        app.state.knowledge.registry_revision = lambda project: (
+            row.revision if (row := app.state.expansion_records.get(project, "SEMANTIC")) else 0
+        )
         app.state.knowledge_chats = InMemoryChatRepository()
         app.state.documents = InMemoryDocumentRepository()
         app.state.documents.source_epoch = app.state.knowledge.source_epoch
         app.state.verified = InMemoryVerifiedRepository()
+    app.state.expansion_registry = ExpansionRegistry(
+        app.state.expansion_records, app.state.artifacts
+    )
+    app.state.expansion_decisions = ExpansionDecisions(
+        app.state.expansion_registry, app.state.identifiers
+    )
+    app.state.expansion_intake = (
+        ExpansionIntake(
+            app.state.expansion_registry, settings.knowledge_review_mode, app.state.identifiers
+        )
+        if settings.knowledge_review_mode != "legacy"
+        else None
+    )
+
+    @app.exception_handler(ExpansionConflict)
+    def _expansion_changed(_request: Request, error: ExpansionConflict) -> JSONResponse:
+        return JSONResponse(
+            status_code=409, content={"detail": str(error), "code": "knowledge.review_changed"}
+        )
+
     realtime.attach(app, settings)
     # A job past its deadline reads as failed wherever it is read from here (deadlines.py).
     # Settled records written back, guarded: the API writes questions, runs and documents.
@@ -273,6 +305,7 @@ def create_app(
             interpret_fn=interpret_fn or interpret_with_bedrock,
             knowledge=app.state.knowledge,
             identifiers=app.state.identifiers,
+            expansion=app.state.expansion_intake,
             semantics_budget_share=settings.semantics_budget_share,
             questions=app.state.questions,
             languages=lambda project_id: knowledge_languages(app.state.projects, project_id),
@@ -446,6 +479,7 @@ def create_app(
                 app.state.knowledge,
                 app.state.knowledge_changes,
                 settings.llm_model_id,
+                expansion=app.state.expansion_intake,
                 read_fn=read_with_bedrock(settings.llm_model_id),
                 summary_invoke=overview_with_bedrock(settings.llm_model_id),
                 render_office=(
@@ -572,6 +606,10 @@ def create_app(
     agent_setup.attach(app, settings)
     app.include_router(agent_turns.router)
     app.include_router(knowledge_changes.router)
+    from knoria_api import expansion, expansion_tools
+
+    app.include_router(expansion.router)
+    app.include_router(expansion_tools.router)
     app.include_router(knowledge_evidence.router)
     app.include_router(knowledge_chat.router)
     app.include_router(knowledge_impact.router)

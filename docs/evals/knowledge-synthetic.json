@@ -1,0 +1,160 @@
+{
+  "synthetic": true,
+  "description": "개발용 합성 판정셋. 운영 정확도나 실제 검토 시간의 증거가 아닙니다.",
+  "pairs": [
+    {
+      "id": "aliases",
+      "left": {
+        "term": "Customer account holder",
+        "meaning": "A person with a customer account",
+        "scope": {}
+      },
+      "right": {
+        "term": "Account customer",
+        "meaning": "A person holding a customer account",
+        "scope": {}
+      },
+      "expected": "possible_same",
+      "reason": "동일한 고객 계정을 표현만 달리 설명한 합성 사례"
+    },
+    {
+      "id": "period",
+      "left": {
+        "term": "Active customer",
+        "meaning": "A customer active in seven days",
+        "scope": {}
+      },
+      "right": {
+        "term": "Active customer",
+        "meaning": "A customer active in thirty days",
+        "scope": {}
+      },
+      "expected": "conflict",
+      "reason": "기간이 다른 활성 고객 정의"
+    },
+    {
+      "id": "scope",
+      "left": {
+        "term": "Customer account",
+        "meaning": "A customer account holder",
+        "scope": {
+          "system": "crm"
+        }
+      },
+      "right": {
+        "term": "Customer account",
+        "meaning": "A customer account holder",
+        "scope": {
+          "system": "erp"
+        }
+      },
+      "expected": "different_scope",
+      "reason": "CRM과 ERP의 고객 키는 별개"
+    },
+    {
+      "id": "quoted",
+      "left": {
+        "term": "Customer code",
+        "meaning": "Customer's code is 'A  B', unlike supplier's code",
+        "scope": {}
+      },
+      "right": {
+        "term": "Customer code",
+        "meaning": "Customer's code is 'A B', unlike supplier's code",
+        "scope": {}
+      },
+      "expected": "conflict",
+      "reason": "소유격과 인용 코드의 유의미한 공백"
+    },
+    {
+      "id": "negation",
+      "left": {
+        "term": "Paying customer",
+        "meaning": "A customer who has paid",
+        "scope": {}
+      },
+      "right": {
+        "term": "Paying customer",
+        "meaning": "A customer who has not paid",
+        "scope": {}
+      },
+      "expected": "conflict",
+      "reason": "부정어가 조건을 바꿈"
+    },
+    {
+      "id": "unit",
+      "left": {
+        "term": "Revenue amount",
+        "meaning": "Revenue amount in USD",
+        "scope": {}
+      },
+      "right": {
+        "term": "Revenue amount",
+        "meaning": "Revenue amount in KRW",
+        "scope": {}
+      },
+      "expected": "conflict",
+      "reason": "통화가 다른 금액"
+    },
+    {
+      "id": "grain",
+      "left": {
+        "term": "Customer count",
+        "meaning": "Number of customer accounts",
+        "scope": {}
+      },
+      "right": {
+        "term": "Customer count",
+        "meaning": "Number of distinct customer people",
+        "scope": {}
+      },
+      "expected": "conflict",
+      "reason": "계정 수와 사람 수"
+    },
+    {
+      "id": "denominator",
+      "left": {
+        "term": "Revenue ratio",
+        "meaning": "Revenue per paying customer",
+        "scope": {}
+      },
+      "right": {
+        "term": "Revenue ratio",
+        "meaning": "Revenue per active customer",
+        "scope": {}
+      },
+      "expected": "conflict",
+      "reason": "분모가 다른 비율"
+    },
+    {
+      "id": "related",
+      "left": {
+        "term": "Customer account",
+        "meaning": "A customer account holder",
+        "scope": {}
+      },
+      "right": {
+        "term": "Customer purchase",
+        "meaning": "Purchase made by a customer account",
+        "scope": {}
+      },
+      "expected": "related",
+      "reason": "고객과 구매는 관련되지만 다른 정의"
+    },
+    {
+      "id": "code",
+      "left": {
+        "term": "Customer code",
+        "meaning": "Customer code 001",
+        "scope": {}
+      },
+      "right": {
+        "term": "Customer code",
+        "meaning": "Customer code 1",
+        "scope": {}
+      },
+      "expected": "conflict",
+      "reason": "선행 0이 코드의 일부"
+    }
+  ]
+}

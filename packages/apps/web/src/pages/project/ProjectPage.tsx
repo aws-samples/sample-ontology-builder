@@ -1,6 +1,11 @@
 import { agentChat } from '../../lib/agentChat';
 import { setAnswerTrace } from '../../lib/answer-trace';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { request } from '../../lib/api';
+import { Dialog } from '../../components/Dialog';
+import { Button } from '../../components/Button';
+import { KnowledgeReviewInbox } from './KnowledgeReviewInbox';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router';
 import { NotFound } from '../../app/RouteError';
@@ -33,7 +38,15 @@ import './project.css';
 export function ProjectPage() {
   const UploadDialog = fileUploadsEnabled() ? FileUploadDialog : CsvUploadDialog;
   const { t } = useTranslation('project');
+  const { t: reviewText } = useTranslation('review');
   const { projectId = '' } = useParams();
+  const [registryOpen, setRegistryOpen] = useState(false);
+  const registrySettings = useQuery({
+    queryKey: ['knowledge-review-settings', projectId],
+    queryFn: () =>
+      request<{ enabled: boolean }>(`/projects/${projectId}/knowledge/review/settings`),
+    retry: false,
+  });
   const {
     modal,
     setModal,
@@ -119,6 +132,9 @@ export function ProjectPage() {
         )}
         <div className="glass-workspace" data-arriving={arriving || undefined}>
           <div className="arrival-part" inert={arriving}>
+            {registrySettings.data?.enabled && (
+              <Button onClick={() => setRegistryOpen(true)}>{reviewText('registry.title')}</Button>
+            )}
             <KnowledgePanel
               loading={panelLoading}
               snapshot={knowledge.data?.snapshot}
@@ -200,6 +216,11 @@ export function ProjectPage() {
           open={reviewing === 'pending'}
           onClose={() => setReviewing(null)}
         />
+        {registryOpen && (
+          <Dialog open onClose={() => setRegistryOpen(false)} title={reviewText('registry.title')}>
+            <KnowledgeReviewInbox projectId={projectId} canEdit={canImprove} />
+          </Dialog>
+        )}
         <OverlapReview
           projectId={projectId}
           snapshot={knowledge.data?.snapshot}

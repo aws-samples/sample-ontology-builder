@@ -1,0 +1,651 @@
+import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { request } from '../../lib/api';
+import { Button } from '../../components/Button';
+import { EvidenceReview } from '../source/EvidenceReview';
+import { KnowledgeReviewTools } from './KnowledgeReviewTools';
+import { DocumentDetail } from '../documents/DocumentDetail';
+import { Dialog } from '../../components/Dialog';
+import { ImpactView } from '../source/ImpactView';
+import type { Change, ReviewedImpact } from '../../lib/knowledge';
+
+type ReviewCase = {
+  id: string;
+  question: string;
+  target: string;
+  revision: number;
+  state: 'open' | 'prepared' | 'resolved' | 'deferred';
+  candidates: number;
+  current_decision: string;
+};
+type Candidate = {
+  case_revision?: number;
+  id: string;
+  label: string;
+  status: 'open' | 'adopted' | 'rejected' | 'separate';
+  semantic_revision: number;
+  support_revision: number;
+  supports: number;
+  contradictions: number;
+  value: Record<string, unknown>;
+  requires?: { target: string; case_id: string }[];
+};
+type Decision = {
+  id: string;
+  state: string;
+  action: string;
+  reason: string;
+  by: string;
+  knowledge_version?: number;
+};
+
+function base(project: string) {
+  return `/projects/${encodeURIComponent(project)}/knowledge/review`;
+}
+
+export function KnowledgeReviewInbox({
+  projectId,
+  canEdit,
+}: {
+  projectId: string;
+  canEdit: boolean;
+}) {
+  const { t } = useTranslation('review');
+  const [after, setAfter] = useState('');
+  const [showResolved, setShowResolved] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const list = useQuery({
+    queryKey: ['knowledge-review', projectId, after, showResolved],
+    queryFn: () =>
+      request<{ items: ReviewCase[]; next: string | null }>(
+        `${base(projectId)}/cases?after=${encodeURIComponent(after)}&include_resolved=${showResolved}`,
+      ),
+  });
+  return (
+    <section aria-label={t('registry.title')}>
+      <h2>{t('registry.title')}</h2>
+      <p>{t('registry.intro')}</p>
+      <EvidenceReview projectId={projectId} canEdit={canEdit} />
+      {canEdit && <KnowledgeReviewTools projectId={projectId} />}
+      <label>
+        <input
+          type="checkbox"
+          checked={showResolved}
+          onChange={(event) => {
+            setShowResolved(event.target.checked);
+            setAfter('');
+          }}
+        />
+        {t('registry.showResolved')}
+      </label>
+      {list.isPending && <p role="status">{t('registry.loading')}</p>}
+      {list.isError && <p role="alert">{t('registry.failed')}</p>}
+      <ul>
+        {list.data?.items.map((item) => (
+          <li key={item.id}>
+            <button type="button" onClick={() => setSelected(item.id)}>
+              {item.question} · {t('registry.alternatives', { count: item.candidates })} ·{' '}
+              {t(`registry.state.${item.state}`)}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {list.data?.items.length === 0 && <p>{t('registry.empty')}</p>}
+      <Button disabled={!after} onClick={() => setAfter('')}>
+        {t('registry.first')}
+      </Button>
+      <Button disabled={!list.data?.next} onClick={() => setAfter(list.data?.next ?? '')}>
+        {t('registry.next')}
+      </Button>
+      {selected && (
+        <ReviewCasePanel key={selected} projectId={projectId} id={selected} canEdit={canEdit} />
+      )}
+    </section>
+  );
+}
+
+function ReviewCasePanel({
+  projectId,
+  id,
+  canEdit,
+}: {
+  projectId: string;
+  id: string;
+  canEdit: boolean;
+}) {
+  const { t } = useTranslation('review');
+  const client = useQueryClient();
+  const [choice, setChoice] = useState<Candidate | null>(null);
+  const [after, setAfter] = useState('');
+  const [chosenRevision, setChosenRevision] = useState<number | null>(null);
+  const [dependencies, setDependencies] = useState<Record<string, Candidate>>({});
+  const [reason, setReason] = useState('');
+  const [decision, setDecision] = useState<Decision | null>(null);
+  const [operation, setOperation] = useState(() => crypto.randomUUID());
+  const [sourceCandidate, setSourceCandidate] = useState<Candidate | null>(null);
+  const item = useQuery({
+    queryKey: ['knowledge-review-case', projectId, id, after],
+    refetchInterval: 15000,
+    queryFn: () =>
+      request<{
+        case: ReviewCase;
+        candidates: Candidate[];
+        next: string | null;
+        decision?: Decision;
+      }>(`${base(projectId)}/cases/${encodeURIComponent(id)}?after=${encodeURIComponent(after)}`),
+  });
+  const selected = choice;
+  const activeDecision = decision ?? item.data?.decision;
+  const missingDependency = selected?.requires?.some(
+    (need) => !need.case_id || !dependencies[need.case_id],
+  );
+  const stale = chosenRevision != null && chosenRevision !== item.data?.case.revision;
+  const prepare = useMutation({
+    mutationFn: async (action: string) => {
+      const candidates = [
+        ...(selected ? [selected] : []),
+        ...(action === 'adopt' ? Object.values(dependencies) : []),
+      ];
+      return request<Decision>(`${base(projectId)}/cases/${encodeURIComponent(id)}/decisions`, {
+        method: 'POST',
+        body: JSON.stringify({
+          revision: chosenRevision ?? item.data!.case.revision,
+          action,
+          reason,
+          operation_id: operation,
+          selected: candidates.map((candidate) => ({
+            id: candidate.id,
+            semantic_revision: candidate.semantic_revision,
+            support_revision: candidate.support_revision,
+            case_revision: candidate.case_revision,
+          })),
+        }),
+      });
+    },
+    onSuccess: async (value) => {
+      setDecision(value);
+      setOperation(crypto.randomUUID());
+      await client.invalidateQueries({ queryKey: ['knowledge-review', projectId] });
+      await item.refetch();
+    },
+  });
+  return (
+    <article aria-label={t('registry.detail')}>
+      {item.isError && <p role="alert">{String(item.error)}</p>}
+      <h3>{item.data?.case.question ?? t('registry.loading')}</h3>
+      {item.data?.candidates.map((candidate) => (
+        <div key={candidate.id}>
+          <label>
+            <input
+              type="radio"
+              name={`case-${id}`}
+              checked={choice?.id === candidate.id}
+              disabled={!canEdit}
+              onChange={() => {
+                setChoice(candidate);
+                setOperation(crypto.randomUUID());
+                setChosenRevision(item.data!.case.revision);
+                setDecision(null);
+                setDependencies({});
+              }}
+            />
+            {String(candidate.value.meaning ?? candidate.value.description ?? candidate.label)}
+          </label>
+          <p>
+            {t('registry.sourcesCount', { count: candidate.supports })} ·{' '}
+            {t('registry.contradictionsCount', { count: candidate.contradictions })} ·{' '}
+            {t(`registry.state.${candidate.status}`)}
+          </p>
+          <Button onClick={() => setSourceCandidate(candidate)}>{t('registry.sources')}</Button>
+        </div>
+      ))}
+      {item.data?.next && (
+        <Button onClick={() => setAfter(item.data?.next ?? '')}>
+          {t('registry.moreAlternatives')}
+        </Button>
+      )}
+      {after && <Button onClick={() => setAfter('')}>{t('registry.first')}</Button>}
+      {selected && (
+        <p>
+          {t('registry.selected')}:{' '}
+          {String(selected.value.meaning ?? selected.value.description ?? selected.label)}
+        </p>
+      )}
+      {selected?.requires?.map((need) =>
+        need.case_id ? (
+          <DependencyChoice
+            key={need.case_id}
+            projectId={projectId}
+            id={need.case_id}
+            target={need.target}
+            selected={dependencies[need.case_id]?.id ?? ''}
+            onSelect={(candidate) => {
+              setDependencies((previous) => ({ ...previous, [need.case_id]: candidate }));
+              setOperation(crypto.randomUUID());
+            }}
+          />
+        ) : (
+          <p key={need.target} role="alert">
+            {need.target}: {t('registry.missingDependency')}
+          </p>
+        ),
+      )}
+      <label>
+        {t('registry.reason')}
+        <textarea
+          value={reason}
+          onChange={(event) => {
+            setReason(event.target.value);
+            setOperation(crypto.randomUUID());
+          }}
+        />
+      </label>
+      {stale && <p role="alert">{t('registry.changed')}</p>}
+      {canEdit && (
+        <div>
+          <Button
+            disabled={
+              stale ||
+              !choice ||
+              selected?.status === 'rejected' ||
+              selected?.status === 'separate' ||
+              missingDependency ||
+              !reason.trim() ||
+              prepare.isPending
+            }
+            onClick={() => prepare.mutate('adopt')}
+          >
+            {t('registry.adopt')}
+          </Button>
+          <Button
+            disabled={stale || !choice || !reason.trim() || prepare.isPending}
+            onClick={() => prepare.mutate('reject')}
+          >
+            {t('registry.reject')}
+          </Button>
+          <Button
+            disabled={stale || !choice || !reason.trim() || prepare.isPending}
+            onClick={() => prepare.mutate('separate')}
+          >
+            {t('registry.separate')}
+          </Button>
+          <Button
+            disabled={stale || !reason.trim() || prepare.isPending}
+            onClick={() => prepare.mutate('defer')}
+          >
+            {t('registry.defer')}
+          </Button>
+          <Button
+            disabled={stale || !reason.trim() || prepare.isPending}
+            onClick={() => prepare.mutate('reopen')}
+          >
+            {t('registry.reopen')}
+          </Button>
+        </div>
+      )}
+      {prepare.isError && <p role="alert">{String(prepare.error)}</p>}
+      {canEdit && item.data?.case.state === 'prepared' && activeDecision?.state === 'prepared' && (
+        <DecisionApply projectId={projectId} decision={activeDecision} />
+      )}
+      {decision?.state === 'applied' && <p role="status">{t('registry.recorded')}</p>}
+      {sourceCandidate && (
+        <CandidateSources
+          key={`${sourceCandidate.id}:${sourceCandidate.support_revision}`}
+          projectId={projectId}
+          id={sourceCandidate.id}
+          revision={sourceCandidate.support_revision}
+        />
+      )}
+      <DecisionHistory projectId={projectId} id={id} />
+      {selected && (
+        <CandidateSuggestions
+          key={selected.id}
+          projectId={projectId}
+          id={selected.id}
+          canEdit={canEdit}
+        />
+      )}
+    </article>
+  );
+}
+
+type Relation = 'possible_same' | 'related' | 'different_scope' | 'conflict' | 'separate';
+function CandidateSuggestions({
+  projectId,
+  id,
+  canEdit,
+}: {
+  projectId: string;
+  id: string;
+  canEdit: boolean;
+}) {
+  const { t } = useTranslation('review');
+  const client = useQueryClient();
+  const [reason, setReason] = useState('');
+  const [relation, setRelation] = useState<Relation>('related');
+  const suggestions = useQuery({
+    queryKey: ['knowledge-candidate-suggestions', projectId, id],
+    queryFn: () =>
+      request<{
+        items: {
+          other_candidate_id: string;
+          reasons: string[];
+          other: Candidate;
+          comparison_basis: string;
+          judgment: { relation: Relation; reason: string; revision: number; basis: string } | null;
+        }[];
+      }>(`${base(projectId)}/candidates/${id}/suggestions`),
+  });
+  const compare = useMutation({
+    mutationFn: (other: string) =>
+      request<{ reasons: string[] }>(`${base(projectId)}/candidates/${id}/compare`, {
+        method: 'POST',
+        body: JSON.stringify({ other_candidate_id: other }),
+      }),
+  });
+  const save = useMutation({
+    mutationFn: (item: NonNullable<typeof suggestions.data>['items'][number]) =>
+      request(`${base(projectId)}/candidates/${id}/comparison-decisions`, {
+        method: 'POST',
+        body: JSON.stringify({
+          other_candidate_id: item.other_candidate_id,
+          basis: item.comparison_basis,
+          revision: item.judgment?.revision ?? 0,
+          relation,
+          reason,
+        }),
+      }),
+    onSuccess: async () => {
+      await suggestions.refetch();
+      await client.invalidateQueries({ queryKey: ['knowledge-review-tools', projectId] });
+    },
+  });
+  return (
+    <aside>
+      <h4>{t('registry.suggestions')}</h4>
+      {canEdit && (
+        <>
+          <label>
+            {t('registry.comparisonReason')}
+            <textarea value={reason} onChange={(event) => setReason(event.target.value)} />
+          </label>
+          <select
+            aria-label={t('registry.saveComparison')}
+            value={relation}
+            onChange={(event) => setRelation(event.target.value as Relation)}
+          >
+            {(['possible_same', 'related', 'different_scope', 'conflict', 'separate'] as const).map(
+              (value) => (
+                <option key={value} value={value}>
+                  {t(`registry.relation.${value}`)}
+                </option>
+              ),
+            )}
+          </select>
+        </>
+      )}
+      <ul>
+        {suggestions.data?.items.map((item) => (
+          <li key={item.other_candidate_id}>
+            <p>
+              {String(item.other.value.meaning ?? item.other.value.description ?? item.other.label)}
+            </p>
+            <p>{item.reasons.join(' ')}</p>
+            {item.judgment && (
+              <p>
+                {t(`registry.relation.${item.judgment.relation}`)}: {item.judgment.reason}
+                {item.judgment.basis !== item.comparison_basis && ` · ${t('registry.changed')}`}
+              </p>
+            )}
+            {canEdit && (
+              <>
+                <Button
+                  disabled={compare.isPending}
+                  onClick={() => compare.mutate(item.other_candidate_id)}
+                >
+                  {t('registry.compare')}
+                </Button>
+                <Button
+                  disabled={save.isPending || !reason.trim()}
+                  onClick={() => save.mutate(item)}
+                >
+                  {t('registry.saveComparison')}
+                </Button>
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+      {compare.data && <p role="status">{compare.data.reasons.join(' ')}</p>}
+      {(compare.isError || save.isError || suggestions.isError) && (
+        <p role="alert">{String(compare.error ?? save.error ?? suggestions.error)}</p>
+      )}
+      {save.isSuccess && <p role="status">{t('registry.recorded')}</p>}
+    </aside>
+  );
+}
+
+function DecisionApply({ projectId, decision }: { projectId: string; decision: Decision }) {
+  const { t } = useTranslation('review');
+  const client = useQueryClient();
+  const [reading, setReading] = useState<ReviewedImpact | null>(null);
+  const [allowed, setAllowed] = useState(false);
+  const preview = useQuery({
+    queryKey: ['knowledge-review-impact', projectId, decision.id],
+    queryFn: () =>
+      request<{ base_version: number; impact_token: string; summary: string; changes: Change[] }>(
+        `${base(projectId)}/decisions/${decision.id}/impact`,
+      ),
+  });
+  const apply = useMutation({
+    mutationFn: () =>
+      request<Decision>(`${base(projectId)}/decisions/${decision.id}/apply`, {
+        method: 'POST',
+        body: JSON.stringify({
+          ...(reading ?? {
+            base_version: preview.data!.base_version,
+            impact_token: preview.data!.impact_token,
+          }),
+        }),
+      }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ['knowledge-review'] });
+      await client.invalidateQueries({ queryKey: ['knowledge-review-case'] });
+    },
+  });
+  return (
+    <div>
+      <h4>{t('registry.impact')}</h4>
+      {preview.data && <p>{preview.data.summary}</p>}
+      {preview.data && preview.data.base_version > 0 && (
+        <ImpactView
+          projectId={projectId}
+          changes={preview.data.changes}
+          onAllowed={setAllowed}
+          onRead={setReading}
+        />
+      )}
+      <Button
+        disabled={
+          !preview.data ||
+          (preview.data.base_version > 0 && (!allowed || !reading)) ||
+          apply.isPending ||
+          apply.isSuccess
+        }
+        onClick={() => apply.mutate()}
+      >
+        {t('registry.confirm')}
+      </Button>
+      {(preview.isError || apply.isError) && (
+        <p role="alert">{String(preview.error ?? apply.error)}</p>
+      )}
+      {apply.isSuccess && <p role="status">{t('registry.applied')}</p>}
+    </div>
+  );
+}
+
+function CandidateSources({
+  projectId,
+  id,
+  revision,
+}: {
+  projectId: string;
+  id: string;
+  revision: number;
+}) {
+  const { t } = useTranslation('review');
+  const [after, setAfter] = useState('');
+  const [documentId, setDocumentId] = useState('');
+  const { t: evidenceText } = useTranslation('knowledge');
+  const sources = useQuery({
+    queryKey: ['knowledge-candidate-sources', projectId, id, revision, after],
+    queryFn: () =>
+      request<{
+        items: {
+          observation_id: string;
+          source_id: string;
+          polarity: string;
+          references: string[];
+          availability: {
+            reference: string;
+            name: string;
+            document_id: string;
+            analysis_version?: number;
+            state: 'available' | 'withdrawn' | 'missing' | 'excluded' | 'unverified';
+          }[];
+        }[];
+        next: string | null;
+      }>(
+        `${base(projectId)}/candidates/${id}/sources?revision=${revision}&after=${encodeURIComponent(after)}`,
+      ),
+  });
+  return (
+    <aside aria-label={t('registry.sources')}>
+      <h4>{t('registry.sources')}</h4>
+      <ul>
+        {sources.data?.items.map((source) => (
+          <li key={source.observation_id}>
+            {source.availability.length === 0 && source.source_id}
+            <ul>
+              {source.availability.map((reference) => (
+                <li key={reference.reference}>
+                  {reference.name || reference.document_id} ·{' '}
+                  {evidenceText(`evidence.source.${reference.state}`)}
+                  {reference.analysis_version != null &&
+                    ` · ${evidenceText('evidence.analysis', { version: reference.analysis_version })}`}
+                  {reference.state === 'available' && (
+                    <Button onClick={() => setDocumentId(reference.document_id)}>
+                      {t('registry.sources')}
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+      {sources.isError && <p role="alert">{String(sources.error)}</p>}
+      <Dialog
+        open={!!documentId}
+        title={t('registry.sources')}
+        onClose={() => setDocumentId('')}
+        wide
+      >
+        {documentId && (
+          <DocumentDetail
+            projectId={projectId}
+            documentId={documentId}
+            canEdit={false}
+            onBack={() => setDocumentId('')}
+          />
+        )}
+      </Dialog>
+      <Button disabled={!after} onClick={() => setAfter('')}>
+        {t('registry.first')}
+      </Button>
+      <Button disabled={!sources.data?.next} onClick={() => setAfter(sources.data?.next ?? '')}>
+        {t('registry.moreSources')}
+      </Button>
+    </aside>
+  );
+}
+
+function DependencyChoice({
+  projectId,
+  id,
+  target,
+  selected,
+  onSelect,
+}: {
+  projectId: string;
+  id: string;
+  target: string;
+  selected: string;
+  onSelect: (candidate: Candidate) => void;
+}) {
+  const { t } = useTranslation('review');
+  const [after, setAfter] = useState('');
+  const choices = useQuery({
+    queryKey: ['knowledge-review-dependency', projectId, id, after],
+    queryFn: () =>
+      request<{
+        case: ReviewCase;
+        candidates: Candidate[];
+        next: string | null;
+        decision?: Decision;
+      }>(`${base(projectId)}/cases/${id}?after=${encodeURIComponent(after)}`),
+  });
+  return (
+    <fieldset>
+      <legend>{t('registry.requires', { name: target })}</legend>
+      {choices.data?.candidates.map((candidate) => (
+        <label key={candidate.id}>
+          <input
+            type="radio"
+            name={`dependency-${id}`}
+            checked={selected === candidate.id}
+            disabled={candidate.status === 'rejected' || candidate.status === 'separate'}
+            onChange={() => onSelect(candidate)}
+          />
+          {String(candidate.value.description ?? candidate.value.meaning ?? candidate.label)}
+        </label>
+      ))}
+      {choices.data?.next && (
+        <Button onClick={() => setAfter(choices.data?.next ?? '')}>
+          {t('registry.moreAlternatives')}
+        </Button>
+      )}
+      {after && <Button onClick={() => setAfter('')}>{t('registry.first')}</Button>}
+    </fieldset>
+  );
+}
+
+function DecisionHistory({ projectId, id }: { projectId: string; id: string }) {
+  const { t } = useTranslation('review');
+  const [after, setAfter] = useState('');
+  const history = useQuery({
+    queryKey: ['knowledge-review-history', projectId, id, after],
+    queryFn: () =>
+      request<{ items: Decision[]; next: string | null }>(
+        `${base(projectId)}/cases/${id}/history?after=${encodeURIComponent(after)}`,
+      ),
+  });
+  return (
+    <details>
+      <summary>{t('registry.history')}</summary>
+      <ul>
+        {history.data?.items.map((item) => (
+          <li key={item.id}>
+            {item.by}: {item.reason}
+          </li>
+        ))}
+      </ul>
+      {history.isError && <p role="alert">{String(history.error)}</p>}
+      <Button disabled={!history.data?.next} onClick={() => setAfter(history.data?.next ?? '')}>
+        {t('registry.next')}
+      </Button>
+      {after && <Button onClick={() => setAfter('')}>{t('registry.first')}</Button>}
+    </details>
+  );
+}

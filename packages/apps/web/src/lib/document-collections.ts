@@ -84,6 +84,7 @@ export function proposalState(
   return known?.state ?? 'new';
 }
 export type ProposalPage = {
+  review_registry?: boolean;
   items: BundleProposal[];
   total: number;
   import?: CollectionImport;

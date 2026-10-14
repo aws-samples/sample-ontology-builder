@@ -244,6 +244,7 @@ class DocumentPipeline:
     languages: Callable[[str], tuple[str, ...]] = lambda _: STORED_LANGUAGES
     material_purpose: Callable[[str, str], str] = lambda _project, _document: ""
     on_ready: Callable[[str, str], None] | None = None
+    expansion: Any = None
     summary_invoke: OverviewInvoke | None = None
     render_office: Callable[[Document, int], OfficeRender] | None = None
     # Puts the version's search vectors; what the record is to say of their index.
@@ -1033,9 +1034,13 @@ class DocumentPipeline:
             self.graph_loader(
                 document.project_id, document.id, graph_key(document, version), version
             )
+        if self.expansion is not None:
+            self.expansion.document(document, analysis)
         changes = (
             []
-            if document.source or self.material_purpose(document.project_id, document.id)
+            if document.source
+            or self.material_purpose(document.project_id, document.id)
+            or (self.expansion is not None and self.expansion.mode == "review")
             else self._propose(document, analysis, self._snapshot(document.project_id))
         )
         # All pieces and their combined material are published before this run is removed.

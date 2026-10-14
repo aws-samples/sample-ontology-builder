@@ -44,6 +44,7 @@ from adapters.persistence.document_store import (
     S3DocumentFiles,
 )
 from adapters.persistence.document_vectors import VectorDelete, VectorPut
+from adapters.persistence.expansion_store import DynamoExpansionRepository
 from adapters.persistence.identifier_store import DynamoIdentifierRepository
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from adapters.persistence.project_deletion import DynamoRecords, S3Prefixes, SharedQueryResults
@@ -69,6 +70,8 @@ from application.documents.document_pipeline import DocumentPipeline
 from application.documents.document_queue import QueueJob, QueueTurns
 from application.documents.document_search import DocumentSearch
 from application.documents.document_vectors import VectorIndex
+from application.knowledge.expansion_intake import ExpansionIntake
+from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.knowledge_store import DecisionRefused, discard_version, promote_version
 from application.knowledge.translation import TRANSLATE_ROUNDS, Translation
 from application.projects.csv_import import CsvImportPipeline
@@ -125,6 +128,21 @@ logs.configure()
 
 
 @cache
+def _expansion() -> ExpansionIntake | None:
+    settings = get_settings()
+    if settings.knowledge_review_mode == "legacy":
+        return None
+    return ExpansionIntake(
+        ExpansionRegistry(
+            DynamoExpansionRepository(settings.table_name),
+            S3ArtifactStore(settings.artifact_bucket),
+        ),
+        settings.knowledge_review_mode,
+        DynamoIdentifierRepository(settings.table_name),
+    )
+
+
+@cache
 def _analysis() -> Pipeline:
     settings = get_settings()
     return Pipeline(
@@ -136,6 +154,7 @@ def _analysis() -> Pipeline:
         interpret_fn=interpret_with_bedrock,
         knowledge=DynamoKnowledgeRepository(settings.table_name),
         identifiers=DynamoIdentifierRepository(settings.table_name),
+        expansion=_expansion(),
         semantics_budget_share=settings.semantics_budget_share,
         questions=DynamoQuestionRepository(
             settings.table_name, S3ArtifactStore(settings.artifact_bucket)
@@ -254,6 +273,7 @@ def _collections() -> Collections:
         S3ArtifactStore(settings.artifact_bucket),
         DynamoChangeRepository(settings.table_name),
         analysis_profile=settings.llm_model_id,
+        expansion=_expansion(),
         queue=_queue(),
         drop_vectors=_document_search().forget,
     )
@@ -290,6 +310,7 @@ def _documents() -> DocumentPipeline:
         files=S3DocumentFiles(settings.document_bucket),
         artifacts=S3ArtifactStore(settings.artifact_bucket),
         knowledge=DynamoKnowledgeRepository(settings.table_name),
+        expansion=_expansion(),
         changes=DynamoChangeRepository(settings.table_name),
         model_id=settings.llm_model_id,
         read_fn=read_with_bedrock(settings.llm_model_id),

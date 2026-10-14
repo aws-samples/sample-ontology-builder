@@ -548,3 +548,15 @@ def delete_document(
     files.delete_prefix(document_prefix(project_id, document_id))
     if request.app.state.document_graph_loader:
         request.app.state.document_graph_loader(project_id, document_id, None)
+    if getattr(request.app.state, "expansion_registry", None) is not None:
+        from application.knowledge.expansion_evidence import ExpansionEvidence
+        from knoria_api.knowledge_evidence import service as evidence_service
+
+        try:
+            ExpansionEvidence(
+                request.app.state.expansion_registry, evidence_service(request)
+            ).refresh_document(project_id, document_id)
+        except Exception:
+            # Withdrawal is already committed. The evidence reader independently
+            # exposes missing support; a review-index retry must not undo deletion.
+            log.exception("document review index refresh failed")

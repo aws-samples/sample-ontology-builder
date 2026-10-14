@@ -145,6 +145,7 @@ def accept_proposal(
     projects: ProjectRepo,
     chats: Chats,
     changes: Changes,
+    request: Request,
 ) -> KnowledgeChat:
     """Send the proposal for review: its new changes become a pending change set, the
     ones it replaces are withdrawn, and the ones it applies keep waiting."""
@@ -153,20 +154,35 @@ def accept_proposal(
     _, proposal = _proposal(chat, index)
     if proposal.decided:
         return chat
+    intake = getattr(request.app.state, "expansion_intake", None)
+    unified = intake is not None and intake.mode == "review"
+    if unified:
+        require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
+        if proposal.applies or proposal.replaces:
+            raise HTTPException(409, "기존 변경의 적용·철회는 해당 검토 화면에서 처리하세요.")
     withdrawn = _withdrawn(changes, chat, proposal, principal.sub, role)
     change = _new_set(chat, proposal, principal.sub)
+    if change and intake is not None:
+        intake.conversation(
+            project_id,
+            chat_id,
+            change.changes,
+            change.base_version,
+            principal.sub,
+            str(index),
+        )
     with decided(changes, withdrawn) as claims:
         for made in withdrawn:
             written(changes, made, claims[made.id])
             claims.pop(made.id)
-    if change:
+    if change and not unified:
         changes.put(change)
     return _recorded(
         chats,
         chat,
         index,
         proposal.model_copy(
-            update={"decided": "review", "change_id": change.id if change else None}
+            update={"decided": "review", "change_id": change.id if change and not unified else None}
         ),
     )
 
@@ -192,6 +208,9 @@ def apply_proposal(
     _, proposal = _proposal(chat, index)
     if proposal.decided:
         return chat
+    intake = getattr(request.app.state, "expansion_intake", None)
+    if intake is not None and intake.mode == "review" and proposal.changes:
+        raise HTTPException(409, "제안을 검토함으로 보낸 뒤 정의와 근거를 확인해 주세요.")
     withdrawn = _withdrawn(changes, chat, proposal, principal.sub, role)
     waiting = sorted(
         (pending_set(changes, project_id, i) for i in dict.fromkeys(proposal.applies)),

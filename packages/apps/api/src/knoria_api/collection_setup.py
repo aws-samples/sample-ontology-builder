@@ -27,6 +27,7 @@ def _reads(app: FastAPI, settings: Settings, records: Any) -> None:
         state.artifacts,
         getattr(state, "knowledge_changes", None),
         analysis_profile=settings.llm_model_id,
+        expansion=getattr(state, "expansion_intake", None),
     )
     state.document_reads = VisibleDocuments(state.documents, state.document_collection_records)
     state.document_search.documents = state.document_reads

@@ -18,6 +18,7 @@ import {
   type DocumentCollection,
   type SkippedFile,
 } from '../../lib/document-collections';
+import { KnowledgeReviewInbox } from '../project/KnowledgeReviewInbox';
 import { documentProgress } from '../../lib/documents';
 import { keys } from '../../lib/query-keys';
 import { liveInterval } from '../../lib/realtime';
@@ -755,6 +756,8 @@ function CollectionProposals({
       onChanged();
     },
   });
+  if (list.data?.review_registry)
+    return <KnowledgeReviewInbox projectId={projectId} canEdit={canEdit} />;
   if (list.isError) return <LoadError error={list.error} onRetry={() => void list.refetch()} />;
   return (
     <div>

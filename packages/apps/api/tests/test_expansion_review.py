@@ -1,0 +1,363 @@
+from datetime import UTC, datetime
+
+import pytest
+
+from core.knowledge.edit import TermAdd
+from core.knowledge.model import TermKnowledge
+
+
+@pytest.fixture
+def expansion_world(app, client, as_user):
+    from packages.apps.api.tests.test_knowledge_evidence import world
+
+    kept = world.__wrapped__(app, client, as_user)
+    document = kept.document("source")
+    registry = app.state.expansion_registry
+
+    def observe(meaning="Active in seven days", run="r1"):
+        return registry.observe(
+            kept.project,
+            TermAdd(
+                term=TermKnowledge(
+                    term="Active customer",
+                    meaning=meaning,
+                    source=f"document:{document.id}",
+                    added_by="alice",
+                    added_at=datetime(2026, 10, 1, tzinfo=UTC),
+                )
+            ),
+            source_kind="document",
+            source_id=document.id,
+            content_version="1",
+            locator="statement-1",
+            extractor="test",
+            run_id=run,
+            knowledge_version=1,
+            references=[f"document:{document.id}#analysis-1/segment-0"],
+        )
+
+    return kept, observe
+
+
+def selected(candidate):
+    return [
+        {
+            "id": candidate.id,
+            "semantic_revision": candidate.semantic_revision,
+            "support_revision": candidate.support_revision,
+        }
+    ]
+
+
+def test_review_preserves_sources_and_publishes_only_after_impact_confirmation(
+    expansion_world,
+    app,
+    client,
+    as_user,
+):
+    world, observe = expansion_world
+    candidate = observe()
+    base = f"/projects/{world.project}/knowledge/review"
+    detail = client.get(base + f"/cases/{candidate.case_id}", headers=as_user("alice"))
+    assert detail.status_code == 200, detail.text
+    prepared = client.post(
+        base + f"/cases/{candidate.case_id}/decisions",
+        headers=as_user("alice"),
+        json={
+            "revision": detail.json()["case"]["revision"],
+            "selected": selected(candidate),
+            "action": "adopt",
+            "reason": "Use this definition",
+            "operation_id": "op1",
+        },
+    )
+    assert prepared.status_code == 200, prepared.text
+    decision = prepared.json()
+    assert world.state.knowledge.pointer(world.project) == 1
+    assert world.state.knowledge_changes.pending(world.project) == []
+    impact = client.get(base + f"/decisions/{decision['id']}/impact", headers=as_user("alice"))
+    assert impact.status_code == 200, impact.text
+    applied = client.post(
+        base + f"/decisions/{decision['id']}/apply",
+        headers=as_user("alice"),
+        json={key: impact.json()[key] for key in ("base_version", "impact_token")},
+    )
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["state"] == "applied"
+    assert world.snapshot().terms[0].meaning == "Active in seven days"
+    assert world.report(needs_review=False)["definitions"][0]["ownership"] == "document"
+    removed = client.delete(
+        f"/projects/{world.project}/documents/source",
+        headers=as_user("alice"),
+    )
+    assert removed.status_code == 204, removed.text
+    reopened = client.get(base + f"/cases/{candidate.case_id}", headers=as_user("alice")).json()
+    assert reopened["case"]["state"] == "open"
+    assert world.snapshot().terms[0].meaning == "Active in seven days"
+
+
+def test_new_alternative_invalidates_prepared_decision(expansion_world, client, as_user):
+    world, observe = expansion_world
+    candidate = observe()
+    base = f"/projects/{world.project}/knowledge/review"
+    prepared = client.post(
+        base + f"/cases/{candidate.case_id}/decisions",
+        headers=as_user("alice"),
+        json={
+            "revision": 1,
+            "selected": selected(candidate),
+            "action": "adopt",
+            "reason": "First definition",
+            "operation_id": "op1",
+        },
+    ).json()
+    impact = client.get(
+        base + f"/decisions/{prepared['id']}/impact", headers=as_user("alice")
+    ).json()
+    observe("Active in thirty days", "r2")
+    refused = client.post(
+        base + f"/decisions/{prepared['id']}/apply",
+        headers=as_user("alice"),
+        json={key: impact[key] for key in ("base_version", "impact_token")},
+    )
+    assert refused.status_code == 409, refused.text
+    assert world.state.knowledge.pointer(world.project) == 1
+
+
+def test_rejection_memory_survives_support_addition_and_retry_is_idempotent(
+    expansion_world,
+    client,
+    as_user,
+):
+    world, observe = expansion_world
+    candidate = observe()
+    base = f"/projects/{world.project}/knowledge/review"
+    payload = {
+        "revision": 1,
+        "selected": selected(candidate),
+        "action": "reject",
+        "reason": "Not our definition",
+        "operation_id": "same-request",
+    }
+    first = client.post(
+        base + f"/cases/{candidate.case_id}/decisions", headers=as_user("alice"), json=payload
+    )
+    assert first.status_code == 200, first.text
+    again = client.post(
+        base + f"/cases/{candidate.case_id}/decisions", headers=as_user("alice"), json=payload
+    )
+    assert again.json()["id"] == first.json()["id"]
+    assert observe(run="r2").status == "rejected"
+    assert client.get(base + "/cases", headers=as_user("alice")).json()["items"] == []
+
+
+def test_counterevidence_arriving_at_activation_is_atomically_refused(
+    expansion_world,
+    client,
+    as_user,
+    monkeypatch,
+):
+    world, observe = expansion_world
+    candidate = observe()
+    base = f"/projects/{world.project}/knowledge/review"
+    decision = client.post(
+        base + f"/cases/{candidate.case_id}/decisions",
+        headers=as_user("alice"),
+        json={
+            "revision": 1,
+            "selected": selected(candidate),
+            "action": "adopt",
+            "reason": "Reviewed",
+            "operation_id": "race",
+        },
+    ).json()
+    reading = client.get(
+        base + f"/decisions/{decision['id']}/impact", headers=as_user("alice")
+    ).json()
+    activate = world.state.knowledge.activate
+
+    def raced(version, replaces):
+        observe("Active in thirty days", "late")
+        return activate(version, replaces)
+
+    monkeypatch.setattr(world.state.knowledge, "activate", raced)
+    response = client.post(
+        base + f"/decisions/{decision['id']}/apply",
+        headers=as_user("alice"),
+        json={key: reading[key] for key in ("base_version", "impact_token")},
+    )
+    assert response.status_code == 409, response.text
+    assert world.state.knowledge.pointer(world.project) == 1
+    assert world.state.knowledge_changes.pending(world.project) == []
+
+
+def test_new_alternative_can_be_reviewed_after_invalidating_a_prepared_choice(
+    expansion_world,
+    app,
+    client,
+    as_user,
+):
+    world, observe = expansion_world
+    candidate = observe()
+    decisions = app.state.expansion_decisions
+    from application.knowledge.expansion_models import ReviewedCandidate
+
+    first = decisions.prepare(
+        world.project,
+        candidate.case_id,
+        1,
+        [ReviewedCandidate(**selected(candidate)[0])],
+        "adopt",
+        "First",
+        "alice",
+        "first",
+        world.snapshot(),
+        0,
+    )
+    alternative = observe("Active in thirty days", "r2")
+    case = app.state.expansion_registry.review(world.project, candidate.case_id)
+    assert case.state == "open"
+    response = client.post(
+        f"/projects/{world.project}/knowledge/review/cases/{case.id}/decisions",
+        headers=as_user("alice"),
+        json={
+            "revision": case.revision,
+            "selected": selected(alternative),
+            "action": "adopt",
+            "reason": "Review new definition",
+            "operation_id": "second",
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["id"] != first.id
+
+
+def test_relation_requires_one_current_definition_per_missing_concept(
+    expansion_world,
+    app,
+    client,
+    as_user,
+):
+    from core.knowledge.edit import ConceptAdd, RelationTypeAdd
+    from core.knowledge.model import RelationType
+
+    world, _ = expansion_world
+    registry = app.state.expansion_registry
+
+    def observe(change, run):
+        return registry.observe(
+            world.project,
+            change,
+            source_kind="person",
+            source_id="alice",
+            content_version="1",
+            locator=run,
+            extractor="test",
+            run_id=run,
+            knowledge_version=1,
+        )
+
+    person = observe(ConceptAdd(name="person", label="Person", description="A human"), "p1")
+    alternate = observe(ConceptAdd(name="person", label="Person", description="An employee"), "p2")
+    organization = observe(
+        ConceptAdd(name="organization", label="Organization", description="Employer"), "o"
+    )
+    relation = observe(
+        RelationTypeAdd(
+            relation=RelationType(
+                name="works_for",
+                label="Works for",
+                domain="person",
+                range="organization",
+                description="Employment",
+            )
+        ),
+        "r",
+    )
+    base = f"/projects/{world.project}/knowledge/review"
+    payload = {
+        "revision": 1,
+        "selected": selected(relation),
+        "action": "adopt",
+        "reason": "Employment relationship",
+        "operation_id": "relation",
+    }
+    missing = client.post(
+        base + f"/cases/{relation.case_id}/decisions", headers=as_user("alice"), json=payload
+    )
+    assert missing.status_code == 422
+    for candidate in (person, organization):
+        choice = selected(candidate)[0]
+        choice["case_revision"] = registry.review(world.project, candidate.case_id).revision
+        payload["selected"].append(choice)
+    # Two alternative definitions cannot silently collapse into one prerequisite.
+    duplicate = dict(
+        payload, selected=[*payload["selected"], dict(selected(alternate)[0], case_revision=2)]
+    )
+    refused = client.post(
+        base + f"/cases/{relation.case_id}/decisions", headers=as_user("alice"), json=duplicate
+    )
+    assert refused.status_code == 422, refused.text
+    prepared = client.post(
+        base + f"/cases/{relation.case_id}/decisions", headers=as_user("alice"), json=payload
+    )
+    assert prepared.status_code == 200, prepared.text
+    id = prepared.json()["id"]
+    impact = client.get(base + f"/decisions/{id}/impact", headers=as_user("alice"))
+    assert impact.status_code == 200, impact.text
+    applied = client.post(
+        base + f"/decisions/{id}/apply",
+        headers=as_user("alice"),
+        json={key: impact.json()[key] for key in ("base_version", "impact_token")},
+    )
+    assert applied.status_code == 200, applied.text
+    assert len(world.snapshot().concepts) == 2 and len(world.snapshot().relation_types) == 1
+    repeated = client.post(
+        base + f"/decisions/{id}/apply",
+        headers=as_user("alice"),
+        json={key: impact.json()[key] for key in ("base_version", "impact_token")},
+    )
+    assert repeated.status_code == 200 and world.state.knowledge.pointer(world.project) == 2
+
+
+def test_failed_apply_releases_own_lease_for_retry(
+    expansion_world, app, client, as_user, monkeypatch
+):
+    world, observe = expansion_world
+    candidate = observe()
+    base = f"/projects/{world.project}/knowledge/review"
+    prepared = client.post(
+        base + f"/cases/{candidate.case_id}/decisions",
+        headers=as_user("alice"),
+        json={
+            "revision": 1,
+            "selected": selected(candidate),
+            "action": "adopt",
+            "reason": "Valid",
+            "operation_id": "retry",
+        },
+    ).json()
+    impact = client.get(
+        base + f"/decisions/{prepared['id']}/impact", headers=as_user("alice")
+    ).json()
+    from application.knowledge.knowledge_store import VersionConflict
+
+    activate = app.state.knowledge.activate
+
+    def fail(*args, **kwargs):
+        raise VersionConflict("Temporary race")
+
+    monkeypatch.setattr(app.state.knowledge, "activate", fail)
+    body = {key: impact[key] for key in ("base_version", "impact_token")}
+    response = client.post(
+        base + f"/decisions/{prepared['id']}/apply", headers=as_user("alice"), json=body
+    )
+    assert response.status_code == 409, response.text
+    assert (
+        app.state.expansion_registry.records.get(world.project, "APPLY#" + prepared["id"]) is None
+    )
+    monkeypatch.setattr(app.state.knowledge, "activate", activate)
+    retry = client.post(
+        base + f"/decisions/{prepared['id']}/apply", headers=as_user("alice"), json=body
+    )
+    assert retry.status_code == 200, retry.text

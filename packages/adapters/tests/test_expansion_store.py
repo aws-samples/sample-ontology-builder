@@ -1,0 +1,109 @@
+from datetime import UTC, datetime
+
+import boto3
+import pytest
+from moto import mock_aws
+
+from adapters.persistence.expansion_store import DynamoExpansionRepository
+from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+from application.artifacts import InMemoryArtifactStore
+from application.knowledge.expansion_registry import ExpansionRegistry
+from application.knowledge.expansion_store import ExpansionConflict, InMemoryExpansionRepository
+from application.knowledge.knowledge_store import KnowledgeVersion, VersionConflict
+from core.knowledge.edit import TermAdd
+from core.knowledge.model import TermKnowledge
+
+
+@pytest.fixture(params=["memory", "dynamo"])
+def repository(request, monkeypatch):
+    if request.param == "memory":
+        yield InMemoryExpansionRepository()
+        return
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
+    with mock_aws():
+        boto3.client("dynamodb").create_table(
+            TableName="expansion",
+            BillingMode="PAY_PER_REQUEST",
+            AttributeDefinitions=[
+                {"AttributeName": key, "AttributeType": "S"} for key in ("PK", "SK")
+            ],
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+        )
+        yield DynamoExpansionRepository("expansion")
+
+
+def test_rows_are_project_scoped_and_conditional_updates_are_atomic(repository):
+    repository.transact("p", {"a": None, "b": None}, {"a": {"n": 1}, "b": {"n": 1}})
+    assert repository.get("other", "a") is None
+    with pytest.raises(ExpansionConflict):
+        repository.transact("p", {"a": 2, "b": 1}, {"a": {"n": 2}, "b": {"n": 2}})
+    assert repository.get("p", "b").data == {"n": 1}
+    repository.transact("p", {"a": 1}, {"a": {"n": 2}})
+    assert repository.get("p", "a").revision == 2
+
+
+def test_replayed_observations_do_not_duplicate_candidates_or_sources(repository):
+    registry = ExpansionRegistry(repository, InMemoryArtifactStore())
+    change = TermAdd(
+        term=TermKnowledge(
+            term="Customer",
+            meaning="Account holder",
+            source="document:d",
+            added_by="u",
+            added_at=datetime(2026, 1, 1, tzinfo=UTC),
+        )
+    )
+
+    def observe(source):
+        return registry.observe(
+            "p",
+            change,
+            source_kind="document",
+            source_id=source,
+            content_version="1",
+            locator="statement",
+            extractor="v1",
+            run_id="r",
+            knowledge_version=1,
+        )
+
+    a, b = observe("a"), observe("b")
+    assert a.id == b.id
+    assert observe("a").supports == 2
+    cases, _ = registry.cases("p")
+    assert len(cases) == 1
+    first, following = registry.supports("p", a.id, limit=1, at=1)
+    assert len(first) == 1 and following is None
+
+
+def test_dynamo_publication_checks_registry_generation_in_the_pointer_transaction(repository):
+    if not isinstance(repository, DynamoExpansionRepository):
+        pytest.skip("DynamoDB activation integration")
+    repository.transact("p", {"SEMANTIC": None}, {"SEMANTIC": {}})
+    knowledge = DynamoKnowledgeRepository("expansion")
+    version = KnowledgeVersion(
+        project_id="p",
+        version=1,
+        created_at=datetime.now(UTC),
+        origin="test",
+        applied="approved",
+        snapshot_key="snapshot",
+        ontology_key="ontology",
+        mapping_key="mapping",
+        tables=0,
+        joins=0,
+        metrics=0,
+        valid_metrics=0,
+        source_revision=0,
+        registry_revision=1,
+    )
+    knowledge.claim(version)
+    repository.transact("p", {"SEMANTIC": 1}, {"SEMANTIC": {}})
+    with pytest.raises(VersionConflict):
+        knowledge.activate(version, None)
+    assert knowledge.pointer("p") is None
+    knowledge.activate(version.model_copy(update={"registry_revision": 2}), None)
+    assert knowledge.pointer("p") == 1

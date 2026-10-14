@@ -231,6 +231,7 @@ class Pipeline:
     # Separate, optional observation records. Older runs and workers need none.
     progress: ProgressRepository | None = None
     identifiers: IdentifierRepository | None = None
+    expansion: Any = None
 
     def _report(self, run: AnalysisRun) -> Reporter:
         return Reporter(self.progress, run.project_id, run.id)
@@ -785,6 +786,8 @@ class Pipeline:
             break
         if unverified:
             log.warning("verify.unverified %s", json.dumps(unverified, sort_keys=True))
+        if self.expansion is not None:
+            self.expansion.analysis(snapshot, run.id, run.source_id)
         if version.status == "candidate":
             self._supersede(run, version.version)
         elif (

@@ -1301,6 +1301,7 @@ def _write() -> dict[str, Any]:
     context_revision = _source_context(artifacts, key)
     identifiers = _identifier_fixture()
     return {
+        "expansion": _expansion_fixture(),
         "identifiers": identifiers,
         "source_checks": source_checks,
         "context_revision": context_revision,
@@ -1311,6 +1312,43 @@ def _write() -> dict[str, Any]:
         "evaluation": evaluation,
         "plan": {"columns": planned.columns, "note_codes": [n.code for n in planned.notes]},
     }
+
+
+def _expansion_fixture() -> dict[str, Any]:
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.expansion_store import DynamoExpansionRepository
+    from application.knowledge.expansion_decisions import ExpansionDecisions
+    from application.knowledge.expansion_models import ReviewedCandidate
+    from application.knowledge.expansion_registry import ExpansionRegistry
+    from application.knowledge.identifier_manifest import empty_snapshot
+    from core.knowledge.edit import ConceptAdd
+
+    project = PROJECT + "-expansion"
+    registry = ExpansionRegistry(DynamoExpansionRepository(TABLE), S3ArtifactStore(BUCKET))
+    candidate = registry.observe(
+        project,
+        ConceptAdd(name="customer", label="Customer", description="Account holder"),
+        source_kind="person",
+        source_id=USER,
+        content_version="1",
+        locator="definition",
+        extractor="rollback",
+        run_id="1",
+        knowledge_version=0,
+    )
+    decision = ExpansionDecisions(registry).prepare(
+        project,
+        candidate.case_id,
+        1,
+        [ReviewedCandidate(id=candidate.id, semantic_revision=1, support_revision=1)],
+        "adopt",
+        "Prepared for review, not published",
+        USER,
+        "rollback",
+        empty_snapshot(project),
+        0,
+    )
+    return {"project": project, "changes": decision.changesets}
 
 
 def _identifier_fixture() -> dict[str, Any] | None:
@@ -2383,6 +2421,15 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         assert str(graph.value(table_class(asset, info["table"]), KN.physicalTable)) == "db.users"
         return "schema 3, mapping 5, scoped entities and physical SQL read; registry records remain"
 
+    def private_review() -> str:
+        from adapters.persistence.change_store import DynamoChangeRepository
+
+        data = written["expansion"]
+        repo = DynamoChangeRepository(TABLE)
+        assert repo.pending(data["project"]) == []
+        assert all(repo.get(data["project"], id) is None for id in data["changes"])
+        return "prepared review drafts are not exposed as legacy pending changes"
+
     return [
         ("question", question),
         ("question kept in S3", large_question),
@@ -2393,6 +2440,11 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ("steward chat + transcript", steward_chat),
         ("change set", change_set),
         ("remembered exclusion", remembered_rejection),
+        *(
+            [("private review drafts stay private", private_review)]
+            if written.get("expansion")
+            else []
+        ),
         ("verified query", verified_query),
         ("document", document),
         ("document failed mid-summary", failed_document),
