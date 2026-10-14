@@ -2,6 +2,38 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/knowledge';
 
 export default {
+  evidence: {
+    unknownSource: 'Source needs checking',
+    analysis: 'Analysis v{{version}}',
+    title: 'Review document evidence',
+    note: 'Deleting or excluding a document preserves published knowledge. Review remaining evidence and definitions to confirm personally.',
+    showAll: 'Include supported and personally confirmed definitions',
+    refresh: 'Refresh',
+    loading: 'Checking evidence…',
+    incomplete:
+      'Some historical records cannot establish authorship. These definitions are not assumed to be personally authored.',
+    empty: 'No items to review.',
+    more: 'More items',
+    moreSources: 'More evidence',
+    counts: '{{available}} available citations / {{total}} total citations',
+    question:
+      'The document evidence is unavailable. Do you want to personally confirm and retain this business definition?',
+    reason: 'Reason for confirming',
+    retain: 'Personally confirm this definition',
+    status: {
+      supported: 'Evidence available',
+      personal: 'Personally confirmed definition',
+      needs_review: 'No document evidence · review needed',
+      unverified: 'Authorship and evidence need checking',
+    },
+    source: {
+      available: 'Available',
+      withdrawn: 'Document deleted',
+      excluded: 'Excluded from collection',
+      missing: 'Source missing',
+      unverified: 'Analysis evidence unverified',
+    },
+  },
   change: {
     nameTo: 'name → {{label}}',
     descriptionEdited: 'description edited',

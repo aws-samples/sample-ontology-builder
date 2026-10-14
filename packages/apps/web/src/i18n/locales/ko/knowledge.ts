@@ -1,4 +1,35 @@
 export default {
+  evidence: {
+    unknownSource: '출처 확인 필요',
+    analysis: '분석 v{{version}}',
+    title: '원문 근거 검토',
+    note: '문서를 삭제하거나 묶음에서 제외해도 반영된 지식은 유지됩니다. 남은 근거와 직접 확정할 정의를 확인하세요.',
+    showAll: '유효한 근거와 직접 확정한 정의도 보기',
+    refresh: '다시 확인',
+    loading: '근거를 확인하고 있습니다.',
+    incomplete:
+      '일부 과거 기록으로는 정의의 작성 경위를 확인할 수 없습니다. 직접 작성된 정의로 추정하지 않습니다.',
+    empty: '검토할 항목이 없습니다.',
+    more: '다음 항목',
+    moreSources: '근거 더 보기',
+    counts: '현재 유효한 인용 {{available}} / 전체 인용 {{total}}',
+    question: '원문 근거를 확인할 수 없습니다. 현재 정의를 업무 정의로 직접 확정해 유지할까요?',
+    reason: '직접 확정하는 이유',
+    retain: '현재 정의를 직접 확정',
+    status: {
+      supported: '유효한 근거 있음',
+      personal: '사용자가 직접 확정한 정의',
+      needs_review: '원문 근거 없음 · 재검토 필요',
+      unverified: '작성 경위와 근거 확인 필요',
+    },
+    source: {
+      available: '유효',
+      withdrawn: '문서 삭제됨',
+      excluded: '묶음에서 제외됨',
+      missing: '원문 없음',
+      unverified: '분석 근거 확인 불가',
+    },
+  },
   change: {
     nameTo: '이름 → {{label}}',
     descriptionEdited: '설명 수정',

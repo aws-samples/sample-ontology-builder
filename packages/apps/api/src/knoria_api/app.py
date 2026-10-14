@@ -129,6 +129,7 @@ from knoria_api import (
     knowledge,
     knowledge_changes,
     knowledge_chat,
+    knowledge_evidence,
     knowledge_impact,
     projects,
     question_progress,
@@ -206,6 +207,7 @@ def create_app(
         app.state.knowledge_changes = InMemoryChangeRepository()
         app.state.knowledge_chats = InMemoryChatRepository()
         app.state.documents = InMemoryDocumentRepository()
+        app.state.documents.source_epoch = app.state.knowledge.source_epoch
         app.state.verified = InMemoryVerifiedRepository()
     realtime.attach(app, settings)
     # A job past its deadline reads as failed wherever it is read from here (deadlines.py).
@@ -560,6 +562,7 @@ def create_app(
     agent_setup.attach(app, settings)
     app.include_router(agent_turns.router)
     app.include_router(knowledge_changes.router)
+    app.include_router(knowledge_evidence.router)
     app.include_router(knowledge_chat.router)
     app.include_router(knowledge_impact.router)
     app.include_router(evaluations.router)

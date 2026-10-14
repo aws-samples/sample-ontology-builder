@@ -49,6 +49,8 @@ def attach(app: FastAPI, settings: Settings) -> None:
         if settings.table_name
         else InMemoryCollectionRepository()
     )
+    if isinstance(records, InMemoryCollectionRepository):
+        records.source_epoch = app.state.knowledge.source_epoch
     _reads(app, settings, records)
     state = app.state
     if settings.document_collection_state_machine_arn:

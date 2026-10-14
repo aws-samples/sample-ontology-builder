@@ -2,6 +2,38 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/knowledge';
 
 export default {
+  evidence: {
+    unknownSource: '出典の確認が必要',
+    analysis: '分析 v{{version}}',
+    title: '原文の根拠を確認',
+    note: '文書の削除や資料群からの除外後も、反映済みの知識は維持されます。残った根拠と直接確定する定義を確認してください。',
+    showAll: '根拠がある定義と直接確定した定義も表示',
+    refresh: '再確認',
+    loading: '根拠を確認しています。',
+    incomplete:
+      '一部の過去の記録では定義の作成経緯を確認できません。利用者が直接作成したものとは推定しません。',
+    empty: '確認する項目はありません。',
+    more: '次の項目',
+    moreSources: '根拠をさらに表示',
+    counts: '有効な引用 {{available}} / 全引用 {{total}}',
+    question:
+      '原文の根拠を確認できません。現在の定義を業務上の定義として直接確定し、維持しますか？',
+    reason: '直接確定する理由',
+    retain: '現在の定義を直接確定',
+    status: {
+      supported: '有効な根拠あり',
+      personal: '利用者が直接確定した定義',
+      needs_review: '原文の根拠なし・再確認が必要',
+      unverified: '作成経緯と根拠の確認が必要',
+    },
+    source: {
+      available: '有効',
+      withdrawn: '文書削除済み',
+      excluded: '資料群から除外済み',
+      missing: '原文なし',
+      unverified: '分析の根拠を確認できません',
+    },
+  },
   change: {
     nameTo: '名前 → {{label}}',
     descriptionEdited: '説明を修正',

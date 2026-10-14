@@ -12,6 +12,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import IO, Protocol
 
+from application.knowledge.source_epoch import SourceEpoch
 from core.documents.model import Document, DocumentAnalysis, Segment
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -105,6 +106,12 @@ class DocumentRepository(Protocol):
         """Newest first."""
 
     def delete(self, project_id: str, document_id: str) -> None: ...
+    def withdraw(self, document: Document) -> Document:
+        """Hide a document before purging it, atomically advancing source revision."""
+        ...
+
+    def withdrawn(self, project_id: str, document_id: str) -> Document | None: ...
+    def withdrawn_list(self, project_id: str) -> builtins.list[Document]: ...
     def add_extracted(
         self,
         project_id: str,
@@ -128,6 +135,8 @@ class InMemoryDocumentRepository:
     a stand-in that fails it is wrong, not the store."""
 
     def __init__(self) -> None:
+        self.source_epoch = SourceEpoch()
+        self._withdrawn: dict[tuple[str, str], Document] = {}
         self._items: dict[tuple[str, str], Document] = {}
         self._batches: dict[tuple[str, str], set[int]] = {}
         self._lock = threading.Lock()
@@ -135,7 +144,7 @@ class InMemoryDocumentRepository:
     def put_new(self, document: Document) -> bool:
         with self._lock:
             key = (document.project_id, document.id)
-            if key in self._items:
+            if key in self._items or key in self._withdrawn:
                 return False
             self._items[key] = document.model_copy(deep=True)
             return True
@@ -143,6 +152,8 @@ class InMemoryDocumentRepository:
     def put(self, document: Document) -> None:
         with self._lock:
             key = (document.project_id, document.id)
+            if key in self._withdrawn:
+                raise DocumentBusy(document.id)
             kept = self._items.get(key)
             counted = kept.extracted if kept else document.extracted
             self._items[key] = document.model_copy(update={"extracted": counted})
@@ -196,6 +207,30 @@ class InMemoryDocumentRepository:
 
     def delete(self, project_id: str, document_id: str) -> None:
         self._items.pop((project_id, document_id), None)
+
+    def withdrawn(self, project_id: str, document_id: str) -> Document | None:
+        return self._withdrawn.get((project_id, document_id))
+
+    def withdrawn_list(self, project_id: str) -> builtins.list[Document]:
+        with self._lock:
+            return [d for (project, _), d in self._withdrawn.items() if project == project_id]
+
+    def withdraw(self, document: Document) -> Document:
+        key = (document.project_id, document.id)
+        with self.source_epoch.lock, self._lock:
+            if key in self._withdrawn:
+                return self._withdrawn[key]
+            current = self._items.get(key)
+            if (
+                current is None
+                or current.status == "processing"
+                or current.model_dump(exclude={"extracted"})
+                != document.model_dump(exclude={"extracted"})
+            ):
+                raise DocumentBusy(document.id)
+            self._withdrawn[key] = self._items.pop(key).model_copy(deep=True)
+            self.source_epoch.advance(document.project_id)
+            return self._withdrawn[key]
 
     def add_extracted(
         self,

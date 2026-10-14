@@ -19,9 +19,11 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from application.artifacts import ArtifactStore
+from application.knowledge import evidence as provenance
+from application.knowledge.source_epoch import SourceEpoch
 from core.knowledge.concepts import derive_concepts
 from core.knowledge.forms import settled
 from core.knowledge.model import SNAPSHOT_SCHEMA, STORED, KnowledgeSnapshot
@@ -92,6 +94,8 @@ class KnowledgeVersion(BaseModel):
     # The active version it was made from; None: the first, or published before this was.
     base_version: int | None = None
     decisions: list[VersionDecision] = []
+    source_revision: int | None = Field(default=None, exclude_if=lambda value: value is None)
+    evidence_key: str = Field(default="", exclude_if=lambda value: not value)
 
 
 class VersionConflict(Exception):
@@ -113,6 +117,7 @@ class StaleCandidate(DecisionRefused):
 
 
 class KnowledgeRepository(Protocol):
+    def source_revision(self, project_id: str) -> int: ...
     def active(self, project_id: str) -> KnowledgeVersion | None: ...
     def claim(self, version: KnowledgeVersion) -> None:
         """Record `version` if no version holds its number yet, or VersionConflict."""
@@ -181,6 +186,7 @@ def _unknown(model: BaseModel, at: str = "") -> list[str]:
 
 class InMemoryKnowledgeRepository:
     def __init__(self) -> None:
+        self.source_epoch = SourceEpoch()
         self._versions: dict[tuple[str, int], KnowledgeVersion] = {}
         self._active: dict[str, int] = {}
 
@@ -203,9 +209,16 @@ class InMemoryKnowledgeRepository:
         self._versions[(version.project_id, version.version)] = version
 
     def activate(self, version: KnowledgeVersion, replaces: int | None) -> None:
-        if self._active.get(version.project_id) != replaces:
-            raise VersionConflict(version.project_id)
-        self._active[version.project_id] = version.version
+        with self.source_epoch.lock:
+            if self._active.get(version.project_id) != replaces or (
+                version.source_revision is not None
+                and self.source_revision(version.project_id) != version.source_revision
+            ):
+                raise VersionConflict(version.project_id)
+            self._active[version.project_id] = version.version
+
+    def source_revision(self, project_id: str) -> int:
+        return self.source_epoch.read(project_id)
 
     def pointer(self, project_id: str) -> int | None:
         return self._active.get(project_id)
@@ -265,6 +278,8 @@ def publish_version(
     applied: str,
     replaces: int | None,
     candidate: bool = False,
+    evidence: provenance.EvidenceLedger | None = None,
+    source_revision: int | None = None,
 ) -> KnowledgeVersion:
     """Write `snapshot` as a new version (JSON, RDF, Ontop metadata) and make it active.
 
@@ -275,6 +290,9 @@ def publish_version(
 
     `candidate`: written the same way, made from `replaces`, but not made active.
     """
+    revision = knowledge.source_revision(snapshot.project_id)
+    if source_revision is not None and revision != source_revision:
+        raise VersionConflict(snapshot.project_id)
     active = knowledge.active(snapshot.project_id)
     if (active.version if active else None) != replaces:
         # Classifying stale output as a candidate must not bypass callers' rebase retry.
@@ -296,6 +314,7 @@ def publish_version(
         and previous is not None
         and active.version == replaces
         and _same(previous, snapshot)
+        and evidence is None
         # The same knowledge in a mapping of an older form is published again, in this
         # release's: its Ontop path reads the form it writes.
         and mapping_form(artifacts, active) == MAPPING_FORMAT
@@ -318,10 +337,25 @@ def publish_version(
         schema_version=required_schema,
         status="candidate" if candidate else "published",
         base_version=replaces,
+        source_revision=revision,
+        evidence_key=provenance.key(snapshot.project_id, snapshot.version),
     )
     # The number first: another publish of the same number stops here, before any file.
     knowledge.claim(version)
     try:
+        inherited = (
+            provenance.read(artifacts, snapshot.project_id, replaces)
+            if evidence is None and replaces is not None
+            else evidence
+        )
+        manifest = provenance.carry(inherited, snapshot)
+        if inherited is None and replaces is not None:
+            # The old version has no manifest. A reader must reconstruct its decision
+            # chain; an automatic publish cannot erase that lineage by caching "empty".
+            manifest.complete = False
+        artifacts.put_json(
+            provenance.key(snapshot.project_id, snapshot.version), manifest.model_dump_json()
+        )
         artifacts.put_json(version.snapshot_key, snapshot.model_dump_json())
         artifacts.put_json(
             version.ontology_key, ontology_graph(snapshot).serialize(format="turtle")
@@ -443,7 +477,10 @@ def promote_version(
             target.base_version,
             active.version,
         )
-    knowledge.activate(target, active.version if active else None)
+    knowledge.activate(
+        target.model_copy(update={"source_revision": knowledge.source_revision(project_id)}),
+        active.version if active else None,
+    )
     decision = VersionDecision(
         action="promote",
         by=by,

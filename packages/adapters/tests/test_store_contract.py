@@ -75,6 +75,125 @@ def later(minutes: int) -> datetime:
     return AT + timedelta(minutes=minutes)
 
 
+def source_stores(kind):
+    from adapters.persistence.document_collections import DynamoCollectionRepository
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from application.documents.collection_store import InMemoryCollectionRepository
+    from application.knowledge.knowledge_store import InMemoryKnowledgeRepository
+
+    documents = store(kind, InMemoryDocumentRepository, DynamoDocumentRepository)
+    knowledge = store(kind, InMemoryKnowledgeRepository, DynamoKnowledgeRepository)
+    collections = store(kind, InMemoryCollectionRepository, DynamoCollectionRepository)
+    if kind == "memory":
+        documents.source_epoch = knowledge.source_epoch
+        collections.source_epoch = knowledge.source_epoch
+    return documents, knowledge, collections
+
+
+def evidence_version(revision):
+    from application.knowledge.knowledge_store import KnowledgeVersion
+
+    return KnowledgeVersion(
+        project_id="p",
+        version=1,
+        created_at=AT,
+        origin="change:test",
+        applied="approved",
+        snapshot_key="snapshot",
+        ontology_key="ontology",
+        mapping_key="mapping",
+        tables=0,
+        joins=0,
+        metrics=0,
+        valid_metrics=0,
+        source_revision=revision,
+    )
+
+
+def test_document_withdrawal_is_atomic_with_source_revision_and_cannot_be_resurrected(kind):
+    from application.documents.document_store import DocumentBusy
+    from application.knowledge.knowledge_store import VersionConflict
+
+    documents, knowledge, _ = source_stores(kind)
+    document = Document(
+        id="d",
+        project_id="p",
+        name="d.md",
+        media_type="text/markdown",
+        uploaded_by="u",
+        uploaded_at=AT,
+        status="analyzed",
+        analysis_version=1,
+    )
+    documents.put(document)
+    version = evidence_version(knowledge.source_revision("p"))
+    knowledge.claim(version)
+    documents.withdraw(document)
+    assert documents.get("p", "d") is None
+    assert not documents.list("p")
+    assert documents.withdrawn("p", "d") == document
+    assert knowledge.source_revision("p") == 1
+    with pytest.raises(VersionConflict):
+        knowledge.activate(version, None)
+    assert knowledge.pointer("p") is None
+    documents.withdraw(document)
+    assert knowledge.source_revision("p") == 1
+    assert not documents.put_new(document)
+    with pytest.raises(DocumentBusy):
+        documents.put(document)
+    with pytest.raises(DocumentBusy):
+        documents.start(document, "analyzed", expected=document)
+    assert not documents.put_if_current(document)
+
+
+def test_collection_cas_and_source_revision_change_together(kind):
+    from application.documents.collection_store import Collection, CollectionChanged
+    from application.knowledge.knowledge_store import VersionConflict
+
+    _, knowledge, collections = source_stores(kind)
+    head = collections.put(
+        Collection(
+            id="c", project_id="p", name="c", created_at=AT, created_by="u", document_ids=["d"]
+        ),
+        None,
+    )
+    version = evidence_version(knowledge.source_revision("p"))
+    knowledge.claim(version)
+    collections.put(head.model_copy(update={"document_ids": []}), head.version)
+    assert knowledge.source_revision("p") == 2
+    with pytest.raises(VersionConflict):
+        knowledge.activate(version, None)
+    with pytest.raises(CollectionChanged):
+        collections.put(head, head.version)
+    assert knowledge.source_revision("p") == 2
+    assert collections.get("p", "c").document_ids == []
+
+
+def test_stale_document_deletion_never_withdraws_a_new_analysis_attempt(kind):
+    from application.documents.document_queue import queued
+    from application.documents.document_store import DocumentBusy
+    from core.documents.model import DocumentKnowledgeBasis
+
+    documents, knowledge, _ = source_stores(kind)
+    document = Document(
+        id="d",
+        project_id="p",
+        name="d.md",
+        media_type="text/markdown",
+        uploaded_by="u",
+        uploaded_at=AT,
+        status="analyzed",
+        analysis_version=1,
+    )
+    documents.put(document)
+    attempt = queued(document, 1, knowledge_basis=DocumentKnowledgeBasis())
+    documents.start(attempt, "analyzed", expected=document)
+    with pytest.raises(DocumentBusy):
+        documents.withdraw(document)
+    assert knowledge.source_revision("p") == 0
+    assert documents.get("p", "d").status == "processing"
+
+
 def test_change_sets_read_back_newest_first_and_by_project(kind):
     changes = store(kind, InMemoryChangeRepository, DynamoChangeRepository)
 
