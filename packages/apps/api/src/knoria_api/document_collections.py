@@ -178,7 +178,8 @@ def read(
         items = [
             g
             for g in reviewed["items"]
-            if include_resolved or any(o["state"] in {"new", "blocked"} for o in g["alternatives"])
+            if include_resolved
+            or any(o["state"] in {"new", "blocked", "choose"} for o in g["alternatives"])
         ]
         result.update(
             items=items[offset : offset + limit],

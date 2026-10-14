@@ -12,7 +12,10 @@ export default {
     requires: '함께 검토할 새 개념: {{name}}',
     requiredChoice: '{{name}}의 정의 선택',
     chooseRequired: '필요한 개념 정의를 선택하세요',
+    literalVariants: '코드 값의 공백이 다른 정의가 섞여 있습니다. 자료를 다시 분석해 주세요.',
+    reviewCombination: '{{definitions}}: {{state}}',
     reviewState: {
+      choose: '전제 정의 선택 필요',
       new: '새 제안',
       applied: '이미 반영됨',
       pending: '검토 중',

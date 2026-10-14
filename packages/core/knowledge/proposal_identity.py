@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+import unicodedata
 from typing import Any
 
 NORMALIZATION = "document-review-1"
@@ -17,15 +18,24 @@ def prose(value: str) -> str:
     quoted space, negation, number, identifier or case never becomes an exact match.
     """
     text = value.strip()
-    if "\n" in text or "\r" in text or "`" in text or _CODE.search(text):
+    if (
+        "\n" in text
+        or "\r" in text
+        or "`" in text
+        or _CODE.search(text)
+        or any(
+            unicodedata.category(char) in {"Pi", "Pf"} or char in "「」『』〝〞〟＇＂ʼ′″"  # noqa: RUF001 — literal delimiters
+            for char in text
+        )
+    ):
         return text
     pieces, plain = [], []
     index = 0
     while index < len(text):
         quote = text[index]
-        # Apostrophes within words are prose, not an opening quoted literal.
-        apostrophe = quote == "'" and index > 0 and text[index - 1].isalnum()
-        if quote not in "'\"`" or apostrophe:
+        # Prefixes such as b'...' and r'...' are literals too. An unmatched apostrophe
+        # makes the whole comparison exact instead of guessing that it is prose.
+        if quote not in "'\"`":
             plain.append(quote)
             index += 1
             continue

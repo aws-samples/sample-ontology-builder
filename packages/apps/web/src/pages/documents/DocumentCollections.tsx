@@ -10,6 +10,7 @@ import {
   collectionApi,
   collectionKeys,
   pickFolder,
+  proposalState,
   uploadFiles,
   type BundleProposal,
   type BundleTable,
@@ -654,7 +655,8 @@ function CollectionProposals({
     values: Record<string, string>;
     automatic: Record<string, string[]>;
     required: Record<string, string[]>;
-  }>({ values: {}, automatic: {}, required: {} });
+    options: Record<string, BundleProposal['alternatives'][number]>;
+  }>({ values: {}, automatic: {}, required: {}, options: {} });
   const selected = selection.values;
   const [showDone, setShowDone] = useState(false);
   const [selectedFor, setSelectedFor] = useState<string | null>(null);
@@ -677,14 +679,16 @@ function CollectionProposals({
     value: string,
     required: NonNullable<BundleProposal['alternatives'][number]['requires']> = [],
     owner?: string,
+    option?: BundleProposal['alternatives'][number],
   ) => {
     setSelection((before) => {
       const next = stale
-        ? ({ values: {}, automatic: {}, required: {} } as typeof before)
+        ? ({ values: {}, automatic: {}, required: {}, options: {} } as typeof before)
         : {
             values: { ...before.values },
             automatic: { ...before.automatic },
             required: { ...before.required },
+            options: { ...before.options },
           };
       if (!owner) {
         for (const [dependency, owners] of Object.entries(next.automatic)) {
@@ -696,19 +700,33 @@ function CollectionProposals({
         }
         delete next.automatic[id];
         delete next.required[id];
+        delete next.options[id];
       }
       const wasManual = Boolean(next.values[id] && !next.automatic[id]);
       if (value) {
         next.values[id] = value;
         if (owner && !wasManual)
-          next.automatic[id] = [...new Set([...(next.automatic[id] ?? []), owner])];
+          next.automatic[id] = [
+            ...new Set([
+              ...(next.automatic[id] ?? []),
+              owner,
+              ...Object.entries(next.required)
+                .filter(
+                  ([parent, dependencies]) => next.values[parent] && dependencies.includes(id),
+                )
+                .map(([parent]) => parent),
+            ]),
+          ];
         if (!owner && required.length) next.required[id] = required.map((need) => need.group_id);
+        if (!owner && option) next.options[id] = option;
       } else {
         delete next.values[id];
         delete next.automatic[id];
       }
       for (const need of required) {
-        if (value && need.alternatives.length === 1) {
+        if (value && next.values[need.group_id] && next.automatic[need.group_id]) {
+          next.automatic[need.group_id] = [...new Set([...next.automatic[need.group_id], id])];
+        } else if (value && need.alternatives.length === 1) {
           const only = need.alternatives[0];
           if (!only.state || ['new', 'pending'].includes(only.state)) {
             if (!next.values[need.group_id]) {
@@ -733,7 +751,7 @@ function CollectionProposals({
         selectedFor ?? undefined,
       ),
     onSuccess: () => {
-      setSelection({ values: {}, automatic: {}, required: {} });
+      setSelection({ values: {}, automatic: {}, required: {}, options: {} });
       onChanged();
     },
   });
@@ -782,10 +800,22 @@ function CollectionProposals({
                 <label>
                   <input
                     type="checkbox"
-                    disabled={!canEdit || (option.state != null && option.state !== 'new')}
+                    disabled={
+                      !canEdit ||
+                      (option.state !== 'choose' &&
+                        proposalState(option, selected, selected[group.id] === option.id) !==
+                          'new' &&
+                        selected[group.id] !== option.id)
+                    }
                     checked={!stale && selected[group.id] === option.id}
                     onChange={(event) =>
-                      choose(group.id, event.target.checked ? option.id : '', option.requires)
+                      choose(
+                        group.id,
+                        event.target.checked ? option.id : '',
+                        option.requires,
+                        undefined,
+                        option,
+                      )
                     }
                   />
                   <span>
@@ -795,7 +825,16 @@ function CollectionProposals({
                         option.value.label ||
                         group.name,
                     )}
-                    {option.state && <small>{t(`collection.reviewState.${option.state}`)}</small>}
+                    {option.state && (
+                      <small>
+                        {t(
+                          `collection.reviewState.${proposalState(option, selected, selected[group.id] === option.id)}`,
+                        )}
+                      </small>
+                    )}
+                    {option.blocked_reason === 'literal_variants' && (
+                      <small>{t('collection.literalVariants')}</small>
+                    )}
                     <small>
                       {t('collection.evidence', {
                         count: option.evidence_count ?? option.evidence.length,
@@ -836,7 +875,7 @@ function CollectionProposals({
                         !canEdit ||
                         stale ||
                         selected[group.id] !== option.id ||
-                        (option.state != null && option.state !== 'new')
+                        (option.state != null && !['new', 'choose'].includes(option.state))
                       }
                       value={stale ? '' : (selected[need.group_id] ?? '')}
                       onChange={(event) => choose(need.group_id, event.target.value, [], group.id)}
@@ -859,6 +898,23 @@ function CollectionProposals({
                     </select>
                   </label>
                 ))}
+                {option.requires?.some((need) => need.alternatives.length > 1) &&
+                  option.combinations?.map((combination) => (
+                    <small key={JSON.stringify(combination.selection)}>
+                      {t('collection.reviewCombination', {
+                        definitions: (option.requires ?? [])
+                          .map((need) => {
+                            const value = need.alternatives.find(
+                              (alternative) =>
+                                alternative.id === combination.selection[need.group_id],
+                            )?.value;
+                            return String(value?.description || value?.label || need.name);
+                          })
+                          .join(' / '),
+                        state: t(`collection.reviewState.${combination.state}`),
+                      })}
+                    </small>
+                  ))}
               </div>
             ))}
           </li>
@@ -872,7 +928,13 @@ function CollectionProposals({
             !Object.keys(selected).length ||
             stale ||
             send.isPending ||
-            Object.values(selection.required).some((names) => names.some((name) => !selected[name]))
+            Object.values(selection.required).some((names) =>
+              names.some((name) => !selected[name]),
+            ) ||
+            Object.entries(selection.options).some(
+              ([id, option]) =>
+                Boolean(selected[id]) && proposalState(option, selected, true) !== 'new',
+            )
           }
           onClick={() => send.mutate()}
         >

@@ -21,6 +21,7 @@ from application.knowledge.change_store import (
     ReviewUnavailable,
     pending_key,
     rejection_key,
+    rejection_prefix,
 )
 from core.knowledge.model import STORED
 
@@ -76,20 +77,51 @@ class DynamoChangeRepository:
         project_id: str,
         limit: int = 50,
         after: str = "",
+        *,
+        scope: str = "",
     ) -> tuple[list[ReviewRejection], str | None]:
+        prefix = rejection_prefix(scope) if scope else "REVIEW_REJECTION#"
         args: dict[str, Any] = {
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
-            & Key("SK").begins_with("REVIEW_REJECTION#"),
+            & Key("SK").begins_with(prefix),
             "ConsistentRead": True,
             "Limit": limit,
         }
         if after:
-            if not after.startswith("REVIEW_REJECTION#"):
+            if not after.startswith(prefix):
                 raise ValueError("Invalid review cursor")
             args["ExclusiveStartKey"] = {"PK": f"PROJECT#{project_id}", "SK": after}
         page = self._table.query(**args)
         found = [ReviewRejection.model_validate_json(item["rejection"]) for item in page["Items"]]
         return [r for r in found if r.active], page.get("LastEvaluatedKey", {}).get("SK")
+
+    def get_many(self, project_id: str, ids: list[str]) -> dict[str, ChangeSet]:
+        result: dict[str, ChangeSet] = {}
+        ids = sorted(set(ids))
+        for start in range(0, len(ids), 100):
+            pending = {
+                self._table.name: {
+                    "Keys": [
+                        {"PK": f"PROJECT#{project_id}", "SK": f"CHANGE#{id}"}
+                        for id in ids[start : start + 100]
+                    ],
+                    "ConsistentRead": True,
+                }
+            }
+            for attempt in range(8):
+                page = self._dynamo.batch_get_item(RequestItems=pending)
+                for item in page.get("Responses", {}).get(self._table.name, []):
+                    value = ChangeSet.model_validate_json(item["change"], context=STORED)
+                    if value.project_id != project_id or value.id not in ids:
+                        raise ReviewUnavailable("변경 기록의 범위가 맞지 않습니다.")
+                    result[value.id] = value
+                pending = page.get("UnprocessedKeys") or {}
+                if not pending:
+                    break
+                time.sleep(0.01 * 2**attempt)
+            if pending:
+                raise ReviewUnavailable("변경 기록을 모두 읽지 못했습니다. 다시 시도하세요.")
+        return result
 
     def forget_rejection(self, project_id: str, scope: str, key: str, change_id: str) -> None:
         stored = self.rejected(project_id, scope, [key]).get(key)

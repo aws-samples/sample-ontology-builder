@@ -48,6 +48,7 @@ from application.documents.document_store import (
     original_key,
 )
 from application.documents.knowledge_input import capture_basis
+from application.documents.review_plans import ReviewPlans
 from application.knowledge.change_evidence import store as store_evidence
 from application.knowledge.change_store import ChangeBusy, ChangeRepository, new_change_set
 from application.knowledge.knowledge_store import KnowledgeRepository, load_snapshot
@@ -814,34 +815,30 @@ class Collections:
         if not selections.keys() <= by_id.keys():
             raise ValueError("Unknown proposal group")
         snapshot = review["_snapshot"]
-        chosen = []
         origin = f"collection:{head.id}:{id}"
         for key, alternative in selections.items():
             group = by_id[key]
             option = next((a for a in group["alternatives"] if a["id"] == alternative), None)
             if option is None:
                 raise ValueError("Unknown proposal alternative")
-            if option["state"] not in {"new", "pending"}:
+            if option["state"] not in {"new", "pending", "choose"}:
                 raise CollectionChanged("선택한 정의의 상태가 바뀌었습니다. 다시 확인하세요.")
             for dependency in option.get("requires", []):
                 if dependency["group_id"] not in selections:
                     raise ValueError(f"관계에 필요한 개념을 함께 선택하세요: {dependency['name']}")
-            chosen.append((option["_change"], option["evidence"], option["_source"]))
         existing_sets = [c for c in self.changes.pending(project) if c.origin == origin]
         scoped = proposal_review.scope_of(origin)
-        batches = proposal_review.units(chosen)
+        planner = review["_plans"]
         planned = []
-        existing_keys = {
-            c.review_key: c for c in self.changes.pending(project) if c.review_scope == scoped
-        }
-        for group in batches:
-            sources = proposal_review.unit_sources(group)
-            key = proposal_review.review_key(
-                project, scoped, [c for c, _, _ in group], sources, snapshot
-            )
-            if key in existing_keys:
+        reused = []
+        for plan in planner.plans(selections):
+            status = planner.state(plan)
+            if status["state"] == "rejected":
+                raise CollectionChanged("같은 전제로 제외한 조합입니다. 제외 기억을 해제하세요.")
+            if status["state"] == "pending":
+                reused.append(status["change_id"])
                 continue
-            planned.append((group, sources, key))
+            planned.append((plan.unit, plan.sources, plan.key))
         rejected = self.changes.rejected(project, scoped, [key for _, _, key in planned])
         if rejected:
             raise ValueError(
@@ -859,7 +856,7 @@ class Collections:
             ),
             item.version,
         )
-        ids = [record.id for record in existing_sets]
+        ids = list(dict.fromkeys([*(record.id for record in existing_sets), *reused]))
         for offset, (group, sources, review_key) in enumerate(planned):
             token = digest(
                 json.dumps(
@@ -965,11 +962,22 @@ class Collections:
                     item.created_at,
                     option["evidence"],
                 )
+                option["_offered"], _ = proposal_review.change_for(
+                    group["kind"],
+                    option["value"],
+                    None,
+                    origin,
+                    item.created_by,
+                    item.created_at,
+                    option["evidence"],
+                )
+                if option.get("ambiguous_variants"):
+                    option["_change"] = None
+                    option["state"] = "blocked"
+                    option["blocked_reason"] = "literal_variants"
                 option["requires"] = []
         for group in groups:
             for option in group["alternatives"]:
-                unit = [(option["_change"], option["evidence"], option["_source"])]
-                prerequisites = []
                 if option["_change"] is None:
                     continue
                 if group["kind"] == "relation":
@@ -988,40 +996,19 @@ class Collections:
                         option["requires"].append(
                             {"group_id": proposed["id"], "name": end, "alternatives": possible}
                         )
-                        if len(possible) == 1:
-                            dep = possible[0]
-                            prerequisites.append((dep["_change"], dep["evidence"], dep["_source"]))
-                unit = [*prerequisites, *unit]
-                option["review_key"] = proposal_review.review_key(
-                    project,
-                    scope,
-                    [c for c, _, _ in unit],
-                    proposal_review.unit_sources(unit),
-                    snapshot,
-                )
-        keys = [o["review_key"] for g in groups for o in g["alternatives"] if "review_key" in o]
-        rejected = self.changes.rejected(project, scope, keys) if self.changes else {}
-        pending = (
-            {c.review_key: c.id for c in self.changes.pending(project) if c.review_scope == scope}
-            if self.changes
-            else {}
-        )
         for group in groups:
             for option in group["alternatives"]:
-                key = option.get("review_key", "")
-                if option["state"] == "new" and key in rejected:
-                    option["state"] = "rejected"
-                    option["rejection"] = rejected[key].model_dump(mode="json")
-                elif option["state"] == "new" and key in pending:
-                    option["state"] = "pending"
-                    option["change_id"] = pending[key]
-        for group in groups:
-            for option in group["alternatives"]:
-                if any(
-                    all(o["state"] not in {"new", "pending"} for o in d["alternatives"])
-                    for d in option["requires"]
-                ):
-                    option["state"] = "blocked"
+                option["_state"] = option["state"]
+        previous = {}
+
+        def previous_snapshot(number):
+            if number not in previous:
+                record = self.knowledge.get(project, number)
+                previous[number] = load_snapshot(self.artifacts, record) if record else None
+            return previous[number]
+
+        planner = ReviewPlans(project, scope, groups, snapshot, self.changes, previous_snapshot)
+        planner.annotate()
 
         def public(value):
             if isinstance(value, dict):
@@ -1052,6 +1039,7 @@ class Collections:
             "items": visible,
             "knowledge_version": version,
             "_snapshot": snapshot,
+            "_plans": planner,
             "source_revision": revision,
             "review_token": token,
             "counts": dict(Counter(o["state"] for g in groups for o in g["alternatives"])),

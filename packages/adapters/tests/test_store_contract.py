@@ -141,6 +141,10 @@ def test_rejection_is_atomic_scoped_and_can_be_cleared_without_erasing_history(k
     assert changes.rejected("q", "document:d", [decision.key]) == {}
     assert changes.rejected("p", "document:other", [decision.key]) == {}
     assert len(changes.rejections("p")[0]) == 1
+    assert changes.rejections("p", scope="document:d")[0] == [decision]
+    assert changes.rejections("p", scope="document:other")[0] == []
+    assert changes.get_many("p", [change.id, "missing"])[change.id].rejection == decision
+    assert changes.get_many("other", [change.id]) == {}
     with pytest.raises(ChangeBusy):
         changes.forget_rejection("p", decision.scope, decision.key, "outdated-decision")
     changes.forget_rejection("p", decision.scope, decision.key, change.id)

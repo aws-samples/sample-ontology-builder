@@ -478,7 +478,8 @@ def apply(
             evidence_review=evidence_service(request),
             source_revision=source_revision,
         )
-        written(changes, change, claims.pop(change.id))
+        written(changes, change, claims[change.id])
+        claims.pop(change.id)
     return change
 
 
@@ -541,7 +542,8 @@ def apply_together(
             source_revision=source_revision,
         )
         for change in applied:
-            written(changes, change, claims.pop(change.id))
+            written(changes, change, claims[change.id])
+            claims.pop(change.id)
     return ChangeList(changes=applied)
 
 
@@ -617,7 +619,8 @@ def discard(
             }
         )
     with decided(changes, [change]) as claims:
-        written(changes, discarded, claims.pop(change.id))
+        written(changes, discarded, claims[change.id])
+        claims.pop(change.id)
     return discarded
 
 

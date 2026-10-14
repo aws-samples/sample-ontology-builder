@@ -364,6 +364,186 @@ def test_proposal_submission_reuses_pending_changes_when_selection_expands(servi
     assert len(service.changes.pending("p")) == 1
 
 
+def relation_review(service, descriptions=("An employee",)):
+    from application.knowledge.knowledge_store import publish_version
+    from core.knowledge.model import KnowledgeSnapshot
+
+    service.changes._knowledge = service.knowledge
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime.now(UTC),
+        analysis_runs=[],
+        tables=[],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[],
+    )
+    publish_version(
+        service.artifacts,
+        service.knowledge,
+        snapshot,
+        origin="seed",
+        applied="approved",
+        replaces=None,
+    )
+    _, item = prepared(service, {"a.md": "A"})
+    item = analyzed(service, item)
+    [doc] = service.visible("p")
+    source = {"document_id": doc.id, "path": "a.md", "fingerprint": "original"}
+    groups = [
+        {
+            "id": "person",
+            "kind": "concept",
+            "name": "person",
+            "alternatives": [
+                {
+                    "id": str(i),
+                    "value": {"name": "person", "label": "Person", "description": text},
+                    "evidence": [],
+                    "sources": [source],
+                }
+                for i, text in enumerate(descriptions)
+            ],
+        },
+        *[
+            {
+                "id": name,
+                "kind": "relation",
+                "name": name,
+                "alternatives": [
+                    {
+                        "id": name,
+                        "value": {
+                            "name": name,
+                            "label": name,
+                            "domain": "person",
+                            "range": "person",
+                        },
+                        "evidence": [],
+                        "sources": [source],
+                    },
+                ],
+            }
+            for name in ("knows", "likes")
+        ],
+    ]
+    service.files.put_json(
+        prefix("p", item.collection_id, item.id) + "/proposals.json",
+        json.dumps(groups),
+    )
+    return item, snapshot
+
+
+def review_options(service, item):
+    review = service.review("p", item.id)
+    return review, {group["name"]: group for group in review["items"]}
+
+
+def send_review(service, item, selected):
+    review = service.review("p", item.id)
+    return service.propose(
+        "p",
+        item.id,
+        service.imported("p", item.id).version,
+        selected,
+        review["review_token"],
+    )
+
+
+def test_applying_shared_concept_keeps_remaining_relation_pending_and_reuses_it(service):
+    from application.knowledge.knowledge_store import publish_version
+    from core.knowledge.edit import apply_changes, recorded
+
+    item, snapshot = relation_review(service)
+    _, groups = review_options(service, item)
+    selected = {g["id"]: g["alternatives"][0]["id"] for g in groups.values()}
+    ids = send_review(service, item, selected)
+    assert len(ids) == 2
+    first, second = [service.changes.get("p", id) for id in ids]
+    applied = recorded(snapshot, first.changes).model_copy(update={"version": 2})
+    publish_version(
+        service.artifacts,
+        service.knowledge,
+        applied,
+        origin="change:" + first.id,
+        applied="approved",
+        replaces=1,
+    )
+    service.changes.put(first.model_copy(update={"status": "applied"}))
+    _, groups = review_options(service, item)
+    remaining = groups[second.changes[-1].relation.name]
+    [option] = remaining["alternatives"]
+    assert option["state"] == "pending" and option["change_id"] == second.id
+    assert option["requires"] == []
+    assert send_review(service, item, {remaining["id"]: option["id"]}) == [second.id]
+    assert len(service.changes.pending("p")) == 1
+    assert len(apply_changes(applied, second.changes).relation_types) == 2
+
+
+@pytest.mark.parametrize("remember", [False, True])
+def test_ambiguous_prerequisites_report_only_the_selected_pending_or_rejected_combination(
+    service,
+    remember,
+):
+    from application.knowledge.change_store import ReviewRejection
+
+    item, _ = relation_review(service, ("An employee", "A customer"))
+    _, groups = review_options(service, item)
+    person, relation = groups["person"], groups["knows"]
+    employee, customer = person["alternatives"]
+    [option] = relation["alternatives"]
+    selected = {person["id"]: employee["id"], relation["id"]: option["id"]}
+    [id] = send_review(service, item, selected)
+    if remember:
+        stored = service.changes.get("p", id)
+        receipt = ReviewRejection(
+            project_id="p",
+            scope=stored.review_scope,
+            key=stored.review_key,
+            change_id=id,
+            title=stored.title,
+            reason="Not this definition",
+            by="editor",
+            at=datetime.now(UTC),
+            knowledge_version=1,
+            source_revision=0,
+        )
+        service.changes.put(
+            stored.model_copy(update={"status": "discarded", "rejection": receipt}),
+            service.changes.claim("p", id),
+        )
+    _, updated = review_options(service, item)
+    [shown] = updated["knows"]["alternatives"]
+    assert shown["state"] == "choose"
+    [combination] = shown["combinations"]
+    assert combination["selection"] == {person["id"]: employee["id"]}
+    assert combination["state"] == ("rejected" if remember else "pending")
+    if remember:
+        with pytest.raises(CollectionChanged):
+            send_review(service, item, selected)
+    else:
+        assert send_review(service, item, selected) == [id]
+    # A different definition is independently reviewable, even for the same relation.
+    other = send_review(service, item, {**selected, person["id"]: customer["id"]})
+    assert any(value != id for value in other)
+    assert len(service.changes.pending("p")) == (1 if remember else 2)
+
+
+def test_changed_sources_do_not_reuse_a_previous_pending_combination(service):
+    item, _ = relation_review(service, ("An employee", "A customer"))
+    _, groups = review_options(service, item)
+    selected = {g["id"]: g["alternatives"][0]["id"] for g in groups.values()}
+    send_review(service, item, selected)
+    key = prefix("p", item.collection_id, item.id) + "/proposals.json"
+    changed = json.loads(service.files.get_json(key))
+    changed[0]["alternatives"][0]["sources"][0]["fingerprint"] = "changed-source"
+    service.files.put_json(key, json.dumps(changed))
+    _, groups = review_options(service, item)
+    assert groups["knows"]["alternatives"][0]["combinations"] == []
+
+
 def test_late_workflow_failure_keeps_an_already_published_collection(service):
     head, item = prepared(service, {"a.md": "A"})
     item = analyzed(service, item)

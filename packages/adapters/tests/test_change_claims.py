@@ -32,6 +32,47 @@ def test_unprocessed_rejection_reads_never_mean_no_previous_rejection(changes, m
     assert len(calls) == 8
 
 
+def test_unprocessed_change_reads_never_mean_no_pending_combination(changes, monkeypatch):
+    import adapters.persistence.change_store as module
+    from application.knowledge.change_store import ReviewUnavailable
+
+    monkeypatch.setattr(
+        changes._dynamo,
+        "batch_get_item",
+        lambda **args: {"Responses": {}, "UnprocessedKeys": args["RequestItems"]},
+    )
+    monkeypatch.setattr(module.time, "sleep", lambda _: None)
+    with pytest.raises(ReviewUnavailable):
+        changes.get_many("p", ["change-1"])
+
+
+def test_batch_change_reads_are_scoped_and_retry_unprocessed_keys(changes, monkeypatch):
+    read = changes._dynamo.batch_get_item
+    calls = []
+
+    def initially_unprocessed(**args):
+        calls.append(args)
+        if len(calls) == 1:
+            return {"Responses": {}, "UnprocessedKeys": args["RequestItems"]}
+        return read(**args)
+
+    monkeypatch.setattr(changes._dynamo, "batch_get_item", initially_unprocessed)
+    assert list(changes.get_many("p", ["change-1", "change-1", "missing"])) == ["change-1"]
+    assert len(calls) == 2
+    assert changes.get_many("another-project", ["change-1"]) == {}
+
+
+def test_cleanup_of_a_failed_request_does_not_release_a_new_owners_claim(changes, monkeypatch):
+    first = changes.claim("p", "change-1")
+    monkeypatch.setattr(change_store, "CLAIM_HOLDS", timedelta(0))
+    second = changes.claim("p", "change-1")
+    monkeypatch.setattr(change_store, "CLAIM_HOLDS", timedelta(minutes=5))
+    changes.release("p", "change-1", first)
+    with pytest.raises(ChangeBusy):
+        changes.claim("p", "change-1")
+    changes.put(change("discarded"), second)
+
+
 @pytest.fixture
 def changes(monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")

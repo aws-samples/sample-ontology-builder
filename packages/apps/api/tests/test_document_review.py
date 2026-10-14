@@ -140,14 +140,47 @@ def test_ordinary_withdrawal_is_not_a_permanent_rejection(review_world, client, 
     )
 
 
+@pytest.fixture(params=["memory", "dynamo"])
+def rejection_world(review_world, request, monkeypatch):
+    world, _, _, propose = review_world
+    [id] = propose()
+    if request.param == "memory":
+        yield world, id
+        return
+    import boto3
+    from moto import mock_aws
+
+    from adapters.persistence.change_store import DynamoChangeRepository
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
+    with mock_aws():
+        boto3.client("dynamodb").create_table(
+            TableName="review-race",
+            BillingMode="PAY_PER_REQUEST",
+            AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"} for n in ("PK", "SK")],
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+        )
+        knowledge = DynamoKnowledgeRepository("review-race")
+        active = world.state.knowledge.active(world.project)
+        knowledge.claim(active)
+        knowledge.activate(active, None)
+        changes = DynamoChangeRepository("review-race")
+        changes.put(world.state.knowledge_changes.get(world.project, id))
+        world.state.knowledge, world.state.knowledge_changes = knowledge, changes
+        yield world, id
+
+
 def test_a_changed_definition_or_a_racing_publication_cannot_install_stale_rejection(
-    review_world,
+    rejection_world,
     client,
     as_user,
     monkeypatch,
 ):
-    world, _, _, propose = review_world
-    [id] = propose()
+    world, id = rejection_world
     changes = world.state.knowledge_changes
     put = changes.put
 
@@ -181,6 +214,13 @@ def test_a_changed_definition_or_a_racing_publication_cannot_install_stale_rejec
     assert result.status_code == 409
     assert changes.get(world.project, id).status == "pending"
     assert changes.rejections(world.project)[0] == []
+    monkeypatch.setattr(changes, "put", put)
+    retry = client.post(
+        world.base + f"/changes/{id}/discard",
+        json={"remember": True, "reason": "Do not repeat"},
+        headers=as_user("alice"),
+    )
+    assert retry.status_code == 200, retry.text
 
 
 def test_a_viewer_cannot_install_memory_even_for_their_own_proposal(review_world, client, as_user):
