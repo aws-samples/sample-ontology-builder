@@ -6,6 +6,7 @@ retained independently of delivery order. Loading a version never collects other
 versions: cleanup belongs to an explicit retention operation.
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -17,6 +18,7 @@ from adapters.execution import logs
 from adapters.persistence import graph
 from adapters.persistence.artifacts import S3ArtifactStore
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+from application.knowledge.graph_artifacts import GraphManifest
 from application.settings import get_settings
 from core.documents.evidence import document_graph_name, graph_name
 
@@ -29,14 +31,62 @@ logs.configure()
 
 
 def load(endpoint: str, name: str, turtle: str) -> int:
-    parsed = Graph()
-    parsed.parse(data=turtle, format="turtle")
-    graph.update(endpoint, f"DROP SILENT GRAPH <{name}>")
-    lines = parsed.serialize(format="nt").splitlines()
-    for start in range(0, len(lines), CHUNK):
-        chunk = "\n".join(lines[start : start + CHUNK])
-        graph.update(endpoint, f"INSERT DATA {{ GRAPH <{name}> {{ {chunk} }} }}")
-    return len(lines)
+    return load_document(endpoint, name, turtle)
+
+
+def load_modules(
+    endpoint: str, manifest: GraphManifest, artifacts: S3ArtifactStore
+) -> dict[str, int]:
+    names = {
+        (kind, module.digest): graph_name(manifest.project_id, f"module/{kind}/{module.digest}")
+        for kind, modules in manifest.graphs.items()
+        for module in modules
+    }
+    present = set()
+    for start in range(0, len(names), 64):
+        selected = list(names.values())[start : start + 64]
+        values = " ".join(f"<{name}>" for name in selected)
+        present.update(
+            row["g"]["value"]
+            for row in graph.select(
+                endpoint,
+                f"SELECT DISTINCT ?g WHERE {{ VALUES ?g {{ {values} }} GRAPH ?g {{ ?s ?p ?o }} }}",
+            )
+        )
+    for kind, modules in manifest.graphs.items():
+        for module in modules:
+            name = names[kind, module.digest]
+            if name in present:
+                continue
+            expected = f"projects/{manifest.project_id}/knowledge/graph-modules/{module.digest}.nt"
+            if module.key != expected:
+                raise ValueError("RDF module belongs to another project or content")
+            body = artifacts.get_json(module.key)
+            if hashlib.sha256(body.encode()).hexdigest() != module.digest:
+                raise ValueError("RDF module checksum mismatch")
+            # Check and insert in one transaction: simultaneous retries cannot create
+            # extra blank nodes in an already loaded immutable module.
+            update = (
+                f"INSERT {{ GRAPH <{name}> {{ {body} }} }} WHERE {{ "
+                f"FILTER NOT EXISTS {{ GRAPH <{name}> {{ ?s ?p ?o }} }} }}"
+            )
+            if len(update.encode()) > 32 * 1024**2:
+                raise ValueError("RDF module exceeds the atomic publication limit")
+            graph.update(endpoint, update)
+            present.add(name)
+    updates = []
+    for kind, modules in manifest.graphs.items():
+        destination = graph_name(manifest.project_id, f"{kind}/v{manifest.version:04d}")
+        updates.append(f"CLEAR SILENT GRAPH <{destination}>")
+        updates.extend(
+            f"ADD GRAPH <{names[kind, module.digest]}> TO GRAPH <{destination}>"
+            for module in modules
+        )
+    # Both version graphs become visible together; no reader sees a partly loaded version.
+    graph.update(endpoint, "; ".join(updates))
+    return {
+        kind: sum(module.triples for module in modules) for kind, modules in manifest.graphs.items()
+    }
 
 
 def load_document(endpoint: str, name: str, turtle: str) -> int:
@@ -110,9 +160,17 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         return {"loaded": False, "skipped": version.status}
     counts = {}
     try:
-        for kind, key in (("ontology", version.ontology_key), ("mapping", version.mapping_key)):
-            name = graph_name(project_id, f"{kind}/v{version.version:04d}")
-            counts[kind] = load(endpoint, name, artifacts.get_json(key))
+        if version.graph_manifest_key:
+            manifest = GraphManifest.model_validate_json(
+                artifacts.get_json(version.graph_manifest_key)
+            )
+            if (manifest.project_id, manifest.version) != (project_id, version.version):
+                raise ValueError("RDF manifest belongs to another version")
+            counts = load_modules(endpoint, manifest, artifacts)
+        else:
+            for kind, key in (("ontology", version.ontology_key), ("mapping", version.mapping_key)):
+                name = graph_name(project_id, f"{kind}/v{version.version:04d}")
+                counts[kind] = load(endpoint, name, artifacts.get_json(key))
         repo.put_version(version.model_copy(update={"graph_loaded": True, "graph_error": ""}))
     except Exception as error:
         log.exception("handler failed")

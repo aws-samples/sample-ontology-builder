@@ -1,21 +1,95 @@
 """The same observation registry for documents, source analysis, conversations and assets."""
 
+from collections import OrderedDict
+from threading import RLock
+
 from application.documents.proposal_review import change_for
+from application.knowledge.expansion_basis import matches_current, review_basis
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.identifier_store import IdentifierRepository
+from application.knowledge.knowledge_store import KnowledgeRepository, load_snapshot
 from core.documents.collection_knowledge import proposal_groups
-from core.knowledge.edit import ConceptAdd, MetricAdd, MetricDefinition
+from core.knowledge.edit import ConceptAdd, MetricAdd, MetricDefinition, RelationTypeAdd, TermAdd
+from core.knowledge.identifier_references import remap_references
 from core.knowledge.proposal_identity import source_family
 
 
 class ExpansionIntake:
+    @staticmethod
+    def reviewable(changes) -> bool:
+        return bool(changes) and all(
+            isinstance(change, TermAdd | ConceptAdd | MetricAdd | RelationTypeAdd)
+            for change in changes
+        )
+
     def __init__(
         self,
         registry: ExpansionRegistry,
         mode: str = "observe",
         identifiers: IdentifierRepository | None = None,
+        knowledge: KnowledgeRepository | None = None,
     ) -> None:
         self.registry, self.mode, self.identifiers = registry, mode, identifiers
+        self.knowledge = knowledge
+        self._inputs = OrderedDict()
+        self._input_lock = RLock()
+
+    def _input_scope(self, project, version):
+        with self._input_lock:
+            key = (project, version)
+            if key not in self._inputs:
+                self._inputs[key] = self._load_input(project, version)
+                while len(self._inputs) > 16:
+                    self._inputs.popitem(last=False)
+            self._inputs.move_to_end(key)
+            return self._inputs[key]
+
+    def _load_input(self, project, version):
+        assert self.knowledge is not None and self.identifiers is not None
+        stored = self.knowledge.get(project, version)
+        if stored is None:
+            raise ValueError("The observation's input knowledge version is unavailable")
+        snapshot = load_snapshot(self.registry.artifacts, stored)
+        if snapshot.identifier_format != "legacy":
+            return snapshot, {}
+        mapping = {
+            table.id: self.identifiers.table(
+                project,
+                table.source_id,
+                table.database,
+                table.name,
+            ).id
+            for table in snapshot.tables
+        }
+        return snapshot, mapping
+
+    def _canonical(self, project, version, change):
+        if not version or self.knowledge is None or self.identifiers is None:
+            return change
+        from core.knowledge.identifier_references import current_change, remap_references
+
+        snapshot, mapping = self._input_scope(project, version)
+        return remap_references(current_change(snapshot, change), mapping)
+
+    def _current_snapshot(self, project):
+        if self.knowledge is None or self.identifiers is None:
+            return None
+        active = self.knowledge.active(project)
+        if active is None:
+            return None
+        snapshot, mapping = self._input_scope(project, active.version)
+        return remap_references(snapshot, mapping)
+
+    def _registered(self, candidate, change, current):
+        if current is not None and not candidate.decision_id and matches_current(change, current):
+            return self.registry.known(
+                candidate.project_id,
+                candidate.id,
+                current.version,
+                review_basis(change, current),
+                self.knowledge.source_revision(candidate.project_id) if self.knowledge else 0,
+            )
+        return candidate
 
     def document(self, document, analysis):
         project = document.project_id
@@ -33,6 +107,7 @@ class ExpansionIntake:
             "original_family": source_family(document.sha256),
         }
         candidate_ids = []
+        current = self._current_snapshot(project)
         for field in ("statements", "class_proposals", "relation_proposals"):
             for index, item in enumerate(getattr(analysis, field)):
                 single = analysis.model_copy(
@@ -75,15 +150,19 @@ class ExpansionIntake:
                             option["evidence"],
                         )
                         if change is not None:
+                            canonical = self._canonical(project, analysis.knowledge_version, change)
                             candidate = self.registry.observe(
                                 project,
-                                change,
+                                canonical,
                                 **context,
                                 locator=f"{locator}:{group['id']}:{option['id']}",
                                 references=option["evidence"],
                                 original=item.model_dump(mode="json"),
+                                review_basis=review_basis(canonical, current)
+                                if current is not None
+                                else None,
                             )
-                            candidate_ids.append(candidate.id)
+                            candidate_ids.append(self._registered(candidate, canonical, current).id)
         for entity in analysis.entities:
             self.registry.observe_raw(
                 project,
@@ -101,6 +180,7 @@ class ExpansionIntake:
         return list(dict.fromkeys(candidate_ids))
 
     def analysis(self, snapshot, run_id, source_id):
+        current = self._current_snapshot(snapshot.project_id)
         if snapshot.identifier_format == "legacy" and self.identifiers is not None:
             from core.knowledge.identifier_references import remap_references
 
@@ -127,8 +207,13 @@ class ExpansionIntake:
                 {},
             )
             for concept in snapshot.concepts
+            if not concept.source.startswith(("document:", "collection:", "asset:"))
+            and any(
+                snapshot.table(binding.table).source_id == source_id for binding in concept.bindings
+            )
         ]
         for metric in snapshot.metrics:
+            metric = metric.proposed or metric
             table = snapshot.table(metric.table)
             if table.source_id != source_id:
                 continue
@@ -156,8 +241,9 @@ class ExpansionIntake:
                     {"table": metric.table},
                 )
             )
-        return [
-            self.registry.observe(
+        registered = []
+        for locator, change, scope in changes:
+            candidate = self.registry.observe(
                 snapshot.project_id,
                 change,
                 source_kind="analysis",
@@ -169,13 +255,36 @@ class ExpansionIntake:
                 knowledge_version=snapshot.version,
                 scope=scope,
                 original=change.model_dump(mode="json"),
-            ).id
-            for locator, change, scope in changes
-        ]
+                review_basis=review_basis(change, current) if current is not None else None,
+            )
+            registered.append(self._registered(candidate, change, current).id)
+        return registered
 
-    def conversation(self, project, chat_id, proposal, version, user, event_id):
-        return [
-            self.registry.observe(
+    def conversation(self, project, chat_id, proposal, version, user, event_id, *, legacy=False):
+        if legacy or not self.reviewable(proposal):
+            self.registry.observe_raw(
+                project,
+                source_kind="conversation",
+                source_id=chat_id,
+                content_version=str(version),
+                locator="proposal",
+                extractor="knowledge-chat",
+                run_id=f"chat:{chat_id}:{event_id}",
+                knowledge_version=version,
+                kind="edit",
+                target="proposal",
+                payload={
+                    "by": user,
+                    "changes": [change.model_dump(mode="json") for change in proposal],
+                },
+                references=[],
+            )
+            return []
+        current = self._current_snapshot(project)
+        canonical = [self._canonical(project, version, change) for change in proposal]
+        registered = []
+        for index, change in enumerate(canonical):
+            candidate = self.registry.observe(
                 project,
                 change,
                 source_kind="conversation",
@@ -185,7 +294,8 @@ class ExpansionIntake:
                 extractor="knowledge-chat",
                 run_id=f"chat:{chat_id}:{event_id}",
                 knowledge_version=version,
-                original={"by": user, "change": change.model_dump(mode="json")},
-            ).id
-            for index, change in enumerate(proposal)
-        ]
+                original={"by": user, "change": proposal[index].model_dump(mode="json")},
+                review_basis=review_basis(change, current) if current is not None else None,
+            )
+            registered.append(self._registered(candidate, change, current).id)
+        return registered

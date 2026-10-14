@@ -7,6 +7,7 @@ from fastapi import HTTPException, Request
 from application.knowledge import evidence
 from application.knowledge.change_review import conflicting_writes
 from application.knowledge.change_store import ChangeSet
+from application.knowledge.expansion_basis import validate_selected
 from application.knowledge.identifier_manifest import empty_snapshot
 from application.knowledge.knowledge_store import (
     KnowledgeRepository,
@@ -16,7 +17,7 @@ from application.knowledge.knowledge_store import (
     publish_version,
 )
 from application.projects.repository import ProjectRepository
-from core.knowledge.edit import ConceptAdd, EditError, RelationTypeAdd, recorded
+from core.knowledge.edit import EditError, recorded
 from knoria_api.edit_verification import verifying
 from knoria_api.knowledge_changes import checked_sources
 from knoria_api.knowledge_evidence import service as evidence_service
@@ -47,15 +48,7 @@ def publish(
         for change in effective:
             after = recorded(after, change.changes)
         after = prepare_snapshot(after, before)
-        for item in effective:
-            for edit in item.changes:
-                if isinstance(edit, ConceptAdd | RelationTypeAdd) and not evidence.declares(
-                    edit, after
-                ):
-                    raise EditError(
-                        "선택한 정의가 기존 정의와 다릅니다. "
-                        "별개의 이름으로 정의하거나 기존 정의를 먼저 정리하세요."
-                    )
+        validate_selected([edit for item in effective for edit in item.changes], after)
     except EditError as error:
         raise HTTPException(422, str(error)) from error
     after = verifying(request.app.state.question_runner, project, projects.scope_of(project, user))(

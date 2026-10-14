@@ -9,8 +9,16 @@ from typing import Any
 
 from application.artifacts import ArtifactStore
 from application.documents.proposal_review import meaning
-from application.knowledge.expansion_models import Candidate, Observation, ReviewCase, Support
+from application.knowledge.expansion_models import (
+    Candidate,
+    DecisionRecord,
+    Observation,
+    ReviewCase,
+    ReviewedCandidate,
+    Support,
+)
 from application.knowledge.expansion_store import ExpansionConflict, ExpansionRepository
+from application.knowledge.expansion_suggestions import business_text
 from core.knowledge.edit import Change
 from core.knowledge.proposal_identity import NORMALIZATION, fingerprint, word
 
@@ -125,8 +133,13 @@ class ExpansionRegistry:
         original: Any = None,
         original_family: str = "",
         polarity: str = "supports",
+        review_basis: str | None = None,
     ) -> Candidate:
-        scope = scope or {}
+        table = getattr(change, "table", None)
+        implied = {"table": table} if isinstance(table, str) else {}
+        if implied and scope and scope.get("table", table) != table:
+            raise ValueError("Candidate scope disagrees with its table reference")
+        scope = {**implied, **(scope or {})}
         payload = meaning(change)
         kind, target = str(payload.get("kind", change.kind)), target_of(payload)
         if kind == "term":
@@ -182,7 +195,7 @@ class ExpansionRegistry:
             if observed:
                 if observed.data["observation"]["payload_digest"] != digest:
                     raise ExpansionConflict("The same observation identity has different content")
-                return self.candidate(project, observed.data["candidate_id"])
+                return self.refresh_basis(project, observed.data["candidate_id"], review_basis)
             exact, grouped = (
                 self.records.get(project, exact_key),
                 self.records.get(project, case_key),
@@ -226,14 +239,25 @@ class ExpansionRegistry:
             )
             if candidate.case_id != case_id:
                 raise ExpansionConflict("Candidate and target index disagree")
-            changed_meaning = old_candidate is None or polarity == "contradicts"
+            moved_basis = bool(
+                review_basis is not None
+                and candidate.review_basis
+                and review_basis != candidate.review_basis
+            )
+            changed_meaning = old_candidate is None or polarity == "contradicts" or moved_basis
             candidate = candidate.model_copy(
                 update={
                     "support_revision": candidate.support_revision + 1,
                     "supports": candidate.supports + (polarity == "supports"),
                     "contradictions": candidate.contradictions + (polarity == "contradicts"),
                     "semantic_revision": candidate.semantic_revision + (polarity == "contradicts"),
-                    "status": "open" if polarity == "contradicts" else candidate.status,
+                    "status": "open"
+                    if polarity == "contradicts" or moved_basis
+                    else candidate.status,
+                    "review_basis": review_basis
+                    if review_basis is not None
+                    else candidate.review_basis,
+                    "search_text": candidate.search_text or business_text(payload)[:1600],
                     "updated_at": now,
                 }
             )
@@ -293,6 +317,55 @@ class ExpansionRegistry:
                 time.sleep(min(0.001 * 2**attempt, 0.05))
         raise ExpansionConflict("Observation registration is busy; retry the same operation")
 
+    def refresh_basis(self, project: str, id: str, basis: str | None) -> Candidate:
+        for _ in range(8):
+            row = self.records.get(project, "CANDIDATE#" + id)
+            if row is None:
+                raise LookupError("Candidate not found")
+            candidate = Candidate.model_validate(row.data)
+            if candidate.project_id != project:
+                raise ExpansionConflict("Candidate belongs to another project")
+            if basis is None or candidate.review_basis == basis:
+                return candidate
+            case = self.records.get(project, "CASE#" + candidate.case_id)
+            assert case is not None
+            review = ReviewCase.model_validate(case.data)
+            epoch = self.records.get(project, "SEMANTIC")
+            now = datetime.now(UTC)
+            candidate = candidate.model_copy(
+                update={
+                    "review_basis": basis,
+                    "status": "open",
+                    "updated_at": now,
+                }
+            )
+            try:
+                self.records.transact(
+                    project,
+                    {
+                        row.key: row.revision,
+                        case.key: case.revision,
+                        "SEMANTIC": epoch.revision if epoch else None,
+                    },
+                    {
+                        row.key: body(candidate),
+                        case.key: body(
+                            review.model_copy(
+                                update={
+                                    "state": "open",
+                                    "revision": review.revision + 1,
+                                    "updated_at": now,
+                                }
+                            )
+                        ),
+                        "SEMANTIC": {"changed_at": now.isoformat()},
+                    },
+                )
+                return candidate
+            except ExpansionConflict:
+                continue
+        raise ExpansionConflict("The decision premises are changing; retry")
+
     def candidate(self, project: str, id: str) -> Candidate:
         row = self.records.get(project, "CANDIDATE#" + id)
         if row is None:
@@ -301,6 +374,83 @@ class ExpansionRegistry:
         if candidate.project_id != project:
             raise ExpansionConflict("Candidate belongs to another project")
         return candidate
+
+    def known(
+        self, project: str, id: str, version: int, basis: str, source_revision: int = 0
+    ) -> Candidate:
+        """Record an already published definition; no new approval or knowledge write."""
+        for _ in range(8):
+            row = self.records.get(project, "CANDIDATE#" + id)
+            assert row is not None
+            candidate = Candidate.model_validate(row.data)
+            case_row = self.records.get(project, "CASE#" + candidate.case_id)
+            assert case_row is not None
+            case = ReviewCase.model_validate(case_row.data)
+            if candidate.decision_id or candidate.status != "open" or case.state == "prepared":
+                return candidate
+            now = datetime.now(UTC)
+            decision = DecisionRecord(
+                id=f"known-{id}-v{version}",
+                project_id=project,
+                case_id=case.id,
+                case_revision=case.revision,
+                action="adopt",
+                reason=f"기존 지식 v{version}의 동일 정의입니다.",
+                by="published-knowledge",
+                selected=[
+                    ReviewedCandidate(
+                        id=id,
+                        semantic_revision=candidate.semantic_revision,
+                        support_revision=0,
+                        case_revision=case.revision,
+                    )
+                ],
+                scope=case.scope,
+                base_version=version,
+                source_revision=source_revision,
+                premise_digest=basis,
+                operation_id=f"known-{id}-v{version}",
+                created_at=now,
+                state="applied",
+                knowledge_version=version,
+                prepared_key=self.artifact(project, []),
+            )
+            decision_key = "DECISION#" + decision.id
+            history_key = f"CASE_DECISION#{case.id}#{now.isoformat()}#{decision.id}"
+            candidate = candidate.model_copy(
+                update={
+                    "status": "adopted",
+                    "decision_id": decision.id,
+                    "review_basis": basis,
+                }
+            )
+            updated = case.model_copy(
+                update={
+                    "state": "resolved" if case.candidates == 1 else case.state,
+                    "current_decision": case.current_decision or decision.id,
+                    "updated_at": now,
+                }
+            )
+            try:
+                self.records.transact(
+                    project,
+                    {
+                        row.key: row.revision,
+                        case_row.key: case_row.revision,
+                        decision_key: None,
+                        history_key: None,
+                    },
+                    {
+                        row.key: body(candidate),
+                        case_row.key: body(updated),
+                        decision_key: body(decision),
+                        history_key: {"id": decision.id},
+                    },
+                )
+                return candidate
+            except ExpansionConflict:
+                continue
+        raise ExpansionConflict("The published definition is being registered; retry")
 
     def review(self, project: str, id: str) -> ReviewCase:
         row = self.records.get(project, "CASE#" + id)

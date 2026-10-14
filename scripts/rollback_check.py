@@ -1335,6 +1335,7 @@ def _expansion_fixture() -> dict[str, Any]:
         extractor="rollback",
         run_id="1",
         knowledge_version=0,
+        review_basis="rollback-review-premise",
     )
     decision = ExpansionDecisions(registry).prepare(
         project,
@@ -1348,7 +1349,12 @@ def _expansion_fixture() -> dict[str, Any]:
         empty_snapshot(project),
         0,
     )
-    return {"project": project, "changes": decision.changesets}
+    return {
+        "project": project,
+        "changes": decision.changesets,
+        "candidate": candidate.id,
+        "review_basis": candidate.review_basis,
+    }
 
 
 def _identifier_fixture() -> dict[str, Any] | None:
@@ -2428,6 +2434,18 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         repo = DynamoChangeRepository(TABLE)
         assert repo.pending(data["project"]) == []
         assert all(repo.get(data["project"], id) is None for id in data["changes"])
+        try:
+            from adapters.persistence.expansion_store import DynamoExpansionRepository
+            from application.knowledge.expansion_models import Candidate
+        except ModuleNotFoundError:
+            pass  # The writer/migration release has no registry UI.
+        else:
+            candidate = DynamoExpansionRepository(TABLE).get(
+                data["project"], "CANDIDATE#" + data["candidate"]
+            )
+            assert candidate is not None
+            read = Candidate.model_validate(candidate.data)
+            assert read.model_dump().get("review_basis") == data["review_basis"]
         return "prepared review drafts are not exposed as legacy pending changes"
 
     return [

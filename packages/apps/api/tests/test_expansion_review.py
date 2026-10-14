@@ -3,14 +3,19 @@ from datetime import UTC, datetime
 import pytest
 
 from core.knowledge.edit import TermAdd
-from core.knowledge.model import TermKnowledge
+from core.knowledge.model import STORED, TermKnowledge
 
 
 @pytest.fixture
-def expansion_world(app, client, as_user):
+def expansion_world(app, client, as_user, monkeypatch):
     from packages.apps.api.tests.test_knowledge_evidence import world
 
     kept = world.__wrapped__(app, client, as_user)
+    monkeypatch.setattr(
+        app.state,
+        "connection_settings",
+        app.state.connection_settings.model_copy(update={"knowledge_review_mode": "review"}),
+    )
     document = kept.document("source")
     registry = app.state.expansion_registry
 
@@ -86,6 +91,22 @@ def test_review_preserves_sources_and_publishes_only_after_impact_confirmation(
     assert applied.json()["state"] == "applied"
     assert world.snapshot().terms[0].meaning == "Active in seven days"
     assert world.report(needs_review=False)["definitions"][0]["ownership"] == "document"
+    # A copied or not-yet-reviewed asset is not independent evidence of the
+    # definition already published from this document.
+    app.state.expansion_registry.observe(
+        world.project,
+        TermAdd.model_validate_json(
+            app.state.artifacts.get_json(candidate.payload_key),
+            context=STORED,
+        ),
+        source_kind="asset",
+        source_id="copy",
+        content_version="1",
+        locator="definition",
+        extractor="test",
+        run_id="copy",
+        knowledge_version=1,
+    )
     removed = client.delete(
         f"/projects/{world.project}/documents/source",
         headers=as_user("alice"),
@@ -94,6 +115,27 @@ def test_review_preserves_sources_and_publishes_only_after_impact_confirmation(
     reopened = client.get(base + f"/cases/{candidate.case_id}", headers=as_user("alice")).json()
     assert reopened["case"]["state"] == "open"
     assert world.snapshot().terms[0].meaning == "Active in seven days"
+    report = world.report()
+    item = report["definitions"][0]
+    retained = client.post(
+        world.base + "/evidence/retain",
+        headers=as_user("alice"),
+        json={
+            "target": item["target"],
+            "review_id": item["review_id"],
+            "version": report["version"],
+            "source_revision": report["source_revision"],
+            "reason": "The owner confirms this definition independently.",
+        },
+    )
+    assert retained.status_code == 200, retained.text
+    assert client.get(base + "/cases", headers=as_user("alice")).json()["items"] == []
+    assert (
+        client.get(base + f"/cases/{candidate.case_id}", headers=as_user("alice")).json()["case"][
+            "state"
+        ]
+        == "resolved"
+    )
 
 
 def test_new_alternative_invalidates_prepared_decision(expansion_world, client, as_user):
@@ -361,3 +403,37 @@ def test_failed_apply_releases_own_lease_for_retry(
         base + f"/decisions/{prepared['id']}/apply", headers=as_user("alice"), json=body
     )
     assert retry.status_code == 200, retry.text
+
+
+def test_observation_mode_cannot_publish_registry_decisions(
+    expansion_world, app, client, as_user, monkeypatch
+):
+    world, observe = expansion_world
+    candidate = observe()
+    base = f"/projects/{world.project}/knowledge/review"
+    decision = client.post(
+        base + f"/cases/{candidate.case_id}/decisions",
+        headers=as_user("alice"),
+        json={
+            "revision": 1,
+            "selected": selected(candidate),
+            "action": "adopt",
+            "reason": "Prepared",
+            "operation_id": "observe-only",
+        },
+    ).json()
+    reading = client.get(
+        base + f"/decisions/{decision['id']}/impact", headers=as_user("alice")
+    ).json()
+    monkeypatch.setattr(
+        app.state,
+        "connection_settings",
+        app.state.connection_settings.model_copy(update={"knowledge_review_mode": "observe"}),
+    )
+    refused = client.post(
+        base + f"/decisions/{decision['id']}/apply",
+        headers=as_user("alice"),
+        json={key: reading[key] for key in ("base_version", "impact_token")},
+    )
+    assert refused.status_code == 409, refused.text
+    assert world.state.knowledge.pointer(world.project) == 1

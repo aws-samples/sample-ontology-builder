@@ -1,0 +1,53 @@
+.knowledge-review-inbox {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.knowledge-review-inbox article,
+.knowledge-review-inbox aside {
+  display: grid;
+  gap: 10px;
+  padding-block: 12px;
+}
+
+.knowledge-review-inbox label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.knowledge-review-inbox textarea {
+  flex-basis: 100%;
+  min-height: 72px;
+}
+
+.knowledge-review-alternative {
+  padding: 14px;
+  border: 1px solid rgb(var(--glass-edge-rgb) / 15%);
+  border-radius: var(--radius-md);
+  background: rgb(var(--glass-rgb) / 45%);
+  overflow-wrap: anywhere;
+}
+
+.knowledge-review-alternative:has(input:checked) {
+  border-color: currentColor;
+}
+
+.knowledge-review-fields {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.knowledge-review-fields > div {
+  display: grid;
+  grid-template-columns: minmax(5rem, 1fr) minmax(0, 3fr);
+  gap: 12px;
+}
+
+.knowledge-review-fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

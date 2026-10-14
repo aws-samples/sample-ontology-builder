@@ -7,7 +7,12 @@ from core.knowledge.model import Concept, KnowledgeSnapshot
 
 
 @pytest.fixture
-def project(app, client, as_user):
+def project(app, client, as_user, monkeypatch):
+    monkeypatch.setattr(
+        app.state,
+        "connection_settings",
+        app.state.connection_settings.model_copy(update={"knowledge_review_mode": "review"}),
+    )
     id = client.post("/projects", json={"name": "Registry tools"}, headers=as_user("alice")).json()[
         "id"
     ]
@@ -55,7 +60,10 @@ def test_asset_export_excludes_physical_bindings_and_import_requires_review(
     assert len(imported.json()["candidate_ids"]) == 1
     again = client.post(base + "/assets/import", headers=as_user("alice"), json=asset)
     assert again.json()["candidate_ids"] == imported.json()["candidate_ids"]
-    assert client.get(base + "/cases", headers=as_user("alice")).json()["items"]
+    assert client.get(base + "/cases", headers=as_user("alice")).json()["items"] == []
+    assert client.get(base + "/cases?include_resolved=true", headers=as_user("alice")).json()[
+        "items"
+    ]
     asset["definitions"][0]["description"] = "Different"
     rejected = client.post(base + "/assets/import", headers=as_user("alice"), json=asset)
     assert rejected.status_code == 422, rejected.text
@@ -265,3 +273,78 @@ def test_automation_attaches_only_exact_available_uncontested_support(
         base + "/automation/run", headers=as_user("alice"), json={"dry_run": False}
     )
     assert contested.status_code == 200 and contested.json()["applied"] == 0
+
+
+def test_large_assets_register_bounded_pages_and_resume_without_duplicate_supports(
+    project, app, client, as_user
+):
+    from application.knowledge.expansion_assets import asset_digest
+    from application.knowledge.expansion_models import DomainAsset
+
+    asset = DomainAsset(
+        id="asset-batch",
+        version=1,
+        title="Batch",
+        description="",
+        digest="",
+        created_at=datetime(2026, 10, 1, tzinfo=UTC),
+        definitions=[
+            {
+                "kind": "concept",
+                "name": f"c{i}",
+                "label": f"Concept {i}",
+                "description": f"Definition {i}",
+            }
+            for i in range(45)
+        ],
+    )
+    asset = asset.model_copy(update={"digest": asset_digest(asset)})
+    body = asset.model_dump(mode="json")
+    base = f"/projects/{project}/knowledge/review/assets/import"
+    legacy = client.post(base, headers=as_user("alice"), json=body)
+    assert legacy.status_code == 422
+    registry = app.state.expansion_registry
+    assert registry.records.get(project, "ASSET#asset-batch#00000001") is None
+    first = client.post(base + "?start=0", headers=as_user("alice"), json=body)
+    assert first.status_code == 200, first.text
+    assert len(first.json()["candidate_ids"]) == 20 and first.json()["next"] == 20
+    second = client.post(base + "?start=20", headers=as_user("alice"), json=body).json()
+    repeated = client.post(base + "?start=20", headers=as_user("alice"), json=body).json()
+    assert second["candidate_ids"] == repeated["candidate_ids"]
+    assert all(registry.candidate(project, id).supports == 1 for id in repeated["candidate_ids"])
+    last = client.post(base + "?start=40", headers=as_user("alice"), json=body).json()
+    assert len(last["candidate_ids"]) == 5 and last["next"] is None
+    assert app.state.knowledge.pointer(project) == 1
+
+
+def test_reconciliation_recognizes_current_definition_without_hiding_an_alternative(
+    project, app, client, as_user
+):
+    from core.knowledge.edit import ConceptAdd
+
+    registry = app.state.expansion_registry
+
+    def observe(description, run):
+        return registry.observe(
+            project,
+            ConceptAdd(name="customer", label="Customer", description=description),
+            source_kind="person",
+            source_id="alice",
+            content_version="1",
+            locator=run,
+            extractor="test",
+            run_id=run,
+            knowledge_version=1,
+        )
+
+    known = observe("A person who purchases products", "current")
+    other = observe("An account registered in CRM", "other")
+    response = client.post(
+        f"/projects/{project}/knowledge/review/reconcile", headers=as_user("alice"), json={}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["matched"] == 1
+    assert registry.candidate(project, known.id).status == "adopted"
+    assert registry.candidate(project, other.id).status == "open"
+    assert registry.review(project, known.case_id).state == "open"
+    assert app.state.knowledge.pointer(project) == 1

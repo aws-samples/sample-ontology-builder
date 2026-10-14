@@ -93,6 +93,9 @@ def validate_asset(asset: DomainAsset) -> None:
         kind = definition.get("kind")
         if kind not in allowed or set(definition) - allowed[kind]:
             raise ValueError("Asset contains unsupported fields or physical source bindings")
+        name = definition.get("term" if kind == "term" else "name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("Every asset definition needs a name")
         key = (kind, definition.get("name", definition.get("term")))
         if key in names:
             raise ValueError("Asset repeats a definition")

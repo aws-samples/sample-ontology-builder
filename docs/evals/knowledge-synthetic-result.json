@@ -1,5 +1,5 @@
 {
-  "matcher": "candidate-bm25-1",
+  "matcher": "candidate-bm25-2",
   "dataset": "4c91a12714dec6b6f39427bb1c4d17a19ab7e8a0adf0c60f8dd939fd83075019",
   "labelled": 10,
   "retrieved": 10,

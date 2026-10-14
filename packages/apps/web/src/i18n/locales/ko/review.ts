@@ -1,5 +1,19 @@
 export default {
   registry: {
+    reconcile: '현재 지식과 대조',
+    reconciled: '이미 반영된 정의 {{count}}개를 확인했습니다.',
+    observeNote: '새 검토함은 확인 전용입니다. 변경은 기존 검토 화면에서 반영하세요.',
+    fields: {
+      aggregation: '집계',
+      target_column: '집계 컬럼',
+      filters: '포함 조건',
+      time_column: '기간 기준',
+      divide_by: '분모',
+      refers: '적용 범위',
+      synonyms: '같은 말',
+      domain: '시작 개념',
+      range: '도착 개념',
+    },
     tools: '평가·자동화·에셋',
     ownerOnly: '프로젝트 소유자만 이 설정을 변경할 수 있습니다.',
     packageTitle: '이름',

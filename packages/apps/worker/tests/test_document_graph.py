@@ -70,6 +70,7 @@ def test_delayed_knowledge_load_never_collects_other_versions(monkeypatch):
         status="published",
         ontology_key="ontology",
         mapping_key="mapping",
+        graph_manifest_key="",
         model_copy=lambda **kwargs: kwargs,
     )
     saved, loaded = [], []

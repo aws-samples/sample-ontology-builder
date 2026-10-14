@@ -5,12 +5,21 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from pydantic import TypeAdapter
+
 from application.knowledge.change_store import ChangeRepository, ChangeSet
+from application.knowledge.expansion_basis import canonical_snapshot, review_basis
 from application.knowledge.expansion_decisions import ExpansionDecisions
 from application.knowledge.expansion_models import Candidate, DecisionRecord, ReviewCase
 from application.knowledge.expansion_registry import body
 from application.knowledge.expansion_store import ExpansionConflict
-from application.knowledge.knowledge_store import KnowledgeRepository, KnowledgeVersion
+from application.knowledge.knowledge_store import (
+    KnowledgeRepository,
+    KnowledgeVersion,
+    load_snapshot,
+)
+from core.knowledge.edit import Change
+from core.knowledge.model import STORED
 
 
 class GuardedKnowledge:
@@ -145,6 +154,12 @@ def publish_decision(
                 )
             ),
         }
+        written_version = knowledge.get(project, applied_version)
+        assert written_version is not None
+        snapshot = canonical_snapshot(
+            load_snapshot(registry.artifacts, written_version),
+            decisions.identifiers,
+        )
         for chosen in decision.selected:
             key = "CANDIDATE#" + chosen.id
             candidate_row = registry.records.get(project, key)
@@ -154,8 +169,17 @@ def publish_decision(
             puts[key] = body(
                 candidate.model_copy(
                     update={
-                        "status": "adopted",
+                        "status": "adopted"
+                        if candidate.semantic_revision == chosen.semantic_revision
+                        else "open",
                         "decision_id": decision.id,
+                        "review_basis": review_basis(
+                            TypeAdapter(Change).validate_json(
+                                registry.artifacts.get_json(candidate.payload_key),
+                                context=STORED,
+                            ),
+                            snapshot,
+                        ),
                         "updated_at": now,
                     }
                 )

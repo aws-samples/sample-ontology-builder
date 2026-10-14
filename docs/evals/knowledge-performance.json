@@ -1,0 +1,29 @@
+{
+  "synthetic": true,
+  "table_inputs": {
+    "tables": 200,
+    "columns_per_table": 40,
+    "full_catalog_repeated_bytes": 103031600,
+    "partitioned_bytes": 533490
+  },
+  "checkpoints": {
+    "reads": 100,
+    "result_bytes": 8192,
+    "legacy": {
+      "bytes_written": 42904796,
+      "elapsed_seconds": 0.09679066699754912
+    },
+    "incremental_with_rollback_checkpoint": {
+      "bytes_written": 2531538,
+      "elapsed_seconds": 0.007830124995962251
+    }
+  },
+  "rdf": {
+    "triples": 1000,
+    "modules": 32,
+    "changed_modules": 1,
+    "changed_module_bytes_written": 1794,
+    "full_ntriples_bytes": 59784
+  },
+  "limitation": "Synthetic local artifact I/O; not production latency or a customer workload."
+}

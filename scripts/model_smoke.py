@@ -44,6 +44,7 @@ import knoria_steward.agent as steward
 from adapters.models import document_pipeline as model_reading
 from adapters.models import evaluation as grading
 from adapters.models.document_embeddings import DocumentEmbeddings
+from adapters.models.expansion import SemanticComparison, compare_candidates
 from application.artifacts import InMemoryArtifactStore
 from application.documents.document_store import InMemoryDocumentFiles
 from application.knowledge.evaluation_control import EvaluationControl
@@ -52,6 +53,7 @@ from application.knowledge.evaluation_import_service import Registration
 from application.knowledge.evaluation_import_store import InMemoryImportRepository
 from application.knowledge.evaluation_models import EvaluationCheck, EvaluationRun
 from application.knowledge.evaluation_store import InMemoryEvaluationRepository
+from application.knowledge.expansion_models import Candidate
 from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
 from application.knowledge.translation import Translation
 from application.projects.repository import InMemoryProjectRepository, Project
@@ -79,6 +81,24 @@ from knoria_evaluator.conversation import turn as registration_turn
 from knoria_steward.desk import Desk
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def review_candidate(name: str) -> Candidate:
+    return Candidate(
+        id=name,
+        project_id="synthetic",
+        case_id="review-" + name,
+        kind="term",
+        target=name,
+        scope={},
+        canonical_key=name,
+        payload_key="",
+        label=name,
+        created_at=datetime(2026, 10, 1, tzinfo=UTC),
+        updated_at=datetime(2026, 10, 1, tzinfo=UTC),
+    )
+
+
 SOURCES = [
     ROOT / "packages" / "core",  # the folder is the package; its tests/ are not sources
     ROOT / "packages" / "application",
@@ -707,6 +727,18 @@ def paths(model: str) -> list[Path]:
                 [segment], extract.ontology_context(SNAPSHOT), extract.bedrock_invoke(c, m)
             ),
             tool_input(extract.Extraction.model_validate),
+        ),
+        Path(
+            "expansion.compare_candidates",
+            lambda c, m: compare_candidates(
+                c,
+                m,
+                review_candidate("customer"),
+                review_candidate("account-holder"),
+                {"meaning": "A person holding a customer account"},
+                {"meaning": "The holder of a customer account"},
+            ),
+            tool_input(SemanticComparison.model_validate, name="compare_candidates"),
         ),
         # A text segment read and extracted in one call; as a whole document, its
         # overview in the same answer (core.documents.reading).

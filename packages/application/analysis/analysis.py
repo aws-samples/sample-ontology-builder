@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
+from application.analysis import table_inputs
 from application.analysis.analysis_store import (
     AnalysisRepository,
     AnalysisRun,
@@ -249,6 +250,7 @@ class Pipeline:
             run = run.model_copy(update={"context_revision": context.id if context else ""})
             self.runs.put(run)
         catalog = load_catalog(self.artifacts, run.catalog_key)
+        table_inputs.write(self.artifacts, run, "profile", catalog)
         self._report(run).begin("profile", "tables", len(catalog.tables))
         self.runs.put(run.model_copy(update={"stage": "profile"}))
         return {
@@ -263,10 +265,18 @@ class Pipeline:
         report.begin("profile", "tables", run.table_count)
         report.record("profile", _table_id(event), "running")
         source = self.sources.get(run.project_id, run.source_id)
-        catalog = load_catalog(self.artifacts, run.catalog_key)
-        table = next(
-            t for t in catalog.tables if (t.database, t.name) == (event["database"], event["table"])
+        prepared = table_inputs.read(
+            self.artifacts, run, "profile", event["database"], event["table"]
         )
+        if prepared is not None:
+            table = prepared.table
+        else:
+            catalog = load_catalog(self.artifacts, run.catalog_key)
+            table = next(
+                t
+                for t in catalog.tables
+                if (t.database, t.name) == (event["database"], event["table"])
+            )
         meter = ScanMeter(
             consume=lambda n: self.runs.add_scanned(run.project_id, run.id, n, "profile")
         )
@@ -352,6 +362,7 @@ class Pipeline:
             resumed=round_ > 0,
             remaining_s=remaining_s,
             save_every_s=None,
+            incremental=True,
         )
         try:
             with report.phase("link"):
@@ -388,6 +399,14 @@ class Pipeline:
             ),
         )
         counts: dict[str, int] = {}
+        context = self.context_for_run(run) if self.context_for_run else None
+        table_inputs.write(
+            self.artifacts,
+            run,
+            "interpret",
+            enrich_catalog(catalog, context) if context else catalog,
+            result.relationships,
+        )
         for rel in result.relationships:
             counts[rel.status] = counts.get(rel.status, 0) + 1
         return {"relationships": counts, "continue": False, "round": round_}
@@ -421,38 +440,36 @@ class Pipeline:
         report.record("interpret", _table_id(event), "running")
         if run.stage != "interpret":
             self.runs.put(run.model_copy(update={"stage": "interpret"}))
-        catalog = load_catalog(self.artifacts, run.catalog_key)
-        if self.context_for_run:
-            context = self.context_for_run(run)
-            if context:
-                catalog = enrich_catalog(catalog, context)
-        tables = {f"{t.database}.{t.name}": t for t in catalog.tables}
+        prepared = table_inputs.read(
+            self.artifacts, run, "interpret", event["database"], event["table"]
+        )
+        if prepared is None:
+            catalog = load_catalog(self.artifacts, run.catalog_key)
+            if self.context_for_run:
+                context = self.context_for_run(run)
+                if context:
+                    catalog = enrich_catalog(catalog, context)
+            relationships = [
+                Relationship.model_validate(r)
+                for r in json.loads(self.artifacts.get_json(relationships_key(run)))[
+                    "relationships"
+                ]
+            ]
+            table_inputs.write(self.artifacts, run, "interpret", catalog, relationships)
+            prepared = table_inputs.read(
+                self.artifacts, run, "interpret", event["database"], event["table"]
+            )
+            assert prepared is not None
         table_id = f"{event['database']}.{event['table']}"
-        table = tables[table_id]
+        table = prepared.table
         profile = TableProfile.model_validate_json(
             self.artifacts.get_json(profile_key(run, table.database, table.name))
         )
-        relationships = [
-            Relationship.model_validate(r)
-            for r in json.loads(self.artifacts.get_json(relationships_key(run)))["relationships"]
-        ]
-        # The tables it joins, parents first: they say what its keys point at.
-        related = [
-            r.parent_table
-            for r in relationships
-            if r.status == "join" and r.child_table == table_id
-        ]
-        related += [
-            r.child_table
-            for r in relationships
-            if r.status == "join" and r.parent_table == table_id
-        ]
-        neighbours = {name: tables[name] for name in dict.fromkeys(related) if name in tables}
         result = self.interpret_fn(
             table,
             profile,
-            relationships,
-            dict(list(neighbours.items())[:3]),
+            prepared.relationships,
+            prepared.neighbours,
             language=self.languages(run.project_id)[0],
         )
         # What the table's interpretation cost (each try's call; its prompt is not cached).
@@ -516,7 +533,11 @@ class Pipeline:
         self.runs.put(run.model_copy(update={"stage": "publish"}))
         round_ = int(event.get("round", 0))
         reads = RoundReads(
-            self.artifacts, publish_reads_key(run), resumed=round_ > 0, remaining_s=remaining_s
+            self.artifacts,
+            publish_reads_key(run),
+            resumed=round_ > 0,
+            remaining_s=remaining_s,
+            incremental=True,
         )
         try:
             published = self._publish(event, run, reads.factory(self.query_factory), report)
@@ -529,6 +550,7 @@ class Pipeline:
                 ),
             )
             return {"continue": True, "round": round_ + 1}
+        reads.save()
         return {**published, "continue": False, "round": round_}
 
     def _publish(

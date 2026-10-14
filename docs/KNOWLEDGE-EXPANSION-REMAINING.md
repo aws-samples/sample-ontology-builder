@@ -34,10 +34,21 @@ F1·F2 및 공통 후보·판단 1~5단계를 하나의 검토·통합 묶음으
 ## 진행
 
 - [x] F1·F2: 호환 읽기, 명시적 범위, 가역 인코딩, 물리 위치와 내부 ID 분리 (`f479f607`)
-- [ ] 이관: registry, manifest, 참조 이전, 후보 비교·승격·롤백
-- [ ] 1단계: Observation/Candidate/support와 입력 경로 연결
-- [ ] 2단계: ReviewCase와 통합 검토 UI, 의존 ChangeSet 구성
-- [ ] 3단계: DecisionRecord와 전제·반례·근거 수명주기
-- [ ] 4단계: 의미 추천, 판정 데이터셋과 정확도 평가
-- [ ] 5단계: 제한된 자동화와 재사용 에셋
-- [ ] 전체 회귀·권한·롤백 검사와 최종 검토 자료
+- [x] 이관 코드: registry, manifest, 참조 이전, 후보 비교·승격·롤백 (`32f2e021`)
+- [x] 1단계: Observation/Candidate/support와 입력 경로 연결
+- [x] 2단계: ReviewCase와 통합 검토 UI, 의존 ChangeSet 구성
+- [x] 3단계: DecisionRecord와 전제·반례·근거 수명주기
+- [x] 4단계: 의미 추천, 판정 데이터셋과 정확도 평가
+- [x] 5단계: 제한된 자동화와 재사용 에셋
+- [x] 전체 회귀·권한·롤백 검사와 [최종 검토 자료](KNOWLEDGE-EXPANSION-REVIEW-BUNDLE.md)
+
+## 후속 커밋과 검토 자료
+
+- 후보·판단, 추천 평가, 제한 자동화와 에셋의 기반은 `8f2cf3cb`에 있다.
+  [계층 계약](KNOWLEDGE-EXPANSION-REGISTRY.md)에 입력·권한·재시도·배포 모드를 정리했다.
+- 뒤의 후속 커밋은 테이블별 입력, 읽기별 checkpoint, 변경 RDF 모듈 적재, Ontop 측정,
+  프롬프트와 판단 전제 보완을 함께 담는다. [성능·운영 기록](KNOWLEDGE-EXPANSION-PERFORMANCE.md).
+- next_version 최신 조회, BM25 입력 색인/캐시, 관계 후보 타입 색인, Ontop 임대/포트 풀은
+  앞서 배포한 0단계 경로를 유지한다. 신규 검토함은 서버 페이지와 후보·근거 revision을 사용한다.
+- 운영 승격과 고객 자료 평가, 운영 부하 측정, 롤백 기간 후 옛 데이터 정리는 별도 운영 단계다.
+  코드 검토는 이 스택을 한꺼번에 하되 reader → writer/migration → 후속 기능 순서로 배포한다.

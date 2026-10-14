@@ -44,7 +44,9 @@ export function ProjectPage() {
   const registrySettings = useQuery({
     queryKey: ['knowledge-review-settings', projectId],
     queryFn: () =>
-      request<{ enabled: boolean }>(`/projects/${projectId}/knowledge/review/settings`),
+      request<{ enabled: boolean; mode: string }>(
+        `/projects/${projectId}/knowledge/review/settings`,
+      ),
     retry: false,
   });
   const {
@@ -218,7 +220,11 @@ export function ProjectPage() {
         />
         {registryOpen && (
           <Dialog open onClose={() => setRegistryOpen(false)} title={reviewText('registry.title')}>
-            <KnowledgeReviewInbox projectId={projectId} canEdit={canImprove} />
+            <KnowledgeReviewInbox
+              projectId={projectId}
+              canEdit={canImprove && registrySettings.data?.mode === 'review'}
+              observe={registrySettings.data?.mode === 'observe'}
+            />
           </Dialog>
         )}
         <OverlapReview

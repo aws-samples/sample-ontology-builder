@@ -1770,6 +1770,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/knowledge/review/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reconcile Known */
+        post: operations["reconcile_known_projects__project_id__knowledge_review_reconcile_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/knowledge/review/assets/instantiate": {
         parameters: {
             query?: never;
@@ -7092,6 +7109,11 @@ export interface components {
              * @default
              */
             evidence_key: string;
+            /**
+             * Graph Manifest Key
+             * @default
+             */
+            graph_manifest_key: string;
         } & {
             [key: string]: unknown;
         };
@@ -8033,7 +8055,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "adopt" | "reject" | "separate" | "defer" | "retain" | "reopen";
+            action: "adopt" | "reject" | "separate" | "defer" | "reopen";
             /** Reason */
             reason: string;
             /** Operation Id */
@@ -8554,6 +8576,14 @@ export interface components {
             since: number | null;
             /** Reached */
             reached: components["schemas"]["Reached"][];
+        };
+        /** ReconcileInput */
+        ReconcileInput: {
+            /**
+             * After
+             * @default
+             */
+            after: string;
         };
         /** ReferenceCase */
         ReferenceCase: {
@@ -14701,7 +14731,9 @@ export interface operations {
     };
     import_asset_projects__project_id__knowledge_review_assets_import_post: {
         parameters: {
-            query?: never;
+            query?: {
+                start?: number | null;
+            };
             header?: never;
             path: {
                 project_id: string;
@@ -14736,9 +14768,48 @@ export interface operations {
             };
         };
     };
-    instantiate_asset_projects__project_id__knowledge_review_assets_instantiate_post: {
+    reconcile_known_projects__project_id__knowledge_review_reconcile_post: {
         parameters: {
             query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReconcileInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    instantiate_asset_projects__project_id__knowledge_review_assets_instantiate_post: {
+        parameters: {
+            query?: {
+                start?: number | null;
+            };
             header?: never;
             path: {
                 project_id: string;
