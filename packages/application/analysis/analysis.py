@@ -757,6 +757,11 @@ class Pipeline:
                         # A first version with a table not read waits as a candidate.
                         candidate=(run.candidate and active is not None) or bool(held),
                     )
+                    if version.status == "candidate" and not held and not run.candidate:
+                        held = (
+                            "analysis.semantic_review: 기존 지식의 의미가 달라져 "
+                            "검토할 후보 버전으로 두었습니다."
+                        )
             except VersionConflict:
                 if attempt + 1 == PUBLISH_TRIES:
                     raise

@@ -298,6 +298,9 @@ export default {
     },
   },
   overlap: {
+    withdrawSet: 'Withdraw the whole change set',
+    withdrawScope:
+      'This withdraws all {{count}} changes in the set, including changes outside this overlap.',
     summary:
       'Waiting proposals say something about the same thing in {{places}} places ({{sets}} proposals). Where they say the same, they can be applied together; where they differ, keep one and withdraw the others.',
     same: '{{count}} say the same',

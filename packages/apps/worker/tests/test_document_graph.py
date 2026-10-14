@@ -61,3 +61,43 @@ def test_document_publication_waits_for_graph_confirmation(monkeypatch):
     loader = document_pipeline.lambda_graph_loader("graph")
     loader("p", "d", "new-version.ttl", 2)
     assert calls[0][1]["version"] == 2 and calls[0][2]["read_timeout"] == 300
+
+
+def test_delayed_knowledge_load_never_collects_other_versions(monkeypatch):
+    monkeypatch.setenv("KNORIA_GRAPH_ENDPOINT", "endpoint")
+    version = SimpleNamespace(
+        version=2,
+        status="published",
+        ontology_key="ontology",
+        mapping_key="mapping",
+        model_copy=lambda **kwargs: kwargs,
+    )
+    saved, loaded = [], []
+    monkeypatch.setattr(
+        graph_loader,
+        "get_settings",
+        lambda: SimpleNamespace(
+            table_name="table",
+            artifact_bucket="artifacts",
+        ),
+    )
+    monkeypatch.setattr(
+        graph_loader,
+        "DynamoKnowledgeRepository",
+        lambda _: SimpleNamespace(
+            get=lambda *_: version,
+            put_version=saved.append,
+        ),
+    )
+    monkeypatch.setattr(
+        graph_loader,
+        "S3ArtifactStore",
+        lambda _: SimpleNamespace(
+            get_json=lambda key: '<urn:s> <urn:p> "value" .',
+        ),
+    )
+    monkeypatch.setattr(graph_loader, "load", lambda _, name, __: loaded.append(name) or 1)
+    monkeypatch.setattr(graph_loader, "drop_others", lambda *_: pytest.fail("Collected live v3"))
+    assert graph_loader.handler({"project_id": "p", "version": 2}, None)["loaded"]
+    assert len(loaded) == 2 and all(name.endswith("/v0002") for name in loaded)
+    assert saved[0]["update"]["graph_loaded"]

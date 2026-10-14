@@ -1,5 +1,6 @@
 """Combine a source's new knowledge with what the project already knows."""
 
+import json
 from collections import Counter
 from collections.abc import Callable
 
@@ -352,7 +353,13 @@ def measured(newer: MetricKnowledge) -> dict[str, object]:
 
 
 def _definition(metric: MetricKnowledge | MetricComputation) -> tuple:
-    filters = sorted((f.column, f.op, str(f.value)) for f in metric.filters)
+    def value_key(value: str | list[str], op: str) -> str:
+        # Membership is a set; ordered operands (BETWEEN, composite keys) are not.
+        if op in {"in", "not in"} and isinstance(value, list):
+            value = sorted(set(value))
+        return json.dumps(value, ensure_ascii=False)
+
+    filters = sorted({(f.column, f.op, value_key(f.value, f.op)) for f in metric.filters})
     return (
         metric.aggregation,
         metric.target_column,

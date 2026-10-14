@@ -285,3 +285,35 @@ def test_a_dictionarys_term_is_suggested_on_the_collection_it_is_declared_in(syn
     joined = suggest_terms([material, other])
     assert definitions(joined) == {"JAI 활성": ["JAI 사용", "다르게 정의한 뜻"]}
     assert next(t for t in joined if t.term == "JAI 활성").requirement == "definition_required"
+
+
+def test_repeated_terms_keep_all_collections_and_citations_without_repeating_alternatives(
+    synthetic,
+):
+    from core.source_context.terms import definitions, suggest_terms
+
+    first = synthetic[0]
+    claim = next(c for c in first.claims if c.term == "JAI 활성")
+    first = first.model_copy(update={"claims": [claim]})
+    another = next(c for c in first.collections if c.id != claim.collection)
+    second_claim = claim.model_copy(
+        update={
+            "collection": another.id,
+            "citation": claim.citation.model_copy(update={"document_id": "second"}),
+        }
+    )
+    second = first.model_copy(update={"claims": [second_claim]})
+    [term] = suggest_terms([first, second, second])
+    assert term.collections == [claim.collection, another.id]
+    assert term.citations == [claim.citation, second_claim.citation]
+    assert term.citation == claim.citation
+    third = first.model_copy(
+        update={
+            "claims": [
+                second_claim.model_copy(update={"description": "다른 뜻"}),
+            ]
+        }
+    )
+    [conflict] = suggest_terms([first, third, third, second])
+    assert definitions([conflict]) == {claim.term: [claim.description, "다른 뜻"]}
+    assert len(conflict.citations) == 2

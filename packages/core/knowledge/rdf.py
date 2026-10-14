@@ -106,6 +106,26 @@ def relation_property(snapshot: KnowledgeSnapshot, relation_id: str) -> URIRef:
     return _ns(snapshot)[f"relation/{_local(relation_id)}"]
 
 
+def validate_iri_names(snapshot: KnowledgeSnapshot) -> None:
+    """Refuse legacy encoding collisions until an explicit identifier migration.
+
+    Existing non-colliding IRIs remain byte-for-byte stable for historical readers.
+    """
+    for kind, names in (
+        ("table", [t.id for t in snapshot.tables]),
+        ("join", [j.id for j in snapshot.joins]),
+        ("metric", [m.id for m in snapshot.metrics]),
+        ("term", [t.term for t in snapshot.terms]),
+        ("relation", [r.id for r in snapshot.concept_relations]),
+    ):
+        encoded: dict[str, str] = {}
+        for name in names:
+            local = _local(name)
+            previous = encoded.setdefault(local, name)
+            if previous != name:
+                raise ValueError(f"RDF {kind} identifier collision: {previous!r}, {name!r}")
+
+
 def mention_property(snapshot: KnowledgeSnapshot, binding: ConceptBinding) -> URIRef:
     """A row of the table names an instance through these columns."""
     columns = "+".join(_segment(c) for c in binding.columns)
@@ -209,6 +229,7 @@ def _concepts(g: Graph, snapshot: KnowledgeSnapshot) -> None:
 def ontology_graph(snapshot: KnowledgeSnapshot) -> Graph:
     """Every text tagged with the language it is written in: the base words with the
     knowledge's base language, each form with its own."""
+    validate_iri_names(snapshot)
     ns = _ns(snapshot)
     base = snapshot.base_language
     g = Graph()
@@ -278,6 +299,8 @@ def ontology_graph(snapshot: KnowledgeSnapshot) -> Graph:
         _forms(g, node, metric.i18n, (SKOS.prefLabel,), SKOS.definition, SKOS.altLabel)
         g.add((node, KN.onTable, table_class(snapshot, metric.table)))
         g.add((node, KN.aggregation, Literal(metric.aggregation)))
+        if metric.divide_by is not None:
+            g.add((node, KN.divideBy, ns[f"metric/{_local(metric.divide_by)}"]))
         if metric.target_column:
             g.add((node, KN.target, column_property(snapshot, metric.table, metric.target_column)))
         if metric.time_column:
@@ -367,6 +390,7 @@ def _entity_maps(g: Graph, snapshot: KnowledgeSnapshot, maps: dict[str, URIRef])
 
 
 def mapping_graph(snapshot: KnowledgeSnapshot) -> Graph:
+    validate_iri_names(snapshot)
     ns = _ns(snapshot)
     g = Graph()
     g.bind("rr", RR)

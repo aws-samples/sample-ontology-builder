@@ -5,6 +5,7 @@ dropped from comparison (part of link).
 """
 
 import hashlib
+from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -12,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from core.analysis.athena import QueryFailed, QueryResult
 from core.analysis.link_columns import Column, sketch_shift
 from core.analysis.link_keys import names_agree, row_numbers
-from core.analysis.profile import ident, literal
+from core.analysis.profile import Shape, ident, literal
 
 MIN_SHARED = 3
 SPREAD_SHARE = 0.03
@@ -180,8 +181,25 @@ def look_up_thin(
     asked: dict[str, set[str]] = defaultdict(set)
     pairs: list[tuple[Column, Column]] = []
     own = row_numbers(columns)
+    # Only coarser, incomplete unique parents of a compatible shape can need a lookup.
+    # No name filter here: _thin still uses the existing evidence, including aliases.
+    parents: dict[Shape | None, list[tuple[int, int]]] = defaultdict(list)
+    for index, parent in enumerate(columns):
+        if parent.unique and not parent.complete:
+            parents[parent.shape].append((parent.shift, index))
+    for group in parents.values():
+        group.sort()
     for child in columns:
-        for parent in columns:
+        if len(child.values) < MIN_SHARED:
+            continue
+        shapes = parents.keys() if child.shape is None else (None, child.shape)
+        candidates: list[int] = []
+        for shape in shapes:
+            group = parents.get(shape, [])
+            start = bisect_right(group, (child.shift, len(columns)))
+            candidates.extend(index for _, index in group[start:])
+        for index in sorted(candidates):
+            parent = columns[index]
             if _thin(child, parent, own):
                 wanted[parent.table_id][parent.name] = parent
                 asked[parent.table_id] |= child.values

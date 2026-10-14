@@ -107,3 +107,14 @@ class DynamoKnowledgeRepository:
             if "LastEvaluatedKey" not in page:
                 return found
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+    def latest(self, project_id: str) -> KnowledgeVersion | None:
+        page = self._table.query(
+            ConsistentRead=True,
+            KeyConditionExpression=Key("PK").eq(f"PROJECT#{project_id}")
+            & Key("SK").begins_with("KNOWLEDGE#v"),
+            ScanIndexForward=False,
+            Limit=1,
+        )
+        items = page["Items"]
+        return KnowledgeVersion.model_validate_json(items[0]["knowledge"]) if items else None

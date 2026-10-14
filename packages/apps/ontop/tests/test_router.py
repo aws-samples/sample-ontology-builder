@@ -98,6 +98,64 @@ def test_the_longest_unused_goes_with_its_own_folder_alone(router, monkeypatch, 
     assert len(folders) == 2 and not any(f.startswith("v0001-") for f in folders)
 
 
+def test_ports_are_reused_across_more_starts_than_the_port_range(router, monkeypatch, tmp_path):
+    monkeypatch.setattr(router, "check_version", lambda *_: None)
+    starts(router, monkeypatch, tmp_path)
+    for version in range(1, 1100):
+        router.endpoint("p", version)
+    assert len(router.ports.used) == router.MOST
+    assert len({s.port for s in router.served.values()}) == router.MOST
+
+
+@pytest.mark.parametrize("stage", ["download", "spawn", "listen"])
+def test_a_failed_start_returns_its_port_and_reaps_a_started_process(
+    router, monkeypatch, tmp_path, stage
+):
+    process = Process()
+
+    def run(*args, **kwargs):
+        if stage == "download":
+            raise RuntimeError("download failed")
+
+    def popen(*args, **kwargs):
+        if stage == "spawn":
+            raise RuntimeError("spawn failed")
+        return process
+
+    monkeypatch.setattr(router.subprocess, "run", run)
+    monkeypatch.setattr(router.subprocess, "Popen", popen)
+    monkeypatch.setattr(
+        router,
+        "wait_until_listening",
+        lambda *_: (_ for _ in ()).throw(RuntimeError("listen failed")),
+    )
+    with pytest.raises(RuntimeError):
+        router.start("p", 1)
+    assert router.ports.used == set()
+    assert next(router.ports) == 8101
+    assert not list((tmp_path / "p").iterdir())
+    if stage == "listen":
+        assert process.stopped
+
+
+def test_killed_process_is_reaped_before_its_port_can_be_reused(router, monkeypatch):
+    port = next(router.ports)
+    process = Process()
+    calls = []
+
+    def wait(timeout):
+        calls.append("wait")
+        assert port in router.ports.used
+        if len(calls) == 1:
+            raise router.subprocess.TimeoutExpired("ontop", timeout)
+
+    monkeypatch.setattr(process, "wait", wait)
+    monkeypatch.setattr(process, "kill", lambda: calls.append("kill"), raising=False)
+    router.stop(router.Served("p", 1, port, process))
+    assert calls == ["wait", "kill", "wait"]
+    assert next(router.ports) == port
+
+
 @pytest.mark.parametrize(
     ("form", "status"),
     [

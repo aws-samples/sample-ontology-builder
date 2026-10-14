@@ -56,8 +56,26 @@ function Conflicts({
   const names = new Map(draft.material_refs.map((m) => [m.document_id, m.name]));
   const found = useQuery({
     queryKey: keys.contextBindings(projectId, draft.id, draft.version, 'conflicting'),
-    queryFn: () =>
-      contextApi.bindings(projectId, draft.id, draft.version, 0, undefined, '', undefined, true),
+    queryFn: async () => {
+      // Collect the whole revision so alternatives split across pages stay together.
+      const bindings: ContextBinding[] = [];
+      let start: number | null = 0;
+      while (start !== null) {
+        const page = await contextApi.bindings(
+          projectId,
+          draft.id,
+          draft.version,
+          start,
+          undefined,
+          '',
+          undefined,
+          true,
+        );
+        bindings.push(...page.bindings);
+        start = page.next ?? null;
+      }
+      return { bindings };
+    },
     refetchOnWindowFocus: false,
   });
   const groups = new Map<string, ContextBinding[]>();

@@ -9,8 +9,10 @@ import {
   type CollectionEvidence,
   type ContextDataset,
   type ContextReview,
+  type ContextBinding,
 } from '../../lib/source-context';
 import { SourceContextReviewDialog } from './SourceContextReview';
+import { ContextFields } from './ContextFields';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -255,4 +257,44 @@ test('a candidate applied or discarded since is said so, with no review to open'
   analysed('published');
   expect(await screen.findByText('지식 v19에 반영됨')).toBeInTheDocument();
   expect(screen.queryByRole('link', { name: /검토하기/ })).toBeNull();
+});
+
+test('conflict alternatives past the first hundred remain in the same selectable group', async () => {
+  const ids = Array.from({ length: 102 }, (_, i) => `binding-${i}`);
+  const bindings = ids.map((id, i) => ({
+    id,
+    conflicts: ids.filter((other) => other !== id),
+    material: 'doc',
+    collection: collection('c', 'service', 'name'),
+    claim: {
+      path: ['k:status'],
+      description: `definition ${i}`,
+      citation: { quote: `quote ${i}`, sheet: '', cell: '' },
+    },
+    targets: [{ table: 'db.records', column: 'status' }],
+  })) as unknown as ContextBinding[];
+  const read = vi
+    .spyOn(contextApi, 'bindings')
+    .mockImplementation(async (_project, _draft, version, start = 0) => ({
+      version,
+      bindings: bindings.slice(start, start + 100),
+      total: 102,
+      next: start === 0 ? 100 : null,
+    }));
+  const save = vi.fn();
+  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={cache}>
+      <ContextFields
+        projectId="p"
+        view={{ ...review(), counts: { conflict: 102 }, open_conflicts: 102 }}
+        disabled={false}
+        save={save}
+      />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(await screen.findByRole('button', { name: /definition 101/ }));
+  expect(read.mock.calls.map((call) => call[3])).toEqual([0, 100]);
+  expect(save).toHaveBeenCalledWith({ resolved: ['binding-101'] });
+  expect(document.querySelectorAll('.context-card')).toHaveLength(1);
 });

@@ -723,6 +723,11 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
             return _with_concepts(snapshot, [*snapshot.concepts, added])
         case ConceptRemove():
             _concept(snapshot, change.concept)
+            referring = [
+                r.name for r in snapshot.relation_types if change.concept in (r.domain, r.range)
+            ]
+            if referring:
+                raise EditError(f"개념을 참조하는 관계를 먼저 삭제하세요: {', '.join(referring)}")
             return _with_concepts(
                 snapshot, [c for c in snapshot.concepts if c.name != change.concept]
             )
@@ -737,7 +742,19 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                 }
             )
             kept = [merged if c.name == into.name else c for c in snapshot.concepts]
-            return _with_concepts(snapshot, [c for c in kept if c.name != gone.name])
+            relations = [
+                r.model_copy(
+                    update={
+                        "domain": into.name if r.domain == gone.name else r.domain,
+                        "range": into.name if r.range == gone.name else r.range,
+                    }
+                )
+                for r in snapshot.relation_types
+            ]
+            return _with_concepts(
+                snapshot.model_copy(update={"relation_types": relations}),
+                [c for c in kept if c.name != gone.name],
+            )
         case ConceptBind() | ConceptUnbind():
             concept = _concept(snapshot, change.concept)
             table = _table(snapshot, change.table)

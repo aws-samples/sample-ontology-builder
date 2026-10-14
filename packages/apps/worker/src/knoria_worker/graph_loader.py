@@ -2,8 +2,8 @@
 
 Neptune is a derived view: every graph can be rebuilt from the Turtle in S3. Each
 version is a named graph of its own (`graph/ontology/v0012`, `graph/document/d/v0003`),
-loaded whole before the ones it replaces are dropped, so a reader never sees a graph
-half written or two versions mixed.
+retained independently of delivery order. Loading a version never collects other
+versions: cleanup belongs to an explicit retention operation.
 """
 
 import json
@@ -106,14 +106,13 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         return {"loaded": False, "skipped": "missing"}
     if version.status != "published":
         # A candidate is not what questions read: its graph is loaded when it is promoted,
-        # and loading it now would drop the active version's.
+        # and is not loaded until then.
         return {"loaded": False, "skipped": version.status}
     counts = {}
     try:
         for kind, key in (("ontology", version.ontology_key), ("mapping", version.mapping_key)):
             name = graph_name(project_id, f"{kind}/v{version.version:04d}")
             counts[kind] = load(endpoint, name, artifacts.get_json(key))
-            drop_others(endpoint, graph_name(project_id, kind), {name})
         repo.put_version(version.model_copy(update={"graph_loaded": True, "graph_error": ""}))
     except Exception as error:
         log.exception("handler failed")

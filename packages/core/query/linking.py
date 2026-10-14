@@ -18,13 +18,20 @@ import json
 import logging
 import math
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any, Literal
 
 from core.bedrock import SHORT_ANSWER_TOKENS, tokens_of
-from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from core.knowledge.model import (
+    CodeDomain,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    TableKnowledge,
+    TermKnowledge,
+)
 from core.query.context import ContextTooLarge, converse_within, estimated_tokens
 
 log = logging.getLogger(__name__)
@@ -54,12 +61,17 @@ def tokens(text: str) -> list[str]:
     return found
 
 
-def _texts_of(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> Iterable[str]:
+def _texts_of(
+    snapshot: KnowledgeSnapshot,
+    table: TableKnowledge,
+    codes: dict[str, CodeDomain],
+    metrics: list[MetricKnowledge],
+    terms: list[TermKnowledge],
+) -> Iterable[str]:
     yield table.id
     yield table.label
     yield table.description
     yield table.grain
-    codes = {d.id: d for d in snapshot.code_domains}
     # Column descriptions are searched only where an approved source context wrote them:
     # a table without one is ranked as before.
     described = table.source_id in snapshot.source_context
@@ -74,22 +86,44 @@ def _texts_of(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> Iterable[st
             yield from c.values
         if c.code_domain in codes:
             yield from codes[c.code_domain].values.values()
-    for m in snapshot.metrics:
-        if m.table == table.id and m.status == "valid":
+    for m in metrics:
+        if m.status == "valid":
             yield m.name
             yield m.label
             yield from m.synonyms
             yield m.description
-    for t in snapshot.terms:
-        if any(r.table == table.id for r in t.refers):
-            yield t.term
-            yield t.meaning
-            yield from t.synonyms
+    for t in terms:
+        yield t.term
+        yield t.meaning
+        yield from t.synonyms
 
 
 def documents(snapshot: KnowledgeSnapshot) -> dict[str, list[str]]:
     """Each table's tokens, by table id."""
-    return {t.id: tokens(" ".join(x for x in _texts_of(snapshot, t) if x)) for t in snapshot.tables}
+    codes = {d.id: d for d in snapshot.code_domains}
+    metrics: dict[str, list[MetricKnowledge]] = defaultdict(list)
+    terms: dict[str, list[TermKnowledge]] = defaultdict(list)
+    for metric in snapshot.metrics:
+        metrics[metric.table].append(metric)
+    for term in snapshot.terms:
+        for table_id in {ref.table for ref in term.refers if ref.table}:
+            terms[table_id].append(term)
+    return {
+        t.id: tokens(" ".join(_texts_of(snapshot, t, codes, metrics[t.id], terms[t.id])))
+        for t in snapshot.tables
+    }
+
+
+@lru_cache(maxsize=8)
+def _index(project: str, version: int, docs: tuple[tuple[str, tuple[str, ...]], ...]) -> Bm25:
+    # The exact visible content is part of the key: two users on one version may see
+    # different tables/columns. Never reuse an unrestricted index for a restricted view.
+    return Bm25({key: list(words) for key, words in docs})
+
+
+def index_for(snapshot: KnowledgeSnapshot) -> Bm25:
+    docs = tuple((key, tuple(words)) for key, words in documents(snapshot).items())
+    return _index(snapshot.project_id, snapshot.version, docs)
 
 
 class Bm25:
@@ -338,7 +372,7 @@ def link(
     """The question's tables: BM25's top `most` and the model's pick of as many (R1 + R2,
     the one that found every answer's tables at every size measured), with what they need
     beside them one join away either way. The model failing leaves BM25's."""
-    ranked = [i for i, _ in Bm25(documents(snapshot)).rank(question)]
+    ranked = [i for i, _ in index_for(snapshot).rank(question)]
     picked: list[str] = []
     tokens: dict[str, int] = {}
     try:

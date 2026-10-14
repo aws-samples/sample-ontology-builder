@@ -1,5 +1,7 @@
 from datetime import UTC, datetime
 
+import pytest
+
 from core.analysis.interpret import Filter
 from core.knowledge.edit import ExclusionReject, ExclusionSet, ProposalReject, apply_changes
 from core.knowledge.merge import replace_source
@@ -175,6 +177,29 @@ def test_a_declined_definition_is_not_proposed_again():
     # A definition not declined yet is still proposed.
     other = replace_source(declined, snapshot(4, revenue(time_column="amt")), "s1")
     assert other.metrics[0].proposed is not None
+
+
+@pytest.mark.parametrize("op", ["in", "not in"])
+def test_declined_membership_is_not_reproposed_with_reordered_or_duplicate_values(op):
+    published = snapshot(1, revenue())
+    proposed = replace_source(
+        published,
+        snapshot(2, revenue(filters=[Filter(column="yn", op=op, value=["A", "B"])])),
+        "s1",
+    )
+    declined = apply_changes(proposed, [ProposalReject(metric="dw.sales.revenue")])
+    repeated = revenue(filters=[Filter(column="yn", op=op, value=["B", "A", "A"])])
+    assert replace_source(declined, snapshot(3, repeated), "s1").metrics[0].proposed is None
+    changed = revenue(filters=[Filter(column="yn", op=op, value=["A", "C"])])
+    assert replace_source(declined, snapshot(4, changed), "s1").metrics[0].proposed is not None
+
+
+def test_ordered_filter_bounds_remain_different():
+    from core.knowledge.merge import _definition
+
+    a = revenue(filters=[Filter(column="amt", op="between", value=["1", "9"])])
+    b = revenue(filters=[Filter(column="amt", op="between", value=["9", "1"])])
+    assert _definition(a) != _definition(b)
 
 
 def test_a_declined_exclusion_is_neither_proposed_nor_applied_again():

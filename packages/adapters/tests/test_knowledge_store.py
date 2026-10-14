@@ -47,8 +47,9 @@ def test_a_publish_that_changes_nothing_makes_no_version():
     word = TermKnowledge(
         term="하늘별", meaning="게임", refers=[], source="", added_by="", added_at=datetime.now(UTC)
     )
-    assert publish(snapshot(2, "run2", word), 1).version == 2
-    assert knowledge.active("p").version == 2
+    changed = publish(snapshot(2, "run2", word), 1)
+    assert (changed.version, changed.status) == (2, "candidate")
+    assert knowledge.active("p").version == 1
 
 
 def test_two_publishes_of_one_number_cannot_write_over_each_others_files():
@@ -60,7 +61,7 @@ def test_two_publishes_of_one_number_cannot_write_over_each_others_files():
 
     def publish(s: KnowledgeSnapshot, replaces: int | None):
         return publish_version(
-            artifacts, knowledge, s, origin="x", applied="automatic", replaces=replaces
+            artifacts, knowledge, s, origin="x", applied="approved", replaces=replaces
         )
 
     publish(snapshot(1, "run1"), None)
@@ -272,7 +273,7 @@ def test_the_versions_are_read_past_one_page_of_the_table(dynamo):
     artifacts, knowledge = dynamo
     second(artifacts, knowledge)
     table, query = knowledge._table, knowledge._table.query
-    table.query = lambda **asked: query(**asked, Limit=1)  # a page holds one item
+    table.query = lambda **asked: query(**(asked | {"Limit": 1}))  # a page holds one item
 
     assert [v.version for v in knowledge.list("p")] == [1, 2]
     assert next_version(knowledge, "p") == 3
@@ -296,3 +297,55 @@ def test_one_version_is_read_by_its_key_not_by_listing_them_all(kind, request):
 
     assert find_version(knowledge, "p", 1).version == 1
     assert find_version(knowledge, "p", 7) is None
+
+
+@pytest.mark.parametrize("kind", ["memory", "dynamo"])
+def test_next_number_uses_highest_claim_including_discarded_without_listing(kind, request):
+    if kind == "dynamo":
+        _, knowledge = request.getfixturevalue("dynamo")
+    else:
+        knowledge = InMemoryKnowledgeRepository()
+        publish_version(
+            InMemoryArtifactStore(),
+            knowledge,
+            snapshot(1, "r"),
+            origin="x",
+            applied="approved",
+            replaces=None,
+        )
+    first = knowledge.active("p")
+    for number, status in [(9, "candidate"), (10, "discarded")]:
+        knowledge.claim(first.model_copy(update={"version": number, "status": status}))
+    knowledge.list = lambda *_: pytest.fail("Version allocation listed the full history")
+    assert next_version(knowledge, "p") == 11
+    assert next_version(knowledge, "empty") == 1
+    assert knowledge.pointer("p") == 1
+    # Allocation is a hint; the claim still arbitrates simultaneous writers.
+    claim = first.model_copy(update={"version": 11})
+    knowledge.claim(claim)
+    with pytest.raises(VersionConflict):
+        knowledge.claim(claim)
+
+
+def test_direct_writers_cannot_publish_a_dangling_relation():
+    from core.knowledge.edit import EditError
+    from core.knowledge.model import RelationType
+
+    artifacts, repo = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
+    invalid = snapshot(1, "r").model_copy(
+        update={
+            "relation_types": [
+                RelationType(name="buys", label="buys", domain="customer", range="product"),
+            ]
+        }
+    )
+    with pytest.raises(EditError, match="customer"):
+        publish_version(
+            artifacts,
+            repo,
+            invalid,
+            origin="analysis",
+            applied="automatic",
+            replaces=None,
+        )
+    assert repo.list("p") == []

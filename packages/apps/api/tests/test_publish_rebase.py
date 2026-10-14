@@ -63,9 +63,13 @@ def test_an_edit_applied_while_an_analysis_verifies_is_replayed_on_what_it_publi
     finished = app.state.analyses.get(project_id, run.id)
     assert finished.status == "succeeded"
     active = app.state.knowledge.active(project_id)
-    assert (active.version, active.base_version) == (3, 2)  # over the edit's version
+    # New execution knowledge waits for review; the concurrent approved edit stays active.
+    assert (active.version, active.base_version) == (2, 1)
     assert finished.knowledge_version == 3
-    snapshot = load_snapshot(app.state.artifacts, active)
+    candidate = app.state.knowledge.get(project_id, finished.knowledge_version)
+    assert (candidate.status, candidate.base_version) == ("candidate", 2)
+    assert "analysis.semantic_review" in finished.held_candidate
+    snapshot = load_snapshot(app.state.artifacts, candidate)
     assert snapshot.table("game_dw.sales_txn").label == "공통 매출"  # the edit replayed
     assert "refund_txn" in {t.name for t in snapshot.tables}  # and the analysis kept
 
