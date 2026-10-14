@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from application.artifacts import InMemoryArtifactStore
 from application.documents.collection_store import (
     CollectionChanged,
     InMemoryCollectionRepository,
@@ -74,7 +75,7 @@ def service():
         documents,
         InMemoryDocumentFiles(),
         InMemoryKnowledgeRepository(),
-        None,
+        InMemoryArtifactStore(),
         InMemoryChangeRepository(),
     )
     collections.failing, collections.analyses = set(), []

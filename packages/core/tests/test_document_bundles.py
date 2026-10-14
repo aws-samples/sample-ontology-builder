@@ -316,9 +316,9 @@ def test_conflicting_definitions_are_grouped_with_their_evidence_and_sources():
     first = next(a for a in group["alternatives"] if a["value"]["meaning"].startswith("Enroll"))
     assert [s["path"] for s in first["sources"]] == ["a/profile.md", "c/profile.md"]
     assert {ref for a in group["alternatives"] for ref in a["evidence"]} == {
-        "document:1#segment-0",
-        "document:2#segment-0",
-        "document:3#segment-0",
+        "document:1#analysis-1/segment-0",
+        "document:2#analysis-1/segment-0",
+        "document:3#analysis-1/segment-0",
     }
 
 

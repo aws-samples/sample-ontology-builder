@@ -145,11 +145,11 @@ def test_a_document_with_a_different_existing_definition_keeps_it_for_review(
     update = next(c for c in proposed.changes if c.kind == "term.update")
     assert update.term == "NPU" and update.meaning == EXTRACTION["statements"][0]["text"]
     assert proposed.evidence_by_change[proposed.changes.index(update)] == [
-        f"document:{document_id}#segment-1"
+        f"document:{document_id}#analysis-1/segment-1"
     ]
     assert set(proposed.evidence) == {
-        f"document:{document_id}#segment-0",
-        f"document:{document_id}#segment-1",
+        f"document:{document_id}#analysis-1/segment-0",
+        f"document:{document_id}#analysis-1/segment-1",
     }
     snapshot = app.state.question_runner.snapshot(project_id)
     assert next(t for t in snapshot.terms if t.term == "NPU").meaning == "이달 처음 결제한 유저"
@@ -213,8 +213,8 @@ def test_all_definitions_survive_and_competing_choices_cannot_be_applied_togethe
     assert len(seven.changes) == len(thirty.changes) == 1
     assert seven.evidence_by_change == {
         0: [
-            f"document:{document}#segment-0",
-            f"document:{document}#segment-2",
+            f"document:{document}#analysis-1/segment-0",
+            f"document:{document}#analysis-1/segment-2",
         ]
     }
     root = f"/projects/{project_id}/knowledge"

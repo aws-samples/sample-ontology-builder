@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from application.artifacts import ArtifactStore
+from application.knowledge import evidence
 from application.knowledge.change_review import conflicting_writes
 from application.knowledge.change_store import (
     ChangeBusy,
@@ -30,6 +31,7 @@ from application.knowledge.change_store import (
     ChangeSet,
     new_change_set,
 )
+from application.knowledge.evidence_review import EvidenceReview, EvidenceUnavailable
 from application.knowledge.knowledge_store import (
     KnowledgeRepository,
     load_snapshot,
@@ -46,6 +48,7 @@ from knoria_api.edit_verification import Verify, verifying
 from knoria_api.errors import coded
 from knoria_api.evaluation_review import ApplyReading, EvaluationReceipt, checked_evaluation
 from knoria_api.knowledge import Knowledge
+from knoria_api.knowledge_evidence import service as evidence_service
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Artifacts
 
@@ -100,7 +103,12 @@ def _active(
 
 
 def impact_token(
-    project_id: str, version: int, changes: Iterable[Change], applies: Iterable[str] = ()
+    project_id: str,
+    version: int,
+    changes: Iterable[Change],
+    applies: Iterable[str] = (),
+    *,
+    source_revision: int = 0,
 ) -> str:
     """The token of the impact of `changes` (with the waiting sets `applies`) on `version`
     of `project_id`: the same inputs give the same token, any other change or version
@@ -113,6 +121,7 @@ def impact_token(
             "version": version,
             "changes": [c.model_dump(mode="json") for c in changes],
             "applies": sorted(set(applies)),
+            **({"source_revision": source_revision} if source_revision else {}),
         },
         sort_keys=True,
         separators=(",", ":"),
@@ -121,7 +130,9 @@ def impact_token(
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
-def _refuse_moved(project_id: str, body: ChangeInput, active_version: int) -> None:
+def _refuse_moved(
+    project_id: str, body: ChangeInput, active_version: int, source_revision: int = 0
+) -> None:
     """Refuse a draft made on another version, or applied under an impact that is stale."""
     if body.base_version is not None and body.base_version != active_version:
         raise coded(
@@ -135,7 +146,8 @@ def _refuse_moved(project_id: str, body: ChangeInput, active_version: int) -> No
     if (
         body.apply
         and body.impact_token is not None
-        and body.impact_token != impact_token(project_id, active_version, body.changes)
+        and body.impact_token
+        != impact_token(project_id, active_version, body.changes, source_revision=source_revision)
     ):
         raise coded(
             409,
@@ -160,11 +172,19 @@ def apply_sets(
     user: str,
     verify: Verify,
     expected_base: int | None = None,
+    evidence_review: EvidenceReview | None = None,
+    source_revision: int | None = None,
 ) -> list[ChangeSet]:
     """Apply `sets` in order as one new version, followed by `published` (its graph loaded,
     its words in the project's other languages started);
     each is marked applied in it. What they add or redefine is verified first
     (edit_verification): refused, nothing is applied."""
+    originals = sets
+    revision = knowledge.source_revision(sets[0].project_id)
+    if source_revision is not None and revision != source_revision:
+        raise coded(409, "knowledge.evidence_moved", "원문이 바뀌었습니다. 다시 검토하세요.")
+    if evidence_review is not None:
+        sets = checked_sources(evidence_review, sets)
     snapshot = _active(knowledge, artifacts, sets[0].project_id)
     if expected_base is not None and snapshot.version != expected_base:
         raise coded(409, "knowledge.base_moved", "검토한 뒤 지식이 바뀌었습니다. 다시 확인하세요.")
@@ -187,6 +207,8 @@ def apply_sets(
     edited = edited.model_copy(
         update={"version": next_version(knowledge, snapshot.project_id), "created_at": now}
     )
+    basis = knowledge.get(snapshot.project_id, snapshot.version)
+    assert basis is not None
     version = publish_version(
         artifacts,
         knowledge,
@@ -194,6 +216,17 @@ def apply_sets(
         origin=",".join(f"change:{c.id}" for c in sets),
         applied="approved",
         replaces=snapshot.version,
+        evidence=(
+            evidence.apply(
+                evidence_review.ledger(basis, snapshot),
+                snapshot,
+                sets,
+                user,
+            )
+            if evidence_review is not None
+            else None
+        ),
+        source_revision=revision,
     )
     if version.version != snapshot.version:
         published(edited.project_id, version.version)
@@ -206,8 +239,22 @@ def apply_sets(
                 "decided_at": now,
             }
         )
-        for change in sets
+        for change in originals
     ]
+
+
+def checked_sources(review: EvidenceReview, sets: list[ChangeSet]) -> list[ChangeSet]:
+    try:
+        return review.validate(sets)
+    except EvidenceUnavailable as error:
+        raise coded(
+            422,
+            "knowledge.evidence_unavailable",
+            str(error),
+            change_id=error.change,
+            change_index=error.index,
+            sources=[s.model_dump() for s in error.sources],
+        ) from error
 
 
 @router.get("")
@@ -247,7 +294,8 @@ def propose(
             403, "지식을 바로 적용하려면 편집 권한이 필요합니다. 제안으로 보내세요."
         )
     snapshot = _active(knowledge, artifacts, project_id)
-    _refuse_moved(project_id, body, snapshot.version)
+    source_revision = knowledge.source_revision(project_id)
+    _refuse_moved(project_id, body, snapshot.version, source_revision)
     try:
         proposed = apply_changes(snapshot, body.changes)
     except EditError as error:
@@ -262,7 +310,12 @@ def propose(
     )
     if body.apply:
         checked_evaluation(
-            request, project_id, impact_token(project_id, snapshot.version, body.changes), body
+            request,
+            project_id,
+            impact_token(
+                project_id, snapshot.version, body.changes, source_revision=source_revision
+            ),
+            body,
         )
         [change] = apply_sets(
             _published(request),
@@ -272,6 +325,8 @@ def propose(
             principal.sub,
             _verify(request, projects, project_id, principal.sub),
             expected_base=snapshot.version,
+            evidence_review=evidence_service(request),
+            source_revision=source_revision,
         )
     changes.put(change)
     return change
@@ -295,6 +350,8 @@ def applied_once(
     user: str,
     verify: Verify,
     expected_base: int | None = None,
+    evidence_review: EvidenceReview | None = None,
+    source_revision: int | None = None,
 ) -> list[ChangeSet]:
     """apply_sets, but a change a version already applied (a decision whose claim ran out
     while it published, then decided again) is not applied twice: it is written applied
@@ -315,7 +372,17 @@ def applied_once(
     ]
     rest = [c for c in sets if c.id not in before]
     applied = (
-        apply_sets(published, knowledge, artifacts, rest, user, verify, expected_base)
+        apply_sets(
+            published,
+            knowledge,
+            artifacts,
+            rest,
+            user,
+            verify,
+            expected_base,
+            evidence_review,
+            source_revision,
+        )
         if rest
         else []
     )
@@ -381,9 +448,18 @@ def apply(
 ) -> ChangeSet:
     require(projects, project_id, principal.sub, Role.EDITOR)
     pending = pending_set(changes, project_id, change_id)
+    if pending.origin.startswith(("document:", "collection:")):
+        require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
     with decided(changes, [pending]) as claims:
         current = _active(knowledge, artifacts, project_id)
-        expected = impact_token(project_id, current.version, pending.changes, [pending.id])
+        source_revision = knowledge.source_revision(project_id)
+        expected = impact_token(
+            project_id,
+            current.version,
+            pending.changes,
+            [pending.id],
+            source_revision=source_revision,
+        )
         if review.base_version != current.version or review.impact_token != expected:
             raise coded(
                 409, "knowledge.impact_stale", "검토한 변경 내용이나 지식 버전이 바뀌었습니다."
@@ -397,6 +473,8 @@ def apply(
             principal.sub,
             _verify(request, projects, project_id, principal.sub),
             expected_base=review.base_version,
+            evidence_review=evidence_service(request),
+            source_revision=source_revision,
         )
         written(changes, change, claims.pop(change.id))
     return change
@@ -423,6 +501,8 @@ def apply_together(
         (pending_set(changes, project_id, i) for i in dict.fromkeys(body.ids)),
         key=lambda c: (c.created_at, c.id),
     )
+    if any(s.origin.startswith(("document:", "collection:")) for s in pending):
+        require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
     with decided(changes, pending) as claims:
         # Bind the reviewed batch to both the base and the actual pending contents.
         current = _active(knowledge, artifacts, project_id)
@@ -432,8 +512,13 @@ def apply_together(
                 "knowledge.base_moved",
                 "검토한 뒤 지식이 바뀌었습니다. 현재 지식에서 다시 확인하세요.",
             )
+        source_revision = knowledge.source_revision(project_id)
         expected = impact_token(
-            project_id, current.version, [c for s in pending for c in s.changes], body.ids
+            project_id,
+            current.version,
+            [c for s in pending for c in s.changes],
+            body.ids,
+            source_revision=source_revision,
         )
         if body.impact_token != expected:
             raise coded(
@@ -450,6 +535,8 @@ def apply_together(
             principal.sub,
             _verify(request, projects, project_id, principal.sub),
             expected_base=body.base_version,
+            evidence_review=evidence_service(request),
+            source_revision=source_revision,
         )
         for change in applied:
             written(changes, change, claims.pop(change.id))

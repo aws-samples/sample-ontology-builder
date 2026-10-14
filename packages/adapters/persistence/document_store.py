@@ -11,6 +11,7 @@ from boto3.dynamodb.conditions import Key
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
+from adapters.persistence.source_epoch import advance, conflicted
 from application.analysis.analysis_store import as_json
 from application.documents.document_store import DocumentBusy, Stored
 from core.documents.model import Document
@@ -53,26 +54,35 @@ class DynamoDocumentRepository:
     def put(self, document: Document) -> None:
         # The record and its status set; the counter left to add_extracted (a put read
         # before a batch was counted would take that batch back).
-        self._table.update_item(
-            Key=self._key(document.project_id, document.id),
-            UpdateExpression=(
-                "SET document = :document, #status = :status,"
-                " extracted = if_not_exists(extracted, :zero)"
-            ),
-            ExpressionAttributeNames={"#status": "status"},
-            ExpressionAttributeValues={
-                ":document": document.model_dump_json(exclude={"extracted"}),
-                ":status": document.status,
-                ":zero": 0,
-            },
-        )
+        try:
+            self._table.update_item(
+                Key=self._key(document.project_id, document.id),
+                UpdateExpression=(
+                    "SET document = :document, #status = :status,"
+                    " extracted = if_not_exists(extracted, :zero)"
+                ),
+                ConditionExpression="attribute_not_exists(withdrawn)",
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={
+                    ":document": document.model_dump_json(exclude={"extracted"}),
+                    ":status": document.status,
+                    ":zero": 0,
+                },
+            )
+        except ClientError as error:
+            if conflicted(error):
+                raise DocumentBusy(document.id) from error
+            raise
 
     def put_if_current(self, document: Document) -> bool:
         try:
             self._table.update_item(
                 Key=self._key(document.project_id, document.id),
                 UpdateExpression="SET document = :document, #status = :status",
-                ConditionExpression="attribute_exists(SK) AND contains(document, :started)",
+                ConditionExpression=(
+                    "attribute_exists(SK) AND attribute_not_exists(withdrawn)"
+                    " AND contains(document, :started)"
+                ),
                 ExpressionAttributeNames={"#status": "status"},
                 ExpressionAttributeValues={
                     ":document": document.model_dump_json(exclude={"extracted"}),
@@ -94,7 +104,10 @@ class DynamoDocumentRepository:
             self._table.update_item(
                 Key=self._key(read.project_id, read.id),
                 UpdateExpression="SET document = :document, #status = :status",
-                ConditionExpression="#status = :seen AND contains(document, :started)",
+                ConditionExpression=(
+                    "#status = :seen AND contains(document, :started)"
+                    " AND attribute_not_exists(withdrawn)"
+                ),
                 ExpressionAttributeNames={"#status": "status"},
                 ExpressionAttributeValues={
                     ":document": settled.model_dump_json(exclude={"extracted"}),
@@ -159,7 +172,7 @@ class DynamoDocumentRepository:
                     "SET document = :document, #status = :status, extracted = :zero"
                     " REMOVE extracted_batches"
                 ),
-                ConditionExpression=condition,
+                ConditionExpression=f"({condition}) AND attribute_not_exists(withdrawn)",
                 ExpressionAttributeNames={"#status": "status"},
                 ExpressionAttributeValues=values,
             )
@@ -176,7 +189,7 @@ class DynamoDocumentRepository:
         item = self._table.get_item(
             Key=self._key(project_id, document_id), ConsistentRead=True
         ).get("Item")
-        return self._read(item) if item else None
+        return self._read(item) if item and not item.get("withdrawn") else None
 
     def list(self, project_id: str, *, standalone: bool = False) -> builtins.list[Document]:
         found = self._listed(project_id, "DOCUMENT#")
@@ -184,7 +197,9 @@ class DynamoDocumentRepository:
             found.extend(self._listed(project_id, "COLLECTION_DOCUMENT#"))
         return sorted(found, key=lambda d: d.uploaded_at, reverse=True)
 
-    def _listed(self, project_id: str, prefix: str) -> builtins.list[Document]:
+    def _listed(
+        self, project_id: str, prefix: str, *, withdrawn: bool = False
+    ) -> builtins.list[Document]:
         query: dict[str, Any] = {
             "ConsistentRead": True,
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
@@ -193,13 +208,62 @@ class DynamoDocumentRepository:
         found: builtins.list[Document] = []
         while True:
             page = self._table.query(**query)
-            found += [self._read(i) for i in page["Items"]]
+            found += [self._read(i) for i in page["Items"] if bool(i.get("withdrawn")) == withdrawn]
             if "LastEvaluatedKey" not in page:
                 return sorted(found, key=lambda d: d.uploaded_at, reverse=True)
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
     def delete(self, project_id: str, document_id: str) -> None:
         self._table.delete_item(Key=self._key(project_id, document_id))
+
+    def withdrawn(self, project_id: str, document_id: str) -> Document | None:
+        item = self._table.get_item(
+            Key=self._key(project_id, document_id), ConsistentRead=True
+        ).get("Item")
+        return self._read(item) if item and item.get("withdrawn") else None
+
+    def withdrawn_list(self, project_id: str) -> builtins.list[Document]:
+        return [
+            *self._listed(project_id, "DOCUMENT#", withdrawn=True),
+            *self._listed(project_id, "COLLECTION_DOCUMENT#", withdrawn=True),
+        ]
+
+    def withdraw(self, document: Document) -> Document:
+        item = self._table.get_item(
+            Key=self._key(document.project_id, document.id), ConsistentRead=True
+        ).get("Item")
+        if item and item.get("withdrawn"):
+            return self._read(item)
+        current = self._read(item) if item else None
+        if (
+            current is None
+            or current.status == "processing"
+            or current.model_dump(exclude={"extracted"})
+            != document.model_dump(exclude={"extracted"})
+        ):
+            raise DocumentBusy(document.id)
+        try:
+            self._table.meta.client.transact_write_items(
+                TransactItems=[
+                    {
+                        "Update": {
+                            "TableName": self._table.name,
+                            "Key": self._key(document.project_id, document.id),
+                            "UpdateExpression": "SET withdrawn = :yes",
+                            "ConditionExpression": (
+                                "document = :read AND attribute_not_exists(withdrawn)"
+                            ),
+                            "ExpressionAttributeValues": {":read": item["document"], ":yes": True},
+                        }
+                    },
+                    advance(self._table.name, document.project_id),
+                ]
+            )
+        except ClientError as error:
+            if conflicted(error):
+                raise DocumentBusy(document.id) from error
+            raise
+        return current
 
     def add_extracted(
         self,

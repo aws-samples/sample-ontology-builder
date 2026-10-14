@@ -19,7 +19,7 @@ from application.knowledge.chat_store import (
     ChatRepository,
     KnowledgeChat,
 )
-from application.projects.access import Role, require
+from application.projects.access import Role, require, require_whole_data
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.evaluation_review import ApplyReading, checked_evaluation
 from knoria_api.knowledge import Knowledge
@@ -32,6 +32,7 @@ from knoria_api.knowledge_changes import (
     pending_set,
     written,
 )
+from knoria_api.knowledge_evidence import service as evidence_service
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Artifacts
 
@@ -197,17 +198,21 @@ def apply_proposal(
     )
     change = _new_set(chat, proposal, principal.sub)
     sets = [*waiting, *([change] if change else [])]
+    if any(s.origin.startswith(("document:", "collection:")) for s in sets):
+        require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
     # The waiting sets it applies and the ones it withdraws are held for this decision,
     # as an apply or a discard holds them (knowledge_changes.decided).
     with decided(changes, [*waiting, *withdrawn]) as claims:
         current = _active(knowledge, artifacts, project_id)
         if review.base_version != current.version:
             raise HTTPException(409, "검토한 뒤 지식이 바뀌었습니다. 다시 확인하세요.")
+        source_revision = knowledge.source_revision(project_id)
         expected = impact_token(
             project_id,
             current.version,
             [c for s in waiting for c in s.changes] + proposal.changes,
             proposal.applies,
+            source_revision=source_revision,
         )
         if review.impact_token != expected:
             raise HTTPException(409, "검토한 변경 내용이 달라졌습니다. 다시 확인하세요.")
@@ -221,6 +226,8 @@ def apply_proposal(
                 principal.sub,
                 _verify(request, projects, project_id, principal.sub),
                 expected_base=review.base_version,
+                evidence_review=evidence_service(request),
+                source_revision=source_revision,
             )
             if sets
             else []

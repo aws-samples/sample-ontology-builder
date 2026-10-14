@@ -7,7 +7,9 @@ from typing import Any
 
 import boto3
 from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
 
+from adapters.persistence.source_epoch import check, conflicted, epoch_key
 from application.knowledge.knowledge_store import KnowledgeVersion, VersionConflict, log
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
@@ -78,14 +80,29 @@ class DynamoKnowledgeRepository:
         if replaces is not None:
             values[":replaces"] = replaces
         try:
-            self._table.update_item(
+            update = dict(
                 Key={"PK": f"PROJECT#{version.project_id}", "SK": "KNOWLEDGE#active"},
                 UpdateExpression="SET version = :v",
                 ConditionExpression=condition,
                 ExpressionAttributeValues=values,
             )
-        except self._table.meta.client.exceptions.ConditionalCheckFailedException as error:
-            raise VersionConflict(version.project_id) from error
+            if version.source_revision is None:
+                self._table.update_item(**update)
+            else:
+                self._table.meta.client.transact_write_items(
+                    TransactItems=[
+                        check(self._table.name, version.project_id, version.source_revision),
+                        {"Update": {"TableName": self._table.name, **update}},
+                    ]
+                )
+        except ClientError as error:
+            if conflicted(error):
+                raise VersionConflict(version.project_id) from error
+            raise
+
+    def source_revision(self, project_id: str) -> int:
+        item = self._table.get_item(Key=epoch_key(project_id), ConsistentRead=True).get("Item")
+        return int(item["revision"]) if item else 0
 
     def get(self, project_id: str, number: int) -> KnowledgeVersion | None:
         item = self._table.get_item(

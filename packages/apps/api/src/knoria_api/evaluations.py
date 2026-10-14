@@ -32,7 +32,8 @@ from application.projects.access import Role, require_whole_data
 from application.questions.local_time import today_here
 from core.knowledge.edit import Change, EditError, apply_changes
 from knoria_api.auth import CurrentPrincipal
-from knoria_api.knowledge_changes import impact_token, pending_set
+from knoria_api.knowledge_changes import checked_sources, impact_token, pending_set
+from knoria_api.knowledge_evidence import service as evidence_service
 from knoria_api.projects import Repository as Projects
 
 router = APIRouter(prefix="/projects/{project_id}/evaluations", tags=["evaluations"])
@@ -398,11 +399,18 @@ def start_run(
         key=lambda s: (s.created_at, s.id),
     )
     changes = [c for s in waiting for c in s.changes] + body.changes
+    checked_sources(evidence_service(request), waiting)
     if len(changes) > 100:
         raise HTTPException(422, "한 번에 평가할 변경은 100개까지 선택하세요.")
     if conflicting_writes(snapshot, [], groups=[*[s.changes for s in waiting], body.changes]):
         raise HTTPException(409, "서로 다른 값을 쓰는 변경을 정리한 뒤 평가하세요.")
-    token = impact_token(project_id, snapshot.version, changes, body.applies)
+    token = impact_token(
+        project_id,
+        snapshot.version,
+        changes,
+        body.applies,
+        source_revision=request.app.state.knowledge.source_revision(project_id),
+    )
     if body.impact_token is not None and token != body.impact_token:
         raise HTTPException(409, "평가하려는 변경이 검토한 내용과 다릅니다.")
     try:

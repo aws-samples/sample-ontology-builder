@@ -1446,6 +1446,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/knowledge/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Review Evidence */
+        get: operations["review_evidence_projects__project_id__knowledge_evidence_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/knowledge/evidence/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Evidence Sources */
+        get: operations["evidence_sources_projects__project_id__knowledge_evidence_sources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/knowledge/evidence/retain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retain Definition */
+        post: operations["retain_definition_projects__project_id__knowledge_evidence_retain_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/knowledge/chats": {
         parameters: {
             query?: never;
@@ -4293,6 +4344,35 @@ export interface components {
              */
             metric: string;
         };
+        /** DefinitionEvidence */
+        DefinitionEvidence: {
+            /** Target */
+            target: string;
+            /** Label */
+            label: string;
+            /** Definition */
+            definition: string;
+            /**
+             * Ownership
+             * @enum {string}
+             */
+            ownership: "document" | "person" | "unknown";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "supported" | "personal" | "needs_review" | "unverified";
+            /** Available */
+            available: number;
+            /** Total */
+            total: number;
+            /** Review Id */
+            review_id: string;
+            /** Question */
+            question: string;
+            /** Sources */
+            sources: components["schemas"]["SourceState"][];
+        };
         /**
          * DefinitionPair
          * @description Two valid metrics that count one entity on different tables, with no filter: two
@@ -5464,6 +5544,23 @@ export interface components {
              */
             origin: "native" | "ocr" | "vision" | "rendered";
         };
+        /** EvidenceReport */
+        EvidenceReport: {
+            /** Version */
+            version: number;
+            /** Source Revision */
+            source_revision: number;
+            /** Complete */
+            complete: boolean;
+            /** Definitions */
+            definitions: components["schemas"]["DefinitionEvidence"][];
+            /** Total */
+            total: number;
+            /** Next */
+            next?: number | null;
+            /** Needs Review */
+            needs_review: number;
+        };
         /** Example */
         Example: {
             /** Question Id */
@@ -6370,6 +6467,13 @@ export interface components {
              * @default []
              */
             decisions: components["schemas"]["VersionDecision"][];
+            /** Source Revision */
+            source_revision?: number | null;
+            /**
+             * Evidence Key
+             * @default
+             */
+            evidence_key: string;
         } & {
             [key: string]: unknown;
         };
@@ -8230,6 +8334,19 @@ export interface components {
             error: string;
             compared?: components["schemas"]["Compared"] | null;
         };
+        /** RetainDefinition */
+        RetainDefinition: {
+            /** Target */
+            target: string;
+            /** Review Id */
+            review_id: string;
+            /** Version */
+            version: number;
+            /** Source Revision */
+            source_revision: number;
+            /** Reason */
+            reason: string;
+        };
         /** ReuseContext */
         ReuseContext: {
             /** Request Id */
@@ -8874,6 +8991,37 @@ export interface components {
         SourceSettingsInput: {
             /** Analysis Budget Bytes */
             analysis_budget_bytes?: number | null;
+        };
+        /** SourceState */
+        SourceState: {
+            /** Reference */
+            reference: string;
+            /**
+             * Document Id
+             * @default
+             */
+            document_id: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /** Analysis Version */
+            analysis_version?: number | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "available" | "withdrawn" | "excluded" | "missing" | "unverified";
+        };
+        /** SourcesPage */
+        SourcesPage: {
+            /** Sources */
+            sources: components["schemas"]["SourceState"][];
+            /** Total */
+            total: number;
+            /** Next */
+            next?: number | null;
         };
         /** StartEvaluation */
         StartEvaluation: {
@@ -13093,6 +13241,114 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChangeSet"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_evidence_projects__project_id__knowledge_evidence_get: {
+        parameters: {
+            query?: {
+                start?: number;
+                limit?: number;
+                revision?: number | null;
+                version?: number | null;
+                needs_review?: boolean;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    evidence_sources_projects__project_id__knowledge_evidence_sources_get: {
+        parameters: {
+            query: {
+                target: string;
+                version: number;
+                revision: number;
+                start?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourcesPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retain_definition_projects__project_id__knowledge_evidence_retain_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetainDefinition"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeVersion"];
                 };
             };
             /** @description Validation Error */

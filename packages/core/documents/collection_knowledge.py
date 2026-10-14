@@ -87,7 +87,7 @@ def scoped_part(
 def proposal_groups(items: list[tuple[Document, DocumentAnalysis]]) -> list[dict]:
     groups: dict[str, dict] = {}
 
-    def add(kind, key, value, document, evidence):
+    def add(kind, key, value, document, evidence, version):
         identity = hashlib.sha256(f"{kind}:{key}".encode()).hexdigest()[:24]
         normalized = json.dumps(value, sort_keys=True, ensure_ascii=False)
         alternative = hashlib.sha256(normalized.encode()).hexdigest()[:24]
@@ -97,12 +97,13 @@ def proposal_groups(items: list[tuple[Document, DocumentAnalysis]]) -> list[dict
         option = group["alternatives"].setdefault(
             alternative, {"id": alternative, "value": value, "evidence": [], "sources": []}
         )
-        refs = [f"document:{document.id}#segment-{e.segment}" for e in evidence]
+        pin = f"analysis-{version}/"
+        refs = [f"document:{document.id}#{pin}segment-{e.segment}" for e in evidence]
         option["evidence"] = list(dict.fromkeys([*option["evidence"], *refs]))
         source = document.source
         descriptor = {
             "document_id": document.id,
-            "analysis_version": document.analysis_version,
+            "analysis_version": version,
             "path": source.path if source else document.name,
         }
         if descriptor not in option["sources"]:
@@ -110,9 +111,23 @@ def proposal_groups(items: list[tuple[Document, DocumentAnalysis]]) -> list[dict
 
     for document, analysis in items:
         for p in analysis.class_proposals:
-            add("concept", p.name, p.model_dump(exclude={"evidence"}), document, p.evidence)
+            add(
+                "concept",
+                p.name,
+                p.model_dump(exclude={"evidence"}),
+                document,
+                p.evidence,
+                analysis.version,
+            )
         for p in analysis.relation_proposals:
-            add("relation", p.name, p.model_dump(exclude={"evidence"}), document, p.evidence)
+            add(
+                "relation",
+                p.name,
+                p.model_dump(exclude={"evidence"}),
+                document,
+                p.evidence,
+                analysis.version,
+            )
         for s in analysis.statements:
             if s.kind in {"definition", "metric"} and s.term.strip():
                 add(
@@ -121,6 +136,7 @@ def proposal_groups(items: list[tuple[Document, DocumentAnalysis]]) -> list[dict
                     {"term": s.term.strip(), "meaning": s.text},
                     document,
                     [s.evidence],
+                    analysis.version,
                 )
     return [
         {

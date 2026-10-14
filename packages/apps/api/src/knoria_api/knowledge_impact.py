@@ -27,8 +27,10 @@ from core.knowledge.edit import Change, EditError, apply_changes
 from core.knowledge.impact import Asked, Reached, Reread, reached, reread
 from core.query.evaluate import same_result
 from knoria_api.auth import CurrentPrincipal
+from knoria_api.errors import coded
 from knoria_api.knowledge import Knowledge
-from knoria_api.knowledge_changes import impact_token, pending_set
+from knoria_api.knowledge_changes import checked_sources, impact_token, pending_set
+from knoria_api.knowledge_evidence import service as evidence_service
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Artifacts
 
@@ -137,6 +139,7 @@ def _compare(run: Callable[..., QueryResult], reading: Reread) -> Compared:
 def impact(
     project_id: str,
     body: ImpactInput,
+    request: Request,
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     knowledge: Knowledge,
@@ -146,6 +149,7 @@ def impact(
     runner: Runner,
 ) -> Impact:
     require_whole_data(projects, project_id, principal.sub)
+    source_revision = knowledge.source_revision(project_id)
     version = knowledge.active(project_id)
     if version is None:
         raise HTTPException(409, "아직 적용된 지식이 없습니다.")
@@ -154,6 +158,7 @@ def impact(
         (pending_set(changes, project_id, i) for i in dict.fromkeys(body.applies)),
         key=lambda c: (c.created_at, c.id),
     )
+    checked_sources(evidence_service(request), waiting)
     together = [c for s in waiting for c in s.changes]
     conflicts = conflicting_writes(before, [], groups=[*[s.changes for s in waiting], body.changes])
     try:
@@ -195,6 +200,8 @@ def impact(
             for r in differing
         )
     )
+    if knowledge.source_revision(project_id) != source_revision:
+        raise coded(409, "knowledge.evidence_moved", "원문이 바뀌었습니다. 다시 검토하세요.")
     return Impact(
         base_version=before.version,
         reached=found[:SHOWN_REACH],
@@ -204,7 +211,11 @@ def impact(
         differing=differing[:40],
         safe=safe,
         impact_token=impact_token(
-            project_id, before.version, [*together, *body.changes], body.applies
+            project_id,
+            before.version,
+            [*together, *body.changes],
+            body.applies,
+            source_revision=source_revision,
         ),
         confirmed_read=confirmed,
         conflicts=conflicts,

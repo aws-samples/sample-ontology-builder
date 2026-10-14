@@ -159,7 +159,9 @@
 ## 남은 범위
 
 - collections-2 통합 뒤 F4·R3은 [문서 입력·대안 보존](KNOWLEDGE-EXPANSION-DOCUMENT-INPUTS.md)에서
-  이어 구현했다. 다음 우선순위는 F8이며, R1·R2·R4·R6–R8·R10–R11 및 추출 프롬프트도 남아 있다.
+  이어 구현했다. F8과 R8·R10의 직접 원인은
+  [문서 근거 수명주기](KNOWLEDGE-EXPANSION-EVIDENCE.md)에서 이어 구현했다.
+  R1·R2·R4·R6·R7·R11 및 추출 프롬프트, 공통 후보 계층은 남아 있다.
 - 이관 검토 후: F1, F2 전체; 공통 후보·검토·판단 저장소 1–3단계.
 - 별도 성능 변경: pending 서버 페이지·분류 집계, 테이블별 분석 입력 artifact,
   읽기별 checkpoint와 단계 cursor, 변경 모듈별 RDF 적재, Ontop 예열·수용량 측정.

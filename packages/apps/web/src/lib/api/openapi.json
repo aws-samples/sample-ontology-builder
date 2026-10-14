@@ -4721,6 +4721,245 @@
     }
    }
   },
+  "/projects/{project_id}/knowledge/evidence": {
+   "get": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Review Evidence",
+    "operationId": "review_evidence_projects__project_id__knowledge_evidence_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "start",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 0,
+       "title": "Start"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100,
+       "minimum": 1,
+       "default": 30,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "revision",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Revision"
+      }
+     },
+     {
+      "name": "version",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Version"
+      }
+     },
+     {
+      "name": "needs_review",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": true,
+       "title": "Needs Review"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EvidenceReport"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/evidence/sources": {
+   "get": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Evidence Sources",
+    "operationId": "evidence_sources_projects__project_id__knowledge_evidence_sources_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "target",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Target"
+      }
+     },
+     {
+      "name": "version",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Version"
+      }
+     },
+     {
+      "name": "revision",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Revision"
+      }
+     },
+     {
+      "name": "start",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 0,
+       "title": "Start"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SourcesPage"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/evidence/retain": {
+   "post": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Retain Definition",
+    "operationId": "retain_definition_projects__project_id__knowledge_evidence_retain_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RetainDefinition"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KnowledgeVersion"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/knowledge/chats": {
    "get": {
     "tags": [
@@ -12690,6 +12929,78 @@
     "title": "DefinitionDecide",
     "description": "Which of two definitions of one figure (DefinitionPair) is the project's: a\nperson's decision, the measured days beside it; never a rule (definitions.py)."
    },
+   "DefinitionEvidence": {
+    "properties": {
+     "target": {
+      "type": "string",
+      "title": "Target"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "definition": {
+      "type": "string",
+      "title": "Definition"
+     },
+     "ownership": {
+      "type": "string",
+      "enum": [
+       "document",
+       "person",
+       "unknown"
+      ],
+      "title": "Ownership"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "supported",
+       "personal",
+       "needs_review",
+       "unverified"
+      ],
+      "title": "Status"
+     },
+     "available": {
+      "type": "integer",
+      "title": "Available"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "review_id": {
+      "type": "string",
+      "title": "Review Id"
+     },
+     "question": {
+      "type": "string",
+      "title": "Question"
+     },
+     "sources": {
+      "items": {
+       "$ref": "#/components/schemas/SourceState"
+      },
+      "type": "array",
+      "title": "Sources"
+     }
+    },
+    "type": "object",
+    "required": [
+     "target",
+     "label",
+     "definition",
+     "ownership",
+     "status",
+     "available",
+     "total",
+     "review_id",
+     "question",
+     "sources"
+    ],
+    "title": "DefinitionEvidence"
+   },
    "DefinitionPair": {
     "properties": {
      "metrics": {
@@ -14928,6 +15239,58 @@
     ],
     "title": "Evidence"
    },
+   "EvidenceReport": {
+    "properties": {
+     "version": {
+      "type": "integer",
+      "title": "Version"
+     },
+     "source_revision": {
+      "type": "integer",
+      "title": "Source Revision"
+     },
+     "complete": {
+      "type": "boolean",
+      "title": "Complete"
+     },
+     "definitions": {
+      "items": {
+       "$ref": "#/components/schemas/DefinitionEvidence"
+      },
+      "type": "array",
+      "title": "Definitions"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "next": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next"
+     },
+     "needs_review": {
+      "type": "integer",
+      "title": "Needs Review"
+     }
+    },
+    "type": "object",
+    "required": [
+     "version",
+     "source_revision",
+     "complete",
+     "definitions",
+     "total",
+     "needs_review"
+    ],
+    "title": "EvidenceReport"
+   },
    "Example": {
     "properties": {
      "question_id": {
@@ -17030,6 +17393,22 @@
       "type": "array",
       "title": "Decisions",
       "default": []
+     },
+     "source_revision": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source Revision"
+     },
+     "evidence_key": {
+      "type": "string",
+      "title": "Evidence Key",
+      "default": ""
      }
     },
     "additionalProperties": true,
@@ -21074,6 +21453,46 @@
     ],
     "title": "RereadResult"
    },
+   "RetainDefinition": {
+    "properties": {
+     "target": {
+      "type": "string",
+      "maxLength": 300,
+      "title": "Target"
+     },
+     "review_id": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 64,
+      "title": "Review Id"
+     },
+     "version": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Version"
+     },
+     "source_revision": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Source Revision"
+     },
+     "reason": {
+      "type": "string",
+      "maxLength": 1000,
+      "minLength": 1,
+      "title": "Reason"
+     }
+    },
+    "type": "object",
+    "required": [
+     "target",
+     "review_id",
+     "version",
+     "source_revision",
+     "reason"
+    ],
+    "title": "RetainDefinition"
+   },
    "ReuseContext": {
     "properties": {
      "request_id": {
@@ -22530,6 +22949,84 @@
     "type": "object",
     "title": "SourceSettingsInput",
     "description": "A source's settings to change; a field left out stays as it is."
+   },
+   "SourceState": {
+    "properties": {
+     "reference": {
+      "type": "string",
+      "title": "Reference"
+     },
+     "document_id": {
+      "type": "string",
+      "title": "Document Id",
+      "default": ""
+     },
+     "name": {
+      "type": "string",
+      "title": "Name",
+      "default": ""
+     },
+     "analysis_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Analysis Version"
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "available",
+       "withdrawn",
+       "excluded",
+       "missing",
+       "unverified"
+      ],
+      "title": "State"
+     }
+    },
+    "type": "object",
+    "required": [
+     "reference",
+     "state"
+    ],
+    "title": "SourceState"
+   },
+   "SourcesPage": {
+    "properties": {
+     "sources": {
+      "items": {
+       "$ref": "#/components/schemas/SourceState"
+      },
+      "type": "array",
+      "title": "Sources"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "next": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next"
+     }
+    },
+    "type": "object",
+    "required": [
+     "sources",
+     "total"
+    ],
+    "title": "SourcesPage"
    },
    "StartEvaluation": {
     "properties": {

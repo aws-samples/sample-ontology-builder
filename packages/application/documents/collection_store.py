@@ -7,6 +7,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
+from application.knowledge.source_epoch import SourceEpoch
 from core.documents.model import Document, DocumentKnowledgeBasis
 
 
@@ -69,6 +70,7 @@ class CollectionRepository(Protocol):
 
 class InMemoryCollectionRepository:
     def __init__(self) -> None:
+        self.source_epoch = SourceEpoch()
         self.heads = {}
         self.imports = {}
         self.lock = threading.RLock()
@@ -93,7 +95,10 @@ class InMemoryCollectionRepository:
             return [v.model_copy(deep=True) for (p, _), v in self.heads.items() if p == project]
 
     def put(self, value, expected):
-        return self._put(self.heads, value, expected)
+        with self.source_epoch.lock:
+            saved = self._put(self.heads, value, expected)
+            self.source_epoch.advance(value.project_id)
+            return saved
 
     def get_import(self, project, id):
         with self.lock:

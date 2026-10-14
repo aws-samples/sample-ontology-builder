@@ -1152,6 +1152,7 @@ class DocumentPipeline:
     ) -> list[str]:
         """Shared changes together; competing definitions as separately selectable sets."""
         origin = f"document:{document.id}"
+        citation = f"{origin}#analysis-{analysis.version}/segment-"
         earlier_sets = [c for c in self.changes.pending(document.project_id) if c.origin == origin]
         known = {c.name for c in snapshot.concepts} if snapshot else set()
         terms = {t.term.casefold(): t for t in snapshot.terms} if snapshot else {}
@@ -1172,7 +1173,7 @@ class DocumentPipeline:
                         description=proposal.description,
                         source=origin,
                     ),
-                    [f"{origin}#segment-{e.segment}" for e in proposal.evidence],
+                    [f"{citation}{e.segment}" for e in proposal.evidence],
                 )
         for proposal in analysis.relation_proposals:
             add(
@@ -1185,7 +1186,7 @@ class DocumentPipeline:
                         source=origin,
                     )
                 ),
-                [f"{origin}#segment-{e.segment}" for e in proposal.evidence],
+                [f"{citation}{e.segment}" for e in proposal.evidence],
             )
         # Exact statement text is the comparison key. Do not erase whitespace inside
         # quoted literals or drop the second definition of the same term.
@@ -1200,9 +1201,7 @@ class DocumentPipeline:
         for key, alternatives in statements.items():
             for index, (meaning, supports) in enumerate(alternatives.items(), 1):
                 word = supports[0].term.strip()
-                passages = list(
-                    dict.fromkeys(f"{origin}#segment-{s.evidence.segment}" for s in supports)
-                )
+                passages = list(dict.fromkeys(f"{citation}{s.evidence.segment}" for s in supports))
                 previous = terms.get(key)
                 if previous is not None:
                     if previous.meaning.strip() == meaning:

@@ -45,6 +45,7 @@ import { EvaluationDialog } from '../evaluation/EvaluationDialog';
 import { KnowledgeVersionPicker } from './KnowledgeVersionPicker';
 import { TranslationStatus } from './LanguageForms';
 import { KnowledgeLoading } from './KnowledgeLoading';
+import { EvidenceReview } from './EvidenceReview';
 import type { AnalysisRun } from '../../lib/analyses';
 import { useRealtimeQuery } from '../../lib/useRealtime';
 
@@ -356,6 +357,7 @@ export function KnowledgeView({
         />
       </div>
       <div className="knowledge-actions">
+        {!past && <EvidenceReview projectId={projectId} canEdit={canEdit} />}
         <button
           type="button"
           className="knowledge-version-changes"

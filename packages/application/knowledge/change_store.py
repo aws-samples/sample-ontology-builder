@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Literal, Protocol
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from core.knowledge.edit import Change
 
@@ -36,6 +36,8 @@ class ChangeSet(BaseModel):
     # a term already in use). Kept with the decision rather than losing them in a diff.
     evidence: list[str] = []
     evidence_by_change: dict[int, list[str]] = {}
+    # A read-time qualification of legacy previews; full source lists are separate.
+    evidence_complete: bool = Field(default=True, exclude=True)
 
 
 def new_change_set(

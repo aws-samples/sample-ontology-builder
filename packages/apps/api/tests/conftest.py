@@ -388,7 +388,16 @@ class ReviewedClient:
                 },
             )
         body.setdefault("base_version", base)
-        body.setdefault("impact_token", impact_token(project, base, changes, applies))
+        body.setdefault(
+            "impact_token",
+            impact_token(
+                project,
+                base,
+                changes,
+                applies,
+                source_revision=state.knowledge.source_revision(project),
+            ),
+        )
         return self.client.post(url, **{**kwargs, "json": body})
 
 

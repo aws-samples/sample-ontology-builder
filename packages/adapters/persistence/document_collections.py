@@ -7,6 +7,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
+from adapters.persistence.source_epoch import advance, conflicted
 from application.documents.collection_store import Collection, CollectionChanged, CollectionImport
 
 RUNS_AS = {
@@ -77,9 +78,17 @@ class DynamoCollectionRepository(DynamoCollectionReader):
         if expected is not None:
             args["ExpressionAttributeValues"] = {":version": expected}
         try:
-            self.table.put_item(**args)
+            if prefix == "DOC_COLLECTION":
+                self.table.meta.client.transact_write_items(
+                    TransactItems=[
+                        {"Put": {"TableName": self.table.name, **args}},
+                        advance(self.table.name, value.project_id),
+                    ]
+                )
+            else:
+                self.table.put_item(**args)
         except ClientError as error:
-            if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            if conflicted(error):
                 raise CollectionChanged(value.id) from error
             raise
         return cast(T, saved)

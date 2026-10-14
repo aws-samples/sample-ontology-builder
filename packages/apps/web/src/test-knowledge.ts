@@ -4,6 +4,17 @@
  * Test fetch stubs call this first; it answers nothing else.
  */
 export function sideKnowledge(url: string, version = 1): Response | null {
+  if (url.includes('/knowledge/evidence?')) {
+    return Response.json({
+      version,
+      source_revision: 0,
+      complete: true,
+      definitions: [],
+      total: 0,
+      next: null,
+      needs_review: 0,
+    });
+  }
   if (url.includes('/evaluations/latest?')) return Response.json(null);
   if (url.includes('/knowledge/recent')) return Response.json({ since: null, reached: [] });
   if (url.endsWith('/knowledge/impact')) {
