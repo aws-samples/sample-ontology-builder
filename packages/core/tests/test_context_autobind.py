@@ -331,6 +331,10 @@ def test_repeated_terms_keep_all_collections_and_citations_without_repeating_alt
         (claim.description, [claim.collection, another.id]),
         ("다른 뜻", [another.id]),
     ]
+    for scope in [[], [claim.collection], [another.id], [another.id, claim.collection]]:
+        selected = conflict.model_copy(update={"meaning": claim.description, "collections": scope})
+        [narrowed] = resolve_terms([first, third, second], [selected])
+        assert narrowed.collections == scope
     chosen = conflict.model_copy(update={"meaning": "다른 뜻", "collections": term.collections})
     [resolved] = resolve_terms([first, third, second], [chosen])
     assert resolved.collections == [another.id]

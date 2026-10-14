@@ -11,9 +11,14 @@ import pytest
 from test_merge import SALES, snapshot
 from test_query_semantics import compiled
 
-from core.analysis.athena import QueryResult
+from core.analysis.athena import QueryFailed, QueryResult
 from core.knowledge.merge import replace_source
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, MetricKnowledge
+from core.knowledge.references import (
+    MISSING_DENOMINATOR,
+    annotate_missing_denominators,
+    validate_references,
+)
 from core.knowledge.sql import DenominatorMissing, metric_sql
 from core.knowledge.verify import verify_changed, verify_metrics
 from core.query import direct
@@ -139,3 +144,87 @@ def test_the_direct_catalog_says_it_left_such_a_ratio_out(caplog):
 
     assert offered["metrics"] == []
     assert f"metric.denominator_missing metric={ARPPU.id}" in caplog.text
+
+
+@pytest.mark.parametrize("path", ["all", "changed", "same"])
+@pytest.mark.parametrize(
+    "problem",
+    [
+        MISSING_DENOMINATOR + "missing before restoration",
+        "[metric.denominator_missing] missing before restoration",
+        None,  # The previous bug published invalid with no problems after removing its warning.
+    ],
+)
+def test_restored_ratio_becomes_queryable_only_after_a_new_successful_check(path, problem):
+    ratio = ARPPU.model_copy(update={"status": "invalid", "problems": [problem] if problem else []})
+    restored = knowledge(2, ratio, metric("gone"))
+    # Read-time cleanup alone must not invent a valid verdict.
+    assert annotate_missing_denominators(restored).metrics[0].status == "invalid"
+    planned = []
+
+    def query(sql):
+        planned.append(sql)
+        return QueryResult(["plan"], [["ok"]], 0)
+
+    if path == "all":
+        checked = verify_metrics(restored, query)
+    else:
+        fresh = restored if path == "same" else knowledge(2, metric("gone"))
+        checked = verify_changed(restored, fresh, query)
+    checked = validate_references(checked, GONE)
+    current = next(m for m in checked.metrics if m.id == ARPPU.id)
+    assert current.status == "valid" and current.problems == []
+    assert f"EXPLAIN {metric_sql(checked, current)}" in planned
+    assert compiled(checked, SPEC)
+    assert restored.metrics[0] == ratio
+
+
+def test_restoration_does_not_hide_other_definite_errors():
+    other = "집계 단위를 확인하지 못했습니다"
+    restored = knowledge(
+        2,
+        ARPPU.model_copy(
+            update={
+                "status": "invalid",
+                "problems": [MISSING_DENOMINATOR + "gone", other],
+            }
+        ),
+        metric("gone"),
+    )
+    checked = verify_changed(
+        restored, knowledge(2, metric("gone")), lambda _: QueryResult([], [], 0)
+    )
+    checked = validate_references(checked, GONE)
+    ratio = checked.metrics[0]
+    assert ratio.status == "invalid" and ratio.problems == [other]
+    with pytest.raises(PlanRefusal):
+        compiled(checked, SPEC)
+
+
+@pytest.mark.parametrize("transient", [False, True])
+def test_restoration_does_not_mark_a_failed_or_unavailable_explain_valid(transient):
+    restored = knowledge(
+        2,
+        ARPPU.model_copy(update={"problems": [MISSING_DENOMINATOR + "gone"]}),
+        metric("gone"),
+    )
+
+    def failing(_):
+        raise QueryFailed("source refused", transient=transient)
+
+    checked = verify_changed(restored, knowledge(2, metric("gone")), failing)
+    ratio = validate_references(checked, GONE).metrics[0]
+    assert ratio.status == "invalid" and ratio.problems
+    assert bool(ratio.unverified) is transient
+
+
+def test_a_read_warning_is_replaced_by_a_real_failure_when_denominator_is_still_missing():
+    warned = annotate_missing_denominators(GONE)
+
+    def no_plan(_):
+        pytest.fail("Missing denominator must be detected before querying the source")
+
+    [ratio] = verify_metrics(warned, no_plan).metrics
+    assert ratio.status == "invalid"
+    assert ratio.problems[0].startswith("[metric.denominator_missing]")
+    assert not any(p.startswith(MISSING_DENOMINATOR) for p in ratio.problems)

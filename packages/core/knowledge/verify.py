@@ -29,6 +29,7 @@ from core.analysis.unseen import unseen_values
 from core.knowledge.concepts import uniqueness_candidates
 from core.knowledge.edit import EditError, check_denominator, check_metric
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
+from core.knowledge.references import MISSING_DENOMINATOR
 from core.knowledge.sql import (
     DenominatorMissing,
     JoinDayMismatch,
@@ -53,6 +54,15 @@ _ABSENT = re.compile(r"^(?P<column>\w+) = '(?P<value>.*)'인 행이 최신 파�
 # no `unverified` included: a code, "verify.unverified: <the engine's reason>", said in
 # the reader's language by the web (lib/problems.ts).
 UNVERIFIED = "verify.unverified"
+# Both are derived from the current snapshot, not permanent failures. metric_sql
+# checks the reference again below; only an actual successful check can make it valid.
+_REFERENCE_DIAGNOSTICS = (MISSING_DENOMINATOR, f"[{DenominatorMissing.code}]")
+
+
+def _needs_verdict(metric: MetricKnowledge) -> bool:
+    return any(p.startswith(_REFERENCE_DIAGNOSTICS) for p in metric.problems) or (
+        metric.status == "invalid" and not metric.problems and not metric.unverified
+    )
 
 
 def plans_once(query: Callable[[str], QueryResult]) -> Callable[[str], QueryResult]:
@@ -94,6 +104,8 @@ def _verify(
     problems: list[str] = []
     unverified: list[str] = []
     for problem in metric.problems:
+        if problem.startswith(_REFERENCE_DIAGNOSTICS):
+            continue
         unseen = _UNSEEN.match(problem) or _ABSENT.match(problem)
         if not unseen:
             problems.append(problem)
@@ -322,7 +334,9 @@ def verify_changed(
             return metric.model_copy(
                 update={"status": "invalid", "problems": [f"[{only.code}] {only}"]}
             )
-        if metric.table not in analysed or found.get(metric.id) == metric:
+        if metric.table not in analysed or (
+            found.get(metric.id) == metric and not _needs_verdict(metric)
+        ):
             return metric
         try:
             check_metric(metric, snapshot.table(metric.table))
@@ -332,7 +346,11 @@ def verify_changed(
         if holds_time is not None:
             metric = _time_column_again(metric, holds_time)
         verified = found.get(metric.id)
-        if verified is not None and _computes_alike(ruled, metric, fresh_ruled, verified):
+        if (
+            verified is not None
+            and not _needs_verdict(verified)
+            and _computes_alike(ruled, metric, fresh_ruled, verified)
+        ):
             # Its words changed (a label, synonyms, a description), not what it computes:
             # the analysis planned this SQL already, and its verdict stands.
             return metric.model_copy(

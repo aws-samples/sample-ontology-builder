@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from pydantic import ValidationError
+
 from application.artifacts import ArtifactStore
 from application.documents.document_store import (
     DocumentFiles,
@@ -580,6 +582,14 @@ class ContextService:
         choices: list[CollectionChoice],
         matched: list[DatasetMatch],
     ) -> ContextDraft:
+        # Revalidate nested models too: model_copy() in upstream transformations does
+        # not validate them. No artifact or pointer may name an unreadable draft.
+        try:
+            context = BoundContext.model_validate(context.model_dump())
+        except ValidationError as error:
+            raise ContextError(
+                "검토 내용이 허용 형식이나 한도를 벗어나 저장하지 않았습니다."
+            ) from error
         name = f"{context.digest()}.json"
         key = f"projects/{draft.project_id}/source-context/drafts/{draft.id}/{name}"
         self.artifacts.put_json(key, context.model_dump_json())
