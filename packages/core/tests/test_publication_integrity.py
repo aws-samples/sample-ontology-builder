@@ -1,0 +1,141 @@
+from datetime import UTC, datetime
+
+import pytest
+from rdflib import Namespace
+from rdflib.compare import isomorphic
+
+from core.knowledge.edit import ConceptMerge, ConceptRemove, ConceptUpdate, EditError, apply_change
+from core.knowledge.impact import reached
+from core.knowledge.model import (
+    ColumnKnowledge,
+    Concept,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    RelationType,
+    TableKnowledge,
+)
+from core.knowledge.publication import requires_review
+from core.knowledge.rdf import KN, mapping_graph, ontology_graph
+from core.knowledge.references import validate_references
+from core.query.linking import Bm25, documents, index_for
+
+
+def known():
+    return KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime.now(UTC),
+        analysis_runs=[],
+        tables=[
+            TableKnowledge(
+                id="dw.sales",
+                database="dw",
+                name="sales",
+                source_id="s",
+                columns=[ColumnKnowledge(name="amount", type="double")],
+            )
+        ],
+        joins=[],
+        code_domains=[],
+        metrics=[],
+        concepts=[Concept(name=n, label=n) for n in ["person", "customer", "product"]],
+        relation_types=[
+            RelationType(
+                name="buys",
+                label="buys",
+                domain="customer",
+                range="product",
+            ),
+            RelationType(name="knows", label="knows", domain="customer", range="customer"),
+        ],
+    )
+
+
+def test_merge_moves_both_relation_ends_and_remove_refuses_live_references():
+    before = known()
+    with pytest.raises(EditError, match="buys"):
+        apply_change(before, ConceptRemove(concept="customer"))
+    after = apply_change(before, ConceptMerge(concept="customer", into="person"))
+    assert [(r.domain, r.range) for r in after.relation_types] == [
+        ("person", "product"),
+        ("person", "person"),
+    ]
+    validate_references(after)
+    assert before.relation_types[0].domain == "customer"
+
+
+def test_relation_types_are_reached_when_their_concept_changes():
+    before = known()
+    after = apply_change(before, ConceptUpdate(concept="customer", label="Retail customer"))
+    assert {r.id for r in reached(before, after) if r.kind == "relation_type"} == {"buys", "knows"}
+
+
+def test_ratio_rdf_preserves_its_denominator_and_round_trips():
+    numerator = MetricKnowledge(
+        id="dw.sales.amount",
+        name="amount",
+        label="amount",
+        table="dw.sales",
+        aggregation="sum",
+        target_column="amount",
+        time_column=None,
+    )
+    denominator = numerator.model_copy(
+        update={
+            "id": "dw.sales.count",
+            "name": "count",
+            "aggregation": "count",
+            "target_column": None,
+        }
+    )
+    ratio = numerator.model_copy(update={"divide_by": denominator.id})
+    plain = known().model_copy(update={"metrics": [numerator, denominator]})
+    divided = known().model_copy(update={"metrics": [ratio, denominator]})
+    graph = ontology_graph(divided)
+    ns = Namespace("urn:knoria:p:")
+    assert (ns["metric/dw__sales__amount"], KN.divideBy, ns["metric/dw__sales__count"]) in graph
+    assert not isomorphic(graph, ontology_graph(plain))
+    assert isomorphic(graph, type(graph)().parse(data=graph.serialize(format="turtle")))
+
+
+def test_measurement_refresh_is_automatic_but_meaning_and_unknown_fields_wait():
+    before = known()
+    table = before.tables[0]
+    measured = before.model_copy(
+        update={
+            "version": 2,
+            "analysis_runs": ["r2"],
+            "tables": [table.model_copy(update={"rows": 200, "partition_bytes": 4096})],
+        }
+    )
+    assert not requires_review(before, measured)
+    for field, value in [("grain", "one refund"), ("key_columns", ["amount"])]:
+        changed = measured.model_copy(update={"tables": [table.model_copy(update={field: value})]})
+        assert requires_review(before, changed)
+    assert requires_review(before, before.model_copy(update={"future_rule": True}))
+
+
+def test_bm25_cache_separates_project_version_and_visible_content():
+    before = known()
+    index = index_for(before)
+    assert index_for(before) is index
+    assert index.rank("sales amount") == Bm25(documents(before)).rank("sales amount")
+    for update in [{"project_id": "other"}, {"version": 2}, {"tables": []}]:
+        assert index_for(before.model_copy(update=update)) is not index
+    restricted = before.model_copy(
+        update={
+            "tables": [before.tables[0].model_copy(update={"columns": []})],
+        }
+    )
+    assert index_for(restricted) is not index
+
+
+@pytest.mark.parametrize("render", [ontology_graph, mapping_graph])
+def test_legacy_rdf_name_collisions_are_refused_without_rewriting_existing_names(render):
+    before = known()
+    table = before.tables[0]
+    collision = before.model_copy(
+        update={"tables": [table.model_copy(update={"id": name}) for name in ["a.b__c", "a__b.c"]]}
+    )
+    with pytest.raises(ValueError, match="identifier collision"):
+        render(collision)

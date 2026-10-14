@@ -1,0 +1,71 @@
+"""Automatic publication may refresh measurements, but cannot redefine active knowledge."""
+
+from typing import Any
+
+from pydantic import BaseModel
+
+from core.knowledge.forms import rebuilt
+from core.knowledge.model import KnowledgeSnapshot
+
+# Explicitly observational fields. Unknown fields remain significant, as do keys,
+# join conditions, units, row rules, time semantics and the status of usable metrics.
+_MEASUREMENTS = {
+    "KnowledgeSnapshot": {"version", "created_at", "analysis_runs"},
+    "TableKnowledge": {
+        "rows",
+        "partition_bytes",
+        "column_bytes",
+        "storage_format",
+        "file_layout",
+        "latest_partition",
+        "earliest_partition",
+        "newest_date",
+        "earliest_date",
+        "scan_floor_samples",
+        "scan_floor_proposal",
+        "unverified",
+    },
+    "ColumnKnowledge": {
+        "excluded_rows",
+        "proposed_no_value_marker",
+        "proposed_no_value_share",
+        "proposed_no_value_marker_by",
+        "proposed_exclusion",
+        "proposed_exclusion_by",
+        "proposed_exclusion_scope",
+        "proposed_exclusion_scope_reason",
+        "proposed_exclusion_scope_by",
+    },
+    "MetricKnowledge": {"proposed", "proposed_by", "unverified", "problems"},
+    "ConceptBinding": {"coverage"},
+    "ConceptRelation": {"coverage"},
+}
+
+
+def _meaning(value: Any) -> object:
+    if isinstance(value, BaseModel):
+        ignored = _MEASUREMENTS.get(type(value).__name__, set())
+        return {key: _meaning(item) for key, item in value if key not in ignored}
+    if isinstance(value, list | tuple):
+        return [_meaning(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _meaning(item) for key, item in value.items()}
+    return value
+
+
+def requires_review(before: KnowledgeSnapshot, after: KnowledgeSnapshot) -> bool:
+    """Conservative until finer semantic equivalence is verified: uncertain changes wait."""
+
+    def without_generated_forms(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
+        # The existing translation path may fill forms of unchanged base words.
+        # Person-edited forms and generated forms with a stale basis remain significant.
+        return rebuilt(
+            snapshot,
+            lambda _kind, _id, basis, forms: {
+                lang: form
+                for lang, form in forms.items()
+                if form.origin != "generated" or form.basis != basis
+            },
+        )
+
+    return _meaning(without_generated_forms(before)) != _meaning(without_generated_forms(after))

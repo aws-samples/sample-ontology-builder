@@ -10,6 +10,7 @@ one, read again every little while, so a published version needs no restart. Sta
 library only, and the AWS CLI.
 """
 
+import heapq
 import json
 import os
 import re
@@ -72,7 +73,32 @@ guard = threading.Lock()
 starting: dict[tuple[str, int], threading.Lock] = {}
 # A project's active version as last read, and when (monotonic).
 active: dict[str, tuple[int, float]] = {}
-ports = iter(range(8101, 9000))
+
+
+class PortPool:
+    """Reservations cover startup, serving and shutdown; return only after process exit."""
+
+    def __init__(self):
+        self.free = list(range(8101, 9000))
+        self.used = set()
+        self.lock = threading.Lock()
+
+    def __next__(self):
+        with self.lock:
+            if not self.free:
+                raise RuntimeError("No Ontop port is available")
+            port = heapq.heappop(self.free)
+            self.used.add(port)
+            return port
+
+    def release(self, port):
+        with self.lock:
+            if port in self.used:
+                self.used.remove(port)
+                heapq.heappush(self.free, port)
+
+
+ports = PortPool()
 # A project id as the API makes them: it names a record, an S3 folder and a local one.
 PROJECT = re.compile(r"[A-Za-z0-9_-]{1,64}")
 # The versions a caller may name: never a discarded one.
@@ -152,46 +178,62 @@ def start(project: str, version: int) -> Served:
     # A folder of its own: a process stopped later removes its own files, never those
     # of another serving the same version.
     folder = f"{KNOWLEDGE}/{project}/v{version:04d}-{port}"
-    os.makedirs(folder, exist_ok=True)
-    prefix = f"s3://{BUCKET}/projects/{project}/knowledge/v{version:04d}"
-    for name in FILES:
-        subprocess.run(
-            ["aws", "s3", "cp", "--only-show-errors", f"{prefix}/{name}", f"{folder}/{name}"],
-            check=True,
+    process = None
+    try:
+        os.makedirs(folder, exist_ok=True)
+        prefix = f"s3://{BUCKET}/projects/{project}/knowledge/v{version:04d}"
+        for name in FILES:
+            subprocess.run(
+                ["aws", "s3", "cp", "--only-show-errors", f"{prefix}/{name}", f"{folder}/{name}"],
+                check=True,
+            )
+        with open(f"{folder}/ontop.properties", "w", encoding="utf-8") as properties:
+            properties.write(PROPERTIES)
+        env = {**os.environ, "JAVA_TOOL_OPTIONS": f"-Xmx{HEAP}"}
+        process = subprocess.Popen(
+            [
+                ONTOP,
+                "endpoint",
+                "--mapping",
+                f"{folder}/mapping.ttl",
+                "--ontology",
+                f"{folder}/ontology.ttl",
+                "--db-metadata",
+                f"{folder}/ontop-metadata.json",
+                "--properties",
+                f"{folder}/ontop.properties",
+                "--lazy",
+                "--port",
+                str(port),
+            ],
+            env=env,
         )
-    with open(f"{folder}/ontop.properties", "w", encoding="utf-8") as properties:
-        properties.write(PROPERTIES)
-    env = {**os.environ, "JAVA_TOOL_OPTIONS": f"-Xmx{HEAP}"}
-    process = subprocess.Popen(
-        [
-            ONTOP,
-            "endpoint",
-            "--mapping",
-            f"{folder}/mapping.ttl",
-            "--ontology",
-            f"{folder}/ontology.ttl",
-            "--db-metadata",
-            f"{folder}/ontop-metadata.json",
-            "--properties",
-            f"{folder}/ontop.properties",
-            "--lazy",
-            "--port",
-            str(port),
-        ],
-        env=env,
-    )
-    wait_until_listening(port, process)
-    log(f"serving {project} v{version} on {port}")
-    return Served(project, version, port, process)
+        wait_until_listening(port, process)
+        log(f"serving {project} v{version} on {port}")
+        return Served(project, version, port, process)
+
+    except BaseException:
+        if process is not None:
+            _terminate(process)
+        shutil.rmtree(folder, ignore_errors=True)
+        ports.release(port)
+        raise
+
+
+def _terminate(process):
+    if process.poll() is None:
+        process.terminate()
+    try:
+        process.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=20)
 
 
 def stop(old: Served) -> None:
-    old.process.terminate()
-    try:
-        old.process.wait(timeout=20)
-    except subprocess.TimeoutExpired:
-        old.process.kill()
+    _terminate(old.process)
     shutil.rmtree(f"{KNOWLEDGE}/{old.project}/v{old.version:04d}-{old.port}", ignore_errors=True)
+    ports.release(old.port)
     log(f"stopped {old.project} v{old.version}")
 
 

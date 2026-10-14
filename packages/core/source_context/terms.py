@@ -1,7 +1,7 @@
 """The terms suggested from prepared materials, before a reviewer chooses them."""
 
 from core.source_context.bind import normalized
-from core.source_context.model import Material, TermChoice
+from core.source_context.model import ContextError, Material, TermChoice
 
 # How a second material's different definition is added to the first's, for a person to
 # state the term's meaning.
@@ -31,33 +31,51 @@ def suggest_terms(materials: list[Material]) -> list[TermChoice]:
             if len(claim.term) > 200 or len(claim.description) > 4000:
                 continue
             word = normalized(claim.term)
-            if word in result:
-                previous = result[word]
-                if normalized(previous.meaning) != normalized(claim.description):
-                    result[word] = previous.model_copy(
-                        update={
-                            "requirement": "definition_required",
-                            "meaning": (
-                                previous.meaning[:1800]
-                                + OTHER_DEFINITION
-                                + claim.description[:1800]
-                            ),
-                        }
-                    )
-                continue
-            # The collection a dictionary row declares the term in, then the ones it names.
             targets = [
                 c.id
                 for c in collections.values()
                 if c.id == claim.collection
                 or word in {normalized(c.name), normalized(c.service), normalized(c.group)}
             ]
+            if word in result:
+                previous = result[word]
+                meanings = previous.meaning.split(OTHER_DEFINITION)
+                if normalized(claim.description) not in {normalized(m) for m in meanings}:
+                    meanings.append(claim.description)
+                citations = list(previous.citations)
+                if claim.citation not in citations:
+                    citations.append(claim.citation)
+                values = previous.model_dump()
+                values.update(
+                    meaning=OTHER_DEFINITION.join(meanings),
+                    collections=list(dict.fromkeys([*previous.collections, *targets])),
+                    synonyms=list(dict.fromkeys([*previous.synonyms, *claim.synonyms])),
+                    citations=citations,
+                    requirement=(
+                        "definition_required"
+                        if len(meanings) > 1 or claim.kind == "rule"
+                        else previous.requirement
+                    ),
+                )
+                # No silent truncation of definitions or scope when materials accumulate.
+                if (
+                    len(values["meaning"]) > 4000
+                    or len(values["collections"]) > 50
+                    or len(values["synonyms"]) > 30
+                ):
+                    raise ContextError(
+                        f"용어 {previous.term}의 정의·범위가 검토 한도를 초과했습니다."
+                    )
+                result[word] = TermChoice.model_validate(values)
+                continue
+            # The collection a dictionary row declares the term in, then the ones it names.
             result[word] = TermChoice(
                 term=claim.term,
                 meaning=claim.description,
                 synonyms=claim.synonyms,
                 collections=targets,
                 citation=claim.citation,
+                citations=[claim.citation],
                 requirement="definition_required" if claim.kind == "rule" else "definition",
             )
     return list(result.values())

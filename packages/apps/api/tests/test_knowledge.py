@@ -7,6 +7,7 @@ from application.knowledge.knowledge_store import (
     InMemoryKnowledgeRepository,
     KnowledgeVersion,
     VersionConflict,
+    promote_version,
 )
 
 CONFIG = {
@@ -50,12 +51,22 @@ def test_the_first_analysis_is_applied_automatically(client, project_id, as_user
 
 
 def test_a_reanalysis_keeps_other_sources_and_makes_a_version_only_for_a_change(
-    client, project_id, as_user, connector
+    app, client, project_id, as_user, connector
 ):
     first = connect(client, project_id, as_user, "A")
     connector.tables = ["refund_txn"]
     # A source of another database: a table is named by its database and name.
     second = connect(client, project_id, as_user, "B", "game_meta")
+    assert app.state.knowledge.active(project_id).version == 1
+    assert app.state.knowledge.get(project_id, 2).status == "candidate"
+    promote_version(
+        app.state.artifacts,
+        app.state.knowledge,
+        project_id,
+        2,
+        by="alice",
+        reason="Approve the new source",
+    )
     body = active(client, project_id, as_user).json()["data"]
     assert body["version"]["version"] == 2
     assert {t["name"] for t in body["snapshot"]["tables"]} == {
@@ -77,6 +88,8 @@ def test_a_reanalysis_keeps_other_sources_and_makes_a_version_only_for_a_change(
         f"/projects/{project_id}/knowledge/versions", headers=as_user("alice")
     ).json()["versions"]
     assert [v["version"] for v in versions] == [3, 2, 1]
+    assert versions[0]["status"] == "candidate"
+    assert active(client, project_id, as_user).json()["data"]["version"]["version"] == 2
 
 
 def test_the_pointer_only_moves_from_the_version_it_replaces():
@@ -107,10 +120,18 @@ def test_the_pointer_only_moves_from_the_version_it_replaces():
     assert repo.active("p").version == 2
 
 
-def test_an_earlier_version_is_there_to_look_back_at(client, project_id, as_user, connector):
+def test_an_earlier_version_is_there_to_look_back_at(app, client, project_id, as_user, connector):
     connect(client, project_id, as_user, "A")
     connector.tables = ["refund_txn"]
     connect(client, project_id, as_user, "B", "game_meta")
+    promote_version(
+        app.state.artifacts,
+        app.state.knowledge,
+        project_id,
+        2,
+        by="alice",
+        reason="Approve the new source",
+    )
     assert active(client, project_id, as_user).json()["data"]["version"]["version"] == 2
 
     first = client.get(

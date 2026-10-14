@@ -478,6 +478,12 @@ function DecisionImpact({
   const { t } = useTranslation('review');
   const draft = useDraft();
   const [examining, setExamining] = useState(false);
+  const choices = proposalChoices(decision.proposal);
+  const key = decisionKey(choices.accept);
+  const selected = draft?.changes.find((change) => key && decisionKey(change) === key);
+  const fingerprint = key && draft?.fingerprints?.[key];
+  const current = !fingerprint || fingerprint === decisionFingerprint(decision);
+  const changes = [current && selected ? selected : choices.accept];
   return (
     <section className="decision-impact" aria-label={t('impact')}>
       <h4>{t('impact')}</h4>
@@ -492,12 +498,10 @@ function DecisionImpact({
           projectId={projectId}
           snapshot={snapshot}
           canEdit={draft?.canApply ?? false}
-          changes={[proposalChoices(decision.proposal).accept]}
+          changes={changes}
         />
       </div>
-      {examining && (
-        <ImpactView projectId={projectId} changes={[proposalChoices(decision.proposal).accept]} />
-      )}
+      {examining && <ImpactView projectId={projectId} changes={changes} />}
     </section>
   );
 }

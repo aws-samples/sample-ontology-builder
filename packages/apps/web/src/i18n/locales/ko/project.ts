@@ -282,6 +282,9 @@ export default {
     },
   },
   overlap: {
+    withdrawSet: '변경 묶음 전체 철회',
+    withdrawScope:
+      '이 묶음의 변경 {{count}}개를 모두 철회합니다. 중복 항목 외의 변경도 포함됩니다.',
     summary:
       '같은 것을 말하는 검토 대기 제안이 {{places}}곳에 있습니다 (제안 {{sets}}건). 같은 내용이면 함께 적용해도 되고, 서로 다르면 하나만 남기고 나머지를 취소하세요.',
     same: '{{count}}건이 같은 내용',

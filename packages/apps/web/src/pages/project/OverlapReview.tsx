@@ -7,6 +7,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useState } from 'react';
 import { Dialog } from '../../components/Dialog';
 import {
   describeChange,
@@ -59,6 +60,7 @@ function OverlapBody({ projectId, snapshot }: { projectId: string; snapshot: Kno
   const { t: tk } = useTranslation('knowledge');
   const openSteward = useSteward();
   const review = usePendingReview(projectId);
+  const [withdrawing, setWithdrawing] = useState<ChangeSet | null>(null);
   const groups = overlapGroups(review.pending);
   const sets = new Set(groups.flatMap((g) => g.entries.map((e) => e.set.id)));
 
@@ -124,7 +126,7 @@ function OverlapBody({ projectId, snapshot }: { projectId: string; snapshot: Kno
                       className="draft-button reject"
                       disabled={review.busy}
                       aria-label={t('overlap.withdraw', { title: set.title })}
-                      onClick={() => review.withdraw(set.id)}
+                      onClick={() => (more > 0 ? setWithdrawing(set) : review.withdraw(set.id))}
                     >
                       {tk('pending.withdraw')}
                     </button>
@@ -135,6 +137,40 @@ function OverlapBody({ projectId, snapshot }: { projectId: string; snapshot: Kno
           </li>
         ))}
       </ol>
+      <Dialog
+        open={withdrawing !== null}
+        title={t('overlap.withdrawSet')}
+        onClose={() => setWithdrawing(null)}
+      >
+        {withdrawing && (
+          <>
+            <p>{t('overlap.withdrawScope', { count: withdrawing.changes.length })}</p>
+            <ul>
+              {withdrawing.changes.map((change, index) => (
+                <li key={index}>{describeChange(change, snapshot)}</li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              className="draft-button reject"
+              disabled={
+                review.busy ||
+                !review.pending.some(
+                  (set) =>
+                    set.id === withdrawing.id &&
+                    JSON.stringify(set) === JSON.stringify(withdrawing),
+                )
+              }
+              onClick={() => {
+                review.withdraw(withdrawing.id);
+                setWithdrawing(null);
+              }}
+            >
+              {t('overlap.withdrawSet')}
+            </button>
+          </>
+        )}
+      </Dialog>
       {review.error && (
         <p className="form-error" role="alert">
           {review.error}

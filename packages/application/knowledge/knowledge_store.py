@@ -27,7 +27,9 @@ from core.knowledge.forms import settled
 from core.knowledge.model import SNAPSHOT_SCHEMA, STORED, KnowledgeSnapshot
 from core.knowledge.ontop import db_metadata
 from core.knowledge.ontop_rows import MAPPING_FORMAT, MAPPING_FORMAT_FILE
-from core.knowledge.rdf import mapping_graph, ontology_graph
+from core.knowledge.publication import requires_review
+from core.knowledge.rdf import mapping_graph, ontology_graph, validate_iri_names
+from core.knowledge.references import validate_references
 from core.outside_errors import answered, error_code, sdk_failed
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -129,6 +131,9 @@ class KnowledgeRepository(Protocol):
 
     def list(self, project_id: str) -> builtins.list[KnowledgeVersion]: ...
 
+    def latest(self, project_id: str) -> KnowledgeVersion | None:
+        """Highest claimed number, including candidate and discarded versions."""
+
     def get(self, project_id: str, number: int) -> KnowledgeVersion | None:
         """One version by its number, read by its key (not every version listed)."""
 
@@ -146,7 +151,8 @@ def find_version(
 def next_version(knowledge: KnowledgeRepository, project_id: str) -> int:
     """The number a new version takes: after every version, a candidate waiting above
     the active one or one discarded included."""
-    return max((v.version for v in knowledge.list(project_id)), default=0) + 1
+    latest = knowledge.latest(project_id)
+    return latest.version + 1 if latest else 1
 
 
 def load_snapshot(store: ArtifactStore, version: KnowledgeVersion) -> KnowledgeSnapshot:
@@ -210,6 +216,13 @@ class InMemoryKnowledgeRepository:
             key=lambda v: v.version,
         )
 
+    def latest(self, project_id: str) -> KnowledgeVersion | None:
+        return max(
+            (v for (p, _), v in self._versions.items() if p == project_id),
+            key=lambda v: v.version,
+            default=None,
+        )
+
 
 def _same(a: KnowledgeSnapshot, b: KnowledgeSnapshot) -> bool:
     """The same knowledge, whenever and by whichever run it was made."""
@@ -261,10 +274,16 @@ def publish_version(
     snapshot = settled(derive_concepts(snapshot)).model_copy(
         update={"schema_version": required_schema}
     )
+    validate_references(snapshot)
+    validate_iri_names(snapshot)
+    previous = load_snapshot(artifacts, active) if active is not None else None
+    if applied == "automatic" and previous is not None:
+        candidate = candidate or requires_review(previous, snapshot)
     if (
         active is not None
+        and previous is not None
         and active.version == replaces
-        and _same(load_snapshot(artifacts, active), snapshot)
+        and _same(previous, snapshot)
         # The same knowledge in a mapping of an older form is published again, in this
         # release's: its Ontop path reads the form it writes.
         and mapping_form(artifacts, active) == MAPPING_FORMAT

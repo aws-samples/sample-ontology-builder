@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { sideKnowledge } from '../../test-knowledge';
 import { PendingReview } from './PendingReview';
 import { ProposalReview } from './ProposalReview';
+import { OverlapReview } from './OverlapReview';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -231,7 +232,8 @@ test('two definitions of one figure, measured apart, are decided in one card: ei
       },
     ],
   } as unknown as KnowledgeSnapshot;
-  serve([]);
+  const sent: { url: string; body: unknown }[] = [];
+  serve(sent);
   inClient(
     <ProposalReview
       projectId="p1"
@@ -263,8 +265,33 @@ test('two definitions of one figure, measured apart, are decided in one card: ei
   await userEvent.click(second);
   expect(card).toHaveAttribute('data-answer', 'reject');
   expect(first).toBeEnabled();
+  await userEvent.click(within(dialog).getByRole('button', { name: '이 제안의 영향 확인' }));
+  await waitFor(() =>
+    expect(sent.filter((s) => s.url.endsWith('/knowledge/impact')).at(-1)?.body).toMatchObject({
+      changes: [
+        {
+          kind: 'definition.decide',
+          metrics: ['shop.daily.active', 'shop.orders.active'],
+          metric: 'shop.orders.active',
+        },
+      ],
+    }),
+  );
   await userEvent.click(within(dialog).getByRole('button', { name: /^검토하고 / }));
   expect(screen.getByText('이 프로젝트의 정의: 활동 플레이어 수 (Orders)')).toBeInTheDocument();
+});
+
+test('withdrawing an overlap shows every other change before withdrawing a whole set', async () => {
+  const sent: { url: string; body: unknown }[] = [];
+  serve(sent);
+  inClient(<OverlapReview projectId="p1" snapshot={snapshot} open onClose={() => {}} />);
+  await userEvent.click(await screen.findByRole('button', { name: /VIP includes silver/ }));
+  expect(sent).toEqual([]);
+  const confirmation = screen.getByRole('dialog', { name: '변경 묶음 전체 철회' });
+  expect(within(confirmation).getAllByRole('listitem')).toHaveLength(2);
+  expect(within(confirmation).getByText(/2개를 모두 철회/)).toBeInTheDocument();
+  await userEvent.click(within(confirmation).getByRole('button', { name: '변경 묶음 전체 철회' }));
+  await waitFor(() => expect(sent.some((s) => s.url.includes('/changes/cs2/'))).toBe(true));
 });
 
 test('select this list includes only the filtered pending proposals', async () => {

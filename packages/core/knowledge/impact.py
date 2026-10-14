@@ -107,6 +107,9 @@ def _depends_on(snapshot: KnowledgeSnapshot) -> Iterable[tuple[tuple[str, str], 
     for relation in snapshot.concept_relations:
         for concept in (relation.subject, relation.object):
             yield ("relation", relation.id), relation.id, f"concept:{concept}"
+    for relation in snapshot.relation_types:
+        for concept in (relation.domain, relation.range):
+            yield ("relation_type", relation.name), relation.label, f"concept:{concept}"
     for join in snapshot.joins:
         for table in (join.child_table, join.parent_table):
             yield ("join", join.id), f"{join.child_table} → {join.parent_table}", f"table:{table}"
