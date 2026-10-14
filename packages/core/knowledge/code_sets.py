@@ -34,6 +34,7 @@ from datetime import date
 from core.analysis.link_columns import DATE_SHARE, dated_share
 from core.analysis.link_dictionaries import short_numbers
 from core.analysis.profile import TableProfile
+from core.knowledge.identifiers import column_parts
 from core.knowledge.model import CodeDomain, CodeSet, KnowledgeSnapshot
 
 OVERLAP = 0.75
@@ -210,7 +211,7 @@ def by_scope(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
         return {v for _, v in code_set.key}
 
     def kept(code_set: CodeSet, column: str) -> bool:
-        values = own.get(column.rsplit(".", 1)[0])
+        values = own.get(column_parts(column)[0])
         if not values:
             return True
         if keyed(code_set) & (anyone - values):

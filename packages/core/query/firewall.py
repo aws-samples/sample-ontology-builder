@@ -18,6 +18,7 @@ from sqlglot.optimizer.scope import Scope, traverse_scope
 from sqlglot.tokens import TokenType
 
 from core.analysis.athena import QueryFailed
+from core.knowledge.identifiers import binding_key
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.knowledge.sql import Inherited, TableRules, entity_rules, row_rules
 from core.query.sql_reads import Condition, Range, conditions_of, joins_of, ranges_of
@@ -56,6 +57,26 @@ class DataScope:
         prefix = f"{table}."
         return {c[len(prefix) :] for c in self.denied_columns if c.startswith(prefix)}
 
+    def translated(self, aliases: Mapping[str, str]) -> DataScope:
+        if not aliases:
+            return self
+        # Column names/paths can contain dots. Preserve every matching original deny,
+        # including ambiguous legacy prefixes; a migration may never widen permission.
+        denied = set(self.denied_columns)
+        for column in self.denied_columns:
+            parts = column.split(".")
+            for index in range(1, len(parts)):
+                if new := aliases.get(".".join(parts[:index])):
+                    denied.add(f"{new}.{'.'.join(parts[index:])}")
+        return replace(
+            self,
+            tables=None
+            if self.tables is None
+            else frozenset(aliases.get(t, t) for t in self.tables),
+            denied_columns=frozenset(denied),
+            no_star=frozenset(aliases.get(t, t) for t in self.no_star),
+        )
+
 
 EVERYTHING = DataScope()
 
@@ -73,16 +94,29 @@ def _parse(sql: str) -> exp.Query:
     return statement
 
 
-def source_columns(
-    snapshot: KnowledgeSnapshot, source_id: str | None = None
-) -> dict[str, set[str]]:
+class SourceColumns(dict[str, set[str]]):
+    """Logical table IDs with the physical names this source can actually execute."""
+
+    def __init__(
+        self,
+        columns: Mapping[str, set[str]],
+        locations: Mapping[str, tuple[str, str]],
+        aliases: Mapping[str, str] | None = None,
+    ) -> None:
+        super().__init__(columns)
+        self.locations = dict(locations)
+        self.aliases = dict(aliases or {})
+
+
+def source_columns(snapshot: KnowledgeSnapshot, source_id: str | None = None) -> SourceColumns:
     """The tables of one source (every source: None) and the columns the knowledge
     holds for each: what guard_sql lets a query read."""
-    return {
-        t.id: {c.name for c in t.columns}
-        for t in snapshot.tables
-        if source_id is None or t.source_id == source_id
-    }
+    tables = [t for t in snapshot.tables if source_id is None or t.source_id == source_id]
+    return SourceColumns(
+        {t.id: {c.name for c in t.columns} for t in tables},
+        {t.id: (t.database, t.name) for t in tables},
+        snapshot.table_aliases,
+    )
 
 
 @dataclass(frozen=True)
@@ -156,7 +190,18 @@ def reads(
     """What `sql` reads, or Refused: guard_sql's check, and what an answer says it read;
     `ranged`, the columns (database.table.column) whose range read it says too."""
     statement = _parse(sql)
-    known = {t.lower(): t for t in source_tables}
+    if isinstance(source_tables, SourceColumns):
+        scope = scope.translated(source_tables.aliases)
+    locations = (
+        source_tables.locations
+        if isinstance(source_tables, SourceColumns)
+        else {t: tuple(t.split(".", 1)) for t in source_tables}
+    )
+    alternatives: dict[str, list[str]] = {}
+    for table, location in locations.items():
+        alternatives.setdefault(".".join(location).lower(), []).append(table)
+    # An unqualified source cannot guess between two physical public.users tables.
+    known = {physical: ids[0] for physical, ids in alternatives.items() if len(ids) == 1}
     columns = {t: {c.lower() for c in cs} for t, cs in source_tables.items()}
     ctes = {cte.alias_or_name.lower() for cte in statement.find_all(exp.CTE)}
     read: set[str] = set()
@@ -457,9 +502,9 @@ def _check_bound(
     is refused, as is a name it cannot bind. Each check has caught what the other let
     through; a query runs only when both find nothing. The bound query's levels."""
     schema: dict[str, dict[str, dict[str, str]]] = {}
-    for table, names in columns.items():
-        database, name = table.split(".", 1)
-        schema.setdefault(database, {})[name] = {c: "VARCHAR" for c in names}
+    for physical, table in known.items():
+        database, name = physical.split(".", 1)
+        schema.setdefault(database, {})[name] = {c: "VARCHAR" for c in columns[table]}
     try:
         bound = qualify(
             statement.copy(),
@@ -493,6 +538,7 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
     which describes any table in words of its own, is not shown. What they are asked
     is planned on this, so no answer is written over what they cannot read; guard_sql
     still checks the SQL."""
+    scope = scope.translated(snapshot.table_aliases)
     if scope == EVERYTHING:
         return snapshot
     # A table whose partition key is denied is kept out whole: its newest data is found
@@ -604,6 +650,9 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
     def both(axis) -> bool:
         return ok(axis.table, axis.column) and ok(axis.other_table, axis.other_column)
 
+    visible_bindings = {
+        binding_key(c.name, b.table, b.columns) for c in concepts for b in c.bindings
+    }
     seen = snapshot.model_copy(
         update={
             "tables": tables,
@@ -624,6 +673,14 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
             ],
             "terms": terms,
             "edits": [],
+            "table_aliases": {
+                old: new for old, new in snapshot.table_aliases.items() if new in shown
+            },
+            "identity_scopes": {
+                key: scope
+                for key, scope in snapshot.identity_scopes.items()
+                if key in visible_bindings
+            },
             "source_context": {
                 source: revision
                 for source, revision in snapshot.source_context.items()

@@ -148,7 +148,12 @@ def _one(
             "answer_rows": len(rows),
             "answer_scanned_bytes": found.scanned_bytes,
             "pinned": case.pins is not None,
-            "unpinned": sorted(tables_read(found.sql) - set(case.pins.tables)) if case.pins else [],
+            "unpinned": sorted(
+                tables_read(found.sql, snapshot, found.read)
+                - {snapshot.table_aliases.get(table, table) for table in case.pins.tables}
+            )
+            if case.pins
+            else [],
             "message": (
                 found.message
                 if case.pins

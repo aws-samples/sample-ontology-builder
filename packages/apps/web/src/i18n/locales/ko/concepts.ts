@@ -128,6 +128,7 @@ export default {
     noRecords: ' 한 행이 {{label}} 하나인 테이블은 없고, 다른 테이블이 가리키기만 합니다.',
     isolated: ' 다른 개념과 이어진 관계는 아직 없습니다.',
     key: '식별 컬럼 {{count}}개 · 같은 {{label}}는 어느 테이블에서든 한 IRI',
+    scopedKey: '식별 범위 {{count}}개 · 승인된 키 대응만 같은 개체로 연결합니다',
     synonyms: '이렇게도 부릅니다',
     drill: '어느 테이블의 어느 컬럼인지 펼쳐 보기',
     tabs: '개념 지식',

@@ -21,6 +21,7 @@ from rdflib.collection import Collection
 from rdflib.namespace import OWL, SKOS, XSD
 
 from core.knowledge.concepts import entity_template
+from core.knowledge.identifiers import column_parts, segment
 from core.knowledge.integrity_errors import KnowledgeIntegrityError
 from core.knowledge.model import ConceptBinding, KnowledgeSnapshot, TableKnowledge, TextForm
 from core.knowledge.ontop_rows import (
@@ -48,9 +49,11 @@ def _ns(snapshot: KnowledgeSnapshot) -> Namespace:
     return Namespace(f"urn:knoria:{snapshot.project_id}:")
 
 
-def _local(text: str) -> str:
+def _local(text: str, snapshot: KnowledgeSnapshot | None = None) -> str:
     """A safe IRI segment: dots become "__", anything else outside [A-Za-z0-9_-] is
     percent-encoded (ids hold '>', '=', ','; codes may hold anything)."""
+    if snapshot and snapshot.identifier_format == "scoped-v1":
+        return segment(text)
     return quote(text.replace(".", "__"), safe="-_")
 
 
@@ -79,15 +82,15 @@ def _iri_char(c: str) -> bool:
 
 
 def table_class(snapshot: KnowledgeSnapshot, table_id: str) -> URIRef:
-    return _ns(snapshot)[f"table/{_local(table_id)}"]
+    return _ns(snapshot)[f"table/{_local(table_id, snapshot)}"]
 
 
 def column_property(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> URIRef:
-    return _ns(snapshot)[f"column/{_local(table_id)}/{_segment(column)}"]
+    return _ns(snapshot)[f"column/{_local(table_id, snapshot)}/{_segment(column)}"]
 
 
 def join_property(snapshot: KnowledgeSnapshot, join_id: str) -> URIRef:
-    return _ns(snapshot)[f"join/{_local(join_id)}"]
+    return _ns(snapshot)[f"join/{_local(join_id, snapshot)}"]
 
 
 def concept_iri(project_id: str, name: str) -> URIRef:
@@ -104,7 +107,7 @@ def relation_type_property(project_id: str, name: str) -> URIRef:
 
 
 def relation_property(snapshot: KnowledgeSnapshot, relation_id: str) -> URIRef:
-    return _ns(snapshot)[f"relation/{_local(relation_id)}"]
+    return _ns(snapshot)[f"relation/{_local(relation_id, snapshot)}"]
 
 
 def validate_iri_names(snapshot: KnowledgeSnapshot) -> None:
@@ -122,7 +125,7 @@ def validate_iri_names(snapshot: KnowledgeSnapshot) -> None:
     ):
         encoded: dict[str, str] = {}
         for name in names:
-            local = _local(name)
+            local = _local(name, snapshot)
             previous = encoded.setdefault(local, name)
             if previous != name:
                 raise KnowledgeIntegrityError(
@@ -136,7 +139,7 @@ def validate_iri_names(snapshot: KnowledgeSnapshot) -> None:
 def mention_property(snapshot: KnowledgeSnapshot, binding: ConceptBinding) -> URIRef:
     """A row of the table names an instance through these columns."""
     columns = "+".join(_segment(c) for c in binding.columns)
-    return _ns(snapshot)[f"mentions/{_local(binding.table)}/{columns}"]
+    return _ns(snapshot)[f"mentions/{_local(binding.table, snapshot)}/{columns}"]
 
 
 def _columns(g: Graph, snapshot: KnowledgeSnapshot, table_id: str, columns: list[str]) -> BNode:
@@ -180,12 +183,23 @@ def _concepts(g: Graph, snapshot: KnowledgeSnapshot) -> None:
         _forms(g, node, concept.i18n, (SKOS.prefLabel, RDFS.label), SKOS.definition, SKOS.altLabel)
         if concept.source:
             g.add((node, KN.definedIn, Literal(concept.source)))
-        g.add((node, KN.keySize, Literal(concept.key_size, datatype=XSD.integer)))
-        g.add(
-            (node, KN.instancesAt, Literal(entity_template(snapshot.project_id, concept.name, [])))
+        if snapshot.identifier_format == "legacy":
+            g.add((node, KN.keySize, Literal(concept.key_size, datatype=XSD.integer)))
+        scopes = (
+            sorted({b.identity_scope for b in concept.bindings if b.aligned})
+            if snapshot.identifier_format == "scoped-v1"
+            else [""]
         )
+        for scope in scopes:
+            g.add(
+                (
+                    node,
+                    KN.instancesAt,
+                    Literal(entity_template(snapshot.project_id, concept.name, [], scope=scope)),
+                )
+            )
         for identifier in concept.identifiers:
-            table_id, column = identifier.rsplit(".", 1)
+            table_id, column = column_parts(identifier)
             g.add((node, KN.identifiedBy, column_property(snapshot, table_id, column)))
         for binding in concept.bindings:
             at = BNode()
@@ -194,6 +208,9 @@ def _concepts(g: Graph, snapshot: KnowledgeSnapshot) -> None:
             g.add((at, KN.columns, _columns(g, snapshot, binding.table, binding.columns)))
             g.add((at, KN.identity, Literal(binding.identity)))
             g.add((at, KN.aligned, Literal(binding.aligned)))
+            if snapshot.identifier_format == "scoped-v1":
+                g.add((at, KN.identityScope, Literal(binding.identity_scope)))
+                g.add((at, KN.keySize, Literal(len(binding.columns), datatype=XSD.integer)))
             if binding.join:
                 g.add((at, KN.viaJoin, join_property(snapshot, binding.join)))
             if not binding.aligned:
@@ -253,7 +270,14 @@ def ontology_graph(snapshot: KnowledgeSnapshot) -> Graph:
         _forms(g, cls, table.i18n, (RDFS.label,), RDFS.comment)
         g.add((cls, KN.tableRole, Literal(table.role)))
         g.add((cls, KN.grain, Literal(table.grain, lang=base)))
-        g.add((cls, KN.physicalTable, Literal(table.id)))
+        if snapshot.identifier_format == "scoped-v1":
+            g.add((cls, KN.tableId, Literal(table.id)))
+            g.add((cls, KN.sourceId, Literal(table.source_id)))
+            g.add((cls, KN.sourceName, Literal(table.source_name)))
+            g.add((cls, KN.physicalDatabase, Literal(table.database)))
+            g.add((cls, KN.physicalTable, Literal(f"{table.database}.{table.name}")))
+        else:
+            g.add((cls, KN.physicalTable, Literal(table.id)))
         for column in table.columns:
             prop = column_property(snapshot, table.id, column.name)
             g.add((prop, RDF.type, RDF.Property))
@@ -267,19 +291,19 @@ def ontology_graph(snapshot: KnowledgeSnapshot) -> Graph:
                 g.add((prop, SKOS.altLabel, Literal(synonym, lang=base)))
             _forms(g, prop, column.i18n, (RDFS.label,), RDFS.comment, SKOS.altLabel)
             if column.code_domain:
-                g.add((prop, KN.codeDomain, ns[f"codes/{_local(column.code_domain)}"]))
+                g.add((prop, KN.codeDomain, ns[f"codes/{_local(column.code_domain, snapshot)}"]))
     for domain in snapshot.code_domains:
-        node = ns[f"codes/{_local(domain.id)}"]
+        node = ns[f"codes/{_local(domain.id, snapshot)}"]
         g.add((node, RDF.type, SKOS.ConceptScheme))
         for code, name in domain.values.items():
-            value = ns[f"codes/{_local(domain.id)}/{_segment(code)}"]
+            value = ns[f"codes/{_local(domain.id, snapshot)}/{_segment(code)}"]
             g.add((value, RDF.type, SKOS.Concept))
             g.add((value, SKOS.inScheme, node))
             g.add((value, SKOS.notation, Literal(code)))
             g.add((value, SKOS.prefLabel, Literal(name, lang=base)))
     # The users' own words: a concept each, pointing at the tables and columns it means.
     for term in snapshot.terms:
-        node = ns[f"term/{_local(term.term)}"]
+        node = ns[f"term/{_local(term.term, snapshot)}"]
         g.add((node, RDF.type, SKOS.Concept))
         g.add((node, RDF.type, KN.Term))
         g.add((node, SKOS.prefLabel, Literal(term.term, lang=base)))
@@ -296,7 +320,7 @@ def ontology_graph(snapshot: KnowledgeSnapshot) -> Graph:
             elif ref.table:
                 g.add((node, KN.refersTo, table_class(snapshot, ref.table)))
     for metric in snapshot.metrics:
-        node = ns[f"metric/{_local(metric.id)}"]
+        node = ns[f"metric/{_local(metric.id, snapshot)}"]
         g.add((node, RDF.type, KN.Metric))
         g.add((node, RDF.type, SKOS.Concept))
         g.add((node, SKOS.prefLabel, Literal(metric.label, lang=base)))
@@ -307,7 +331,7 @@ def ontology_graph(snapshot: KnowledgeSnapshot) -> Graph:
         g.add((node, KN.onTable, table_class(snapshot, metric.table)))
         g.add((node, KN.aggregation, Literal(metric.aggregation)))
         if metric.divide_by is not None:
-            g.add((node, KN.divideBy, ns[f"metric/{_local(metric.divide_by)}"]))
+            g.add((node, KN.divideBy, ns[f"metric/{_local(metric.divide_by, snapshot)}"]))
         if metric.target_column:
             g.add((node, KN.target, column_property(snapshot, metric.table, metric.target_column)))
         if metric.time_column:
@@ -342,7 +366,7 @@ def _relation(snapshot: KnowledgeSnapshot, table: TableKnowledge, newest: bool =
 def _template(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> str:
     """A row's IRI: its counted key, each part as the count read it."""
     parts = "/".join(f"{{{name}}}" for name, _ in key_columns(table))
-    return f"urn:knoria:{snapshot.project_id}:row/{_local(table.id)}/{parts}"
+    return f"urn:knoria:{snapshot.project_id}:row/{_local(table.id, snapshot)}/{parts}"
 
 
 def _logical(
@@ -373,11 +397,11 @@ def _entity_maps(g: Graph, snapshot: KnowledgeSnapshot, maps: dict[str, URIRef])
             table = snapshot.table(binding.table)
             # The instance a row names is who the row is (ontop_rows.who_columns).
             reads = [read_as(table, c) for c in binding.columns]
-            template = entity_template(project, concept.name, reads)
+            template = entity_template(project, concept.name, reads, scope=binding.identity_scope)
             _template_map(g, row_map, mention_property(snapshot, binding), template)
             if not binding.identity:
                 continue
-            entity_map = ns[f"map/entity/{_segment(concept.name)}/{_local(table.id)}"]
+            entity_map = ns[f"map/entity/{_segment(concept.name)}/{_local(table.id, snapshot)}"]
             g.add((entity_map, RDF.type, RR.TriplesMap))
             _logical(g, entity_map, snapshot, table)
             subject = BNode()
@@ -391,7 +415,10 @@ def _entity_maps(g: Graph, snapshot: KnowledgeSnapshot, maps: dict[str, URIRef])
                         entity_map,
                         relation_property(snapshot, relation.id),
                         entity_template(
-                            project, relation.object, [read_as(table, c) for c in relation.columns]
+                            project,
+                            relation.object,
+                            [read_as(table, c) for c in relation.columns],
+                            scope=relation.object_scope,
                         ),
                     )
 
@@ -405,7 +432,7 @@ def mapping_graph(snapshot: KnowledgeSnapshot) -> Graph:
     maps: dict[str, URIRef] = {}
     # A table whose rows no counted key names is not mapped, nor any join of it.
     for table in mapped_tables(snapshot):
-        triples_map = ns[f"map/{_local(table.id)}"]
+        triples_map = ns[f"map/{_local(table.id, snapshot)}"]
         maps[table.id] = triples_map
         g.add((triples_map, RDF.type, RR.TriplesMap))
         _logical(g, triples_map, snapshot, table)
@@ -432,7 +459,7 @@ def mapping_graph(snapshot: KnowledgeSnapshot) -> Graph:
         relation = _relation(snapshot, parent, newest=newest)
         if join.parent_conditions or newest:
             # A view of the parent: one code group, its newest partition, or both.
-            view = ns[f"map/{_local(join.parent_table)}/{_local(join.id)}"]
+            view = ns[f"map/{_local(join.parent_table, snapshot)}/{_local(join.id, snapshot)}"]
             g.add((view, RDF.type, RR.TriplesMap))
             logical = BNode()
             g.add((view, RR.logicalTable, logical))
@@ -479,7 +506,7 @@ def mapping_graph(snapshot: KnowledgeSnapshot) -> Graph:
         if child_map is None:
             continue
         parent = snapshot.table(join.parent_table)
-        view = ns[f"map/{_local(join.parent_table)}/via/{_local(join.id)}"]
+        view = ns[f"map/{_local(join.parent_table, snapshot)}/via/{_local(join.id, snapshot)}"]
         g.add((view, RDF.type, RR.TriplesMap))
         logical = BNode()
         g.add((view, RR.logicalTable, logical))
@@ -494,7 +521,10 @@ def mapping_graph(snapshot: KnowledgeSnapshot) -> Graph:
         parts = "/".join(f"{{{p}}}" for _, p in join.pairs) + (f"/{{{day}}}" if day else "")
         subject = BNode()
         g.add((view, RR.subjectMap, subject))
-        at = f"urn:knoria:{snapshot.project_id}:row/{_local(parent.id)}/via/{_local(join.id)}"
+        at = (
+            f"urn:knoria:{snapshot.project_id}:row/{_local(parent.id, snapshot)}"
+            f"/via/{_local(join.id, snapshot)}"
+        )
         template = f"{at}/{parts}"
         g.add((subject, RR.template, Literal(template)))
         for column in parent.columns:

@@ -170,6 +170,9 @@ def compile_plan(
     words a stated period's quote must be in; `rewrite`: off, the plan as it was made
     (every rewrite is checked with it on and off). What the SQL will scan is estimated
     on the answer path, of the SQL (query/scan_estimate)."""
+    from core.knowledge.identifiers import canonical_tables
+
+    spec = canonical_tables(spec, snapshot.table_aliases)
     try:
         ignored = misnamed_over_columns(spec)
         unnamed = unchecked_values(snapshot, spec, question)

@@ -1,5 +1,6 @@
 import i18n, { locale } from '../i18n';
 import { request, requestPaged } from './api';
+import { internalColumn } from './identifier-reference';
 
 /** The languages knowledge is written in (core.knowledge.model.LANGUAGES). */
 export type KnowledgeLanguage = 'ko' | 'en' | 'ja';
@@ -100,6 +101,7 @@ export type TableKnowledge = {
   i18n?: Record<string, TextForm>;
   id: string;
   source_id: string;
+  source_name?: string;
   database: string;
   name: string;
   label: string;
@@ -187,6 +189,7 @@ export type ConceptBinding = {
   coverage: number | null;
   /** False: a key of another shape, so not joined up with the concept's instances. */
   aligned: boolean;
+  identity_scope?: string;
 };
 
 export type ConceptKnowledge = {
@@ -217,6 +220,7 @@ export type ConceptRelation = {
   label: string;
   join: string | null;
   coverage: number | null;
+  object_scope?: string;
 };
 
 /** A kind of relation documents state between instances (담당한다, 출시했다). */
@@ -584,7 +588,7 @@ export function overlapSubject(key: string, snapshot: KnowledgeSnapshot): string
   const name = (() => {
     switch (kind) {
       case 'column': {
-        const dot = id.lastIndexOf('.');
+        const dot = internalColumn(id) ? id.indexOf('.') : id.lastIndexOf('.');
         const tableId = id.slice(0, dot);
         const found = snapshot.tables.find((t) => t.id === tableId);
         return `${table(tableId)} · ${columnName(found, id.slice(dot + 1))}`;
@@ -960,7 +964,8 @@ export function tableTitle(table: TableKnowledge): string {
     .split(/\s[-—–:]\s|,\s|\.\s/)[0]
     .trim();
   // A trailing "테이블" ("table", as the model often writes it in Korean) is not the title.
-  return label.replace(/ ?\uD14C\uC774\uBE14(\uB85C)?$/, '') || table.name;
+  const name = label.replace(/ ?\uD14C\uC774\uBE14(\uB85C)?$/, '') || table.name;
+  return table.source_name ? `${name} · ${table.source_name}` : name;
 }
 
 /** "제외유저여부(excl_user_yn)" — a column as people read it, with the name it has. */
@@ -1260,7 +1265,10 @@ export function changeTables(change: Change, snapshot: KnowledgeSnapshot): strin
         return [...ofConcept(change.concept), ...ofConcept(change.into)];
       case 'form.set':
         if (change.target === 'table') return [change.id];
-        if (change.target === 'column') return [change.id.slice(0, change.id.lastIndexOf('.'))];
+        if (change.target === 'column')
+          return [
+            internalColumn(change.id)?.table ?? change.id.slice(0, change.id.lastIndexOf('.')),
+          ];
         if (change.target === 'metric') return ofMetric(change.id);
         if (change.target === 'concept') return ofConcept(change.id);
         return [];

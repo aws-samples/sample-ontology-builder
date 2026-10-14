@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from core.bedrock import READING_ANSWER_TOKENS, tokens_of
 from core.knowledge.definitions import catalog_marks
+from core.knowledge.identifiers import canonical_tables
 from core.knowledge.labels import table_labels
 from core.knowledge.model import MODEL, KnowledgeSnapshot
 from core.knowledge.semantics import (
@@ -281,6 +282,12 @@ def system_for(snapshot: KnowledgeSnapshot) -> str:
         text = text.replace(LIFECYCLE, "", 1)
     if not code_set_list(snapshot):
         text = text.replace(CODE_SETS, "", 1)
+    if snapshot.identifier_format == "scoped-v1":
+        text += (
+            "\nTABLE IDENTIFIERS: use each catalog table's id exactly in the QuerySpec. "
+            "These are internal identifiers, not physical database.table names. "
+            "Different sources can have identical physical names; never substitute one for another."
+        )
     return text
 
 
@@ -337,6 +344,16 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
         tables.append(
             {
                 "id": table.id,
+                **(
+                    {
+                        "source_id": table.source_id,
+                        "source_name": table.source_name,
+                        "database": table.database,
+                        "name": table.name,
+                    }
+                    if snapshot.identifier_format == "scoped-v1"
+                    else {}
+                ),
                 "label": shown_labels[table.id],
                 "role": table.role,
                 "grain": table.grain,
@@ -437,13 +454,20 @@ def fitted_catalog(snapshot: KnowledgeSnapshot) -> Fitted:
             "CATALOG "
             + json.dumps(catalog(shown, alike_grouped="alike" in taken), ensure_ascii=False)
         ),
-        system_for(snapshot) + BLOCK["text"] + json.dumps(tool_spec(), ensure_ascii=False),
+        system_for(snapshot) + BLOCK["text"] + json.dumps(tool_spec(snapshot), ensure_ascii=False),
     )
 
 
-def tool_spec() -> dict[str, Any]:
+def tool_spec(snapshot: KnowledgeSnapshot | None = None) -> dict[str, Any]:
     schema = QuerySpec.model_json_schema()
     schema.pop("title", None)
+    if snapshot and snapshot.identifier_format == "scoped-v1":
+        for model in [schema, *schema.get("$defs", {}).values()]:
+            field = model.get("properties", {}).get("table")
+            if field is not None:
+                field["description"] = (
+                    "The catalog table id exactly as supplied, not a physical SQL name."
+                )
     return {
         "toolSpec": {
             "name": "record_query",
@@ -581,7 +605,10 @@ def to_spec(
         modelId=model_id,
         system=system,
         messages=messages,
-        toolConfig={"tools": [tool_spec()], "toolChoice": {"tool": {"name": "record_query"}}},
+        toolConfig={
+            "tools": [tool_spec(snapshot)],
+            "toolChoice": {"tool": {"name": "record_query"}},
+        },
         # No sampling setting: the model refuses `temperature` (phase 3 measures what varies).
         inferenceConfig={"maxTokens": READING_ANSWER_TOKENS},
     )
@@ -593,7 +620,16 @@ def to_spec(
         raise IntentError("모델이 질문을 해석하지 못했습니다.")
     answer = _unwrapped(tool["input"])
     try:
-        return QuerySpec.model_validate(answer, context=MODEL), tokens
+        spec = QuerySpec.model_validate(answer, context=MODEL)
+        if (
+            snapshot.identifier_format == "scoped-v1"
+            and canonical_tables(spec, snapshot.table_aliases) != spec
+        ):
+            raise IntentError(
+                "물리 테이블 이름 대신 카탈로그에 표시된 테이블 id를 그대로 사용하세요.",
+                raw=json.dumps(tool["input"], ensure_ascii=False, default=str)[:4000],
+            )
+        return spec, tokens
     except ValidationError as error:
         raw = json.dumps(tool["input"], ensure_ascii=False, default=str)[:4000]
         # Which fields, never the values the model wrote in them (its raw output).

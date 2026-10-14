@@ -11,11 +11,13 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, model_validator
 
 from core.analysis.interpret import Aggregation, ColumnRole, Filter, TableRole
+from core.knowledge.identifiers import IdentifierFormat
 
-# What stored knowledge is written as. Raise it with a field that changes what a figure
-# means (a ratio's denominator, a join by day): a release that does not know it then
-# refuses to write the knowledge over, rather than write it back without it.
-SNAPSHOT_SCHEMA = 2
+# Highest knowledge schema this reader understands. Semantic fields raise this floor
+# so a rollback cannot silently reinterpret their meaning.
+SNAPSHOT_SCHEMA = 3
+# The reader must reach production before the separate identifier migration writer.
+WRITE_SNAPSHOT_SCHEMA = 2
 
 
 log = logging.getLogger(__name__)
@@ -244,6 +246,7 @@ class RowIdentity(Persisted):
 class TableKnowledge(Persisted):
     id: str  # database.table
     source_id: str
+    source_name: str = Field(default="", exclude_if=lambda value: not value)
     database: str
     name: str
     label: str = ""
@@ -410,6 +413,9 @@ class ConceptBinding(Persisted):
     # False: its key has another shape than the concept's, so it cannot name the same
     # instance; kept to be seen and corrected, left out of the graph and the mapping.
     aligned: bool = True
+    # Explicit issuer scope in scoped-v1. Equal concept names or measured joins do
+    # not grant permission to merge independent keys.
+    identity_scope: str = Field(default="", exclude_if=lambda value: not value)
 
 
 class Concept(Persisted):
@@ -442,6 +448,7 @@ class ConceptRelation(Persisted):
     label: str = ""
     join: str | None = None
     coverage: float | None = None
+    object_scope: str = Field(default="", exclude_if=lambda value: not value)
     # Its label in the knowledge's other languages (TextForm), by language.
     i18n: dict[str, TextForm] = {}
 
@@ -570,6 +577,16 @@ class TermKnowledge(Persisted):
 class KnowledgeSnapshot(Persisted):
     # The schema of the release that wrote it (SNAPSHOT_SCHEMA); stored before it: 1.
     schema_version: int = 1
+    identifier_format: IdentifierFormat = Field(
+        default="legacy", exclude_if=lambda value: value == "legacy"
+    )
+    # Explicitly approved binding -> scope overrides; absent bindings stay independent.
+    identity_scopes: dict[str, str] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
+    identifier_manifest: str = Field(default="", exclude_if=lambda value: not value)
+    # Exact historical ID -> internal ID mappings from the reviewed manifest.
+    table_aliases: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
     project_id: str
     # The language its labels, descriptions and synonyms are written in (LANGUAGES): the
     # project's first knowledge language when its analysis wrote them; stored before
@@ -610,4 +627,5 @@ class KnowledgeSnapshot(Persisted):
     edits: list[dict[str, Any]] = []
 
     def table(self, table_id: str) -> TableKnowledge:
+        table_id = self.table_aliases.get(table_id, table_id)
         return next(t for t in self.tables if t.id == table_id)

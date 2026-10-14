@@ -13,6 +13,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from core.knowledge.identifiers import column_parts, on_source, physical_ids
 from core.knowledge.labels import labelled, table_label
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.firewall import Refused, reads, source_columns
@@ -130,10 +131,18 @@ class Read(BaseModel):
     ratios: list[ReadRatio] = []
 
 
-def answer_read(snapshot: KnowledgeSnapshot, sql: str, notes: Iterable[Note] | None) -> Read | None:
+def answer_read(
+    snapshot: KnowledgeSnapshot,
+    sql: str,
+    notes: Iterable[Note] | None,
+    *,
+    source_id: str | None = None,
+) -> Read | None:
     """What `sql` (the SQL shown to the person) read, over `snapshot` (the knowledge as
     they may see it); `notes`, what the path said of it (None: it says nothing of its
     rules). None when the firewall does not read it (never an answer's SQL: it ran)."""
+    if source_id is not None:
+        snapshot = on_source(snapshot, source_id)
     keys = {f"{t.id}.{k.lower()}" for t in snapshot.tables for k in t.temporal_partition_keys}
     try:
         found = reads(sql, source_columns(snapshot), ranged=keys, conditioned=True)
@@ -167,8 +176,8 @@ def answer_read(snapshot: KnowledgeSnapshot, sql: str, notes: Iterable[Note] | N
 def _counted(snapshot: KnowledgeSnapshot, counted: Counted) -> ReadCounted:
     """With the knowledge's labels, for the tables it holds (a name the SQL makes up, a
     CTE's, is said as it is)."""
-    known = {t.id.lower(): t.id for t in snapshot.tables}
-    table, _, name = counted.column.rpartition(".")
+    known = physical_ids(snapshot)
+    table, name = column_parts(counted.column)
     held = known.get(table.lower())
 
     def table_of(name: str) -> ReadTable:
@@ -215,7 +224,7 @@ def _filters(
             continue
         if (column, op, tuple(values)) in defined:
             continue
-        table, name = column.rsplit(".", 1)
+        table, name = column_parts(column)
         found.append(
             ReadFilter(
                 table=table,
@@ -268,7 +277,7 @@ def _rules(notes: list[Note]) -> list[ReadRule]:
 def _period(
     snapshot: KnowledgeSnapshot, column: str, start: str | None, end: str | None, notes: list[Note]
 ) -> ReadPeriod:
-    table, key = column.rsplit(".", 1)
+    table, key = column_parts(column)
     label = table_label(snapshot, table)
     how = ""
     for n in notes:

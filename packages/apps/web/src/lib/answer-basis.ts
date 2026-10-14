@@ -1,4 +1,5 @@
 import i18n from '../i18n';
+import { internalColumn } from './identifier-reference';
 import type { components } from './api/schema.gen';
 import { denominatorName, type KnowledgeSnapshot, type MetricKnowledge } from './knowledge';
 import { laneOf, type Lane } from './knowledge-map';
@@ -59,7 +60,8 @@ function countedText(side: ReadCounted): string {
   return `${[what, of].filter(Boolean).join(' ')}${over ? ` · ${over}` : ''}${kept}`;
 }
 
-const tableOf = (column: string) => column.split('.').slice(0, 2).join('.');
+const tableOf = (column: string) =>
+  internalColumn(column)?.table ?? column.split('.').slice(0, 2).join('.');
 
 /** The tables an answer read, as it recorded them (none when it has no record). */
 export function answerTables(answer: Answer): string[] {
@@ -73,7 +75,7 @@ export function answerBasis(answer: Answer, snapshot: KnowledgeSnapshot | undefi
   const label = new Map(read?.tables.map((x) => [x.id, x.label]) ?? []);
   const named = (column: string) => {
     const table = tableOf(column);
-    return `${label.get(table) ?? table}.${column.split('.').slice(2).join('.')}`;
+    return `${label.get(table) ?? table}.${internalColumn(column)?.column ?? column.split('.').slice(2).join('.')}`;
   };
   return {
     terms: [

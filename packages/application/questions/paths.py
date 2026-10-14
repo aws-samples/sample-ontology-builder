@@ -225,11 +225,17 @@ def sparql_path(
                 tokens=tokens,
             )
         periods = [note(code, **dict(params)) for code, params in expanded.notes]
+        source_id = next((table.source_id for table in snapshot.tables if table.id == where), None)
         return PathAnswer(
             status="answered",
             source=written.sparql,
             sql=shown,
-            read=answer_read(snapshot, shown, [*rules_said(snapshot, expanded.tables), *periods]),
+            read=answer_read(
+                snapshot,
+                shown,
+                [*rules_said(snapshot, expanded.tables), *periods],
+                source_id=source_id,
+            ),
             columns=found.columns,
             column_types=types_for(found.columns, found.types),
             rows=found.rows,

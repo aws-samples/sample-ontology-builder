@@ -94,6 +94,9 @@ def table_labels(snapshot: KnowledgeSnapshot) -> dict[str, str]:
     for group in label_groups(snapshot.tables):
         for table in group:
             shown[table.id] = f"{table.label.strip()} ({table.name})"
+    if snapshot.identifier_format == "scoped-v1":
+        for table in snapshot.tables:
+            shown[table.id] += f" · {table.source_name or table.source_id}"
     return shown
 
 

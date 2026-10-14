@@ -1,4 +1,5 @@
 import { settle, type SettleLink } from './graph-settle';
+import { internalColumn } from './identifier-reference';
 import type {
   ConceptBinding,
   RelationType,
@@ -19,6 +20,8 @@ import { FOCUS_HEAD, FOCUS_ROW, SIDE_WIDTH, type FocusCard } from './knowledge-m
 export type Identifier = { table: string; column: string };
 
 export function parseIdentifier(ref: string): Identifier {
+  const internal = internalColumn(ref);
+  if (internal) return internal;
   const cut = ref.lastIndexOf('.');
   return { table: ref.slice(0, cut), column: ref.slice(cut + 1) };
 }

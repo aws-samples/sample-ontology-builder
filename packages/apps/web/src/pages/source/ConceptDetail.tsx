@@ -44,6 +44,7 @@ export function ConceptDetail({
   const tabsId = useId();
   const openSteward = useSteward();
   const { concept } = info;
+  const identityScopes = [...new Set(info.bindings.map((b) => b.identity_scope).filter(Boolean))];
   const label = (name: string) =>
     shownLabel(graph.concepts.find((c) => c.concept.name === name)?.concept ?? {}, name);
   const outgoing = graph.links.filter((l) => l.from === concept.name);
@@ -98,15 +99,28 @@ export function ConceptDetail({
           <Sparkles size={14} aria-hidden="true" />
           {t('concept.widen')}
         </button>
-        <p className="concept-key">
-          <span>{t('concept.key', { count: concept.key_size, label: shownLabel(concept) })}</span>
-          <code>
-            entity/{concept.name}/
-            {(info.bindings.find((b) => b.identity && b.aligned) ?? info.bindings[0])?.columns
-              .map((c) => `{${c}}`)
-              .join('/')}
-          </code>
-        </p>
+        {identityScopes.length ? (
+          <div className="concept-key">
+            <span>{t('concept.scopedKey', { count: identityScopes.length })}</span>
+            {info.bindings
+              .filter((binding) => binding.identity && binding.aligned)
+              .map((binding) => (
+                <small key={`${binding.table}:${binding.columns.join(',')}`}>
+                  {title(binding.table)} · {binding.columns.join(' + ')}
+                </small>
+              ))}
+          </div>
+        ) : (
+          <p className="concept-key">
+            <span>{t('concept.key', { count: concept.key_size, label: shownLabel(concept) })}</span>
+            <code>
+              entity/{concept.name}/
+              {(info.bindings.find((b) => b.identity && b.aligned) ?? info.bindings[0])?.columns
+                .map((c) => `{${c}}`)
+                .join('/')}
+            </code>
+          </p>
+        )}
         {shown(concept).synonyms.length > 0 && (
           <p className="chips" aria-label={t('concept.synonyms')}>
             {shown(concept).synonyms.map((s) => (

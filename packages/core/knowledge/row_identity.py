@@ -32,6 +32,7 @@ from sqlglot import exp
 
 from core.analysis.athena import QueryFailed, QueryResult
 from core.analysis.profile import TableProfile
+from core.knowledge.identifiers import column_parts
 from core.knowledge.model import KnowledgeSnapshot, RowIdentity, TableKnowledge
 from core.knowledge.read_budget import ReadBudget
 from core.query.scan_estimate import ReadEstimate, read_estimate, upper_bound
@@ -78,9 +79,9 @@ def same_concept(snapshot: KnowledgeSnapshot, table: TableKnowledge, column: str
     for concept in snapshot.concepts:
         if mine in concept.identifiers:
             found += [
-                i.rsplit(".", 1)[1]
+                column_parts(i)[1]
                 for i in concept.identifiers
-                if i != mine and i.rsplit(".", 1)[0] == table.id
+                if i != mine and column_parts(i)[0] == table.id
             ]
     return sorted(set(found))
 

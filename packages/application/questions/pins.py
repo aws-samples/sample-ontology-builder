@@ -7,8 +7,10 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from core.knowledge.identifiers import physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.evaluate import NotReadOnly, read_only_tables
+from core.query.read import Read
 
 
 class TablePin(BaseModel):
@@ -43,10 +45,16 @@ class Pins(BaseModel):
         }
 
 
-def tables_read(sql: str) -> set[str]:
+def tables_read(
+    sql: str, snapshot: KnowledgeSnapshot | None = None, read: Read | None = None
+) -> set[str]:
     """The tables (database.table) `sql` reads; none when there is no SQL to read."""
     try:
-        return read_only_tables(sql) if sql else set()
+        if read is not None:
+            return {table.id for table in read.tables}
+        physical = read_only_tables(sql) if sql else set()
+        known = physical_ids(snapshot) if snapshot is not None else {}
+        return {known.get(table.lower(), table) for table in physical}
     except NotReadOnly:
         return set()
 
@@ -54,6 +62,14 @@ def tables_read(sql: str) -> set[str]:
 def pinned(snapshot: KnowledgeSnapshot, pins: Pins) -> KnowledgeSnapshot:
     """`snapshot` with the pinned tables' newest data exactly as pinned; a table not
     pinned is as the knowledge holds it."""
+    pins = pins.model_copy(
+        update={
+            "tables": {
+                snapshot.table_aliases.get(table, table): value
+                for table, value in pins.tables.items()
+            }
+        }
+    )
     tables = [
         t.model_copy(
             update={

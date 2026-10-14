@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, PrivateAttr, model_validator
 from core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from core.documents.evidence import DocumentEvidence
 from core.knowledge.forms import asked_in
+from core.knowledge.identifiers import canonical_tables, on_source
 from core.knowledge.model import KnowledgeSnapshot
 from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_choice, family_gate
@@ -466,6 +467,7 @@ def _spec_path(
         spec = written = authored.spec
         if fresh is not None:
             snapshot = fresh(hinted)
+        spec = canonical_tables(spec, snapshot.table_aliases)
         if not authored.replayed and days_not_stated(question, spec):
             # Days the question does not state (a relative phrase, a date without its
             # year, no quote of its words): code's to find, never the model's
@@ -517,7 +519,7 @@ def _spec_path(
             continue
         if snapshot._source_context and (
             missing := grounding_check(
-                snapshot, question, read_only_tables(compiled.sql), tuple(spec.used_terms)
+                snapshot, question, set(compiled.reads), tuple(spec.used_terms)
             )
         ):
             return result.model_copy(
@@ -529,7 +531,9 @@ def _spec_path(
             ), None
         shown = _shown(result, spec, compiled, snapshot, period_said, reading)
         on_step("query")
-        sized = estimate(snapshot, compiled.sql)
+        sized = estimate(
+            on_source(snapshot, snapshot.table(compiled.base_table).source_id), compiled.sql
+        )
         if sized.refusing_bytes > QUESTION_SCAN_BUDGET_BYTES:
             # Measured by the columns it reads (scan_estimate): over the question's budget
             # before it runs; the answer, said with what fits, not a scan to stop.
@@ -738,7 +742,12 @@ def _found(
             "rows": rendered,
             "scanned_bytes": rows.scanned_bytes,
             "estimate": read_estimate(snapshot, compiled.sql, sized),
-            "read": answer_read(snapshot, shown, [*result.notes, *compiled.basis]),
+            "read": answer_read(
+                snapshot,
+                shown,
+                [*result.notes, *compiled.basis],
+                source_id=snapshot.table(compiled.base_table).source_id,
+            ),
         }
     )
     return found, rows

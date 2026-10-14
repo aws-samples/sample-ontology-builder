@@ -22,6 +22,7 @@ that name the same user, and later documents and APIs, meet at one node.
 from collections import Counter, defaultdict
 from urllib.parse import quote
 
+from core.knowledge.identifiers import binding_key, column_parts, independent_scope
 from core.knowledge.model import (
     ConceptBinding,
     ConceptRelation,
@@ -46,7 +47,7 @@ def claims(snapshot: KnowledgeSnapshot) -> dict[tuple[str, str], list[str]]:
     found: dict[tuple[str, str], set[str]] = defaultdict(set)
     for concept in snapshot.concepts:
         for identifier in concept.identifiers:
-            table, column = identifier.rsplit(".", 1)
+            table, column = column_parts(identifier)
             if column in order.get(table, []):
                 found[(concept.name, table)].add(column)
     return {
@@ -156,8 +157,15 @@ def derive_concepts(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
         problems = []
         aligned = []
         for binding in mine:
-            fits = len(binding.columns) == key_size
-            aligned.append(binding.model_copy(update={"aligned": fits}))
+            scoped = snapshot.identifier_format == "scoped-v1"
+            fits = scoped or len(binding.columns) == key_size
+            scope = ""
+            if scoped:
+                key = binding_key(name, binding.table, binding.columns)
+                scope = snapshot.identity_scopes.get(key) or independent_scope(
+                    snapshot.project_id, name, binding.table, binding.columns
+                )
+            aligned.append(binding.model_copy(update={"aligned": fits, "identity_scope": scope}))
             if not fits:
                 problems.append(
                     f"{binding.table}의 ({', '.join(binding.columns)})는 컬럼 "
@@ -192,18 +200,22 @@ def derive_concepts(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
                             label=_label(tables[own.table], ref.columns),
                             join=ref.join,
                             coverage=ref.coverage,
+                            object_scope=ref.identity_scope,
                             i18n=worded.get(relation_id, {}),
                         )
                     )
     return snapshot.model_copy(update={"concepts": derived, "concept_relations": relations})
 
 
-def entity_template(project_id: str, concept: str, columns: list[str]) -> str:
+def entity_template(project_id: str, concept: str, columns: list[str], *, scope: str = "") -> str:
     """The IRI of one instance, the same from every table that holds its key."""
     parts = "/".join(f"{{{c}}}" for c in columns)
-    return f"urn:knoria:{project_id}:entity/{quote(concept, safe='-_')}/{parts}"
+    path = f"entity-v1/{quote(scope, safe='')}" if scope else "entity"
+    return f"urn:knoria:{project_id}:{path}/{quote(concept, safe='-_')}/{parts}"
 
 
-def entity_iri(project_id: str, concept: str, key: list[str]) -> str:
+def entity_iri(project_id: str, concept: str, key: list[str], *, scope: str = "") -> str:
     """The IRI `entity_template` makes for one instance's key values."""
-    return entity_template(project_id, concept, []) + "/".join(quote(v, safe="") for v in key)
+    return entity_template(project_id, concept, [], scope=scope) + "/".join(
+        quote(v, safe="") for v in key
+    )

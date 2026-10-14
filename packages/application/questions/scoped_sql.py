@@ -84,7 +84,15 @@ def _with_rules(
     for table, read in reads.items():
         widened.setdefault(table, set()).update(read)
     allowed = {f"{t}.{c}" for t, cs in reads.items() for c in cs}
-    return widened, DataScope(
+    from core.knowledge.sql import execution_tables
+    from core.query.firewall import SourceColumns
+
+    locations = {
+        t.id: (t.database, t.name)
+        for t in execution_tables(snapshot).values()
+        if t.source_id == source_id and t.id in widened
+    }
+    return SourceColumns(widened, locations, snapshot.table_aliases), DataScope(
         tables=None if scope.tables is None else scope.tables | set(reads),
         denied_columns=frozenset(c for c in scope.denied_columns if c not in allowed),
         no_star=frozenset(reads),
@@ -138,6 +146,7 @@ class ScopedSql:
         steward wrote. What each query was billed, answered or not, is added to
         `billed`. `stop`: the question they run for; stopped by its asker, a query is not
         begun, and one running is stopped (Cancelled, its scan billed)."""
+        scope = scope.translated(snapshot.table_aliases)
         stopping = {"stop": stop} if stop is not None else {}
 
         def run(*asked: Any, **options: Any) -> QueryResult:
@@ -254,7 +263,17 @@ class ScopedSql:
         PolicyRefused, coded, when the scope cannot be held within what AWS takes."""
         if scope.tables is None:
             return None
-        return self.policy_for(source, readable_under(snapshot, scope))
+        if snapshot.identifier_format == "legacy":
+            return self.policy_for(source, readable_under(snapshot, scope))
+        allowed = readable_under(snapshot, scope.translated(snapshot.table_aliases))
+        from core.knowledge.sql import execution_tables
+
+        physical = {
+            f"{t.database}.{t.name}"
+            for t in execution_tables(snapshot).values()
+            if t.source_id == source.id and t.id in allowed
+        }
+        return self.policy_for(source, physical)
 
     def _csv_policy(self, source: Source, readable: set[str]) -> str | None:
         """The policy a scoped member's CSV questions are read under, as the CSV reader
