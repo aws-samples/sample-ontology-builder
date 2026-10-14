@@ -102,6 +102,7 @@ class KnowledgeVersion(BaseModel):
     evidence_key: str = Field(default="", exclude_if=lambda value: not value)
     graph_manifest_key: str = Field(default="", exclude_if=lambda value: not value)
     registry_revision: int | None = Field(default=None, exclude=True)
+    registry_guards: dict[str, int] = Field(default_factory=dict, exclude=True)
 
 
 class VersionConflict(Exception):
@@ -199,6 +200,7 @@ class InMemoryKnowledgeRepository:
         self._versions: dict[tuple[str, int], KnowledgeVersion] = {}
         self._active: dict[str, int] = {}
         self.registry_revision: Callable[[str], int] = lambda _project: 0
+        self.registry_guard: Callable[[str, str], int] = lambda _project, _key: 0
 
     def active(self, project_id: str) -> KnowledgeVersion | None:
         number = self._active.get(project_id)
@@ -229,6 +231,10 @@ class InMemoryKnowledgeRepository:
                 or (
                     version.registry_revision is not None
                     and self.registry_revision(version.project_id) != version.registry_revision
+                )
+                or any(
+                    self.registry_guard(version.project_id, key) != revision
+                    for key, revision in version.registry_guards.items()
                 )
             ):
                 raise VersionConflict(version.project_id)

@@ -1035,7 +1035,9 @@ class DocumentPipeline:
                 document.project_id, document.id, graph_key(document, version), version
             )
         if self.expansion is not None:
-            self.expansion.document(document, analysis)
+            from application.knowledge.expansion_intake import observe_document
+
+            observe_document(self.expansion, document, analysis)
         changes = (
             []
             if document.source

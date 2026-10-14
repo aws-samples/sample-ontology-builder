@@ -25,15 +25,15 @@ from core.knowledge.model import STORED
 class GuardedKnowledge:
     """Attach the registry generation to the existing knowledge activation transaction."""
 
-    def __init__(self, source: KnowledgeRepository, generation: int):
-        self.source, self.generation = source, generation
+    def __init__(self, source: KnowledgeRepository, guards: dict[str, int]):
+        self.source, self.guards = source, guards
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.source, name)
 
     def activate(self, version: KnowledgeVersion, replaces: int | None) -> None:
         self.source.activate(
-            version.model_copy(update={"registry_revision": self.generation}),
+            version.model_copy(update={"registry_guards": self.guards}),
             replaces,
         )
 
@@ -101,8 +101,20 @@ def publish_decision(
                 for change in prepared
             ]
         else:
-            epoch = registry.records.get(project, "SEMANTIC")
-            generation = epoch.revision if epoch else 0
+            case_ids = {
+                decision.case_id,
+                *(registry.candidate(project, choice.id).case_id for choice in decision.selected),
+            }
+            guards = {}
+            for case_id in case_ids:
+                # Existing readers also write the case row. Guarding its physical
+                # revision remains safe while old/new workers overlap at deployment.
+                key = "CASE#" + case_id
+                epoch = registry.records.get(project, key)
+                guards[key] = epoch.revision if epoch else 0
+            active = knowledge.active(project)
+            if active is not None:
+                decisions.check_basis(project, decision, load_snapshot(registry.artifacts, active))
             case = registry.review(project, decision.case_id)
             if case.revision != decision.case_revision or case.current_decision != decision.id:
                 raise ExpansionConflict("New evidence or an alternative changed this review")
@@ -118,7 +130,7 @@ def publish_decision(
                     and registry.review(project, candidate.case_id).revision != choice.case_revision
                 ):
                     raise ExpansionConflict("Prerequisite alternatives changed after review")
-            applied = publish(prepared, GuardedKnowledge(knowledge, generation))
+            applied = publish(prepared, GuardedKnowledge(knowledge, guards))
             if not applied or any(change.status != "applied" for change in applied):
                 raise ExpansionConflict("Knowledge publication was not confirmed")
             applied_version = applied[0].applied_version
@@ -143,17 +155,16 @@ def publish_decision(
             case_row.key: case_row.revision,
             claim_key: claim.revision,
         }
-        puts = {
-            row.key: body(finished),
-            case_row.key: body(
+        puts = {row.key: body(finished)}
+        if case.current_decision == decision.id:
+            puts[case_row.key] = body(
                 case.model_copy(
                     update={
                         "state": "resolved" if case.revision == decision.case_revision else "open",
                         "updated_at": now,
                     }
                 )
-            ),
-        }
+            )
         written_version = knowledge.get(project, applied_version)
         assert written_version is not None
         snapshot = canonical_snapshot(
@@ -165,6 +176,25 @@ def publish_decision(
             candidate_row = registry.records.get(project, key)
             assert candidate_row is not None
             candidate = Candidate.model_validate(candidate_row.data)
+            owner_key = "CASE#" + candidate.case_id
+            owner = registry.records.get(project, owner_key)
+            assert owner is not None
+            owner_case = ReviewCase.model_validate(owner.data)
+            # Finish this publication's historical journal without undoing a
+            # later reopen/reject/adopt decision, including on prerequisites.
+            if owner_case.revision != (chosen.case_revision or decision.case_revision):
+                continue
+            if candidate.case_id == decision.case_id and owner_case.current_decision != decision.id:
+                continue
+            if candidate.decision_id and candidate.decision_id != decision.id:
+                latest = decisions.decision(project, candidate.decision_id)
+                if latest.created_at > decision.created_at:
+                    continue
+            if owner_case.current_decision and owner_case.current_decision != decision.id:
+                latest = decisions.decision(project, owner_case.current_decision)
+                if latest.created_at > decision.created_at:
+                    continue
+            expected[owner_key] = owner.revision
             expected[key] = candidate_row.revision
             puts[key] = body(
                 candidate.model_copy(

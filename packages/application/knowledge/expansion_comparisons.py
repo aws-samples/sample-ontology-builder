@@ -33,7 +33,12 @@ def record_comparison(
         raise ValueError("Compare two different candidates and record the reason")
     if relation not in {"possible_same", "related", "different_scope", "conflict", "separate"}:
         raise ValueError("Unknown comparison")
-    epoch = registry.records.get(project, "SEMANTIC")
+    a, b = registry.candidate(project, left), registry.candidate(project, right)
+    guards = {}
+    for case_id in {a.case_id, b.case_id}:
+        key = "CASE#" + case_id
+        epoch = registry.records.get(project, key)
+        guards[key] = epoch.revision if epoch else None
     if compare_basis(registry, project, left, right) != basis:
         raise ExpansionConflict("The definitions changed after comparison")
     a, b = registry.candidate(project, left), registry.candidate(project, right)
@@ -53,7 +58,7 @@ def record_comparison(
     history = f"{key}#HISTORY#{revision + 1:012d}"
     registry.records.transact(
         project,
-        {key: revision or None, history: None, "SEMANTIC": epoch.revision if epoch else None},
+        {key: revision or None, history: None, **guards},
         {key: value, history: value},
     )
     return value

@@ -29,7 +29,6 @@ PUBLISH_SHARE = 0.5
 
 
 class Settings(BaseSettings):
-    knowledge_review_mode: Literal["legacy", "observe", "review"] = "legacy"
     """Read from KNORIA_* environment variables.
 
     Authentication defaults to Cognito. The fixed development user is only
@@ -38,6 +37,10 @@ class Settings(BaseSettings):
     """
 
     model_config = SettingsConfigDict(env_prefix="KNORIA_")
+    knowledge_review_mode: Literal["legacy", "observe", "review"] = "legacy"
+    # Empty preserves existing collection analyses. A deliberate generation change
+    # re-extracts unchanged files on the next import; it never starts work itself.
+    document_reextract_generation: str = ""
 
     auth_mode: Literal["cognito", "dev"] = "cognito"
     # The secret CloudFront's API origin requests carry, checked by the Lambda entry point

@@ -222,6 +222,9 @@ def create_app(
         app.state.knowledge.registry_revision = lambda project: (
             row.revision if (row := app.state.expansion_records.get(project, "SEMANTIC")) else 0
         )
+        app.state.knowledge.registry_guard = lambda project, key: (
+            row.revision if (row := app.state.expansion_records.get(project, key)) else 0
+        )
         app.state.knowledge_chats = InMemoryChatRepository()
         app.state.documents = InMemoryDocumentRepository()
         app.state.documents.source_epoch = app.state.knowledge.source_epoch

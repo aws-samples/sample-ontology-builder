@@ -273,7 +273,12 @@ def _collections() -> Collections:
         DynamoKnowledgeRepository(settings.table_name),
         S3ArtifactStore(settings.artifact_bucket),
         DynamoChangeRepository(settings.table_name),
-        analysis_profile=settings.llm_model_id,
+        analysis_profile=settings.llm_model_id
+        + (
+            f":{settings.document_reextract_generation}"
+            if settings.document_reextract_generation
+            else ""
+        ),
         expansion=_expansion(),
         queue=_queue(),
         drop_vectors=_document_search().forget,

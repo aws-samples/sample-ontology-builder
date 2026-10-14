@@ -1,6 +1,7 @@
 """Recommendations, explicit evaluation, bounded automation and portable semantic assets."""
 
 import json
+import time
 from collections import OrderedDict
 from datetime import UTC, datetime
 from functools import partial
@@ -71,8 +72,9 @@ def candidate_payload(service: ExpansionRegistry, candidate: Candidate) -> dict[
 
 def candidate_index(request: Request, project: str) -> CandidateIndex:
     service = registry(request)
-    epoch = service.records.get(project, "SEMANTIC")
-    generation = epoch.revision if epoch else 0
+    # Recommendations may lag ingestion briefly; publication validates live cases.
+    # A project-wide write counter would serialize otherwise independent documents.
+    generation = int(time.monotonic() // 5)
     cache_key = (project, generation)
     with _index_lock:
         indexes = cast(
@@ -95,9 +97,6 @@ def candidate_index(request: Request, project: str) -> CandidateIndex:
         candidates,
         lambda candidate: candidate.search_text or candidate.label,
     )
-    latest = service.records.get(project, "SEMANTIC")
-    if (latest.revision if latest else 0) != generation:
-        raise HTTPException(409, "추천 색인을 만드는 동안 후보가 바뀌었습니다.")
     with _index_lock:
         for prior in list(indexes):
             if prior[0] == project:
@@ -398,6 +397,7 @@ def run_automation(
     found: list[dict[str, Any]] = []
     applied = 0
     after = ""
+    snapshot = current(request, project_id)
     while len(found) < policy.max_cases:
         rows, following = service.records.page(project_id, "CANDIDATE#", 50, after)
         for row in rows:
@@ -423,7 +423,6 @@ def run_automation(
                 )
                 if candidate.support_revision <= consumed:
                     continue
-            snapshot = current(request, project_id)
             change = current_change(
                 snapshot,
                 TypeAdapter(Change).validate_json(
@@ -462,6 +461,7 @@ def run_automation(
                     f"auto-{candidate.id}-{candidate.support_revision}-{policy.revision}",
                     snapshot,
                     request.app.state.knowledge.source_revision(project_id),
+                    support_only=True,
                 )
                 publish_decision(
                     decisions,
@@ -480,6 +480,7 @@ def run_automation(
                 )
                 applied += 1
                 item["applied"] = True
+                snapshot = current(request, project_id)
             found.append(item)
             if len(found) >= policy.max_cases:
                 break
@@ -590,6 +591,20 @@ def import_definitions(
         )
         if change is None:
             raise ValueError("Asset definition cannot be converted into a reviewable change")
+        if value["kind"] == "term":
+            from core.knowledge.edit import TermAdd
+            from core.knowledge.model import TermKnowledge
+
+            change = TermAdd(
+                term=TermKnowledge.model_validate(
+                    {
+                        **{key: item for key, item in value.items() if key != "kind"},
+                        "source": f"asset:{asset.id}:{asset.version}",
+                        "added_by": f"asset:{asset.id}",
+                        "added_at": asset.created_at,
+                    }
+                )
+            )
         prepared.append(change)
     version_key = f"ASSET#{asset.id}#{asset.version:08d}"
     known = service.records.get(project_id, version_key)
@@ -650,6 +665,7 @@ class AssetImport(BaseModel):
 
 class ReconcileInput(BaseModel):
     after: str = Field(default="", max_length=200)
+    document_ids: list[str] = Field(default_factory=list, max_length=10)
 
 
 @router.post("/reconcile")
@@ -662,6 +678,24 @@ def reconcile_known(
 ) -> dict[str, Any]:
     require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
     service = registry(request)
+    if body.document_ids:
+        from application.documents.document_store import load_analysis
+
+        intake = request.app.state.expansion_intake
+        if intake is None:
+            raise HTTPException(409, "관찰 등록 모드를 켠 뒤 문서 등록을 재시도하세요.")
+        for id in dict.fromkeys(body.document_ids):
+            document = request.app.state.documents.get(project_id, id)
+            if (
+                document is None
+                or document.status != "analyzed"
+                or document.analysis_version is None
+            ):
+                raise HTTPException(409, "분석이 완료된 문서만 다시 등록할 수 있습니다.")
+            analysis = load_analysis(
+                request.app.state.document_files, project_id, id, document.analysis_version
+            )
+            intake.document(document, analysis)
     snapshot = canonical_snapshot(current(request, project_id), request.app.state.identifiers)
     revision = request.app.state.knowledge.source_revision(project_id)
     rows, following = service.records.page(project_id, "CANDIDATE#", 20, body.after)

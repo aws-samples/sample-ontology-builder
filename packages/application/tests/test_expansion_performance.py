@@ -188,3 +188,27 @@ def test_modules_preserve_blank_nodes_and_only_changed_content_is_loaded(monkeyp
         for kind in ("ontology", "mapping")
     ]
     assert nodes[0] and nodes[1] and not nodes[0].intersection(nodes[1])
+
+
+def test_incremental_index_is_geometric_and_tail_journal_survives_resume(monkeypatch):
+    from application.analysis import round_reads
+
+    tick = [0.0]
+    monkeypatch.setattr(round_reads.time, "monotonic", lambda: tick[0])
+    store = MeasuredStore()
+    reader = RoundReads(store, "reads", resumed=False, incremental=True, save_every_s=5)
+    query = reader.factory(lambda *_: lambda sql: QueryResult(["n"], [[sql]], 0))(
+        None, lambda _: None
+    )
+    for i in range(100):
+        tick[0] += 6
+        query(str(i))
+    indexes = [key for key, _ in store.writes if key.endswith(".index")]
+    assert len(indexes) < 10
+    assert len([key for key, _ in store.writes if ".journal/" in key]) == 100
+    resumed = RoundReads(store, "reads", resumed=True, incremental=True)
+    assert resumed.kept == 100
+    cached = resumed.factory(
+        lambda *_: lambda sql: (_ for _ in ()).throw(AssertionError("live read"))
+    )(None, lambda _: None)
+    assert cached("99").rows == [["99"]]

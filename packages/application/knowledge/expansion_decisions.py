@@ -49,20 +49,25 @@ class ExpansionDecisions:
         return found
 
     def _references(self, project: str, candidate: Candidate, revision: int) -> list[str]:
-        if revision < 0 or revision > candidate.support_revision:
+        if revision < 1 or revision > candidate.support_revision:
             raise ExpansionConflict("The selected support revision does not exist")
         references = []
+        document_derived = False
         after = ""
         while True:
             rows, following = self.registry.supports(project, candidate.id, after, 100, revision)
             for support in rows:
+                document_derived |= support.source_kind == "document"
                 if support.polarity == "supports":
-                    references.extend(
-                        json.loads(self.registry.artifacts.get_json(support.references_key))
-                    )
+                    found = json.loads(self.registry.artifacts.get_json(support.references_key))
+                    if support.source_kind == "document" and not found:
+                        raise ValueError("A document observation must retain its source references")
+                    references.extend(found)
             if following is None:
                 break
             after = following
+        if document_derived and not any(ref.startswith("document:") for ref in references):
+            raise ValueError("A document-derived candidate needs positive document evidence")
         return list(dict.fromkeys(references))
 
     def prepare(
@@ -77,6 +82,8 @@ class ExpansionDecisions:
         operation_id: str,
         snapshot: KnowledgeSnapshot,
         source_revision: int,
+        *,
+        support_only: bool = False,
     ) -> DecisionRecord:
         if not reason.strip() or not operation_id.strip():
             raise ValueError("A decision requires a reason and a retry identity")
@@ -98,6 +105,7 @@ class ExpansionDecisions:
                 action,
                 reason.strip(),
                 by,
+                support_only,
             ]
         )
         operation_key = "OPERATION#" + fingerprint([by, operation_id])
@@ -136,6 +144,8 @@ class ExpansionDecisions:
             if row is None:
                 raise ExpansionConflict("Selected candidate no longer exists")
             candidate = Candidate.model_validate(row.data)
+            if action == "adopt" and not 1 <= choice.support_revision <= candidate.support_revision:
+                raise ValueError("Select a real support revision before publication")
             if candidate.semantic_revision != choice.semantic_revision:
                 raise ExpansionConflict("The selected definition changed")
             if action == "adopt" and candidate.status == "rejected":
@@ -204,6 +214,18 @@ class ExpansionDecisions:
             chosen = []
             for candidate, choice in candidates:
                 change = definitions[candidate.id]
+                if support_only and isinstance(change, TermAdd):
+                    approved = next(
+                        (
+                            term
+                            for term in snapshot.terms
+                            if term.term.casefold() == change.term.term.casefold()
+                        ),
+                        None,
+                    )
+                    if approved is None:
+                        raise ValueError("Support-only publication requires an approved term")
+                    change = TermAdd(term=approved)
                 if isinstance(change, TermAdd) and change.term.source.startswith("asset:"):
                     local = next(
                         (
@@ -283,9 +305,12 @@ class ExpansionDecisions:
         decision_key = "DECISION#" + decision_id
         history_key = f"CASE_DECISION#{case_id}#{now.isoformat()}#{decision_id}"
         expected[decision_key] = None
+        premise_key = "PREMISES#" + decision_id
+        expected[premise_key] = None
         expected[history_key] = None
         puts = {
             decision_key: body(decision),
+            premise_key: {"candidates": bases},
             history_key: {"id": decision_id},
             operation_key: {"id": decision_id, "request_digest": request_digest},
         }
@@ -333,11 +358,30 @@ class ExpansionDecisions:
                     )
                 )
         puts[case_key] = body(updated_case)
-        epoch = self.registry.records.get(project, "SEMANTIC")
-        expected["SEMANTIC"] = epoch.revision if epoch else None
-        puts["SEMANTIC"] = {"changed_at": now.isoformat()}
+        epoch_key = "SEMANTIC#" + case.id
+        epoch = self.registry.records.get(project, epoch_key)
+        expected[epoch_key] = epoch.revision if epoch else None
+        puts[epoch_key] = {"changed_at": now.isoformat()}
         self.registry.records.transact(project, expected, puts)
         return decision
+
+    def check_basis(
+        self, project: str, decision: DecisionRecord, snapshot: KnowledgeSnapshot
+    ) -> None:
+        stored = self.registry.records.get(project, "PREMISES#" + decision.id)
+        if stored is None:
+            if snapshot.version != decision.base_version:
+                raise ExpansionConflict("The prepared knowledge version changed; prepare again")
+            return
+        canonical = canonical_snapshot(snapshot, self.identifiers)
+        for choice in decision.selected:
+            candidate = self.registry.candidate(project, choice.id)
+            change = TypeAdapter(Change).validate_json(
+                self.registry.artifacts.get_json(candidate.payload_key),
+                context=STORED,
+            )
+            if stored.data["candidates"].get(choice.id) != review_basis(change, canonical):
+                raise ExpansionConflict("The prepared definition's premises changed; prepare again")
 
     def changes(self, project: str, decision_id: str) -> list[ChangeSet]:
         decision = self.decision(project, decision_id)

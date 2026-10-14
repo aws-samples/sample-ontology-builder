@@ -246,3 +246,58 @@ def test_partial_edits_keep_their_batch_and_do_not_become_competing_definitions(
     assert len(rows) == 1
     original = json.loads(registry.artifacts.get_json(rows[0].data["observation"]["payload_key"]))
     assert [change["column"] for change in original["changes"]] == ["a", "b"]
+
+
+def test_observe_boundary_does_not_fail_document_processing_but_review_does():
+    from types import SimpleNamespace
+
+    import pytest
+
+    from application.knowledge.expansion_intake import observe_document
+    from application.knowledge.expansion_store import ExpansionConflict
+
+    def busy(*args):
+        raise ExpansionConflict("busy")
+
+    doc = SimpleNamespace(project_id="p", id="doc")
+    assert observe_document(SimpleNamespace(mode="observe", document=busy), doc, None) == []
+    with pytest.raises(ExpansionConflict):
+        observe_document(SimpleNamespace(mode="review", document=busy), doc, None)
+
+
+def test_replayed_document_receipt_does_not_write_artifacts_again(monkeypatch):
+    from packages.application.tests.test_expansion_performance import MeasuredStore
+
+    now = datetime(2026, 10, 1, tzinfo=UTC)
+    doc = Document(
+        id="doc",
+        project_id="p",
+        name="Doc",
+        media_type="text/plain",
+        uploaded_by="alice",
+        uploaded_at=now,
+    )
+    analysis = DocumentAnalysis(
+        project_id="p",
+        document_id="doc",
+        version=1,
+        created_at=now,
+        model="test",
+        prompt_version="1",
+        statements=[
+            DocumentStatement(
+                id="s1",
+                kind="definition",
+                term="Customer",
+                text="Account holder",
+                evidence=Evidence(segment=0, quote="Account holder", start=0, end=14),
+            )
+        ],
+    )
+    store = MeasuredStore()
+    registry = ExpansionRegistry(InMemoryExpansionRepository(), store)
+    intake = ExpansionIntake(registry)
+    first = intake.document(doc, analysis)
+    writes = len(store.writes)
+    assert intake.document(doc, analysis) == first
+    assert len(store.writes) == writes

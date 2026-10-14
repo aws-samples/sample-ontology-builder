@@ -624,8 +624,10 @@ class Collections:
         root = prefix(item.project_id, head.id, item.id)
         groups = proposal_groups(readings)
         if self.expansion is not None:
+            from application.knowledge.expansion_intake import observe_document
+
             for document, analysis in readings:
-                self.expansion.document(document, analysis)
+                observe_document(self.expansion, document, analysis)
         self.files.put_json(root + "/proposals.json", json.dumps(groups, ensure_ascii=False))
         summary = {
             "documents": len(accepted),
