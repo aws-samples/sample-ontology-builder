@@ -1,0 +1,340 @@
+"""Idempotent observations and reusable cases, separate from operational publication."""
+
+import json
+import time
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+from application.artifacts import ArtifactStore
+from application.documents.proposal_review import meaning
+from application.knowledge.expansion_models import Candidate, Observation, ReviewCase, Support
+from application.knowledge.expansion_store import ExpansionConflict, ExpansionRepository
+from core.knowledge.edit import Change
+from core.knowledge.proposal_identity import NORMALIZATION, fingerprint, word
+
+
+def target_of(payload: dict[str, Any]) -> str:
+    target = payload.get(
+        "term", payload.get("name", payload.get("metric", payload.get("table", "")))
+    )
+    if isinstance(target, dict):
+        target = target.get("term", "")
+    return str(target)
+
+
+def body(model) -> dict:
+    return model.model_dump(mode="json")
+
+
+@dataclass
+class ExpansionRegistry:
+    records: ExpansionRepository
+    artifacts: ArtifactStore
+
+    def artifact(self, project: str, content: Any) -> str:
+        digest = fingerprint(content)
+        key = f"projects/{project}/expansion/content/{digest}.json"
+        self.artifacts.put_json(key, json.dumps(content, ensure_ascii=False, sort_keys=True))
+        return key
+
+    def observe_raw(
+        self,
+        project: str,
+        *,
+        source_kind: str,
+        source_id: str,
+        content_version: str,
+        locator: str,
+        extractor: str,
+        run_id: str,
+        knowledge_version: int,
+        kind: str,
+        target: str,
+        payload: Any,
+        references: list[str],
+        scope: dict[str, str] | None = None,
+        original_family: str = "",
+        created_at=None,
+    ) -> Observation:
+        id = fingerprint(
+            [project, source_kind, source_id, content_version, locator, extractor, run_id]
+        )
+        key = "OBSERVATION#" + id
+        source_key = f"SOURCE#{fingerprint([source_kind, source_id])}#{id}"
+        payload_key = self.artifact(project, payload)
+        refs_key = self.artifact(project, references)
+        digest = fingerprint([payload_key, refs_key, kind, target, scope or {}, knowledge_version])
+        found = self.records.get(project, key)
+        if found:
+            if found.data["observation"]["payload_digest"] != digest:
+                raise ExpansionConflict("Repeated observation has different original content")
+            return Observation.model_validate(found.data["observation"])
+        observation = Observation(
+            id=id,
+            project_id=project,
+            source_kind=source_kind,
+            source_id=source_id,
+            content_version=content_version,
+            locator=locator,
+            extractor=extractor,
+            run_id=run_id,
+            knowledge_version=knowledge_version,
+            original_family=original_family,
+            scope=scope or {},
+            kind=kind,
+            target=target,
+            canonical_key=fingerprint([kind, target, scope, payload]),
+            payload_key=payload_key,
+            payload_digest=digest,
+            original_key=payload_key,
+            references_key=refs_key,
+            created_at=created_at or datetime.now(UTC),
+        )
+        try:
+            self.records.transact(
+                project,
+                {key: None, source_key: None},
+                {
+                    key: {"observation": body(observation), "candidate_id": ""},
+                    source_key: {"observation_id": id, "candidate_id": ""},
+                },
+            )
+        except ExpansionConflict:
+            found = self.records.get(project, key)
+            if found is None or found.data["observation"]["payload_digest"] != digest:
+                raise
+            return Observation.model_validate(found.data["observation"])
+        return observation
+
+    def observe(
+        self,
+        project: str,
+        change: Change,
+        *,
+        source_kind: str,
+        source_id: str,
+        content_version: str,
+        locator: str,
+        extractor: str,
+        run_id: str,
+        knowledge_version: int,
+        scope: dict[str, str] | None = None,
+        references: list[str] | None = None,
+        original: Any = None,
+        original_family: str = "",
+        polarity: str = "supports",
+    ) -> Candidate:
+        scope = scope or {}
+        payload = meaning(change)
+        kind, target = str(payload.get("kind", change.kind)), target_of(payload)
+        if kind == "term":
+            target = word(target)
+        canonical = fingerprint([NORMALIZATION, kind, target, scope, payload])
+        target_key = fingerprint([kind, target, scope])
+        observation_id = fingerprint(
+            [
+                project,
+                source_kind,
+                source_id,
+                content_version,
+                locator,
+                extractor,
+                run_id,
+            ]
+        )
+        payload_key = self.artifact(project, change.model_dump(mode="json"))
+        refs_key = self.artifact(project, list(dict.fromkeys(references or [])))
+        original_key = self.artifact(
+            project, original if original is not None else change.model_dump(mode="json")
+        )
+        digest = fingerprint(
+            [payload_key, refs_key, original_key, scope, polarity, knowledge_version]
+        )
+        now = datetime.now(UTC)
+        observation = Observation(
+            id=observation_id,
+            project_id=project,
+            source_kind=source_kind,
+            source_id=source_id,
+            content_version=content_version,
+            locator=locator,
+            extractor=extractor,
+            run_id=run_id,
+            knowledge_version=knowledge_version,
+            original_family=original_family,
+            scope=scope,
+            kind=kind,
+            target=target,
+            canonical_key=canonical,
+            payload_key=payload_key,
+            payload_digest=digest,
+            original_key=original_key,
+            references_key=refs_key,
+            created_at=now,
+            polarity=polarity,
+        )
+        observed_key = "OBSERVATION#" + observation_id
+        exact_key, case_key = "EXACT#" + canonical, "TARGET#" + target_key
+        for attempt in range(12):
+            observed = self.records.get(project, observed_key)
+            if observed:
+                if observed.data["observation"]["payload_digest"] != digest:
+                    raise ExpansionConflict("The same observation identity has different content")
+                return self.candidate(project, observed.data["candidate_id"])
+            exact, grouped = (
+                self.records.get(project, exact_key),
+                self.records.get(project, case_key),
+            )
+            candidate_id = exact.data["id"] if exact else "candidate-" + uuid.uuid4().hex
+            case_id = grouped.data["id"] if grouped else "review-" + uuid.uuid4().hex
+            candidate_key, review_key = "CANDIDATE#" + candidate_id, "CASE#" + case_id
+            old_candidate = self.records.get(project, candidate_key) if exact else None
+            old_case = self.records.get(project, review_key) if grouped else None
+            candidate = (
+                Candidate.model_validate(old_candidate.data)
+                if old_candidate
+                else Candidate(
+                    id=candidate_id,
+                    project_id=project,
+                    case_id=case_id,
+                    kind=kind,
+                    target=target,
+                    scope=scope,
+                    canonical_key=canonical,
+                    payload_key=payload_key,
+                    label=target,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            review = (
+                ReviewCase.model_validate(old_case.data)
+                if old_case
+                else ReviewCase(
+                    id=case_id,
+                    project_id=project,
+                    target_key=target_key,
+                    kind=kind,
+                    target=target,
+                    scope=scope,
+                    question=f"{target}: 어떤 정의와 적용 범위를 사용할까요?",
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            if candidate.case_id != case_id:
+                raise ExpansionConflict("Candidate and target index disagree")
+            changed_meaning = old_candidate is None or polarity == "contradicts"
+            candidate = candidate.model_copy(
+                update={
+                    "support_revision": candidate.support_revision + 1,
+                    "supports": candidate.supports + (polarity == "supports"),
+                    "contradictions": candidate.contradictions + (polarity == "contradicts"),
+                    "semantic_revision": candidate.semantic_revision + (polarity == "contradicts"),
+                    "status": "open" if polarity == "contradicts" else candidate.status,
+                    "updated_at": now,
+                }
+            )
+            review = review.model_copy(
+                update={
+                    "revision": review.revision + bool(old_case and changed_meaning),
+                    "candidates": review.candidates + (old_candidate is None),
+                    "state": "open" if changed_meaning else review.state,
+                    "updated_at": now,
+                }
+            )
+            support = Support(
+                project_id=project,
+                candidate_id=candidate_id,
+                observation_id=observation_id,
+                revision=candidate.support_revision,
+                source_kind=source_kind,
+                source_id=source_id,
+                content_version=content_version,
+                original_family=original_family,
+                references_key=refs_key,
+                polarity=polarity,
+            )
+            support_key = f"SUPPORT#{candidate_id}#{support.revision:012d}#{observation_id}"
+            source_key = f"SOURCE#{fingerprint([source_kind, source_id])}#{observation_id}"
+            expected = {
+                observed_key: None,
+                support_key: None,
+                source_key: None,
+                candidate_key: old_candidate.revision if old_candidate else None,
+                review_key: old_case.revision if old_case else None,
+                exact_key: exact.revision if exact else None,
+                case_key: grouped.revision if grouped else None,
+            }
+            puts = {
+                observed_key: {"observation": body(observation), "candidate_id": candidate_id},
+                support_key: body(support),
+                source_key: {"candidate_id": candidate_id, "observation_id": observation_id},
+                candidate_key: body(candidate),
+                review_key: body(review),
+            }
+            if exact is None:
+                puts[exact_key] = {"id": candidate_id}
+                member_key = f"MEMBER#{case_id}#{candidate_id}"
+                expected[member_key] = None
+                puts[member_key] = {"id": candidate_id}
+            if grouped is None:
+                puts[case_key] = {"id": case_id}
+            if changed_meaning:
+                epoch = self.records.get(project, "SEMANTIC")
+                expected["SEMANTIC"] = epoch.revision if epoch else None
+                puts["SEMANTIC"] = {"changed_at": now.isoformat()}
+            try:
+                self.records.transact(project, expected, puts)
+                return candidate
+            except ExpansionConflict:
+                time.sleep(min(0.001 * 2**attempt, 0.05))
+        raise ExpansionConflict("Observation registration is busy; retry the same operation")
+
+    def candidate(self, project: str, id: str) -> Candidate:
+        row = self.records.get(project, "CANDIDATE#" + id)
+        if row is None:
+            raise LookupError("Candidate not found")
+        candidate = Candidate.model_validate(row.data)
+        if candidate.project_id != project:
+            raise ExpansionConflict("Candidate belongs to another project")
+        return candidate
+
+    def review(self, project: str, id: str) -> ReviewCase:
+        row = self.records.get(project, "CASE#" + id)
+        if row is None:
+            raise LookupError("Review case not found")
+        review = ReviewCase.model_validate(row.data)
+        if review.project_id != project:
+            raise ExpansionConflict("Review belongs to another project")
+        return review
+
+    def candidates(self, project: str, case_id: str, after: str = "", limit: int = 50):
+        self.review(project, case_id)
+        rows, following = self.records.page(project, f"MEMBER#{case_id}#", limit, after)
+        return [self.candidate(project, row.data["id"]) for row in rows], following
+
+    def supports(
+        self,
+        project: str,
+        candidate_id: str,
+        after: str = "",
+        limit: int = 50,
+        at: int | None = None,
+    ):
+        candidate = self.candidate(project, candidate_id)
+        maximum = candidate.support_revision if at is None else at
+        if maximum < 0 or maximum > candidate.support_revision:
+            raise ValueError("The requested source revision does not exist")
+        rows, following = self.records.page(project, f"SUPPORT#{candidate_id}#", limit, after)
+        if any(row.data["revision"] >= maximum for row in rows):
+            following = None
+        return [
+            Support.model_validate(row.data) for row in rows if row.data["revision"] <= maximum
+        ], following
+
+    def cases(self, project: str, after: str = "", limit: int = 50):
+        rows, following = self.records.page(project, "CASE#", limit, after)
+        return [ReviewCase.model_validate(row.data) for row in rows], following

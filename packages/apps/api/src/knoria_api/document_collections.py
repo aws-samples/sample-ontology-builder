@@ -174,6 +174,8 @@ def read(
     ):
         return result
     if part == "proposals" and item.phase == "review":
+        if getattr(svc, "expansion", None) is not None and svc.expansion.mode == "review":
+            return {**result, "review_registry": True}
         reviewed = call(svc.review, project_id, import_id)
         items = [
             g

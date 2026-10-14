@@ -86,12 +86,31 @@ class DynamoKnowledgeRepository:
                 ConditionExpression=condition,
                 ExpressionAttributeValues=values,
             )
-            if version.source_revision is None:
+            guards = []
+            if version.source_revision is not None:
+                guards.append(check(self._table.name, version.project_id, version.source_revision))
+            if version.registry_revision is not None:
+                guarded: dict[str, Any] = {
+                    "TableName": self._table.name,
+                    "Key": {"PK": f"PROJECT#{version.project_id}", "SK": "EXPANSION#SEMANTIC"},
+                    "ConditionExpression": (
+                        "attribute_not_exists(PK)"
+                        if version.registry_revision == 0
+                        else "#revision = :revision"
+                    ),
+                }
+                if version.registry_revision:
+                    guarded.update(
+                        ExpressionAttributeNames={"#revision": "revision"},
+                        ExpressionAttributeValues={":revision": version.registry_revision},
+                    )
+                guards.append({"ConditionCheck": guarded})
+            if not guards:
                 self._table.update_item(**update)
             else:
                 self._table.meta.client.transact_write_items(
                     TransactItems=[
-                        check(self._table.name, version.project_id, version.source_revision),
+                        *guards,
                         {"Update": {"TableName": self._table.name, **update}},
                     ]
                 )

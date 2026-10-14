@@ -1,0 +1,25 @@
+{
+  "matcher": "candidate-bm25-1",
+  "dataset": "4c91a12714dec6b6f39427bb1c4d17a19ab7e8a0adf0c60f8dd939fd83075019",
+  "labelled": 10,
+  "retrieved": 10,
+  "correct": 9,
+  "precision": 0.0,
+  "positive_labels": 1,
+  "predicted_same": 0,
+  "same_recall": 0.0,
+  "retrieval_recall": 1.0,
+  "false_same": 0,
+  "failures": [
+    {
+      "example": "aliases",
+      "expected": "possible_same",
+      "actual": "related",
+      "reason": "동일한 고객 계정을 표현만 달리 설명한 합성 사례"
+    }
+  ],
+  "automatic_merges": 0,
+  "synthetic": true,
+  "semantic_model": null,
+  "limitation": "Retrieval baseline only; no production accuracy claim."
+}

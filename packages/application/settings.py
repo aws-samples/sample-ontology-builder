@@ -29,6 +29,7 @@ PUBLISH_SHARE = 0.5
 
 
 class Settings(BaseSettings):
+    knowledge_review_mode: Literal["legacy", "observe", "review"] = "legacy"
     """Read from KNORIA_* environment variables.
 
     Authentication defaults to Cognito. The fixed development user is only

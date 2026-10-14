@@ -15,7 +15,7 @@ missing from it), or back from a version to the one it was made from (a rollback
 import builtins
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
@@ -99,6 +99,7 @@ class KnowledgeVersion(BaseModel):
     decisions: list[VersionDecision] = []
     source_revision: int | None = Field(default=None, exclude_if=lambda value: value is None)
     evidence_key: str = Field(default="", exclude_if=lambda value: not value)
+    registry_revision: int | None = Field(default=None, exclude=True)
 
 
 class VersionConflict(Exception):
@@ -195,6 +196,7 @@ class InMemoryKnowledgeRepository:
         self.source_epoch = SourceEpoch()
         self._versions: dict[tuple[str, int], KnowledgeVersion] = {}
         self._active: dict[str, int] = {}
+        self.registry_revision: Callable[[str], int] = lambda _project: 0
 
     def active(self, project_id: str) -> KnowledgeVersion | None:
         number = self._active.get(project_id)
@@ -216,9 +218,16 @@ class InMemoryKnowledgeRepository:
 
     def activate(self, version: KnowledgeVersion, replaces: int | None) -> None:
         with self.source_epoch.lock:
-            if self._active.get(version.project_id) != replaces or (
-                version.source_revision is not None
-                and self.source_revision(version.project_id) != version.source_revision
+            if (
+                self._active.get(version.project_id) != replaces
+                or (
+                    version.source_revision is not None
+                    and self.source_revision(version.project_id) != version.source_revision
+                )
+                or (
+                    version.registry_revision is not None
+                    and self.registry_revision(version.project_id) != version.registry_revision
+                )
             ):
                 raise VersionConflict(version.project_id)
             self._active[version.project_id] = version.version

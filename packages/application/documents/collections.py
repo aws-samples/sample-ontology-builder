@@ -90,11 +90,13 @@ class Collections:
         queue: DocumentQueue | None = None,
         # Deletes a document's search vectors, every version (DocumentSearch.forget).
         drop_vectors: Callable[[Document], int] | None = None,
+        expansion=None,
     ):
         self.records, self.documents, self.files = records, documents, files
         self.knowledge, self.artifacts, self.changes = knowledge, artifacts, changes
         self.analysis_profile = analysis_profile
         self.queue, self.drop_vectors = queue, drop_vectors
+        self.expansion = expansion
 
     def head(self, project, id) -> Collection:
         found = self.records.get(project, id)
@@ -621,6 +623,9 @@ class Collections:
             readings = [(d, a) for d, a in pool.map(read, accepted) if a is not None]
         root = prefix(item.project_id, head.id, item.id)
         groups = proposal_groups(readings)
+        if self.expansion is not None:
+            for document, analysis in readings:
+                self.expansion.document(document, analysis)
         self.files.put_json(root + "/proposals.json", json.dumps(groups, ensure_ascii=False))
         summary = {
             "documents": len(accepted),
@@ -796,6 +801,8 @@ class Collections:
     def propose(
         self, project, id, version, selections: dict[str, str], review_token: str | None = None
     ) -> list[str]:
+        if self.expansion is not None and self.expansion.mode == "review":
+            raise ValueError("새 지식 검토함에서 정의와 전제를 함께 검토하세요.")
         item = self.imported(project, id)
         head = self.head(project, item.collection_id)
         if item.proposal_lease_until and item.proposal_lease_until > datetime.now(UTC):
