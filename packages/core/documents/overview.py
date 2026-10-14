@@ -153,7 +153,11 @@ def summarize_document(
     material: Material | None = None,
     invoke: Invoke | None = None,
     language: str = "ko",
+    drafts: list[OverviewDraft] | None = None,
 ) -> OverviewResult:
+    """The document's overview, its findings grounded in its segments. `drafts`: one
+    read already (a one-segment document's, with its segment: core.documents.reading),
+    grounded as an answer of `invoke` is, no call made; [] for none to make."""
     overview = DocumentOverview()
     if material and material.collections:
         overview.schema_tables = len(material.collections)
@@ -183,22 +187,26 @@ def summarize_document(
             ),
         }.get(language, f"{tables} tables/collections; {fields} fields.")
     fallback = "\n\n".join([text for text in [structural, *kept] if text])
-    if invoke is None:
-        return OverviewResult(fallback, overview, [])
-    parts = _parts(segments)
-    if not parts:
-        overview.issues.append("요약할 원문이 없습니다.")
-        return OverviewResult(fallback, overview, [])
-    results: list[OverviewDraft] = []
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        futures = [
-            pool.submit(_read, {"sections": part, "language": language}, invoke) for part in parts
-        ]
-        for index, future in enumerate(futures):
-            try:
-                results.append(future.result())
-            except Exception as error:
-                overview.issues.append(f"문서 요약 묶음 {index + 1} 실패: {type(error).__name__}")
+    results: list[OverviewDraft] = list(drafts or [])
+    if drafts is None:
+        if invoke is None:
+            return OverviewResult(fallback, overview, [])
+        parts = _parts(segments)
+        if not parts:
+            overview.issues.append("요약할 원문이 없습니다.")
+            return OverviewResult(fallback, overview, [])
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futures = [
+                pool.submit(_read, {"sections": part, "language": language}, invoke)
+                for part in parts
+            ]
+            for index, future in enumerate(futures):
+                try:
+                    results.append(future.result())
+                except Exception as error:
+                    overview.issues.append(
+                        f"문서 요약 묶음 {index + 1} 실패: {type(error).__name__}"
+                    )
     if not results:
         overview.method = "fallback"
         return OverviewResult(fallback, overview, [])

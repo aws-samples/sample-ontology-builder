@@ -7,7 +7,7 @@ import threading
 
 import pytest
 
-from core.bedrock import LONG_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS
+from core.bedrock import LONG_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS, PAGE_OUTPUT_TOKENS
 from core.documents import extract as extracting
 from core.documents.extract import (
     MIN_PIECE_CHARS,
@@ -168,7 +168,7 @@ def test_a_page_described_past_the_ceiling_is_asked_again_compactly(caplog):
 
     page = analyze_page(segment(0), None, model, "m")
     assert page.summary == "요약"
-    assert asked[0]["inferenceConfig"] == {"maxTokens": LONG_OUTPUT_TOKENS}
+    assert asked[0]["inferenceConfig"] == {"maxTokens": PAGE_OUTPUT_TOKENS}
     assert {"text": COMPACT} not in asked[0]["system"]
     assert asked[1]["inferenceConfig"] == {"maxTokens": COMPACT_TOKENS}
     assert {"text": COMPACT} in asked[1]["system"]

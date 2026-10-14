@@ -70,23 +70,23 @@ def fake_invoke(body):
 
 
 @pytest.fixture
-def documents_app(app):
+def documents_app(app, reading_fake):
     """The app, reading documents with a fake model."""
-    app.state.document_starter = InlineDocumentStarter(
-        DocumentPipeline(
-            app.state.documents,
-            app.state.document_files,
-            app.state.artifacts,
-            app.state.knowledge,
-            app.state.knowledge_changes,
-            "test-model",
-            read_fn=lambda png, reference: "",
-            invoke=fake_invoke,
-            page_fn=lambda segment, image: PageAnalysis(summary=f"{segment.index}쪽 요약"),
-            query_factory=source_query,
-            model_client=document_client,
-        )
+    pipeline = DocumentPipeline(
+        app.state.documents,
+        app.state.document_files,
+        app.state.artifacts,
+        app.state.knowledge,
+        app.state.knowledge_changes,
+        "test-model",
+        read_fn=lambda png, reference: "",
+        invoke=fake_invoke,
+        page_fn=lambda segment, image: PageAnalysis(summary=f"{segment.index}쪽 요약"),
+        query_factory=source_query,
+        model_client=document_client,
     )
+    pipeline.read_text = reading_fake(pipeline)
+    app.state.document_starter = InlineDocumentStarter(pipeline)
     return app
 
 
@@ -329,40 +329,57 @@ def test_a_batch_whose_extraction_crashed_is_left_out_and_said_the_others_are_pu
     assert list(done["failed_batches"]) == ["2"] and "timed out" in done["failed_batches"]["2"]
 
 
-def test_a_batch_cut_at_the_output_ceiling_is_read_in_halves_and_published_whole(
+def test_a_text_segment_cut_at_the_output_ceiling_is_read_in_halves_and_published_whole(
     documents_app, client, project_id, as_user, monkeypatch
 ):
-    """Cut at maxTokens (the structured answer left as its cut text, stopReason kept), the
-    batch is extracted again a segment at a time: nothing fails, nothing is lost."""
+    """A text segment is read and extracted in one call (core.documents.reading); its
+    answer cut at maxTokens (the structured answer left as its cut text, stopReason
+    kept), it is read again a half of its text at a time: nothing fails, nothing is lost."""
+    import json as jsonlib
+    from types import SimpleNamespace
+
     pipeline = documents_app.state.document_starter._pipeline
+    first = "라이브운영팀은 아스트라리 나이트메어를 운영한다. " * 40
+    second = "NPU는 첫 결제일이 기준일인 유저를 말한다. " * 40
     asked = []
 
-    def at_its_ceiling(body):
-        indexes = [s["index"] for s in body["segments"]]
-        asked.append(indexes)
-        if len(indexes) > 1:
+    def converse(**request):
+        [segment] = jsonlib.loads(request["messages"][0]["content"][0]["text"])["segments"]
+        text = segment["text"]
+        asked.append(len(text))
+        if "운영한다" in text and "NPU" in text:
             cut = {"text": '{"summary": "운영 정책과'}
             return {"output": {"message": {"content": [cut]}}, "stopReason": "max_tokens"}
         said = {
-            "summary": f"조각 {indexes[0]}",
-            "entities": EXTRACTION["entities"] if indexes == [0] else [],
-            "relations": EXTRACTION["relations"] if indexes == [0] else [],
-            "statements": EXTRACTION["statements"] if indexes == [1] else [],
+            "summary": "조각의 반",
+            "key_information": ["담당: 라이브운영팀"] if "운영한다" in text else ["NPU"],
+            "entities": EXTRACTION["entities"] if "운영한다" in text else [],
+            "relations": EXTRACTION["relations"] if "운영한다" in text else [],
+            "statements": [
+                {**EXTRACTION["statements"][0], "quote": "NPU는 첫 결제일이 기준일인 유저"}
+            ]
+            if "NPU" in text
+            else [],
         }
         return {"output": {"message": {"content": [{"toolUse": {"input": said}}]}}}
 
-    monkeypatch.setattr(pipeline, "invoke", at_its_ceiling)
-    document_id = upload(documents_app, client, project_id, as_user)
+    monkeypatch.setattr(pipeline, "read_text", None)
+    monkeypatch.setattr(pipeline, "model_client", lambda: SimpleNamespace(converse=converse))
+    document_id = upload(
+        documents_app, client, project_id, as_user, body=f"# 운영 정책\n\n{first}\n\n{second}"
+    )
     done = client.post(
         f"/projects/{project_id}/documents/{document_id}/complete", headers=as_user("alice")
     ).json()
 
-    assert asked[0] == [0, 1] and sorted(asked[1:]) == [[0], [1]]
+    assert len(asked) == 3 and asked[1] + asked[2] >= asked[0] - 2
     assert (done["status"], done["failed_batches"], done["error"]) == ("analyzed", {}, "")
     assert done["concepts"] == {"game": 1, "team": 1}
     base = f"/projects/{project_id}/documents/{document_id}"
-    outline = client.get(f"{base}/outline", headers=as_user("vera")).json()
-    assert [i["evidence"] for i in outline["items"]] == [3, 1]
+    [segment] = client.get(f"{base}/segments?start=0", headers=as_user("vera")).json()["segments"]
+    # One page reading, of both halves: what each said (its statements), and both summaries.
+    assert segment["analysis"]["key_information"] == ["NPU는 첫 결제일이 기준일인 유저다."]
+    assert segment["analysis"]["summary"] == "조각의 반 조각의 반"
 
 
 def test_a_batch_extracted_twice_is_counted_once(documents_app):
@@ -825,3 +842,66 @@ def test_document_list_exposes_only_connection_names_and_preserves_document_reco
     app.state.projects.add_member(project_id, "limited", Role.VIEWER)
     app.state.projects.set_scope(project_id, "limited", DataScope(tables=["game_dw.user_mst"]))
     assert client.get(root + "/documents", headers=as_user("limited")).status_code == 403
+
+
+def test_a_document_of_one_segment_is_read_in_one_call_and_its_overview_with_it(
+    documents_app, client, project_id, as_user, monkeypatch
+):
+    """IDP's text path: one call a text segment reads and extracts it; a one-segment
+    document's overview is in that answer (no overview call), a front-matter page is
+    read without any call, and a document of several segments has its overview asked."""
+    import json as jsonlib
+    from types import SimpleNamespace
+
+    pipeline = documents_app.state.document_starter._pipeline
+    calls, overviews = [], []
+
+    def converse(**request):
+        [segment] = jsonlib.loads(request["messages"][0]["content"][0]["text"])["segments"]
+        calls.append(segment["index"])
+        said = {
+            "summary": "운영 안내",
+            "entities": [],
+            "statements": [{"kind": "fact", "text": "운영한다", "quote": segment["text"][:12]}],
+            "topics": ["운영"],
+        }
+        return {"output": {"message": {"content": [{"toolUse": {"input": said}}]}}}
+
+    def overview(body):
+        overviews.append(body)
+        return {
+            "output": {
+                "message": {
+                    "content": [
+                        {
+                            "toolUse": {
+                                "input": {
+                                    "document_type": "안내",
+                                    "purpose": "안내",
+                                    "findings": [],
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+
+    monkeypatch.setattr(pipeline, "read_text", None)
+    monkeypatch.setattr(pipeline, "model_client", lambda: SimpleNamespace(converse=converse))
+    monkeypatch.setattr(pipeline, "summary_invoke", overview)
+
+    def analyzed(body):
+        document_id = upload(documents_app, client, project_id, as_user, body=body)
+        return client.post(
+            f"/projects/{project_id}/documents/{document_id}/complete", headers=as_user("alice")
+        ).json()
+
+    one = analyzed("# 안내\n\n라이브운영팀은 신규 서비스를 운영한다.")
+    assert one["status"] == "analyzed" and calls == [0] and overviews == []
+    assert one["summary"]
+    long = "\n\n".join(f"## 절 {i}\n" + "운영 기준은 매주 검토한다. " * 300 for i in range(3))
+    calls.clear()
+    several = analyzed(long)
+    assert several["status"] == "analyzed" and len(calls) == several["segments"] > 1
+    assert len(overviews) >= 1

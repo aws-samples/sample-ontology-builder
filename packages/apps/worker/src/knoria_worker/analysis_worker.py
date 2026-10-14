@@ -234,7 +234,10 @@ def _document_search() -> DocumentSearch:
 def _queue() -> SqsDocumentQueue:
     settings = get_settings()
     return SqsDocumentQueue(
-        settings.document_queue_url, settings.table_name, settings.document_queue_dispatcher_arn
+        settings.document_queue_url,
+        settings.table_name,
+        settings.document_queue_dispatcher_arn,
+        settings.document_lanes,
     )
 
 
@@ -264,6 +267,7 @@ def _turns() -> QueueTurns:
         record=_collections().record_document,
         collection_current=_collections().current_job,
         reindex=_document_search().reindex,
+        lanes=settings.document_lanes,
     )
 
 

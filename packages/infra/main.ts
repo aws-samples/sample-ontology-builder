@@ -69,6 +69,7 @@ new AppStack(app, 'Knoria-App', {
   commit: process.env.KNORIA_COMMIT || undefined,
   eraseRedrive: eraseRedrive(process.env.KNORIA_ERASE_REDRIVE),
   splitQuestions: splitQuestions(process.env.KNORIA_SPLIT_QUESTIONS),
+  documentLanes: documentLanes(process.env.KNORIA_DOCUMENT_LANES),
   answerStream: answerStream(process.env.KNORIA_ANSWER_STREAM),
   agentChat: agentChat(process.env.KNORIA_AGENT_CHAT),
   fileUploads: fileUploads(process.env.KNORIA_FILE_UPLOADS),
@@ -126,6 +127,14 @@ function originCheck(value: string | undefined): 'off' | 'report' | 'enforce' | 
   if (!value) return undefined;
   if (value === 'off' || value === 'report' || value === 'enforce') return value;
   throw new Error(`KNORIA_ORIGIN_CHECK is off, report or enforce, not ${value}`);
+}
+
+function documentLanes(value: string | undefined): number | undefined {
+  if (value === undefined || value === '') return undefined;
+  const lanes = Number(value);
+  if (!Number.isInteger(lanes) || lanes < 1 || lanes > 30)
+    throw new Error('KNORIA_DOCUMENT_LANES is a whole number from 1 to 30');
+  return lanes;
 }
 
 function splitQuestions(value: string | undefined): boolean {

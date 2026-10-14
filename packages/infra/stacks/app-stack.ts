@@ -130,6 +130,11 @@ export interface AppStackProps extends StackProps {
   /** Whether a question of independent computations is answered in parts (RUNBOOK: two steps); off by default. */
   splitQuestions?: boolean;
   /**
+   * Documents analyzed at once: the analysis queue's lanes (FIFO message groups). Their
+   * pages share 30 model calls at once (document_queue.MODEL_CALLS_AT_ONCE); 1 by default.
+   */
+  documentLanes?: number;
+  /**
    * Whether the web asks questions of the answerer, streamed (config.json answerStream);
    * off by default: the API's POST, the worker, and the web polling.
    */
@@ -1212,13 +1217,12 @@ export class AppStack extends Stack {
       'segments.$': '$.segments',
       'request.$': '$$.Execution.Input',
     };
-    // A document's pages are read many at once, each its own model call: documents are
-    // analyzed one at a time (DocumentQueue below), so this is all the model is asked for
-    // documents at once (document_pipeline.PAGE_WORKERS, 30, as the reference IDP
-    // pipeline's per-segment map). Each call reserves its input and its maxTokens from
-    // Sonnet's tokens-a-minute quota as it starts: 30 page reads at the page ceiling
-    // (pages.PAGE_OUTPUT_TOKENS) are well inside it (docs/DOCUMENT-COLLECTIONS.md).
-    const PAGES_AT_ONCE = 30;
+    // A document's pages, and its text segments (each read and extracted in one call),
+    // are read many at once, each its own model call: as many as its turn of the queue
+    // was given ($.pages_at_once: document_queue.pages_at_once, 30 shared by the
+    // documents analyzed at once, the queue's lanes). Each call reserves its input and its
+    // maxTokens from Sonnet's tokens-a-minute quota as it starts: 30 at once are well
+    // inside it (docs/DOCUMENT-COLLECTIONS.md).
     // Each page without a text layer read on its own (OCR and the vision model): a run cut
     // short is asked again from the pages not yet read.
     const readPages = new MapState(this, 'ReadPages', {
@@ -1229,7 +1233,7 @@ export class AppStack extends Stack {
         'index.$': '$$.Map.Item.Value',
         'reader.$': '$.reader',
       },
-      maxConcurrency: PAGES_AT_ONCE,
+      maxConcurrencyPath: '$.pages_at_once',
       resultPath: '$.read',
     }).itemProcessor(
       modelRetried(
@@ -1253,7 +1257,7 @@ export class AppStack extends Stack {
         'version.$': '$.version',
         'index.$': '$$.Map.Item.Value',
       },
-      maxConcurrency: PAGES_AT_ONCE,
+      maxConcurrencyPath: '$.pages_at_once',
       resultPath: JsonPath.DISCARD,
     }).itemProcessor(
       modelRetried(
@@ -1277,7 +1281,7 @@ export class AppStack extends Stack {
         'number.$': '$$.Map.Item.Value.number',
         'segments.$': '$$.Map.Item.Value.segments',
       },
-      maxConcurrency: 8,
+      maxConcurrencyPath: '$.pages_at_once',
       resultPath: '$.extracted',
     }).itemProcessor(
       // A batch whose extraction crashed (the worker timed out, after its retries) is
@@ -1373,10 +1377,10 @@ export class AppStack extends Stack {
     documentCollection.grantStartExecution(apiRole);
 
     // The analysis queue: every document to analyze, uploaded alone or in a collection,
-    // waits its turn here, and one is analyzed at a time in the order asked (its pages
-    // many at once: PAGES_AT_ONCE). A FIFO queue of one message group hands out no
-    // message of the group while one is taken and not deleted: a turn ends by deleting
-    // its message, and whichever execution of DocumentQueue asks next takes the next.
+    // waits its turn here, and one a lane is analyzed at a time in the order asked (its
+    // pages many at once). A lane is a FIFO message group, which hands out no message of
+    // the group while one is taken and not deleted: a turn ends by deleting its message,
+    // and whichever execution of DocumentQueue asks next takes the lane's next.
     // Sending starts one; an execution that finds nothing to take ends, one that ends a
     // turn starts the next, and the sweep below starts one every ten minutes, so a job
     // is never left waiting with nobody to take it. A job taken five times without its
@@ -1520,17 +1524,19 @@ export class AppStack extends Stack {
           new Choice(this, 'DocumentQueueHasJob')
             .when(
               Condition.isPresent('$.taken.Messages[0]'),
-              job.next(claim).next(
-                new Choice(this, 'DocumentQueueRuns')
-                  .when(
-                    Condition.and(
-                      Condition.isPresent('$.claim.run'),
-                      Condition.booleanEquals('$.claim.run', true),
-                    ),
-                    analyze.next(done),
-                  )
-                  .otherwise(done),
-              ),
+              job
+                .next(claim)
+                .next(
+                  new Choice(this, 'DocumentQueueRuns')
+                    .when(
+                      Condition.and(
+                        Condition.isPresent('$.claim.run'),
+                        Condition.booleanEquals('$.claim.run', true),
+                      ),
+                      analyze.next(done),
+                    )
+                    .otherwise(done),
+                ),
             )
             .otherwise(new Succeed(this, 'DocumentQueueIdle')),
         ),
@@ -1552,6 +1558,7 @@ export class AppStack extends Stack {
     for (const fn of [apiFunction, worker]) {
       fn.addEnvironment('KNORIA_DOCUMENT_QUEUE_URL', documentQueue.queueUrl);
       fn.addEnvironment('KNORIA_DOCUMENT_QUEUE_DISPATCHER_ARN', documentQueueArn);
+      fn.addEnvironment('KNORIA_DOCUMENT_LANES', String(props.documentLanes ?? 1));
     }
 
     // Only CloudFront reaches the API: its origin requests carry this secret, which the

@@ -147,6 +147,9 @@ class Settings(BaseSettings):
     # process, one at a time all the same (local development).
     document_queue_url: str = ""
     document_queue_dispatcher_arn: str = ""
+    # Documents analyzed at once (the queue's lanes); their pages share the stage's model
+    # calls (document_queue.MODEL_CALLS_AT_ONCE).
+    document_lanes: int = 1
     document_collection_state_machine_arn: str = ""
     # The worker that reaches customer sources through their roles; the API holds no such
     # access itself. Empty means this process reaches them (local development and tests).

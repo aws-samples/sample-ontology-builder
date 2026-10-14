@@ -426,6 +426,7 @@ def create_app(
                 settings.document_queue_url,
                 settings.table_name,
                 settings.document_queue_dispatcher_arn,
+                settings.document_lanes,
             )
         )
     else:

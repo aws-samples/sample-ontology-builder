@@ -35,6 +35,18 @@ log = logging.getLogger(__name__)
 
 # A job taken this many times without its turn beginning fails its document.
 MOST_TURNS = 3
+# The model calls documents' analyses make at once, across the stage: every turn's page
+# reads, in however many lanes the queue has (documents analyzed at once), share them.
+# 30: one document's pages at once in one lane, as the reference IDP pipeline's map.
+MODEL_CALLS_AT_ONCE = 30
+
+
+def pages_at_once(lanes: int) -> int:
+    """How many of its pages a document reads at once when `lanes` documents are
+    analyzed at once: never more model calls in all than MODEL_CALLS_AT_ONCE."""
+    return max(1, MODEL_CALLS_AT_ONCE // max(1, lanes))
+
+
 # What a document whose vectors a collection's publish deleted is marked
 # (Collections.retire): never searched (only one marked document_search.VECTORS is), and
 # put in the index again by a reindex job's turn when a later import includes it.
@@ -128,8 +140,10 @@ class QueueTurns:
         record: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         collection_current: Callable[[QueueJob], bool] | None = None,
         reindex: Callable[[Document], str] | None = None,
+        lanes: int = 1,
     ) -> None:
         self.documents, self.serve = documents, serve
+        self.lanes = lanes
         # Counts a collection document's end for its import (Collections.record_document).
         self.record = record
         self.collection_current = collection_current
@@ -177,6 +191,7 @@ class QueueTurns:
                 "project_id": begun.project_id,
                 "document_id": begun.id,
                 "started_at": now.isoformat(),
+                "pages_at_once": pages_at_once(self.lanes),
             },
         }
 
