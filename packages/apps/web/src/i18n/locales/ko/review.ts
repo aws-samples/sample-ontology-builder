@@ -1,4 +1,12 @@
 export default {
+  rememberExclusion: '같은 전제의 제안을 다시 표시하지 않기',
+  exclusionReason: '제외 이유',
+  exclusionPremises:
+    '같은 문서·내용·정의와 기존 지식이 유지되는 동안만 기억합니다. 일반 철회는 기억하지 않습니다.',
+  rememberedExclusions: '기억한 제외',
+  forgetExclusion: '제외 기억 해제',
+  forgetExclusionHint:
+    '기억을 해제하면 묶음 목록이나 다음 문서 분석에서 다시 제안할 수 있습니다. 지난 철회 기록은 유지됩니다.',
   moreInGroup: '남은 {{count}}건 더 보기',
   autoNext: '선택 후 다음 항목',
   nextWaiting: '다음 미검토 항목',

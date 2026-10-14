@@ -141,13 +141,18 @@ def test_a_document_with_a_different_existing_definition_keeps_it_for_review(
     )
     assert response.status_code == 200
     waiting = app.state.knowledge_changes.pending(project_id)
-    proposed = next(s for s in waiting if s.origin == f"document:{document_id}")
+    proposed = next(
+        s
+        for s in waiting
+        if s.origin == f"document:{document_id}" and any(c.kind == "term.update" for c in s.changes)
+    )
     update = next(c for c in proposed.changes if c.kind == "term.update")
     assert update.term == "NPU" and update.meaning == EXTRACTION["statements"][0]["text"]
     assert proposed.evidence_by_change[proposed.changes.index(update)] == [
         f"document:{document_id}#analysis-1/segment-1"
     ]
-    assert set(proposed.evidence) == {
+    assert set(proposed.evidence) == {f"document:{document_id}#analysis-1/segment-1"}
+    assert {ref for s in waiting for ref in s.evidence} == {
         f"document:{document_id}#analysis-1/segment-0",
         f"document:{document_id}#analysis-1/segment-1",
     }
@@ -335,29 +340,36 @@ def test_a_document_is_analyzed_into_assertions_with_their_words(app, client, pr
     assert text[mention["start"] : mention["end"]] == "아스트라리 나이트메어를"
     assert analysis["relations"][0]["proposed_predicate"] is True
 
-    [change] = [
+    proposals = [
         c
         for c in client.get(
             f"/projects/{project_id}/knowledge/changes", headers=as_user("alice")
         ).json()["changes"]
         if c["origin"] == f"document:{document_id}"
     ]
-    kinds = [c["kind"] for c in change["changes"]]
+    relation = next(
+        c for c in proposals if any(edit["kind"] == "relation_type.add" for edit in c["changes"])
+    )
+    kinds = [c["kind"] for c in relation["changes"]]
     assert kinds.count("concept.add") >= 1 and "relation_type.add" in kinds
-    assert "term.add" in kinds
+    assert "term.add" not in kinds
+    assert any(c["changes"][0]["kind"] == "term.add" for c in proposals)
 
 
 def test_approved_kinds_are_recognized_when_analyzed_again(app, client, project_id, as_user):
     document_id = upload(app, client, project_id, as_user)
     base = f"/projects/{project_id}/documents/{document_id}"
     client.post(f"{base}/complete", headers=as_user("alice"))
-    [change] = [
+    proposals = [
         c
         for c in client.get(
             f"/projects/{project_id}/knowledge/changes", headers=as_user("alice")
         ).json()["changes"]
         if c["origin"] == f"document:{document_id}"
     ]
+    change = next(
+        c for c in proposals if any(edit["kind"] == "relation_type.add" for edit in c["changes"])
+    )
     applied = client.post(
         f"/projects/{project_id}/knowledge/changes/{change['id']}/apply", headers=as_user("alice")
     )

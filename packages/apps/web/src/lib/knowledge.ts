@@ -395,6 +395,8 @@ export type ChangeSet = {
   origin?: string;
   evidence?: string[];
   evidence_by_change?: Record<string, string[]>;
+  review_key?: string;
+  review_scope?: string;
 };
 
 const project = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
@@ -713,10 +715,10 @@ export const knowledgeApi = {
       method: 'POST',
       body: JSON.stringify({ ids, ...review }),
     }),
-  discardChange: (projectId: string, id: string) =>
+  discardChange: (projectId: string, id: string, options?: { remember: boolean; reason: string }) =>
     request<ChangeSet>(
       `${project(projectId)}/knowledge/changes/${encodeURIComponent(id)}/discard`,
-      { method: 'POST' },
+      { method: 'POST', ...(options ? { body: JSON.stringify(options) } : {}) },
     ),
 };
 

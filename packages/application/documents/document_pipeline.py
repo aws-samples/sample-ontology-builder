@@ -75,8 +75,7 @@ from core.documents.reading import PROMPT_VERSION as READING_PROMPT_VERSION
 from core.documents.reading import SegmentReading, read_segment, structural_page
 from core.documents.rendering import MODERN_TYPES, OFFICE_TYPES, OfficeRender, combine_rendering
 from core.documents.resolve import resolve
-from core.knowledge.edit import ConceptAdd, RelationTypeAdd, TermAdd, TermUpdate
-from core.knowledge.model import KnowledgeSnapshot, RelationType, TermKnowledge
+from core.knowledge.model import KnowledgeSnapshot
 from core.outside_errors import answered
 from core.source_context.materials import with_statements
 from core.source_context.model import PARSER_VERSION as SCHEMA_PARSER_VERSION
@@ -1151,104 +1150,95 @@ class DocumentPipeline:
     def _propose(
         self, document: Document, analysis: DocumentAnalysis, snapshot: KnowledgeSnapshot | None
     ) -> list[str]:
-        """Shared changes together; competing definitions as separately selectable sets."""
+        """One review unit per definition, carrying each relation's required concepts."""
+        from application.documents import proposal_review
+        from core.documents.collection_knowledge import proposal_groups
+        from core.knowledge.proposal_identity import alternative_key, fingerprint
+
         origin = f"document:{document.id}"
-        citation = f"{origin}#analysis-{analysis.version}/segment-"
         earlier_sets = [c for c in self.changes.pending(document.project_id) if c.origin == origin]
-        known = {c.name for c in snapshot.concepts} if snapshot else set()
-        terms = {t.term.casefold(): t for t in snapshot.terms} if snapshot else {}
         now = datetime.now(UTC)
-        changes: list[Any] = []
-        evidence_by_change: dict[int, list[str]] = {}
-
-        def add(change: Any, passages: list[str]) -> None:
-            evidence_by_change[len(changes)] = list(dict.fromkeys(passages))
-            changes.append(change)
-
-        for proposal in analysis.class_proposals:
-            if proposal.name not in known:
-                add(
-                    ConceptAdd(
-                        name=proposal.name,
-                        label=proposal.label,
-                        description=proposal.description,
-                        source=origin,
-                    ),
-                    [f"{citation}{e.segment}" for e in proposal.evidence],
-                )
-        for proposal in analysis.relation_proposals:
-            add(
-                RelationTypeAdd(
-                    relation=RelationType(
-                        name=proposal.name,
-                        label=proposal.label,
-                        domain=proposal.domain,
-                        range=proposal.range,
-                        source=origin,
-                    )
-                ),
-                [f"{citation}{e.segment}" for e in proposal.evidence],
+        source = proposal_review.document_source(document, analysis)
+        chosen = []
+        for group in proposal_groups([(document, analysis)]):
+            alternatives = sorted(
+                alternative_key(group["kind"], o["value"]) for o in group["alternatives"]
             )
-        # Exact statement text is the comparison key. Do not erase whitespace inside
-        # quoted literals or drop the second definition of the same term.
-        statements: dict[str, dict[str, list[Any]]] = {}
-        for statement in analysis.statements:
-            word = statement.term.strip()
-            key = word.casefold()
-            if statement.kind not in {"definition", "metric"} or not word:
-                continue
-            statements.setdefault(key, {}).setdefault(statement.text.strip(), []).append(statement)
-        competing: list[tuple[str, list[Any], dict[int, list[str]]]] = []
-        for key, alternatives in statements.items():
-            for index, (meaning, supports) in enumerate(alternatives.items(), 1):
-                word = supports[0].term.strip()
-                passages = list(dict.fromkeys(f"{citation}{s.evidence.segment}" for s in supports))
-                previous = terms.get(key)
-                if previous is not None:
-                    if previous.meaning.strip() == meaning:
-                        continue
-                    change = TermUpdate(term=previous.term, meaning=meaning)
-                else:
-                    change = TermAdd(
-                        term=TermKnowledge(
-                            term=word,
-                            meaning=meaning,
-                            source=passages[0],
-                            added_by=document.uploaded_by,
-                            added_at=now,
-                        )
-                    )
-                if len(alternatives) == 1:
-                    add(change, passages)
-                else:
-                    competing.append(
+            for option in group["alternatives"]:
+                change, state = proposal_review.change_for(
+                    group["kind"],
+                    option["value"],
+                    snapshot,
+                    origin,
+                    document.uploaded_by,
+                    now,
+                    option["evidence"],
+                )
+                if change is not None and state == "new":
+                    chosen.append(
                         (
-                            f"문서 '{document.name}' · {word} 정의 {index}/{len(alternatives)}",
-                            [change],
-                            {0: passages},
+                            change,
+                            option["evidence"],
+                            fingerprint(
+                                [
+                                    source,
+                                    alternatives,
+                                    option["grounding"],
+                                ]
+                            ),
                         )
                     )
-        groups = (
-            [(f"문서 '{document.name}'에서 제안", changes, evidence_by_change)] if changes else []
+        planned = []
+        for group in proposal_review.units(chosen):
+            sources = proposal_review.unit_sources(group)
+            key = proposal_review.review_key(
+                document.project_id,
+                origin,
+                [c for c, _, _ in group],
+                sources,
+                snapshot,
+            )
+            planned.append((group, sources, key))
+        rejected = self.changes.rejected(
+            document.project_id, origin, [key for _, _, key in planned]
         )
-        groups.extend(competing)
+        existing = {c.review_key: c for c in earlier_sets if c.review_key}
         ids = []
-        for title, group, evidence in groups:
+        for group, sources, key in planned:
+            if key in rejected:
+                continue
+            if key in existing:
+                ids.append(existing[key].id)
+                continue
+            primary = proposal_review.meaning(group[-1][0])
+            label = primary.get("term", primary.get("name", "정의"))
             proposal = new_change_set(
                 document.project_id,
-                group,
-                title=title,
+                [c for c, _, _ in group],
+                title=f"문서 '{document.name}' · {label}"[:120],
                 author=document.uploaded_by,
                 base_version=snapshot.version if snapshot else 0,
                 origin=origin,
-                evidence=list(dict.fromkeys(p for refs in evidence.values() for p in refs)),
-                evidence_by_change=evidence,
+                evidence_by_change={i: refs for i, (_, refs, _) in enumerate(group)},
             )
-            self.changes.put(store_evidence(self.artifacts, proposal))
+            self.changes.put(
+                store_evidence(
+                    self.artifacts,
+                    proposal.model_copy(
+                        update={
+                            "review_scope": origin,
+                            "review_key": key,
+                            "review_sources": sources,
+                        }
+                    ),
+                )
+            )
             ids.append(proposal.id)
         # Replacement happens only after every new choice was written, and never
         # overwrites a set another request is deciding.
         for earlier in earlier_sets:
+            if earlier.id in ids:
+                continue
             try:
                 claim = self.changes.claim(document.project_id, earlier.id)
             except ChangeBusy:

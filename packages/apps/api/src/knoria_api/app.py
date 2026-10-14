@@ -68,7 +68,7 @@ from application.documents.document_pipeline import DocumentPipeline, InlineDocu
 from application.documents.document_search import DocumentSearch
 from application.documents.document_store import InMemoryDocumentFiles, InMemoryDocumentRepository
 from application.documents.document_vectors import InMemoryDocumentVectors, VectorIndex
-from application.knowledge.change_store import InMemoryChangeRepository
+from application.knowledge.change_store import InMemoryChangeRepository, ReviewUnavailable
 from application.knowledge.chat_store import InMemoryChatRepository
 from application.knowledge.evaluation_import_service import Registration
 from application.knowledge.evaluation_import_store import InMemoryImportRepository
@@ -204,7 +204,7 @@ def create_app(
         app.state.knowledge = InMemoryKnowledgeRepository()
         app.state.questions = InMemoryQuestionRepository()
         app.state.conversations = InMemoryConversationRepository()
-        app.state.knowledge_changes = InMemoryChangeRepository()
+        app.state.knowledge_changes = InMemoryChangeRepository(app.state.knowledge)
         app.state.knowledge_chats = InMemoryChatRepository()
         app.state.documents = InMemoryDocumentRepository()
         app.state.documents.source_epoch = app.state.knowledge.source_epoch
@@ -506,6 +506,10 @@ def create_app(
             {"detail": "지식이 방금 다른 변경으로 바뀌었습니다. 새 지식에서 다시 시도하세요."},
             status_code=409,
         )
+
+    @app.exception_handler(ReviewUnavailable)
+    def _review_unavailable(_request: Request, error: ReviewUnavailable) -> JSONResponse:
+        return JSONResponse({"detail": str(error)}, status_code=503)
 
     @app.exception_handler(KnowledgeIntegrityError)
     def _integrity(_request: Request, error: KnowledgeIntegrityError) -> JSONResponse:

@@ -3,6 +3,25 @@ import type ko from '../ko/documents';
 
 export default {
   collection: {
+    allSources: 'すべての根拠資料を表示',
+    family: '原本系列 {{number}}',
+    familyUnknown: '原本系列は未確認',
+    moreSources: '次の資料',
+    showResolved: '処理済みの提案も表示',
+    familyHint:
+      '同じファイルの複製は一つの原本系列です。ファイル数は独立した根拠の数ではありません。',
+    families: '資料 {{files}}件・確認済み原本系列 {{families}}件・未分類 {{unknown}}件',
+    reviewChanged: '提案または前提が変わりました。項目を選び直してください。',
+    requires: '一緒に確認する新しい概念：{{name}}',
+    requiredChoice: '{{name}}の定義を選択',
+    chooseRequired: '必要な概念の定義を選択してください',
+    reviewState: {
+      new: '新しい提案',
+      applied: '反映済み',
+      pending: '確認待ち',
+      rejected: '除外を記憶済み',
+      blocked: '前提の定義を確認',
+    },
     root: 'すべての資料',
     folderPath: 'フォルダーパス',
     overviewCounts: '文書{{count}}件・異なる定義{{conflicts}}件',

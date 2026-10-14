@@ -1,5 +1,24 @@
 export default {
   collection: {
+    allSources: '모든 근거 자료 보기',
+    family: '원본 계열 {{number}}',
+    familyUnknown: '원본 계열 미확인',
+    moreSources: '다음 자료',
+    showResolved: '이미 처리한 제안도 보기',
+    familyHint:
+      '같은 파일의 복제본은 하나의 원본 계열입니다. 파일 수를 독립 근거 수로 해석하지 않습니다.',
+    families: '자료 {{files}}개 · 확인된 원본 계열 {{families}}개 · 미분류 {{unknown}}개',
+    reviewChanged: '제안이나 검토 전제가 바뀌었습니다. 항목을 다시 선택하세요.',
+    requires: '함께 검토할 새 개념: {{name}}',
+    requiredChoice: '{{name}}의 정의 선택',
+    chooseRequired: '필요한 개념 정의를 선택하세요',
+    reviewState: {
+      new: '새 제안',
+      applied: '이미 반영됨',
+      pending: '검토 중',
+      rejected: '제외 기억 적용',
+      blocked: '선행 정의 검토 필요',
+    },
     root: '전체 자료',
     folderPath: '폴더 경로',
     overviewCounts: '문서 {{count}}개 · 서로 다른 정의 {{conflicts}}개',

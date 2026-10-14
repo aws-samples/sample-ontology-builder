@@ -51,6 +51,7 @@ FAILED_DOCUMENT = "document-rollback-failed"
 # A document waiting its turn in the analysis queue (2026-10-14): processing, a ticket.
 QUEUED_DOCUMENT = "document-rollback-queued"
 WITHDRAWN_DOCUMENT = "document-rollback-withdrawn"
+REMEMBERED_CHANGE = "change-rollback-remembered"
 # A document collection (2026-10-14): its records and a document of its own record kind.
 COLLECTION = "collection-rollback"
 COLLECTION_IMPORT = "import-rollback"
@@ -972,6 +973,7 @@ def _write() -> dict[str, Any]:
     _document_index(artifacts)
     _collection(artifacts)
     _withdrawn_document()
+    _remembered_rejection()
     DynamoVerifiedRepository(TABLE).put(
         VerifiedQuery(
             id=VERIFIED,
@@ -1469,6 +1471,47 @@ def _withdrawn_document() -> None:
     assert files.stat(original_key(document)) is None
 
 
+def _remembered_rejection() -> None:
+    from adapters.persistence.change_store import DynamoChangeRepository
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from application.knowledge.change_store import ReviewRejection, new_change_set
+
+    knowledge, changes = DynamoKnowledgeRepository(TABLE), DynamoChangeRepository(TABLE)
+    scope = f"document:{DOCUMENT}"
+    change = new_change_set(
+        PROJECT,
+        [],
+        title="Remembered document definition",
+        author=USER,
+        base_version=knowledge.pointer(PROJECT) or 0,
+        origin=scope,
+    ).model_copy(
+        update={
+            "id": REMEMBERED_CHANGE,
+            "review_scope": scope,
+            "review_key": "a" * 64,
+            "review_sources": "b" * 64,
+        }
+    )
+    changes.put(change)
+    claim = changes.claim(PROJECT, change.id)
+    decision = ReviewRejection(
+        project_id=PROJECT,
+        scope=scope,
+        key=change.review_key,
+        change_id=change.id,
+        title=change.title,
+        reason="Definition excluded explicitly",
+        by=USER,
+        at=AT,
+        knowledge_version=knowledge.pointer(PROJECT) or 0,
+        source_revision=knowledge.source_revision(PROJECT),
+    )
+    changes.put(
+        change.model_copy(update={"status": "discarded", "rejection": decision}), claimed=claim
+    )
+
+
 def _collection(artifacts: Any) -> None:
     """A collection as an import publishes it: its head, its import in review, its plan,
     and one of its documents, which is kept under a record kind of its own
@@ -1952,15 +1995,29 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         # A release's history, as it reads it: paged since pending-index, whole before.
         paged = getattr(repo, "history", None)
         got = paged(PROJECT, 50)[0] if paged else repo.list(PROJECT)  # type: ignore[attr-defined]
-        assert len(got) == 1 and repo.get(PROJECT, got[0].id) is not None
+        assert len(got) == 2 and repo.get(PROJECT, got[0].id) is not None
+        current = next(c for c in got if c.id != REMEMBERED_CHANGE)
         # What of the item beside its body a write-back keeps (a pending set's GSI1
         # entry): written by this release's put, as a change of a project of its own.
-        back = got[0].model_copy(update={"project_id": f"{PROJECT}-back"})
+        back = current.model_copy(update={"project_id": f"{PROJECT}-back"})
         repo.put(back)
         sk = f"CHANGE#{back.id}"
         dropped = sorted(set(_item(PROJECT, sk)) - set(_item(back.project_id, sk)))
         beside = f"; item attributes dropped on write-back: {', '.join(dropped)}" if dropped else ""
-        return f"{len(got[0].changes)} changes{beside}"
+        return f"{len(current.changes)} changes{beside}"
+
+    def remembered_rejection() -> str:
+        import hashlib
+
+        repo = DynamoChangeRepository(TABLE)
+        found = repo.get(PROJECT, REMEMBERED_CHANGE)
+        assert found is not None and found.status == "discarded"
+        assert REMEMBERED_CHANGE not in {c.id for c in repo.pending(PROJECT)}
+        scope = f"document:{DOCUMENT}"
+        key = "REVIEW_REJECTION#" + hashlib.sha256(scope.encode()).hexdigest() + "#" + "a" * 64
+        decision = json.loads(_stored(key, "rejection"))
+        assert decision["reason"] == "Definition excluded explicitly" and decision["active"]
+        return "discarded history is readable; separate exclusion memory remains"
 
     def document() -> str:
         repo = DynamoDocumentRepository(TABLE)
@@ -2244,6 +2301,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ("conversation", conversation),
         ("steward chat + transcript", steward_chat),
         ("change set", change_set),
+        ("remembered exclusion", remembered_rejection),
         ("verified query", verified_query),
         ("document", document),
         ("document failed mid-summary", failed_document),

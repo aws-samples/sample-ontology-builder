@@ -29,6 +29,7 @@ from application.knowledge.change_store import (
     ChangeBusy,
     ChangeRepository,
     ChangeSet,
+    ReviewRejection,
     new_change_set,
 )
 from application.knowledge.evidence_review import EvidenceReview, EvidenceUnavailable
@@ -544,13 +545,22 @@ def apply_together(
     return ChangeList(changes=applied)
 
 
+class DiscardInput(BaseModel):
+    remember: bool = False
+    reason: str = Field(default="", max_length=1000)
+
+
 @router.post("/{change_id}/discard")
 def discard(
     project_id: str,
     change_id: str,
+    request: Request,
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     changes: Changes,
+    knowledge: Knowledge,
+    artifacts: Artifacts,
+    body: DiscardInput | None = None,
 ) -> ChangeSet:
     _, role = require(projects, project_id, principal.sub, Role.VIEWER)
     change = pending_set(changes, project_id, change_id)
@@ -559,6 +569,96 @@ def discard(
     discarded = change.model_copy(
         update={"status": "discarded", "decided_by": principal.sub, "decided_at": datetime.now(UTC)}
     )
+    if body and body.remember:
+        from application.documents.proposal_review import review_key, scope_of
+
+        require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
+        if (
+            not change.review_key
+            or not change.review_sources
+            or change.review_scope != scope_of(change.origin)
+            or not body.reason.strip()
+        ):
+            raise HTTPException(
+                422,
+                "기억할 검토 단위와 제외 이유가 필요합니다. 이전 제안은 새로 분석한 뒤 설정하세요.",
+            )
+        source_revision = knowledge.source_revision(project_id)
+        active = knowledge.active(project_id)
+        snapshot = load_snapshot(artifacts, active) if active else None
+        checked_sources(evidence_service(request), [change])
+        current = review_key(
+            project_id,
+            change.review_scope,
+            change.changes,
+            change.review_sources,
+            snapshot,
+        )
+        if current != change.review_key:
+            raise coded(
+                409,
+                "knowledge.review_moved",
+                "기존 정의가 바뀌었습니다. 새 제안에서 다시 검토하세요.",
+            )
+        discarded = discarded.model_copy(
+            update={
+                "rejection": ReviewRejection(
+                    project_id=project_id,
+                    scope=change.review_scope,
+                    key=current,
+                    change_id=change.id,
+                    title=change.title,
+                    reason=body.reason.strip(),
+                    by=principal.sub,
+                    at=datetime.now(UTC),
+                    knowledge_version=active.version if active else 0,
+                    source_revision=source_revision,
+                )
+            }
+        )
     with decided(changes, [change]) as claims:
         written(changes, discarded, claims.pop(change.id))
     return discarded
+
+
+class RejectionList(BaseModel):
+    items: list[ReviewRejection]
+    next: str | None = None
+
+
+@router.get("/remembered")
+def remembered(
+    project_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    changes: Changes,
+    after: str = Query("", max_length=220),
+    limit: int = Query(50, ge=1, le=100),
+) -> RejectionList:
+    require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
+    items, next_key = changes.rejections(project_id, limit, after)
+    return RejectionList(items=items, next=next_key)
+
+
+class ReopenRejection(BaseModel):
+    scope: str = Field(min_length=1, max_length=200)
+    key: str = Field(pattern=r"^[0-9a-f]{64}$")
+    change_id: str = Field(min_length=1, max_length=150)
+
+
+@router.post("/remembered/reopen")
+def reopen_rejection(
+    project_id: str,
+    body: ReopenRejection,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    changes: Changes,
+) -> dict[str, bool]:
+    require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
+    try:
+        changes.forget_rejection(project_id, body.scope, body.key, body.change_id)
+    except ChangeBusy as error:
+        raise coded(
+            409, "knowledge.review_moved", "제외 기억이 바뀌었습니다. 다시 확인하세요."
+        ) from error
+    return {"forgotten": True}

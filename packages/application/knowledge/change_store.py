@@ -1,10 +1,11 @@
 """Change sets: edits people make to the knowledge, proposed and then applied."""
 
 import builtins
+import hashlib
 import threading
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -14,6 +15,28 @@ from core.knowledge.edit import Change
 
 
 ChangeStatus = Literal["pending", "applied", "discarded"]
+
+
+class ReviewRejection(BaseModel):
+    project_id: str
+    scope: str
+    key: str
+    change_id: str
+    title: str
+    reason: str
+    by: str
+    at: datetime
+    knowledge_version: int
+    source_revision: int
+    active: bool = True
+
+
+def rejection_prefix(scope: str) -> str:
+    return "REVIEW_REJECTION#" + hashlib.sha256(scope.encode()).hexdigest() + "#"
+
+
+def rejection_key(scope: str, key: str) -> str:
+    return rejection_prefix(scope) + key
 
 
 class ChangeSet(BaseModel):
@@ -39,6 +62,10 @@ class ChangeSet(BaseModel):
     evidence_key: str = Field(default="", exclude_if=lambda value: not value)
     # A read-time qualification of legacy previews; full source lists are separate.
     evidence_complete: bool = Field(default=True, exclude=True)
+    review_scope: str = Field(default="", exclude_if=lambda value: not value)
+    review_key: str = Field(default="", exclude_if=lambda value: not value)
+    review_sources: str = Field(default="", exclude_if=lambda value: not value)
+    rejection: ReviewRejection | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def new_change_set(
@@ -81,7 +108,21 @@ class ChangeBusy(Exception):
     code = "change.busy"
 
 
+class ReviewUnavailable(RuntimeError):
+    pass
+
+
 class ChangeRepository(Protocol):
+    def rejected(
+        self, project_id: str, scope: str, keys: builtins.list[str]
+    ) -> dict[str, ReviewRejection]: ...
+    def rejections(
+        self,
+        project_id: str,
+        limit: int = 50,
+        after: str = "",
+    ) -> tuple[builtins.list[ReviewRejection], str | None]: ...
+    def forget_rejection(self, project_id: str, scope: str, key: str, change_id: str) -> None: ...
     def put(self, change: ChangeSet, claimed: str | None = None) -> None:
         """Write `change`; with `claimed`, only while that claim holds, and let it go."""
 
@@ -112,10 +153,42 @@ class InMemoryChangeRepository:
     """The DynamoDB store's stand-in for tests, held to it by test_store_contract.py:
     a stand-in that fails it is wrong, not the store."""
 
-    def __init__(self) -> None:
+    def __init__(self, knowledge: Any = None) -> None:
         self._items: dict[tuple[str, str], ChangeSet] = {}
         self._claims: dict[tuple[str, str], tuple[str, datetime]] = {}
         self._lock = threading.Lock()
+        self._knowledge = knowledge
+        self._rejections: dict[tuple[str, str], ReviewRejection] = {}
+
+    def rejected(self, project_id, scope, keys):
+        with self._lock:
+            return {
+                key: found.model_copy(deep=True)
+                for key in set(keys)
+                if (found := self._rejections.get((project_id, rejection_key(scope, key))))
+                and found.active
+            }
+
+    def rejections(self, project_id, limit=50, after=""):
+        with self._lock:
+            items = sorted(
+                (key, value)
+                for (project, key), value in self._rejections.items()
+                if project == project_id and key > after and value.active
+            )
+            page = items[:limit]
+            return [v.model_copy(deep=True) for _, v in page], page[-1][0] if len(
+                items
+            ) > limit else None
+
+    def forget_rejection(self, project_id, scope, key, change_id):
+        with self._lock:
+            stored = self._rejections.get((project_id, rejection_key(scope, key)))
+            if stored is None or stored.change_id != change_id or not stored.active:
+                raise ChangeBusy(change_id)
+            self._rejections[(project_id, rejection_key(scope, key))] = stored.model_copy(
+                update={"active": False}
+            )
 
     def claim(self, project_id: str, change_id: str) -> str:
         key, now = (project_id, change_id), datetime.now(UTC)
@@ -136,6 +209,33 @@ class InMemoryChangeRepository:
                 del self._claims[(project_id, change_id)]
 
     def put(self, change: ChangeSet, claimed: str | None = None) -> None:
+        if change.rejection is not None:
+            decision = change.rejection
+            if (
+                self._knowledge is None
+                or claimed is None
+                or change.status != "discarded"
+                or decision.project_id != change.project_id
+                or decision.change_id != change.id
+                or decision.key != change.review_key
+                or decision.scope != change.review_scope
+            ):
+                raise ChangeBusy(change.id)
+            with self._knowledge.source_epoch.lock, self._lock:
+                if (
+                    self._claims.get((change.project_id, change.id), ("",))[0] != claimed
+                    or (self._knowledge.pointer(change.project_id) or 0)
+                    != decision.knowledge_version
+                    or self._knowledge.source_revision(change.project_id)
+                    != decision.source_revision
+                ):
+                    raise ChangeBusy(change.id)
+                self._items[(change.project_id, change.id)] = change
+                del self._claims[(change.project_id, change.id)]
+                self._rejections[
+                    (change.project_id, rejection_key(decision.scope, decision.key))
+                ] = decision
+            return
         if claimed is not None:
             with self._lock:
                 key = (change.project_id, change.id)

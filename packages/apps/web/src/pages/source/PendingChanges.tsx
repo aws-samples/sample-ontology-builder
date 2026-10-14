@@ -71,7 +71,9 @@ export function PendingChanges({
               <WithdrawChange
                 title={change.title}
                 busy={busy}
-                onConfirm={() => review.withdraw(change.id)}
+                onConfirm={(options) => review.withdraw(change.id, options)}
+                canRemember={Boolean(draft?.canApply && change.review_key)}
+                changes={change.changes.map((c) => describeChange(c, snapshot))}
               />
             </div>
           </li>

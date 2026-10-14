@@ -1446,6 +1446,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/knowledge/changes/remembered": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Remembered */
+        get: operations["remembered_projects__project_id__knowledge_changes_remembered_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/knowledge/changes/remembered/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reopen Rejection */
+        post: operations["reopen_rejection_projects__project_id__knowledge_changes_remembered_reopen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/knowledge/evidence": {
         parameters: {
             query?: never;
@@ -2206,6 +2240,23 @@ export interface paths {
         put?: never;
         /** Propose */
         post: operations["propose_projects__project_id__document_collections_imports__import_id__proposals_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/document-collections/imports/{import_id}/proposal-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Proposal Sources */
+        get: operations["proposal_sources_projects__project_id__document_collections_imports__import_id__proposal_sources_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3043,6 +3094,22 @@ export interface components {
              * @default
              */
             evidence_key: string;
+            /**
+             * Review Scope
+             * @default
+             */
+            review_scope: string;
+            /**
+             * Review Key
+             * @default
+             */
+            review_key: string;
+            /**
+             * Review Sources
+             * @default
+             */
+            review_sources: string;
+            rejection?: components["schemas"]["ReviewRejection"] | null;
         };
         /**
          * ChangeSource
@@ -4497,6 +4564,19 @@ export interface components {
              * @default false
              */
             fill: boolean;
+        };
+        /** DiscardInput */
+        DiscardInput: {
+            /**
+             * Remember
+             * @default false
+             */
+            remember: boolean;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
         };
         /** Document */
         Document: {
@@ -7469,6 +7549,8 @@ export interface components {
             selections: {
                 [key: string]: string;
             };
+            /** Review Token */
+            review_token?: string | null;
         };
         /** QuerySpec */
         QuerySpec: {
@@ -8191,6 +8273,13 @@ export interface components {
              */
             reviewed: true;
         };
+        /** RejectionList */
+        RejectionList: {
+            /** Items */
+            items: components["schemas"]["ReviewRejection"][];
+            /** Next */
+            next?: string | null;
+        };
         /** RelationProposal */
         RelationProposal: {
             /** Name */
@@ -8304,6 +8393,15 @@ export interface components {
             /** Assumption */
             assumption: number;
         };
+        /** ReopenRejection */
+        ReopenRejection: {
+            /** Scope */
+            scope: string;
+            /** Key */
+            key: string;
+            /** Change Id */
+            change_id: string;
+        };
         /** RereadResult */
         RereadResult: {
             /** Question Id */
@@ -8391,6 +8489,37 @@ export interface components {
              * @default []
              */
             accept_remove: string[];
+        };
+        /** ReviewRejection */
+        ReviewRejection: {
+            /** Project Id */
+            project_id: string;
+            /** Scope */
+            scope: string;
+            /** Key */
+            key: string;
+            /** Change Id */
+            change_id: string;
+            /** Title */
+            title: string;
+            /** Reason */
+            reason: string;
+            /** By */
+            by: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Knowledge Version */
+            knowledge_version: number;
+            /** Source Revision */
+            source_revision: number;
+            /**
+             * Active
+             * @default true
+             */
+            active: boolean;
         };
         /**
          * Role
@@ -13239,7 +13368,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DiscardInput"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -13248,6 +13381,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChangeSet"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remembered_projects__project_id__knowledge_changes_remembered_get: {
+        parameters: {
+            query?: {
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RejectionList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reopen_rejection_projects__project_id__knowledge_changes_remembered_reopen_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReopenRejection"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -14848,6 +15052,7 @@ export interface operations {
                 query?: string;
                 failures?: boolean;
                 directory?: string;
+                include_resolved?: boolean;
             };
             header?: never;
             path: {
@@ -15003,6 +15208,46 @@ export interface operations {
                 "application/json": components["schemas"]["Propose"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    proposal_sources_projects__project_id__document_collections_imports__import_id__proposal_sources_get: {
+        parameters: {
+            query: {
+                group_id: string;
+                alternative_id: string;
+                review_token: string;
+                offset?: number;
+                part?: "sources" | "citations";
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

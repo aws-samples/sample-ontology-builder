@@ -110,6 +110,94 @@ def evidence_version(revision):
     )
 
 
+def test_rejection_is_atomic_scoped_and_can_be_cleared_without_erasing_history(kind):
+    from application.knowledge.change_store import ChangeBusy, ReviewRejection, new_change_set
+
+    _, knowledge, _ = source_stores(kind)
+    changes = store(kind, InMemoryChangeRepository, DynamoChangeRepository)
+    if kind == "memory":
+        changes._knowledge = knowledge
+    change = new_change_set("p", [], title="Definition", author="alice", base_version=0).model_copy(
+        update={"review_key": "a" * 64, "review_scope": "document:d", "review_sources": "b" * 64}
+    )
+    changes.put(change)
+    claim = changes.claim("p", change.id)
+    decision = ReviewRejection(
+        project_id="p",
+        scope=change.review_scope,
+        key=change.review_key,
+        change_id=change.id,
+        title=change.title,
+        reason="Incorrect",
+        by="alice",
+        at=AT,
+        knowledge_version=0,
+        source_revision=0,
+    )
+    changes.put(
+        change.model_copy(update={"status": "discarded", "rejection": decision}), claimed=claim
+    )
+    assert changes.rejected("p", "document:d", [decision.key])[decision.key].reason == "Incorrect"
+    assert changes.rejected("q", "document:d", [decision.key]) == {}
+    assert changes.rejected("p", "document:other", [decision.key]) == {}
+    assert len(changes.rejections("p")[0]) == 1
+    with pytest.raises(ChangeBusy):
+        changes.forget_rejection("p", decision.scope, decision.key, "outdated-decision")
+    changes.forget_rejection("p", decision.scope, decision.key, change.id)
+    assert changes.rejected("p", decision.scope, [decision.key]) == {}
+    assert changes.get("p", change.id).rejection.reason == "Incorrect"
+    assert changes.get("p", change.id).status == "discarded"
+
+
+@pytest.mark.parametrize("moved", ["knowledge", "source"])
+def test_changed_premises_do_not_partially_discard_or_install_rejection(kind, moved):
+    from application.knowledge.change_store import ChangeBusy, ReviewRejection, new_change_set
+
+    documents, knowledge, _ = source_stores(kind)
+    changes = store(kind, InMemoryChangeRepository, DynamoChangeRepository)
+    if kind == "memory":
+        changes._knowledge = knowledge
+    change = new_change_set("p", [], title="Definition", author="alice", base_version=0).model_copy(
+        update={"review_key": "c" * 64, "review_scope": "document:d", "review_sources": "d" * 64}
+    )
+    changes.put(change)
+    claim = changes.claim("p", change.id)
+    if moved == "knowledge":
+        version = evidence_version(0)
+        knowledge.claim(version)
+        knowledge.activate(version, None)
+    else:
+        document = Document(
+            id="d",
+            project_id="p",
+            name="d.md",
+            media_type="text/markdown",
+            uploaded_by="u",
+            uploaded_at=AT,
+            status="analyzed",
+        )
+        documents.put(document)
+        documents.withdraw(document)
+    decision = ReviewRejection(
+        project_id="p",
+        scope=change.review_scope,
+        key=change.review_key,
+        change_id=change.id,
+        title=change.title,
+        reason="No",
+        by="alice",
+        at=AT,
+        knowledge_version=0,
+        source_revision=0,
+    )
+    with pytest.raises(ChangeBusy):
+        changes.put(
+            change.model_copy(update={"status": "discarded", "rejection": decision}), claimed=claim
+        )
+    assert changes.get("p", change.id).status == "pending"
+    assert changes.rejected("p", decision.scope, [decision.key]) == {}
+
+
 def test_standalone_repeated_evidence_fits_the_row_and_keeps_all_passages(kind):
     from application.artifacts import InMemoryArtifactStore
     from application.documents.document_pipeline import MOST_PAGES, DocumentPipeline
@@ -174,17 +262,18 @@ def test_standalone_repeated_evidence_fits_the_row_and_keeps_all_passages(kind):
         prompt_version="fake",
         statements=statements,
     )
-    [id] = pipeline._propose(document, analysis, None)
-    kept = changes.get("p", id)  # DynamoDB's real adapter must successfully write and read.
-    assert len(kept.model_dump_json().encode()) < 100_000
-    assert len(kept.changes) == 20 and kept.evidence_key
-    assert all(len(refs) == 24 for refs in kept.evidence_by_change.values())
-    full = expanded(artifacts, kept)
-    assert full.evidence_complete and len(full.evidence_by_change) == 20
-    assert all(len(refs) == 300 for refs in full.evidence_by_change.values())
-    assert len(full.model_dump_json().encode()) > 400 * 1024
-    artifacts.delete(kept.evidence_key)
-    assert not expanded(artifacts, kept).evidence_complete
+    ids = pipeline._propose(document, analysis, None)
+    assert len(ids) == 20
+    kept = [changes.get("p", id) for id in ids]
+    assert all(len(c.model_dump_json().encode()) < 100_000 for c in kept)
+    assert all(len(c.changes) == 1 and c.evidence_key for c in kept)
+    assert all(len(c.evidence_by_change[0]) == 24 for c in kept)
+    full = [expanded(artifacts, c) for c in kept]
+    assert all(c.evidence_complete and len(c.evidence_by_change[0]) == 300 for c in full)
+    assert sum(len(c.model_dump_json().encode()) for c in full) > 400 * 1024
+    assert pipeline._propose(document, analysis, None) == ids
+    artifacts.delete(kept[0].evidence_key)
+    assert not expanded(artifacts, kept[0]).evidence_complete
 
 
 def test_document_withdrawal_is_atomic_with_source_revision_and_cannot_be_resurrected(kind):
