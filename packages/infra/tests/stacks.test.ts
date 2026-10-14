@@ -1452,21 +1452,20 @@ describe('app', () => {
     );
     expect(queue.Properties.FifoQueue).toBe(true);
     expect(queue.Properties.MessageRetentionPeriod).toBe(limit('QUEUE_TIMEOUT_SECONDS'));
-    expect(queue.Properties.VisibilityTimeout).toBeGreaterThan(
-      limit('QUEUE_TURN_TIMEOUT_SECONDS'),
-    );
+    expect(queue.Properties.VisibilityTimeout).toBeGreaterThan(limit('QUEUE_TURN_TIMEOUT_SECONDS'));
     expect(queue.Properties.RedrivePolicy.maxReceiveCount).toBe(5);
     const documents = definitions.find((d) =>
       JSON.stringify(d).includes('"action":"document_prepare"'),
     );
     const pipeline = documents.States.DocumentPipeline.Branches[0].States;
-    expect(pipeline.ReadPages.MaxConcurrency).toBe(30);
-    expect(pipeline.AnalyzePages.MaxConcurrency).toBe(30);
+    // As many pages at once as the turn was given (30 shared by the lanes).
+    for (const map of ['ReadPages', 'AnalyzePages', 'ExtractBatches'])
+      expect(pipeline[map].MaxConcurrencyPath).toBe('$.pages_at_once');
     expect(pipeline.AnalyzePages.ItemsPath).toBe('$.pages');
     const retried = pipeline.AnalyzePages.ItemProcessor.States.DocumentAnalyzePage.Retry;
-    expect(retried.some((r: { ErrorEquals: string[] }) =>
-      r.ErrorEquals.includes('ThrottlingException'),
-    )).toBe(true);
+    expect(
+      retried.some((r: { ErrorEquals: string[] }) => r.ErrorEquals.includes('ThrottlingException')),
+    ).toBe(true);
   });
 
   test('failures are alarmed, functions traced and runs logged', () => {

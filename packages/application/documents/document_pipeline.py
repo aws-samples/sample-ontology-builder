@@ -42,6 +42,8 @@ from core.analysis.athena import QueryResult
 from core.documents.bundle_reading import METADATA_ONLY
 from core.documents.extract import (
     PROMPT_VERSION,
+    Extraction,
+    Piece,
     Validated,
     bedrock_invoke,
     extract_split,
@@ -67,6 +69,8 @@ from core.documents.overview import OverviewDraft, summarize_document
 from core.documents.pages import analyze_page, with_analysis
 from core.documents.prepare import Prepared, UnsupportedDocument, prepare
 from core.documents.rdf import document_graph
+from core.documents.reading import PROMPT_VERSION as READING_PROMPT_VERSION
+from core.documents.reading import SegmentReading, read_segment, structural_page
 from core.documents.rendering import MODERN_TYPES, OFFICE_TYPES, OfficeRender, combine_rendering
 from core.documents.resolve import resolve
 from core.knowledge.edit import ConceptAdd, RelationTypeAdd, TermAdd, TermUpdate
@@ -104,7 +108,6 @@ MOST_PAGES = 300
 # The OCR image the worker's pages are read with (the stack stamps its sources' digest):
 # a page read by another is read again.
 OCR_READER = os.environ.get("KNORIA_OCR_READER", "")
-EXTRACT_WORKERS = 8
 
 READ_PROMPT = """이 페이지 이미지에 쓰인 글을 빠짐없이, 쓰인 그대로 옮겨 적어라.
 
@@ -136,11 +139,20 @@ class GraphLoader(Protocol):
 
 
 def batches(segments: list[Segment]) -> list[list[int]]:
+    """The batches the extraction reads, in the segments' order: a segment with no page
+    image alone (it is read and extracted in one call, core.documents.reading), the
+    others together up to BATCH_CHARS and BATCH_SEGMENTS (each page read first)."""
     found: list[list[int]] = []
     current: list[int] = []
     size = 0
     for segment in segments:
         if not segment.text.strip():
+            continue
+        if segment.image_key is None:
+            if current:
+                found.append(current)
+                current, size = [], 0
+            found.append([segment.index])
             continue
         if current and (size + len(segment.text) > BATCH_CHARS or len(current) >= BATCH_SEGMENTS):
             found.append(current)
@@ -180,6 +192,18 @@ def _material_key(document: Document, version: int) -> str:
 
 def _schema_segments_key(document: Document, version: int) -> str:
     return f"{_work_prefix(document, version)}/schema-segments.json"
+
+
+def _read_overview_key(document: Document, version: int) -> str:
+    """Beside the parts: the overview a one-segment document's reading wrote."""
+    return f"{_work_prefix(document, version)}/overview-read.json"
+
+
+def _pages_at_once(event: dict[str, Any]) -> int:
+    """How many of the document's pages are read at once: what its turn was given (the
+    queue's share of the stage's model calls, document_queue.pages_at_once)."""
+    asked = event.get("request", {}).get("pages_at_once")
+    return asked if type(asked) is int and 1 <= asked <= PAGE_WORKERS else PAGE_WORKERS
 
 
 def _failed_key(part_key: str) -> str:
@@ -225,6 +249,9 @@ class DocumentPipeline:
     index_document: Callable[[Document, DocumentAnalysis, list[Segment]], str] | None = None
     # Deletes the vectors of the versions before the one published (DocumentSearch.retire).
     retire_index: Callable[[Document, int], int] | None = None
+    # Reads a text segment (no page image) and extracts it in one call, and, `whole`, its
+    # document's overview (core.documents.reading.read_segment, the model's by default).
+    read_text: Callable[[Segment, dict[str, Any], bool], SegmentReading] | None = None
 
     def _base(self, project_id: str) -> str:
         return self.languages(project_id)[0]
@@ -485,6 +512,7 @@ class DocumentPipeline:
             "unread": sorted(unread),
             "segments": len(segments),
             "reader": reader,
+            "pages_at_once": _pages_at_once(event),
         }
 
     def _segment(self, document: Document, index: int) -> Segment | None:
@@ -541,12 +569,15 @@ class DocumentPipeline:
         )
         cut = batches(segments)
         schema = self._schema_segments(document, event["version"], [i for b in cut for i in b])
+        imaged = {s.index for s in segments if s.image_key is not None}
         return {
             "project_id": document.project_id,
             "document_id": document.id,
             "version": event["version"],
             "batches": [{"number": n, "segments": b} for n, b in enumerate(cut, start=1)],
-            "pages": [i for b in cut for i in b if i not in schema],
+            # A page image is read as a page first; a text segment in its one call.
+            "pages": [i for b in cut for i in b if i not in schema and i in imaged],
+            "pages_at_once": _pages_at_once(event),
         }
 
     def _schema_segments(self, document: Document, version: int, segments: list[int]) -> set[int]:
@@ -607,11 +638,20 @@ class DocumentPipeline:
             load_segment(self.files, document.project_id, document.id, i, document.content_version)
             for i in reference_segments
         ]
-        segments = self._read_pages(document, segments)
-        invoke = self.invoke or bedrock_invoke(
-            self.model_client(), self.model_id, self._base(document.project_id)
-        )
-        pieces = extract_split(segments, ontology_context(snapshot), invoke)
+        if len(segments) == 1 and segments[0].image_key is None:
+            pieces = self._read_text(document, event["version"], segments[0], snapshot)
+            segments = [
+                load_segment(
+                    self.files, document.project_id, document.id, i, document.content_version
+                )
+                for i in reference_segments
+            ]
+        else:
+            segments = self._read_pages(document, segments)
+            invoke = self.invoke or bedrock_invoke(
+                self.model_client(), self.model_id, self._base(document.project_id)
+            )
+            pieces = extract_split(segments, ontology_context(snapshot), invoke)
         known = {c.name for c in snapshot.concepts} if snapshot else set()
         approved = {r.name for r in snapshot.relation_types} if snapshot else set()
         whole = {s.index: s for s in segments}
@@ -663,6 +703,47 @@ class DocumentPipeline:
         self.files.put_json(_failed_key(key), json.dumps({"error": why}, ensure_ascii=False))
         return {"number": event["number"], "entities": 0, "failed": why}
 
+    def _read_text(
+        self,
+        document: Document,
+        version: int,
+        segment: Segment,
+        snapshot: KnowledgeSnapshot | None,
+    ) -> list[Piece]:
+        """A segment with no page image, read and extracted in one call (and, the
+        document's only segment, its overview with it, kept for its publish). One of
+        front matter alone is read by code: no model call."""
+        if segment.document_context.get("source_format") == METADATA_ONLY:
+            page = structural_page(segment)
+            reading = SegmentReading(
+                page=page, pieces=[([segment], Extraction(summary=page.summary))]
+            )
+        else:
+            whole = document.segments == 1
+            read = self.read_text or (
+                lambda s, context, whole: read_segment(
+                    s,
+                    context,
+                    self.model_client().converse,
+                    self.model_id,
+                    whole,
+                    self._base(document.project_id),
+                )
+            )
+            reading = read(segment, ontology_context(snapshot), whole)
+        if reading.overview is not None:
+            self.files.put_json(
+                _read_overview_key(document, version), reading.overview.model_dump_json()
+            )
+        save_segment(
+            self.files,
+            document.project_id,
+            document.id,
+            with_analysis(segment, reading.page),
+            document.content_version,
+        )
+        return reading.pieces
+
     def _read_pages(self, document: Document, segments: list[Segment]) -> list[Segment]:
         """Each page read as a whole, its pictures included; kept with the segment."""
         read = self.page_fn or (
@@ -687,6 +768,23 @@ class DocumentPipeline:
 
         with ThreadPoolExecutor(max_workers=BATCH_SEGMENTS) as pool:
             return list(pool.map(one, segments))
+
+    def _read_overview(self, document: Document, version: int) -> list[OverviewDraft] | None:
+        """The overview a one-segment document's reading wrote, or None to ask for one;
+        [] for one read by code alone (front matter): its overview is its reading."""
+        if document.segments == 1:
+            try:
+                kept = self.files.get_json(_read_overview_key(document, version))
+                return [OverviewDraft.model_validate_json(kept)]
+            except Exception as error:
+                if not missing(error):
+                    raise
+            first = load_segment(
+                self.files, document.project_id, document.id, 0, document.content_version
+            )
+            if first.document_context.get("source_format") == METADATA_ONLY:
+                return []
+        return None
 
     def _overview_reader(self, document: Document) -> OverviewInvoke | None:
         if self.summary_invoke is None:
@@ -795,12 +893,15 @@ class DocumentPipeline:
             for index in range(document.segments)
         ]
         self._save(self._document(event).model_copy(update={"step": "summarize"}))
+        # A one-segment document's overview was read with its segment: no call of its own.
+        read_whole = self._read_overview(document, version)
         overview = summarize_document(
             segments,
             resolved,
             material,
-            self._overview_reader(document),
+            None if read_whole else self._overview_reader(document),
             self._base(document.project_id),
+            drafts=read_whole,
         )
         overview.overview.model = self.model_id if self.summary_invoke else ""
         overview.overview.prompt_version = (
@@ -845,7 +946,9 @@ class DocumentPipeline:
                 else SCHEMA_PARSER_VERSION
             ),
             prompt_version=(
-                PROMPT_VERSION
+                READING_PROMPT_VERSION
+                if any(s.analysis and s.image_key is None for s in segments)
+                else PROMPT_VERSION
                 if any(s.analysis for s in segments)
                 else OVERVIEW_PROMPT_VERSION
                 if self.summary_invoke
@@ -1176,7 +1279,8 @@ class DocumentPipeline:
                         lambda i: self._page({**ids, "version": cut["version"]}, i), cut["pages"]
                     )
                 )
-            with ThreadPoolExecutor(max_workers=EXTRACT_WORKERS) as pool:
+            # As ExtractBatches: a text segment's one call, or a batch of read pages.
+            with ThreadPoolExecutor(max_workers=PAGE_WORKERS) as pool:
                 list(pool.map(lambda b: self._each({**cut, **b}), cut["batches"]))
             self.publish(cut)
         except Exception as error:

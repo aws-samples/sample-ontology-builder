@@ -1,7 +1,7 @@
-"""The analysis queue deployed: an SQS FIFO queue of one message group, so one document is
-analyzed at a time in the order asked (application.documents.document_queue), its
-tickets an atomic counter beside the project records, its turns taken by the
-DocumentQueue state machine (app-stack.ts).
+"""The analysis queue deployed: an SQS FIFO queue whose message groups are its lanes (one
+by default), so one document a lane is analyzed at a time in the order asked
+(application.documents.document_queue), its tickets an atomic counter beside the project
+records, its turns taken by the DocumentQueue state machine (app-stack.ts).
 
 A FIFO queue hands out no message of a group while one of it is taken and not deleted:
 the state machine takes the next only once the document before has ended and its message
@@ -19,7 +19,8 @@ from core.documents.model import Document
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {"SqsDocumentQueue": ("api", "worker")}
 
-# The one message group: the whole stage's documents in one line.
+# A FIFO message group is a lane: its documents one at a time, in order. A document's
+# lane is its ticket's, so lanes fill evenly (KNORIA_DOCUMENT_LANES; 1: one line).
 GROUP = "documents"
 # The counter's item: in the project table, outside every project's partition (no
 # project's erasure, scan or notification reads it).
@@ -29,8 +30,11 @@ BATCH = 10
 
 
 class SqsDocumentQueue:
-    def __init__(self, queue_url: str, table_name: str, dispatcher_arn: str) -> None:
+    def __init__(
+        self, queue_url: str, table_name: str, dispatcher_arn: str, lanes: int = 1
+    ) -> None:
         self._url, self._dispatcher = queue_url, dispatcher_arn
+        self.lanes = max(1, lanes)
         self._sqs = boto3.client("sqs")
         self._sfn = boto3.client("stepfunctions")
         self._table = boto3.resource("dynamodb").Table(table_name)
@@ -69,7 +73,7 @@ class SqsDocumentQueue:
                 {
                     "Id": str(n),
                     "MessageBody": job.model_dump_json(),
-                    "MessageGroupId": GROUP,
+                    "MessageGroupId": f"{GROUP}-{job.ticket % self.lanes}",
                     "MessageDeduplicationId": job.dedupe,
                 }
                 for n, job in enumerate(jobs[at : at + BATCH])
@@ -77,8 +81,9 @@ class SqsDocumentQueue:
             sent = self._sqs.send_message_batch(QueueUrl=self._url, Entries=entries)
             if sent.get("Failed"):
                 raise RuntimeError(f"document queue refused {len(sent['Failed'])} job(s)")
-        if jobs:
-            # Whatever execution takes the queue's next job; one more ends at once.
+        # A turn for each lane the jobs are in: whatever execution takes a lane's next
+        # job; one more ends at once (its lane's job is taken, or none is left).
+        for _ in range(min(self.lanes, len(jobs))):
             self._sfn.start_execution(stateMachineArn=self._dispatcher, input="{}")
 
 

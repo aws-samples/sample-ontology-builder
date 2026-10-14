@@ -24,6 +24,15 @@ MAX_OUTPUT_TOKENS = 128_000
 # What does not fit is split, not cut: a batch is extracted in halves, a page described
 # compactly (core.documents).
 LONG_OUTPUT_TOKENS = 32_000
+# A page's reading, which ends in no extraction (a page image read as a whole: its
+# summary, key information, figures): measured (2026-10-14, Sonnet 5.5, 171 page reads of
+# a synthetic collection) at 1,099 tokens on average, 2,720 at p95, 5,956 at most, none
+# over 8k. One cut is described again compactly (pages.COMPACT). 30 at once reserve some
+# 0.4M of the 6M a minute at it, 1.1M at LONG_OUTPUT_TOKENS.
+PAGE_OUTPUT_TOKENS = 8_000
+# A page image's transcription (its words as written, no compact form to fall back to):
+# measured at 837 at most on synthetic scans; a dense real page writes a few thousand.
+TRANSCRIPTION_TOKENS = 16_000
 # How long a call writing up to LONG_OUTPUT_TOKENS waits for its answer (Converse answers
 # whole, at the end): 32k at 80 tokens a second, well under the speed measured.
 LONG_CALL_READ_S = 420

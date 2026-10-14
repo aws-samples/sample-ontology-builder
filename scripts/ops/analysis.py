@@ -202,7 +202,10 @@ def analyze_document(args: argparse.Namespace) -> None:
         original_key(record), content, record.media_type
     )
     queue = SqsDocumentQueue(
-        settings.document_queue_url, settings.table_name, settings.document_queue_dispatcher_arn
+        settings.document_queue_url,
+        settings.table_name,
+        settings.document_queue_dispatcher_arn,
+        settings.document_lanes,
     )
     record = queued(record, queue.tickets(1)[0])
     documents.put(record)

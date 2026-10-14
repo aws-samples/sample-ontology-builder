@@ -57,7 +57,7 @@ from application.knowledge.translation import Translation
 from application.projects.repository import InMemoryProjectRepository, Project
 from core.analysis import interpret
 from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
-from core.documents import extract, overview, page_tools, pages
+from core.documents import extract, overview, page_tools, pages, reading
 from core.documents.bundle_reading import read_bundle_document
 from core.documents.model import Segment
 from core.documents.prepare import prepare
@@ -707,6 +707,22 @@ def paths(model: str) -> list[Path]:
                 [segment], extract.ontology_context(SNAPSHOT), extract.bedrock_invoke(c, m)
             ),
             tool_input(extract.Extraction.model_validate),
+        ),
+        # A text segment read and extracted in one call; as a whole document, its
+        # overview in the same answer (core.documents.reading).
+        Path(
+            "reading.read_segment",
+            lambda c, m: reading.read_segment(
+                section, extract.ontology_context(SNAPSHOT), c.converse, m
+            ),
+            tool_input(reading.Reading.model_validate, name=reading.TOOL),
+        ),
+        Path(
+            "reading.read_segment (whole document)",
+            lambda c, m: reading.read_segment(
+                table, extract.ontology_context(SNAPSHOT), c.converse, m, whole=True
+            ),
+            tool_input(reading.WholeReading.model_validate, name=reading.TOOL),
         ),
         Path(
             "overview.summarize",

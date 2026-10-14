@@ -287,7 +287,34 @@ def app(settings, connector, profiler, warehouse, source_queries, model):
         built.state.document_starter._pipeline.summary_invoke = None
         built.state.document_starter._pipeline.render_office = None
         built.state.document_starter._pipeline.index_document = None
+        built.state.document_starter._pipeline.read_text = faked_reading(
+            built.state.document_starter._pipeline
+        )
     return built
+
+
+@pytest.fixture
+def reading_fake():
+    """What fakes a pipeline's text-segment reading from its page_fn and invoke."""
+    return faked_reading
+
+
+def faked_reading(pipeline):
+    """A text segment's one call, as the tests' fakes answer it: the page as the
+    pipeline's `page_fn` reads it, the extraction as its `invoke` answers it (read when
+    called, so a test replacing either is read)."""
+    from core.documents.extract import Extraction, payload
+    from core.documents.reading import SegmentReading
+
+    def read(segment, context, whole):
+        if pipeline.page_fn is None or pipeline.invoke is None:
+            raise RuntimeError("a test reading a document fakes its page_fn and invoke")
+        page = pipeline.page_fn(segment, None)
+        response = pipeline.invoke(payload([segment], context))
+        [answer] = [b["toolUse"]["input"] for b in response["output"]["message"]["content"]]
+        return SegmentReading(page=page, pieces=[([segment], Extraction.model_validate(answer))])
+
+    return read
 
 
 @pytest.fixture

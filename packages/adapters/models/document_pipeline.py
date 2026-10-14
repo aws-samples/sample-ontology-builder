@@ -10,7 +10,7 @@ from botocore.config import Config
 
 from adapters.models.bedrock import model_client
 from application.documents.document_pipeline import READ_PROMPT, ReadFn
-from core.bedrock import LONG_CALL_READ_S, LONG_OUTPUT_TOKENS
+from core.bedrock import LONG_CALL_READ_S, TRANSCRIPTION_TOKENS
 from core.documents.images import image_content
 from core.documents.overview import Invoke, bedrock_overview
 from core.untrusted import BLOCK
@@ -38,7 +38,7 @@ def read_with_bedrock(model_id: str) -> ReadFn:
                     ],
                 }
             ],
-            inferenceConfig={"maxTokens": LONG_OUTPUT_TOKENS},
+            inferenceConfig={"maxTokens": TRANSCRIPTION_TOKENS},
         )
         blocks = response["output"]["message"]["content"]
         text = "\n".join(b["text"] for b in blocks if "text" in b).strip()

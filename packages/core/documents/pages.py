@@ -18,7 +18,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
-from core.bedrock import LONG_OUTPUT_TOKENS
+from core.bedrock import PAGE_OUTPUT_TOKENS
 from core.documents.images import image_content
 from core.documents.model import (
     Figure,
@@ -85,7 +85,7 @@ terms as they are.
 """
 
 
-# A page whose description was cut at LONG_OUTPUT_TOKENS is described again in this short
+# A page whose description was cut at PAGE_OUTPUT_TOKENS is described again in this short
 # form, within COMPACT_TOKENS: what matters most of it, not all of it.
 COMPACT = """Your description of this page was longer than an answer may be, and was cut.
 Describe it again, compactly: a summary of at most 3 sentences; at most 30
@@ -224,7 +224,7 @@ def _analyze_page(
                 "tools": tools,
                 "toolChoice": {"auto": {}} if can_inspect else {"tool": {"name": "record_page"}},
             },
-            inferenceConfig={"maxTokens": COMPACT_TOKENS if cut else LONG_OUTPUT_TOKENS},
+            inferenceConfig={"maxTokens": COMPACT_TOKENS if cut else PAGE_OUTPUT_TOKENS},
         )
         blocks = response["output"]["message"]["content"]
         if response.get("stopReason") == "max_tokens":

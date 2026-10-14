@@ -579,3 +579,12 @@ def test_documents_wait_one_behind_another_in_the_order_asked(service):
     assert document(service.documents.get("p", "d2"), late).status == "processing"
     queue.send(jobs)
     assert order == ["d1", "d2", "d3"] and queue.serving() == 3
+
+
+def test_lanes_share_the_stage_s_model_calls_so_no_more_are_made_at_once():
+    from application.documents.document_queue import MODEL_CALLS_AT_ONCE, pages_at_once
+
+    assert MODEL_CALLS_AT_ONCE == 30
+    assert [pages_at_once(n) for n in (1, 2, 4, 8, 30, 40)] == [30, 15, 7, 3, 1, 1]
+    for lanes in range(1, 31):
+        assert lanes * pages_at_once(lanes) <= MODEL_CALLS_AT_ONCE
