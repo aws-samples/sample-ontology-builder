@@ -47,7 +47,7 @@ from application.documents.document_store import (
     original_key,
 )
 from application.documents.knowledge_input import capture_basis
-from application.knowledge.change_evidence import save as save_change_evidence
+from application.knowledge.change_evidence import store as store_evidence
 from application.knowledge.change_store import ChangeBusy, ChangeRepository, new_change_set
 from application.knowledge.knowledge_store import KnowledgeRepository, load_snapshot
 from core.documents.bundle import INSPECT_BYTES, Stored, bounded, digest, inspect, listing
@@ -890,12 +890,6 @@ class Collections:
                 change_id += f"-{item.version}"
                 existing = self.changes.get(project, change_id)
             if existing is None:
-                save_change_evidence(
-                    self.artifacts,
-                    project,
-                    change_id,
-                    {i: refs for i, (_, refs) in enumerate(group)},
-                )
                 change = new_change_set(
                     project,
                     [c for c, _ in group],
@@ -903,10 +897,11 @@ class Collections:
                     author=item.created_by,
                     base_version=snapshot.version if snapshot else 0,
                     origin=origin,
-                    evidence=list(dict.fromkeys(e for _, refs in group for e in refs[:24])),
-                    evidence_by_change={i: refs[:24] for i, (_, refs) in enumerate(group)},
+                    evidence_by_change={i: refs for i, (_, refs) in enumerate(group)},
                 )
-                self.changes.put(change.model_copy(update={"id": change_id}))
+                self.changes.put(
+                    store_evidence(self.artifacts, change.model_copy(update={"id": change_id}))
+                )
             ids.append(change_id)
         self.records.put_import(
             item.model_copy(

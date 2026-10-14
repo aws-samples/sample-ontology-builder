@@ -37,11 +37,13 @@
       "adapters.persistence.knowledge_store:DynamoKnowledgeRepository": [
         "dynamodb DeleteItem",
         "dynamodb PutItem",
-        "dynamodb UpdateItem"
+        "dynamodb UpdateItem",
+        "dynamodb TransactWriteItems"
       ],
       "adapters.persistence.document_store:DynamoDocumentRepository": [
         "dynamodb DeleteItem",
-        "dynamodb UpdateItem"
+        "dynamodb UpdateItem",
+        "dynamodb TransactWriteItems"
       ],
       "adapters.persistence.document_store:S3DocumentFiles": [
         "s3 GetObjectVersion",
@@ -115,7 +117,8 @@
       ],
       "adapters.persistence.knowledge_store:DynamoKnowledgeRepository": [
         "dynamodb DeleteItem",
-        "dynamodb UpdateItem"
+        "dynamodb UpdateItem",
+        "dynamodb TransactWriteItems"
       ]
     },
     "own": [
@@ -146,7 +149,11 @@
       ],
       "adapters.persistence.document_store:DynamoDocumentRepository": [
         "dynamodb UpdateItem",
-        "dynamodb DeleteItem"
+        "dynamodb DeleteItem",
+        "dynamodb TransactWriteItems"
+      ],
+      "adapters.persistence.knowledge_store:DynamoKnowledgeRepository": [
+        "dynamodb TransactWriteItems"
       ],
       "adapters.persistence.document_store:S3DocumentFiles": [
         "s3 GetObjectVersion",
@@ -234,11 +241,13 @@
       "adapters.persistence.knowledge_store:DynamoKnowledgeRepository": [
         "dynamodb DeleteItem",
         "dynamodb PutItem",
-        "dynamodb UpdateItem"
+        "dynamodb UpdateItem",
+        "dynamodb TransactWriteItems"
       ],
       "adapters.persistence.document_store:DynamoDocumentRepository": [
         "dynamodb DeleteItem",
-        "dynamodb UpdateItem"
+        "dynamodb UpdateItem",
+        "dynamodb TransactWriteItems"
       ],
       "adapters.persistence.document_store:S3DocumentFiles": [
         "s3 GetObjectVersion",

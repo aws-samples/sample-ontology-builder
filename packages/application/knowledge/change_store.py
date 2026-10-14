@@ -36,6 +36,7 @@ class ChangeSet(BaseModel):
     # a term already in use). Kept with the decision rather than losing them in a diff.
     evidence: list[str] = []
     evidence_by_change: dict[int, list[str]] = {}
+    evidence_key: str = Field(default="", exclude_if=lambda value: not value)
     # A read-time qualification of legacy previews; full source lists are separate.
     evidence_complete: bool = Field(default=True, exclude=True)
 

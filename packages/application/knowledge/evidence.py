@@ -261,11 +261,10 @@ def apply(
             result = carry(result, after)
             target = target_of(change)
             if target and target in values and defines(change):
-                # An existing concept.add is a no-op in the editor. A conflicting
-                # description is not corroboration merely because the name matches.
-                matches = not (
-                    change.kind == "concept.add"
-                    and values[target] != digest(change.description.strip())
+                # A full editor form repeats unchanged fields. Only an actual
+                # definition change establishes authorship; retain is explicit.
+                matches = declares(change, after) and (
+                    document_derived or old_values.get(target) != values[target]
                 )
                 if matches:
                     refs = references(change_set, index) if document_derived else []

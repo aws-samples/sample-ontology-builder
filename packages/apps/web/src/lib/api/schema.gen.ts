@@ -3038,6 +3038,11 @@ export interface components {
             evidence_by_change: {
                 [key: string]: string[];
             };
+            /**
+             * Evidence Key
+             * @default
+             */
+            evidence_key: string;
         };
         /**
          * ChangeSource
@@ -9013,6 +9018,8 @@ export interface components {
              * @enum {string}
              */
             state: "available" | "withdrawn" | "excluded" | "missing" | "unverified";
+            /** Missing Part */
+            missing_part?: ("original" | "analysis") | null;
         };
         /** SourcesPage */
         SourcesPage: {

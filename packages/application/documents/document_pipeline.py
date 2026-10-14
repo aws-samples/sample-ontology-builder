@@ -34,6 +34,7 @@ from application.documents.document_store import (
     save_segment,
 )
 from application.documents.knowledge_input import input_snapshot, save_input
+from application.knowledge.change_evidence import store as store_evidence
 from application.knowledge.change_store import ChangeBusy, ChangeRepository, new_change_set
 from application.knowledge.knowledge_store import KnowledgeRepository, load_snapshot
 from application.projects.repository import STORED_LANGUAGES
@@ -1243,7 +1244,7 @@ class DocumentPipeline:
                 evidence=list(dict.fromkeys(p for refs in evidence.values() for p in refs)),
                 evidence_by_change=evidence,
             )
-            self.changes.put(proposal)
+            self.changes.put(store_evidence(self.artifacts, proposal))
             ids.append(proposal.id)
         # Replacement happens only after every new choice was written, and never
         # overwrites a set another request is deciding.

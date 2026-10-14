@@ -535,7 +535,14 @@ def delete_document(
         raise HTTPException(409, "분석 중인 문서는 지울 수 없습니다.")
     if request.app.state.source_context.uses_document(project_id, document_id):
         raise HTTPException(409, "연결 설명 자료에서 사용 중인 문서입니다.")
-    document = documents.withdraw(document)
+    try:
+        document = documents.withdraw(document)
+    except DocumentBusy as busy:
+        raise coded(
+            409,
+            DocumentBusy.code,
+            "문서가 다른 요청에서 변경되었습니다. 다시 확인한 뒤 삭제하세요.",
+        ) from busy
     # Before its files: each version's ledger of its vectors is among them.
     request.app.state.document_search.forget(document)
     files.delete_prefix(document_prefix(project_id, document_id))

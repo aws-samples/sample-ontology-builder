@@ -10,13 +10,20 @@ from pydantic import BaseModel
 
 from application.artifacts import ArtifactStore
 from application.documents.collection_store import CollectionRepository
-from application.documents.document_store import DocumentFiles, DocumentRepository, analysis_key
+from application.documents.document_store import (
+    DocumentFiles,
+    DocumentRepository,
+    analysis_key,
+    original_key,
+)
 from application.knowledge import evidence
 from application.knowledge.change_store import ChangeRepository, ChangeSet
 from application.knowledge.knowledge_store import (
     KnowledgeRepository,
     KnowledgeVersion,
+    load_snapshot,
 )
+from core.knowledge.edit import EditError, apply_changes
 from core.knowledge.model import STORED, KnowledgeSnapshot
 from core.outside_errors import error_code
 
@@ -29,6 +36,7 @@ class SourceState(BaseModel):
     name: str = ""
     analysis_version: int | None = None
     state: Literal["available", "withdrawn", "excluded", "missing", "unverified"]
+    missing_part: Literal["original", "analysis"] | None = None
 
 
 class DefinitionEvidence(BaseModel):
@@ -56,9 +64,16 @@ class EvidenceReport(BaseModel):
 
 
 class EvidenceUnavailable(ValueError):
-    def __init__(self, change: str, index: int, sources: list[SourceState]) -> None:
-        super().__init__("이 변경을 뒷받침하는 원문을 확인할 수 없습니다. 근거를 다시 검토하세요.")
+    def __init__(
+        self, change: str, index: int, sources: list[SourceState], *, incomplete: bool = False
+    ) -> None:
+        super().__init__(
+            "전체 근거 기록을 확인할 수 없습니다. 제안을 다시 생성한 뒤 검토하세요."
+            if incomplete
+            else "이 변경을 뒷받침하는 원문을 확인할 수 없습니다. 근거를 다시 검토하세요."
+        )
         self.change, self.index, self.sources = change, index, sources
+        self.incomplete = incomplete
 
 
 @dataclass
@@ -211,6 +226,37 @@ class EvidenceReview:
                 complete, gap = False, True
                 continue
             historical_meanings = evidence.meanings(historical)
+            # Old web forms also repeated the whole definition. Replay in order:
+            # a manual no-op after a document's edit in the same batch is not authorship.
+            personal_changes: set[tuple[str, int]] | None = set()
+            if any(
+                not s.origin.startswith(("document:", "collection:")) for s, _, _, _ in relevant
+            ):
+                parent = versions.get(item.base_version)
+                if parent is None or parent.project_id != version.project_id:
+                    personal_changes = None
+                else:
+                    try:
+                        shadow = load_snapshot(self.artifacts, parent)
+                        for change_set in sets:
+                            if change_set is None:
+                                raise EditError("Missing decision")
+                            for index, edit in enumerate(change_set.changes):
+                                after = apply_changes(shadow, [edit])
+                                target = evidence.target_of(edit)
+                                if target and evidence.meanings(shadow).get(
+                                    target
+                                ) != evidence.meanings(after).get(target):
+                                    personal_changes.add((change_set.id, index))
+                                shadow = after
+                    except KeyError, EditError:
+                        personal_changes = None
+                    except Exception as error:
+                        if error_code(error) not in ("NoSuchKey", "404"):
+                            raise
+                        personal_changes = None
+                if personal_changes is None:
+                    complete = False
             expanded: dict[str, ChangeSet] = {}
             for change_set, index, edit, target in relevant:
                 if target in closed or not evidence.declares(edit, historical):
@@ -222,9 +268,17 @@ class EvidenceReview:
                     expanded[change_set.id] = self.expanded(change_set)
                 change_set = expanded[change_set.id]
                 document = change_set.origin.startswith(("document:", "collection:"))
+                if (
+                    not document
+                    and personal_changes is not None
+                    and (change_set.id, index) not in personal_changes
+                ):
+                    continue
                 ownership = (
                     "unknown"
-                    if gap or (document and not change_set.evidence_complete)
+                    if gap
+                    or (document and not change_set.evidence_complete)
+                    or (not document and personal_changes is None)
                     else "document"
                     if document
                     else "person"
@@ -344,6 +398,18 @@ class EvidenceReview:
                     strict=True,
                 )
             )
+            originals = {
+                id: (original_key(document), document.file_version)
+                for id in ids
+                if (document := documents.get(id)) is not None
+            }
+            original_present = dict(
+                zip(
+                    originals,
+                    pool.map(lambda value: self.files.stat(*value) is not None, originals.values()),
+                    strict=True,
+                )
+            )
         found = []
         for reference in references:
             match = matches[reference]
@@ -379,7 +445,9 @@ class EvidenceReview:
                     source.state = "excluded"
             wanted = number or document.analysis_version
             if source.state == "available":
-                if (
+                if not original_present.get(id):
+                    source.state, source.missing_part = "missing", "original"
+                elif (
                     wanted is None
                     or document.analysis_version is None
                     or wanted > document.analysis_version
@@ -388,7 +456,7 @@ class EvidenceReview:
                 else:
                     key = analysis_key(project, id, wanted)
                     if not present.get(key):
-                        source.state = "missing"
+                        source.state, source.missing_part = "missing", "analysis"
             found.append(source)
         return found
 
@@ -399,8 +467,12 @@ class EvidenceReview:
                 continue
             for index in range(len(change.changes)):
                 sources = self.sources(change.project_id, evidence.references(change, index))
-                if not any(source.state == "available" for source in sources):
-                    raise EvidenceUnavailable(change.id, index, sources)
+                if not change.evidence_complete or not any(
+                    source.state == "available" for source in sources
+                ):
+                    raise EvidenceUnavailable(
+                        change.id, index, sources, incomplete=not change.evidence_complete
+                    )
         return expanded
 
     def report(self, version: KnowledgeVersion) -> EvidenceReport:

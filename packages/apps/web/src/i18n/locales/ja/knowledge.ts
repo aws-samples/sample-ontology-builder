@@ -3,6 +3,7 @@ import type ko from '../ko/knowledge';
 
 export default {
   evidence: {
+    analysisMissing: '分析結果なし',
     unknownSource: '出典の確認が必要',
     analysis: '分析 v{{version}}',
     title: '原文の根拠を確認',

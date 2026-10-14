@@ -253,6 +253,7 @@ def checked_sources(review: EvidenceReview, sets: list[ChangeSet]) -> list[Chang
             str(error),
             change_id=error.change,
             change_index=error.index,
+            evidence_incomplete=error.incomplete,
             sources=[s.model_dump() for s in error.sources],
         ) from error
 
