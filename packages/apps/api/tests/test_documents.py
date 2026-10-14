@@ -161,6 +161,9 @@ def test_all_definitions_survive_and_competing_choices_cannot_be_applied_togethe
     from core.documents.extract import ExtractedStatement, Extraction, Quote
     from core.documents.reading import SegmentReading
 
+    summaries = []
+    invented = "요약에만 있고 원문에는 없는 문장이다."
+
     def read(segment, context, whole):
         meaning = (
             "AU는 최근 30일 로그인한 사용자다."
@@ -168,7 +171,7 @@ def test_all_definitions_survive_and_competing_choices_cannot_be_applied_togethe
             else "AU는 최근 7일 로그인한 사용자다."
         )
         return SegmentReading(
-            page=PageAnalysis(summary=meaning),
+            page=PageAnalysis(summary=f"{meaning} {invented}"),
             pieces=[
                 (
                     [segment],
@@ -187,7 +190,42 @@ def test_all_definitions_survive_and_competing_choices_cannot_be_applied_togethe
             ],
         )
 
-    app.state.document_starter._pipeline.read_text = read
+    def summary(body):
+        summaries.append(body)
+        sections = body["sections"]
+        assert all("text" not in section for section in sections)
+        findings = [
+            {
+                "text": section["statements"][0]["text"],
+                "quote": {
+                    "segment": section["segment"],
+                    "quote": section["statements"][0]["quote"],
+                },
+            }
+            for section in sections[:2]
+        ]
+        findings.append({"text": invented, "quote": {"segment": 0, "quote": invented}})
+        return {
+            "output": {
+                "message": {
+                    "content": [
+                        {
+                            "toolUse": {
+                                "input": {
+                                    "document_type": "정의 비교",
+                                    "purpose": "서로 다른 기간 정의 확인",
+                                    "findings": findings,
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+
+    pipeline = app.state.document_starter._pipeline
+    pipeline.read_text = read
+    pipeline.summary_invoke = summary
     body = (
         "# A\nAU는 최근 7일 로그인한 사용자다.\n\n"
         "# B\nAU는 최근 30일 로그인한 사용자다.\n\n"
@@ -202,6 +240,10 @@ def test_all_definitions_survive_and_competing_choices_cannot_be_applied_togethe
         f"/projects/{project_id}/documents/{document}/analysis", headers=as_user("alice")
     ).json()
     assert len([s for s in analysis["statements"] if s["term"] == "AU"]) == 3
+    assert len(summaries) == 1
+    assert len(analysis["overview"]["findings"]) == 2
+    assert analysis["overview"]["issues"]
+    assert all(finding["text"] != invented for finding in analysis["overview"]["findings"])
     waiting = [
         c
         for c in app.state.knowledge_changes.pending(project_id)
@@ -252,6 +294,20 @@ def test_all_definitions_survive_and_competing_choices_cannot_be_applied_togethe
         next(t for t in snapshot.terms if t.term == "AU").meaning == seven.changes[0].term.meaning
     )
     assert app.state.knowledge_changes.get(project_id, thirty.id).status == "pending"
+    deleted = client.delete(
+        f"/projects/{project_id}/documents/{document}", headers=as_user("alice")
+    )
+    assert deleted.status_code == 204
+    report = client.get(root + "/evidence", headers=as_user("alice")).json()
+    reviewed = next(item for item in report["definitions"] if item["target"] == "term:au")
+    assert reviewed["status"] == "needs_review" and reviewed["available"] == 0
+    assert {source["state"] for source in reviewed["sources"]} == {"withdrawn"}
+    assert {source["analysis_version"] for source in reviewed["sources"]} == {1}
+    unavailable = client.post(
+        root + "/impact", json={"applies": [thirty.id], "run": False}, headers=as_user("alice")
+    )
+    assert unavailable.status_code == 422
+    assert unavailable.json()["detail"]["code"] == "knowledge.evidence_unavailable"
 
 
 def test_a_document_is_analyzed_into_assertions_with_their_words(app, client, project_id, as_user):

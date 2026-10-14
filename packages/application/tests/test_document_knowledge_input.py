@@ -170,6 +170,60 @@ def test_new_attempt_takes_a_new_basis_but_prepare_retry_keeps_the_old_one(world
     assert pipeline.documents.get("p", "doc").knowledge_basis.version == 2
 
 
+def test_dynamic_waves_keep_the_admitted_knowledge_while_other_documents_join_and_finish(world):
+    from application.documents.document_queue import InMemoryModelCalls
+
+    pipeline, document = world
+    pipeline.files.write(
+        original_key(document),
+        "\n\n".join(f"# Section {i}\nSection {i} content." for i in range(70)).encode(),
+        "text/markdown",
+    )
+    publish(pipeline, 1)
+    job = enqueue(pipeline, document)
+    publish(pipeline, 2)
+    event = begin(pipeline, job)
+    event["request"]["pages_at_once"] = 3
+    prepared = pipeline.prepare(event)
+    batches = pipeline.batches({**event, **prepared})["batches"]
+    assert len(batches) == 70
+    calls = InMemoryModelCalls()
+    pipeline.calls = calls
+    calls.reserve("other", 3)
+    read = pipeline.read_text
+    contexts = []
+
+    def reading(segment, context, whole):
+        contexts.append([concept["name"] for concept in context["concepts"]])
+        return read(segment, context, whole)
+
+    pipeline.read_text = reading
+    cursor, widths, results = 0, [], []
+    while True:
+        wave = pipeline.wave({**event, "items": batches, "cursor": cursor})
+        widths.append(wave["width"])
+        for batch in wave["items"]:
+            results.append(pipeline.extract({**event, "version": prepared["version"], **batch}))
+        cursor = wave["cursor"]
+        if len(widths) == 1:
+            calls.release("other")
+            publish(pipeline, 3)
+        elif len(widths) == 2:
+            for index in range(7):
+                calls.reserve(f"new-{index}", 3)
+            publish(pipeline, 4)
+        if wave["done"]:
+            break
+    assert widths == [3, 30, 9]
+    assert contexts == [["epoch_1"]] * 70
+    assert len({result["number"] for result in results}) == 70
+    pipeline.publish({**event, "version": prepared["version"], "batches": results})
+    analysis = load_analysis(pipeline.files, "p", "doc", prepared["version"])
+    receipt = json.loads(pipeline.files.get_json(input_key("p", "doc", prepared["version"])))
+    assert analysis.knowledge_version == receipt["knowledge_version"] == 1
+    assert pipeline.knowledge.active("p").version == 4
+
+
 def test_missing_pinned_version_never_falls_forward_to_active_knowledge(world):
     pipeline, document = world
     first = publish(pipeline, 1)
