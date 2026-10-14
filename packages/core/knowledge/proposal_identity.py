@@ -33,12 +33,14 @@ def prose(value: str) -> str:
     index = 0
     while index < len(text):
         quote = text[index]
-        # Prefixes such as b'...' and r'...' are literals too. An unmatched apostrophe
-        # makes the whole comparison exact instead of guessing that it is prose.
         if quote not in "'\"`":
             plain.append(quote)
             index += 1
             continue
+        # A word-adjacent opener may be a possessive, contraction or literal prefix.
+        # Guessing its pair can put real quoted code into the prose being collapsed.
+        if quote == "'" and index > 0 and (text[index - 1].isalnum() or text[index - 1] == "_"):
+            return text
         pieces.append(_SPACE.sub(" ", "".join(plain)))
         plain = []
         end = index + 1
@@ -47,6 +49,13 @@ def prose(value: str) -> str:
                 end += 2
                 continue
             if text[end] == quote:
+                # A possessive inside a quote is not a reliable closing delimiter.
+                if (
+                    quote == "'"
+                    and end + 1 < len(text)
+                    and (text[end + 1].isalnum() or text[end + 1] == "_")
+                ):
+                    return text
                 break
             end += 1
         if end >= len(text):
