@@ -107,6 +107,7 @@ function review(): ContextReview {
     ],
     terms: [],
     term_definitions: {},
+    term_alternatives: {},
     counts: { exact: 9 },
     accepted: 9,
     open_conflicts: 0,

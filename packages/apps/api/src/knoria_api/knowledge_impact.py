@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from application.knowledge.change_review import ReviewConflict, conflicting_writes
 from application.knowledge.change_store import ChangeRepository
-from application.knowledge.knowledge_store import load_snapshot
+from application.knowledge.knowledge_store import load_snapshot, prepare_snapshot
 from application.projects.access import require_whole_data
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import QuestionRepository
@@ -160,6 +160,7 @@ def impact(
         after = apply_changes(before, [*together, *body.changes])
     except EditError as error:
         raise HTTPException(422, str(error)) from error
+    after = prepare_snapshot(after, before)
 
     found = reached(before, after)
     asked = _asked(questions, project_id)

@@ -11918,6 +11918,17 @@
       "title": "Term Definitions",
       "default": {}
      },
+     "term_alternatives": {
+      "additionalProperties": {
+       "items": {
+        "$ref": "#/components/schemas/TermChoice"
+       },
+       "type": "array"
+      },
+      "type": "object",
+      "title": "Term Alternatives",
+      "default": {}
+     },
      "counts": {
       "additionalProperties": {
        "type": "integer"

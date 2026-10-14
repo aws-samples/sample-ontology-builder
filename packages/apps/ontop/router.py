@@ -22,6 +22,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TABLE = os.environ["KNORIA_TABLE_NAME"]
@@ -60,19 +62,36 @@ PROPERTIES = "\n".join(
 
 
 class Served:
-    def __init__(self, project: str, version: int, port: int, process: subprocess.Popen):
+    def __init__(self, project: str, version: int, reservation, process: subprocess.Popen):
         self.project = project
         self.version = version
-        self.port = port
+        self.reservation = reservation
+        self.port = reservation.port
+        self.folder = f"{KNOWLEDGE}/{project}/v{version:04d}-{self.port}-{reservation.generation}"
         self.process = process
         self.used = time.monotonic()
+        self.leases = 0
+        self.retired = False
+        self.stopped = False
+        self.stop_lock = threading.Lock()
 
 
 served: dict[tuple[str, int], Served] = {}
 guard = threading.Lock()
-starting: dict[tuple[str, int], threading.Lock] = {}
+# Serializes starts/evictions, while request completion only needs guard.
+starting = threading.Lock()
 # A project's active version as last read, and when (monotonic).
 active: dict[str, tuple[int, float]] = {}
+
+
+@dataclass(frozen=True)
+class Reservation:
+    port: int
+    generation: int
+
+
+class EngineBusy(RuntimeError):
+    pass
 
 
 class PortPool:
@@ -80,22 +99,25 @@ class PortPool:
 
     def __init__(self):
         self.free = list(range(8101, 9000))
-        self.used = set()
+        self.used = {}
+        self.generation = 0
         self.lock = threading.Lock()
 
-    def __next__(self):
+    def acquire(self):
         with self.lock:
             if not self.free:
                 raise RuntimeError("No Ontop port is available")
             port = heapq.heappop(self.free)
-            self.used.add(port)
-            return port
+            self.generation += 1
+            reservation = Reservation(port, self.generation)
+            self.used[port] = reservation
+            return reservation
 
-    def release(self, port):
+    def release(self, reservation):
         with self.lock:
-            if port in self.used:
-                self.used.remove(port)
-                heapq.heappush(self.free, port)
+            if self.used.get(reservation.port) == reservation:
+                del self.used[reservation.port]
+                heapq.heappush(self.free, reservation.port)
 
 
 ports = PortPool()
@@ -174,10 +196,11 @@ def wait_until_listening(port: int, process: subprocess.Popen) -> None:
 
 
 def start(project: str, version: int) -> Served:
-    port = next(ports)
+    reservation = ports.acquire()
+    port = reservation.port
     # A folder of its own: a process stopped later removes its own files, never those
     # of another serving the same version.
-    folder = f"{KNOWLEDGE}/{project}/v{version:04d}-{port}"
+    folder = f"{KNOWLEDGE}/{project}/v{version:04d}-{port}-{reservation.generation}"
     process = None
     try:
         os.makedirs(folder, exist_ok=True)
@@ -210,13 +233,13 @@ def start(project: str, version: int) -> Served:
         )
         wait_until_listening(port, process)
         log(f"serving {project} v{version} on {port}")
-        return Served(project, version, port, process)
+        return Served(project, version, reservation, process)
 
     except BaseException:
         if process is not None:
             _terminate(process)
         shutil.rmtree(folder, ignore_errors=True)
-        ports.release(port)
+        ports.release(reservation)
         raise
 
 
@@ -231,40 +254,74 @@ def _terminate(process):
 
 
 def stop(old: Served) -> None:
-    _terminate(old.process)
-    shutil.rmtree(f"{KNOWLEDGE}/{old.project}/v{old.version:04d}-{old.port}", ignore_errors=True)
-    ports.release(old.port)
-    log(f"stopped {old.project} v{old.version}")
+    # One shutdown per generation. A late duplicate cannot remove a newer folder or
+    # return the port that a newer process now owns.
+    with old.stop_lock:
+        with guard:
+            if old.stopped:
+                return
+            if old.leases:
+                raise EngineBusy("Ontop engine is serving a request")
+            old.retired = True
+        _terminate(old.process)
+        shutil.rmtree(old.folder, ignore_errors=True)
+        ports.release(old.reservation)
+        with guard:
+            old.stopped = True
+            key = (old.project, old.version)
+            if served.get(key) is old:
+                served.pop(key)
+        log(f"stopped {old.project} v{old.version}")
 
 
-def endpoint(project: str, version: int | None = None) -> Served:
-    """The live process for the project's `version` (None: its active one), started when
-    there is none."""
+def _acquire(project: str, version: int) -> Served:
+    key = (project, version)
+    with guard:
+        current = served.get(key)
+        if current and not current.retired and current.process.poll() is None:
+            current.leases += 1
+            current.used = time.monotonic()
+            return current
+    with starting:
+        with guard:
+            current = served.get(key)
+            if current and not current.retired and current.process.poll() is None:
+                current.leases += 1
+                current.used = time.monotonic()
+                return current
+            if current and current.leases:
+                raise EngineBusy("Previous Ontop request has not finished")
+            old = current
+            if old is None and len(served) >= MOST:
+                idle = [s for s in served.values() if not s.leases]
+                if not idle:
+                    raise EngineBusy("All Ontop engines are serving requests")
+                old = min(idle, key=lambda s: s.used)
+            if old:
+                old.retired = True
+        if old:
+            stop(old)
+        fresh = start(project, version)
+        with guard:
+            fresh.leases = 1
+            served[key] = fresh
+        return fresh
+
+
+@contextmanager
+def endpoint(project: str, version: int | None = None):
+    """Lease the exact engine through forwarding AND reading the response body."""
     if version is None:
         version = wanted_version(project)
     else:
         check_version(project, version)
-    key = (project, version)
-    with guard:
-        lock = starting.setdefault(key, threading.Lock())
-    with lock:
-        current = served.get(key)
-        if current and current.process.poll() is None:
-            current.used = time.monotonic()
-            return current
-        fresh = start(project, version)
+    target = _acquire(project, version)
+    try:
+        yield target
+    finally:
         with guard:
-            served[key] = fresh
-            idle = sorted(served.items(), key=lambda s: s[1].used)
-            evicted = [s for k, s in idle[: max(0, len(served) - MOST)] if k != key]
-            for old in evicted:
-                served.pop((old.project, old.version), None)
-        if evicted:
-            log(f"evicted {', '.join(f'{o.project} v{o.version}' for o in evicted)}")
-        for old in [*evicted, *([current] if current else [])]:
-            if old is not fresh:
-                stop(old)
-        return fresh
+            target.leases -= 1
+            target.used = time.monotonic()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -288,16 +345,20 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(400, "version must be a positive integer")
             return
         try:
-            target = endpoint(project, int(asked) if asked else None)
-            request = urllib.request.Request(
-                f"http://127.0.0.1:{target.port}/ontop/reformulate",
-                data=urllib.parse.urlencode({"query": query}).encode(),
-                headers={"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"},
-            )
-            with urllib.request.urlopen(request, timeout=55) as response:
-                status, payload = response.status, response.read()
-        except urllib.error.HTTPError as error:
-            status, payload = error.code, error.read()
+            with endpoint(project, int(asked) if asked else None) as target:
+                request = urllib.request.Request(
+                    f"http://127.0.0.1:{target.port}/ontop/reformulate",
+                    data=urllib.parse.urlencode({"query": query}).encode(),
+                    headers={"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"},
+                )
+                try:
+                    with urllib.request.urlopen(request, timeout=55) as response:
+                        status, payload = response.status, response.read()
+                except urllib.error.HTTPError as error:
+                    with error:
+                        status, payload = error.code, error.read()
+        except EngineBusy as error:
+            status, payload = 503, str(error).encode()
         except Exception as error:  # reported to the caller, who says it did not answer
             status, payload = 502, f"{type(error).__name__}: {error}".encode()
         self.send_response(status)

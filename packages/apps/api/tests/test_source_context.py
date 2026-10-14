@@ -97,6 +97,87 @@ def approved(client, as_user, project, view, *, term=True):
     return call(client, as_user, "post", path + "/confirm", version=selected["draft"]["version"])
 
 
+@pytest.mark.parametrize("different", [True, False])
+def test_term_selection_publishes_only_its_definition_scope_and_normalized_synonyms(
+    app, client, as_user, project, different
+):
+    from core.source_context.model import Claim
+
+    view = attach(app, client, as_user, project)
+    service = app.state.source_context
+    draft = service.get(project, view["draft"]["id"])
+    ref = draft.material_refs[0]
+    material = service.material(project, ref)
+    collections = {c.name: c.id for c in material.collections}
+    a, b = collections["sales_txn"], collections["user_mst"]
+    citation = material.claims[0].citation
+    claims = [
+        Claim(
+            id="term-a",
+            collection=a,
+            kind="term",
+            term="Clients",
+            description="Definition A",
+            synonyms=["Customer"],
+            citation=citation.model_copy(update={"quote": "Definition A"}),
+        ),
+        Claim(
+            id="term-b",
+            collection=b,
+            kind="term",
+            term="Clients",
+            description="Definition B" if different else "Definition A",
+            synonyms=["customer"],
+            citation=citation.model_copy(update={"quote": "Definition B", "segment": 1}),
+        ),
+    ]
+    service.files.put_json(
+        material_key(project, ref),
+        material.model_copy(update={"claims": [*material.claims, *claims]}).model_dump_json(),
+    )
+    root = f"/projects/{project}"
+    call(
+        client,
+        as_user,
+        "post",
+        root + "/sources",
+        name="Sales",
+        config=CONFIG,
+        context_draft_id=draft.id,
+    )
+    path = root + f"/source-context/{draft.id}"
+    view = client.get(path, headers=as_user("alice")).json()
+    assert len(view["term_alternatives"]["Clients"]) == (2 if different else 1)
+    [choice] = view["terms"]
+    # An old client sends the former aggregate scope; the server must settle it too.
+    choice.update(meaning="Definition A", collections=[a, b], synonyms=["Customer", "customer"])
+    selected = call(
+        client,
+        as_user,
+        "patch",
+        path,
+        version=view["draft"]["version"],
+        terms=[choice],
+        accept_exact=True,
+    )
+    [term] = selected["terms"]
+    assert set(term["collections"]) == ({a} if different else {a, b})
+    assert term["synonyms"] == ["Customer"]
+    assert len(term["citations"]) == (1 if different else 2)
+    confirmed = call(
+        client, as_user, "post", path + "/confirm", version=selected["draft"]["version"]
+    )
+    done = call(client, as_user, "post", path + "/analyze", version=confirmed["draft"]["version"])
+    assert done["analysis"]["status"] == "succeeded", done
+    snapshot = client.get(root + "/knowledge/pages", headers=as_user("alice")).json()["data"][
+        "snapshot"
+    ]
+    term = next(t for t in snapshot["terms"] if t["term"] == "Clients")
+    assert {r["table"] for r in term["refers"]} == (
+        {"game_dw.sales_txn"} if different else {"game_dw.sales_txn", "game_dw.user_mst"}
+    )
+
+
 @pytest.mark.parametrize("purpose", ["schema", "guide"])
 def test_schema_attachment_holds_first_analysis_and_pins_approved_revision(
     app, client, as_user, project, profiler, purpose

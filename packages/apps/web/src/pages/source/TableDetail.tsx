@@ -487,6 +487,9 @@ function MetricItem({
               {t('table.unused', { list: metric.problems.map(metricProblem).join(', ') })}
             </p>
           )}
+          {metric.status === 'valid' && (metric.problems?.length ?? 0) > 0 && (
+            <p className="metric-problem">{metric.problems.map(metricProblem).join(', ')}</p>
+          )}
           {metric.status === 'valid' && metric.unverified && (
             <p className="inspector-note">{t('table.unverified', { reason: metric.unverified })}</p>
           )}

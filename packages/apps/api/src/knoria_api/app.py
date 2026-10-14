@@ -109,6 +109,7 @@ from application.questions.verified_store import InMemoryVerifiedRepository
 from application.refusals import Refused
 from application.settings import Settings, get_settings
 from core.analysis.athena import AthenaTarget
+from core.knowledge.integrity_errors import KnowledgeIntegrityError
 from knoria_api import (
     agent_setup,
     agent_turns,
@@ -497,6 +498,10 @@ def create_app(
             {"detail": "지식이 방금 다른 변경으로 바뀌었습니다. 새 지식에서 다시 시도하세요."},
             status_code=409,
         )
+
+    @app.exception_handler(KnowledgeIntegrityError)
+    def _integrity(_request: Request, error: KnowledgeIntegrityError) -> JSONResponse:
+        return JSONResponse({"detail": error.detail}, status_code=422)
 
     @app.exception_handler(SourceChanged)
     def _source_changed(_request: Request, _error: SourceChanged) -> JSONResponse:

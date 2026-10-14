@@ -587,7 +587,13 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                 }
             edited = metric.model_copy(update=fields)
             check_metric(edited, _table(snapshot, metric.table))
-            check_denominator(snapshot, edited)
+            existing_missing = (
+                metric.divide_by is not None
+                and edited.divide_by == metric.divide_by
+                and not any(m.id == metric.divide_by for m in snapshot.metrics)
+            )
+            if not existing_missing:
+                check_denominator(snapshot, edited)
             return _with_metric(snapshot, index, edited)
         case MetricAdd():
             table = _table(snapshot, change.table)

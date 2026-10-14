@@ -307,6 +307,12 @@ def test_repeated_terms_keep_all_collections_and_citations_without_repeating_alt
     assert term.collections == [claim.collection, another.id]
     assert term.citations == [claim.citation, second_claim.citation]
     assert term.citation == claim.citation
+    from core.source_context.terms import resolve_terms
+
+    [narrowed] = resolve_terms(
+        [first, second], [term.model_copy(update={"collections": [claim.collection]})]
+    )
+    assert narrowed.collections == [claim.collection]
     third = first.model_copy(
         update={
             "claims": [
@@ -316,4 +322,42 @@ def test_repeated_terms_keep_all_collections_and_citations_without_repeating_alt
     )
     [conflict] = suggest_terms([first, third, third, second])
     assert definitions([conflict]) == {claim.term: [claim.description, "다른 뜻"]}
-    assert len(conflict.citations) == 2
+    assert conflict.collections == [] and conflict.citations == []
+
+    from core.source_context.terms import term_alternatives
+
+    alternatives = term_alternatives([first, third, third, second])[claim.term]
+    assert [(a.meaning, a.collections) for a in alternatives] == [
+        (claim.description, [claim.collection, another.id]),
+        ("다른 뜻", [another.id]),
+    ]
+    chosen = conflict.model_copy(update={"meaning": "다른 뜻", "collections": term.collections})
+    [resolved] = resolve_terms([first, third, second], [chosen])
+    assert resolved.collections == [another.id]
+    assert resolved.citations == [second_claim.citation]
+
+
+def test_synonyms_follow_confirmation_normalization_and_preserve_first_spelling(synthetic):
+    from core.source_context.bind import normalized
+    from core.source_context.terms import suggest_terms
+
+    material = synthetic[0]
+    claim = next(c for c in material.claims if c.term == "JAI 활성")
+    first = material.model_copy(
+        update={
+            "claims": [
+                claim.model_copy(update={"synonyms": ["Customer", claim.term]}),
+            ]
+        }
+    )
+    second = material.model_copy(
+        update={
+            "claims": [
+                claim.model_copy(update={"synonyms": ["customer", "  CUSTOMER ", "Client"]}),
+            ]
+        }
+    )
+    [choice] = suggest_terms([first, second])
+    assert choice.synonyms == ["Customer", "Client"]
+    words = [choice.term, *choice.synonyms]
+    assert len(words) == len({normalized(word) for word in words})

@@ -139,3 +139,67 @@ def test_legacy_rdf_name_collisions_are_refused_without_rewriting_existing_names
     )
     with pytest.raises(ValueError, match="identifier collision"):
         render(collision)
+
+
+@pytest.mark.parametrize("render", [ontology_graph, mapping_graph])
+def test_code_domain_ids_cannot_collapse_two_dictionaries(render):
+    from core.knowledge.model import CodeDomain
+
+    snapshot = known().model_copy(
+        update={
+            "code_domains": [
+                CodeDomain(
+                    id=f"dw.codes:kind={kind}",
+                    table="dw.sales",
+                    code_column="code",
+                    label_column="label",
+                    values={"1": label},
+                )
+                for kind, label in [("a.b", "Mobile"), ("a__b", "Web")]
+            ]
+        }
+    )
+    with pytest.raises(EditError, match="code_domain identifier collision"):
+        render(snapshot)
+
+
+def test_existing_missing_denominator_is_warned_but_new_and_changed_ones_are_refused():
+    from core.knowledge.edit import MetricUpdate
+    from core.knowledge.integrity_errors import KnowledgeIntegrityError
+    from core.knowledge.references import MISSING_DENOMINATOR
+
+    metric = MetricKnowledge(
+        id="dw.sales.ratio",
+        name="ratio",
+        label="Ratio",
+        table="dw.sales",
+        aggregation="sum",
+        target_column="amount",
+        time_column=None,
+        divide_by="missing",
+    )
+    old = known().model_copy(update={"metrics": [metric]})
+    renamed = apply_change(old, MetricUpdate(metric=metric.id, label="Revenue per payer"))
+    warned = validate_references(renamed, old)
+    assert warned.metrics[0].problems == [MISSING_DENOMINATOR + "분모 지표가 없습니다: missing"]
+    assert old.metrics[0].problems == []
+    assert validate_references(warned, old).metrics[0].problems == warned.metrics[0].problems
+    for changed in [
+        metric.model_copy(update={"id": "dw.sales.new"}),
+        metric.model_copy(update={"divide_by": "other_missing"}),
+    ]:
+        with pytest.raises(KnowledgeIntegrityError):
+            validate_references(old.model_copy(update={"metrics": [changed]}), old)
+    fixed = warned.model_copy(update={"metrics": [metric.model_copy(update={"divide_by": None})]})
+    assert validate_references(fixed, old).metrics[0].problems == []
+    restored = warned.model_copy(
+        update={
+            "metrics": [
+                *warned.metrics,
+                metric.model_copy(update={"id": "missing", "divide_by": None}),
+            ]
+        }
+    )
+    assert validate_references(restored, warned).metrics[0].problems == []
+    with pytest.raises(KnowledgeIntegrityError):
+        validate_references(old, restored)

@@ -112,6 +112,7 @@ function TermEditor({
   row: { id, value },
   collections,
   definitions,
+  alternatives,
   disabled,
   update,
   remove,
@@ -121,6 +122,7 @@ function TermEditor({
   collections: ContextCollection[];
   /** Each material's definition, where they differ. */
   definitions: string[];
+  alternatives: ContextTerm[];
   disabled: boolean;
   update: (id: string, values: Partial<ContextTerm>) => void;
   remove: () => void;
@@ -163,7 +165,21 @@ function TermEditor({
               key={index}
               className="context-option"
               disabled={disabled}
-              onClick={() => update(id, { meaning })}
+              onClick={() => {
+                const selected = alternatives.find((choice) => choice.meaning === meaning);
+                update(
+                  id,
+                  selected
+                    ? {
+                        meaning,
+                        collections: selected.collections,
+                        synonyms: selected.synonyms,
+                        citation: selected.citation,
+                        citations: selected.citations ?? [],
+                      }
+                    : { meaning, collections: [], citation: null, citations: [] },
+                );
+              }}
             >
               <span className="context-option-name">{meaning}</span>
               <span className="context-evidence">{t('useDefinition')}</span>
@@ -365,6 +381,7 @@ export function ContextTerms({
   rows,
   needsPerson,
   definitions,
+  alternatives = {},
   onChange,
   onSave,
   disabled,
@@ -378,6 +395,7 @@ export function ContextTerms({
   needsPerson: (term: ContextTerm) => boolean;
   /** Terms two materials define differently: each one's definition, to keep one. */
   definitions: Record<string, string[]>;
+  alternatives?: Record<string, ContextTerm[]>;
   onChange: (rows: EditableTerm[]) => void;
   onSave: () => void;
   disabled: boolean;
@@ -404,7 +422,12 @@ export function ContextTerms({
       key={row.id}
       row={row}
       collections={collections}
-      definitions={definitions[row.value.term] ?? []}
+      definitions={
+        (alternatives[row.value.term]?.length ?? 0) > 1
+          ? alternatives[row.value.term].map((choice) => choice.meaning)
+          : (definitions[row.value.term] ?? [])
+      }
+      alternatives={alternatives[row.value.term] ?? []}
       disabled={disabled}
       update={update}
       remove={() => onChange(rows.filter((other) => other.id !== row.id))}
