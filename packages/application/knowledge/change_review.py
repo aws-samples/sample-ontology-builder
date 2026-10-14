@@ -21,6 +21,9 @@ def canonical(value: Any, field: str = "") -> str:
 
 
 def _write(change: Change, snapshot: KnowledgeSnapshot) -> tuple[str, dict[str, Any]]:
+    from core.knowledge.identifier_references import current_change
+
+    change = current_change(snapshot, change)
     data = change.model_dump(mode="json", exclude_none=True, exclude_unset=True)
     kind = change.kind
     data.pop("kind", None)

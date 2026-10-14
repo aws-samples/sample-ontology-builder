@@ -85,6 +85,7 @@ def test_new_integrity_errors_are_structured_422_in_impact_propose_and_legacy_ap
                     before.version,
                     changes,
                     [pending.id],
+                    source_revision=app.state.knowledge.source_revision(project_id),
                 ),
             },
             headers=as_user("alice"),
@@ -121,7 +122,12 @@ def test_legacy_missing_denominator_allows_ordinary_edits_and_is_visible_in_prob
             "changes": [change.model_dump()],
             "apply": True,
             "base_version": before.version,
-            "impact_token": impact_token(project_id, before.version, [change]),
+            "impact_token": impact_token(
+                project_id,
+                before.version,
+                [change],
+                source_revision=app.state.knowledge.source_revision(project_id),
+            ),
         },
         headers=as_user("alice"),
     )
@@ -161,7 +167,12 @@ def test_final_publication_integrity_error_is_also_structured_422(
             "changes": [TERM],
             "apply": True,
             "base_version": before.version,
-            "impact_token": knowledge_changes.impact_token(project_id, before.version, [change]),
+            "impact_token": knowledge_changes.impact_token(
+                project_id,
+                before.version,
+                [change],
+                source_revision=app.state.knowledge.source_revision(project_id),
+            ),
         },
         headers=as_user("alice"),
     )

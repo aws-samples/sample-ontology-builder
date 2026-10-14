@@ -23,6 +23,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from application.artifacts import ArtifactStore
 from application.knowledge import evidence as provenance
+from application.knowledge.identifier_manifest import IdentifierManifest, empty_snapshot, migrated
+from application.knowledge.identifier_verification import MigrationVerification
 from application.knowledge.source_epoch import SourceEpoch
 from core.knowledge.concepts import derive_concepts
 from core.knowledge.forms import settled
@@ -272,6 +274,16 @@ def prepare_snapshot(
     snapshot = settled(derive_concepts(snapshot)).model_copy(
         update={"schema_version": required_schema}
     )
+    if snapshot.identifier_format == "scoped-v1":
+        tables = {table.id for table in snapshot.tables}
+        snapshot = snapshot.model_copy(
+            update={
+                "table_aliases": {
+                    old: new for old, new in snapshot.table_aliases.items() if new in tables
+                },
+            }
+        )
+        validate_read(snapshot)
     snapshot = validate_references(snapshot, previous)
     validate_iri_names(snapshot)
     return snapshot
@@ -298,7 +310,7 @@ def publish_version(
 
     `candidate`: written the same way, made from `replaces`, but not made active.
     """
-    if snapshot.identifier_format != "legacy" or snapshot.schema_version > WRITE_SNAPSHOT_SCHEMA:
+    if snapshot.schema_version > WRITE_SNAPSHOT_SCHEMA:
         raise NewerKnowledge("새 식별자 형식은 읽기만 지원합니다. 이관 쓰기 배포가 필요합니다.")
     revision = knowledge.source_revision(snapshot.project_id)
     if source_revision is not None and revision != source_revision:
@@ -317,6 +329,31 @@ def publish_version(
     previous = load_snapshot(artifacts, active) if active is not None else None
     if previous is not None and previous.schema_version > WRITE_SNAPSHOT_SCHEMA:
         raise NewerKnowledge("이 지식 버전을 변경하려면 이관 쓰기 배포가 필요합니다.")
+    if (
+        previous
+        and previous.identifier_format == "scoped-v1"
+        and snapshot.identifier_format != "scoped-v1"
+    ):
+        raise NewerKnowledge("새 식별자를 사용하는 지식을 옛 형식으로 덮어쓸 수 없습니다.")
+    if snapshot.identifier_format == "scoped-v1" and (
+        previous is None or previous.identifier_format != "scoped-v1"
+    ):
+        if not candidate:
+            raise NewerKnowledge("식별자 전환은 대응표를 가진 후보 버전으로 먼저 준비하세요.")
+        manifest = IdentifierManifest.model_validate_json(
+            artifacts.get_json(snapshot.identifier_manifest)
+        )
+        if (
+            snapshot.identifier_manifest != manifest.key
+            or origin != f"identifier-migration:{manifest.id}"
+        ):
+            raise NewerKnowledge("식별자 후보의 대응표와 발행 작업이 다릅니다.")
+        expected = migrated(previous or empty_snapshot(snapshot.project_id), manifest)
+        excluded = {"version", "created_at"}
+        if expected.model_dump(mode="json", exclude=excluded) != snapshot.model_dump(
+            mode="json", exclude=excluded
+        ):
+            raise NewerKnowledge("식별자 대응표 밖의 변경은 이관 후보에 포함할 수 없습니다.")
     snapshot = prepare_snapshot(snapshot, previous)
     required_schema = snapshot.schema_version
     if applied == "automatic" and previous is not None:
@@ -435,6 +472,7 @@ def promote_version(
     evaluations: Sequence[str] = (),
     force: bool = False,
     comparison: dict[str, Any] | None = None,
+    identifier_verification: str | None = None,
 ) -> KnowledgeVersion:
     """Make version `number` active, recorded; the version it replaces stays as it is,
     the point to roll back to (by promoting it again).
@@ -459,6 +497,49 @@ def promote_version(
     active = knowledge.active(project_id)
     if active is not None and active.version == number:
         raise DecisionRefused(f"v{number}은(는) 이미 적용된 버전입니다.")
+    activation_revision = knowledge.source_revision(project_id)
+    if target.schema_version >= 3:
+        target_snapshot = load_snapshot(artifacts, target)
+        previous_snapshot = load_snapshot(artifacts, active) if active else None
+        if target.origin.startswith("identifier-migration:") or (
+            target_snapshot.identifier_format == "scoped-v1"
+            and (previous_snapshot is None or previous_snapshot.identifier_format != "scoped-v1")
+        ):
+            if identifier_verification is None:
+                raise DecisionRefused(
+                    "식별자 이관 후보는 대응표와 비교 결과를 확인한 경로로 승격하세요."
+                )
+            manifest = IdentifierManifest.model_validate_json(
+                artifacts.get_json(target_snapshot.identifier_manifest)
+            )
+            report = MigrationVerification.model_validate_json(
+                artifacts.get_json(identifier_verification),
+                context=STORED,
+            )
+            if (
+                report.key != identifier_verification
+                or manifest.key != target_snapshot.identifier_manifest
+                or not report.passed
+                or report.expires_at <= datetime.now(UTC)
+                or (
+                    report.project_id,
+                    report.manifest_id,
+                    report.candidate_version,
+                    report.base_version,
+                    report.source_revision,
+                    report.inventory_digest,
+                )
+                != (
+                    project_id,
+                    manifest.id,
+                    number,
+                    active.version if active else 0,
+                    activation_revision,
+                    manifest.inventory_digest,
+                )
+            ):
+                raise DecisionRefused("식별자 이관 비교 결과의 범위나 기준이 바뀌었습니다.")
+            activation_revision = report.source_revision
     for key in evaluations:
         try:
             report = json.loads(artifacts.get_json(key))
@@ -492,7 +573,7 @@ def promote_version(
             active.version,
         )
     knowledge.activate(
-        target.model_copy(update={"source_revision": knowledge.source_revision(project_id)}),
+        target.model_copy(update={"source_revision": activation_revision}),
         active.version if active else None,
     )
     decision = VersionDecision(

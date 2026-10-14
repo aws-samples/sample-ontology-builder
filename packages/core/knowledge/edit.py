@@ -496,7 +496,9 @@ def label_problems(before: KnowledgeSnapshot, after: KnowledgeSnapshot) -> list[
 def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
     """The snapshot with `change` applied, or EditError saying why it cannot be: a person's
     edit, a replayed one or an accepted proposal writes no label that is no name."""
-    applied = _applied(snapshot, change)
+    from core.knowledge.identifier_references import current_change
+
+    applied = _applied(snapshot, current_change(snapshot, change))
     if problems := label_problems(snapshot, applied):
         raise EditError(" ".join(problems))
     return applied

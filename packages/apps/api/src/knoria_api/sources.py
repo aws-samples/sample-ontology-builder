@@ -238,7 +238,11 @@ def create_source(
         d.lower() for s in sources.list(project_id) if s.id != source_id for d in databases_of(s)
     }
     shared = sorted(d for d in body.config.databases if d.lower() in held)
-    if shared:
+    active = request.app.state.knowledge.active(project_id)
+    scoped = (
+        active is not None and load_snapshot(artifacts, active).identifier_format == "scoped-v1"
+    )
+    if shared and not scoped:
         raise HTTPException(
             409, f"이 프로젝트의 다른 소스가 이미 읽는 데이터베이스입니다: {', '.join(shared)}"
         )

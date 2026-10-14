@@ -256,6 +256,9 @@ def apply(
     for change_set in sets:
         document_derived = change_set.origin.startswith(("document:", "collection:"))
         for index, change in enumerate(change_set.changes):
+            from core.knowledge.identifier_references import current_change
+
+            change = current_change(current, change)
             after = apply_changes(current, [change])
             old_values, values = meanings(current), meanings(after)
             result = carry(result, after)

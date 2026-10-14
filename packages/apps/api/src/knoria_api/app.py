@@ -38,6 +38,7 @@ from adapters.persistence.document_store import DynamoDocumentRepository, S3Docu
 from adapters.persistence.document_vectors import VectorDelete, VectorQuery
 from adapters.persistence.evaluation_import_store import DynamoImportRepository
 from adapters.persistence.evaluation_store import DynamoEvaluationRepository
+from adapters.persistence.identifier_store import DynamoIdentifierRepository
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from adapters.persistence.project_deletion import S3Prefixes
 from adapters.persistence.question_store import (
@@ -73,6 +74,7 @@ from application.knowledge.chat_store import InMemoryChatRepository
 from application.knowledge.evaluation_import_service import Registration
 from application.knowledge.evaluation_import_store import InMemoryImportRepository
 from application.knowledge.evaluation_store import InMemoryEvaluationRepository
+from application.knowledge.identifier_store import InMemoryIdentifierRepository
 from application.knowledge.knowledge_store import (
     InMemoryKnowledgeRepository,
     NewerKnowledge,
@@ -193,6 +195,7 @@ def create_app(
         app.state.questions = DynamoQuestionRepository(settings.table_name, app.state.artifacts)
         app.state.conversations = DynamoConversationRepository(settings.table_name)
         app.state.knowledge_changes = DynamoChangeRepository(settings.table_name)
+        app.state.identifiers = DynamoIdentifierRepository(settings.table_name)
         app.state.knowledge_chats = DynamoChatRepository(settings.table_name)
         app.state.documents = DynamoDocumentRepository(settings.table_name)
         app.state.verified = DynamoVerifiedRepository(settings.table_name)
@@ -202,9 +205,11 @@ def create_app(
         app.state.analyses = InMemoryAnalysisRepository()
         app.state.csv_uploads = InMemoryUploadRepository()
         app.state.knowledge = InMemoryKnowledgeRepository()
+        app.state.analyses.source_epoch = app.state.knowledge.source_epoch
         app.state.questions = InMemoryQuestionRepository()
         app.state.conversations = InMemoryConversationRepository()
         app.state.knowledge_changes = InMemoryChangeRepository(app.state.knowledge)
+        app.state.identifiers = InMemoryIdentifierRepository()
         app.state.knowledge_chats = InMemoryChatRepository()
         app.state.documents = InMemoryDocumentRepository()
         app.state.documents.source_epoch = app.state.knowledge.source_epoch
@@ -267,6 +272,7 @@ def create_app(
             query_factory=query_factory or source_query,
             interpret_fn=interpret_fn or interpret_with_bedrock,
             knowledge=app.state.knowledge,
+            identifiers=app.state.identifiers,
             semantics_budget_share=settings.semantics_budget_share,
             questions=app.state.questions,
             languages=lambda project_id: knowledge_languages(app.state.projects, project_id),

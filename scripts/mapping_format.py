@@ -31,5 +31,8 @@ def readable(tree: Path) -> tuple[int, ...]:
 
 def written(tree: Path) -> int:
     """The form the release in `tree` publishes."""
+    versions = _constant(tree, "WRITES_MAPPING_FORMATS")
+    if isinstance(versions, tuple) and versions:
+        return int(max(versions))
     found = _constant(tree, "MAPPING_FORMAT")
     return found if isinstance(found, int) else 1
