@@ -46,6 +46,7 @@ from application.documents.document_store import (
     load_analysis,
     original_key,
 )
+from application.documents.knowledge_input import capture_basis
 from application.knowledge.change_store import ChangeRepository, new_change_set
 from application.knowledge.knowledge_store import KnowledgeRepository, load_snapshot
 from core.documents.bundle import INSPECT_BYTES, Stored, bounded, digest, inspect, listing
@@ -475,6 +476,7 @@ class Collections:
                     "finished_ids": [],
                     "selection_key": selection_key,
                     "error": "",
+                    "knowledge_basis": capture_basis(self.knowledge, project),
                 }
             ),
             item.version,
@@ -486,6 +488,8 @@ class Collections:
         (its stage retried), a document queued already is sent again as it was: the
         queue takes one job a document attempt once."""
         _, item = self._current(event, "analyzing")
+        if item.knowledge_basis is None:
+            raise CollectionChanged("입력 지식 버전이 없는 가져오기입니다. 분석을 새로 시작하세요.")
         if self.queue is None:
             raise RuntimeError("Collections: no document queue assembled")
         units = self.manifest(item)["units"]
@@ -514,9 +518,9 @@ class Collections:
         ]
         lost = {id for id, d in found.items() if d is None}
         for document in fresh:
-            started = queued(document, next(given))
+            started = queued(document, next(given), knowledge_basis=item.knowledge_basis)
             try:
-                self.documents.start(started, document.status)
+                self.documents.start(started, document.status, expected=document)
             except Exception:
                 log.exception("collection document %s could not be queued", document.id)
                 lost.add(document.id)

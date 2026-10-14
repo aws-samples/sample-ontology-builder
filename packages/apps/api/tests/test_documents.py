@@ -155,6 +155,105 @@ def test_a_document_with_a_different_existing_definition_keeps_it_for_review(
     assert next(t for t in snapshot.terms if t.term == "NPU").meaning == "이달 처음 결제한 유저"
 
 
+def test_all_definitions_survive_and_competing_choices_cannot_be_applied_together(
+    app, client, project_id, as_user
+):
+    from core.documents.extract import ExtractedStatement, Extraction, Quote
+    from core.documents.reading import SegmentReading
+
+    def read(segment, context, whole):
+        meaning = (
+            "AU는 최근 30일 로그인한 사용자다."
+            if "30일" in segment.text
+            else "AU는 최근 7일 로그인한 사용자다."
+        )
+        return SegmentReading(
+            page=PageAnalysis(summary=meaning),
+            pieces=[
+                (
+                    [segment],
+                    Extraction(
+                        summary=meaning,
+                        statements=[
+                            ExtractedStatement(
+                                kind="definition",
+                                term="AU",
+                                text=meaning,
+                                quote=Quote(segment=segment.index, quote=meaning),
+                            )
+                        ],
+                    ),
+                )
+            ],
+        )
+
+    app.state.document_starter._pipeline.read_text = read
+    body = (
+        "# A\nAU는 최근 7일 로그인한 사용자다.\n\n"
+        "# B\nAU는 최근 30일 로그인한 사용자다.\n\n"
+        "# C\nAU는 최근 7일 로그인한 사용자다."
+    )
+    document = upload(app, client, project_id, as_user, body=body)
+    completed = client.post(
+        f"/projects/{project_id}/documents/{document}/complete", headers=as_user("alice")
+    )
+    assert completed.json()["status"] == "analyzed", completed.text
+    analysis = client.get(
+        f"/projects/{project_id}/documents/{document}/analysis", headers=as_user("alice")
+    ).json()
+    assert len([s for s in analysis["statements"] if s["term"] == "AU"]) == 3
+    waiting = [
+        c
+        for c in app.state.knowledge_changes.pending(project_id)
+        if c.origin == f"document:{document}"
+    ]
+    assert len(waiting) == 2
+    seven = next(c for c in waiting if "7일" in c.changes[0].term.meaning)
+    thirty = next(c for c in waiting if "30일" in c.changes[0].term.meaning)
+    assert len(seven.changes) == len(thirty.changes) == 1
+    assert seven.evidence_by_change == {
+        0: [
+            f"document:{document}#segment-0",
+            f"document:{document}#segment-2",
+        ]
+    }
+    root = f"/projects/{project_id}/knowledge"
+    ids = [c.id for c in waiting]
+    impact = client.post(
+        root + "/impact", json={"applies": ids, "run": False}, headers=as_user("alice")
+    )
+    assert impact.status_code == 200, impact.text
+    assert impact.json()["conflicts"] and not impact.json()["safe"]
+    refused = client.post(
+        root + "/changes/apply",
+        json={
+            "ids": ids,
+            "base_version": impact.json()["base_version"],
+            "impact_token": impact.json()["impact_token"],
+        },
+        headers=as_user("alice"),
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "knowledge.review_conflict"
+    chosen = client.post(
+        root + "/impact", json={"applies": [seven.id], "run": False}, headers=as_user("alice")
+    ).json()
+    applied = client.post(
+        root + f"/changes/{seven.id}/apply",
+        json={
+            "base_version": chosen["base_version"],
+            "impact_token": chosen["impact_token"],
+        },
+        headers=as_user("alice"),
+    )
+    assert applied.status_code == 200, applied.text
+    snapshot = app.state.question_runner.snapshot(project_id)
+    assert (
+        next(t for t in snapshot.terms if t.term == "AU").meaning == seven.changes[0].term.meaning
+    )
+    assert app.state.knowledge_changes.get(project_id, thirty.id).status == "pending"
+
+
 def test_a_document_is_analyzed_into_assertions_with_their_words(app, client, project_id, as_user):
     document_id = upload(app, client, project_id, as_user)
     done = client.post(

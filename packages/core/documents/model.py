@@ -7,7 +7,7 @@ substring of one segment's text, and where it sits. See docs/DOCUMENTS-DESIGN.md
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 DocumentStatus = Literal["uploaded", "processing", "analyzed", "failed"]
 # A stored stage is one the release before reads too: one it does not know fails every
@@ -69,6 +69,14 @@ class SourceLocation(BaseModel):
     source_sha256: str = ""
 
 
+class DocumentKnowledgeBasis(BaseModel):
+    """None version means explicitly no knowledge; no basis object means a legacy job."""
+
+    model_config = ConfigDict(frozen=True)
+
+    version: int | None = Field(default=None, ge=1)
+
+
 class Document(BaseModel):
     id: str
     project_id: str
@@ -107,6 +115,11 @@ class Document(BaseModel):
     content_version: int | None = None
     processing_version: int = 0
     processing_started_at: datetime | None = None
+    # Frozen at admission and retained across queue claims/retries. Successful
+    # publication leaves its record beside the analysis and clears this active input.
+    knowledge_basis: DocumentKnowledgeBasis | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     previous_publication: DocumentPublication | None = None
     search_indexed: bool = False
     # The index the current version's vectors are in (document_search.VECTORS); "" for one

@@ -13157,6 +13157,16 @@
       ],
       "title": "Processing Started At"
      },
+     "knowledge_basis": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DocumentKnowledgeBasis"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "previous_publication": {
       "anyOf": [
        {
@@ -13537,6 +13547,25 @@
      "evidence"
     ],
     "title": "DocumentFinding"
+   },
+   "DocumentKnowledgeBasis": {
+    "properties": {
+     "version": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Version"
+     }
+    },
+    "type": "object",
+    "title": "DocumentKnowledgeBasis",
+    "description": "None version means explicitly no knowledge; no basis object means a legacy job."
    },
    "DocumentList": {
     "properties": {
@@ -17244,6 +17273,16 @@
        }
       ],
       "title": "Processing Started At"
+     },
+     "knowledge_basis": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DocumentKnowledgeBasis"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "previous_publication": {
       "anyOf": [

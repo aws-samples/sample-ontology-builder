@@ -4502,6 +4502,7 @@ export interface components {
             processing_version: number;
             /** Processing Started At */
             processing_started_at?: string | null;
+            knowledge_basis?: components["schemas"]["DocumentKnowledgeBasis"] | null;
             previous_publication?: components["schemas"]["DocumentPublication"] | null;
             /**
              * Search Indexed
@@ -4687,6 +4688,14 @@ export interface components {
             text: string;
             /** Evidence */
             evidence: components["schemas"]["Evidence"][];
+        };
+        /**
+         * DocumentKnowledgeBasis
+         * @description None version means explicitly no knowledge; no basis object means a legacy job.
+         */
+        DocumentKnowledgeBasis: {
+            /** Version */
+            version?: number | null;
         };
         /** DocumentList */
         DocumentList: {
@@ -6466,6 +6475,7 @@ export interface components {
             processing_version: number;
             /** Processing Started At */
             processing_started_at?: string | null;
+            knowledge_basis?: components["schemas"]["DocumentKnowledgeBasis"] | null;
             previous_publication?: components["schemas"]["DocumentPublication"] | null;
             /**
              * Search Indexed

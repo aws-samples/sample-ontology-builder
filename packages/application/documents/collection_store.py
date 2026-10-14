@@ -7,7 +7,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
-from core.documents.model import Document
+from core.documents.model import Document, DocumentKnowledgeBasis
 
 
 class Collection(BaseModel):
@@ -50,6 +50,9 @@ class CollectionImport(BaseModel):
     change_ids: list[str] = Field(default_factory=list)
     proposal_lease_until: datetime | None = None
     warnings: list[str] = Field(default_factory=list)
+    knowledge_basis: DocumentKnowledgeBasis | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class CollectionChanged(Exception):

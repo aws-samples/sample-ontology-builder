@@ -24,6 +24,8 @@ from application.documents.document_store import (
     outline_key,
     page_key,
 )
+from application.documents.knowledge_input import capture_basis
+from application.knowledge.knowledge_store import KnowledgeRepository
 from application.projects.access import Role, require_whole_data
 from application.projects.source_context import ContextService
 from core.documents.model import Document, DocumentAnalysis, Outline, Segment
@@ -211,11 +213,14 @@ def complete_upload(
             413, f"파일이 너무 큽니다. 최대 {limit // 1024**2}MB까지 올릴 수 있습니다."
         )
     pinned = {"size": stored.size, "file_version": stored.version}
-    return _start(documents, starter, document.model_copy(update=pinned))
+    return _start(
+        documents, starter, document.model_copy(update=pinned), request.app.state.knowledge
+    )
 
 
 @router.post("/{document_id}/reanalyze")
 def reanalyze(
+    request: Request,
     project_id: str,
     document_id: str,
     principal: CurrentPrincipal,
@@ -230,20 +235,24 @@ def reanalyze(
         raise HTTPException(409, "묶음 문서는 자료 묶음에서 새 버전을 가져와 주세요.")
     if document.status == "processing":
         raise HTTPException(409, "분석 중인 문서입니다.")
-    return _start(documents, starter, document)
+    return _start(documents, starter, document, request.app.state.knowledge)
 
 
 def _start(
-    documents: DocumentRepository, starter: DocumentAnalysisStarter, document: Document
+    documents: DocumentRepository,
+    starter: DocumentAnalysisStarter,
+    document: Document,
+    knowledge: KnowledgeRepository,
 ) -> Document:
     # It waits its turn in the analysis queue: documents are analyzed one at a time.
     try:
-        started = queued(document, starter.ticket())
+        basis = capture_basis(knowledge, document.project_id)
+        started = queued(document, starter.ticket(), knowledge_basis=basis)
     except Exception:
         log.exception("document analysis could not be queued")
         raise HTTPException(503, "분석을 시작하지 못했습니다. 다시 시도해 주세요.") from None
     try:
-        documents.start(started, seen=document.status)
+        documents.start(started, seen=document.status, expected=document)
     except DocumentBusy as busy:
         raise coded(
             409, DocumentBusy.code, "다른 요청이 이 문서를 방금 분석하기 시작했습니다."

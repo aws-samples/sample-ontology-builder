@@ -1,10 +1,10 @@
-"""Documents analyzed one at a time, in the order they were asked for.
+"""Documents analyzed in FIFO lanes, one document at a time in each lane.
 
 Every analysis, of a document uploaded alone or of a collection's, waits its turn in one
-queue (SQS FIFO, one message group: adapters.execution.document_queue). Its turn begins
-when the document before it has ended, and its pages are read many at once
-(document_pipeline: up to PAGE_WORKERS): however many documents arrive, the model is
-never asked for more than one document's pages at a time.
+queue (SQS FIFO, one message group per lane: adapters.execution.document_queue).
+Its turn begins when the preceding document in its lane has ended. The configured
+lanes share the model call budget; the admission knowledge stays with each attempt
+while it waits and while its pages are read.
 
 A document waiting its turn is processing, with a ticket (Document.queue_ticket): the
 queue serves tickets in order, and the screens say how many are before it from the
@@ -29,7 +29,7 @@ from application.analysis.deadlines import CANCELLED, DEADLINE_PASSED, START_FAI
 from application.documents.collection_store import CollectionChanged
 from application.documents.document_store import DocumentRepository
 from core.documents.bundle import digest
-from core.documents.model import Document
+from core.documents.model import Document, DocumentKnowledgeBasis
 
 log = logging.getLogger(__name__)
 
@@ -133,7 +133,13 @@ class DocumentQueue(Protocol):
         """The ticket being served now (0 before any)."""
 
 
-def queued(document: Document, ticket: int, now: datetime | None = None) -> Document:
+def queued(
+    document: Document,
+    ticket: int,
+    now: datetime | None = None,
+    *,
+    knowledge_basis: DocumentKnowledgeBasis | None = None,
+) -> Document:
     """`document` waiting its turn to be analyzed: processing, with its ticket. Its
     published analysis stays readable until the new one is published."""
     at = now or datetime.now(UTC)
@@ -150,6 +156,7 @@ def queued(document: Document, ticket: int, now: datetime | None = None) -> Docu
             + 1,
             "previous_publication": document.publication(),
             "queue_ticket": ticket,
+            "knowledge_basis": knowledge_basis,
         }
     )
 

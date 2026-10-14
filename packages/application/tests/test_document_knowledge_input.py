@@ -1,0 +1,274 @@
+import json
+from datetime import UTC, datetime
+
+import pytest
+
+from application.artifacts import InMemoryArtifactStore
+from application.documents import document_pipeline as pipeline_module
+from application.documents.document_pipeline import DocumentPipeline
+from application.documents.document_queue import QueueTurns, job_of, queued
+from application.documents.document_store import (
+    InMemoryDocumentFiles,
+    InMemoryDocumentRepository,
+    load_analysis,
+    original_key,
+)
+from application.documents.knowledge_input import capture_basis, input_key, input_snapshot
+from application.knowledge.change_store import InMemoryChangeRepository
+from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
+from core.documents.extract import Extraction
+from core.documents.model import Document, PageAnalysis
+from core.documents.reading import SegmentReading
+from core.knowledge.model import Concept, KnowledgeSnapshot
+
+
+@pytest.fixture
+def world():
+    files, artifacts = InMemoryDocumentFiles(), InMemoryArtifactStore()
+    knowledge, documents = InMemoryKnowledgeRepository(), InMemoryDocumentRepository()
+    pipeline = DocumentPipeline(
+        documents,
+        files,
+        artifacts,
+        knowledge,
+        InMemoryChangeRepository(),
+        "fake",
+        query_factory=lambda *_: pytest.fail("This test must not query a source"),
+        model_client=lambda: pytest.fail("This test must not call a model"),
+        read_text=lambda segment, context, whole: SegmentReading(
+            page=PageAnalysis(summary=segment.text),
+            pieces=[([segment], Extraction(summary=segment.text))],
+        ),
+    )
+    document = Document(
+        id="doc",
+        project_id="p",
+        name="memo.md",
+        media_type="text/markdown",
+        uploaded_by="editor",
+        uploaded_at=datetime.now(UTC),
+    )
+    documents.put(document)
+    files.write(
+        original_key(document),
+        b"# First\nFirst section.\n\n# Second\nSecond section.",
+        "text/markdown",
+    )
+    return pipeline, document
+
+
+def publish(pipeline, number):
+    previous = pipeline.knowledge.active("p")
+    return publish_version(
+        pipeline.artifacts,
+        pipeline.knowledge,
+        KnowledgeSnapshot(
+            project_id="p",
+            version=number,
+            created_at=datetime.now(UTC),
+            analysis_runs=[],
+            tables=[],
+            joins=[],
+            code_domains=[],
+            metrics=[],
+            concepts=[Concept(name=f"epoch_{number}", label=f"Epoch {number}")],
+        ),
+        origin="test",
+        applied="approved",
+        replaces=previous.version if previous else None,
+    )
+
+
+def enqueue(pipeline, document):
+    started = queued(document, 1, knowledge_basis=capture_basis(pipeline.knowledge, "p"))
+    pipeline.documents.start(started, document.status)
+    return job_of(started)
+
+
+def begin(pipeline, job):
+    turn = QueueTurns(pipeline.documents, lambda _: None).claim(job)
+    assert turn["run"]
+    return {
+        "project_id": "p",
+        "document_id": "doc",
+        "request": {"started_at": turn["input"]["started_at"]},
+    }
+
+
+@pytest.mark.parametrize("had_knowledge", [False, True])
+def test_admission_basis_survives_queue_wait_batches_and_publication(
+    world, monkeypatch, had_knowledge
+):
+    pipeline, document = world
+    if had_knowledge:
+        publish(pipeline, 1)
+    job = enqueue(pipeline, document)
+    publish(pipeline, 2)
+    event = begin(pipeline, job)
+    prepared = pipeline.prepare(event)
+    batches = pipeline.batches({**event, **prepared})["batches"]
+    contexts = []
+    read = pipeline.read_text
+
+    def reading(segment, context, whole):
+        contexts.append(context)
+        return read(segment, context, whole)
+
+    pipeline.read_text = reading
+    results = []
+    for i, batch in enumerate(batches):
+        results.append(pipeline.extract({**event, "version": prepared["version"], **batch}))
+        if i == 0:
+            publish(pipeline, 3)
+    publish(pipeline, 4)
+    resolved_on = []
+    resolve = pipeline_module.resolve
+
+    def resolving(parts, snapshot, *args):
+        resolved_on.append(snapshot.version if snapshot else None)
+        return resolve(parts, snapshot, *args)
+
+    monkeypatch.setattr(pipeline_module, "resolve", resolving)
+    proposed_on = []
+    propose = pipeline._propose
+
+    def proposing(doc, analysis, snapshot):
+        proposed_on.append(snapshot.version)
+        return propose(doc, analysis, snapshot)
+
+    monkeypatch.setattr(pipeline, "_propose", proposing)
+    pipeline.publish({**event, "version": prepared["version"], "batches": results})
+    expected = 1 if had_knowledge else None
+    analysis = load_analysis(pipeline.files, "p", "doc", prepared["version"])
+    assert analysis.knowledge_version == expected
+    assert len(contexts) == 2
+    assert all(
+        [c["name"] for c in ctx["concepts"]] == (["epoch_1"] if had_knowledge else [])
+        for ctx in contexts
+    )
+    assert resolved_on == [expected]
+    assert proposed_on == [4]
+    receipt = json.loads(pipeline.files.get_json(input_key("p", "doc", prepared["version"])))
+    assert receipt["knowledge_version"] == expected
+    assert receipt["analysis_version"] == analysis.version
+
+
+def test_new_attempt_takes_a_new_basis_but_prepare_retry_keeps_the_old_one(world):
+    pipeline, document = world
+    publish(pipeline, 1)
+    event = begin(pipeline, enqueue(pipeline, document))
+    prepared = pipeline.prepare(event)
+    publish(pipeline, 2)
+    again = pipeline.prepare(event)
+    assert again["version"] == prepared["version"]
+    assert pipeline.documents.get("p", "doc").knowledge_basis.version == 1
+    pipeline.fail({**event, "error": {"Cause": "retry later"}})
+    failed = pipeline.documents.get("p", "doc")
+    next_event = begin(pipeline, enqueue(pipeline, failed))
+    newer = pipeline.prepare(next_event)
+    assert newer["version"] == prepared["version"] + 1
+    assert pipeline.documents.get("p", "doc").knowledge_basis.version == 2
+
+
+def test_missing_pinned_version_never_falls_forward_to_active_knowledge(world):
+    pipeline, document = world
+    first = publish(pipeline, 1)
+    enqueue(pipeline, document)
+    publish(pipeline, 2)
+    pipeline.knowledge.release(first)
+    with pytest.raises(ValueError, match="v1"):
+        input_snapshot(pipeline.knowledge, pipeline.artifacts, pipeline.documents.get("p", "doc"))
+
+
+def test_a_dangling_active_pointer_is_not_recorded_as_an_empty_ontology(world):
+    pipeline, _ = world
+    first = publish(pipeline, 1)
+    pipeline.knowledge.release(first)
+    with pytest.raises(ValueError, match="v1"):
+        capture_basis(pipeline.knowledge, "p")
+
+
+def test_a_pinned_artifact_from_another_project_is_refused(world):
+
+    pipeline, document = world
+    first = publish(pipeline, 1)
+    enqueue(pipeline, document)
+    body = json.loads(pipeline.artifacts.get_json(first.snapshot_key))
+    body["project_id"] = "another-project"
+    pipeline.artifacts.put_json(first.snapshot_key, json.dumps(body))
+    with pytest.raises(ValueError, match="범위나 버전"):
+        input_snapshot(pipeline.knowledge, pipeline.artifacts, pipeline.documents.get("p", "doc"))
+
+
+def test_unpinned_legacy_attempt_is_refused_without_inventing_an_input_version(world):
+    pipeline, document = world
+    publish(pipeline, 1)
+    legacy = queued(document, 1)
+    pipeline.documents.start(legacy, document.status)
+    event = {"project_id": "p", "document_id": "doc"}
+    with pytest.raises(ValueError, match="입력 지식"):
+        pipeline.prepare(event)
+    assert pipeline.documents.get("p", "doc").knowledge_basis is None
+    with pytest.raises(ValueError, match="입력 지식"):
+        input_snapshot(pipeline.knowledge, pipeline.artifacts, pipeline.documents.get("p", "doc"))
+
+
+def proposed_analysis(*meanings):
+    from core.documents.model import DocumentAnalysis, DocumentStatement, Evidence
+
+    return DocumentAnalysis(
+        project_id="p",
+        document_id="doc",
+        version=1,
+        created_at=datetime.now(UTC),
+        model="fake",
+        prompt_version="fake",
+        statements=[
+            DocumentStatement(
+                id=f"s{i}",
+                kind="definition",
+                term="AU",
+                text=text,
+                evidence=Evidence(segment=i, quote=text, start=0, end=len(text)),
+            )
+            for i, text in enumerate(meanings)
+        ],
+    )
+
+
+def test_proposal_replacement_does_not_overwrite_a_review_in_progress(world):
+    from application.knowledge.change_store import ChangeBusy
+
+    pipeline, document = world
+    [old] = pipeline._propose(document, proposed_analysis("7 days"), None)
+    lease = pipeline.changes.claim("p", old)
+    [new] = pipeline._propose(document, proposed_analysis("30 days"), None)
+    assert pipeline.changes.get("p", old).status == "pending"
+    with pytest.raises(ChangeBusy):
+        pipeline.changes.claim("p", old)
+    pipeline.changes.put(
+        pipeline.changes.get("p", old).model_copy(update={"status": "applied"}), claimed=lease
+    )
+    pipeline._propose(document, proposed_analysis("14 days"), None)
+    assert pipeline.changes.get("p", old).status == "applied"
+    superseded = pipeline.changes.get("p", new)
+    assert superseded.status == "discarded"
+    assert superseded.decided_by == "system:document_reanalysis"
+
+
+def test_failed_proposal_replacement_keeps_the_previous_pending_set(world, monkeypatch):
+    pipeline, document = world
+    [old] = pipeline._propose(document, proposed_analysis("7 days"), None)
+    put = pipeline.changes.put
+    written = []
+
+    def failing(change, **kwargs):
+        written.append(change.id)
+        if len(written) == 2:
+            raise OSError("write failed")
+        put(change, **kwargs)
+
+    monkeypatch.setattr(pipeline.changes, "put", failing)
+    with pytest.raises(OSError):
+        pipeline._propose(document, proposed_analysis("14 days", "30 days"), None)
+    assert pipeline.changes.get("p", old).status == "pending"

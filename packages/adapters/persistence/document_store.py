@@ -112,10 +112,45 @@ class DynamoDocumentRepository:
     def restarted(self, read: Document, document: Document) -> bool:
         return self.settle_overdue(read, document)
 
-    def start(self, document: Document, seen: str) -> None:
+    def start(self, document: Document, seen: str, *, expected: Document | None = None) -> None:
         # Only while its status is as the request read it; a document written before
         # its status was beside the record is read as it is stored: its only "status" is
         # its own (test_change_claims pins the shape).
+        condition = (
+            "attribute_exists(SK) AND (#status = :seen OR"
+            " (attribute_not_exists(#status) AND contains(document, :seen_json)))"
+        )
+        values: dict[str, Any] = {
+            ":document": document.model_dump_json(exclude={"extracted"}),
+            ":status": document.status,
+            ":zero": 0,
+            ":seen": seen,
+            ":seen_json": f'"status":"{seen}"',
+        }
+        if expected is not None:
+            item = self._table.get_item(
+                Key=self._key(document.project_id, document.id), ConsistentRead=True
+            ).get("Item")
+            current = self._read(item) if item else None
+            if (
+                current is None
+                or current.status != seen
+                or (
+                    current.started_at,
+                    current.processing_version,
+                    current.analysis_version,
+                )
+                != (expected.started_at, expected.processing_version, expected.analysis_version)
+            ):
+                raise DocumentBusy(document.id)
+            # Compare the raw body actually read: old records may omit default fields.
+            # A processing -> failed cycle cannot make a stale request reuse its version.
+            condition = (
+                "attribute_exists(SK) AND document = :observed"
+                " AND (attribute_not_exists(#status) OR #status = :seen)"
+            )
+            values.pop(":seen_json")
+            values[":observed"] = item["document"]
         try:
             self._table.update_item(
                 Key=self._key(document.project_id, document.id),
@@ -124,18 +159,9 @@ class DynamoDocumentRepository:
                     "SET document = :document, #status = :status, extracted = :zero"
                     " REMOVE extracted_batches"
                 ),
-                ConditionExpression=(
-                    "attribute_exists(SK) AND (#status = :seen OR"
-                    " (attribute_not_exists(#status) AND contains(document, :seen_json)))"
-                ),
+                ConditionExpression=condition,
                 ExpressionAttributeNames={"#status": "status"},
-                ExpressionAttributeValues={
-                    ":document": document.model_dump_json(exclude={"extracted"}),
-                    ":status": document.status,
-                    ":zero": 0,
-                    ":seen": seen,
-                    ":seen_json": f'"status":"{seen}"',
-                },
+                ExpressionAttributeValues=values,
             )
         except ClientError as error:
             if error.response["Error"]["Code"] == "ConditionalCheckFailedException":

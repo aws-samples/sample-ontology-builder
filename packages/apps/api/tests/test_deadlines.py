@@ -332,6 +332,7 @@ class Refused:
 
 def test_a_document_analysis_that_cannot_start_is_failed_not_left_processing():
     from application.analysis.deadlines import START_FAILED
+    from application.knowledge.knowledge_store import InMemoryKnowledgeRepository
     from knoria_api.documents import _start
 
     documents = InMemoryDocumentRepository()
@@ -339,7 +340,7 @@ def test_a_document_analysis_that_cannot_start_is_failed_not_left_processing():
     documents.put(uploaded)  # a document is started from what is stored
 
     with pytest.raises(RuntimeError):
-        _start(documents, Refused(), uploaded)
+        _start(documents, Refused(), uploaded, InMemoryKnowledgeRepository())
 
     stored = documents.get("p", "document-1")
     assert (stored.status, stored.error) == ("failed", START_FAILED)

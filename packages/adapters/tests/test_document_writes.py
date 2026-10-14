@@ -2,7 +2,8 @@
 counter, so a record read before a batch was counted does not take the batch back; and an
 analysis starts only from the status the request read."""
 
-from datetime import UTC, datetime
+import json
+from datetime import UTC, datetime, timedelta
 
 import boto3
 import pytest
@@ -82,3 +83,58 @@ def test_an_analysis_started_again_counts_its_own_batches_from_the_first(documen
     documents.add_extracted("p", "document-1", 3, 1)
 
     assert documents.get("p", "document-1").extracted == 3
+
+
+def test_expected_admission_accepts_legacy_records_with_missing_default_fields(documents):
+    from application.documents.document_queue import queued
+    from core.documents.model import DocumentKnowledgeBasis
+
+    original = document("failed")
+    raw = original.model_dump(mode="json")
+    for key in ("started_at", "processing_started_at", "processing_version", "knowledge_basis"):
+        raw.pop(key, None)
+    documents._table.put_item(
+        Item={
+            "PK": "PROJECT#p",
+            "SK": "DOCUMENT#document-1",
+            "document": json.dumps(raw),
+        }
+    )
+    read = documents.get("p", original.id)
+    started = queued(read, 1, knowledge_basis=DocumentKnowledgeBasis())
+    documents.start(started, read.status, expected=read)
+    assert documents.get("p", read.id).processing_version == 1
+
+
+def test_expected_admission_is_conditional_even_after_its_internal_read(documents, monkeypatch):
+    from application.documents.document_queue import queued
+    from core.documents.model import DocumentKnowledgeBasis
+
+    original = document("failed")
+    documents.put(original)
+    attempted = queued(original, 1, knowledge_basis=DocumentKnowledgeBasis(version=1))
+    winner = queued(
+        original,
+        2,
+        datetime.now(UTC) + timedelta(seconds=1),
+        knowledge_basis=DocumentKnowledgeBasis(version=2),
+    )
+    winner = winner.model_copy(update={"status": "failed"})
+    update = documents._table.update_item
+
+    def raced(**kwargs):
+        documents._table.put_item(
+            Item={
+                "PK": "PROJECT#p",
+                "SK": "DOCUMENT#document-1",
+                "status": "failed",
+                "document": winner.model_dump_json(exclude={"extracted"}),
+                "extracted": 0,
+            }
+        )
+        return update(**kwargs)
+
+    monkeypatch.setattr(documents._table, "update_item", raced)
+    with pytest.raises(DocumentBusy):
+        documents.start(attempted, original.status, expected=original)
+    assert documents.get("p", original.id).knowledge_basis.version == 2
