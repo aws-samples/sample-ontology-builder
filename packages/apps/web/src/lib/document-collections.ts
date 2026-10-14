@@ -44,7 +44,13 @@ export type BundleProposal = {
     value: Record<string, unknown>;
     evidence: string[];
     sources?: { document_id: string; path: string }[];
-    state?: 'new' | 'applied' | 'pending' | 'rejected' | 'blocked';
+    state?: 'new' | 'applied' | 'pending' | 'rejected' | 'blocked' | 'choose';
+    combinations?: {
+      selection: Record<string, string>;
+      state: 'pending' | 'rejected';
+      change_id?: string;
+    }[];
+    blocked_reason?: string;
     evidence_count?: number;
     source_count?: number;
     original_families?: number;
@@ -56,6 +62,27 @@ export type BundleProposal = {
     }[];
   }[];
 };
+export function proposalState(
+  option: BundleProposal['alternatives'][number],
+  selected: Record<string, string>,
+  chosen = false,
+) {
+  const state = option.state ?? 'new';
+  if (state === 'blocked' || state === 'applied') return state;
+  const required = option.requires ?? [];
+  if (chosen && required.some((dependency) => !selected[dependency.group_id])) return 'choose';
+  if (!required.some((dependency) => dependency.alternatives.length > 1)) return state;
+  if (required.some((dependency) => !selected[dependency.group_id])) return 'choose';
+  const known = option.combinations?.find(
+    (combination) =>
+      Object.keys(combination.selection).length === required.length &&
+      required.every(
+        (dependency) =>
+          combination.selection[dependency.group_id] === selected[dependency.group_id],
+      ),
+  );
+  return known?.state ?? 'new';
+}
 export type ProposalPage = {
   items: BundleProposal[];
   total: number;

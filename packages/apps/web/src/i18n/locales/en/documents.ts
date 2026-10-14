@@ -15,7 +15,11 @@ export default {
     requires: 'New concept reviewed together: {{name}}',
     requiredChoice: 'Choose the definition of {{name}}',
     chooseRequired: 'Choose the required concept definition',
+    literalVariants:
+      'Definitions with different literal spacing were combined. Analyze the sources again.',
+    reviewCombination: '{{definitions}}: {{state}}',
     reviewState: {
+      choose: 'Choose prerequisite definitions',
       new: 'New proposal',
       applied: 'Already applied',
       pending: 'Awaiting review',

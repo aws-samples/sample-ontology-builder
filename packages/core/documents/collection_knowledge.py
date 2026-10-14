@@ -231,6 +231,13 @@ def normalize_groups(groups: list[dict]) -> list[dict]:
                     "_grounding": set(),
                 },
             )
+            if any(
+                alternative_key(kind, variant)[:24] != key
+                for variant in old_option.get("variants", [value])
+            ):
+                # Old normalization may have merged different literals. Its source
+                # union cannot safely be attributed to either value on a later read.
+                option["ambiguous_variants"] = True
             for variant in old_option.get("variants", [value]):
                 if variant not in option["variants"]:
                     option["variants"].append(deepcopy(variant))

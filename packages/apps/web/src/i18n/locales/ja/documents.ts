@@ -15,7 +15,10 @@ export default {
     requires: '一緒に確認する新しい概念：{{name}}',
     requiredChoice: '{{name}}の定義を選択',
     chooseRequired: '必要な概念の定義を選択してください',
+    literalVariants: 'コード値の空白が異なる定義が混在しています。資料を再分析してください。',
+    reviewCombination: '{{definitions}}：{{state}}',
     reviewState: {
+      choose: '前提の定義を選択',
       new: '新しい提案',
       applied: '反映済み',
       pending: '確認待ち',

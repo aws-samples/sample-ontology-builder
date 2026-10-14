@@ -121,7 +121,10 @@ class ChangeRepository(Protocol):
         project_id: str,
         limit: int = 50,
         after: str = "",
+        *,
+        scope: str = "",
     ) -> tuple[builtins.list[ReviewRejection], str | None]: ...
+    def get_many(self, project_id: str, ids: builtins.list[str]) -> dict[str, ChangeSet]: ...
     def forget_rejection(self, project_id: str, scope: str, key: str, change_id: str) -> None: ...
     def put(self, change: ChangeSet, claimed: str | None = None) -> None:
         """Write `change`; with `claimed`, only while that claim holds, and let it go."""
@@ -169,12 +172,15 @@ class InMemoryChangeRepository:
                 and found.active
             }
 
-    def rejections(self, project_id, limit=50, after=""):
+    def rejections(self, project_id, limit=50, after="", *, scope=""):
         with self._lock:
             items = sorted(
                 (key, value)
                 for (project, key), value in self._rejections.items()
-                if project == project_id and key > after and value.active
+                if project == project_id
+                and key > after
+                and value.active
+                and (not scope or value.scope == scope)
             )
             page = items[:limit]
             return [v.model_copy(deep=True) for _, v in page], page[-1][0] if len(
@@ -248,6 +254,14 @@ class InMemoryChangeRepository:
 
     def get(self, project_id: str, change_id: str) -> ChangeSet | None:
         return self._items.get((project_id, change_id))
+
+    def get_many(self, project_id, ids):
+        with self._lock:
+            return {
+                id: value
+                for id in set(ids)
+                if (value := self._items.get((project_id, id))) is not None
+            }
 
     def _newest_first(self, project_id: str) -> builtins.list[ChangeSet]:
         mine = [c for (p, _), c in self._items.items() if p == project_id]

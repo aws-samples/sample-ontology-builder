@@ -1,5 +1,7 @@
 from datetime import UTC, datetime
 
+import pytest
+
 from application.documents.proposal_review import change_for, review_key, units
 from core.knowledge.edit import ConceptAdd, RelationTypeAdd, TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot, RelationType, TermKnowledge
@@ -88,6 +90,31 @@ def test_only_an_unambiguous_approved_synonym_is_already_known():
         )[1]
         == "new"
     )
+
+
+@pytest.mark.parametrize("template", ["코드 “{}”인 사용자", "value b'{}'", "value r'{}'"])
+def test_literal_spacing_difference_is_a_new_definition_even_when_the_term_is_already_known(
+    template,
+):
+    base = snapshot()
+    term = TermKnowledge(
+        term="Code",
+        meaning=template.format("A  B"),
+        source="document:a",
+        added_by="u",
+        added_at=base.created_at,
+    )
+    base = base.model_copy(update={"terms": [term]})
+    change, state = change_for(
+        "term",
+        {"term": "Code", "meaning": template.format("A B")},
+        base,
+        "document:b",
+        "u",
+        base.created_at,
+        [],
+    )
+    assert state == "new" and change is not None
 
 
 def test_memory_key_tracks_relevant_premises_and_scope_not_whole_knowledge_version():

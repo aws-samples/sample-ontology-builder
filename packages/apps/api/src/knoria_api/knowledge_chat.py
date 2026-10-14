@@ -157,7 +157,8 @@ def accept_proposal(
     change = _new_set(chat, proposal, principal.sub)
     with decided(changes, withdrawn) as claims:
         for made in withdrawn:
-            written(changes, made, claims.pop(made.id))
+            written(changes, made, claims[made.id])
+            claims.pop(made.id)
     if change:
         changes.put(change)
     return _recorded(
@@ -234,7 +235,8 @@ def apply_proposal(
         )
         for made in [*applied, *withdrawn]:
             if made.id in claims:
-                written(changes, made, claims.pop(made.id))
+                written(changes, made, claims[made.id])
+                claims.pop(made.id)
             else:
                 changes.put(made)  # its own new set: no one else knew of it
     return _recorded(

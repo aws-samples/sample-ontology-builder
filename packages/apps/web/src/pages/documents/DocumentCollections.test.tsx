@@ -10,6 +10,7 @@ import {
   type CollectionImport,
   type CollectionView,
   type DocumentCollection,
+  type BundleProposal,
 } from '../../lib/document-collections';
 import { waitUntil } from '../../test-wait';
 import { DocumentCollections } from './DocumentCollections';
@@ -275,3 +276,97 @@ test('a relation includes its visible prerequisites and removing it removes auto
   await userEvent.click(screen.getByRole('button', { name: '선택한 2개 검토에 추가' }));
   expect(propose).toHaveBeenCalledWith('p', expect.anything(), { r: 'rel', p: 'person' }, token);
 });
+
+async function showSharedRelations(
+  combinations?: BundleProposal['alternatives'][number]['combinations'],
+) {
+  vi.spyOn(collectionApi, 'proposals').mockResolvedValue({
+    total: 2,
+    review_token: 'a'.repeat(64),
+    import: { ...item, phase: 'review' },
+    items: ['A', 'B'].map((name) => ({
+      id: name,
+      name,
+      kind: 'relation',
+      conflict: false,
+      alternatives: [
+        {
+          id: name,
+          value: { label: `관계 ${name}` },
+          evidence: [],
+          state: 'choose',
+          combinations: name === 'A' ? combinations : [],
+          requires: [
+            {
+              group_id: 'p',
+              name: 'Person',
+              alternatives: [
+                { id: 'employee', state: 'new', value: { description: '직원' } },
+                { id: 'customer', state: 'new', value: { description: '고객' } },
+              ],
+            },
+          ],
+        },
+      ],
+    })),
+  });
+  const propose = vi.spyOn(collectionApi, 'propose').mockResolvedValue({ change_ids: ['unit'] });
+  show();
+  vi.mocked(collectionApi.read).mockResolvedValue({
+    ...view,
+    collection: { ...collection, active_import: 'i' },
+    import: { ...item, phase: 'review' },
+  });
+  await userEvent.click(await screen.findByRole('button', { name: /Guides/ }));
+  await userEvent.click(await screen.findByRole('button', { name: '지식 제안' }));
+  await screen.findByRole('checkbox', { name: /관계 A/ });
+  return propose;
+}
+
+test.each([false, true])(
+  'removing one relation preserves a shared prerequisite (both selected first: %s)',
+  async (bothFirst) => {
+    const propose = await showSharedRelations();
+    const a = screen.getByRole('checkbox', { name: /관계 A/ });
+    const b = screen.getByRole('checkbox', { name: /관계 B/ });
+    await userEvent.click(a);
+    if (bothFirst) await userEvent.click(b);
+    await userEvent.selectOptions(screen.getAllByLabelText('Person의 정의 선택')[0], 'employee');
+    if (!bothFirst) await userEvent.click(b);
+    expect(screen.getAllByLabelText('Person의 정의 선택')[1]).toHaveValue('employee');
+    await userEvent.click(a);
+    expect(b).toBeChecked();
+    expect(screen.getAllByLabelText('Person의 정의 선택')[1]).toHaveValue('employee');
+    await userEvent.click(screen.getByRole('button', { name: '선택한 2개 검토에 추가' }));
+    expect(propose).toHaveBeenCalledWith(
+      'p',
+      expect.anything(),
+      { B: 'B', p: 'employee' },
+      'a'.repeat(64),
+    );
+  },
+);
+
+test.each(['pending', 'rejected'] as const)(
+  'a %s prerequisite combination is visible and cannot be resent, while another choice can',
+  async (state) => {
+    const propose = await showSharedRelations([{ selection: { p: 'employee' }, state }]);
+    const status = state === 'pending' ? '검토 중' : '제외 기억 적용';
+    expect(screen.getByText(`직원: ${status}`)).toBeVisible();
+    await userEvent.click(screen.getByRole('checkbox', { name: /관계 A/ }));
+    expect(screen.getByRole('button', { name: '선택한 1개 검토에 추가' })).toBeDisabled();
+    await userEvent.selectOptions(screen.getAllByLabelText('Person의 정의 선택')[0], 'employee');
+    expect(screen.getByRole('button', { name: '선택한 2개 검토에 추가' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: /관계 A/ })).toHaveAccessibleName(
+      new RegExp(status),
+    );
+    await userEvent.selectOptions(screen.getAllByLabelText('Person의 정의 선택')[0], 'customer');
+    await userEvent.click(screen.getByRole('button', { name: '선택한 2개 검토에 추가' }));
+    expect(propose).toHaveBeenCalledWith(
+      'p',
+      expect.anything(),
+      { A: 'A', p: 'customer' },
+      'a'.repeat(64),
+    );
+  },
+);

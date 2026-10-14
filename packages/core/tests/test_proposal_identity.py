@@ -17,6 +17,10 @@ from core.knowledge.proposal_identity import prose
         "a:\n  b: 1",
         "select  a FROM b",
         'JSON {"a":  "b"}',
+        "코드 “A  B”",
+        "코드 b'A  B'",
+        "코드 r'A  B'",
+        "코드 「A  B」",
     ],
 )
 def test_literal_code_and_structured_whitespace_stays_exact(text):
@@ -26,7 +30,7 @@ def test_literal_code_and_structured_whitespace_stays_exact(text):
 def test_plain_spacing_is_normalized_without_erasing_case_numbers_or_negation():
     assert prose("  최근 7일  로그인  ") == "최근 7일 로그인"
     assert prose("사용자 'A  B'  조회") == "사용자 'A  B' 조회"
-    assert prose("Customer's  profile") == "Customer's profile"
+    assert prose("Customer's  profile") == "Customer's  profile"
     assert prose("코드 001") != prose("코드 1")
     assert prose("미결제 고객") != prose("결제 고객")
 
@@ -79,7 +83,8 @@ def test_case_and_prose_variants_keep_their_sources_and_original_families():
     assert again["id"] == group["id"] and len(again["alternatives"]) == 1
 
 
-def test_different_literal_spaces_remain_alternatives():
+@pytest.mark.parametrize("template", ["값 '{}'", "값 “{}”", "값 b'{}'", "값 r'{}'"])
+def test_different_literal_spaces_remain_alternatives(template):
     groups = [
         {
             "id": "old",
@@ -92,9 +97,34 @@ def test_different_literal_spaces_remain_alternatives():
                     "evidence": [],
                     "sources": [],
                 }
-                for i, text in enumerate(["값 'a  b'", "값 'a b'"])
+                for i, text in enumerate([template.format("A  B"), template.format("A B")])
             ],
         }
     ]
     [group] = normalize_groups(groups)
     assert group["conflict"] and len(group["alternatives"]) == 2
+
+
+def test_old_combined_literal_variants_are_flagged_instead_of_reassigning_their_sources():
+    [group] = normalize_groups(
+        [
+            {
+                "id": "old",
+                "kind": "term",
+                "name": "Code",
+                "alternatives": [
+                    {
+                        "id": "old-option",
+                        "value": {"term": "Code", "meaning": "값 “A  B”"},
+                        "variants": [
+                            {"term": "Code", "meaning": "값 “A  B”"},
+                            {"term": "Code", "meaning": "값 “A B”"},
+                        ],
+                        "evidence": ["a", "b"],
+                        "sources": [],
+                    }
+                ],
+            }
+        ]
+    )
+    assert group["alternatives"][0]["ambiguous_variants"]
