@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import boto3
 import pytest
+from botocore.client import BaseClient
 from moto import mock_aws
 
 from adapters.persistence.artifacts import S3ArtifactStore
@@ -75,6 +76,19 @@ def test_slots_are_per_user_across_projects_and_store_instances(stores):
 
 def test_simultaneous_admissions_cannot_overbook(stores, monkeypatch):
     store, _ = stores
+    if isinstance(store, DynamoQuestionRepository):
+        # moto does not isolate concurrent conditional writes as DynamoDB does: each write
+        # is taken one at a time, every admission still reads the book before any writes.
+        one_at_a_time = threading.Lock()
+        call = BaseClient._make_api_call
+
+        def isolated(client, operation, params):
+            if operation in {"PutItem", "UpdateItem", "DeleteItem", "TransactWriteItems"}:
+                with one_at_a_time:
+                    return call(client, operation, params)
+            return call(client, operation, params)
+
+        monkeypatch.setattr(BaseClient, "_make_api_call", isolated)
     barrier = threading.Barrier(6)
     waited = threading.local()
     get = store._admission.books.get
