@@ -22,7 +22,7 @@ def graph_evidence(function_name: str, documents: DocumentRepository) -> Evidenc
         graphs = [
             document_graph_name(project_id, d.id, d.analysis_version)
             for d in documents.list(project_id)
-            if d.analysis_version is not None and not (d.source and d.source.synthetic)
+            if d.analysis_version is not None
         ]
         if not graphs or not (entities or words):
             return []

@@ -2,8 +2,6 @@
 
 import json
 import threading
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
 from typing import Any
 
 import boto3
@@ -32,8 +30,12 @@ class StepFunctionsCollectionStarter:
 
 
 class InlineCollectionStarter:
-    def __init__(self, collections: Any, pipeline: Any) -> None:
-        self.collections, self.pipeline = collections, pipeline
+    """Local runs: an import's stages in a thread of this process; its documents wait in
+    the in-process analysis queue (InlineDocumentQueue), which finishes the import when
+    its last one ends."""
+
+    def __init__(self, collections: Any) -> None:
+        self.collections = collections
         self.slots = threading.BoundedSemaphore(2)
 
     def start(self, item, mode):
@@ -44,31 +46,8 @@ class InlineCollectionStarter:
                 try:
                     if mode == "prepare":
                         self.collections.prepare(event)
-                        return
-                    while True:
-                        batch = self.collections.batch(event)
-                        if batch["done"]:
-                            break
-
-                        def one(id):
-                            started = self.collections.start_document({**event, "document_id": id})
-                            try:
-                                if not started["skip"]:
-                                    self.pipeline.run(
-                                        self.collections.documents.get(item.project_id, id)
-                                    )
-                            finally:
-                                self.collections.record_document(
-                                    {**event, "document_id": id, "attempt": item.attempt}
-                                )
-
-                        with ThreadPoolExecutor(max_workers=2) as pool:
-                            futures = [pool.submit(one, id) for id in batch["documents"]]
-                            for future in futures:
-                                with suppress(Exception):  # The document records its failure.
-                                    future.result()
-                        self.collections.record_batch(batch)
-                    self.collections.finish(event)
+                    elif self.collections.enqueue(event)["finish"]:
+                        self.collections.finish(event)
                 except Exception as error:
                     self.collections.fail({**event, "error": str(error)})
 

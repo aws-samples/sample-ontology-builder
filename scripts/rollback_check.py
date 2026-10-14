@@ -14,6 +14,7 @@ rollback needs every one read: the check fails otherwise.
 """
 
 import argparse
+import importlib.util
 import inspect
 import io
 import json
@@ -27,7 +28,7 @@ import traceback
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,6 +48,8 @@ CHAT = "chat-rollback"
 VERIFIED = "verified-rollback"
 DOCUMENT = "document-rollback"
 FAILED_DOCUMENT = "document-rollback-failed"
+# A document waiting its turn in the analysis queue (2026-10-14): processing, a ticket.
+QUEUED_DOCUMENT = "document-rollback-queued"
 # A document collection (2026-10-14): its records and a document of its own record kind.
 COLLECTION = "collection-rollback"
 COLLECTION_IMPORT = "import-rollback"
@@ -941,6 +944,23 @@ def _write() -> dict[str, Any]:
             ),
         )
     )
+    DynamoDocumentRepository(TABLE).put(
+        Document(
+            id=QUEUED_DOCUMENT,
+            project_id=PROJECT,
+            name="대기.md",
+            media_type="text/markdown",
+            size=128,
+            uploaded_by=USER,
+            uploaded_at=AT - timedelta(days=2),
+            status="processing",
+            stage="prepare",
+            started_at=AT,
+            processing_started_at=AT,
+            processing_version=1,
+            queue_ticket=4,
+        )
+    )
     _document_content(artifacts)
     _document_index(artifacts)
     _collection(artifacts)
@@ -1467,8 +1487,8 @@ def _collection(artifacts: Any) -> None:
         path="guides/enrollment.md",
         inputs=["guides/enrollment.md"],
         title="등록 안내",
-        product="기기 관리",
-        document_type="article",
+        document_type="document",
+        metadata={"owner": "운영팀", "reviewed": "2026-01-02"},
     )
     DynamoDocumentRepository(TABLE).put_new(
         Document(
@@ -1494,16 +1514,72 @@ def _collection(artifacts: Any) -> None:
         root + "/manifest.json",
         json.dumps(
             {
-                "units": [{"path": source.path, "document_id": BUNDLE_DOCUMENT, "change": "new"}],
+                "units": [
+                    {
+                        "path": source.path,
+                        "document_id": BUNDLE_DOCUMENT,
+                        "sha256": "1" * 64,
+                        "title": source.title,
+                        "document_type": "document",
+                        "metadata": source.metadata,
+                        "change": "new",
+                        "previous_id": "",
+                    }
+                ],
                 "missing": [],
-                "skipped": [],
+                "skipped": [{"path": "guides/old.zip", "reason": "archive"}],
                 "warnings": [],
-                "tables": [],
-                "files": [{"path": source.path, "sha256": "1" * 64, "bytes": 64}],
+                "tables": [
+                    {
+                        "path": "records/events.csv",
+                        "columns": ["Ref", "Hours"],
+                        "rows": 2,
+                        "sha256": "2" * 64,
+                        "pages": 1,
+                        "page_rows": 5000,
+                        "prefix": root + "/tables/00001",
+                        "grouping": {"rows": "2", "row_grouping": "Each row stands alone."},
+                    }
+                ],
+                "files": [
+                    {
+                        "path": source.path,
+                        "sha256": "1" * 64,
+                        "bytes": 64,
+                        "key": root + "/files/00000",
+                        "version": None,
+                    }
+                ],
             },
             ensure_ascii=False,
         ),
     )
+
+
+def _collection_read(repo: Any) -> str:
+    """A release that knows collections reads this one's: its head, its import in review,
+    its plan (generic metadata, tables by pages, files by key), and its document as a
+    member."""
+    from adapters.persistence.document_collections import DynamoCollectionReader
+    from adapters.persistence.document_store import S3DocumentFiles
+    from application.documents.collections import Collections
+
+    service: Any = Collections(
+        DynamoCollectionReader(TABLE),
+        repo,
+        S3DocumentFiles(BUCKET),
+        cast(Any, None),
+        None,
+    )
+    item = service.imported(PROJECT, COLLECTION_IMPORT)
+    plan = service.manifest(item)
+    [unit] = plan["units"]
+    got = repo.get(PROJECT, BUNDLE_DOCUMENT)
+    assert item.phase == "review" and unit["document_id"] == BUNDLE_DOCUMENT
+    assert got is not None and got.status == "analyzed" and got.source is not None
+    assert [d.id for d in service.visible(PROJECT) if d.source] == [BUNDLE_DOCUMENT]
+    stored = _stored(f"COLLECTION_DOCUMENT#{BUNDLE_DOCUMENT}", "document")
+    return f"read as a member; {len(plan['tables'])} table{_lost(stored, got)}"
 
 
 CONTEXT_DRAFT = "context-rollback"
@@ -1852,11 +1928,23 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
     def document() -> str:
         repo = DynamoDocumentRepository(TABLE)
         got = repo.get(PROJECT, DOCUMENT)
-        assert got is not None and [d.id for d in repo.list(PROJECT)] == [
+        # A release that knows collections lists their documents beside, unless asked not.
+        alone = "standalone" in inspect.signature(repo.list).parameters
+        listed = repo.list(PROJECT, standalone=True) if alone else repo.list(PROJECT)
+        assert got is not None and [d.id for d in listed] == [
             DOCUMENT,
             FAILED_DOCUMENT,
+            QUEUED_DOCUMENT,
         ]
         return _lost(_stored(f"DOCUMENT#{DOCUMENT}", "document"), got, beside="extracted")[2:]
+
+    def queued_document() -> str:
+        # The release before reads one waiting its turn as processing (its ticket not
+        # known to it): shown working, past its own deadline read as failed.
+        got = DynamoDocumentRepository(TABLE).get(PROJECT, QUEUED_DOCUMENT)
+        assert got is not None and got.status == "processing"
+        stored = _stored(f"DOCUMENT#{QUEUED_DOCUMENT}", "document")
+        return f"processing{_lost(stored, got, beside='extracted')}"
 
     def failed_document() -> str:
         got = DynamoDocumentRepository(TABLE).get(PROJECT, FAILED_DOCUMENT)
@@ -1903,10 +1991,13 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         return f"searched its shards: {hit['evidence']['quote'][:12]!r}"
 
     def collection() -> str:
+        repo = DynamoDocumentRepository(TABLE)
+        known = importlib.util.find_spec("application.documents.collections") is not None
+        if known:
+            return _collection_read(repo)
         # The release before knows no collection: its documents' list and lookups (the
         # screens, search, answers' evidence, the steward) never meet one of its documents,
         # and its change feed passes the new record kinds by, or maps them as this one does.
-        repo = DynamoDocumentRepository(TABLE)
         assert BUNDLE_DOCUMENT not in [d.id for d in repo.list(PROJECT)]
         assert repo.get(PROJECT, BUNDLE_DOCUMENT) is None
         try:
@@ -1919,8 +2010,8 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
             f"DOC_IMPORT#{COLLECTION_IMPORT}",
             f"COLLECTION_DOCUMENT#{BUNDLE_DOCUMENT}",
         ):
-            item = {k: v["S"] for k, v in _item(PROJECT, sk).items() if "S" in v}
-            change = changed("event", item)
+            stored_item = {k: v["S"] for k, v in _item(PROJECT, sk).items() if "S" in v}
+            change = changed("event", stored_item)
             kinds.append(change.kind if change else "-")
         return f"hidden from its documents; change feed: {', '.join(kinds)}"
 
@@ -2082,6 +2173,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ("verified query", verified_query),
         ("document", document),
         ("document failed mid-summary", failed_document),
+        ("document waiting in the analysis queue", queued_document),
         ("document segment + analysis", document_content),
         ("document semantic index (shards)", document_index),
         ("document collection + its document", collection),

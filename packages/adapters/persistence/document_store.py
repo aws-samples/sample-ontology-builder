@@ -2,7 +2,9 @@
 application.documents.document_store."""
 
 import builtins
-from typing import Any
+import contextlib
+from collections.abc import Iterator
+from typing import IO, Any
 
 import boto3
 from boto3.dynamodb.conditions import Key
@@ -17,6 +19,7 @@ from core.documents.model import Document
 RUNS_AS = {
     "DynamoDocumentRepository": ("answerer", "api", "steward", "worker", "mcp"),
     "S3DocumentFiles": ("api", "evaluator", "steward", "worker", "mcp"),
+    "S3CollectionFiles": ("worker",),
 }
 
 
@@ -105,6 +108,9 @@ class DynamoDocumentRepository:
                 return False
             raise
         return True
+
+    def restarted(self, read: Document, document: Document) -> bool:
+        return self.settle_overdue(read, document)
 
     def start(self, document: Document, seen: str) -> None:
         # Only while its status is as the request read it; a document written before
@@ -216,10 +222,14 @@ class S3DocumentFiles:
     def get_json(self, key: str) -> str:
         return self.read(key).decode()
 
-    def upload_url(self, key: str, media_type: str, expires_s: int) -> str:
+    def upload_url(self, key: str, media_type: str, expires_s: int, size: int | None = None) -> str:
+        # The content type is signed, and with `size` the length too: S3 refuses a PUT
+        # of another length (its signature no longer matches), so a file larger than the
+        # one the server admitted is never stored.
+        length = {"ContentLength": size} if size is not None else {}
         url: str = self._s3.generate_presigned_url(
             "put_object",
-            Params={"Bucket": self._bucket, "Key": key, "ContentType": media_type},
+            Params={"Bucket": self._bucket, "Key": key, "ContentType": media_type, **length},
             ExpiresIn=expires_s,
         )
         return url
@@ -261,6 +271,31 @@ class S3DocumentFiles:
         from adapters.persistence.project_deletion import S3Prefixes
 
         S3Prefixes(self._bucket, self._s3).delete_prefix(prefix + "/")
+
+
+class S3CollectionFiles(S3DocumentFiles):
+    """The documents bucket as a collection's preparation reads it (the worker's):
+    uploaded files streamed and copied, never held whole."""
+
+    @contextlib.contextmanager
+    def open(self, key: str, version: str | None = None) -> Iterator[IO[bytes]]:
+        found = self._s3.get_object(Bucket=self._bucket, Key=key, **_version(version))
+        body = found["Body"]
+        try:
+            yield body
+        finally:
+            body.close()
+
+    def copy(self, source: str, version: str | None, target: str, media_type: str) -> None:
+        # One request up to 5 GB (a file is at most core.documents.bundle.MAX_FILE_BYTES):
+        # the bytes stay in S3.
+        self._s3.copy_object(
+            Bucket=self._bucket,
+            Key=target,
+            CopySource={"Bucket": self._bucket, "Key": source, **_version(version)},
+            ContentType=media_type,
+            MetadataDirective="REPLACE",
+        )
 
 
 def _version(version: str | None) -> dict[str, str]:

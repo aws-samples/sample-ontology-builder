@@ -14,6 +14,7 @@ import { SnsAction } from 'aws-cdk-lib/aws-cloudwatch-actions';
 import type { IFunction } from 'aws-cdk-lib/aws-lambda';
 import { Topic } from 'aws-cdk-lib/aws-sns';
 import { EmailSubscription } from 'aws-cdk-lib/aws-sns-subscriptions';
+import type { IQueue } from 'aws-cdk-lib/aws-sqs';
 import type { IStateMachine } from 'aws-cdk-lib/aws-stepfunctions';
 import { Construct } from 'constructs';
 
@@ -174,6 +175,15 @@ export class Monitoring extends Construct {
   watchMachine(name: string, machine: IStateMachine): void {
     const failed = machine.metricFailed({ period: Duration.minutes(5) });
     this.alarm(`${name}Failed`, failed, 1, `A ${name} run failed`);
+  }
+
+  /** A queue's dead letters: a job its consumer took five times without ending it. */
+  watchDeadLetters(name: string, queue: IQueue): void {
+    const waiting = queue.metricApproximateNumberOfMessagesVisible({
+      period: Duration.minutes(5),
+      statistic: 'Maximum',
+    });
+    this.alarm(`${name}DeadLetters`, waiting, 1, `${name} has a job it could not end`);
   }
 
   watchApi(api: HttpApi): void {

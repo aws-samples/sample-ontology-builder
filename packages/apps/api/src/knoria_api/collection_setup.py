@@ -55,7 +55,23 @@ def attach(app: FastAPI, settings: Settings) -> None:
         state.collection_starter = StepFunctionsCollectionStarter(
             settings.document_collection_state_machine_arn
         )
-    elif getattr(state, "document_starter", None) and hasattr(state.document_starter, "_pipeline"):
-        state.collection_starter = InlineCollectionStarter(
-            state.document_collections, state.document_starter._pipeline
-        )
+    elif getattr(state, "document_starter", None) and hasattr(state.document_starter, "queue"):
+        # Local runs: the import's documents wait in the same in-process queue as any
+        # document, one analyzed at a time; their vectors are the in-memory index's.
+        queue = state.document_starter.queue
+        collections = state.document_collections
+        collections.queue = queue
+        collections.drop_vectors = state.document_search.forget
+        queue.turns.record = collections.record_document
+        queue.turns.collection_current = collections.current_job
+        queue.turns.reindex = state.document_search.reindex
+        queue.finish = lambda event: _finish(collections, event)
+        state.collection_starter = InlineCollectionStarter(collections)
+
+
+def _finish(collections: Collections, event: dict[str, Any]) -> None:
+    """As the state machine's finish: a failure fails the import (collection_fail)."""
+    try:
+        collections.finish(event)
+    except Exception as error:
+        collections.fail({**event, "error": str(error)})

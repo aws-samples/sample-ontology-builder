@@ -5,9 +5,13 @@ import i18n from '../i18n';
 // the refusal's words as "[code] words" (core: scope_policy.PolicyRefused and the
 // engine's scope): said in the reader's language. An error with a code this screen does
 // not know is its own words, without the code; any other error is the job's own words.
-const CODES: Record<string, 'deadlinePassed' | 'startFailed' | 'outOfScope' | 'scopeTooFine'> = {
+const CODES: Record<
+  string,
+  'deadlinePassed' | 'startFailed' | 'cancelled' | 'outOfScope' | 'scopeTooFine'
+> = {
   'job.deadline_passed': 'deadlinePassed',
   'job.start_failed': 'startFailed',
+  'job.cancelled': 'cancelled',
   'source.out_of_scope': 'outOfScope',
   'scope.policy_too_large': 'scopeTooFine',
 };

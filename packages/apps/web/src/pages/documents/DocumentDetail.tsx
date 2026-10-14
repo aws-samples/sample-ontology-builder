@@ -318,8 +318,7 @@ export function DocumentDetail({
         )}
         {d.source && (
           <p className="document-purpose-note">
-            {d.source.path} · {d.source.product} · {t('collection.managedDocument')}
-            {d.source.synthetic && ` · ${t('collection.synthetic')}`}
+            {d.source.path} · {t('collection.managedDocument')}
           </p>
         )}
         <div className="document-actions">

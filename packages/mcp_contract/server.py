@@ -255,7 +255,7 @@ def build_server(api: Api, *, wait_s: float = ANSWER_WAIT_S, **options: Any) -> 
     @server.tool(annotations=READ)
     @limited
     async def list_document_collections(project_id: Id) -> dict[str, Any]:
-        """List imported folders/archives and analysis coverage.
+        """List imported folders and analysis coverage.
         Collections retain original paths and versions."""
         return bounded(await api.get(project_path(project_id) + "/document-collections"))
 
@@ -269,9 +269,8 @@ def build_server(api: Api, *, wait_s: float = ANSWER_WAIT_S, **options: Any) -> 
         limit: Limit = 20,
         query: Words = "",
     ) -> dict[str, Any]:
-        """Read a collection import: individual documents, product-scoped proposals,
-        grounded summaries or CSV tables.
-        Synthetic support cases are not production observations.
+        """Read a collection import: individual documents (each with its folder path and
+        free-form metadata), proposals, grounded summaries or CSV tables.
         Pending proposals are not approved ontology."""
         return bounded(
             await api.get(
@@ -296,8 +295,8 @@ def build_server(api: Api, *, wait_s: float = ANSWER_WAIT_S, **options: Any) -> 
         from the collection table list.
         Blank numeric values are excluded, not treated as zero.
         Units remain those of the source column.
-        Case and comment tables have different grains:
-        case counts use the cases table, never joined comment counts."""
+        Each table keeps its own grain (one row is one of its records): count the
+        table whose rows are the thing asked about, never a join of tables."""
         return bounded(
             await api.get(
                 project_path(project_id)
@@ -336,8 +335,7 @@ def build_server(api: Api, *, wait_s: float = ANSWER_WAIT_S, **options: Any) -> 
         """Search documents with exact source evidence. Use semantic for meanings, paraphrases
         or cross-language questions; literal for an exact keyword or identifier. Follow
         next_cursor when incomplete. Unindexed documents can still be searched literally.
-        Semantic hits include analysis_version; pass it when reading their evidence.
-        Synthetic sources are examples, not observations of an actual fleet."""
+        Semantic hits include analysis_version; pass it when reading their evidence."""
         if collection_id and mode != "semantic":
             raise ToolError(
                 "Collection search uses mode=semantic; use a document_id for literal search."

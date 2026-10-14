@@ -5,9 +5,12 @@ knowledge's artifacts, which are never deleted), so deleting a document deletes 
 """
 
 import builtins
+import contextlib
+import io
 import threading
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from typing import Protocol
+from typing import IO, Protocol
 
 from core.documents.model import Document, DocumentAnalysis, Segment
 
@@ -88,6 +91,11 @@ class DocumentRepository(Protocol):
     def put(self, document: Document) -> None:
         """Write `document`; its extracted count stays the counter's (add_extracted)."""
 
+    def restarted(self, read: Document, document: Document) -> bool:
+        """Write `document` (an attempt begun again from now: a queued one's turn) only
+        while the stored one is still as `read` was, its status and start; whether it was."""
+        ...
+
     def start(self, document: Document, seen: str) -> None:
         """Write `document` as its analysis starts, its count from zero, only while its
         status is still `seen` (as the request read it); DocumentBusy otherwise."""
@@ -157,6 +165,9 @@ class InMemoryDocumentRepository:
             self._items[key] = settled.model_copy(update={"extracted": now.extracted})
             return True
 
+    def restarted(self, read: Document, document: Document) -> bool:
+        return self.settle_overdue(read, document)
+
     def start(self, document: Document, seen: str) -> None:
         with self._lock:
             key = (document.project_id, document.id)
@@ -219,12 +230,29 @@ class DocumentFiles(Protocol):
     def put_json(self, key: str, body: str) -> None: ...
     def get_json(self, key: str) -> str: ...
 
-    def upload_url(self, key: str, media_type: str, expires_s: int) -> str: ...
+    def upload_url(self, key: str, media_type: str, expires_s: int, size: int | None = None) -> str:
+        """A link to put the file to; with `size`, signed for exactly that many bytes
+        (the store refuses a body of another length)."""
+        ...
+
     def view_url(self, key: str, expires_s: int, version: str | None = None) -> str: ...
     def stat(self, key: str) -> Stored | None: ...
     def read(self, key: str, version: str | None = None) -> bytes: ...
     def write(self, key: str, body: bytes, media_type: str) -> None: ...
     def delete_prefix(self, prefix: str) -> None: ...
+
+
+class CollectionFiles(DocumentFiles, Protocol):
+    """The files a collection's preparation reads (the worker's alone): large ones as a
+    stream, never whole, and copied by the store."""
+
+    def open(self, key: str, version: str | None = None) -> AbstractContextManager[IO[bytes]]:
+        """The file as a stream, read as it is consumed."""
+        ...
+
+    def copy(self, source: str, version: str | None, target: str, media_type: str) -> None:
+        """`source` (at `version`) written to `target` by the store, not through memory."""
+        ...
 
 
 class InMemoryDocumentFiles:
@@ -239,8 +267,8 @@ class InMemoryDocumentFiles:
     def get_json(self, key: str) -> str:
         return self.read(key).decode()
 
-    def upload_url(self, key: str, media_type: str, expires_s: int) -> str:
-        return f"memory://upload/{key}"
+    def upload_url(self, key: str, media_type: str, expires_s: int, size: int | None = None) -> str:
+        return f"memory://upload/{key}" + (f"?length={size}" if size is not None else "")
 
     def view_url(self, key: str, expires_s: int, version: str | None = None) -> str:
         return f"memory://view/{key}" + (f"?version={version}" if version else "")
@@ -252,6 +280,12 @@ class InMemoryDocumentFiles:
     def read(self, key: str, version: str | None = None) -> bytes:
         kept = self.items[key]
         return kept[int(version.removeprefix("v")) - 1] if version else kept[-1]
+
+    def open(self, key: str, version: str | None = None) -> AbstractContextManager[IO[bytes]]:
+        return contextlib.closing(io.BytesIO(self.read(key, version)))
+
+    def copy(self, source: str, version: str | None, target: str, media_type: str) -> None:
+        self.write(target, self.read(source, version), media_type)
 
     def write(self, key: str, body: bytes, media_type: str) -> None:
         self.items.setdefault(key, []).append(body)

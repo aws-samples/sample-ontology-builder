@@ -1,4 +1,5 @@
-"""Keep product-scoped proposals separate and surface conflicting definitions for review."""
+"""Keep a collection's proposals apart from other collections' and surface conflicting
+definitions for review."""
 
 import hashlib
 import json
@@ -19,7 +20,7 @@ def scoped_name(scope: str, name: str) -> str:
 def scoped_parts(parts: list[Validated], document: Document) -> list[Validated]:
     if not document.source:
         return parts
-    scope = document.source.product or document.source.collection_id
+    scope = document.source.collection_id
     classes = {p.name: scoped_name(scope, p.name) for part in parts for p in part.class_proposals}
     relations = {
         p.name: scoped_name(scope, p.name) for part in parts for p in part.relation_proposals
@@ -35,7 +36,7 @@ def scoped_part(
 ) -> Validated:
     if not document.source:
         return part
-    scope = document.source.product or document.source.collection_id
+    scope = document.source.collection_id
     classes = class_names or {p.name: scoped_name(scope, p.name) for p in part.class_proposals}
     relations = relation_names or {
         p.name: scoped_name(scope, p.name) for p in part.relation_proposals
@@ -87,30 +88,22 @@ def proposal_groups(items: list[tuple[Document, DocumentAnalysis]]) -> list[dict
     groups: dict[str, dict] = {}
 
     def add(kind, key, value, document, evidence):
-        source = document.source
-        if source and source.synthetic and kind == "term":
-            return  # Synthetic business assertions do not become production definitions.
-        product = source.product if source else ""
-        identity = hashlib.sha256(f"{kind}:{product}:{key}".encode()).hexdigest()[:24]
+        identity = hashlib.sha256(f"{kind}:{key}".encode()).hexdigest()[:24]
         normalized = json.dumps(value, sort_keys=True, ensure_ascii=False)
         alternative = hashlib.sha256(normalized.encode()).hexdigest()[:24]
         group = groups.setdefault(
-            identity,
-            {"id": identity, "kind": kind, "name": key, "product": product, "alternatives": {}},
+            identity, {"id": identity, "kind": kind, "name": key, "alternatives": {}}
         )
         option = group["alternatives"].setdefault(
             alternative, {"id": alternative, "value": value, "evidence": [], "sources": []}
         )
         refs = [f"document:{document.id}#segment-{e.segment}" for e in evidence]
         option["evidence"] = list(dict.fromkeys([*option["evidence"], *refs]))
+        source = document.source
         descriptor = {
             "document_id": document.id,
             "analysis_version": document.analysis_version,
             "path": source.path if source else document.name,
-            "source_url": source.source_url if source else "",
-            "modified": source.modified if source else "",
-            "api_version": source.api_version if source else "",
-            "synthetic": bool(source and source.synthetic),
         }
         if descriptor not in option["sources"]:
             option["sources"].append(descriptor)

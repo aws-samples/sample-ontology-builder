@@ -1,6 +1,4 @@
-import io
 import json
-import zipfile
 from datetime import UTC, datetime
 
 import pytest
@@ -11,6 +9,7 @@ from application.documents.collection_store import (
     VisibleDocuments,
 )
 from application.documents.collections import Collections, prefix
+from application.documents.document_queue import InlineDocumentQueue
 from application.documents.document_store import (
     InMemoryDocumentFiles,
     InMemoryDocumentRepository,
@@ -22,84 +21,116 @@ from application.knowledge.knowledge_store import InMemoryKnowledgeRepository
 from core.documents.model import DocumentAnalysis, DocumentStatement, Evidence, Segment
 
 
-def archive(files):
-    out = io.BytesIO()
-    with zipfile.ZipFile(out, "w") as z:
-        for path, data in files.items():
-            z.writestr(path, data)
-    return out.getvalue()
+class Service(Collections):
+    """Collections with the in-process queue, its documents "analyzed" by a stand-in that
+    writes what the pipeline would (one segment, a definition), or fails those listed."""
+
+    failing: set[str]
+    analyses: list[str]
+    search = None
+
+
+def _analyze(service: Service, document):
+    service.analyses.append(document.source.path)
+    if document.source.path in service.failing:
+        service.documents.put(document.model_copy(update={"status": "failed"}))
+        return
+    source = Segment(index=0, kind="section", text="A profile defines enrollment settings.")
+    version = document.processing_version
+    save_segment(service.files, "p", document.id, source, version)
+    analysis = DocumentAnalysis(
+        project_id="p",
+        document_id=document.id,
+        version=version,
+        content_version=version,
+        created_at=datetime.now(UTC),
+        model="test",
+        prompt_version="test",
+        summary="Profile settings",
+        statements=[
+            DocumentStatement(
+                id="s",
+                kind="definition",
+                term="Profile",
+                text=source.text,
+                evidence=Evidence(segment=0, start=0, end=len(source.text), quote=source.text),
+            )
+        ],
+    )
+    save_analysis(service.files, analysis)
+    update = {"status": "analyzed", "analysis_version": version, "content_version": version}
+    update["segments"] = 1
+    if service.search is not None:
+        update["search_index"] = service.search.index(document, analysis, [source])
+        update["search_indexed"] = True
+    service.documents.put(document.model_copy(update=update))
 
 
 @pytest.fixture
 def service():
-    return Collections(
+    documents = InMemoryDocumentRepository()
+    collections = Service(
         InMemoryCollectionRepository(),
-        InMemoryDocumentRepository(),
+        documents,
         InMemoryDocumentFiles(),
         InMemoryKnowledgeRepository(),
         None,
         InMemoryChangeRepository(),
     )
+    collections.failing, collections.analyses = set(), []
+    queue = InlineDocumentQueue(documents, lambda d: _analyze(collections, d))
+    queue.turns.record = collections.record_document
+    queue.turns.collection_current = collections.current_job
+    queue.finish = collections.finish
+    collections.queue = queue
+    return collections
+
+
+class Held:
+    """A queue that keeps what it is sent: no turn is taken."""
+
+    def __init__(self):
+        self.jobs, self.issued = [], 0
+
+    def tickets(self, count):
+        self.issued += count
+        return list(range(self.issued - count + 1, self.issued + 1))
+
+    def send(self, jobs):
+        self.jobs.extend(jobs)
+
+    def serving(self):
+        return 0
+
+
+def uploaded(service, files, collection=""):
+    """A folder picked (its name first in every path, as a browser gives it), each of
+    its files put to its own upload key: the import, uploaded."""
+    data = {p: b.encode() if isinstance(b, str) else b for p, b in files.items()}
+    head, item, _ = service.create(
+        "p", "Guides", "editor", collection, [(f"Guides/{p}", len(b)) for p, b in data.items()]
+    )
+    listed = json.loads(service.files.get_json(prefix("p", head.id, item.id) + "/listing.json"))[
+        "files"
+    ]
+    for entry in listed:
+        service.files.write(entry["key"], data[entry["path"]], "application/octet-stream")
+    return head, service.imported("p", item.id)
 
 
 def prepared(service, files, collection=""):
-    head, item, _ = service.create("p", "Guides", "editor", collection)
-    service.files.write(
-        prefix("p", head.id, item.id) + "/archive.zip", archive(files), "application/zip"
-    )
+    head, item = uploaded(service, files, collection)
     item = service.uploaded("p", item.id, item.version)
     service.prepare({"project_id": "p", "import_id": item.id})
     return head, service.imported("p", item.id)
 
 
-def analyzed(service, item, failed=()):
-    item = service.confirm("p", item.id, item.version, [])
-    event = {"project_id": "p", "import_id": item.id}
-    while not (batch := service.batch(event))["done"]:
-        for id in batch["documents"]:
-            doc = service.documents.get("p", id)
-            service.start_document({**event, "document_id": id})
-            if doc.source.path in failed:
-                service.documents.put(doc.model_copy(update={"status": "failed"}))
-            else:
-                doc = service.documents.get("p", id)
-                source = Segment(
-                    index=0, kind="section", text="A profile defines enrollment settings."
-                )
-                save_segment(service.files, "p", id, source, 1)
-                save_analysis(
-                    service.files,
-                    DocumentAnalysis(
-                        project_id="p",
-                        document_id=id,
-                        version=1,
-                        content_version=1,
-                        created_at=datetime.now(UTC),
-                        model="test",
-                        prompt_version="test",
-                        summary="Profile settings",
-                        statements=[
-                            DocumentStatement(
-                                id="s",
-                                kind="definition",
-                                term="Profile",
-                                text=source.text,
-                                evidence=Evidence(
-                                    segment=0, start=0, end=len(source.text), quote=source.text
-                                ),
-                            )
-                        ],
-                    ),
-                )
-                service.documents.put(
-                    doc.model_copy(
-                        update={"status": "analyzed", "analysis_version": 1, "content_version": 1}
-                    )
-                )
-            service.record_document({**event, "document_id": id, "attempt": item.attempt})
-            service.record_document({**event, "document_id": id, "attempt": item.attempt})
-        service.record_batch(batch)
-    service.finish(event)
+def analyzed(service, item, failed=(), removals=()):
+    service.failing = set(failed)
+    item = service.confirm("p", item.id, item.version, list(removals))
+    event = {"project_id": "p", "import_id": item.id, "token": item.run_token}
+    if service.enqueue(event)["finish"]:
+        service.finish(event)
     return service.imported("p", item.id)
 
 
@@ -126,15 +157,13 @@ def test_identical_import_reuses_documents_and_never_starts_models(service):
     head, first = prepared(service, {"a.md": "# A\nOriginal"})
     analyzed(service, first)
     ids = [d.id for d in service.visible("p")]
+    assert service.analyses == ["a.md"]
     _, second = prepared(service, {"a.md": "# A\nOriginal"}, head.id)
     assert second.unchanged == 1
-    second = service.confirm("p", second.id, second.version, [])
-    batch = service.batch({"project_id": "p", "import_id": second.id})
-    assert batch["documents"] == [] and not batch["done"]
-    service.record_batch(batch)
-    service.finish({"project_id": "p", "import_id": second.id})
+    second = analyzed(service, second)
+    assert service.analyses == ["a.md"]
     assert [d.id for d in service.visible("p")] == ids
-    assert service.imported("p", second.id).completed == 1
+    assert second.completed == 1 and second.phase == "review"
 
 
 def test_explicit_removals_change_membership_without_erasing_history(service):
@@ -142,10 +171,7 @@ def test_explicit_removals_change_membership_without_erasing_history(service):
     analyzed(service, first)
     old = {d.source.path: d for d in service.visible("p")}
     _, second = prepared(service, {"a.md": "A"}, head.id)
-    second = service.confirm("p", second.id, second.version, ["b.md"])
-    event = {"project_id": "p", "import_id": second.id}
-    service.record_batch(service.batch(event))
-    service.finish(event)
+    analyzed(service, second, removals=["b.md"])
     assert [d.source.path for d in service.visible("p")] == ["a.md"]
     assert service.documents.get("p", old["b.md"].id) is not None
 
@@ -268,14 +294,14 @@ def test_an_old_workflow_failure_cannot_fail_a_new_attempt(service):
 def test_overdue_collection_is_recoverable_and_does_not_publish_new_members(service):
     from datetime import timedelta
 
-    from application.analysis.deadlines import COLLECTION_TIMEOUT_SECONDS
+    from application.analysis.deadlines import QUEUE_TIMEOUT_SECONDS
 
     head, item = prepared(service, {"a.md": "A"})
     item = service.confirm("p", item.id, item.version, [])
     service.records.put_import(
         item.model_copy(
             update={
-                "started_at": datetime.now(UTC) - timedelta(seconds=COLLECTION_TIMEOUT_SECONDS + 61)
+                "started_at": datetime.now(UTC) - timedelta(seconds=QUEUE_TIMEOUT_SECONDS + 601)
             }
         ),
         item.version,
@@ -322,9 +348,234 @@ def test_a_prepared_collection_never_confirmed_does_not_keep_its_project_from_de
             service.records,
         )
 
-    _, item = prepared(service, {"a.md": "A"})
+    _, item = uploaded(service, {"a.md": "A"})
+    item = service.uploaded("p", item.id, item.version)
+    assert "Guides" in busy()  # its preparation runs
+    service.prepare({"project_id": "p", "import_id": item.id})
     # Its documents wait as uploaded until the import is confirmed, or for good.
     assert {d.status for d in service.documents.list("p")} == {"uploaded"}
     assert busy() == ""
+    item = service.imported("p", item.id)
     item = service.confirm("p", item.id, item.version, [])
-    assert "Guides" in busy()
+    service.queue = Held()
+    service.enqueue({"project_id": "p", "import_id": item.id})
+    # Waiting their turn in the queue they run nothing: a deleted project's are never begun.
+    [waiting] = service.documents.list("p")
+    assert waiting.status == "processing" and waiting.queue_ticket == 1
+    assert busy() == ""
+    service.documents.put(waiting.model_copy(update={"queue_ticket": None}))
+    assert "a.md" in busy()  # its turn began
+
+
+def test_each_file_has_its_own_link_signed_for_its_size_and_one_not_uploaded_stops_preparing(
+    service,
+):
+    head, item, listed = service.create(
+        "p",
+        "Guides",
+        "editor",
+        "",
+        [("Guides/a.md", 3), ("Guides/sub/b.md", 5), ("Guides/pack.zip", 9)],
+    )
+    assert listed == {"uploads": 2, "skipped": [{"path": "pack.zip", "reason": "archive"}]}
+    links = service.upload_links("p", item.id, 0, 200)
+    assert links["total"] == 2
+    assert [(link["path"], link["url"].rsplit("?", 1)[1]) for link in links["links"]] == [
+        ("a.md", "length=3"),
+        ("sub/b.md", "length=5"),
+    ]
+    # The keys are the server's, by place in the listing: never a path the browser chose.
+    assert all("/files/0000" in link["url"] for link in links["links"])
+    root = prefix("p", head.id, item.id)
+    service.files.write(root + "/files/00000", b"# A", "application/octet-stream")
+    item = service.uploaded("p", item.id, item.version)
+    with pytest.raises(ValueError, match=r"sub/b\.md"):
+        service.prepare({"project_id": "p", "import_id": item.id})
+
+
+def test_a_table_is_read_once_into_pages_and_a_page_of_rows_reads_only_its_own(
+    service, monkeypatch
+):
+    from application.documents import collection_tables
+
+    monkeypatch.setattr(collection_tables, "PAGE_ROWS", 3)
+    rows = "".join(f"R-{100 + i // 2},{i},{'' if i == 4 else i * 2}\n" for i in range(10))
+    _, item = prepared(service, {"cases/events.csv": "Ref,Seq,Hours\n" + rows})
+    [table] = service.manifest(item)["tables"]
+    assert (table["rows"], table["pages"]) == (10, 4)
+    assert table["grouping"]["grouped_by"] == "Ref"
+    [unit] = service.manifest(item)["units"]
+    assert unit["metadata"]["grouped_by"] == "Ref" and unit["document_type"] == "table"
+    read = []
+    original = service.files.get_json
+    monkeypatch.setattr(service.files, "get_json", lambda key: read.append(key) or original(key))
+    page = service.table("p", item.id, "cases/events.csv", offset=4, limit=2)
+    assert [r["Seq"] for r in page["rows"]] == ["4", "5"] and page["total"] == 10
+    assert [k.rsplit("/", 1)[1] for k in read if "/tables/" in k] == ["00001.json"]
+    found = service.table(
+        "p",
+        item.id,
+        "cases/events.csv",
+        group_by="Ref",
+        aggregate_as="average",
+        value_column="Hours",
+    )
+    # A blank is no number: the group of rows 4 and 5 averages its one value.
+    assert found["rows"][2] == {"Ref": "R-102", "average(Hours)": "10", "numeric_rows": 1}
+    assert found["total"] == 5 and found["source_rows"] == 10
+
+
+def _searched(service):
+    from application.documents.document_search import DocumentSearch
+    from application.documents.document_vectors import InMemoryDocumentVectors
+
+    memory = InMemoryDocumentVectors(2)
+    service.search = DocumentSearch(
+        VisibleDocuments(service.documents, service.records),
+        service.files,
+        lambda text, purpose: [1.0, 0.0] if "enroll" in text.lower() else [0.0, 1.0],
+        "test",
+        memory.index(),
+        2,
+        collection_documents=service.searchable,
+    )
+    service.drop_vectors = service.search.forget
+    service.queue.turns.reindex = service.search.reindex
+    return memory
+
+
+def test_a_publish_deletes_the_vectors_of_the_documents_the_collection_no_longer_has(service):
+    memory = _searched(service)
+    head, first = prepared(service, {"a.md": "# A\nFirst", "b.md": "# B\nKeep"})
+    analyzed(service, first)
+    before = {d.source.path: d for d in service.visible("p")}
+    assert {key.split("#")[1] for key in memory.items} == {d.id for d in before.values()}
+    _, second = prepared(service, {"a.md": "# A\nChanged"}, head.id)
+    analyzed(service, second, removals=["b.md"])
+    [now] = service.visible("p")
+    # The replaced version's and the removed path's vectors are gone, only once the new
+    # members were published; their records and files stay.
+    assert {key.split("#")[1] for key in memory.items} == {now.id}
+    for old in before.values():
+        kept = service.documents.get("p", old.id)
+        assert kept.status == "analyzed" and kept.search_index == "retired"
+    found = service.search.search("p", "enrollment", collection_id=head.id)
+    assert [m["document_id"] for m in found["matches"]] == [now.id]
+
+
+def test_a_vector_delete_that_fails_is_said_and_done_at_the_next_publish(service, caplog):
+    memory = _searched(service)
+    head, first = prepared(service, {"a.md": "# A\nFirst"})
+    analyzed(service, first)
+    [old] = service.visible("p")
+    forget = service.drop_vectors
+
+    def refused(document):
+        raise RuntimeError("index unavailable")
+
+    service.drop_vectors = refused
+    _, second = prepared(service, {"a.md": "# A\nSecond"}, head.id)
+    second = analyzed(service, second)
+    assert second.phase == "review"  # the import is not failed for it
+    assert "were not deleted" in caplog.text
+    assert any(key.startswith(f"p#{old.id}#") for key in memory.items)
+    assert service.documents.get("p", old.id).search_index != "retired"
+    service.drop_vectors = forget
+    _, third = prepared(service, {"a.md": "# A\nThird"}, head.id)
+    analyzed(service, third)
+    assert not any(key.startswith(f"p#{old.id}#") for key in memory.items)
+
+
+def test_a_document_included_again_is_indexed_again_without_being_read_again(service):
+    memory = _searched(service)
+    head, first = prepared(service, {"a.md": "# A\nEnrollment", "b.md": "# B\nOther"})
+    analyzed(service, first)
+    b = next(d for d in service.visible("p") if d.source.path == "b.md")
+    _, second = prepared(service, {"a.md": "# A\nEnrollment"}, head.id)
+    analyzed(service, second, removals=["b.md"])
+    assert not any(key.startswith(f"p#{b.id}#") for key in memory.items)
+    _, third = prepared(service, {"a.md": "# A\nEnrollment", "b.md": "# B\nOther"}, head.id)
+    third = analyzed(service, third)
+    assert sorted(service.analyses) == ["a.md", "b.md"]  # each read once, ever
+    assert third.completed == 2
+    back = service.documents.get("p", b.id)
+    assert back.search_index == "s3vectors-1" and back.search_indexed
+    assert any(key.startswith(f"p#{b.id}#") for key in memory.items)
+
+
+def test_a_queued_document_s_turn_begins_it_again_and_a_stale_or_cancelled_one_runs_nothing(
+    service,
+):
+    from application.analysis.deadlines import CANCELLED, DEADLINE_PASSED, START_FAILED
+    from application.documents.document_queue import MOST_TURNS, QueueTurns
+
+    _, item = prepared(service, {"a.md": "A", "b.md": "B", "c.md": "C"})
+    item = service.confirm("p", item.id, item.version, [])
+    held = service.queue = Held()
+    service.enqueue({"project_id": "p", "import_id": item.id})
+    assert [j.ticket for j in held.jobs] == [1, 2, 3]
+    served = []
+    turns = QueueTurns(
+        service.documents, served.append, service.record_document, service.current_job
+    )
+    first, second, third = held.jobs
+    claim = turns.claim(first)
+    begun = service.documents.get("p", first.document_id)
+    assert claim["run"] and served == [1]
+    assert begun.queue_ticket is None and begun.started_at.isoformat() != first.started_at
+    assert claim["input"]["started_at"] == begun.started_at.isoformat()
+    assert turns.claim(first) == {"run": False, "skipped": "stale"}  # taken again
+    # Its analysis ended writing no end: failed, and counted for its import.
+    assert turns.done(first, claim) == {"finish": None}
+    assert service.documents.get("p", first.document_id).error == DEADLINE_PASSED
+    assert service.imported("p", item.id).failed == 1
+    # Taken past MOST_TURNS without beginning: failed, never holding the queue.
+    assert turns.claim(second, MOST_TURNS + 1) == {"run": False, "failed": START_FAILED}
+    turns.done(second, {"run": False, "failed": START_FAILED})
+    service.cancel("p", item.id, service.imported("p", item.id).version)
+    assert service.documents.get("p", third.document_id).error == CANCELLED
+    assert turns.claim(third)["run"] is False
+
+
+def test_documents_wait_one_behind_another_in_the_order_asked(service):
+    from application.analysis.deadlines import document
+    from application.documents.document_queue import job_of, queued
+    from core.documents.model import Document
+
+    order, running = [], []
+
+    def run(doc):
+        running.append(doc.id)
+        assert len(running) == 1, "two documents were analyzed at once"
+        # A document asked for while another is analyzed waits behind it.
+        if doc.id == "d1":
+            later = queued(make("d3"), queue.tickets(1)[0])
+            service.documents.put(later)
+            queue.send([job_of(later)])
+        order.append(doc.id)
+        running.remove(doc.id)
+        service.documents.put(doc.model_copy(update={"status": "analyzed", "queue_ticket": None}))
+
+    def make(id):
+        return Document(
+            id=id,
+            project_id="p",
+            name=f"{id}.md",
+            media_type="text/markdown",
+            uploaded_by="u",
+            uploaded_at=datetime.now(UTC),
+        )
+
+    queue = InlineDocumentQueue(service.documents, run)
+    jobs = []
+    for id, ticket in zip(["d1", "d2"], queue.tickets(2), strict=True):
+        waiting = queued(make(id), ticket)
+        service.documents.put(waiting)
+        jobs.append(job_of(waiting))
+    # Waiting days behind a large collection is no deadline passed; its turn's is.
+    from datetime import timedelta
+
+    late = datetime.now(UTC) + timedelta(days=3)
+    assert document(service.documents.get("p", "d2"), late).status == "processing"
+    queue.send(jobs)
+    assert order == ["d1", "d2", "d3"] and queue.serving() == 3

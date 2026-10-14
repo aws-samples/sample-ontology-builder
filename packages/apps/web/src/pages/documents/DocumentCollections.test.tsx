@@ -2,10 +2,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { unzipSync, strFromU8 } from 'fflate';
+import { putFile } from '../../lib/api';
 import {
+  MAX_FILE_BYTES,
   collectionApi,
-  folderArchive,
+  pickFolder,
   type CollectionImport,
   type CollectionView,
   type DocumentCollection,
@@ -38,7 +39,6 @@ const view: CollectionView = {
   import: item,
   items: [],
   total: 0,
-  products: [],
   tables: [],
   counts: { new: 1, changed: 0, unchanged: 0 },
   missing: [{ path: 'old.md', document_id: 'old' }],
@@ -84,37 +84,96 @@ test('reviewed exclusions are passed separately from the source files', async ()
   expect(analyze).toHaveBeenCalledWith('p', item, ['old.md']);
 });
 
-test('a browser folder keeps distinct relative paths even when names match', async () => {
-  const file = (path: string, text: string) => {
-    const file = new File([text], 'overview.md');
-    Object.defineProperty(file, 'webkitRelativePath', { value: path });
-    Object.defineProperty(file, 'arrayBuffer', {
-      value: async () => new TextEncoder().encode(text).buffer,
-    });
-    return file;
-  };
-  const packed = await folderArchive(
-    [file('docs/admin/overview.md', 'Admin'), file('docs/dev/overview.md', 'Developer')],
-    () => {},
-  );
-  const bytes = await new Promise<ArrayBuffer>((resolve) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as ArrayBuffer);
-    reader.readAsArrayBuffer(packed);
-  });
-  const entries = unzipSync(new Uint8Array(bytes));
-  expect(Object.keys(entries)).toEqual(['docs/admin/overview.md', 'docs/dev/overview.md']);
-  expect(strFromU8(entries['docs/dev/overview.md'])).toBe('Developer');
+const picked = (path: string, size = 4) => {
+  const file = new File(['text'], path.split('/').pop()!);
+  Object.defineProperty(file, 'webkitRelativePath', { value: path });
+  Object.defineProperty(file, 'size', { value: size });
+  return file;
+};
+
+test('a folder keeps distinct paths, and archives or files over 500 MB are said, not sent', () => {
+  const { picked: files, skipped } = pickFolder([
+    picked('docs/a/overview.md'),
+    picked('docs/b/overview.md'),
+    picked('docs/.DS_Store'),
+    picked('docs/bundle.zip'),
+    picked('docs/video.pdf', MAX_FILE_BYTES + 1),
+  ]);
+  expect(files.map((f) => f.inFolder)).toEqual([
+    'a/overview.md',
+    'b/overview.md',
+    'bundle.zip',
+    'video.pdf',
+  ]);
+  expect(files[0].path).toBe('docs/a/overview.md');
+  expect(skipped).toEqual([
+    { path: 'bundle.zip', reason: 'archive' },
+    { path: 'video.pdf', reason: 'too_large' },
+  ]);
 });
 
-test('conflicting proposals expose their source dates before any review submission', async () => {
+vi.mock('../../lib/api', async (original) => ({
+  ...(await original<typeof import('../../lib/api')>()),
+  putFile: vi.fn(async () => undefined),
+}));
+
+test('each file of a folder is uploaded to its own link, then the import is prepared', async () => {
+  vi.spyOn(collectionApi, 'list').mockResolvedValue({ collections: [] });
+  const create = vi.spyOn(collectionApi, 'create').mockResolvedValue({
+    collection,
+    import: { ...item, phase: 'uploaded' },
+    uploads: 2,
+    skipped: [{ path: 'bundle.zip', reason: 'archive' }],
+  });
+  vi.spyOn(collectionApi, 'uploads').mockResolvedValue({
+    total: 2,
+    links: [
+      { path: 'a/overview.md', size: 4, url: 'https://upload/0' },
+      { path: 'b/overview.md', size: 4, url: 'https://upload/1' },
+    ],
+  });
+  vi.spyOn(collectionApi, 'read').mockResolvedValue({
+    ...view,
+    import: { ...item, phase: 'uploaded' },
+  });
+  const prepare = vi
+    .spyOn(collectionApi, 'prepare')
+    .mockResolvedValue({ ...item, phase: 'preparing' });
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <DocumentCollections projectId="p" canEdit />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(await screen.findByRole('button', { name: '폴더 추가' }));
+  expect(screen.queryByText(/ZIP/)).not.toBeInTheDocument();
+  await userEvent.upload(screen.getByLabelText('폴더 선택'), [
+    picked('docs/a/overview.md'),
+    picked('docs/b/overview.md'),
+    picked('docs/bundle.zip'),
+  ]);
+  expect(screen.getByText('올리지 않는 파일 1개')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '구성 확인하기' }));
+  await vi.waitFor(() => expect(prepare).toHaveBeenCalled());
+  expect(create.mock.calls[0][2].map((f) => f.path)).toEqual([
+    'docs/a/overview.md',
+    'docs/b/overview.md',
+    'docs/bundle.zip',
+  ]);
+  expect(vi.mocked(putFile).mock.calls.map((call) => call[0])).toEqual([
+    'https://upload/0',
+    'https://upload/1',
+  ]);
+});
+
+test('conflicting proposals show the paths they come from before any review submission', async () => {
   vi.spyOn(collectionApi, 'proposals').mockResolvedValue({
     total: 1,
     items: [
       {
         id: 'g',
         name: 'profile',
-        product: 'Enrollment',
         kind: 'term',
         conflict: true,
         alternatives: [
@@ -122,29 +181,13 @@ test('conflicting proposals expose their source dates before any review submissi
             id: 'a',
             value: { term: 'Profile', meaning: 'First definition' },
             evidence: ['document:a#segment-0'],
-            sources: [
-              {
-                document_id: 'a',
-                path: 'old/profile.md',
-                modified: '2025-01-01',
-                source_url: '',
-                api_version: '',
-              },
-            ],
+            sources: [{ document_id: 'a', path: 'old/profile.md' }],
           },
           {
             id: 'b',
             value: { term: 'Profile', meaning: 'New definition' },
             evidence: ['document:b#segment-0'],
-            sources: [
-              {
-                document_id: 'b',
-                path: 'new/profile.md',
-                modified: '2026-01-01',
-                source_url: '',
-                api_version: '',
-              },
-            ],
+            sources: [{ document_id: 'b', path: 'new/profile.md' }],
           },
         ],
       },
@@ -158,8 +201,8 @@ test('conflicting proposals expose their source dates before any review submissi
   });
   await userEvent.click(await screen.findByRole('button', { name: /Guides/ }));
   await userEvent.click(await screen.findByRole('button', { name: '지식 제안' }));
-  expect(await screen.findByText('old/profile.md · 2025-01-01')).toBeVisible();
-  expect(screen.getByText('new/profile.md · 2026-01-01')).toBeVisible();
+  expect(await screen.findByText('old/profile.md')).toBeVisible();
+  expect(screen.getByText('new/profile.md')).toBeVisible();
   expect(propose).not.toHaveBeenCalled();
   const option = screen.getByText('New definition').closest('label')!;
   await userEvent.click(within(option).getByRole('checkbox'));

@@ -61,3 +61,11 @@ test('a re-analysis that kept the analysis before, with an error, is shown so at
   analysisStarted(doc({ id: 'd6' }));
   expect(asRead(doc({ id: 'd6', error: kept }))).toMatchObject({ status: 'analyzed', error: kept });
 });
+
+test('a document waiting its turn says its place in line, or that it waits', () => {
+  const waiting = doc({ status: 'processing', stage: 'prepare', queue_ticket: 7 });
+  expect(documentProgress({ ...waiting, queue_position: 3 })).toBe('대기 3번째');
+  expect(documentProgress(waiting)).toBe('분석 대기');
+  // Its turn begun, its stage is said again.
+  expect(documentProgress({ ...waiting, queue_ticket: null })).toBe('원문 나누기');
+});

@@ -326,6 +326,9 @@ class Refused:
 
     compare = start
 
+    def ticket(self):  # a document's place in the analysis queue is given; its job refused
+        return 1
+
 
 def test_a_document_analysis_that_cannot_start_is_failed_not_left_processing():
     from application.analysis.deadlines import START_FAILED

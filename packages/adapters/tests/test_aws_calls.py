@@ -19,6 +19,7 @@ SERVICES = [
     "lambda",
     "s3",
     "s3vectors",
+    "sqs",
     "stepfunctions",
     "sts",
     "apigatewaymanagementapi",
