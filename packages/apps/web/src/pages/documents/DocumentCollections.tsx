@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, FolderOpen, Plus, Search } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -22,6 +22,7 @@ import { keys } from '../../lib/query-keys';
 import { liveInterval } from '../../lib/realtime';
 import { useRealtimeQuery } from '../../lib/useRealtime';
 import { DocumentDetail } from './DocumentDetail';
+import { RejectionMemory } from '../source/RejectionMemory';
 import './document-collections.css';
 
 const working = (item?: CollectionImport) =>
@@ -590,7 +591,7 @@ function CollectionContents({
           <CollectionProposals
             projectId={projectId}
             item={item}
-            canEdit={canEdit}
+            canEdit={canEdit && view.collection.active_import === item.id}
             onChanged={refresh}
           />
         ) : (
@@ -648,16 +649,91 @@ function CollectionProposals({
   onChanged: () => void;
 }) {
   const { t } = useTranslation('documents');
-  const [offset, setOffset] = useState(0),
-    [selected, setSelected] = useState<Record<string, string>>({});
+  const [offset, setOffset] = useState(0);
+  const [selection, setSelection] = useState<{
+    values: Record<string, string>;
+    automatic: Record<string, string[]>;
+    required: Record<string, string[]>;
+  }>({ values: {}, automatic: {}, required: {} });
+  const selected = selection.values;
+  const [showDone, setShowDone] = useState(false);
+  const [selectedFor, setSelectedFor] = useState<string | null>(null);
+  useRealtimeQuery(
+    projectId,
+    'knowledge',
+    collectionKeys.imported(projectId, item.id),
+    '',
+    true,
+    false,
+  );
   const list = useQuery({
-    queryKey: [...collectionKeys.imported(projectId, item.id), 'proposals', offset],
-    queryFn: () => collectionApi.proposals(projectId, item.id, offset),
+    queryKey: [...collectionKeys.imported(projectId, item.id), 'proposals', offset, showDone],
+    queryFn: () => collectionApi.proposals(projectId, item.id, offset, showDone),
   });
+  const token = list.data?.review_token ?? null;
+  const stale = Object.keys(selected).length > 0 && selectedFor !== token;
+  const choose = (
+    id: string,
+    value: string,
+    required: NonNullable<BundleProposal['alternatives'][number]['requires']> = [],
+    owner?: string,
+  ) => {
+    setSelection((before) => {
+      const next = stale
+        ? ({ values: {}, automatic: {}, required: {} } as typeof before)
+        : {
+            values: { ...before.values },
+            automatic: { ...before.automatic },
+            required: { ...before.required },
+          };
+      if (!owner) {
+        for (const [dependency, owners] of Object.entries(next.automatic)) {
+          const remaining = owners.filter((parent) => parent !== id);
+          if (!remaining.length) {
+            delete next.automatic[dependency];
+            delete next.values[dependency];
+          } else next.automatic[dependency] = remaining;
+        }
+        delete next.automatic[id];
+        delete next.required[id];
+      }
+      const wasManual = Boolean(next.values[id] && !next.automatic[id]);
+      if (value) {
+        next.values[id] = value;
+        if (owner && !wasManual)
+          next.automatic[id] = [...new Set([...(next.automatic[id] ?? []), owner])];
+        if (!owner && required.length) next.required[id] = required.map((need) => need.group_id);
+      } else {
+        delete next.values[id];
+        delete next.automatic[id];
+      }
+      for (const need of required) {
+        if (value && need.alternatives.length === 1) {
+          const only = need.alternatives[0];
+          if (!only.state || ['new', 'pending'].includes(only.state)) {
+            if (!next.values[need.group_id]) {
+              next.values[need.group_id] = only.id;
+              next.automatic[need.group_id] = [id];
+            } else if (next.automatic[need.group_id]) {
+              next.automatic[need.group_id] = [...new Set([...next.automatic[need.group_id], id])];
+            }
+          }
+        }
+      }
+      return next;
+    });
+    setSelectedFor(token);
+  };
   const send = useMutation({
-    mutationFn: () => collectionApi.propose(projectId, item, selected),
+    mutationFn: () =>
+      collectionApi.propose(
+        projectId,
+        list.data?.import ?? item,
+        selected,
+        selectedFor ?? undefined,
+      ),
     onSuccess: () => {
-      setSelected({});
+      setSelection({ values: {}, automatic: {}, required: {} });
       onChanged();
     },
   });
@@ -665,8 +741,30 @@ function CollectionProposals({
   return (
     <div>
       <p>{t('collection.reviewHint')}</p>
-      {!!item.change_ids.length && (
-        <p role="status">{t('collection.reviewCreated', { count: item.change_ids.length })}</p>
+      <label>
+        <input
+          type="checkbox"
+          checked={showDone}
+          onChange={(event) => {
+            setShowDone(event.target.checked);
+            setOffset(0);
+          }}
+        />
+        {t('collection.showResolved')}
+      </label>
+      <RejectionMemory projectId={projectId} canEdit={canEdit} />
+      <p className="field-hint">{t('collection.familyHint')}</p>
+      {stale && (
+        <p role="status" className="form-error">
+          {t('collection.reviewChanged')}
+        </p>
+      )}
+      {!!(list.data?.counts?.pending ?? item.change_ids.length) && (
+        <p role="status">
+          {t('collection.reviewCreated', {
+            count: list.data?.counts?.pending ?? item.change_ids.length,
+          })}
+        </p>
       )}
       <ul className="collection-proposals">
         {list.data?.items.map((group: BundleProposal) => (
@@ -680,36 +778,88 @@ function CollectionProposals({
             </strong>
             {group.conflict && <em>{t('collection.conflict')}</em>}
             {group.alternatives.map((option) => (
-              <label key={option.id}>
-                <input
-                  type="checkbox"
-                  disabled={!canEdit}
-                  checked={selected[group.id] === option.id}
-                  onChange={(event) =>
-                    setSelected((before) => {
-                      const next = { ...before };
-                      if (event.target.checked) next[group.id] = option.id;
-                      else delete next[group.id];
-                      return next;
-                    })
-                  }
-                />
-                <span>
-                  {String(
-                    option.value.meaning ||
-                      option.value.description ||
-                      option.value.label ||
-                      group.name,
-                  )}
-                  <small>{t('collection.evidence', { count: option.evidence.length })}</small>
-                  <small>
-                    {option.sources
-                      ?.slice(0, 5)
-                      .map((source) => source.path)
-                      .join(' / ')}
-                  </small>
-                </span>
-              </label>
+              <div key={option.id}>
+                <label>
+                  <input
+                    type="checkbox"
+                    disabled={!canEdit || (option.state != null && option.state !== 'new')}
+                    checked={!stale && selected[group.id] === option.id}
+                    onChange={(event) =>
+                      choose(group.id, event.target.checked ? option.id : '', option.requires)
+                    }
+                  />
+                  <span>
+                    {String(
+                      option.value.meaning ||
+                        option.value.description ||
+                        option.value.label ||
+                        group.name,
+                    )}
+                    {option.state && <small>{t(`collection.reviewState.${option.state}`)}</small>}
+                    <small>
+                      {t('collection.evidence', {
+                        count: option.evidence_count ?? option.evidence.length,
+                      })}
+                    </small>
+                    {option.original_families != null && (
+                      <small>
+                        {t('collection.families', {
+                          files: option.source_count ?? option.sources?.length ?? 0,
+                          families: option.original_families,
+                          unknown: option.unclassified_sources ?? 0,
+                        })}
+                      </small>
+                    )}
+                    <small>
+                      {option.sources
+                        ?.slice(0, 5)
+                        .map((source) => source.path)
+                        .join(' / ')}
+                    </small>
+                  </span>
+                </label>
+                {token && (option.source_count ?? 0) > 5 && (
+                  <ProposalSources
+                    projectId={projectId}
+                    importId={item.id}
+                    groupId={group.id}
+                    alternativeId={option.id}
+                    token={token}
+                  />
+                )}
+                {option.requires?.map((need) => (
+                  <label key={need.group_id} className="field-hint">
+                    {t('collection.requires', { name: need.name })}
+                    <select
+                      aria-label={t('collection.requiredChoice', { name: need.name })}
+                      disabled={
+                        !canEdit ||
+                        stale ||
+                        selected[group.id] !== option.id ||
+                        (option.state != null && option.state !== 'new')
+                      }
+                      value={stale ? '' : (selected[need.group_id] ?? '')}
+                      onChange={(event) => choose(need.group_id, event.target.value, [], group.id)}
+                    >
+                      <option value="">{t('collection.chooseRequired')}</option>
+                      {need.alternatives.map((alternative) => (
+                        <option
+                          key={alternative.id}
+                          value={alternative.id}
+                          disabled={
+                            alternative.state != null &&
+                            !['new', 'pending'].includes(alternative.state)
+                          }
+                        >
+                          {String(
+                            alternative.value.description || alternative.value.label || need.name,
+                          )}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+              </div>
             ))}
           </li>
         ))}
@@ -718,13 +868,78 @@ function CollectionProposals({
       {send.isError && <LoadError error={send.error} />}
       {canEdit && (
         <Button
-          disabled={!Object.keys(selected).length || send.isPending}
+          disabled={
+            !Object.keys(selected).length ||
+            stale ||
+            send.isPending ||
+            Object.values(selection.required).some((names) => names.some((name) => !selected[name]))
+          }
           onClick={() => send.mutate()}
         >
           {t('collection.propose', { count: Object.keys(selected).length })}
         </Button>
       )}
     </div>
+  );
+}
+
+function ProposalSources({
+  projectId,
+  importId,
+  groupId,
+  alternativeId,
+  token,
+}: {
+  projectId: string;
+  importId: string;
+  groupId: string;
+  alternativeId: string;
+  token: string;
+}) {
+  const { t } = useTranslation('documents');
+  const [open, setOpen] = useState(false);
+  const query = useInfiniteQuery({
+    queryKey: [
+      ...collectionKeys.imported(projectId, importId),
+      'proposal-sources',
+      groupId,
+      alternativeId,
+      token,
+    ],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) =>
+      collectionApi.proposalSources(projectId, importId, groupId, alternativeId, token, pageParam),
+    getNextPageParam: (page) => page.next ?? undefined,
+    enabled: open,
+    retry: false,
+  });
+  return (
+    <>
+      <Button variant="secondary" onClick={() => setOpen(true)}>
+        {t('collection.allSources')}
+      </Button>
+      <Dialog open={open} title={t('collection.allSources')} onClose={() => setOpen(false)}>
+        <p>{t('collection.familyHint')}</p>
+        {query.error && <LoadError error={query.error} />}
+        <ul>
+          {query.data?.pages.flatMap((page) =>
+            page.items.map((source) => (
+              <li key={`${source.document_id}:${source.analysis_version}`}>
+                {source.path} ·{' '}
+                {source.family
+                  ? t('collection.family', { number: source.family })
+                  : t('collection.familyUnknown')}
+              </li>
+            )),
+          )}
+        </ul>
+        {query.hasNextPage && (
+          <Button disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+            {t('collection.moreSources')}
+          </Button>
+        )}
+      </Dialog>
+    </>
   );
 }
 

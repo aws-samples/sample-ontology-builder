@@ -15,6 +15,23 @@ from application.knowledge.change_store import ChangeBusy, ChangeSet
 TABLE = "knoria-test"
 
 
+def test_unprocessed_rejection_reads_never_mean_no_previous_rejection(changes, monkeypatch):
+    import adapters.persistence.change_store as module
+    from application.knowledge.change_store import ReviewUnavailable
+
+    calls = []
+
+    def unprocessed(**kwargs):
+        calls.append(kwargs)
+        return {"Responses": {}, "UnprocessedKeys": kwargs["RequestItems"]}
+
+    monkeypatch.setattr(changes._dynamo, "batch_get_item", unprocessed)
+    monkeypatch.setattr(module.time, "sleep", lambda _: None)
+    with pytest.raises(ReviewUnavailable):
+        changes.rejected("p", "document:d", ["a" * 64])
+    assert len(calls) == 8
+
+
 @pytest.fixture
 def changes(monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")

@@ -198,6 +198,7 @@ test('conflicting proposals show the paths they come from before any review subm
   show();
   vi.mocked(collectionApi.read).mockResolvedValue({
     ...view,
+    collection: { ...collection, active_import: 'i' },
     import: { ...item, phase: 'review' },
   });
   await userEvent.click(await screen.findByRole('button', { name: /Guides/ }));
@@ -208,5 +209,69 @@ test('conflicting proposals show the paths they come from before any review subm
   const option = screen.getByText('New definition').closest('label')!;
   await userEvent.click(within(option).getByRole('checkbox'));
   await userEvent.click(screen.getByRole('button', { name: '선택한 1개 검토에 추가' }));
-  expect(propose).toHaveBeenCalledWith('p', expect.objectContaining({ id: 'i' }), { g: 'b' });
+  expect(propose).toHaveBeenCalledWith(
+    'p',
+    expect.objectContaining({ id: 'i' }),
+    { g: 'b' },
+    undefined,
+  );
+});
+
+test('a relation includes its visible prerequisites and removing it removes automatic selections', async () => {
+  const token = 'a'.repeat(64);
+  vi.spyOn(collectionApi, 'proposals').mockResolvedValue({
+    total: 1,
+    review_token: token,
+    import: { ...item, phase: 'review' },
+    items: [
+      {
+        id: 'r',
+        name: 'works_for',
+        kind: 'relation',
+        conflict: false,
+        alternatives: [
+          {
+            id: 'rel',
+            value: { label: '고용 관계' },
+            evidence: [],
+            state: 'new',
+            source_count: 2,
+            original_families: 1,
+            unclassified_sources: 0,
+            requires: [
+              {
+                group_id: 'p',
+                name: 'Person',
+                alternatives: [
+                  {
+                    id: 'person',
+                    state: 'new',
+                    value: { description: '사람의 정의' },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  const propose = vi.spyOn(collectionApi, 'propose').mockResolvedValue({ change_ids: ['unit'] });
+  show();
+  vi.mocked(collectionApi.read).mockResolvedValue({
+    ...view,
+    collection: { ...collection, active_import: 'i' },
+    import: { ...item, phase: 'review' },
+  });
+  await userEvent.click(await screen.findByRole('button', { name: /Guides/ }));
+  await userEvent.click(await screen.findByRole('button', { name: '지식 제안' }));
+  const relationship = await screen.findByRole('checkbox', { name: /고용 관계/ });
+  await userEvent.click(relationship);
+  expect(screen.getByLabelText('Person의 정의 선택')).toHaveValue('person');
+  expect(screen.getByText('자료 2개 · 확인된 원본 계열 1개 · 미분류 0개')).toBeVisible();
+  await userEvent.click(relationship);
+  expect(screen.getByRole('button', { name: '선택한 0개 검토에 추가' })).toBeDisabled();
+  await userEvent.click(relationship);
+  await userEvent.click(screen.getByRole('button', { name: '선택한 2개 검토에 추가' }));
+  expect(propose).toHaveBeenCalledWith('p', expect.anything(), { r: 'rel', p: 'person' }, token);
 });

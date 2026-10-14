@@ -1,6 +1,7 @@
 """Change sets in DynamoDB: the ChangeRepository of application.knowledge.change_store."""
 
 import builtins
+import time
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -9,9 +10,18 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
+from adapters.persistence.source_epoch import check, conflicted
+
 # Its CLAIM_HOLDS is read when a change is claimed: the rule is application's.
 from application.knowledge import change_store as change_rules
-from application.knowledge.change_store import ChangeBusy, ChangeSet, pending_key
+from application.knowledge.change_store import (
+    ChangeBusy,
+    ChangeSet,
+    ReviewRejection,
+    ReviewUnavailable,
+    pending_key,
+    rejection_key,
+)
 from core.knowledge.model import STORED
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
@@ -25,7 +35,82 @@ class DynamoChangeRepository:
     """PK PROJECT#{project}, SK CHANGE#{id}."""
 
     def __init__(self, table_name: str) -> None:
-        self._table = boto3.resource("dynamodb").Table(table_name)
+        self._dynamo = boto3.resource("dynamodb")
+        self._table = self._dynamo.Table(table_name)
+
+    def rejected(self, project_id: str, scope: str, keys: list[str]) -> dict[str, ReviewRejection]:
+        wanted = sorted(set(keys))
+        result = {}
+        for start in range(0, len(wanted), 100):
+            pending = {
+                self._table.name: {
+                    "Keys": [
+                        {"PK": f"PROJECT#{project_id}", "SK": rejection_key(scope, key)}
+                        for key in wanted[start : start + 100]
+                    ],
+                    "ConsistentRead": True,
+                }
+            }
+            for attempt in range(8):
+                page = self._dynamo.batch_get_item(RequestItems=pending)
+                for item in page.get("Responses", {}).get(self._table.name, []):
+                    found = ReviewRejection.model_validate_json(item["rejection"])
+                    if (
+                        found.project_id != project_id
+                        or found.scope != scope
+                        or found.key not in wanted
+                    ):
+                        raise ReviewUnavailable("검토 기억의 범위가 맞지 않습니다.")
+                    if found.active:
+                        result[found.key] = found
+                pending = page.get("UnprocessedKeys") or {}
+                if not pending:
+                    break
+                time.sleep(0.01 * 2**attempt)
+            if pending:
+                raise ReviewUnavailable("검토 기억을 모두 읽지 못했습니다. 다시 시도하세요.")
+        return result
+
+    def rejections(
+        self,
+        project_id: str,
+        limit: int = 50,
+        after: str = "",
+    ) -> tuple[list[ReviewRejection], str | None]:
+        args: dict[str, Any] = {
+            "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
+            & Key("SK").begins_with("REVIEW_REJECTION#"),
+            "ConsistentRead": True,
+            "Limit": limit,
+        }
+        if after:
+            if not after.startswith("REVIEW_REJECTION#"):
+                raise ValueError("Invalid review cursor")
+            args["ExclusiveStartKey"] = {"PK": f"PROJECT#{project_id}", "SK": after}
+        page = self._table.query(**args)
+        found = [ReviewRejection.model_validate_json(item["rejection"]) for item in page["Items"]]
+        return [r for r in found if r.active], page.get("LastEvaluatedKey", {}).get("SK")
+
+    def forget_rejection(self, project_id: str, scope: str, key: str, change_id: str) -> None:
+        stored = self.rejected(project_id, scope, [key]).get(key)
+        if stored is None or stored.change_id != change_id:
+            raise ChangeBusy(change_id)
+        try:
+            self._table.update_item(
+                Key={"PK": f"PROJECT#{project_id}", "SK": rejection_key(scope, key)},
+                UpdateExpression="SET rejection = :body, active = :no",
+                ConditionExpression="change_id = :id AND active = :yes",
+                ExpressionAttributeValues={
+                    ":body": stored.model_copy(update={"active": False}).model_dump_json(),
+                    ":id": change_id,
+                    ":yes": True,
+                    ":no": False,
+                },
+            )
+        except ClientError as error:
+            if conflicted(error):
+                raise ChangeBusy(change_id) from error
+            raise
 
     def put(self, change: ChangeSet, claimed: str | None = None) -> None:
         # Its status beside the record, for a claim's condition to read; a claim is not
@@ -45,9 +130,49 @@ class DynamoChangeRepository:
             request["ConditionExpression"] = "claimed = :claimed"
             request["ExpressionAttributeValues"] = {":claimed": claimed}
         try:
-            self._table.put_item(**request)
+            if change.rejection is not None:
+                decision = change.rejection
+                if (
+                    claimed is None
+                    or change.status != "discarded"
+                    or decision.project_id != change.project_id
+                    or decision.change_id != change.id
+                    or decision.key != change.review_key
+                    or decision.scope != change.review_scope
+                ):
+                    raise ChangeBusy(change.id)
+                pointer: dict[str, Any] = {
+                    "TableName": self._table.name,
+                    "Key": {"PK": f"PROJECT#{change.project_id}", "SK": "KNOWLEDGE#active"},
+                    "ConditionExpression": "version = :v"
+                    if decision.knowledge_version
+                    else "attribute_not_exists(PK)",
+                }
+                if decision.knowledge_version:
+                    pointer["ExpressionAttributeValues"] = {":v": decision.knowledge_version}
+                self._table.meta.client.transact_write_items(
+                    TransactItems=[
+                        {"Put": {"TableName": self._table.name, **request}},
+                        {
+                            "Put": {
+                                "TableName": self._table.name,
+                                "Item": {
+                                    "PK": f"PROJECT#{change.project_id}",
+                                    "SK": rejection_key(decision.scope, decision.key),
+                                    "rejection": decision.model_dump_json(),
+                                    "change_id": change.id,
+                                    "active": True,
+                                },
+                            }
+                        },
+                        check(self._table.name, change.project_id, decision.source_revision),
+                        {"ConditionCheck": pointer},
+                    ]
+                )
+            else:
+                self._table.put_item(**request)
         except ClientError as error:
-            if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            if conflicted(error):
                 raise ChangeBusy(change.id) from error
             raise
 

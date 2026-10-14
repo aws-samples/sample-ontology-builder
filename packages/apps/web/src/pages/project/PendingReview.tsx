@@ -318,7 +318,9 @@ function PendingBody({
                     <WithdrawChange
                       title={focused.title}
                       busy={review.busy}
-                      onConfirm={() => review.withdraw(focused.id)}
+                      onConfirm={(options) => review.withdraw(focused.id, options)}
+                      canRemember={Boolean(canApply && focused.review_key)}
+                      changes={focused.changes.map((c) => describeChange(c, snapshot))}
                     />
                   </div>
                 )}

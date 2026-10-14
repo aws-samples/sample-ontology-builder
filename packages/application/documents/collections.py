@@ -25,6 +25,7 @@ from application.analysis.deadlines import (
     PIPELINE_TIMEOUT_SECONDS,
     QUEUE_TIMEOUT_SECONDS,
 )
+from application.documents import proposal_review
 from application.documents.collection_store import (
     Collection,
     CollectionChanged,
@@ -53,8 +54,6 @@ from application.knowledge.knowledge_store import KnowledgeRepository, load_snap
 from core.documents.bundle import INSPECT_BYTES, Stored, bounded, digest, inspect, listing
 from core.documents.collection_knowledge import proposal_groups
 from core.documents.model import Document, DocumentSource
-from core.knowledge.edit import ConceptAdd, RelationTypeAdd, TermAdd, TermUpdate
-from core.knowledge.model import RelationType, TermKnowledge
 
 log = logging.getLogger(__name__)
 
@@ -793,7 +792,9 @@ class Collections:
             return False
         return True
 
-    def propose(self, project, id, version, selections: dict[str, str]) -> list[str]:
+    def propose(
+        self, project, id, version, selections: dict[str, str], review_token: str | None = None
+    ) -> list[str]:
         item = self.imported(project, id)
         head = self.head(project, item.collection_id)
         if item.proposal_lease_until and item.proposal_lease_until > datetime.now(UTC):
@@ -805,15 +806,14 @@ class Collections:
             or self.changes is None
         ):
             raise CollectionChanged("Review the current completed import")
-        groups = json.loads(self.files.get_json(prefix(project, head.id, id) + "/proposals.json"))
+        review = self.review(project, id)
+        if review_token is not None and review_token != review["review_token"]:
+            raise CollectionChanged("검토한 뒤 제안이나 지식이 바뀌었습니다.")
+        groups = review["groups"]
         by_id = {g["id"]: g for g in groups}
         if not selections.keys() <= by_id.keys():
             raise ValueError("Unknown proposal group")
-        active = self.knowledge.active(project)
-        snapshot = load_snapshot(self.artifacts, active) if active else None
-        concepts = {c.name for c in snapshot.concepts} if snapshot else set()
-        relations = {r.name for r in snapshot.relation_types} if snapshot else set()
-        terms = {t.term.casefold(): t for t in snapshot.terms} if snapshot else {}
+        snapshot = review["_snapshot"]
         chosen = []
         origin = f"collection:{head.id}:{id}"
         for key, alternative in selections.items():
@@ -821,53 +821,38 @@ class Collections:
             option = next((a for a in group["alternatives"] if a["id"] == alternative), None)
             if option is None:
                 raise ValueError("Unknown proposal alternative")
-            value = option["value"]
-            change = None
-            if group["kind"] == "concept" and value["name"] not in concepts:
-                change = ConceptAdd(
-                    name=value["name"],
-                    label=value["label"],
-                    description=value["description"],
-                    source=origin,
-                )
-            elif group["kind"] == "relation" and value["name"] not in relations:
-                change = RelationTypeAdd(
-                    relation=RelationType(
-                        name=value["name"],
-                        label=value["label"],
-                        domain=value["domain"],
-                        range=value["range"],
-                        source=origin,
-                    )
-                )
-            elif group["kind"] == "term":
-                name = value["term"]
-                previous = terms.get(name.casefold())
-                if previous and previous.meaning != value["meaning"]:
-                    change = TermUpdate(term=previous.term, meaning=value["meaning"])
-                elif previous is None:
-                    change = TermAdd(
-                        term=TermKnowledge(
-                            term=name,
-                            meaning=value["meaning"],
-                            source=option["evidence"][0],
-                            added_by=item.created_by,
-                            added_at=item.created_at,
-                        )
-                    )
-            if change:
-                chosen.append((change, option["evidence"]))
+            if option["state"] not in {"new", "pending"}:
+                raise CollectionChanged("선택한 정의의 상태가 바뀌었습니다. 다시 확인하세요.")
+            for dependency in option.get("requires", []):
+                if dependency["group_id"] not in selections:
+                    raise ValueError(f"관계에 필요한 개념을 함께 선택하세요: {dependency['name']}")
+            chosen.append((option["_change"], option["evidence"], option["_source"]))
         existing_sets = [c for c in self.changes.pending(project) if c.origin == origin]
-        signatures = {
-            json.dumps(c.model_dump(mode="json"), sort_keys=True)
-            for record in existing_sets
-            for c in record.changes
+        scoped = proposal_review.scope_of(origin)
+        batches = proposal_review.units(chosen)
+        planned = []
+        existing_keys = {
+            c.review_key: c for c in self.changes.pending(project) if c.review_scope == scoped
         }
-        chosen = [
-            (c, refs)
-            for c, refs in chosen
-            if json.dumps(c.model_dump(mode="json"), sort_keys=True) not in signatures
-        ]
+        for group in batches:
+            sources = proposal_review.unit_sources(group)
+            key = proposal_review.review_key(
+                project, scoped, [c for c, _, _ in group], sources, snapshot
+            )
+            if key in existing_keys:
+                continue
+            planned.append((group, sources, key))
+        rejected = self.changes.rejected(project, scoped, [key for _, _, key in planned])
+        if rejected:
+            raise ValueError(
+                "같은 전제로 제외한 제안입니다. 제외 기억을 해제한 뒤 다시 검토하세요."
+            )
+        if len(planned) > 100:
+            raise ValueError("한 번에 검토할 독립 묶음은 100개까지 선택하세요.")
+        if (self.knowledge.pointer(project) or 0) != review[
+            "knowledge_version"
+        ] or self.knowledge.source_revision(project) != review["source_revision"]:
+            raise CollectionChanged("검토 전제가 바뀌었습니다.")
         item = self.records.put_import(
             item.model_copy(
                 update={"proposal_lease_until": datetime.now(UTC) + timedelta(seconds=60)}
@@ -875,11 +860,10 @@ class Collections:
             item.version,
         )
         ids = [record.id for record in existing_sets]
-        for offset in range(0, len(chosen), 40):
-            group = chosen[offset : offset + 40]
+        for offset, (group, sources, review_key) in enumerate(planned):
             token = digest(
                 json.dumps(
-                    [project, origin, [(c.model_dump(), refs) for c, refs in group]],
+                    [project, origin, [(c.model_dump(), refs) for c, refs, _ in group]],
                     sort_keys=True,
                     default=str,
                 ).encode()
@@ -890,17 +874,29 @@ class Collections:
                 change_id += f"-{item.version}"
                 existing = self.changes.get(project, change_id)
             if existing is None:
+                primary = proposal_review.meaning(group[-1][0])
+                label = primary.get("term", primary.get("name", offset + 1))
                 change = new_change_set(
                     project,
-                    [c for c, _ in group],
-                    title=f"{head.name} · {offset + 1}-{offset + len(group)}",
+                    [c for c, _, _ in group],
+                    title=f"{head.name} · {label}"[:120],
                     author=item.created_by,
                     base_version=snapshot.version if snapshot else 0,
                     origin=origin,
-                    evidence_by_change={i: refs for i, (_, refs) in enumerate(group)},
+                    evidence_by_change={i: refs for i, (_, refs, _) in enumerate(group)},
                 )
                 self.changes.put(
-                    store_evidence(self.artifacts, change.model_copy(update={"id": change_id}))
+                    store_evidence(
+                        self.artifacts,
+                        change.model_copy(
+                            update={
+                                "id": change_id,
+                                "review_scope": scoped,
+                                "review_key": review_key,
+                                "review_sources": sources,
+                            }
+                        ),
+                    )
                 )
             ids.append(change_id)
         self.records.put_import(
@@ -913,6 +909,153 @@ class Collections:
             item.version,
         )
         return ids
+
+    def review(self, project: str, id: str) -> dict:
+        """A current view over an immutable import: completed/rejected items are marked."""
+        from core.documents.collection_knowledge import normalize_groups
+        from core.knowledge.proposal_identity import alternative_key, fingerprint
+
+        item = self.imported(project, id)
+        head = self.head(project, item.collection_id)
+        if item.phase != "review":
+            raise CollectionChanged("Import is not ready for review")
+        revision = self.knowledge.source_revision(project)
+        active = self.knowledge.active(project)
+        snapshot = load_snapshot(self.artifacts, active) if active else None
+        raw = json.loads(self.files.get_json(prefix(project, head.id, id) + "/proposals.json"))
+        groups = normalize_groups(raw)
+        origin = f"collection:{head.id}:{id}"
+        scope = proposal_review.scope_of(origin)
+        documents = {d.id: d for d in self.documents.list(project)}
+        concepts = {c.name for c in snapshot.concepts} if snapshot else set()
+        concept_groups = {g["name"]: g for g in groups if g["kind"] == "concept"}
+        for group in groups:
+            variants = sorted(
+                alternative_key(group["kind"], o["value"]) for o in group["alternatives"]
+            )
+            for option in group["alternatives"]:
+                for source in option["sources"]:
+                    doc = documents.get(source["document_id"])
+                    if doc is not None:
+                        for k, v in proposal_review.source_from_document(doc).items():
+                            source.setdefault(k, v)
+                option["original_families"] = len(
+                    {
+                        s.get("original_family")
+                        for s in option["sources"]
+                        if s.get("original_family")
+                    }
+                )
+                option["unclassified_sources"] = sum(
+                    not s.get("original_family") for s in option["sources"]
+                )
+                option["_source"] = fingerprint(
+                    [
+                        proposal_review.option_sources(option["sources"]),
+                        variants,
+                        option.get("grounding", ""),
+                    ]
+                )
+                option["_change"], option["state"] = proposal_review.change_for(
+                    group["kind"],
+                    option["value"],
+                    snapshot,
+                    origin,
+                    item.created_by,
+                    item.created_at,
+                    option["evidence"],
+                )
+                option["requires"] = []
+        for group in groups:
+            for option in group["alternatives"]:
+                unit = [(option["_change"], option["evidence"], option["_source"])]
+                prerequisites = []
+                if option["_change"] is None:
+                    continue
+                if group["kind"] == "relation":
+                    for end in dict.fromkeys((option["value"]["domain"], option["value"]["range"])):
+                        proposed = concept_groups.get(end)
+                        if end in concepts:
+                            if proposed and all(
+                                o["state"] == "blocked" for o in proposed["alternatives"]
+                            ):
+                                option["state"] = "blocked"
+                            continue
+                        if proposed is None:
+                            option["state"] = "blocked"
+                            continue
+                        possible = [o for o in proposed["alternatives"] if o["_change"] is not None]
+                        option["requires"].append(
+                            {"group_id": proposed["id"], "name": end, "alternatives": possible}
+                        )
+                        if len(possible) == 1:
+                            dep = possible[0]
+                            prerequisites.append((dep["_change"], dep["evidence"], dep["_source"]))
+                unit = [*prerequisites, *unit]
+                option["review_key"] = proposal_review.review_key(
+                    project,
+                    scope,
+                    [c for c, _, _ in unit],
+                    proposal_review.unit_sources(unit),
+                    snapshot,
+                )
+        keys = [o["review_key"] for g in groups for o in g["alternatives"] if "review_key" in o]
+        rejected = self.changes.rejected(project, scope, keys) if self.changes else {}
+        pending = (
+            {c.review_key: c.id for c in self.changes.pending(project) if c.review_scope == scope}
+            if self.changes
+            else {}
+        )
+        for group in groups:
+            for option in group["alternatives"]:
+                key = option.get("review_key", "")
+                if option["state"] == "new" and key in rejected:
+                    option["state"] = "rejected"
+                    option["rejection"] = rejected[key].model_dump(mode="json")
+                elif option["state"] == "new" and key in pending:
+                    option["state"] = "pending"
+                    option["change_id"] = pending[key]
+        for group in groups:
+            for option in group["alternatives"]:
+                if any(
+                    all(o["state"] not in {"new", "pending"} for o in d["alternatives"])
+                    for d in option["requires"]
+                ):
+                    option["state"] = "blocked"
+
+        def public(value):
+            if isinstance(value, dict):
+                return {k: public(v) for k, v in value.items() if not k.startswith("_")}
+            if isinstance(value, list):
+                return [public(v) for v in value]
+            return value
+
+        visible = public(groups)
+        version = active.version if active else 0
+        if (self.knowledge.pointer(project) or 0) != version or self.knowledge.source_revision(
+            project
+        ) != revision:
+            raise CollectionChanged("Review basis changed")
+        token = fingerprint([id, item.version, version, revision, visible])
+        for group in visible:
+            for option in group["alternatives"]:
+                option["evidence_count"] = len(option["evidence"])
+                option["source_count"] = len(option["sources"])
+                option["evidence"] = option["evidence"][:24]
+                option["sources"] = option["sources"][:5]
+                for dep in option["requires"]:
+                    dep["alternatives"] = [
+                        {k: o[k] for k in ("id", "value", "state")} for o in dep["alternatives"]
+                    ]
+        return {
+            "groups": groups,
+            "items": visible,
+            "knowledge_version": version,
+            "_snapshot": snapshot,
+            "source_revision": revision,
+            "review_token": token,
+            "counts": dict(Counter(o["state"] for g in groups for o in g["alternatives"])),
+        }
 
     # Reading.
 

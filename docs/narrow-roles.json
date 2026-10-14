@@ -144,6 +144,9 @@
       "lambda:InvokeFunction"
     ],
     "not_made": {
+      "adapters.persistence.change_store:DynamoChangeRepository": [
+        "dynamodb TransactWriteItems"
+      ],
       "adapters.persistence.artifacts:S3ArtifactStore": [
         "s3 DeleteObject"
       ],

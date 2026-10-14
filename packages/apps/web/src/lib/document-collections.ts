@@ -38,12 +38,31 @@ export type BundleProposal = {
   name: string;
   kind: string;
   conflict: boolean;
+  spellings?: string[];
   alternatives: {
     id: string;
     value: Record<string, unknown>;
     evidence: string[];
     sources?: { document_id: string; path: string }[];
+    state?: 'new' | 'applied' | 'pending' | 'rejected' | 'blocked';
+    evidence_count?: number;
+    source_count?: number;
+    original_families?: number;
+    unclassified_sources?: number;
+    requires?: {
+      group_id: string;
+      name: string;
+      alternatives: { id: string; value: Record<string, unknown>; state?: string }[];
+    }[];
   }[];
+};
+export type ProposalPage = {
+  items: BundleProposal[];
+  total: number;
+  import?: CollectionImport;
+  review_token?: string;
+  knowledge_version?: number;
+  counts?: Record<string, number>;
 };
 export type BundleTable = {
   path: string;
@@ -101,14 +120,45 @@ export const collectionApi = {
     post<CollectionImport>(`${imported(p, item.id)}/analyze`, { version: item.version, removals }),
   cancel: (p: string, item: CollectionImport) =>
     post<CollectionImport>(`${imported(p, item.id)}/cancel`, { version: item.version }),
-  propose: (p: string, item: CollectionImport, selections: Record<string, string>) =>
+  propose: (
+    p: string,
+    item: CollectionImport,
+    selections: Record<string, string>,
+    review_token?: string,
+  ) =>
     post<{ change_ids: string[] }>(`${imported(p, item.id)}/proposals`, {
       version: item.version,
       selections,
+      ...(review_token ? { review_token } : {}),
     }),
-  proposals: (p: string, id: string, offset: number) =>
-    request<{ items: BundleProposal[]; total: number }>(
-      `${imported(p, id)}?part=proposals&offset=${offset}`,
+  proposals: (p: string, id: string, offset: number, includeResolved = false) =>
+    request<ProposalPage>(
+      `${imported(p, id)}?part=proposals&offset=${offset}&include_resolved=${includeResolved}`,
+    ),
+  proposalSources: (
+    p: string,
+    id: string,
+    group: string,
+    alternative: string,
+    token: string,
+    offset = 0,
+  ) =>
+    request<{
+      items: {
+        document_id: string;
+        path: string;
+        family: number | null;
+        analysis_version: number;
+      }[];
+      total: number;
+      next: number | null;
+    }>(
+      `${imported(p, id)}/proposal-sources?${new URLSearchParams({
+        group_id: group,
+        alternative_id: alternative,
+        review_token: token,
+        offset: String(offset),
+      })}`,
     ),
   summary: (p: string, id: string, offset = 0) =>
     request<{

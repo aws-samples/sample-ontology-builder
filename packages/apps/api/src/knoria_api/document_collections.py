@@ -47,6 +47,7 @@ class Analyze(Version):
 
 class Propose(Version):
     selections: dict[str, str] = Field(max_length=5000)
+    review_token: str | None = Field(default=None, min_length=64, max_length=64)
 
 
 def service(request: Request) -> Any:
@@ -156,6 +157,7 @@ def read(
     query: str = Query("", max_length=200),
     failures: bool = False,
     directory: str = Query("", max_length=1000),
+    include_resolved: bool = False,
 ) -> dict[str, Any]:
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
     svc = service(request)
@@ -170,6 +172,21 @@ def read(
     if item.phase in {"uploaded", "preparing", "cancelled"} or (
         item.phase == "failed" and not item.total
     ):
+        return result
+    if part == "proposals" and item.phase == "review":
+        reviewed = call(svc.review, project_id, import_id)
+        items = [
+            g
+            for g in reviewed["items"]
+            if include_resolved or any(o["state"] in {"new", "blocked"} for o in g["alternatives"])
+        ]
+        result.update(
+            items=items[offset : offset + limit],
+            total=len(items),
+            counts=reviewed["counts"],
+            knowledge_version=reviewed["knowledge_version"],
+            review_token=reviewed["review_token"],
+        )
         return result
     plan = call(svc.manifest, item)
     root = prefix(project_id, head.id, item.id)
@@ -292,8 +309,63 @@ def propose(
     require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
     return {
         "change_ids": call(
-            service(request).propose, project_id, import_id, body.version, body.selections
+            service(request).propose,
+            project_id,
+            import_id,
+            body.version,
+            body.selections,
+            body.review_token,
         )
+    }
+
+
+@router.get("/imports/{import_id}/proposal-sources")
+def proposal_sources(
+    request: Request,
+    project_id: str,
+    import_id: str,
+    group_id: str,
+    alternative_id: str,
+    review_token: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    offset: int = Query(0, ge=0),
+    part: Literal["sources", "citations"] = "sources",
+) -> dict[str, Any]:
+    require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
+    reviewed = call(service(request).review, project_id, import_id)
+    if reviewed["review_token"] != review_token:
+        raise HTTPException(409, "검토 전제가 바뀌었습니다. 목록부터 다시 확인하세요.")
+    group = next((g for g in reviewed["groups"] if g["id"] == group_id), None)
+    option = (
+        next((o for o in group["alternatives"] if o["id"] == alternative_id), None)
+        if group
+        else None
+    )
+    if option is None:
+        raise HTTPException(404, "그 제안의 근거를 찾을 수 없습니다.")
+    data = option["sources"] if part == "sources" else option["evidence"]
+    families = {
+        family: i + 1
+        for i, family in enumerate(
+            sorted(
+                {
+                    source["original_family"]
+                    for source in option["sources"]
+                    if source.get("original_family")
+                }
+            )
+        )
+    }
+    page = data[offset : offset + 100]
+    if part == "sources":
+        page = [
+            {**source, "family": families.get(source.get("original_family", ""))} for source in page
+        ]
+    return {
+        "items": page,
+        "total": len(data),
+        "next": offset + 100 if offset + 100 < len(data) else None,
     }
 
 

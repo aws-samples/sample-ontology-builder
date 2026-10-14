@@ -4697,6 +4697,23 @@
       }
      }
     ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "anyOf": [
+         {
+          "$ref": "#/components/schemas/DiscardInput"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Body"
+       }
+      }
+     }
+    },
     "responses": {
      "200": {
       "description": "Successful Response",
@@ -4704,6 +4721,127 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/ChangeSet"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/changes/remembered": {
+   "get": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Remembered",
+    "operationId": "remembered_projects__project_id__knowledge_changes_remembered_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "after",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 220,
+       "default": "",
+       "title": "After"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100,
+       "minimum": 1,
+       "default": 50,
+       "title": "Limit"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RejectionList"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/changes/remembered/reopen": {
+   "post": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Reopen Rejection",
+    "operationId": "reopen_rejection_projects__project_id__knowledge_changes_remembered_reopen_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReopenRejection"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": {
+          "type": "boolean"
+         },
+         "title": "Response Reopen Rejection Projects  Project Id  Knowledge Changes Remembered Reopen Post"
         }
        }
       }
@@ -7614,6 +7752,16 @@
        "default": "",
        "title": "Directory"
       }
+     },
+     {
+      "name": "include_resolved",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Include Resolved"
+      }
      }
     ],
     "responses": {
@@ -7871,6 +8019,111 @@
          "type": "object",
          "additionalProperties": true,
          "title": "Response Propose Projects  Project Id  Document Collections Imports  Import Id  Proposals Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/document-collections/imports/{import_id}/proposal-sources": {
+   "get": {
+    "tags": [
+     "document-collections"
+    ],
+    "summary": "Proposal Sources",
+    "operationId": "proposal_sources_projects__project_id__document_collections_imports__import_id__proposal_sources_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "import_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Import Id"
+      }
+     },
+     {
+      "name": "group_id",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Group Id"
+      }
+     },
+     {
+      "name": "alternative_id",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Alternative Id"
+      }
+     },
+     {
+      "name": "review_token",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Review Token"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 0,
+       "title": "Offset"
+      }
+     },
+     {
+      "name": "part",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "sources",
+        "citations"
+       ],
+       "type": "string",
+       "default": "sources",
+       "title": "Part"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Proposal Sources Projects  Project Id  Document Collections Imports  Import Id  Proposal Sources Get"
         }
        }
       }
@@ -9988,6 +10241,31 @@
       "type": "string",
       "title": "Evidence Key",
       "default": ""
+     },
+     "review_scope": {
+      "type": "string",
+      "title": "Review Scope",
+      "default": ""
+     },
+     "review_key": {
+      "type": "string",
+      "title": "Review Key",
+      "default": ""
+     },
+     "review_sources": {
+      "type": "string",
+      "title": "Review Sources",
+      "default": ""
+     },
+     "rejection": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReviewRejection"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",
@@ -13272,6 +13550,23 @@
      "label"
     ],
     "title": "Dimension"
+   },
+   "DiscardInput": {
+    "properties": {
+     "remember": {
+      "type": "boolean",
+      "title": "Remember",
+      "default": false
+     },
+     "reason": {
+      "type": "string",
+      "maxLength": 1000,
+      "title": "Reason",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "title": "DiscardInput"
    },
    "Document": {
     "properties": {
@@ -19719,6 +20014,19 @@
       "type": "object",
       "maxProperties": 5000,
       "title": "Selections"
+     },
+     "review_token": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 64,
+        "minLength": 64
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Review Token"
      }
     },
     "type": "object",
@@ -21139,6 +21447,33 @@
     ],
     "title": "Register"
    },
+   "RejectionList": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/ReviewRejection"
+      },
+      "type": "array",
+      "title": "Items"
+     },
+     "next": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next"
+     }
+    },
+    "type": "object",
+    "required": [
+     "items"
+    ],
+    "title": "RejectionList"
+   },
    "RelationProposal": {
     "properties": {
      "name": {
@@ -21394,6 +21729,34 @@
     ],
     "title": "RememberInput"
    },
+   "ReopenRejection": {
+    "properties": {
+     "scope": {
+      "type": "string",
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Scope"
+     },
+     "key": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Key"
+     },
+     "change_id": {
+      "type": "string",
+      "maxLength": 150,
+      "minLength": 1,
+      "title": "Change Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "scope",
+     "key",
+     "change_id"
+    ],
+    "title": "ReopenRejection"
+   },
    "RereadResult": {
     "properties": {
      "question_id": {
@@ -21632,6 +21995,70 @@
      "version"
     ],
     "title": "ReviewInput"
+   },
+   "ReviewRejection": {
+    "properties": {
+     "project_id": {
+      "type": "string",
+      "title": "Project Id"
+     },
+     "scope": {
+      "type": "string",
+      "title": "Scope"
+     },
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "change_id": {
+      "type": "string",
+      "title": "Change Id"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "reason": {
+      "type": "string",
+      "title": "Reason"
+     },
+     "by": {
+      "type": "string",
+      "title": "By"
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "At"
+     },
+     "knowledge_version": {
+      "type": "integer",
+      "title": "Knowledge Version"
+     },
+     "source_revision": {
+      "type": "integer",
+      "title": "Source Revision"
+     },
+     "active": {
+      "type": "boolean",
+      "title": "Active",
+      "default": true
+     }
+    },
+    "type": "object",
+    "required": [
+     "project_id",
+     "scope",
+     "key",
+     "change_id",
+     "title",
+     "reason",
+     "by",
+     "at",
+     "knowledge_version",
+     "source_revision"
+    ],
+    "title": "ReviewRejection"
    },
    "Role": {
     "type": "string",

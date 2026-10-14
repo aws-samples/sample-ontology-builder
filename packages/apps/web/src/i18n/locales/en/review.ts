@@ -2,6 +2,14 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/review';
 
 export default {
+  rememberExclusion: 'Hide this proposal while its premises stay the same',
+  exclusionReason: 'Reason for excluding',
+  exclusionPremises:
+    'Remember only while the document, content, definition and relevant knowledge stay the same. Ordinary withdrawal is not remembered.',
+  rememberedExclusions: 'Remembered exclusions',
+  forgetExclusion: 'Clear exclusion memory',
+  forgetExclusionHint:
+    'Clearing memory makes the proposal available in the collection or the next document analysis. The past withdrawal remains recorded.',
   moreInGroup: 'Show {{count}} more remaining items',
   autoNext: 'Next item after choosing',
   nextWaiting: 'Next unreviewed item',

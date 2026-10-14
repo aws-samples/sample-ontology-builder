@@ -1,0 +1,100 @@
+from datetime import UTC, datetime
+
+import pytest
+
+from core.documents.collection_knowledge import normalize_groups, proposal_groups
+from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
+from core.knowledge.proposal_identity import prose
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "코드 'A  B'",
+        '코드 "a  b"',
+        "키 `a  b`",
+        "키 ``a  b``",
+        "a:\n  b: 1",
+        "select  a FROM b",
+        'JSON {"a":  "b"}',
+    ],
+)
+def test_literal_code_and_structured_whitespace_stays_exact(text):
+    assert prose(text) == text
+
+
+def test_plain_spacing_is_normalized_without_erasing_case_numbers_or_negation():
+    assert prose("  최근 7일  로그인  ") == "최근 7일 로그인"
+    assert prose("사용자 'A  B'  조회") == "사용자 'A  B' 조회"
+    assert prose("Customer's  profile") == "Customer's profile"
+    assert prose("코드 001") != prose("코드 1")
+    assert prose("미결제 고객") != prose("결제 고객")
+
+
+def test_case_and_prose_variants_keep_their_sources_and_original_families():
+    now = datetime.now(UTC)
+    entries = []
+    for id, word, text, sha in [
+        ("a", "Profile", "7일 로그인", "a" * 64),
+        ("b", "profile", "7일  로그인", "a" * 64),
+        ("c", "PROFILE", "7일 로그인", ""),
+    ]:
+        entries.append(
+            (
+                Document(
+                    id=id,
+                    project_id="p",
+                    name=f"{id}.md",
+                    media_type="text/markdown",
+                    uploaded_by="u",
+                    uploaded_at=now,
+                    sha256=sha,
+                ),
+                DocumentAnalysis(
+                    project_id="p",
+                    document_id=id,
+                    version=1,
+                    created_at=now,
+                    model="fake",
+                    prompt_version="fake",
+                    statements=[
+                        DocumentStatement(
+                            id="s",
+                            kind="definition",
+                            term=word,
+                            text=text,
+                            evidence=Evidence(segment=0, quote=text, start=0, end=len(text)),
+                        )
+                    ],
+                ),
+            )
+        )
+    [group] = proposal_groups(entries)
+    assert not group["conflict"]
+    [option] = group["alternatives"]
+    assert len(option["variants"]) == 3 and len(option["evidence"]) == 3
+    assert option["original_families"] == 1 and option["unclassified_sources"] == 1
+    assert group["spellings"] == ["Profile", "profile", "PROFILE"]
+    [again] = normalize_groups([group])
+    assert again["id"] == group["id"] and len(again["alternatives"]) == 1
+
+
+def test_different_literal_spaces_remain_alternatives():
+    groups = [
+        {
+            "id": "old",
+            "kind": "term",
+            "name": "Code",
+            "alternatives": [
+                {
+                    "id": str(i),
+                    "value": {"term": "Code", "meaning": text},
+                    "evidence": [],
+                    "sources": [],
+                }
+                for i, text in enumerate(["값 'a  b'", "값 'a b'"])
+            ],
+        }
+    ]
+    [group] = normalize_groups(groups)
+    assert group["conflict"] and len(group["alternatives"]) == 2

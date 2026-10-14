@@ -2,6 +2,14 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/review';
 
 export default {
+  rememberExclusion: '前提が同じ提案を再表示しない',
+  exclusionReason: '除外する理由',
+  exclusionPremises:
+    '文書・内容・定義・関連知識が同じ間だけ記憶します。通常の取り下げは記憶しません。',
+  rememberedExclusions: '記憶した除外',
+  forgetExclusion: '除外の記憶を解除',
+  forgetExclusionHint:
+    '解除すると資料群の一覧や次回の文書分析で再び提案できます。過去の取り下げ記録は残ります。',
   moreInGroup: '残り{{count}}件をさらに表示',
   autoNext: '選択後に次の項目へ',
   nextWaiting: '次の未確認項目',

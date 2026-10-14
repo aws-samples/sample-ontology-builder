@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { knowledgeApi, reviewReading, type Impact } from '../../lib/knowledge';
 import { keys } from '../../lib/query-keys';
+import { collectionKeys } from '../../lib/document-collections';
 
 /** The change sets waiting for an editor. */
 export function usePendingChanges(projectId: string) {
@@ -35,6 +36,7 @@ export function usePendingReview(projectId: string, origin?: string) {
   const [read, setRead] = useState<Impact | null>(null);
   const settle = () => {
     void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
+    void queryClient.invalidateQueries({ queryKey: collectionKeys.all(projectId) });
   };
   const apply = useMutation({
     mutationFn: (ids: string[]) => {
@@ -44,7 +46,13 @@ export function usePendingReview(projectId: string, origin?: string) {
     onSettled: settle,
   });
   const discard = useMutation({
-    mutationFn: (id: string) => knowledgeApi.discardChange(projectId, id),
+    mutationFn: ({
+      id,
+      options,
+    }: {
+      id: string;
+      options?: { remember: boolean; reason: string };
+    }) => knowledgeApi.discardChange(projectId, id, options),
     onSettled: settle,
   });
   const chosenSets = (pending ?? []).filter((c) => selection.get(c.id) === fingerprints.get(c.id));
@@ -84,7 +92,8 @@ export function usePendingReview(projectId: string, origin?: string) {
     setAllowed: (allowed: boolean) => setAllowedFor(allowed ? signature : null),
     setRead,
     apply: () => apply.mutate(chosen),
-    withdraw: (id: string) => discard.mutate(id),
+    withdraw: (id: string, options?: { remember: boolean; reason: string }) =>
+      discard.mutate({ id, options }),
     busy: apply.isPending || discard.isPending,
     error: (apply.error ?? discard.error)?.message ?? null,
   };

@@ -3,6 +3,25 @@ import type ko from '../ko/documents';
 
 export default {
   collection: {
+    allSources: 'View all source documents',
+    family: 'Original family {{number}}',
+    familyUnknown: 'Original family unknown',
+    moreSources: 'More sources',
+    showResolved: 'Include handled proposals',
+    familyHint:
+      'Copies of the same file share one original family. File counts are not independent evidence counts.',
+    families: '{{files}} sources · {{families}} known original families · {{unknown}} unclassified',
+    reviewChanged: 'The proposals or their premises changed. Select the items again.',
+    requires: 'New concept reviewed together: {{name}}',
+    requiredChoice: 'Choose the definition of {{name}}',
+    chooseRequired: 'Choose the required concept definition',
+    reviewState: {
+      new: 'New proposal',
+      applied: 'Already applied',
+      pending: 'Awaiting review',
+      rejected: 'Exclusion remembered',
+      blocked: 'Review prerequisite definitions',
+    },
     root: 'All documents',
     folderPath: 'Folder path',
     overviewCounts: '{{count}} documents · {{conflicts}} conflicting definitions',

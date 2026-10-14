@@ -62,6 +62,7 @@ def _write(change: Change, snapshot: KnowledgeSnapshot) -> tuple[str, dict[str, 
         return target, {"bound": kind == "concept.bind"}
     elif kind.startswith("concept."):
         target = f"concept:{data.pop('concept', data.pop('name', ''))}"
+        data.pop("source", None)
     elif kind == "join.remove":
         target = f"join:{data.pop('join')}"
     elif kind == "relation_type.add":
