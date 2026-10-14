@@ -279,6 +279,23 @@ def mapping_form(artifacts: ArtifactStore, version: KnowledgeVersion) -> int:
         raise
 
 
+def require_migration_artifacts(artifacts: ArtifactStore, version: KnowledgeVersion) -> None:
+    """Migration recovery requires explicit files, never the legacy format fallback."""
+    prefix = version_prefix(version.project_id, version.version)
+    try:
+        snapshot = load_snapshot(artifacts, version)
+        artifacts.get_json(version.ontology_key)
+        artifacts.get_json(version.mapping_key)
+        metadata = json.loads(artifacts.get_json(f"{prefix}/ontop-metadata.json"))
+        form = json.loads(artifacts.get_json(f"{prefix}/{MAPPING_FORMAT_FILE}"))
+        if metadata != db_metadata(snapshot) or form != {"format": mapping_format(snapshot)}:
+            raise ValueError("Ontop artifacts do not match the candidate snapshot")
+    except Exception as error:
+        raise DecisionRefused(
+            "식별자 이관 후보의 필수 파일을 복구한 뒤 다시 준비하세요."
+        ) from error
+
+
 def prepare_snapshot(
     snapshot: KnowledgeSnapshot, previous: KnowledgeSnapshot | None = None
 ) -> KnowledgeSnapshot:
@@ -535,6 +552,7 @@ def promote_version(
                 raise DecisionRefused(
                     "식별자 이관 후보는 대응표와 비교 결과를 확인한 경로로 승격하세요."
                 )
+            require_migration_artifacts(artifacts, target)
             manifest = IdentifierManifest.model_validate_json(
                 artifacts.get_json(target_snapshot.identifier_manifest)
             )

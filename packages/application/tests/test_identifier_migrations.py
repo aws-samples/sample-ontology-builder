@@ -18,6 +18,7 @@ from application.knowledge.knowledge_store import (
     mapping_form,
     promote_version,
     publish_version,
+    version_prefix,
 )
 from core.analysis.athena import QueryResult
 from core.knowledge.model import (
@@ -27,6 +28,7 @@ from core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
+from core.knowledge.ontop_rows import MAPPING_FORMAT_FILE
 from core.query.plan import compile_plan
 from core.query.spec import Measure, QuerySpec
 
@@ -627,13 +629,16 @@ def test_analysis_start_between_verification_and_activation_refuses_promotion(
     assert migration.knowledge.pointer("p") == 1
 
 
-def test_interrupted_candidate_artifacts_resume_in_the_reserved_version(migration, monkeypatch):
+@pytest.mark.parametrize("filename", ["mapping.ttl", "ontop-metadata.json", MAPPING_FORMAT_FILE])
+def test_interrupted_candidate_artifacts_resume_in_the_reserved_version(
+    migration, monkeypatch, filename
+):
     write = migration.artifacts.put_json
     failed = False
 
     def interrupted(key, body):
         nonlocal failed
-        if key.endswith("/mapping.ttl") and not failed:
+        if key.endswith(f"/{filename}") and not failed:
             failed = True
             raise OSError("interrupted artifact write")
         return write(key, body)
@@ -644,6 +649,109 @@ def test_interrupted_candidate_artifacts_resume_in_the_reserved_version(migratio
     assert migration.knowledge.pointer("p") == 1
     versions = migration.knowledge.list("p")
     assert len(versions) == 2
-    _, repaired = migration.prepare("p", "owner")
+    manifest, repaired = migration.prepare("p", "owner")
     assert repaired.version == 2 and len(migration.knowledge.list("p")) == 2
     assert load_snapshot(migration.artifacts, repaired).identifier_format == "scoped-v1"
+    assert migration.artifacts.get_json(f"{version_prefix('p', 2)}/{filename}")
+    assert mapping_form(migration.artifacts, repaired) == 5
+    report = migration.verify("p", manifest.id, [case()], "owner", execute, max_scan_bytes=100)
+    assert report.passed
+    migration.promote(
+        "p",
+        manifest.id,
+        "owner",
+        "Repaired artifacts reviewed",
+        confirmed_manifest=manifest.id,
+        confirmed_verification=report.key,
+    )
+    assert migration.knowledge.pointer("p") == 2
+
+
+def test_reserved_version_taken_by_another_candidate_is_replaced_on_retry(migration, monkeypatch):
+    from application.knowledge import identifier_migration as module
+
+    publish = module.publish_version
+    competitor = None
+
+    def racing(artifacts, repository, snapshot, **kwargs):
+        nonlocal competitor
+        if competitor is None:
+            active = load_snapshot(artifacts, migration.knowledge.active("p"))
+            competitor = publish(
+                artifacts,
+                migration.knowledge,
+                active.model_copy(
+                    update={
+                        "version": snapshot.version,
+                        "metrics": [
+                            metric.model_copy(update={"label": "Ordinary edited label"})
+                            for metric in active.metrics
+                        ],
+                    }
+                ),
+                origin="ordinary-candidate",
+                applied="approved",
+                replaces=1,
+                candidate=True,
+            )
+        return publish(artifacts, repository, snapshot, **kwargs)
+
+    monkeypatch.setattr(module, "publish_version", racing)
+    with pytest.raises(IdentifierConflict, match="another publication"):
+        migration.prepare("p", "owner")
+    original_artifacts = dict(migration.artifacts._items)
+    manifest, candidate = migration.prepare("p", "owner")
+    assert candidate.version == 3
+    assert candidate.origin == f"identifier-migration:{manifest.id}"
+    assert migration.knowledge.get("p", 2) == competitor
+    for key, body in original_artifacts.items():
+        if key.startswith(f"{version_prefix('p', 2)}/"):
+            assert migration.artifacts.get_json(key) == body
+    _, again = migration.prepare("p", "owner")
+    assert again.version == candidate.version
+    assert len(migration.knowledge.list("p")) == 3
+    report = migration.verify("p", manifest.id, [case()], "owner", execute, max_scan_bytes=100)
+    assert report.passed
+    migration.promote(
+        "p",
+        manifest.id,
+        "owner",
+        "Recovered reservation reviewed",
+        confirmed_manifest=manifest.id,
+        confirmed_verification=report.key,
+    )
+    assert migration.knowledge.pointer("p") == 3
+
+
+@pytest.mark.parametrize("filename", ["ontop-metadata.json", MAPPING_FORMAT_FILE])
+def test_missing_ontop_files_refuse_verification_and_both_promotion_paths(migration, filename):
+    manifest, candidate = migration.prepare("p", "owner")
+    report = migration.verify("p", manifest.id, [case()], "owner", execute, max_scan_bytes=100)
+    key = f"{version_prefix('p', candidate.version)}/{filename}"
+    migration.artifacts.delete(key)
+    with pytest.raises(IdentifierConflict, match="candidate not found"):
+        migration.verify("p", manifest.id, [case()], "owner", execute, max_scan_bytes=100)
+    with pytest.raises(DecisionRefused, match="필수 파일"):
+        migration.promote(
+            "p",
+            manifest.id,
+            "owner",
+            "Must refuse incomplete artifacts",
+            confirmed_manifest=manifest.id,
+            confirmed_verification=report.key,
+        )
+    with pytest.raises(DecisionRefused, match="필수 파일"):
+        promote_version(
+            migration.artifacts,
+            migration.knowledge,
+            "p",
+            candidate.version,
+            by="owner",
+            reason="Direct promotion must also refuse",
+            identifier_verification=report.key,
+        )
+    assert migration.knowledge.pointer("p") == 1
+    _, repaired = migration.prepare("p", "owner")
+    assert repaired.version == candidate.version
+    assert migration.artifacts.get_json(key)
+    assert migration.identifiers.migration("p", manifest.id).verification_key == ""
