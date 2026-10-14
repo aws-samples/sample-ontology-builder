@@ -166,6 +166,46 @@ def test_identical_import_reuses_documents_and_never_starts_models(service):
     assert second.completed == 1 and second.phase == "review"
 
 
+def test_import_pins_knowledge_on_confirmation_for_all_queued_documents(service):
+    from application.artifacts import InMemoryArtifactStore
+    from application.knowledge.knowledge_store import publish_version
+    from core.knowledge.model import Concept, KnowledgeSnapshot
+
+    service.artifacts = InMemoryArtifactStore()
+
+    def publish(number):
+        active = service.knowledge.active("p")
+        publish_version(
+            service.artifacts,
+            service.knowledge,
+            KnowledgeSnapshot(
+                project_id="p",
+                version=number,
+                created_at=datetime.now(UTC),
+                analysis_runs=[],
+                tables=[],
+                joins=[],
+                code_domains=[],
+                metrics=[],
+                concepts=[Concept(name=f"epoch_{number}", label=f"Epoch {number}")],
+            ),
+            origin="test",
+            applied="approved",
+            replaces=active.version if active else None,
+        )
+
+    _, item = prepared(service, {"a.md": "# A\nFirst", "b.md": "# B\nSecond"})
+    publish(1)
+    item = service.confirm("p", item.id, item.version, [])
+    assert item.knowledge_basis.version == 1
+    publish(2)
+    service.queue = Held()
+    service.enqueue({"project_id": "p", "import_id": item.id, "token": item.run_token})
+    queued_documents = [service.documents.get("p", j.document_id) for j in service.queue.jobs]
+    assert len(queued_documents) == 2
+    assert {d.knowledge_basis.version for d in queued_documents} == {1}
+
+
 def test_explicit_removals_change_membership_without_erasing_history(service):
     head, first = prepared(service, {"a.md": "A", "b.md": "B"})
     analyzed(service, first)

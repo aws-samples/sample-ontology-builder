@@ -20,8 +20,15 @@ from application.documents.document_store import (
     outline_key,
     save_segment,
 )
+from application.knowledge.knowledge_store import InMemoryKnowledgeRepository
 from core.documents.extract import Validated
-from core.documents.model import Document, DocumentAnalysis, DocumentQuality, Segment
+from core.documents.model import (
+    Document,
+    DocumentAnalysis,
+    DocumentKnowledgeBasis,
+    DocumentQuality,
+    Segment,
+)
 
 
 @pytest.fixture(params=[False, True], ids=["versioned", "legacy"])
@@ -92,6 +99,7 @@ def attempt(request):
             "segments": 7,
             "quality": None,
             "previous_publication": published.publication(),
+            "knowledge_basis": DocumentKnowledgeBasis(),
         }
     )
     documents.start(running, seen="analyzed")
@@ -99,7 +107,7 @@ def attempt(request):
         documents=documents,
         files=files,
         artifacts=None,
-        knowledge=None,
+        knowledge=InMemoryKnowledgeRepository(),
         changes=None,
         model_id="unused",
         query_factory=lambda *_: pytest.fail("Failure recovery must not query data"),

@@ -2,8 +2,8 @@
 
 Run by Step Functions (prepare, a map over batches, publish), or inline for local runs
 and tests. What is within the ontology is published at once, in the document's own
-graph; new concepts, relation types and the document's definitions wait as one
-change set for review.
+graph; new concepts, relation types and the document's definitions wait for review.
+Competing definitions are separately selectable change sets.
 """
 
 import contextlib
@@ -33,7 +33,8 @@ from application.documents.document_store import (
     save_analysis,
     save_segment,
 )
-from application.knowledge.change_store import ChangeRepository, new_change_set
+from application.documents.knowledge_input import input_snapshot, save_input
+from application.knowledge.change_store import ChangeBusy, ChangeRepository, new_change_set
 from application.knowledge.knowledge_store import KnowledgeRepository, load_snapshot
 from application.projects.repository import STORED_LANGUAGES
 from application.projects.source_context_objects import material_key, missing
@@ -219,7 +220,7 @@ def graph_key(document: Document, version: int) -> str:
 class DocumentPipeline:
     documents: DocumentRepository
     files: DocumentFiles
-    # The knowledge's artifacts, to read the active snapshot.
+    # The knowledge's artifacts, to read the admission snapshot and the review baseline.
     artifacts: ArtifactStore
     knowledge: KnowledgeRepository
     changes: ChangeRepository
@@ -293,18 +294,16 @@ class DocumentPipeline:
         document = self._document(event)
         if document.media_type.startswith(("audio/", "video/")):
             raise UnsupportedDocument("음성·영상 문서는 아직 분석하지 못합니다(곧 지원).")
-        original = self.files.read(original_key(document), document.file_version)
-        purpose = self.material_purpose(document.project_id, document.id)
         same_attempt = (
             document.status == "processing"
             and document.processing_version > (document.analysis_version or 0)
             and document.processing_started_at == document.started_at
         )
-        version = (
-            document.processing_version
-            if same_attempt
-            else max(document.analysis_version or 0, document.processing_version) + 1
-        )
+        if not same_attempt or document.knowledge_basis is None:
+            raise ValueError("접수 시 고정한 입력 지식이 없습니다. 문서 분석을 새로 시작하세요.")
+        version = document.processing_version
+        original = self.files.read(original_key(document), document.file_version)
+        purpose = self.material_purpose(document.project_id, document.id)
         prior = (
             document.previous_publication
             if same_attempt and document.previous_publication is not None
@@ -655,7 +654,7 @@ class DocumentPipeline:
                 expected=document,
             )
             return {"number": event["number"], "entities": 0}
-        snapshot = self._snapshot(document.project_id)
+        snapshot = input_snapshot(self.knowledge, self.artifacts, document)
         segments = [
             load_segment(self.files, document.project_id, document.id, i, document.content_version)
             for i in reference_segments
@@ -903,7 +902,7 @@ class DocumentPipeline:
             except Exception as error:
                 if not missing(error):
                     raise
-        snapshot = self._snapshot(document.project_id)
+        snapshot = input_snapshot(self.knowledge, self.artifacts, document)
         from core.documents.collection_knowledge import scoped_parts
 
         parts = scoped_parts(parts, document)
@@ -1001,6 +1000,7 @@ class DocumentPipeline:
                 analysis = analysis.model_copy(update={"quality": quality})
         self._document(event)  # A late result from an older attempt cannot publish.
         self._save(self._document(event).model_copy(update={"stage": "publish", "step": None}))
+        save_input(self.files, document, version)
         save_analysis(self.files, analysis)
         self._save_outline(document, analysis)
         if document.previous_publication and document.previous_publication.content_version is None:
@@ -1033,10 +1033,10 @@ class DocumentPipeline:
             self.graph_loader(
                 document.project_id, document.id, graph_key(document, version), version
             )
-        change = (
-            None
+        changes = (
+            []
             if document.source or self.material_purpose(document.project_id, document.id)
-            else self._propose(document, analysis, snapshot)
+            else self._propose(document, analysis, self._snapshot(document.project_id))
         )
         # All pieces and their combined material are published before this run is removed.
         self.files.delete_prefix(_work_prefix(document, version))
@@ -1052,6 +1052,7 @@ class DocumentPipeline:
                     "failed_batches": failed,
                     "quality": quality,
                     "previous_publication": None,
+                    "knowledge_basis": None,
                     "search_indexed": analysis.search_indexed,
                     "search_index": search_index,
                 }
@@ -1075,7 +1076,8 @@ class DocumentPipeline:
             "entities": len(analysis.entities),
             "relations": len(analysis.relations),
             "statements": len(analysis.statements),
-            "change": change,
+            "change": changes[0] if changes else None,
+            "changes": changes,
         }
 
     def _publish_compatibility_content(self, document: Document) -> None:
@@ -1147,15 +1149,10 @@ class DocumentPipeline:
 
     def _propose(
         self, document: Document, analysis: DocumentAnalysis, snapshot: KnowledgeSnapshot | None
-    ) -> str | None:
-        """New concepts, relation types and definitions, as one change set for review.
-
-        A re-analysis replaces the document's earlier pending set.
-        """
+    ) -> list[str]:
+        """Shared changes together; competing definitions as separately selectable sets."""
         origin = f"document:{document.id}"
-        for earlier in self.changes.pending(document.project_id):
-            if earlier.origin == origin:
-                self.changes.put(earlier.model_copy(update={"status": "discarded"}))
+        earlier_sets = [c for c in self.changes.pending(document.project_id) if c.origin == origin]
         known = {c.name for c in snapshot.concepts} if snapshot else set()
         terms = {t.term.casefold(): t for t in snapshot.terms} if snapshot else {}
         now = datetime.now(UTC)
@@ -1190,46 +1187,88 @@ class DocumentPipeline:
                 ),
                 [f"{origin}#segment-{e.segment}" for e in proposal.evidence],
             )
-        seen = set()
+        # Exact statement text is the comparison key. Do not erase whitespace inside
+        # quoted literals or drop the second definition of the same term.
+        statements: dict[str, dict[str, list[Any]]] = {}
         for statement in analysis.statements:
             word = statement.term.strip()
-            # What a word means, as the document defines it.
             key = word.casefold()
-            if statement.kind not in {"definition", "metric"} or not word or key in seen:
+            if statement.kind not in {"definition", "metric"} or not word:
                 continue
-            seen.add(key)
-            passage = f"{origin}#segment-{statement.evidence.segment}"
-            if key in terms:
-                previous = terms[key]
-                if " ".join(previous.meaning.split()) != " ".join(statement.text.split()):
-                    add(TermUpdate(term=previous.term, meaning=statement.text), [passage])
-                continue
-            add(
-                TermAdd(
-                    term=TermKnowledge(
-                        term=word,
-                        meaning=statement.text,
-                        source=f"{origin}#segment-{statement.evidence.segment}",
-                        added_by=document.uploaded_by,
-                        added_at=now,
+            statements.setdefault(key, {}).setdefault(statement.text.strip(), []).append(statement)
+        competing: list[tuple[str, list[Any], dict[int, list[str]]]] = []
+        for key, alternatives in statements.items():
+            for index, (meaning, supports) in enumerate(alternatives.items(), 1):
+                word = supports[0].term.strip()
+                passages = list(
+                    dict.fromkeys(f"{origin}#segment-{s.evidence.segment}" for s in supports)
+                )
+                previous = terms.get(key)
+                if previous is not None:
+                    if previous.meaning.strip() == meaning:
+                        continue
+                    change = TermUpdate(term=previous.term, meaning=meaning)
+                else:
+                    change = TermAdd(
+                        term=TermKnowledge(
+                            term=word,
+                            meaning=meaning,
+                            source=passages[0],
+                            added_by=document.uploaded_by,
+                            added_at=now,
+                        )
                     )
-                ),
-                [passage],
-            )
-        if not changes:
-            return None
-        change = new_change_set(
-            document.project_id,
-            changes,
-            title=f"문서 '{document.name}'에서 제안",
-            author=document.uploaded_by,
-            base_version=snapshot.version if snapshot else 0,
-            origin=origin,
-            evidence=list(dict.fromkeys(p for refs in evidence_by_change.values() for p in refs)),
-            evidence_by_change=evidence_by_change,
+                if len(alternatives) == 1:
+                    add(change, passages)
+                else:
+                    competing.append(
+                        (
+                            f"문서 '{document.name}' · {word} 정의 {index}/{len(alternatives)}",
+                            [change],
+                            {0: passages},
+                        )
+                    )
+        groups = (
+            [(f"문서 '{document.name}'에서 제안", changes, evidence_by_change)] if changes else []
         )
-        self.changes.put(change)
-        return change.id
+        groups.extend(competing)
+        ids = []
+        for title, group, evidence in groups:
+            proposal = new_change_set(
+                document.project_id,
+                group,
+                title=title,
+                author=document.uploaded_by,
+                base_version=snapshot.version if snapshot else 0,
+                origin=origin,
+                evidence=list(dict.fromkeys(p for refs in evidence.values() for p in refs)),
+                evidence_by_change=evidence,
+            )
+            self.changes.put(proposal)
+            ids.append(proposal.id)
+        # Replacement happens only after every new choice was written, and never
+        # overwrites a set another request is deciding.
+        for earlier in earlier_sets:
+            try:
+                claim = self.changes.claim(document.project_id, earlier.id)
+            except ChangeBusy:
+                continue
+            try:
+                current = self.changes.get(document.project_id, earlier.id)
+                if current is not None:
+                    self.changes.put(
+                        current.model_copy(
+                            update={
+                                "status": "discarded",
+                                "decided_by": "system:document_reanalysis",
+                                "decided_at": now,
+                            }
+                        ),
+                        claimed=claim,
+                    )
+            finally:
+                self.changes.release(document.project_id, earlier.id, claim)
+        return ids
 
     def fail(self, event: dict[str, Any]) -> dict[str, Any]:
         try:

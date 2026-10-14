@@ -632,7 +632,12 @@ def _write() -> dict[str, Any]:
             Relationship,
         )
     from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
-    from core.documents.model import Document, DocumentPublication, DocumentQuality
+    from core.documents.model import (
+        Document,
+        DocumentKnowledgeBasis,
+        DocumentPublication,
+        DocumentQuality,
+    )
     from core.knowledge.edit import (
         Change,
         ColumnUpdate,
@@ -959,6 +964,7 @@ def _write() -> dict[str, Any]:
             processing_started_at=AT,
             processing_version=1,
             queue_ticket=4,
+            knowledge_basis=DocumentKnowledgeBasis(version=1),
         )
     )
     _document_content(artifacts)

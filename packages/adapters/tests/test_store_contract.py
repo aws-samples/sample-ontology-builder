@@ -321,6 +321,36 @@ def test_an_overdue_document_is_kept_failed_only_while_it_is_as_it_was_read(kind
     assert documents.get("p", "document-2").status == "processing"
 
 
+def test_document_start_cannot_reuse_a_version_after_a_processing_failed_cycle(kind):
+    from application.documents.document_queue import queued
+    from application.documents.document_store import DocumentBusy
+    from core.documents.model import DocumentKnowledgeBasis
+
+    documents = store(kind, InMemoryDocumentRepository, DynamoDocumentRepository)
+    stale = Document(
+        id="document-1",
+        project_id="p",
+        name="d.md",
+        media_type="text/markdown",
+        uploaded_by="alice",
+        uploaded_at=AT,
+        status="failed",
+    )
+    documents.put(stale)
+    first = queued(stale, 1, later(1), knowledge_basis=DocumentKnowledgeBasis(version=1))
+    documents.start(first, stale.status, expected=stale)
+    failed = first.model_copy(update={"status": "failed"})
+    documents.put(failed)
+    attempted = queued(stale, 2, later(2), knowledge_basis=DocumentKnowledgeBasis(version=2))
+    with pytest.raises(DocumentBusy):
+        documents.start(attempted, stale.status, expected=stale)
+    current = documents.get("p", stale.id)
+    assert current.processing_version == 1 and current.knowledge_basis.version == 1
+    fresh = queued(current, 3, later(3), knowledge_basis=DocumentKnowledgeBasis(version=2))
+    documents.start(fresh, current.status, expected=current)
+    assert documents.get("p", stale.id).processing_version == 2
+
+
 def _change(i: int, author: str = "alice", status: str = "pending", project: str = "p"):
     return ChangeSet(
         id=f"change-{i}",

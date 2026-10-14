@@ -560,11 +560,12 @@ def test_cancel_propagates_to_a_running_data_question_without_another_model_call
 
     model.spec = COUNTED
     started = threading.Event()
+    cleanup = threading.Event()
 
     def factory(source, consume, max_scanned_bytes=None, *, stop=None):
         def query(sql):
             started.set()
-            while not stop.requested():
+            while not stop.requested() and not cleanup.is_set():
                 time.sleep(0.01)
             raise Cancelled(17)
 
@@ -584,14 +585,21 @@ def test_cancel_propagates_to_a_running_data_question_without_another_model_call
                 events.append(event)
 
         observer = asyncio.create_task(observe())
-        assert await asyncio.to_thread(started.wait, 5)
-        response = client.post(
-            f"/projects/{connected}/chat/turns/{receipt['turn']['id']}/cancel",
-            headers=as_user("alice"),
-        )
-        assert response.status_code == 200
-        await asyncio.wait_for(observer, 5)
-        return events
+        try:
+            assert await asyncio.to_thread(started.wait, 5)
+            response = client.post(
+                f"/projects/{connected}/chat/turns/{receipt['turn']['id']}/cancel",
+                headers=as_user("alice"),
+            )
+            assert response.status_code == 200
+            await asyncio.wait_for(observer, 5)
+            return events
+        finally:
+            # A startup assertion must not leave asyncio.run waiting forever for
+            # the fake query's executor thread during a failed test's teardown.
+            cleanup.set()
+            observer.cancel()
+            await asyncio.gather(observer, return_exceptions=True)
 
     events = asyncio.run(scenario())
     assert events[-2]["question"]["status"] == "cancelled"

@@ -96,7 +96,7 @@ class DocumentRepository(Protocol):
         while the stored one is still as `read` was, its status and start; whether it was."""
         ...
 
-    def start(self, document: Document, seen: str) -> None:
+    def start(self, document: Document, seen: str, *, expected: Document | None = None) -> None:
         """Write `document` as its analysis starts, its count from zero, only while its
         status is still `seen` (as the request read it); DocumentBusy otherwise."""
 
@@ -168,11 +168,17 @@ class InMemoryDocumentRepository:
     def restarted(self, read: Document, document: Document) -> bool:
         return self.settle_overdue(read, document)
 
-    def start(self, document: Document, seen: str) -> None:
+    def start(self, document: Document, seen: str, *, expected: Document | None = None) -> None:
         with self._lock:
             key = (document.project_id, document.id)
             kept = self._items.get(key)
             if kept is None or kept.status != seen:
+                raise DocumentBusy(document.id)
+            if expected is not None and (
+                kept.started_at,
+                kept.processing_version,
+                kept.analysis_version,
+            ) != (expected.started_at, expected.processing_version, expected.analysis_version):
                 raise DocumentBusy(document.id)
             self._items[key] = document.model_copy(update={"extracted": 0})
             self._batches.pop(key, None)  # an analysis counts its own batches, from 1
