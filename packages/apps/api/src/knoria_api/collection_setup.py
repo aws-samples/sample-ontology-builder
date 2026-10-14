@@ -26,7 +26,12 @@ def _reads(app: FastAPI, settings: Settings, records: Any) -> None:
         state.knowledge,
         state.artifacts,
         getattr(state, "knowledge_changes", None),
-        analysis_profile=settings.llm_model_id,
+        analysis_profile=settings.llm_model_id
+        + (
+            f":{settings.document_reextract_generation}"
+            if settings.document_reextract_generation
+            else ""
+        ),
         expansion=getattr(state, "expansion_intake", None),
     )
     state.document_reads = VisibleDocuments(state.documents, state.document_collection_records)

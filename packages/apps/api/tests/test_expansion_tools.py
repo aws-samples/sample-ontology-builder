@@ -348,3 +348,133 @@ def test_reconciliation_recognizes_current_definition_without_hiding_an_alternat
     assert registry.candidate(project, other.id).status == "open"
     assert registry.review(project, known.case_id).state == "open"
     assert app.state.knowledge.pointer(project) == 1
+
+
+def term_world(app, client, as_user, monkeypatch, synonyms):
+    from packages.apps.api.tests.test_knowledge_evidence import world
+
+    monkeypatch.setattr(
+        app.state,
+        "connection_settings",
+        app.state.connection_settings.model_copy(update={"knowledge_review_mode": "review"}),
+    )
+    kept = world.__wrapped__(app, client, as_user)
+    doc = kept.document("original")
+    proposal = kept.proposal(
+        [f"document:{doc.id}#analysis-1/segment-0"], name="Active", meaning="Paid in seven days"
+    )
+    change = proposal.changes[0].model_copy(
+        update={"term": proposal.changes[0].term.model_copy(update={"synonyms": synonyms})}
+    )
+    proposal = proposal.model_copy(update={"changes": [change]})
+    app.state.knowledge_changes.put(proposal)
+    assert kept.apply(proposal).status_code == 200
+    return kept
+
+
+def test_term_support_automation_preserves_confirmed_aliases(app, client, as_user, monkeypatch):
+    from application.knowledge.expansion_suggestions import MATCHER_VERSION
+    from core.knowledge.edit import TermAdd
+    from core.knowledge.model import TermKnowledge
+
+    world = term_world(app, client, as_user, monkeypatch, ["Engaged customer"])
+    doc = world.document("new-support")
+    registry = app.state.expansion_registry
+    registry.observe(
+        world.project,
+        TermAdd(
+            term=TermKnowledge(
+                term="Active",
+                meaning="Paid in seven days",
+                synonyms=[],
+                source=f"document:{doc.id}",
+                added_by="alice",
+                added_at=datetime.now(UTC),
+            )
+        ),
+        source_kind="document",
+        source_id=doc.id,
+        content_version="1",
+        locator="term",
+        extractor="test",
+        run_id="new",
+        knowledge_version=2,
+        references=[f"document:{doc.id}#analysis-1/segment-0"],
+    )
+    report = registry.artifact(
+        world.project,
+        {
+            "project_id": world.project,
+            "reviewed_by": "alice",
+            "matcher": MATCHER_VERSION,
+            "precision": 1,
+            "labelled": 10,
+            "positive_labels": 5,
+            "predicted_same": 5,
+            "same_recall": 1,
+            "false_same": 0,
+        },
+    )
+    base = world.base + "/review"
+    policy = client.put(
+        base + "/automation",
+        headers=as_user("alice"),
+        json={"enabled": True, "kinds": ["term"], "scopes": [{}], "evaluation_key": report},
+    )
+    assert policy.status_code == 200, policy.text
+    result = client.post(
+        base + "/automation/run", headers=as_user("alice"), json={"dry_run": False}
+    )
+    assert result.status_code == 200 and result.json()["applied"] == 1, result.text
+    assert world.snapshot().terms[0].synonyms == ["Engaged customer"]
+
+
+def test_asset_term_aliases_survive_export_import_and_apply(app, client, as_user, monkeypatch):
+    world = term_world(app, client, as_user, monkeypatch, ["Client", "Buyer"])
+    base = world.base + "/review"
+    export = client.post(
+        base + "/assets/export",
+        headers=as_user("alice"),
+        json={"title": "Terms", "selected": {"terms": ["Active"]}},
+    )
+    assert export.status_code == 200, export.text
+    asset = export.json()["asset"]
+    assert asset["definitions"][0]["synonyms"] == ["Client", "Buyer"]
+    response = client.post(base + "/assets/import", headers=as_user("alice"), json=asset)
+    assert response.status_code == 200, response.text
+    candidate = app.state.expansion_registry.candidate(
+        world.project, response.json()["candidate_ids"][0]
+    )
+    import json
+
+    stored = json.loads(app.state.artifacts.get_json(candidate.payload_key))
+    assert stored["term"]["synonyms"] == ["Client", "Buyer"]
+    case = app.state.expansion_registry.review(world.project, candidate.case_id)
+    decision = client.post(
+        base + f"/cases/{case.id}/decisions",
+        headers=as_user("alice"),
+        json={
+            "revision": case.revision,
+            "selected": [
+                {
+                    "id": candidate.id,
+                    "semantic_revision": candidate.semantic_revision,
+                    "support_revision": candidate.support_revision,
+                }
+            ],
+            "action": "adopt",
+            "reason": "Reviewed aliases",
+            "operation_id": "aliases",
+        },
+    )
+    assert decision.status_code == 200, decision.text
+    id = decision.json()["id"]
+    reading = client.get(base + f"/decisions/{id}/impact", headers=as_user("alice"))
+    assert reading.status_code == 200, reading.text
+    applied = client.post(
+        base + f"/decisions/{id}/apply",
+        headers=as_user("alice"),
+        json={key: reading.json()[key] for key in ("base_version", "impact_token")},
+    )
+    assert applied.status_code == 200, applied.text
+    assert world.snapshot().terms[0].synonyms == ["Client", "Buyer"]

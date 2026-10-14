@@ -100,14 +100,15 @@ class ExpansionEvidence:
                     continue
             marker_key = "SOURCE_REVIEW#" + case.id
             marker = self.registry.records.get(project, marker_key)
-            epoch = self.registry.records.get(project, "SEMANTIC")
+            epoch_key = "SEMANTIC#" + case.id
+            epoch = self.registry.records.get(project, epoch_key)
             now = datetime.now(UTC)
             self.registry.records.transact(
                 project,
                 {
                     key: row.revision,
                     marker_key: marker.revision if marker else None,
-                    "SEMANTIC": epoch.revision if epoch else None,
+                    epoch_key: epoch.revision if epoch else None,
                 },
                 {
                     key: body(
@@ -123,7 +124,7 @@ class ExpansionEvidence:
                             }
                         )
                     ),
-                    "SEMANTIC": {"changed_at": now.isoformat()},
+                    epoch_key: {"changed_at": now.isoformat()},
                     marker_key: {"target": target, "revision": case.revision + 1},
                 },
             )

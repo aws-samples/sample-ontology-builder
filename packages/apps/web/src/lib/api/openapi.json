@@ -22743,6 +22743,14 @@
       "maxLength": 200,
       "title": "After",
       "default": ""
+     },
+     "document_ids": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 10,
+      "title": "Document Ids"
      }
     },
     "type": "object",

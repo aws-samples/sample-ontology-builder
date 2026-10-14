@@ -40,4 +40,10 @@ def eligible_support_attachment(
         return False, "자동화는 기존 정의의 근거 연결만 지원합니다."
     if not declares(change, snapshot) or not selected_matches(change, snapshot):
         return False, "현재 확정된 정의와 다릅니다."
+    if isinstance(change, TermAdd):
+        approved = next(
+            term for term in snapshot.terms if term.term.casefold() == change.term.term.casefold()
+        )
+        if not set(change.term.synonyms) <= set(approved.synonyms):
+            return False, "새 동의어는 직접 검토해야 합니다."
     return True, "확정된 동일 정의에 유효한 근거를 연결합니다."

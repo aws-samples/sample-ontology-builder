@@ -1,5 +1,8 @@
 # 지식 확장 통합 검토 묶음
 
+후속 검토의 지적과 변경된 운영 기본값은 [검토 보완](KNOWLEDGE-EXPANSION-CORRECTIONS.md)을 따른다.
+아래 기존 검증 수치는 이전 묶음 시점의 기록이다.
+
 브랜치: `knowledge-expansion-next`. 로컬 기준점은 `d2f9d7a3`이다.
 전체를 한 번에 검토하되 다음 순서로 통합·배포한다.
 

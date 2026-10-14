@@ -1726,7 +1726,8 @@ export class AppStack extends Stack {
     // The API and the worker share one settings model, so they get the same environment.
     const environment = {
       KNORIA_AUTH_MODE: 'cognito',
-      KNORIA_KNOWLEDGE_REVIEW_MODE: process.env.KNORIA_KNOWLEDGE_REVIEW_MODE ?? 'observe',
+      KNORIA_KNOWLEDGE_REVIEW_MODE: process.env.KNORIA_KNOWLEDGE_REVIEW_MODE ?? 'legacy',
+      KNORIA_DOCUMENT_REEXTRACT_GENERATION: process.env.KNORIA_DOCUMENT_REEXTRACT_GENERATION ?? '',
       KNORIA_COGNITO_REGION: this.region,
       KNORIA_COGNITO_USER_POOL_ID: userPool.userPoolId,
       KNORIA_COGNITO_CLIENT_ID: client.userPoolClientId,

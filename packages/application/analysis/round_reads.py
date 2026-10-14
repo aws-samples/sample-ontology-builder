@@ -130,49 +130,106 @@ class RoundReads:
         self._remaining_s = remaining_s
         self._save_every_s = save_every_s
         self._lock = threading.Lock()
+        self._io_lock = threading.Lock()
+        self._resumed = resumed
         self._read_locks: dict[tuple[int | None, str], Any] = {}
         self._incremental = incremental
         self._generation = uuid.uuid4().hex
         self._pieces: dict[tuple[int | None, str], str] = {}
+        self._cursor = 0
+        self._journal_failed = False
+        self._indexed_count = 0
         self._reads: dict[tuple[int | None, str], dict[str, Any]] = {}
+        base = None
         if resumed:
             base = self._optional(self._key)
             index = self._optional(self._key + ".index") if incremental else None
             if index and (base is None or base.get("generation") == index["generation"]):
                 self._generation = index["generation"]
                 self._pieces = {(item["cap"], item["sql"]): item["key"] for item in index["reads"]}
+                self._cursor = index["cursor"]
+                while entry := self._optional(
+                    f"{self._key}.journal/{self._generation}/{self._cursor:012d}.json"
+                ):
+                    self._pieces[(entry["cap"], entry["sql"])] = entry["key"]
+                    self._cursor += 1
                 with ThreadPoolExecutor(max_workers=8) as pool:
                     loaded = list(pool.map(artifacts.get_json, self._pieces.values()))
                 self._reads = {
                     identity: json.loads(value)
                     for identity, value in zip(self._pieces, loaded, strict=True)
                 }
-                base = None
             elif base is None:
                 raise KeyError(self._key)
             for read in (base or {}).get("reads", []):
-                self._reads[(read["cap"], read["sql"])] = read["outcome"]
+                self._reads.setdefault((read["cap"], read["sql"]), read["outcome"])
         self.kept = len(self._reads)
         self.made = 0
         self._saved_at = -math.inf
+        if incremental:
+            self._flush(
+                force=True,
+                compatibility=(base is not None and base.get("generation") != self._generation),
+            )
 
     def save(self) -> None:
-        with self._lock:
-            self._save()
+        self._flush(force=True, compatibility=True)
 
-    def _save(self) -> None:
-        reads = [{"cap": c, "sql": s, "outcome": o} for (c, s), o in self._reads.items()]
-        self._artifacts.put_json(
-            self._key,
-            json.dumps(
-                {
-                    "reads": reads,
-                    **({"generation": self._generation} if self._incremental else {}),
-                },
-                ensure_ascii=False,
-            ),
-        )
-        self._saved_at = time.monotonic()
+    def _flush(self, *, force: bool, compatibility: bool) -> None:
+        if not self._io_lock.acquire(blocking=force):
+            return
+        try:
+            with self._lock:
+                if not force and (
+                    self._save_every_s is None
+                    or time.monotonic() - self._saved_at < self._save_every_s
+                    or (self._incremental and len(self._pieces) < max(1, self._indexed_count * 2))
+                ):
+                    return
+                reads = (
+                    [
+                        {"cap": c, "sql": sql, "outcome": outcome}
+                        for (c, sql), outcome in self._reads.items()
+                    ]
+                    if compatibility
+                    else []
+                )
+                pieces = [
+                    {"cap": cap, "sql": sql, "key": key} for (cap, sql), key in self._pieces.items()
+                ]
+            # No remote I/O while holding the lock used by unrelated queries.
+            if self._incremental:
+                self._artifacts.put_json(
+                    self._key + ".index",
+                    json.dumps(
+                        {
+                            "generation": self._generation,
+                            "cursor": self._cursor,
+                            "reads": pieces,
+                        },
+                        ensure_ascii=False,
+                    ),
+                )
+            if compatibility:
+                self._artifacts.put_json(
+                    self._key,
+                    json.dumps(
+                        {
+                            "reads": reads,
+                            **({"generation": self._generation} if self._incremental else {}),
+                        },
+                        ensure_ascii=False,
+                    ),
+                )
+            with self._lock:
+                self._saved_at = time.monotonic()
+                self._indexed_count = len(pieces)
+        finally:
+            self._io_lock.release()
+
+    def _piece_key(self, cap, sql):
+        digest = hashlib.sha256(json.dumps((cap, sql)).encode()).hexdigest()
+        return f"{self._key}.pieces/{self._generation}/{digest}.json"
 
     def _optional(self, key: str) -> dict | None:
         try:
@@ -181,28 +238,6 @@ class RoundReads:
             if isinstance(error, KeyError) or error_code(error) in {"NoSuchKey", "404", "NotFound"}:
                 return None
             raise
-
-    def _save_index(self) -> None:
-        for identity, outcome in self._reads.items():
-            if identity not in self._pieces:
-                digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
-                key = f"{self._key}.pieces/{self._generation}/{digest}.json"
-                self._artifacts.put_json(key, json.dumps(outcome, ensure_ascii=False))
-                self._pieces[identity] = key
-        self._artifacts.put_json(
-            self._key + ".index",
-            json.dumps(
-                {
-                    "generation": self._generation,
-                    "cursor": len(self._pieces),
-                    "reads": [
-                        {"cap": cap, "sql": sql, "key": key}
-                        for (cap, sql), key in self._pieces.items()
-                    ],
-                },
-                ensure_ascii=False,
-            ),
-        )
 
     def factory(self, query_factory: Factory) -> Factory:
         """`query_factory`, each read answered by what was kept of it, or run (when the
@@ -214,6 +249,14 @@ class RoundReads:
             def once(sql: str) -> QueryResult:
                 with self._lock:
                     kept = self._reads.get((cap, sql))
+                if kept is None and self._incremental and self._resumed:
+                    piece = self._piece_key(cap, sql)
+                    kept = self._optional(piece)
+                    if kept is not None:
+                        with self._lock:
+                            self._reads[(cap, sql)] = kept
+                            self._pieces[(cap, sql)] = piece
+                            self.kept += 1
                 if kept is not None:
                     outcome = _outcome(kept)
                     if isinstance(outcome, QueryFailed):
@@ -241,12 +284,30 @@ class RoundReads:
         return factory
 
     def _keep(self, cap: int | None, sql: str, outcome: QueryResult | QueryFailed) -> None:
-        with self._lock:
-            self._reads[(cap, sql)] = _kept(outcome)
-            self.made += 1
-            if self._incremental:
-                self._save_index()
-                return
-            every = self._save_every_s
-            if every is not None and time.monotonic() - self._saved_at >= every:
-                self._save()
+        stored = _kept(outcome)
+        piece = self._piece_key(cap, sql)
+        if self._incremental:
+            self._artifacts.put_json(piece, json.dumps(stored, ensure_ascii=False))
+            # Append a small immutable journal entry, not the entire SQL index.
+            # This separate lock orders storage writes; cached reads never acquire it.
+            with self._io_lock:
+                if self._journal_failed:
+                    raise RuntimeError("Read journal failed; resume this round")
+                try:
+                    self._artifacts.put_json(
+                        f"{self._key}.journal/{self._generation}/{self._cursor:012d}.json",
+                        json.dumps({"cap": cap, "sql": sql, "key": piece}),
+                    )
+                except Exception:
+                    self._journal_failed = True
+                    raise
+                self._cursor += 1
+                with self._lock:
+                    self._reads[(cap, sql)] = stored
+                    self._pieces[(cap, sql)] = piece
+                    self.made += 1
+        else:
+            with self._lock:
+                self._reads[(cap, sql)] = stored
+                self.made += 1
+        self._flush(force=False, compatibility=not self._incremental)

@@ -278,6 +278,8 @@ def impact(
     require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
     snapshot = current(request, project_id)
     source_revision = request.app.state.knowledge.source_revision(project_id)
+    decisions = request.app.state.expansion_decisions
+    decisions.check_basis(project_id, decisions.decision(project_id, decision_id), snapshot)
     sets = request.app.state.expansion_decisions.changes(project_id, decision_id)
     changes = [change for item in sets for change in item.changes]
     after = apply_changes(snapshot, changes)

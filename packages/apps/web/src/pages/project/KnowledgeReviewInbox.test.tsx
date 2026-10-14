@@ -31,8 +31,12 @@ function setup(canEdit = true) {
     vi.fn(async (raw: string, init?: RequestInit) => {
       const url = new URL(raw, 'http://localhost');
       if (url.pathname.endsWith('/decisions')) {
-        sent.push(JSON.parse(String(init?.body)));
-        return Response.json({ id: 'decision', state: 'applied', action: 'reject' });
+        const body = JSON.parse(String(init?.body));
+        sent.push(body);
+        revision += 1;
+        candidate.status = body.action === 'reject' ? 'rejected' : 'open';
+        candidate.case_revision = revision;
+        return Response.json({ id: 'decision', state: 'applied', action: body.action });
       }
       if (url.pathname.endsWith('/cases'))
         return Response.json({
@@ -126,4 +130,114 @@ test('viewers cannot select or prepare a definition', async () => {
   await userEvent.click(await screen.findByRole('button', { name: /Employment definition/ }));
   expect(await screen.findByRole('radio', { name: /Person works/ })).toBeDisabled();
   expect(screen.queryByRole('button', { name: '선택한 정의 검토' })).not.toBeInTheDocument();
+});
+
+test('own rejection clears selection so it can be selected again for reopening', async () => {
+  const { sent } = setup();
+  await userEvent.click(await screen.findByRole('button', { name: /Employment definition/ }));
+  await userEvent.click(await screen.findByRole('radio', { name: /Person works/ }));
+  await userEvent.type(screen.getByLabelText('판단 이유'), '검토 결과 제외');
+  await userEvent.click(screen.getByRole('button', { name: '같은 전제에서 제외' }));
+  await waitUntil(() => sent.length === 1);
+  const radio = screen.getByRole('radio', { name: /Person works/ });
+  expect(radio).not.toBeChecked();
+  await userEvent.click(radio);
+  expect(screen.getByRole('button', { name: '다시 검토' })).toBeEnabled();
+  await userEvent.click(screen.getByRole('button', { name: '다시 검토' }));
+  await waitUntil(() => sent.length === 2);
+  expect(sent[1]).toMatchObject({ revision: 2, action: 'reopen' });
+});
+
+test('real impact view sends only publication and evaluation receipt fields', async () => {
+  const sent: unknown[] = [];
+  let prepared = false;
+  const candidate = {
+    id: 'term',
+    label: 'Active',
+    status: 'open',
+    semantic_revision: 1,
+    support_revision: 1,
+    case_revision: 1,
+    supports: 1,
+    contradictions: 0,
+    value: { meaning: 'Paid in seven days' },
+  };
+  const decision = { id: 'decision', state: 'prepared', action: 'adopt' };
+  const impact = {
+    base_version: 1,
+    impact_token: 'impact-proof',
+    reached: [],
+    reached_total: 0,
+    questions_read: 1,
+    confirmed_read: 1,
+    counts: { same: 1, changes: 0, breaks: 0, mends: 0 },
+    differing: [],
+    safe: true,
+    results_compared: 1,
+    results_unchecked: 0,
+    conflicts: [],
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (raw: string, init?: RequestInit) => {
+      const path = new URL(raw, 'http://localhost').pathname;
+      if (path.endsWith('/evaluations/latest'))
+        return Response.json({
+          id: 'evaluation',
+          revision: 7,
+          status: 'completed',
+          summary: { regressed: 0, changed: 0, unverified: 0, failed: 0, passed: 1, total: 1 },
+        });
+      if (path.endsWith('/knowledge/impact')) return Response.json(impact);
+      if (path.endsWith('/decisions/decision/impact'))
+        return Response.json({ ...impact, summary: 'Checked', changes: [] });
+      if (path.endsWith('/apply')) {
+        sent.push(JSON.parse(String(init?.body)));
+        return Response.json({ ...decision, state: 'applied' });
+      }
+      if (path.endsWith('/decisions')) {
+        prepared = true;
+        return Response.json(decision);
+      }
+      const item = {
+        id: 'case',
+        question: 'Active definition',
+        revision: 1,
+        candidates: 1,
+        state: prepared ? 'prepared' : 'open',
+        current_decision: prepared ? 'decision' : '',
+      };
+      if (path.endsWith('/cases')) return Response.json({ items: [item], next: null });
+      if (path.endsWith('/cases/case'))
+        return Response.json({
+          case: item,
+          candidates: [candidate],
+          next: null,
+          decision: prepared ? decision : null,
+        });
+      return Response.json({ items: [], next: null });
+    }),
+  );
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <KnowledgeReviewInbox projectId="p" canEdit />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(await screen.findByRole('button', { name: /Active definition/ }));
+  await userEvent.click(await screen.findByRole('radio', { name: 'Paid in seven days' }));
+  await userEvent.type(screen.getByLabelText('판단 이유'), '확인했습니다');
+  await userEvent.click(screen.getByRole('button', { name: '선택한 정의 검토' }));
+  const confirm = await screen.findByRole('button', { name: '확인한 변경 반영' });
+  await waitUntil(() => !(confirm as HTMLButtonElement).disabled);
+  await userEvent.click(confirm);
+  await waitUntil(() => sent.length === 1);
+  expect(sent[0]).toEqual({
+    base_version: 1,
+    impact_token: 'impact-proof',
+    evaluation_id: 'evaluation',
+    evaluation_revision: 7,
+    acknowledge_unverified: false,
+  });
 });

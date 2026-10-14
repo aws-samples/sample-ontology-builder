@@ -1,6 +1,9 @@
 """The same observation registry for documents, source analysis, conversations and assets."""
 
+import json
+import logging
 from collections import OrderedDict
+from functools import wraps
 from threading import RLock
 
 from application.documents.proposal_review import change_for
@@ -11,7 +14,50 @@ from application.knowledge.knowledge_store import KnowledgeRepository, load_snap
 from core.documents.collection_knowledge import proposal_groups
 from core.knowledge.edit import ConceptAdd, MetricAdd, MetricDefinition, RelationTypeAdd, TermAdd
 from core.knowledge.identifier_references import remap_references
-from core.knowledge.proposal_identity import source_family
+from core.knowledge.proposal_identity import fingerprint, source_family
+
+log = logging.getLogger(__name__)
+
+
+def observe_document(intake, document, analysis):
+    try:
+        return intake.document(document, analysis)
+    except Exception as error:
+        if getattr(intake, "mode", "observe") == "review":
+            raise
+        log.warning(
+            "expansion.observe_pending",
+            extra={
+                "project": document.project_id,
+                "document": document.id,
+                "error_type": type(error).__name__,
+            },
+        )
+        return []
+
+
+def observing(method):
+    @wraps(method)
+    def run(self, *args, **kwargs):
+        try:
+            return method(self, *args, **kwargs)
+        except Exception as error:
+            if self.mode == "review":
+                raise
+            log.warning(
+                "expansion.observe_pending",
+                extra={
+                    "entry": method.__name__,
+                    "error_type": type(error).__name__,
+                    "project": getattr(
+                        args[0], "project_id", args[0] if isinstance(args[0], str) else ""
+                    ),
+                    "document": getattr(args[0], "id", ""),
+                },
+            )
+            return []
+
+    return run
 
 
 class ExpansionIntake:
@@ -106,8 +152,32 @@ class ExpansionIntake:
             "knowledge_version": analysis.knowledge_version or 0,
             "original_family": source_family(document.sha256),
         }
-        candidate_ids = []
         current = self._current_snapshot(project)
+        basis_version = current.version if current else 0
+        receipt_key = f"DOCUMENT_REGISTERED#{document.id}#{analysis.version}"
+        digest = fingerprint(
+            [
+                context,
+                document.uploaded_by,
+                analysis.created_at.isoformat(),
+                analysis.model_dump(
+                    mode="json",
+                    include={
+                        "statements",
+                        "class_proposals",
+                        "relation_proposals",
+                        "entities",
+                    },
+                ),
+            ]
+        )
+        receipt = self.registry.records.get(project, receipt_key)
+        if receipt:
+            if receipt.data["digest"] != digest:
+                raise ValueError("The registered analysis version has different content")
+            if receipt.data["knowledge_version"] == basis_version:
+                return json.loads(self.registry.artifacts.get_json(receipt.data["candidates"]))
+        candidate_ids = []
         for field in ("statements", "class_proposals", "relation_proposals"):
             for index, item in enumerate(getattr(analysis, field)):
                 single = analysis.model_copy(
@@ -177,8 +247,27 @@ class ExpansionIntake:
                 ],
                 created_at=analysis.created_at,
             )
-        return list(dict.fromkeys(candidate_ids))
+        result = list(dict.fromkeys(candidate_ids))
+        pointer = self.registry.artifact(project, result)
+        try:
+            self.registry.records.transact(
+                project,
+                {receipt_key: receipt.revision if receipt else None},
+                {
+                    receipt_key: {
+                        "digest": digest,
+                        "knowledge_version": basis_version,
+                        "candidates": pointer,
+                    }
+                },
+            )
+        except Exception:
+            recorded = self.registry.records.get(project, receipt_key)
+            if recorded is None or recorded.data["digest"] != digest:
+                raise
+        return result
 
+    @observing
     def analysis(self, snapshot, run_id, source_id):
         current = self._current_snapshot(snapshot.project_id)
         if snapshot.identifier_format == "legacy" and self.identifiers is not None:
@@ -260,6 +349,7 @@ class ExpansionIntake:
             registered.append(self._registered(candidate, change, current).id)
         return registered
 
+    @observing
     def conversation(self, project, chat_id, proposal, version, user, event_id, *, legacy=False):
         if legacy or not self.reviewable(proposal):
             self.registry.observe_raw(

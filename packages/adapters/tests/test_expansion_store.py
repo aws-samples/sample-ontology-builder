@@ -107,3 +107,55 @@ def test_dynamo_publication_checks_registry_generation_in_the_pointer_transactio
     assert knowledge.pointer("p") is None
     knowledge.activate(version.model_copy(update={"registry_revision": 2}), None)
     assert knowledge.pointer("p") == 1
+
+
+def test_new_candidates_do_not_write_a_project_wide_semantic_row(repository):
+    registry = ExpansionRegistry(repository, InMemoryArtifactStore())
+    from core.knowledge.edit import ConceptAdd
+
+    candidates = []
+    for i in range(8):
+        candidates.append(
+            registry.observe(
+                "p",
+                ConceptAdd(name=f"concept{i}", label=f"Concept {i}"),
+                source_kind="person",
+                source_id="owner",
+                content_version="1",
+                locator=str(i),
+                extractor="test",
+                run_id="r",
+                knowledge_version=0,
+            )
+        )
+    assert repository.get("p", "SEMANTIC") is None
+    assert all(repository.get("p", "SEMANTIC#" + c.case_id).revision == 1 for c in candidates)
+
+
+def test_case_guard_survives_unrelated_candidates_but_refuses_its_own_changes(repository):
+    if not isinstance(repository, DynamoExpansionRepository):
+        pytest.skip("DynamoDB activation integration")
+    repository.transact("p", {"SEMANTIC#case": None}, {"SEMANTIC#case": {}})
+    knowledge = DynamoKnowledgeRepository("expansion")
+    version = KnowledgeVersion(
+        project_id="p",
+        version=1,
+        created_at=datetime.now(UTC),
+        origin="test",
+        applied="approved",
+        snapshot_key="s",
+        ontology_key="o",
+        mapping_key="m",
+        tables=0,
+        joins=0,
+        metrics=0,
+        valid_metrics=0,
+        registry_guards={"SEMANTIC#case": 1},
+    )
+    knowledge.claim(version)
+    repository.transact("p", {"SEMANTIC#other": None}, {"SEMANTIC#other": {}})
+    knowledge.activate(version, None)
+    repository.transact("p", {"SEMANTIC#case": 1}, {"SEMANTIC#case": {}})
+    with pytest.raises(VersionConflict):
+        knowledge.activate(version.model_copy(update={"version": 2}), 1)
+    assert knowledge.pointer("p") == 1

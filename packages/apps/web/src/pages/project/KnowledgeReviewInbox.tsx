@@ -9,6 +9,7 @@ import { DocumentDetail } from '../documents/DocumentDetail';
 import { Dialog } from '../../components/Dialog';
 import { ImpactView } from '../source/ImpactView';
 import type { Change, ReviewedImpact } from '../../lib/knowledge';
+import { reviewReading } from '../../lib/knowledge';
 import './knowledge-review-inbox.css';
 
 type ReviewCase = {
@@ -169,6 +170,9 @@ function ReviewCasePanel({
     },
     onSuccess: async (value) => {
       setDecision(value);
+      setChoice(null);
+      setChosenRevision(null);
+      setDependencies({});
       setOperation(crypto.randomUUID());
       await client.invalidateQueries({ queryKey: ['knowledge-review', projectId] });
       await client.invalidateQueries({ queryKey: ['knowledge-review-history', projectId, id] });
@@ -494,10 +498,12 @@ function DecisionApply({ projectId, decision }: { projectId: string; decision: D
       request<Decision>(`${base(projectId)}/decisions/${decision.id}/apply`, {
         method: 'POST',
         body: JSON.stringify({
-          ...(reading ?? {
-            base_version: preview.data!.base_version,
-            impact_token: preview.data!.impact_token,
-          }),
+          ...(reading
+            ? reviewReading(reading)
+            : {
+                base_version: preview.data!.base_version,
+                impact_token: preview.data!.impact_token,
+              }),
         }),
       }),
     onSuccess: async () => {

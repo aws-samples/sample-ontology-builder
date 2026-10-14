@@ -41,9 +41,12 @@ class ExpansionRegistry:
     records: ExpansionRepository
     artifacts: ArtifactStore
 
+    @staticmethod
+    def content_key(project: str, content: Any) -> str:
+        return f"projects/{project}/expansion/content/{fingerprint(content)}.json"
+
     def artifact(self, project: str, content: Any) -> str:
-        digest = fingerprint(content)
-        key = f"projects/{project}/expansion/content/{digest}.json"
+        key = self.content_key(project, content)
         self.artifacts.put_json(key, json.dumps(content, ensure_ascii=False, sort_keys=True))
         return key
 
@@ -71,14 +74,16 @@ class ExpansionRegistry:
         )
         key = "OBSERVATION#" + id
         source_key = f"SOURCE#{fingerprint([source_kind, source_id])}#{id}"
-        payload_key = self.artifact(project, payload)
-        refs_key = self.artifact(project, references)
+        payload_key = self.content_key(project, payload)
+        refs_key = self.content_key(project, references)
         digest = fingerprint([payload_key, refs_key, kind, target, scope or {}, knowledge_version])
         found = self.records.get(project, key)
         if found:
             if found.data["observation"]["payload_digest"] != digest:
                 raise ExpansionConflict("Repeated observation has different original content")
             return Observation.model_validate(found.data["observation"])
+        self.artifact(project, payload)
+        self.artifact(project, references)
         observation = Observation(
             id=id,
             project_id=project,
@@ -157,14 +162,24 @@ class ExpansionRegistry:
                 run_id,
             ]
         )
-        payload_key = self.artifact(project, change.model_dump(mode="json"))
-        refs_key = self.artifact(project, list(dict.fromkeys(references or [])))
-        original_key = self.artifact(
-            project, original if original is not None else change.model_dump(mode="json")
-        )
+        contents = change.model_dump(mode="json")
+        refs = list(dict.fromkeys(references or []))
+        original = original if original is not None else contents
+        payload_key = self.content_key(project, contents)
+        refs_key = self.content_key(project, refs)
+        original_key = self.content_key(project, original)
         digest = fingerprint(
             [payload_key, refs_key, original_key, scope, polarity, knowledge_version]
         )
+        observed_key = "OBSERVATION#" + observation_id
+        observed = self.records.get(project, observed_key)
+        if observed:
+            if observed.data["observation"]["payload_digest"] != digest:
+                raise ExpansionConflict("The same observation identity has different content")
+            return self.refresh_basis(project, observed.data["candidate_id"], review_basis)
+        self.artifact(project, contents)
+        self.artifact(project, refs)
+        self.artifact(project, original)
         now = datetime.now(UTC)
         observation = Observation(
             id=observation_id,
@@ -307,9 +322,13 @@ class ExpansionRegistry:
             if grouped is None:
                 puts[case_key] = {"id": case_id}
             if changed_meaning:
-                epoch = self.records.get(project, "SEMANTIC")
-                expected["SEMANTIC"] = epoch.revision if epoch else None
-                puts["SEMANTIC"] = {"changed_at": now.isoformat()}
+                epoch_key = "SEMANTIC#" + case_id
+                epoch = self.records.get(project, epoch_key)
+                expected[epoch_key] = epoch.revision if epoch else None
+                puts[epoch_key] = {"changed_at": now.isoformat()}
+            if not changed_meaning:
+                puts.pop(review_key)
+                expected.pop(review_key)
             try:
                 self.records.transact(project, expected, puts)
                 return candidate
@@ -330,7 +349,8 @@ class ExpansionRegistry:
             case = self.records.get(project, "CASE#" + candidate.case_id)
             assert case is not None
             review = ReviewCase.model_validate(case.data)
-            epoch = self.records.get(project, "SEMANTIC")
+            epoch_key = "SEMANTIC#" + candidate.case_id
+            epoch = self.records.get(project, epoch_key)
             now = datetime.now(UTC)
             candidate = candidate.model_copy(
                 update={
@@ -345,7 +365,7 @@ class ExpansionRegistry:
                     {
                         row.key: row.revision,
                         case.key: case.revision,
-                        "SEMANTIC": epoch.revision if epoch else None,
+                        epoch_key: epoch.revision if epoch else None,
                     },
                     {
                         row.key: body(candidate),
@@ -358,7 +378,7 @@ class ExpansionRegistry:
                                 }
                             )
                         ),
-                        "SEMANTIC": {"changed_at": now.isoformat()},
+                        epoch_key: {"changed_at": now.isoformat()},
                     },
                 )
                 return candidate

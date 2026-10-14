@@ -105,6 +105,27 @@ class DynamoKnowledgeRepository:
                         ExpressionAttributeValues={":revision": version.registry_revision},
                     )
                 guards.append({"ConditionCheck": guarded})
+            for key, revision in version.registry_guards.items():
+                guards.append(
+                    {
+                        "ConditionCheck": {
+                            "TableName": self._table.name,
+                            "Key": {
+                                "PK": f"PROJECT#{version.project_id}",
+                                "SK": f"EXPANSION#{key}",
+                            },
+                            **(
+                                {"ConditionExpression": "attribute_not_exists(PK)"}
+                                if revision == 0
+                                else {
+                                    "ConditionExpression": "#revision = :revision",
+                                    "ExpressionAttributeNames": {"#revision": "revision"},
+                                    "ExpressionAttributeValues": {":revision": revision},
+                                }
+                            ),
+                        }
+                    }
+                )
             if not guards:
                 self._table.update_item(**update)
             else:

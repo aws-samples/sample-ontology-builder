@@ -437,3 +437,248 @@ def test_observation_mode_cannot_publish_registry_decisions(
     )
     assert refused.status_code == 409, refused.text
     assert world.state.knowledge.pointer(world.project) == 1
+
+
+def prepare_review(world, candidate, client, as_user):
+    base = f"/projects/{world.project}/knowledge/review"
+    result = client.post(
+        base + f"/cases/{candidate.case_id}/decisions",
+        headers=as_user("alice"),
+        json={
+            "revision": world.state.expansion_registry.review(
+                world.project, candidate.case_id
+            ).revision,
+            "selected": selected(candidate),
+            "action": "adopt",
+            "reason": "Reviewed",
+            "operation_id": "prepared-test",
+        },
+    )
+    assert result.status_code == 200, result.text
+    return base, result.json()
+
+
+def test_zero_support_revision_cannot_turn_a_deleted_document_into_personal_knowledge(
+    expansion_world, client, as_user
+):
+    world, observe = expansion_world
+    candidate = observe()
+    assert (
+        client.delete(
+            f"/projects/{world.project}/documents/source", headers=as_user("alice")
+        ).status_code
+        == 204
+    )
+    body = {
+        "revision": 1,
+        "selected": [{**selected(candidate)[0], "support_revision": 0}],
+        "action": "adopt",
+        "reason": "Wrong source revision",
+        "operation_id": "zero",
+    }
+    base = f"/projects/{world.project}/knowledge/review"
+    refused = client.post(
+        base + f"/cases/{candidate.case_id}/decisions", headers=as_user("alice"), json=body
+    )
+    assert refused.status_code == 422, refused.text
+    _, decision = prepare_review(world, candidate, client, as_user)
+    normal = client.get(base + f"/decisions/{decision['id']}/impact", headers=as_user("alice"))
+    assert normal.status_code == 422
+    assert world.state.knowledge.pointer(world.project) == 1
+
+
+@pytest.mark.parametrize("fail_journal", [False, True])
+def test_publication_completion_never_overwrites_a_later_rejection(
+    expansion_world, app, client, as_user, monkeypatch, fail_journal
+):
+    from application.knowledge.expansion_store import ExpansionConflict
+
+    world, observe = expansion_world
+    candidate = observe()
+    base, decision = prepare_review(world, candidate, client, as_user)
+    reading = client.get(
+        base + f"/decisions/{decision['id']}/impact", headers=as_user("alice")
+    ).json()
+    body = {key: reading[key] for key in ("base_version", "impact_token")}
+    decisions = app.state.expansion_decisions
+    from application.knowledge.expansion_models import ReviewedCandidate
+
+    def reject_latest():
+        case = app.state.expansion_registry.review(world.project, candidate.case_id)
+        decisions.prepare(
+            world.project,
+            case.id,
+            case.revision,
+            [],
+            "reopen",
+            "Recheck",
+            "alice",
+            "reopen",
+            world.snapshot(),
+            0,
+        )
+        case = app.state.expansion_registry.review(world.project, candidate.case_id)
+        return decisions.prepare(
+            world.project,
+            case.id,
+            case.revision,
+            [ReviewedCandidate(**selected(candidate)[0])],
+            "reject",
+            "New exclusion",
+            "alice",
+            "reject",
+            world.snapshot(),
+            0,
+        )
+
+    latest = []
+    if fail_journal:
+        transact = app.state.expansion_registry.records.transact
+
+        def interrupted(project, expected, puts, deletes=None):
+            if puts.get("DECISION#" + decision["id"], {}).get("state") == "applied":
+                raise ExpansionConflict("Journal write interrupted")
+            return transact(project, expected, puts, deletes)
+
+        monkeypatch.setattr(app.state.expansion_registry.records, "transact", interrupted)
+        failed = client.post(
+            base + f"/decisions/{decision['id']}/apply", headers=as_user("alice"), json=body
+        )
+        assert failed.status_code == 409 and world.state.knowledge.pointer(world.project) == 2
+        monkeypatch.setattr(app.state.expansion_registry.records, "transact", transact)
+        latest.append(reject_latest())
+    else:
+        monkeypatch.setattr(app.state, "published", lambda *_: latest.append(reject_latest()))
+    completed = client.post(
+        base + f"/decisions/{decision['id']}/apply", headers=as_user("alice"), json=body
+    )
+    assert completed.status_code == 200, completed.text
+    assert completed.json()["state"] == "applied"
+    current = app.state.expansion_registry.candidate(world.project, candidate.id)
+    case = app.state.expansion_registry.review(world.project, candidate.case_id)
+    assert current.status == "rejected" and current.decision_id == latest[0].id
+    assert case.current_decision == latest[0].id and case.state == "resolved"
+    assert world.state.knowledge.pointer(world.project) == 2
+
+
+def test_prepared_metric_clear_does_not_erase_a_later_edit(expansion_world, app, client, as_user):
+    from application.knowledge.knowledge_store import publish_version
+    from core.knowledge.edit import MetricAdd, MetricDefinition
+    from core.knowledge.model import ColumnKnowledge, MetricKnowledge, TableKnowledge
+
+    world, _ = expansion_world
+    snapshot = world.snapshot().model_copy(
+        update={
+            "version": 2,
+            "tables": [
+                TableKnowledge(
+                    id="db.sales",
+                    database="db",
+                    name="sales",
+                    source_id="s",
+                    columns=[
+                        ColumnKnowledge(name="amount", type="double"),
+                        ColumnKnowledge(name="day", type="date"),
+                        ColumnKnowledge(name="created", type="date"),
+                    ],
+                )
+            ],
+            "metrics": [
+                MetricKnowledge(
+                    id="db.sales.revenue",
+                    table="db.sales",
+                    name="revenue",
+                    label="Revenue",
+                    aggregation="sum",
+                    target_column="amount",
+                    time_column="day",
+                )
+            ],
+        }
+    )
+    publish_version(
+        app.state.artifacts,
+        app.state.knowledge,
+        snapshot,
+        origin="seed",
+        applied="approved",
+        replaces=1,
+    )
+    table = app.state.identifiers.table(world.project, "s", "db", "sales").id
+    candidate = app.state.expansion_registry.observe(
+        world.project,
+        MetricAdd(
+            table=table,
+            name="revenue",
+            definition=MetricDefinition(label="Revenue", aggregation="sum", target_column="amount"),
+        ),
+        source_kind="person",
+        source_id="alice",
+        content_version="1",
+        locator="metric",
+        extractor="test",
+        run_id="r",
+        knowledge_version=2,
+    )
+    base, decision = prepare_review(world, candidate, client, as_user)
+    prepared = app.state.expansion_decisions.changes(world.project, decision["id"])
+    assert prepared[0].changes[0].clear_time
+    edited = snapshot.model_copy(
+        update={
+            "version": 3,
+            "metrics": [snapshot.metrics[0].model_copy(update={"time_column": "created"})],
+        }
+    )
+    publish_version(
+        app.state.artifacts,
+        app.state.knowledge,
+        edited,
+        origin="other-editor",
+        applied="approved",
+        replaces=2,
+    )
+    refused = client.get(base + f"/decisions/{decision['id']}/impact", headers=as_user("alice"))
+    assert refused.status_code == 409, refused.text
+    assert world.snapshot().metrics[0].time_column == "created"
+
+
+def test_unrelated_case_arrival_does_not_block_activation(
+    expansion_world, app, client, as_user, monkeypatch
+):
+    world, observe = expansion_world
+    candidate = observe()
+    base, decision = prepare_review(world, candidate, client, as_user)
+    reading = client.get(
+        base + f"/decisions/{decision['id']}/impact", headers=as_user("alice")
+    ).json()
+    activate = app.state.knowledge.activate
+
+    def raced(version, replaces):
+        app.state.expansion_registry.observe(
+            world.project,
+            TermAdd(
+                term=TermKnowledge(
+                    term="Unrelated",
+                    meaning="Another concept",
+                    source="person:other",
+                    added_by="other",
+                    added_at=datetime.now(UTC),
+                )
+            ),
+            source_kind="person",
+            source_id="other",
+            content_version="1",
+            locator="other",
+            extractor="test",
+            run_id="other",
+            knowledge_version=1,
+        )
+        return activate(version, replaces)
+
+    monkeypatch.setattr(app.state.knowledge, "activate", raced)
+    result = client.post(
+        base + f"/decisions/{decision['id']}/apply",
+        headers=as_user("alice"),
+        json={key: reading[key] for key in ("base_version", "impact_token")},
+    )
+    assert result.status_code == 200, result.text

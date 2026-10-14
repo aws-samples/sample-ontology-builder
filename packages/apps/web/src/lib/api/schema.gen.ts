@@ -8584,6 +8584,8 @@ export interface components {
              * @default
              */
             after: string;
+            /** Document Ids */
+            document_ids?: string[];
         };
         /** ReferenceCase */
         ReferenceCase: {
