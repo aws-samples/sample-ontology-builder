@@ -21,8 +21,19 @@ from core.languages import LANGUAGE_NAMES
 from core.source_context.model import Material
 from core.untrusted import BLOCK
 
-PROMPT_VERSION = "document-overview-2"
+PROMPT_VERSION = "document-overview-3"
+# A part of the document's raw text read in one call: a segment no reading was made of.
 PART_CHARS = 18_000
+# A part of the document's readings (each segment's summary and statements with their
+# quotes) read in one call, and a group of findings merged in one: the readings are a few
+# hundred characters a segment, so a document of 1,000 segments is some 25 calls.
+DIGEST_CHARS = 60_000
+# Of one segment's reading: its statements given, and how long each says.
+DIGEST_STATEMENTS = 6
+DIGEST_TEXT = 200
+DIGEST_QUOTE = 160
+# Calls of one level asked at once.
+CALLS_AT_ONCE = 8
 NUMBERS = re.compile(r"\d+(?:[.,]\d+)*")
 CELL_REFERENCES = re.compile(r"(?<![A-Za-z0-9_])\$?[A-Za-z]{1,3}\$?\d+(?![A-Za-z0-9_])")
 RUNS_AS = {"bedrock_overview": ("api", "worker")}
@@ -42,6 +53,9 @@ as original stored values; use the native formula/cached-value records for that 
 For schema documents explain the represented services, tables, identifiers, meanings,
 constraints, joins and examples; do not manufacture instances of those tables.
 Definitions name the term being defined; rules and facts may have no term.
+A section given as a reading (its summary and its statements, each with the exact
+`quote` it rests on) is the segment as it was read: cite it by copying one of its quotes
+exactly, with its segment index.
 When given section findings, synthesize the whole document and remove repetition,
 preserving their exact quoted evidence. State uncertainty rather than guessing."""
 
@@ -115,6 +129,49 @@ def _read(body: dict[str, Any], invoke: Invoke) -> OverviewDraft:
             except ValidationError, KeyError:
                 continue
     raise ValueError("문서 전체 요약을 확인하지 못했습니다.")
+
+
+def _digest(segment: Segment, statements: list[DocumentStatement]) -> dict[str, Any] | None:
+    """A segment as it was read (its summary, its statements with their exact quotes),
+    or None when no reading was made of it: its raw text is read then."""
+    own = [s for s in statements if s.evidence.segment == segment.index]
+    summary = segment.analysis.summary if segment.analysis else ""
+    if not summary and not own:
+        return None
+    return {
+        "segment": segment.index,
+        "title": segment.title[:200],
+        "summary": summary[:600],
+        "statements": [
+            {"text": s.text[:DIGEST_TEXT], "quote": s.evidence.quote[:DIGEST_QUOTE]}
+            for s in own[:DIGEST_STATEMENTS]
+        ],
+    }
+
+
+def _sections(
+    segments: list[Segment], statements: list[DocumentStatement]
+) -> list[list[dict[str, Any]]]:
+    """The document in parts a call reads: each segment's reading where one was made,
+    up to DIGEST_CHARS a part, its raw text otherwise (_parts)."""
+    parts: list[list[dict[str, Any]]] = []
+    part: list[dict[str, Any]] = []
+    size = 0
+    raw: list[Segment] = []
+    for segment in segments:
+        digest = _digest(segment, statements)
+        if digest is None:
+            raw.append(segment)
+            continue
+        length = len(json.dumps(digest, ensure_ascii=False))
+        if part and size + length > DIGEST_CHARS:
+            parts.append(part)
+            part, size = [], 0
+        part.append(digest)
+        size += length
+    if part:
+        parts.append(part)
+    return parts + _parts(raw)
 
 
 def _parts(segments: list[Segment]) -> list[list[dict[str, Any]]]:
@@ -191,11 +248,11 @@ def summarize_document(
     if drafts is None:
         if invoke is None:
             return OverviewResult(fallback, overview, [])
-        parts = _parts(segments)
+        parts = _sections(segments, extracted.statements)
         if not parts:
             overview.issues.append("요약할 원문이 없습니다.")
             return OverviewResult(fallback, overview, [])
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        with ThreadPoolExecutor(max_workers=CALLS_AT_ONCE) as pool:
             futures = [
                 pool.submit(_read, {"sections": part, "language": language}, invoke)
                 for part in parts
@@ -254,7 +311,7 @@ def summarize_document(
             size = 0
             for finding in pending:
                 length = len(finding.model_dump_json())
-                if group and size + length > PART_CHARS:
+                if group and size + length > DIGEST_CHARS:
                     groups.append(group)
                     group, size = [], 0
                 group.append(finding)
@@ -262,7 +319,7 @@ def summarize_document(
             if group:
                 groups.append(group)
             merged = []
-            with ThreadPoolExecutor(max_workers=4) as pool:
+            with ThreadPoolExecutor(max_workers=CALLS_AT_ONCE) as pool:
                 futures = [
                     pool.submit(
                         _read,

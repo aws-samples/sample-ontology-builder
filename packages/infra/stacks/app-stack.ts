@@ -55,6 +55,7 @@ import {
   Choice,
   Condition,
   DefinitionBody,
+  type IChainable,
   Fail,
   JitterType,
   IntegrationPattern,
@@ -1218,23 +1219,54 @@ export class AppStack extends Stack {
       'request.$': '$$.Execution.Input',
     };
     // A document's pages, and its text segments (each read and extracted in one call),
-    // are read many at once, each its own model call: as many as its turn of the queue
-    // was given ($.pages_at_once: document_queue.pages_at_once, 30 shared by the
-    // documents analyzed at once, the queue's lanes). Each call reserves its input and its
-    // maxTokens from Sonnet's tokens-a-minute quota as it starts: 30 at once are well
-    // inside it (docs/DOCUMENT-COLLECTIONS.md).
+    // are read many at once, each its own model call, in waves: each wave asks the stage's
+    // shared model calls for its width (document_wave: the 30 the running documents
+    // share, at least its turn's floor of 30 // lanes) and reads twice that many, so a
+    // long document widens as the other lanes finish and narrows as they fill. Each call
+    // reserves its input and its maxTokens from Sonnet's tokens-a-minute quota as it
+    // starts: 30 at once are well inside it (docs/DOCUMENT-COLLECTIONS.md).
+    const inWaves = (name: string, items: string, map: MapState, then: IChainable) => {
+      const wave = stage(
+        `${name}Wave`,
+        'document_wave',
+        {
+          'project_id.$': '$.project_id',
+          'document_id.$': '$.document_id',
+          'items.$': items,
+          'cursor.$': '$.cursor',
+          'request.$': '$$.Execution.Input',
+        },
+        '$.wave',
+      );
+      const advance = new Pass(this, `${name}Advance`, {
+        inputPath: '$.wave.cursor',
+        resultPath: '$.cursor',
+      });
+      wave
+        .next(map)
+        .next(advance)
+        .next(
+          new Choice(this, `${name}Waves`)
+            .when(Condition.booleanEquals('$.wave.done', false), wave)
+            .otherwise(then),
+        );
+      return new Pass(this, `${name}FromStart`, {
+        result: Result.fromNumber(0),
+        resultPath: '$.cursor',
+      }).next(wave);
+    };
     // Each page without a text layer read on its own (OCR and the vision model): a run cut
     // short is asked again from the pages not yet read.
     const readPages = new MapState(this, 'ReadPages', {
-      itemsPath: JsonPath.stringAt('$.unread'),
+      itemsPath: JsonPath.stringAt('$.wave.items'),
       itemSelector: {
         'project_id.$': '$.project_id',
         'document_id.$': '$.document_id',
         'index.$': '$$.Map.Item.Value',
         'reader.$': '$.reader',
       },
-      maxConcurrencyPath: '$.pages_at_once',
-      resultPath: '$.read',
+      maxConcurrencyPath: '$.wave.width',
+      resultPath: JsonPath.DISCARD,
     }).itemProcessor(
       modelRetried(
         stage('DocumentReadPage', 'document_read_page', {
@@ -1250,14 +1282,14 @@ export class AppStack extends Stack {
     // batches are extracted from them. A page this could not read is read again by its
     // batch's extraction (which keeps the pages read already), or fails that batch alone.
     const analyzePages = new MapState(this, 'AnalyzePages', {
-      itemsPath: JsonPath.stringAt('$.pages'),
+      itemsPath: JsonPath.stringAt('$.wave.items'),
       itemSelector: {
         'project_id.$': '$.project_id',
         'document_id.$': '$.document_id',
         'version.$': '$.version',
         'index.$': '$$.Map.Item.Value',
       },
-      maxConcurrencyPath: '$.pages_at_once',
+      maxConcurrencyPath: '$.wave.width',
       resultPath: JsonPath.DISCARD,
     }).itemProcessor(
       modelRetried(
@@ -1273,7 +1305,7 @@ export class AppStack extends Stack {
       }),
     );
     const extractBatches = new MapState(this, 'ExtractBatches', {
-      itemsPath: JsonPath.stringAt('$.batches'),
+      itemsPath: JsonPath.stringAt('$.wave.items'),
       itemSelector: {
         'project_id.$': '$.project_id',
         'document_id.$': '$.document_id',
@@ -1281,8 +1313,8 @@ export class AppStack extends Stack {
         'number.$': '$$.Map.Item.Value.number',
         'segments.$': '$$.Map.Item.Value.segments',
       },
-      maxConcurrencyPath: '$.pages_at_once',
-      resultPath: '$.extracted',
+      maxConcurrencyPath: '$.wave.width',
+      resultPath: JsonPath.DISCARD,
     }).itemProcessor(
       // A batch whose extraction crashed (the worker timed out, after its retries) is
       // written as extracting nothing, with why: the document is analyzed from the rest.
@@ -1294,28 +1326,31 @@ export class AppStack extends Stack {
         { resultPath: '$.error' },
       ),
     );
+    const publishDocument = modelRetried(
+      stage('DocumentPublish', 'document_publish', {
+        ...documentIds,
+        'version.$': '$.version',
+        'batches.$': '$.batches',
+      }),
+    );
+    const cutIntoBatches = stage('DocumentBatches', 'document_batches', {
+      ...documentIds,
+      'version.$': '$.version',
+      'segments.$': '$.segments',
+    });
+    cutIntoBatches.next(
+      inWaves(
+        'AnalyzePages',
+        '$.pages',
+        analyzePages,
+        inWaves('ExtractBatches', '$.batches', extractBatches, publishDocument),
+      ),
+    );
     const documentPipeline = new Parallel(this, 'DocumentPipeline', { outputPath: '$[0]' })
       .branch(
-        stage('DocumentPrepare', 'document_prepare', documentIds)
-          .next(readPages)
-          .next(
-            stage('DocumentBatches', 'document_batches', {
-              ...documentIds,
-              'version.$': '$.version',
-              'segments.$': '$.segments',
-            }),
-          )
-          .next(analyzePages)
-          .next(extractBatches)
-          .next(
-            modelRetried(
-              stage('DocumentPublish', 'document_publish', {
-                ...documentIds,
-                'version.$': '$.version',
-                'batches.$': '$.batches',
-              }),
-            ),
-          ),
+        stage('DocumentPrepare', 'document_prepare', documentIds).next(
+          inWaves('ReadPages', '$.unread', readPages, cutIntoBatches),
+        ),
       )
       .addCatch(
         stage('DocumentRecordFailure', 'document_fail', { ...documentIds, 'error.$': '$' }).next(

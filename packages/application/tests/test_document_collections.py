@@ -588,3 +588,63 @@ def test_lanes_share_the_stage_s_model_calls_so_no_more_are_made_at_once():
     assert [pages_at_once(n) for n in (1, 2, 4, 8, 30, 40)] == [30, 15, 7, 3, 1, 1]
     for lanes in range(1, 31):
         assert lanes * pages_at_once(lanes) <= MODEL_CALLS_AT_ONCE
+
+
+def test_a_long_document_widens_as_other_lanes_finish_and_narrows_as_they_fill():
+    from application.documents.document_queue import (
+        MODEL_CALLS_AT_ONCE,
+        InMemoryModelCalls,
+        pages_at_once,
+    )
+
+    calls, floor = InMemoryModelCalls(), pages_at_once(8)
+    assert floor == 3
+    assert calls.reserve("long", floor) == 30  # alone: the whole budget
+    # Seven more turns begin: each gets what is left, at least its floor.
+    others = [calls.reserve(f"d{i}", floor) for i in range(7)]
+    assert others == [3] * 7
+    # The long one's next wave narrows to what they leave.
+    assert calls.reserve("long", floor) == MODEL_CALLS_AT_ONCE - 21
+    held = sum(w for w, _ in calls.held.values())
+    assert held == MODEL_CALLS_AT_ONCE
+    # As they finish, the long one widens again, wave by wave.
+    for i in range(7):
+        calls.release(f"d{i}")
+    assert calls.reserve("long", floor) == 30
+
+
+def test_a_wave_is_twice_its_width_and_says_where_the_next_begins():
+    from application.documents.document_pipeline import DocumentPipeline
+    from application.documents.document_queue import InMemoryModelCalls
+    from application.documents.document_store import InMemoryDocumentRepository
+    from core.documents.model import Document
+
+    documents = InMemoryDocumentRepository()
+    documents.put(
+        Document(
+            id="d",
+            project_id="p",
+            name="d.md",
+            media_type="text/markdown",
+            uploaded_by="u",
+            uploaded_at=datetime.now(UTC),
+        )
+    )
+    pipeline = DocumentPipeline(
+        documents, None, None, None, None, "m", query_factory=None, model_client=None
+    )
+    pipeline.calls = InMemoryModelCalls()
+    pipeline.calls.reserve("another", 3)
+    pipeline.calls.held["another"] = (20, 9e12)
+    items = list(range(50))
+    event = {"project_id": "p", "document_id": "d", "items": items, "request": {"pages_at_once": 3}}
+    first = pipeline.wave({**event, "cursor": 0})
+    assert (first["width"], first["items"], first["cursor"], first["done"]) == (
+        10,
+        items[:20],
+        20,
+        False,
+    )
+    pipeline.calls.release("another")
+    second = pipeline.wave({**event, "cursor": 20})
+    assert (second["width"], second["cursor"], second["done"]) == (30, 50, True)
