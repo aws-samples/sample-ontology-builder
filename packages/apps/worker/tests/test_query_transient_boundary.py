@@ -64,6 +64,7 @@ def test_the_worker_says_the_kind_of_the_failure(monkeypatch, transient):
         "failed": "query timed out after 240s",
         "transient": transient,
         "scanned_bytes": 0,
+        "billing_known": False,
     }
 
 
@@ -157,3 +158,56 @@ def test_a_query_stopped_at_its_time_is_counted_for_what_it_scanned_on_each_side
     with pytest.raises(QueryFailed) as raised:
         execution_analysis.worker_query("worker")(Source(), counted.append)("SELECT 1")
     assert counted == [9] and raised.value.scanned_bytes == 9 and raised.value.transient
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_billing_certainty_survives_worker_boundary(monkeypatch, known):
+    from knoria_worker import analysis_worker
+
+    runner = type(
+        "Runner",
+        (),
+        {
+            "sources": type("Sources", (), {"get": staticmethod(lambda *_: Source())}),
+            "snapshot": staticmethod(lambda _: None),
+        },
+    )()
+    monkeypatch.setattr(analysis_worker, "_questions", lambda: runner)
+    monkeypatch.setattr(analysis_worker, "source_columns", lambda *_: {})
+    monkeypatch.setattr(analysis_worker, "guard_sql", lambda *_: None)
+
+    def factory(*args, **kwargs):
+        def query(sql):
+            raise QueryFailed("failed", scanned_bytes=30, billing_known=known)
+
+        return query
+
+    monkeypatch.setattr(analysis_worker, "source_query", factory)
+    body = analysis_worker._source_query({"project_id": "p", "source_id": "s", "sql": "SELECT 1"})
+    error = rebuilt(monkeypatch, body)
+    assert error.billing_known is known and error.scanned_bytes == 30
+    assert not rebuilt(monkeypatch, {"failed": "old worker", "scanned_bytes": 0}).billing_known
+
+
+def test_worker_guard_refusal_is_known_zero_without_starting_a_query(monkeypatch):
+    from types import SimpleNamespace
+
+    from knoria_worker import analysis_worker
+
+    monkeypatch.setattr(
+        analysis_worker,
+        "_questions",
+        lambda: SimpleNamespace(
+            sources=SimpleNamespace(get=lambda *_: Source()),
+            snapshot=lambda _: None,
+        ),
+    )
+    monkeypatch.setattr(analysis_worker, "source_columns", lambda *_: {})
+
+    def refuse(*_):
+        raise ValueError("column denied")
+
+    monkeypatch.setattr(analysis_worker, "guard_sql", refuse)
+    monkeypatch.setattr(analysis_worker, "source_query", lambda *_: pytest.fail("query started"))
+    body = analysis_worker._source_query({"project_id": "p", "source_id": "s", "sql": "SELECT 1"})
+    assert body == {"failed": "column denied", "billing_known": True, "scanned_bytes": 0}

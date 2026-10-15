@@ -60,11 +60,13 @@ class QueryFailed(Exception):
         transient: bool | None = None,
         asked_again: bool = False,
         scanned_bytes: int = 0,
+        billing_known: bool = False,
     ) -> None:
         super().__init__(message)
         self.transient = bool(BUSY.search(message)) if transient is None else transient
         self.asked_again = asked_again
         self.scanned_bytes = scanned_bytes
+        self.billing_known = billing_known
 
 
 class QueryTruncated(QueryFailed):
@@ -77,8 +79,10 @@ class ScanStopped(QueryFailed):
     scanned (`scanned_bytes`: what Athena said once the stopped query ended, what is
     billed; it counts on past the stop, and a wide scan's count jumps past its cap)."""
 
-    def __init__(self, message: str, scanned_bytes: int) -> None:
-        super().__init__(message, transient=False, scanned_bytes=scanned_bytes)
+    def __init__(self, message: str, scanned_bytes: int, *, billing_known: bool = False) -> None:
+        super().__init__(
+            message, transient=False, scanned_bytes=scanned_bytes, billing_known=billing_known
+        )
 
 
 @dataclass(frozen=True)

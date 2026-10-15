@@ -10,7 +10,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from core.query.spec import QuerySpec
 
-BOUNDED_TABLE_PROBES = 2
+BOUNDED_TABLE_PROBES = 3
 
 
 class TableProbe(BaseModel):
@@ -24,6 +24,7 @@ class TableProbe(BaseModel):
     partition_types: dict[str, str] = Field(default_factory=dict)
     input_bytes: int = Field(ge=0)
     inventory_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    descriptor_digest: str = Field(default="", exclude_if=lambda value: not value)
     checked_at: AwareDatetime
     partition_selection: Literal["unpartitioned", "latest", "representative"] = "unpartitioned"
 

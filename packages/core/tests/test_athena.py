@@ -56,6 +56,7 @@ def test_a_query_scanning_past_its_cap_is_stopped_while_it_runs_and_says_what_wa
     # it ended is what is billed (2026-10-06: 15.5 GB seen at the stop, 66.0 GB billed).
     assert athena.stopped == ["q1"]
     assert stopped.value.scanned_bytes == 5 * 4 * 1024**3
+    assert stopped.value.billing_known
 
 
 def test_a_stopped_query_that_does_not_end_says_the_most_seen_by_the_deadline(monkeypatch):
@@ -77,6 +78,7 @@ def test_a_stopped_query_that_does_not_end_says_the_most_seen_by_the_deadline(mo
             timeout_s=10_000,
         )
     assert stopped.value.scanned_bytes == athena.looks * 4 * 1024**3 > 12 * 1024**3
+    assert not stopped.value.billing_known
 
 
 class Finished(Athena):

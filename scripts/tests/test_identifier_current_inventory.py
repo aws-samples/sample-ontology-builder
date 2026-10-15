@@ -1,0 +1,171 @@
+"""Read fresh Glue through the worker and planner, with only AWS responses replaced."""
+
+import sys
+from copy import deepcopy
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from adapters.execution import lambdas
+from adapters.warehouse import source_access
+from application.knowledge.identifier_inventory import IdentifierInventory
+from application.projects import source_store
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.sources.catalog import Catalog, Column, Table
+from knoria_worker import analysis_worker
+
+sys.path.insert(0, str(Path(__file__).parents[1]))
+try:
+    import identifier_probe_ops as ops
+    import knoria_ops
+finally:
+    sys.path.pop(0)
+
+
+class Warehouse:
+    def __init__(self):
+        self.raw = {
+            "Name": "events",
+            "TableType": "EXTERNAL_TABLE",
+            "PartitionKeys": [],
+            "StorageDescriptor": {
+                "Location": "s3://bucket/old/",
+                "InputFormat": "ParquetInputFormat",
+                "SerdeInfo": {"SerializationLibrary": "ParquetHiveSerDe"},
+                "Columns": [{"Name": "id", "Type": "string"}],
+            },
+        }
+        self.parts = []
+        self.sizes = {"old/": 100, "new/": 6_000_000_000}
+        self.calls = []
+
+    def client(self, service):
+        return self
+
+    def get_table(self, **kwargs):
+        self.calls.append(("get_table", kwargs))
+        return {"Table": deepcopy(self.raw)}
+
+    def get_paginator(self, operation):
+        def paginate(**kwargs):
+            self.calls.append((operation, kwargs))
+            if operation == "get_partitions":
+                return [{"Partitions": deepcopy(self.parts)}]
+            assert operation == "list_objects_v2"
+            prefix = kwargs["Prefix"]
+            return [{"Contents": [{"Key": f"{prefix}file.parquet", "Size": self.sizes[prefix]}]}]
+
+        return SimpleNamespace(paginate=paginate)
+
+    def head_object(self, **kwargs):
+        return {}
+
+    def get_bucket_location(self, **kwargs):
+        return {"LocationConstraint": "ap-northeast-2"}
+
+
+@pytest.fixture
+def pipeline(monkeypatch):
+    warehouse = Warehouse()
+    source = SimpleNamespace(id="s", project_id="p", capture=SimpleNamespace(catalog_key="old"))
+    sources = SimpleNamespace(list=lambda _: [source], get=lambda *_: source)
+    captured = Catalog(
+        captured_at=datetime.now(UTC),
+        databases=["db"],
+        tables=[
+            Table(
+                database="db",
+                name="events",
+                location="s3://bucket/old/",
+                storage_format="parquet",
+                columns=[Column(name="id", type="string")],
+            ),
+        ],
+    )
+    runner = SimpleNamespace(sources=sources, artifacts=None)
+    migrations = SimpleNamespace(
+        inventory=IdentifierInventory(None, None, None, None, None, None, sources)
+    )
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime.now(UTC),
+        analysis_runs=[],
+        joins=[],
+        concepts=[],
+        metrics=[],
+        code_domains=[],
+        tables=[
+            TableKnowledge(
+                id="db.events",
+                source_id="s",
+                database="db",
+                name="events",
+                columns=[ColumnKnowledge(name="id", type="string")],
+            )
+        ],
+    )
+    monkeypatch.setattr(analysis_worker, "_questions", lambda: runner)
+    monkeypatch.setattr(source_store, "load_catalog", lambda *_: captured)
+    monkeypatch.setattr(source_access, "session_for", lambda _: warehouse)
+    monkeypatch.setattr(knoria_ops, "deployed_function", lambda _: "worker")
+
+    def dispatch(worker, event, **kwargs):
+        assert event["action"] == "source_probe_inventory"
+        return analysis_worker._source_probe_inventory(event)
+
+    monkeypatch.setattr(lambdas, "call", dispatch)
+    return warehouse, migrations, snapshot
+
+
+def test_moved_table_is_sized_at_current_glue_location_and_blocked(pipeline):
+    warehouse, migrations, snapshot = pipeline
+    reviewed = ops.make_probe_plan(None, migrations, snapshot)
+    assert reviewed.ready and reviewed.cases[0].probe.input_bytes == 100
+    warehouse.raw["StorageDescriptor"]["Location"] = "s3://bucket/new/"
+    fresh = ops.make_probe_plan(None, migrations, snapshot)
+    assert not fresh.ready and "6000000000" in fresh.blocked[0]["reason"]
+    with pytest.raises(ValueError, match="cannot bound"):
+        ops.refreshed_plan(None, migrations, snapshot, reviewed)
+    assert warehouse.calls[-1] == ("list_objects_v2", {"Bucket": "bucket", "Prefix": "new/"})
+
+
+@pytest.mark.parametrize("change", ["location", "serde", "columns", "partition"])
+def test_equal_byte_count_does_not_hide_descriptor_changes(pipeline, change):
+    warehouse, migrations, snapshot = pipeline
+    reviewed = ops.make_probe_plan(None, migrations, snapshot)
+    storage = warehouse.raw["StorageDescriptor"]
+    if change == "location":
+        storage["Location"] = "s3://bucket/new/"
+        warehouse.sizes["new/"] = 100
+    elif change == "serde":
+        storage["SerdeInfo"]["Parameters"] = {"parquet.column.index.access": "true"}
+    elif change == "columns":
+        storage["Columns"][0]["Type"] = "bigint"
+    else:
+        warehouse.raw["PartitionKeys"] = [{"Name": "day", "Type": "string"}]
+        warehouse.parts = [{"Values": ["2026-10-15"], "StorageDescriptor": deepcopy(storage)}]
+    fresh = ops.make_probe_plan(None, migrations, snapshot)
+    assert fresh.ready and fresh.cases[0].probe.input_bytes == 100
+    with pytest.raises(ValueError, match="changed"):
+        ops.refreshed_plan(None, migrations, snapshot, reviewed)
+    if change == "partition":
+        assert fresh.cases[0].probe.partition == {"day": "2026-10-15"}
+        assert any(call[0] == "get_partitions" for call in warehouse.calls)
+
+
+def test_unsupported_current_format_and_tables_outside_capture_are_refused(pipeline):
+    warehouse, migrations, snapshot = pipeline
+    refused = analysis_worker._source_probe_inventory(
+        {
+            "project_id": "p",
+            "source_id": "s",
+            "tables": ["db.secret"],
+        }
+    )
+    assert "failed" in refused and not warehouse.calls
+    warehouse.raw["StorageDescriptor"]["InputFormat"] = "SymlinkTextInputFormat"
+    with pytest.raises(ValueError, match="format"):
+        ops.make_probe_plan(None, migrations, snapshot)

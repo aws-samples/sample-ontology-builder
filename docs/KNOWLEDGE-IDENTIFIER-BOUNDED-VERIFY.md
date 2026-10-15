@@ -11,10 +11,12 @@ env -u AWS_BEARER_TOKEN_BEDROCK mise exec -- uv run python scripts/identifier_mi
   scan-plan PROJECT --by OPERATOR --out docs/local/identifiers/PROJECT-scan-plan.json
 ```
 
-Glue/S3 inventory와 캡처한 카탈로그를 읽어 테이블별 입력 바이트 수와 파티션을 먼저 기록한다.
+캡처한 카탈로그는 허용된 테이블 이름 확인에만 쓴다. 현재 Glue의 StorageDescriptor·컬럼·
+파티션 구조와 S3 inventory로 테이블별 입력 바이트 수와 파티션을 먼저 기록한다.
+전체 descriptor의 digest도 계획에 넣어 위치·SerDe·형식이 달라지면 같은 크기여도 거절한다.
 SQL이나 모델을 실행하지 않는다.
 
-- 날짜 파티션은 최신 값의 물리 파티션 하나를 선택하고 모든 파티션 키를 고정한다.
+- 날짜 파티션은 구분자 유무와 관계없이 달력 순서로 비교한 최신 값의 물리 파티션 하나를 선택하고 모든 파티션 키를 고정한다.
 - 날짜가 없는 분류 파티션은 파일이 있는 작은 파티션 하나를 선택하고
   `partition_selection: representative`로 명시한다. 이를 최신 날짜라고 부르지 않는다.
 - 비파티션 테이블은 전체 파일 크기를 입력 상한으로 사용한다.
@@ -42,7 +44,11 @@ env -u AWS_BEARER_TOKEN_BEDROCK mise exec -- uv run python scripts/identifier_mi
 여러 프로젝트에 **같은 budget-file**을 사용한다. 이미 사용한 스캔량이 있으면 파일을
 처음 만들 때 `--initial-spent-bytes N`으로 이월한다. 기존 파일의 사용량은 다음 호출에서
 초기화하지 않는다. 작업이 중단돼 과금이 불명확하면 같은 예산으로 자동 재시도하지 않는다.
-파일에 pending 상태를 남기므로 실행 내역을 확인해 예산을 정산해야 한다.
+실제 질의 요청 직전에 pending을 기록하고, 종료가 확인되면 사용량을 즉시 저장한다.
+workers 범위 오류 등 실행 전 실패는 예약을 남기지 않는다. 종료가 확인된 SQL 실패와
+후속 예약 거절은 실제 사용량만 차감한다. 응답 유실·종료 미확인·프로세스 중단 때는
+pending을 남기므로 실행 내역을 확인해 정산해야 한다. 보고서 저장 실패도 이미 기록한
+사용량을 초기화하지 않는다. 이전 워커가 확정 여부를 보내지 않으면 불명확한 과금으로 취급한다.
 
 입력 inventory를 실행 전에 다시 읽어 계획과 대조한다. 바뀌었거나 만료된 계획은 실행하지
 않는다. 각 버전의 테이블 ID를 독립적으로 물리 위치에 풀어 계획의 소스·DB·테이블과 대조하고,
@@ -58,7 +64,7 @@ env -u AWS_BEARER_TOKEN_BEDROCK mise exec -- uv run python scripts/identifier_mi
 동시에 예약한 합계와 이미 쓴 양이 전체 한도를 넘지 않는다. 프로젝트 사이에서는
 예산 파일 잠금을 공유하며 프로젝트별 검증을 직렬화한다. 실행 중 바이트 cutoff는 보조 수단이다.
 
-이 예약 방식을 지원하는 `BOUNDED_TABLE_PROBES = 2` 코드가 배포돼야 CLI가 실행된다.
+현재 Glue 조회와 질의별 예산 기록을 지원하는 `BOUNDED_TABLE_PROBES = 3` 코드가 배포돼야 CLI가 실행된다.
 파일 합계보다 스캔량이 조금 큰 것과 실제 질의/전체 예산 초과를 구분한다.
 
 ## 참조 판단

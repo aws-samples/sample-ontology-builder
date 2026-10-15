@@ -16,7 +16,8 @@ from code_paths import sources
 # The worker's own actions the API never asks: an operator's alone.
 OPERATOR = {
     "evaluate", "probe", "replay", "promote_version", "discard_version", "scope_probe",
-    "source_inventory", "copy_manifest", "copy_objects", "copy_catalog", "copy_counts",
+    "source_inventory", "source_probe_inventory", "copy_manifest", "copy_objects",
+    "copy_catalog", "copy_counts",
     "copy_connect", "copy_delete",
 }  # fmt: skip
 

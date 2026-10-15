@@ -252,7 +252,12 @@ def test_the_worker_stops_a_question_s_query_its_asker_stopped(monkeypatch):
         {"project_id": "p", "source_id": "s1", "sql": "SELECT 1", "question_id": "q-1"}
     )
     assert asked["of"] == ("p", "q-1")
-    assert said == {"failed": "question.cancelled", "cancelled": True, "scanned_bytes": 300}
+    assert said == {
+        "failed": "question.cancelled",
+        "cancelled": True,
+        "scanned_bytes": 300,
+        "billing_known": False,
+    }
 
 
 def _source():

@@ -65,7 +65,7 @@ def deployed_capabilities(
         and constant(
             "packages/application/knowledge/identifier_verification.py", "BOUNDED_TABLE_PROBES"
         )
-        != 2
+        != 3
     ):
         raise RuntimeError("범위를 고정한 전수 검증 코드를 먼저 배포하세요.")
     if (
@@ -199,7 +199,8 @@ def main() -> None:
     if args.action != "preview":
         deployed_capabilities(
             writer=args.action == "promote",
-            bounded=args.action == "verify" and args.scan_plan is not None,
+            bounded=args.action == "scan-plan"
+            or (args.action == "verify" and args.scan_plan is not None),
             reference_reviews=args.action == "decide-references",
         )
     settings, migrations = services()
@@ -359,7 +360,6 @@ def main() -> None:
                 ProbePlan.model_validate_json(args.scan_plan.read_text()),
             )
             cases = checked.cases
-            execute = probe_executor(settings, migrations, args.project)
             workers = args.workers
         else:
             cases = [
@@ -372,6 +372,7 @@ def main() -> None:
             with verification_budget(
                 args.budget_file, args.max_scan_bytes, args.initial_spent_bytes
             ) as ledger:
+                execute = probe_executor(settings, migrations, args.project, accounting=ledger)
                 report = migrations.verify(
                     args.project,
                     args.manifest,

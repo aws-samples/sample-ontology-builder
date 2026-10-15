@@ -901,6 +901,32 @@ def _source_inventory(event: dict[str, Any]) -> dict[str, Any]:
     return {"tables": [t.model_dump(mode="json") for t in tables]}
 
 
+def _source_probe_inventory(event: dict[str, Any]) -> dict[str, Any]:
+    from adapters.warehouse.probe_inventory import current_probe_inventory
+    from adapters.warehouse.source_access import session_for
+    from application.projects.source_store import load_catalog
+
+    runner = _questions()
+    source = runner.sources.get(event["project_id"], event["source_id"])
+    if source is None or source.capture is None:
+        return {"failed": "A captured source is required"}
+    allowed = {
+        table.qualified_name: table
+        for table in load_catalog(runner.artifacts, source.capture.catalog_key).tables
+    }
+    requested = event.get("tables")
+    if (
+        not isinstance(requested, list)
+        or not requested
+        or any(not isinstance(name, str) or name not in allowed for name in requested)
+        or len(set(requested)) != len(requested)
+    ):
+        return {"failed": "Probe inputs must be explicit tables of this source"}
+    return current_probe_inventory(
+        session_for(source), [allowed[name] for name in sorted(requested)]
+    )
+
+
 def _copy_manifest(event: dict[str, Any]) -> dict[str, Any]:
     """Operators only (knoria_ops warehouse-copy): every object a source's tables hold, as
     the engine reads them, listed with the customer's session and written as the import's
@@ -1089,34 +1115,45 @@ def _source_query(event: dict[str, Any]) -> dict[str, Any]:
     project_id, source_id = event["project_id"], event["source_id"]
     source = runner.sources.get(project_id, source_id)
     if source is None:
-        return {"failed": f"소스 {source_id}가 없습니다."}
+        return {
+            "failed": f"소스 {source_id}가 없습니다.",
+            "billing_known": True,
+            "scanned_bytes": 0,
+        }
     asking = event.get("question_id")
     try:
         guard_sql(event["sql"], source_columns(runner.snapshot(project_id), source_id))
-        result = source_query(
+        query = source_query(
             source,
             lambda _: None,
             event.get("max_scanned_bytes"),
             policy=event.get("policy"),
             stop=runner.stop_of(project_id, asking) if asking else None,
-        )(event["sql"])
+        )
+    except Exception as error:
+        return {"failed": str(error)[:1000], "billing_known": True, "scanned_bytes": 0}
+    try:
+        result = query(event["sql"])
     except Cancelled as stopped:
         return {
             "failed": "question.cancelled",
             "cancelled": True,
             "scanned_bytes": stopped.scanned_bytes,
+            "billing_known": stopped.billing_known,
         }
     except ScanStopped as error:
         return {
             "failed": str(error)[:1000],
             "transient": False,
             "stopped_bytes": error.scanned_bytes,
+            "billing_known": error.billing_known,
         }
     except QueryFailed as error:
         return {
             "failed": str(error)[:1000],
             "transient": error.transient,
             "scanned_bytes": error.scanned_bytes,
+            "billing_known": error.billing_known,
         }
     return {
         "columns": result.columns,
@@ -1174,6 +1211,7 @@ ACTIONS = {
     "athena_glue": lambda: _athena_glue,
     "source_query": lambda: _source_query,
     "source_inventory": lambda: _source_inventory,
+    "source_probe_inventory": lambda: _source_probe_inventory,
     "copy_manifest": lambda: _copy_manifest,
     "copy_objects": lambda: _copy_objects,
     "copy_catalog": lambda: _copy_catalog,
