@@ -90,6 +90,8 @@ def deployed_capabilities(
 def services() -> tuple[Settings, IdentifierMigrations]:
     from knoria_ops import deployed_settings
 
+    from adapters.execution.question_starters import graph_loader
+    from adapters.execution.translation import translation_starter
     from adapters.persistence.analysis_store import DynamoAnalysisRepository
     from adapters.persistence.artifacts import S3ArtifactStore
     from adapters.persistence.change_store import DynamoChangeRepository
@@ -98,12 +100,16 @@ def services() -> tuple[Settings, IdentifierMigrations]:
     from adapters.persistence.evaluation_store import DynamoEvaluationRepository
     from adapters.persistence.identifier_store import DynamoIdentifierRepository
     from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from adapters.persistence.repository import DynamoProjectRepository
     from adapters.persistence.source_store import DynamoSourceRepository
     from adapters.persistence.verified_store import DynamoVerifiedRepository
     from application.knowledge.evidence_review import EvidenceReview
     from application.knowledge.identifier_inventory import IdentifierInventory
+    from application.knowledge.translation import after_publish
+    from application.projects.repository import knowledge_languages
 
     settings = deployed_settings()
+    projects = DynamoProjectRepository(settings.table_name)
     artifacts = S3ArtifactStore(settings.artifact_bucket)
     inventory = IdentifierInventory(
         artifacts,
@@ -121,6 +127,11 @@ def services() -> tuple[Settings, IdentifierMigrations]:
         DynamoIdentifierRepository(settings.table_name),
         inventory,
         inventory.source_names,
+        after_publish=after_publish(
+            graph_loader(settings.graph_loader_function_name),
+            translation_starter(settings.source_function_name),
+            lambda project: knowledge_languages(projects, project),
+        ),
     )
     review = EvidenceReview(
         migrations.knowledge,
