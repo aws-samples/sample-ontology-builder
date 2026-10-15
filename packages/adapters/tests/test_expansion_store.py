@@ -79,9 +79,9 @@ def test_replayed_observations_do_not_duplicate_candidates_or_sources(repository
     assert len(first) == 1 and following is None
 
 
+# The pointer transaction is DynamoDB's: the store alone, not its stand-in.
+@pytest.mark.parametrize("repository", ["dynamo"], indirect=True)
 def test_dynamo_publication_checks_registry_generation_in_the_pointer_transaction(repository):
-    if not isinstance(repository, DynamoExpansionRepository):
-        pytest.skip("DynamoDB activation integration")
     repository.transact("p", {"SEMANTIC": None}, {"SEMANTIC": {}})
     knowledge = DynamoKnowledgeRepository("expansion")
     version = KnowledgeVersion(
@@ -132,9 +132,9 @@ def test_new_candidates_do_not_write_a_project_wide_semantic_row(repository):
     assert all(repository.get("p", "SEMANTIC#" + c.case_id).revision == 1 for c in candidates)
 
 
+# The pointer transaction is DynamoDB's: the store alone, not its stand-in.
+@pytest.mark.parametrize("repository", ["dynamo"], indirect=True)
 def test_case_guard_survives_unrelated_candidates_but_refuses_its_own_changes(repository):
-    if not isinstance(repository, DynamoExpansionRepository):
-        pytest.skip("DynamoDB activation integration")
     repository.transact("p", {"SEMANTIC#case": None}, {"SEMANTIC#case": {}})
     knowledge = DynamoKnowledgeRepository("expansion")
     version = KnowledgeVersion(
