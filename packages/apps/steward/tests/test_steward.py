@@ -424,3 +424,25 @@ def test_a_conversation_about_an_answer_its_asker_may_no_longer_read_opens_on_th
     services.projects.set_scope("p", "vera", DataScope(tables=frozenset()))
     said = opening()
     assert "매출 합계" in said and "424242" not in said and "dw.sales" not in said
+
+
+def test_each_steward_turn_uses_selected_language_instead_of_conversation_history(services):
+    class LanguageModel(Scripted):
+        def __init__(self):
+            super().__init__("English reply", "日本語の返答")
+            self.systems = []
+
+        async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+            self.systems.append(system_prompt)
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                yield event
+
+    services.model = LanguageModel()
+    events = talk(services, {"project_id": "p", "message": "こんにちは", "response_language": "en"})
+    chat = next(event["chat"] for event in events if event["type"] == "done")
+    talk(
+        services,
+        {"project_id": "p", "message": "Next", "chat_id": chat["id"], "response_language": "ja"},
+    )
+    assert "selected English as the interface language" in str(services.model.systems[0])
+    assert "selected Japanese as the interface language" in str(services.model.systems[1])

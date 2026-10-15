@@ -16,6 +16,7 @@ from pydantic import BaseModel, ValidationError, model_validator
 
 from application.questions.question_intake import ClarificationReply, ModelId, QuestionInput
 from application.questions.question_store import Question
+from core.response_language import ResponseLanguage
 from knoria_api.auth import Principal
 from knoria_api.mcp_bridge import project_client
 from knoria_api.streaming import HEARTBEAT, beating
@@ -41,6 +42,8 @@ class Services:
 class AskInput(BaseModel):
     """A question (every field of intake's QuestionInput) or a reply (ClarificationReply)."""
 
+    response_language: ResponseLanguage | None = None
+
     project_id: str
     question: str | None = None
     conversation_id: str | None = None
@@ -65,9 +68,16 @@ class AskInput(BaseModel):
 
     def replied(self) -> ClarificationReply:
         assert self.reply is not None
-        if self.model_id is None:
-            return self.reply
-        return self.reply.model_copy(update={"model_id": self.model_id})
+        return self.reply.model_copy(
+            update={
+                **({"model_id": self.model_id} if self.model_id is not None else {}),
+                **(
+                    {"response_language": self.response_language}
+                    if self.response_language is not None
+                    else {}
+                ),
+            }
+        )
 
 
 class CancelInput(BaseModel):

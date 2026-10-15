@@ -1,4 +1,6 @@
 export default {
+  progressExpand: '중간 단계 {{count}}개 펼치기',
+  progressCollapse: '진행 단계 접기',
   toEnd: '맨 아래로',
   language: { label: '화면 언어' },
   loading: '불러오는 중',

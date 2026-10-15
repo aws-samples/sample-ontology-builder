@@ -151,3 +151,33 @@
     transition: none;
   }
 }
+
+.question-progress-gap {
+  padding: 2px 0 14px 5px;
+}
+.question-progress-gap button {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--link);
+  background: transparent;
+  border: 0;
+  padding: 3px 6px 3px 0;
+  cursor: pointer;
+  font-size: 12px;
+  border-radius: 6px;
+}
+.question-progress-gap button > span {
+  width: 18px;
+  text-align: center;
+  font-size: 20px;
+  line-height: 1;
+}
+.question-progress-gap button:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.question-progress-gap button:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}

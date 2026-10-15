@@ -1,3 +1,5 @@
+import { ClipboardCheck } from 'lucide-react';
+import { HeaderPortal } from '../../app/HeaderSlot';
 import { agentChat } from '../../lib/agentChat';
 import { setAnswerTrace } from '../../lib/answer-trace';
 import { useRef, useState } from 'react';
@@ -122,6 +124,20 @@ export function ProjectPage() {
   );
   return (
     <StewardDock projectId={projectId} canEdit={role !== 'viewer'}>
+      {registrySettings.data?.enabled && (
+        <HeaderPortal>
+          <Button
+            variant="secondary"
+            className="header-review-button"
+            title={reviewText('registry.title')}
+            aria-label={reviewText('registry.title')}
+            onClick={() => setRegistryOpen(true)}
+          >
+            <ClipboardCheck size={16} aria-hidden="true" />
+            <span>{reviewText('registry.title')}</span>
+          </Button>
+        </HeaderPortal>
+      )}
       <div className="project-canvas">
         {failed.length > 0 && (
           <div className="project-load-error">
@@ -134,9 +150,6 @@ export function ProjectPage() {
         )}
         <div className="glass-workspace" data-arriving={arriving || undefined}>
           <div className="arrival-part" inert={arriving}>
-            {registrySettings.data?.enabled && (
-              <Button onClick={() => setRegistryOpen(true)}>{reviewText('registry.title')}</Button>
-            )}
             <KnowledgePanel
               loading={panelLoading}
               snapshot={knowledge.data?.snapshot}

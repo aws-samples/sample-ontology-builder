@@ -120,6 +120,7 @@ def ask(
             update={
                 "conversation_id": agent.turn.conversation_id,
                 "model_id": agent.turn.model_id,
+                "response_language": agent.turn.response_language,
             }
         ),
         agent.turn.model_id,
@@ -152,7 +153,7 @@ def reply(
         project_id,
         question_id,
         principal.sub,
-        agent.turn.reply,
+        agent.turn.reply.model_copy(update={"response_language": agent.turn.response_language}),
         agent.turn.model_id,
         again_id=call.question_id,
         agent_turn_id=agent.turn.id,

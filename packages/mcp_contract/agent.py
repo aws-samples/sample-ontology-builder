@@ -30,7 +30,9 @@ ALLOWED = frozenset(
         "get_question",
     }
 )
-HIDDEN = frozenset({"project_id", "conversation_id", "model_id", "version", "remember"})
+HIDDEN = frozenset(
+    {"project_id", "conversation_id", "model_id", "response_language", "version", "remember"}
+)
 
 
 # What the first-screen model is told of a tool beyond its shared MCP description.
@@ -134,7 +136,7 @@ class ModelTools:
             }
         self.bind(call)
         if call.name in {"ask", "reply"}:
-            args.update(model_id=turn.model_id)
+            args.update(model_id=turn.model_id, response_language=turn.response_language)
             if call.name == "ask":
                 args["conversation_id"] = turn.conversation_id
             deadline = time.monotonic() + turn.limits.admission_wait_seconds

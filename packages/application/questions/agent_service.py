@@ -100,6 +100,7 @@ class AgentService:
         if old:
             if (
                 old.question != body.question
+                or old.response_language != body.response_language
                 or old.reply_to != body.reply_to
                 or old.reply != body.reply
                 or (
@@ -169,6 +170,7 @@ class AgentService:
             request_id=body.request_id,
             conversation_id=conversation.id,
             question=body.question,
+            response_language=body.response_language,
             model_id=picked(self.models, selected_model).model_id,
             created_at=now,
             deadline=now + timedelta(seconds=self.limits.seconds),
@@ -185,6 +187,7 @@ class AgentService:
         turn = self.turns.create(turn)
         if (
             turn.question != body.question
+            or turn.response_language != body.response_language
             or turn.reply_to != body.reply_to
             or turn.reply != body.reply
         ):

@@ -7,6 +7,8 @@ and is asked as any question. The words are a language's own, no project's."""
 import unicodedata
 from typing import Literal
 
+from core.response_language import ResponseLanguage
+
 Kind = Literal["greeting", "thanks"]
 
 WORDS: dict[str, dict[Kind, frozenset[str]]] = {
@@ -77,7 +79,7 @@ def small_talk(text: str) -> tuple[str, Kind] | None:
     return None
 
 
-def reply(text: str) -> str | None:
+def reply(text: str, language: ResponseLanguage | None = None) -> str | None:
     """The fixed reply to a greeting or a thanks; None: a question to be asked."""
     found = small_talk(text)
-    return REPLIES[found[0]][found[1]] if found else None
+    return REPLIES[language or found[0]][found[1]] if found else None

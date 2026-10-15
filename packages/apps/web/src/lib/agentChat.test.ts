@@ -138,3 +138,31 @@ test('cancel targets the whole durable turn', async () => {
     expect.objectContaining({ method: 'POST' }),
   );
 });
+
+test('an agent turn records the current screen language', async () => {
+  const { default: i18n } = await import('../i18n');
+  const sent: Record<string, unknown>[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)));
+      return url.endsWith('/turns')
+        ? Response.json({ turn, question })
+        : new Response('data: {"type":"done"}\n\n', {
+            headers: { 'content-type': 'text/event-stream' },
+          });
+    }),
+  );
+  try {
+    await i18n.changeLanguage('ja');
+    const ended = vi.fn();
+    await askAgent(
+      { projectId: 'p', question: '한국어로 입력한 질문', conversationId: null },
+      { changed: vi.fn(), ended },
+    );
+    await waitUntil(() => expect(ended).toHaveBeenCalledOnce());
+    expect(sent[0]).toMatchObject({ response_language: 'ja', question: '한국어로 입력한 질문' });
+  } finally {
+    await i18n.changeLanguage('ko');
+  }
+});

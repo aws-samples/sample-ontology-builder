@@ -57,6 +57,7 @@ from core.query.direct import answer_directly
 from core.query.engines import DEFAULT_ENGINE, SpecEngine, spec_engine
 from core.query.firewall import EVERYTHING, DataScope, visible
 from core.query.path import Fallthrough, Path, PathAnswer, PathRun, StatedPeriod
+from core.response_language import ResponseLanguageClient
 from core.source_context.project import runtime_view
 from core.sources import scope_policy
 from core.stopping import Cancelled
@@ -314,6 +315,7 @@ class QuestionRunner(TermLearning, NewestData):
                 parent_id=question.id,
                 agent_turn_id=question.agent_turn_id,
                 reference_day=question.reference_day,
+                response_language=question.response_language,
                 model_id=question.model_id,
             )
             self.questions.put(part)
@@ -421,6 +423,12 @@ class QuestionRunner(TermLearning, NewestData):
         (one of the choices; else the default). Stopped by its asker, it is cancelled:
         what its queries were billed so far is kept on its answer."""
         runner = self.with_model(question.model_id) if question.model_id else self
+        if question.response_language is not None:
+            factory = runner.model_client
+            language = question.response_language
+            runner = replace(
+                runner, model_client=lambda: ResponseLanguageClient(factory(), language)
+            )
         stop = self.stop_of(question.project_id, question.id, question.lease)
         # Every query the question runs, on every path, billed to its answer.
         billed = Billed()

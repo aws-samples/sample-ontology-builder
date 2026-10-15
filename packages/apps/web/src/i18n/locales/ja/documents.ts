@@ -3,6 +3,8 @@ import type ko from '../ko/documents';
 
 export default {
   collection: {
+    noMatches: '条件に一致する資料がありません。',
+    rowCount: '{{count}}行',
     allSources: 'すべての根拠資料を表示',
     family: '原本系列 {{number}}',
     familyUnknown: '原本系列は未確認',

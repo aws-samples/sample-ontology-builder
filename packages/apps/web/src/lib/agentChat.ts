@@ -1,4 +1,4 @@
-import i18n from '../i18n';
+import i18n, { locale } from '../i18n';
 import { request } from './api';
 import { invocationsOf, invokeRuntime, runtimeSession } from './agentcore';
 import type { AnswerEvent, Following } from './answerStream';
@@ -124,6 +124,7 @@ export async function askAgent(
     method: 'POST',
     body: JSON.stringify({
       request_id: crypto.randomUUID(),
+      response_language: locale(),
       question: input.question,
       conversation_id: input.conversationId,
       model_id: input.modelId,

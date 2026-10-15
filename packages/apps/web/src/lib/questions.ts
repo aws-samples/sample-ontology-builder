@@ -1,3 +1,4 @@
+import { locale } from '../i18n';
 import type { Note } from './notes';
 import { request } from './api';
 
@@ -305,6 +306,7 @@ export const questionsApi = {
       method: 'POST',
       body: JSON.stringify({
         question,
+        response_language: locale(),
         conversation_id: conversationId ?? null,
         model_id: modelId ?? null,
       }),
@@ -335,6 +337,6 @@ export const questionsApi = {
   reply: (projectId: string, questionId: string, reply: ClarifyReply) =>
     request<Question>(`${chat(projectId)}/questions/${encodeURIComponent(questionId)}/reply`, {
       method: 'POST',
-      body: JSON.stringify(reply),
+      body: JSON.stringify({ ...reply, response_language: locale() }),
     }),
 };
