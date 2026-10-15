@@ -2,6 +2,7 @@
 
 import threading
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -40,6 +41,7 @@ from application.knowledge.knowledge_store import (
     publish_version,
     require_migration_artifacts,
 )
+from application.knowledge.scan_budget import ScanBudget
 from core.analysis.athena import QueryResult
 from core.knowledge.model import STORED, KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
@@ -65,13 +67,19 @@ def benchmark_tables(snapshot: KnowledgeSnapshot, case: BenchmarkCase) -> set[st
 
     if case.spec is not None:
         return set(compile_plan(snapshot, case.spec, today_is=case.as_of).reads)
+    if case.probe is not None:
+        table, sql = case.probe.sql(snapshot)
+        source = snapshot.table(table).source_id
+        return guard_sql(sql, source_columns(snapshot, source))
     base = sql_base(snapshot, case.sql, case.tables)
     source = snapshot.table(base).source_id
     return guard_sql(case.sql, source_columns(snapshot, source))
 
 
-def result_fingerprint(result: QueryResult) -> str:
+def result_fingerprint(result: QueryResult, comparison: str = "values") -> str:
     """Exact typed values; identifier strings such as 001 are never treated as numbers."""
+    if comparison == "columns_and_rows":
+        return fingerprint([result.columns, list(result.types), len(result.rows)])
     rows = []
     for row in result.rows:
         values = []
@@ -398,6 +406,7 @@ class IdentifierMigrations:
         *,
         max_scan_bytes: int,
         valid_for: timedelta = timedelta(hours=1),
+        workers: int = 1,
     ) -> MigrationVerification:
         manifest = self.manifest(project, id)
         try:
@@ -411,6 +420,18 @@ class IdentifierMigrations:
             raise IdentifierConflict("Prepare the migration candidate first")
         if len({case.id for case in cases}) != len(cases) or max_scan_bytes <= 0:
             raise ValueError("Benchmark IDs must be unique and the scan budget positive")
+        if not 1 <= workers <= 8 or (workers > 1 and any(case.probe is None for case in cases)):
+            raise ValueError("Parallel verification requires bounded probes and 1..8 workers")
+        for case in cases:
+            if sum((bool(case.sql), case.spec is not None, case.probe is not None)) != 1:
+                raise ValueError("Each benchmark must contain exactly one SQL, QuerySpec or probe")
+            if case.probe is not None and (
+                case.probe.input_bytes > 5_000_000_000
+                or case.probe.input_bytes > max_scan_bytes
+                or case.probe.checked_at < datetime.now(UTC) - timedelta(minutes=30)
+                or case.probe.checked_at > datetime.now(UTC) + timedelta(minutes=1)
+            ):
+                raise ValueError("Refresh the bounded scan plan before verification")
         with held(self.identifiers, run) as token:
             run = self.identifiers.migration(project, id)
             assert run is not None and run.candidate_version is not None
@@ -427,16 +448,13 @@ class IdentifierMigrations:
             ):
                 raise IdentifierConflict("Migration candidate not found")
             after = load_snapshot(self.artifacts, candidate)
-            results = []
-            remaining = max_scan_bytes
-            covered: set[str] = set()
+            budget = ScanBudget(max_scan_bytes)
             cases = [
                 case.model_copy(update={"as_of": case.as_of or before.created_at.date()})
                 for case in cases
             ]
-            for case in cases:
-                if bool(case.sql) == (case.spec is not None):
-                    raise ValueError("Each benchmark must contain exactly one SQL or QuerySpec")
+
+            def compare(case: BenchmarkCase) -> tuple[BenchmarkResult, set[str]]:
                 used = 0
                 try:
                     old_tables = benchmark_tables(before, case)
@@ -446,17 +464,34 @@ class IdentifierMigrations:
                         raise ValueError("The benchmark changed the tables it reads")
                     outputs = []
                     for snapshot in (before, after, before):
-                        if remaining <= 0:
+                        if workers == 1:
+                            self.identifiers.renew_migration(project, id, token)
+                        upper = (
+                            max(1, case.probe.input_bytes)
+                            if case.probe is not None
+                            else max_scan_bytes - budget.used
+                        )
+                        if upper <= 0:
                             raise ValueError("Benchmark scan budget exhausted")
-                        self.identifiers.renew_migration(project, id, token)
-                        result = execute(snapshot, case, remaining)
-                        used += result.scanned_bytes
-                        remaining -= result.scanned_bytes
-                        if remaining < 0:
+                        budget.reserve(upper)
+                        try:
+                            result = execute(snapshot, case, upper)
+                        except Exception as error:
+                            billed = getattr(error, "scanned_bytes", None)
+                            budget.finish(upper, billed)
+                            used += max(0, billed or 0)
+                            raise
+                        budget.finish(upper, result.scanned_bytes)
+                        used += max(0, result.scanned_bytes)
+                        if budget.stopped:
                             raise ValueError("Benchmark exceeded its scan budget")
+                        if case.probe is not None and len(result.rows) > 1:
+                            raise ValueError("The probe did not obey LIMIT 1")
                         outputs.append(result)
                     first, second, _ = outputs
-                    a, b, again = map(result_fingerprint, outputs)
+                    a, b, again = (
+                        result_fingerprint(result, case.comparison) for result in outputs
+                    )
                     outcome = (
                         "incomplete"
                         if any(result.truncated for result in outputs)
@@ -468,7 +503,7 @@ class IdentifierMigrations:
                         if b == case.expected_digest and case.expected_reason.strip()
                         else "changed"
                     )
-                    results.append(
+                    return (
                         BenchmarkResult(
                             case_id=case.id,
                             outcome=outcome,
@@ -477,21 +512,31 @@ class IdentifierMigrations:
                             before_rows=len(first.rows),
                             after_rows=len(second.rows),
                             scanned_bytes=used,
-                        )
+                        ),
+                        new_tables if outcome in {"equal", "expected_change"} else set(),
                     )
-                    if outcome in {"equal", "expected_change"}:
-                        covered.update(new_tables)
                 except Exception as error:
-                    # Unknown billing consumes the remainder; retry needs an explicit new budget.
-                    remaining = 0
-                    results.append(
+                    budget.stop()
+                    return (
                         BenchmarkResult(
                             case_id=case.id,
                             outcome="error",
                             scanned_bytes=used,
                             error=str(error)[:1000],
-                        )
+                        ),
+                        set(),
                     )
+
+            # held() keeps the lease alive while independent table reads run. Registry
+            # writes and the final basis check remain on the coordinator thread.
+            self.identifiers.renew_migration(project, id, token)
+            if workers == 1:
+                compared = [compare(case) for case in cases]
+            else:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    compared = list(pool.map(compare, cases))
+            results = [result for result, _ in compared]
+            covered = set().union(*(tables for _, tables in compared))
             now = datetime.now(UTC)
             report = MigrationVerification(
                 project_id=project,

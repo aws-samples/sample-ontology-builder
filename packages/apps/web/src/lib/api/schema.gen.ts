@@ -6956,6 +6956,8 @@ export interface components {
             identity_scopes?: {
                 [key: string]: string;
             };
+            /** Reference Reviews */
+            reference_reviews?: components["schemas"]["ReferenceReview"][];
             /**
              * Identifier Manifest
              * @default
@@ -8832,6 +8834,43 @@ export interface components {
             reviewed_by: string;
             /** Reviewed At */
             reviewed_at?: string | null;
+        };
+        /** ReferenceReview */
+        ReferenceReview: {
+            /** Concept */
+            concept: string;
+            /** Table */
+            table: string;
+            /** Source Id */
+            source_id: string;
+            /** Columns */
+            columns: string[];
+            /** Basis */
+            basis: string;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "unlinked" | "linked";
+            /**
+             * Scope
+             * @default
+             */
+            scope: string;
+            /** By */
+            by: string;
+            /** Reason */
+            reason: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /**
+             * Revision
+             * @default 0
+             */
+            revision: number;
         };
         /**
          * ReferencedImage

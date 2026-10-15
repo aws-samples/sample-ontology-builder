@@ -19156,6 +19156,13 @@
       "type": "object",
       "title": "Identity Scopes"
      },
+     "reference_reviews": {
+      "items": {
+       "$ref": "#/components/schemas/ReferenceReview"
+      },
+      "type": "array",
+      "title": "Reference Reviews"
+     },
      "identifier_manifest": {
       "type": "string",
       "title": "Identifier Manifest",
@@ -23213,6 +23220,88 @@
      "before"
     ],
     "title": "ReferenceResult"
+   },
+   "ReferenceReview": {
+    "properties": {
+     "concept": {
+      "type": "string",
+      "minLength": 1,
+      "title": "Concept"
+     },
+     "table": {
+      "type": "string",
+      "minLength": 1,
+      "title": "Table"
+     },
+     "source_id": {
+      "type": "string",
+      "minLength": 1,
+      "title": "Source Id"
+     },
+     "columns": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "minItems": 1,
+      "title": "Columns"
+     },
+     "basis": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Basis"
+     },
+     "outcome": {
+      "type": "string",
+      "enum": [
+       "unlinked",
+       "linked"
+      ],
+      "title": "Outcome"
+     },
+     "scope": {
+      "type": "string",
+      "title": "Scope",
+      "default": ""
+     },
+     "by": {
+      "type": "string",
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "By"
+     },
+     "reason": {
+      "type": "string",
+      "maxLength": 4000,
+      "minLength": 1,
+      "title": "Reason"
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "At"
+     },
+     "revision": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Revision",
+      "default": 0
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "concept",
+     "table",
+     "source_id",
+     "columns",
+     "basis",
+     "outcome",
+     "by",
+     "reason",
+     "at"
+    ],
+    "title": "ReferenceReview"
    },
    "ReferencedImage": {
     "properties": {

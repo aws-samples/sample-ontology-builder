@@ -36,7 +36,7 @@ from core.query.spec import Measure, QuerySpec
 @pytest.fixture
 def migration():
     artifacts, knowledge = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
-    identifiers = InMemoryIdentifierRepository()
+    identifiers = InMemoryIdentifierRepository(knowledge.source_epoch)
     table = TableKnowledge(
         id="db.users",
         source_id="s",
@@ -130,6 +130,100 @@ def test_migration_is_candidate_only_and_retries_reuse_one_candidate(migration):
     assert again.id == manifest.id and reused.version == candidate.version
     assert len(migration.knowledge.list("p")) == 2
     assert old.model_dump_json() == original
+
+
+def table_probe_case():
+    from application.knowledge.identifier_verification import TableProbe
+
+    return BenchmarkCase(
+        id="table-users",
+        title="Every physical table",
+        comparison="columns_and_rows",
+        probe=TableProbe(
+            table="db.users",
+            source_id="s",
+            database="db",
+            name="users",
+            input_bytes=20,
+            inventory_digest="a" * 64,
+            checked_at=datetime.now(UTC),
+        ),
+    )
+
+
+def test_bounded_probe_verifies_real_shape_and_covers_the_table(migration):
+    manifest, candidate = migration.prepare("p", "owner")
+    reads = []
+
+    def execute_probe(snapshot, case, budget):
+        table, sql = case.probe.sql(snapshot)
+        reads.append((snapshot.version, table, sql, budget))
+        return QueryResult(["id"], [[str(snapshot.version)]], 5, types=("varchar",))
+
+    report = migration.verify(
+        "p",
+        manifest.id,
+        [table_probe_case()],
+        "owner",
+        execute_probe,
+        max_scan_bytes=100,
+        workers=2,
+    )
+    assert report.passed and not report.uncovered_tables
+    assert [r[0] for r in reads] == [1, candidate.version, 1]
+    assert all(r[2] == 'SELECT * FROM "db"."users" LIMIT 1' and r[3] == 20 for r in reads)
+    assert migration.knowledge.pointer("p") == 1
+    assert migration.identifiers.migration("p", manifest.id).status == "verified"
+
+
+@pytest.mark.parametrize("difference", ["columns", "rows", "limit", "budget"])
+def test_probe_failure_never_grants_full_coverage(migration, difference):
+    manifest, candidate = migration.prepare("p", "owner")
+
+    def read(snapshot, case, budget):
+        changed = snapshot.version == candidate.version
+        columns = ["other"] if changed and difference == "columns" else ["id"]
+        rows = [] if changed and difference == "rows" else [["1"]]
+        if changed and difference == "limit":
+            rows.append(["2"])
+        scanned = 21 if changed and difference == "budget" else 1
+        return QueryResult(columns, rows, scanned, types=("varchar",))
+
+    report = migration.verify(
+        "p", manifest.id, [table_probe_case()], "owner", read, max_scan_bytes=100
+    )
+    assert not report.passed and report.uncovered_tables
+    assert migration.knowledge.pointer("p") == 1
+
+
+def test_a_review_decision_invalidates_an_older_migration_verification(migration):
+    from application.knowledge.knowledge_store import VersionConflict
+    from core.knowledge.reference_reviews import ReferenceReview
+
+    manifest, _ = migration.prepare("p", "owner")
+    report = migration.verify("p", manifest.id, [case()], "owner", execute, max_scan_bytes=100)
+    review = ReferenceReview(
+        concept="customer",
+        table=manifest.table_map["db.users"],
+        source_id="s",
+        columns=["id"],
+        basis="a" * 64,
+        outcome="unlinked",
+        by="owner",
+        reason="A newer source decision",
+        at=datetime.now(UTC),
+    )
+    migration.identifiers.save_reference_review("p", review, 0)
+    with pytest.raises(VersionConflict):
+        migration.promote(
+            "p",
+            manifest.id,
+            "owner",
+            "Do not overwrite the newer decision",
+            confirmed_manifest=manifest.id,
+            confirmed_verification=report.key,
+        )
+    assert migration.knowledge.pointer("p") == 1
 
 
 def test_reference_scope_policy_preserves_historical_manifest_ids(migration):

@@ -1367,8 +1367,16 @@ def _identifier_fixture() -> dict[str, Any] | None:
     from adapters.persistence.identifier_store import DynamoIdentifierRepository
     from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
     from application.knowledge.identifier_migration import IdentifierMigrations, ReferenceInventory
-    from application.knowledge.knowledge_store import publish_version
-    from core.knowledge.model import ColumnKnowledge, Concept, KnowledgeSnapshot, TableKnowledge
+    from application.knowledge.knowledge_store import load_snapshot, publish_version
+    from application.knowledge.reference_reviewing import cases_for_review
+    from core.knowledge.model import (
+        ColumnKnowledge,
+        Concept,
+        JoinKnowledge,
+        KnowledgeSnapshot,
+        TableKnowledge,
+    )
+    from core.knowledge.reference_reviews import ReferenceReview
 
     project = PROJECT + "-identifiers"
     artifacts = S3ArtifactStore(BUCKET)
@@ -1394,6 +1402,32 @@ def _identifier_fixture() -> dict[str, Any] | None:
         metrics=[],
         concepts=[Concept(name="customer", label="Customer", identifiers=["db.users.id"])],
     )
+    before.tables.extend(
+        [
+            before.tables[0].model_copy(update={"id": "db.other_users", "name": "other_users"}),
+            TableKnowledge(
+                id="db.orders",
+                source_id="source-ids",
+                database="db",
+                name="orders",
+                columns=[ColumnKnowledge(name="customer_id", type="string")],
+            ),
+        ]
+    )
+    before.concepts[0].identifiers.append("db.other_users.id")
+    before.joins = [
+        JoinKnowledge(
+            id=f"orders-{name}",
+            child_table="db.orders",
+            parent_table=f"db.{name}",
+            pairs=[("customer_id", "id")],
+            cardinality="N:1",
+            inner_safe=True,
+            parent_unique=True,
+            coverage=1,
+        )
+        for name in ("users", "other_users")
+    ]
     publish_version(artifacts, knowledge, before, origin="seed", applied="approved", replaces=None)
     service = IdentifierMigrations(
         artifacts,
@@ -1403,11 +1437,29 @@ def _identifier_fixture() -> dict[str, Any] | None:
         lambda _project: {"source-ids": "Source"},
     )
     manifest, candidate = service.prepare(project, USER)
+    [case] = cases_for_review(load_snapshot(artifacts, candidate))
+    decision = service.identifiers.save_reference_review(
+        project,
+        ReferenceReview(
+            concept=case.concept,
+            table=case.table,
+            source_id=case.source_id,
+            columns=case.columns,
+            basis=case.basis,
+            outcome="unlinked",
+            by=USER,
+            reason="Reviewed: keep independent issuers apart",
+            at=AT,
+        ),
+        0,
+    )
+    manifest, candidate = service.prepare(project, USER)
     return {
         "project": project,
         "version": candidate.version,
         "table": manifest.table_map["db.users"],
         "manifest": manifest.key,
+        "reference_review": decision.review.model_dump(mode="json"),
     }
 
 
@@ -2407,6 +2459,10 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         assert asset.table("db.users").id == info["table"]
         assert asset.concepts[0].bindings[0].identity_scope
         assert mapping_form(artifacts, version) == 5
+        if info.get("reference_review"):
+            assert asset.model_dump(mode="json").get("reference_reviews") == [
+                info["reference_review"]
+            ], "rollback must retain the reviewed-unlinked receipt"
         compiled = compile_plan(
             asset,
             QuerySpec(

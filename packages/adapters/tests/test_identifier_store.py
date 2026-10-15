@@ -46,6 +46,44 @@ def test_identical_physical_names_in_independent_sources_never_share_identity(st
     assert store.member("p", "erp", "metric", "count").id != old.id
 
 
+def test_reference_review_cas_keeps_history_and_advances_source_epoch_atomically(store):
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from core.knowledge.reference_reviews import ReferenceReview
+
+    review = ReferenceReview(
+        concept="customer",
+        table="table_" + "a" * 32,
+        source_id="s",
+        columns=["id"],
+        basis="b" * 64,
+        outcome="unlinked",
+        by="owner",
+        reason="No unique authoritative target",
+        at=datetime.now(UTC),
+    )
+    first = store.save_reference_review("p", review, 0)
+    assert first.revision == first.review.revision == 1
+    with pytest.raises(IdentifierConflict):
+        store.save_reference_review("p", review.model_copy(update={"reason": "stale"}), 0)
+    assert store.reference_reviews("p") == [first]
+    assert store.reference_reviews("other") == []
+    second = store.save_reference_review("p", review.model_copy(update={"reason": "Rechecked"}), 1)
+    assert second.revision == 2 and store.reference_reviews("p") == [second]
+    if isinstance(store, InMemoryIdentifierRepository):
+        assert store.source_epoch.read("p") == 2
+        assert store.reference_review_history == [first, second]
+    else:
+        assert DynamoKnowledgeRepository("identifiers").source_revision("p") == 2
+        assert (
+            store._get("p", f"REFERENCE_REVIEW_EVENT#{review.key}#000001")["body"]
+            == first.model_dump_json()
+        )
+        assert (
+            store._get("p", f"REFERENCE_REVIEW_EVENT#{review.key}#000002")["body"]
+            == second.model_dump_json()
+        )
+
+
 def test_renaming_retains_id_and_retires_the_old_location(store):
     before = store.table("p", "crm", "public", "users")
     changed = store.rename(before, "public", "customers")

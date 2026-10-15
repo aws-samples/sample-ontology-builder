@@ -673,6 +673,7 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
             ],
             "terms": terms,
             "edits": [],
+            "reference_reviews": [],
             "table_aliases": {
                 old: new for old, new in snapshot.table_aliases.items() if new in shown
             },
