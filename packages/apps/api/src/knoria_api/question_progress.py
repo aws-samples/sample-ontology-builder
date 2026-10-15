@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from application.questions.question_store import QuestionProgress, QuestionStatus
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.projects import Repository as ProjectRepo
-from knoria_api.questions import Questions, get_question
+from knoria_api.questions import Questions, Runner, get_question
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["questions"])
 
@@ -27,8 +27,9 @@ def get_progress(
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     questions: Questions,
+    runner: Runner,
 ) -> ProgressResult:
-    seen = get_question(project_id, question_id, principal, projects, questions)
+    seen = get_question(project_id, question_id, principal, projects, questions, runner)
     events = [] if seen.withheld else seen.progress
     return ProgressResult(
         question_id=question_id,

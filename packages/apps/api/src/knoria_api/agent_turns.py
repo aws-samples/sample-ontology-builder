@@ -12,7 +12,7 @@ from application.questions.question_intake import conversation_or_404
 from application.questions.question_store import Question
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.projects import Repository as Projects
-from knoria_api.questions import Questions, get_question
+from knoria_api.questions import Questions, Runner, get_question
 
 router = APIRouter(prefix="/projects/{project_id}/chat", tags=["agent-turns"])
 
@@ -42,9 +42,10 @@ def get_turn(
     agent: Service,
     projects: Projects,
     questions: Questions,
+    runner: Runner,
 ) -> TurnResponse:
     turn = agent.get(project_id, turn_id, principal.sub)
-    question = get_question(project_id, turn_id, principal, projects, questions)
+    question = get_question(project_id, turn_id, principal, projects, questions, runner)
     withheld = question.withheld or ("" if agent.readable(turn) else "access.narrowed")
     return TurnResponse(turn=view(turn, withheld=withheld), question=question)
 
@@ -58,11 +59,12 @@ def create_turn(
     agent: Service,
     projects: Projects,
     questions: Questions,
+    runner: Runner,
 ) -> TurnResponse:
     if not request.app.state.agent_chat:
         raise HTTPException(409, "에이전트 챗봇은 아직 기본 경로로 켜지지 않았습니다.")
     turn = agent.create(project_id, principal.sub, body)
-    return get_turn(project_id, turn.id, principal, agent, projects, questions)
+    return get_turn(project_id, turn.id, principal, agent, projects, questions, runner)
 
 
 @router.get("/conversations/{conversation_id}/turns")
@@ -90,6 +92,7 @@ def cancel_turn(
     agent: Service,
     projects: Projects,
     questions: Questions,
+    runner: Runner,
 ) -> TurnResponse:
     agent.cancel(project_id, turn_id, principal.sub)
-    return get_turn(project_id, turn_id, principal, agent, projects, questions)
+    return get_turn(project_id, turn_id, principal, agent, projects, questions, runner)

@@ -488,17 +488,20 @@ def test_a_stop_is_refused_while_stopping_is_off_and_to_anyone_but_the_asker(
 
 
 def test_an_answer_whose_reader_was_narrowed_while_it_ran_is_streamed_withheld(
-    app, client, services, connected, model, source_queries, as_user, monkeypatch
+    app, client, services, connected, model, source_queries, as_user, monkeypatch, scoped
 ):
     """The stream's answer is the question as the API serves it: held to its asker's
     scope as it is when it is read (answer_scope), not as it was when it was asked."""
     from application.projects.access import Role
+    from application.questions.answer_scope import within_scope
     from core.analysis.athena import QueryResult
+    from core.query.firewall import DataScope
 
-    table = COUNTED["measures"][0]["metric"].rsplit(".", 1)[0]
+    table = scoped(connected, COUNTED["measures"][0]["metric"].rsplit(".", 1)[0])
     app.state.projects.add_member(connected, "vera", Role.VIEWER)
     scope = f"/projects/{connected}/members/vera/scope"
-    client.put(scope, json={"tables": [table]}, headers=as_user("alice"))
+    kept = client.put(scope, json={"tables": [table]}, headers=as_user("alice"))
+    assert kept.status_code == 200, kept.text
     model.spec = COUNTED
     source_queries.result = QueryResult(["n"], [["424242"]], 0)
     # Narrowed while it is answered (after the run read its scope, before its answer is
@@ -519,6 +522,10 @@ def test_an_answer_whose_reader_was_narrowed_while_it_ran_is_streamed_withheld(
     assert said["question"] == stored(client, connected, said["question_id"], user="vera")
     kept = services.api.state.questions.get(connected, said["question_id"])
     assert kept.answer is not None and "424242" in kept.answer.model_dump_json()  # as stored
+    # Withheld for the narrowing: within the scope it was asked in, it is served.
+    names = services.api.state.question_runner.relations(connected)
+    asked_within = DataScope(tables=frozenset({table}))
+    assert within_scope(kept, asked_within, names).withheld == ""
 
 
 def test_the_stream_takes_every_field_of_intakes_question_and_passes_it_on():

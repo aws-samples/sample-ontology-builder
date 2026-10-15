@@ -18,6 +18,7 @@ from application.projects.repository import (
     Project,
     ProjectRepository,
 )
+from core.knowledge.identifiers import column_parts
 from core.knowledge.model import Language
 from core.query.firewall import DataScope
 from knoria_api.auth import CurrentPrincipal
@@ -63,10 +64,10 @@ class ProjectList(BaseModel):
 
 
 # A table as the knowledge names it: a scoped table id (table_<hex>), or a legacy id
-# (database.table); a column, either followed by its name. _checked_scope refuses a name
-# the knowledge does not hold.
+# (database.table); a column, either followed by its name, which may hold dots (a field
+# path). _checked_scope refuses a name the knowledge does not hold.
 TableName = Annotated[str, StringConstraints(pattern=r"^[\w-]+(?:\.[\w-]+)?$")]
-ColumnName = Annotated[str, StringConstraints(pattern=r"^[\w-]+(?:\.[\w-]+){1,2}$")]
+ColumnName = Annotated[str, StringConstraints(pattern=r"^[\w-]+(?:\.[\w-]+)+$")]
 
 
 class ScopeInput(BaseModel):
@@ -259,7 +260,8 @@ def _checked_scope(request: Request, project_id: str, body: ScopeInput) -> DataS
     unknown = [n for n in body.tables or [] if n.lower() not in tables]
     denied: set[str] = set()
     for name in body.denied_columns:
-        table_id, column = name.lower().rsplit(".", 1)
+        # A scoped table id holds no dot; the column after it may (a field path).
+        table_id, column = column_parts(name.lower())
         table = tables.get(table_id)
         found = (
             next((c for c in table.columns if c.name.lower() == column), None) if table else None

@@ -8,7 +8,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from application.questions.answer_scope import NARROWED, within_scope
+from application.questions import answer_scope
+from application.questions.answer_scope import NARROWED, relations
 from application.questions.conversation_state import history_of
 from application.questions.question_store import (
     AnsweredScope,
@@ -18,12 +19,40 @@ from application.questions.question_store import (
     stored_json,
 )
 from core.documents.evidence import DocumentEvidence
-from core.knowledge.model import STORED
+from core.knowledge.model import STORED, ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.query.answer import Answer, Fallthrough
 from core.query.firewall import EVERYTHING, DataScope
 
 ASKED = datetime(2026, 10, 1, tzinfo=UTC)
 SALES = "dw.sales"
+
+
+def knowledge(*tables: TableKnowledge, scoped: bool = False) -> KnowledgeSnapshot:
+    return KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=ASKED,
+        analysis_runs=[],
+        tables=list(tables),
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[],
+        **(
+            {"identifier_format": "scoped-v1", "schema_version": 3, "identifier_manifest": "m"}
+            if scoped
+            else {}
+        ),
+    )
+
+
+# Legacy knowledge names a table by its physical name: the cases below, written before
+# scoped identifiers, read it so.
+LEGACY = relations(knowledge())
+
+
+def within_scope(question: Question, scope: DataScope) -> Question:
+    return answer_scope.within_scope(question, scope, LEGACY)
 
 
 def answered(sql: str, **fields) -> Question:
@@ -543,3 +572,110 @@ def test_a_question_served_with_some_of_it_left_out_is_never_written():
             InMemoryQuestionRepository().put(copy)
     whole = within_scope(question, kept_to(SALES, "dw.secret"))
     assert whole is question and stored_json(whole)
+
+
+# Scoped knowledge: a table is named by its registry id, found from the physical name an
+# answer's SQL reads only where one table has that name.
+SALES_ID, SECRET_ID = "table_" + "a" * 32, "table_" + "b" * 32
+TWINS = ("table_" + "c" * 32, "table_" + "d" * 32)
+
+
+def table(id: str, name: str, source: str = "s", *columns: str) -> TableKnowledge:
+    return TableKnowledge(
+        id=id,
+        source_id=source,
+        database="dw",
+        name=name,
+        columns=[ColumnKnowledge(name=c, type="string") for c in columns or ("amount",)],
+    )
+
+
+SCOPED = relations(
+    knowledge(
+        table(SALES_ID, "sales", "s", "amount", "qty", "payload.id"),
+        table(SECRET_ID, "secret"),
+        # Two sources hold a table of one name: the SQL names neither once.
+        table(TWINS[0], "twin", "s"),
+        table(TWINS[1], "twin", "t"),
+        scoped=True,
+    )
+)
+
+
+@pytest.mark.parametrize(
+    ("sql", "scope", "shown"),
+    [
+        (f"SELECT sum(amount) FROM {SALES}", kept_to(SALES_ID), True),
+        ('SELECT sum(amount) FROM "DW"."Sales"', kept_to(SALES_ID), True),
+        ("SELECT sum(amount) FROM dw.secret", kept_to(SALES_ID), False),
+        (
+            f"SELECT s.amount FROM {SALES} s JOIN dw.secret u ON s.amount = u.amount",
+            kept_to(SALES_ID),
+            False,
+        ),
+        (f"SELECT sum(amount) FROM {SALES}", kept_to(SALES_ID, SECRET_ID), True),
+        # A column denied: named, or read by a star; a count of rows reads none.
+        (
+            f"SELECT sum(amount) FROM {SALES}",
+            kept_to(SALES_ID, denied=(f"{SALES_ID}.amount",)),
+            False,
+        ),
+        (f"SELECT * FROM {SALES}", kept_to(SALES_ID, denied=(f"{SALES_ID}.amount",)), False),
+        (f"SELECT count(*) FROM {SALES}", kept_to(SALES_ID, denied=(f"{SALES_ID}.amount",)), True),
+        (f"SELECT * FROM {SALES}", kept_to(SALES_ID, no_star=(SALES_ID,)), False),
+        # A column whose name holds a dot (a field path) is of the scoped table before it.
+        (
+            f'SELECT "payload.id" FROM {SALES}',
+            kept_to(SALES_ID, denied=(f"{SALES_ID}.payload.id",)),
+            False,
+        ),
+        (
+            f"SELECT sum(qty) FROM {SALES}",
+            kept_to(SALES_ID, denied=(f"{SALES_ID}.payload.id",)),
+            True,
+        ),
+        # Fail closed: a relation the knowledge does not name, or names twice, is read as
+        # outside every scope, even one listing it by name or listing both tables.
+        ("SELECT amount FROM dw.unknown", kept_to(SALES_ID, "dw.unknown"), False),
+        ("SELECT amount FROM dw.twin", kept_to(*TWINS), False),
+        # Its physical name is no scoped table's id.
+        (f"SELECT sum(amount) FROM {SALES}", kept_to(SALES), False),
+    ],
+)
+def test_scoped_knowledge_reads_an_answers_tables_by_their_ids(sql, scope, shown):
+    served = answer_scope.within_scope(answered(sql), scope, SCOPED)
+    assert (served.withheld == "") is shown
+    assert (served.answer is not None) is shown
+
+
+def test_no_knowledge_names_no_table_and_withholds_every_sql_answer():
+    nothing = relations(None)
+    served = answer_scope.within_scope(
+        answered(f"SELECT sum(amount) FROM {SALES}"), kept_to(SALES), nothing
+    )
+    assert served.withheld == NARROWED
+
+
+def test_a_question_with_no_sql_reads_no_knowledge():
+    def never():
+        raise AssertionError("no relation to name")
+
+    greeting = answered("").model_copy(update={"answered_within": AnsweredScope(tables=[SALES_ID])})
+    assert (
+        answer_scope.within_scope(greeting, kept_to(SALES_ID), answer_scope.lazily(never)).withheld
+        == ""
+    )
+
+
+def test_a_scoped_column_denied_since_is_of_its_table_however_many_dots_it_holds():
+    """_covers: a column denied now, of a table the earlier scope could read, narrows it."""
+    made = answered("").model_copy(
+        update={
+            "answer": None,
+            "error": "실패",
+            "answered_within": AnsweredScope(tables=[SALES_ID]),
+        }
+    )
+    denied = kept_to(SALES_ID, denied=(f"{SALES_ID}.payload.id",))
+    assert answer_scope.within_scope(made, denied, SCOPED).withheld == NARROWED
+    assert answer_scope.within_scope(made, kept_to(SALES_ID), SCOPED).withheld == ""

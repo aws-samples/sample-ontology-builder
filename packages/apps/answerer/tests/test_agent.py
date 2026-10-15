@@ -1069,12 +1069,13 @@ def test_every_page_of_one_read_is_within_the_one_scope(
 
 
 def test_a_data_question_reaches_the_model_within_the_scope_its_turn_records(
-    app, client, as_user, connected, enabled, model, monkeypatch
+    app, client, as_user, connected, enabled, model, monkeypatch, scoped
 ):
-    from application.questions.answer_scope import within_scope
+    from application.questions.answer_scope import NARROWED, within_scope
+    from core.query.evaluate import read_only_tables
 
     model.spec = COUNTED  # reads the one table bob is not kept to
-    kept = DataScope(tables=frozenset({"game_dw.user_mst"}))
+    kept = DataScope(tables=frozenset({scoped(connected, "game_dw.user_mst")}))
     turn_id = member(app, client, as_user, connected, kept)
 
     async def answered(result):
@@ -1099,8 +1100,14 @@ def test_a_data_question_reaches_the_model_within_the_scope_its_turn_records(
     assert stored.answered_within is not None and stored.answered_within.tables is None
     # What the model read of it is what the scope the turn records lets it read.
     assert turn.scope.as_scope() == kept
-    held = within_scope(stored, kept)
-    assert held.withheld
+    names = app.state.question_runner.relations(connected)
+    held = within_scope(stored, kept, names)
+    # Withheld for what it read: each table its SQL read is one the knowledge names once,
+    # and the sales table is not one bob is kept to (not a name left unresolved).
+    read = {names(relation) for relation in read_only_tables(stored.answer.sql)}
+    assert None not in read and scoped(connected, "game_dw.sales_txn") in read
+    assert not read <= kept.tables
+    assert held.withheld == NARROWED
     (result,) = tool_results(routing.requests)
     assert polls and result.get("withheld") == held.withheld
     assert "sales_txn" not in json.dumps(result, ensure_ascii=False)

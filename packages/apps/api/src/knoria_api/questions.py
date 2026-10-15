@@ -10,6 +10,7 @@ version by an editor.
 """
 
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -19,7 +20,7 @@ from pydantic import BaseModel
 from application.analysis.deadlines import START_FAILED
 from application.projects.access import Role, require
 from application.projects.repository import ProjectRepository
-from application.questions.answer_scope import within_scope
+from application.questions.answer_scope import Relations, within_scope
 from application.questions.fallthroughs import FallthroughReport, report
 from application.questions.local_time import LOCAL_ZONE
 from application.questions.question_intake import (
@@ -97,15 +98,30 @@ router = APIRouter(prefix="/projects/{project_id}", tags=["questions"])
 _NARROWED = "이 답이 읽은 데이터를 지금 권한으로는 볼 수 없습니다."
 
 
-def _seen(projects: ProjectRepository, user: str, question: Question) -> Question:
-    """The question as `user` may see it now: held to their scope as it is (answer_scope).
-    Every question a route here returns is."""
-    return within_scope(question, projects.scope_of(question.project_id, user))
+def _seen(
+    projects: ProjectRepository,
+    relations: Callable[[str], Relations],
+    user: str,
+    question: Question,
+) -> Question:
+    """The question as `user` may see it now: held to their scope as it is (answer_scope),
+    the tables its SQL read named as the project's knowledge names them. Every question a
+    route here returns is."""
+    return within_scope(
+        question,
+        projects.scope_of(question.project_id, user),
+        relations(question.project_id),
+    )
 
 
-def _whole(projects: ProjectRepository, user: str, question: Question) -> Question:
+def _whole(
+    projects: ProjectRepository,
+    relations: Callable[[str], Relations],
+    user: str,
+    question: Question,
+) -> Question:
     """The question, when `user` may still see its answer; else refused (403)."""
-    if _seen(projects, user, question).withheld:
+    if _seen(projects, relations, user, question).withheld:
         raise HTTPException(403, _NARROWED)
     return question
 
@@ -145,11 +161,14 @@ def conversation_questions(
     projects: ProjectRepo,
     conversations: Conversations,
     questions: Questions,
+    runner: Runner,
 ) -> QuestionList:
     require(projects, project_id, principal.sub, Role.VIEWER)
     conversation_or_404(conversations, project_id, conversation_id, principal.sub)
     held = questions.in_conversation(project_id, conversation_id)
-    return QuestionList(questions=[_seen(projects, principal.sub, q) for q in held])
+    return QuestionList(
+        questions=[_seen(projects, runner.relations, principal.sub, q) for q in held]
+    )
 
 
 @router.post("/questions", status_code=202)
@@ -178,7 +197,7 @@ def ask(
     )
     if question.status != "running":
         return question  # a greeting or a thanks, replied to
-    return _seen(projects, principal.sub, _start(questions, starter, question))
+    return _seen(projects, runner.relations, principal.sub, _start(questions, starter, question))
 
 
 @router.post("/questions/{question_id}/reply", status_code=202)
@@ -207,8 +226,9 @@ def reply(
         principal.sub,
         body,
         runner.pick(body.model_id).model_id if body.model_id else "",
+        names=runner.relations(project_id),
     )
-    return _seen(projects, principal.sub, _start(questions, starter, again))
+    return _seen(projects, runner.relations, principal.sub, _start(questions, starter, again))
 
 
 class QuestionOptions(BaseModel):
@@ -245,13 +265,14 @@ def cancel(
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     questions: Questions,
+    runner: Runner,
 ) -> Question:
     """Stop a question while it is answered (cancel_question): its asker, or an owner.
     Answered or ended already, it is returned as it is."""
     if not request.app.state.stop_questions:
         raise HTTPException(409, "질문 중지가 아직 켜지지 않았습니다.")
     stopped = cancel_question(projects, questions, project_id, question_id, principal.sub)
-    return _seen(projects, principal.sub, stopped)
+    return _seen(projects, runner.relations, principal.sub, stopped)
 
 
 class RememberInput(BaseModel):
@@ -273,7 +294,7 @@ def remember(
     question = questions.get(project_id, question_id)
     if question is None or question.asked_by != principal.sub:
         raise HTTPException(404, "질문을 찾을 수 없습니다.")
-    seen = _seen(projects, principal.sub, question)
+    seen = _seen(projects, runner.relations, principal.sub, question)
     if seen.withheld:
         raise HTTPException(403, _NARROWED)
     # Confirmed as its asker is served it (answer_scope): an assumption made within a
@@ -284,7 +305,7 @@ def remember(
     if not 0 <= body.assumption < len(assumed):
         raise HTTPException(422, "없는 판단입니다.")
     if body.assumption in question.remembered:
-        return _seen(projects, principal.sub, question)
+        return _seen(projects, runner.relations, principal.sub, question)
     snapshot = runner.snapshot(project_id)
     term = term_from_assumption(
         assumed[body.assumption],
@@ -309,7 +330,10 @@ def remember(
         ),
     )
     return _seen(
-        projects, principal.sub, remembered or questions.get(project_id, question_id) or question
+        projects,
+        runner.relations,
+        principal.sub,
+        remembered or questions.get(project_id, question_id) or question,
     )
 
 
@@ -321,6 +345,7 @@ def compare(
     projects: ProjectRepo,
     questions: Questions,
     starter: Starter,
+    runner: Runner,
 ) -> Question:
     """Answer an answered question through Ontop as well, to see the two engines side by side."""
     require(projects, project_id, principal.sub, Role.VIEWER)
@@ -329,9 +354,9 @@ def compare(
         raise HTTPException(404, "질문을 찾을 수 없습니다.")
     if question.status != "answered":
         raise HTTPException(409, "답이 나온 질문만 비교할 수 있습니다.")
-    question = _whole(projects, principal.sub, question)
+    question = _whole(projects, runner.relations, principal.sub, question)
     if comparing(question):
-        return _seen(projects, principal.sub, question)
+        return _seen(projects, runner.relations, principal.sub, question)
     asked = OntopRun(status="running", started_at=datetime.now(UTC))
     running = update(
         questions,
@@ -340,7 +365,12 @@ def compare(
         lambda q: None if comparing(q) else q.model_copy(update={"ontop": asked}),
     )
     if running is None:
-        return _seen(projects, principal.sub, questions.get(project_id, question_id) or question)
+        return _seen(
+            projects,
+            runner.relations,
+            principal.sub,
+            questions.get(project_id, question_id) or question,
+        )
     try:
         starter.compare(running)
     except Exception:
@@ -348,7 +378,9 @@ def compare(
         failed = OntopRun(status="failed", message=START_FAILED)
         update(questions, project_id, question_id, lambda q: q.model_copy(update={"ontop": failed}))
         raise
-    return _seen(projects, principal.sub, questions.get(project_id, question_id) or running)
+    return _seen(
+        projects, runner.relations, principal.sub, questions.get(project_id, question_id) or running
+    )
 
 
 @router.post("/questions/{question_id}/verify")
@@ -370,7 +402,7 @@ def verify(
     if question.status != "answered" or found is None or not found.sql:
         raise HTTPException(409, "SQL로 답한 질문만 예시로 남깁니다.")
     if question.verified_id:
-        return _seen(projects, principal.sub, question)
+        return _seen(projects, runner.relations, principal.sub, question)
     try:
         tables = sorted(read_only_tables(found.sql))
     except NotReadOnly as error:
@@ -395,7 +427,10 @@ def verify(
         lambda q: None if q.verified_id else q.model_copy(update={"verified_id": kept.id}),
     )
     return _seen(
-        projects, principal.sub, confirmed or questions.get(project_id, question_id) or question
+        projects,
+        runner.relations,
+        principal.sub,
+        confirmed or questions.get(project_id, question_id) or question,
     )
 
 
@@ -460,9 +495,10 @@ def get_question(
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     questions: Questions,
+    runner: Runner,
 ) -> Question:
     require(projects, project_id, principal.sub, Role.VIEWER)
     question = questions.get(project_id, question_id)
     if question is None or question.asked_by != principal.sub:
         raise HTTPException(404, "질문을 찾을 수 없습니다.")
-    return _seen(projects, principal.sub, question)
+    return _seen(projects, runner.relations, principal.sub, question)

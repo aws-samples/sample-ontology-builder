@@ -14,6 +14,7 @@ from application.documents.document_store import (
 from application.knowledge.change_store import InMemoryChangeRepository, new_change_set
 from application.knowledge.chat_store import InMemoryChatRepository, load_transcript
 from application.projects.repository import InMemoryProjectRepository, Project
+from application.questions.answer_scope import relations
 from application.questions.question_store import InMemoryQuestionRepository
 from core.documents.model import Document, DocumentAnalysis
 from core.knowledge.edit import TermAdd
@@ -131,6 +132,7 @@ def services():
         artifacts=InMemoryArtifactStore(),
         files=InMemoryDocumentFiles(),
         snapshot=lambda project_id, user: SNAPSHOT,
+        relations=lambda project_id: relations(SNAPSHOT),
         measurer=measurer,
         model_id="m",
         region="ap-northeast-2",

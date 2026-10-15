@@ -92,7 +92,7 @@ def _dispatch(
         raise Refused(409, "턴이 중지되어 질문을 시작하지 않았습니다.")
     if q.status == "running" and q.started_at is None:
         q = _start(questions, starter, q)
-    return _seen(projects, principal.sub, q)
+    return _seen(projects, agent.service.relations, principal.sub, q)
 
 
 @router.post("/questions", status_code=202)
@@ -157,5 +157,6 @@ def reply(
         again_id=call.question_id,
         agent_turn_id=agent.turn.id,
         reference_day=agent.turn.reference_day,
+        names=agent.service.relations(project_id),
     )
     return _dispatch(q, agent, principal, projects, questions, starter)

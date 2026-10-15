@@ -112,6 +112,7 @@ def services() -> Services:
         artifacts=artifacts,
         files=S3DocumentFiles(settings.document_bucket),
         snapshot=runner.snapshot,
+        relations=runner.relations,
         measurer=_measurer(runner, settings.question_function_name),
         model_id=settings.llm_model_id,
         region=REGION,
