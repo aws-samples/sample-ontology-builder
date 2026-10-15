@@ -8,6 +8,7 @@ import boto3
 from adapters.warehouse.athena_glue import _table
 from adapters.warehouse.inventory import inventory
 from core.knowledge.proposal_identity import fingerprint
+from core.sources.athena_glue import DEFAULT_CATALOG
 from core.sources.catalog import Catalog, Table
 
 RUNS_AS = {"current_probe_inventory": ("worker",)}
@@ -32,8 +33,12 @@ def _check(storage: dict[str, Any], format: str) -> None:
         raise ValueError("Multiple storage locations require a separate bounded plan")
 
 
-def current_probe_inventory(session: boto3.Session, allowed: list[Table]) -> dict[str, Any]:
+def current_probe_inventory(
+    session: boto3.Session, allowed: list[Table], *, catalog: str
+) -> dict[str, Any]:
     """Captured tables authorize names only; no captured location or type is used."""
+    if catalog != DEFAULT_CATALOG:
+        raise ValueError("Bounded probes require the source's default Glue catalog")
     glue = session.client("glue")
     fresh, sized, descriptors = [], [], {}
     for name in allowed:
@@ -69,6 +74,7 @@ def current_probe_inventory(session: boto3.Session, allowed: list[Table]) -> dic
                 if partition_table.storage_format != table.storage_format:
                     raise ValueError("Partition format differs from the current table format")
         descriptor = {
+            "athena_catalog": catalog,
             "table": _descriptor(raw),
             "partitions": [
                 {"values": part["Values"], **_descriptor(part)}
@@ -83,6 +89,7 @@ def current_probe_inventory(session: boto3.Session, allowed: list[Table]) -> dic
         sized.append(inventory(session, table, parts))
     return {
         "current_glue": True,
+        "athena_catalog": catalog,
         "catalog": Catalog(
             captured_at=datetime.now(UTC),
             databases=sorted({table.database for table in fresh}),

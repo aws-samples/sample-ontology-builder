@@ -69,7 +69,12 @@ class Warehouse:
 @pytest.fixture
 def pipeline(monkeypatch):
     warehouse = Warehouse()
-    source = SimpleNamespace(id="s", project_id="p", capture=SimpleNamespace(catalog_key="old"))
+    source = SimpleNamespace(
+        id="s",
+        project_id="p",
+        capture=SimpleNamespace(catalog_key="old"),
+        config=source_store.CsvConfig(glue_database="db", tables=[]),
+    )
     sources = SimpleNamespace(list=lambda _: [source], get=lambda *_: source)
     captured = Catalog(
         captured_at=datetime.now(UTC),
@@ -108,6 +113,11 @@ def pipeline(monkeypatch):
         ],
     )
     monkeypatch.setattr(analysis_worker, "_questions", lambda: runner)
+    monkeypatch.setattr(
+        analysis_worker,
+        "get_settings",
+        lambda: SimpleNamespace(csv_workgroup="test", csv_query_output="s3://results/"),
+    )
     monkeypatch.setattr(source_store, "load_catalog", lambda *_: captured)
     monkeypatch.setattr(source_access, "session_for", lambda _: warehouse)
     monkeypatch.setattr(knoria_ops, "deployed_function", lambda _: "worker")
@@ -169,3 +179,56 @@ def test_unsupported_current_format_and_tables_outside_capture_are_refused(pipel
     warehouse.raw["StorageDescriptor"]["InputFormat"] = "SymlinkTextInputFormat"
     with pytest.raises(ValueError, match="format"):
         ops.make_probe_plan(None, migrations, snapshot)
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"catalog": "remote-warehouse"},
+        {"table_bucket": "test-tables"},
+    ],
+)
+def test_nondefault_execution_catalog_is_refused_before_default_glue_is_read(pipeline, config):
+    from core.sources.athena_glue import AthenaGlueConfig
+
+    warehouse, migrations, snapshot = pipeline
+    source = migrations.inventory.sources.list("p")[0]
+    source.config = AthenaGlueConfig(
+        role_arn="arn:aws:iam::123456789012:role/test",
+        region="ap-northeast-2",
+        databases=["db"],
+        workgroup="test",
+        output_location="s3://results/",
+        **config,
+    )
+    with pytest.raises(ValueError, match="default Glue catalog"):
+        ops.make_probe_plan(None, migrations, snapshot)
+    assert warehouse.calls == []
+
+
+def test_catalog_change_after_plan_is_rejected_by_the_query_worker(pipeline, monkeypatch):
+    from core.sources.athena_glue import AthenaGlueConfig
+
+    _, migrations, snapshot = pipeline
+    plan = ops.make_probe_plan(None, migrations, snapshot)
+    assert plan.ready
+    source = migrations.inventory.sources.list("p")[0]
+    source.config = AthenaGlueConfig(
+        role_arn="arn:aws:iam::123456789012:role/test",
+        region="ap-northeast-2",
+        databases=["db"],
+        workgroup="test",
+        output_location="s3://results/",
+        catalog="remote-warehouse",
+    )
+    monkeypatch.setattr(analysis_worker, "source_query", lambda *_: pytest.fail("Query started"))
+    result = analysis_worker._source_query(
+        {
+            "project_id": "p",
+            "source_id": "s",
+            "sql": 'SELECT * FROM "db"."events" LIMIT 1',
+            "expected_catalog": "AwsDataCatalog",
+        }
+    )
+    assert "catalog changed" in result["failed"]
+    assert result["billing_known"] and result["scanned_bytes"] == 0

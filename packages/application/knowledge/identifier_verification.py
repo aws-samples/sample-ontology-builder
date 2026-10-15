@@ -10,7 +10,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from core.query.spec import QuerySpec
 
-BOUNDED_TABLE_PROBES = 3
+BOUNDED_TABLE_PROBES = 4
 
 
 class TableProbe(BaseModel):

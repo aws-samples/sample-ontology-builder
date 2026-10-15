@@ -65,7 +65,7 @@ def deployed_capabilities(
         and constant(
             "packages/application/knowledge/identifier_verification.py", "BOUNDED_TABLE_PROBES"
         )
-        != 3
+        != 4
     ):
         raise RuntimeError("범위를 고정한 전수 검증 코드를 먼저 배포하세요.")
     if (

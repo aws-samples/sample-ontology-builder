@@ -477,11 +477,15 @@ class IdentifierMigrations:
                             result = execute(snapshot, case, upper)
                         except Exception as error:
                             billed = getattr(error, "scanned_bytes", None)
-                            budget.finish(upper, billed)
+                            budget.finish(
+                                upper, billed, known=getattr(error, "billing_known", False) is True
+                            )
                             used += max(0, billed or 0)
                             raise
-                        budget.finish(upper, result.scanned_bytes)
+                        budget.finish(upper, result.scanned_bytes, known=result.billing_known)
                         used += max(0, result.scanned_bytes)
+                        if not result.billing_known:
+                            raise ValueError("Query scan usage is not confirmed")
                         if not 0 <= result.scanned_bytes <= upper:
                             raise ValueError("Query exceeded its reserved scan allowance")
                         if budget.stopped:

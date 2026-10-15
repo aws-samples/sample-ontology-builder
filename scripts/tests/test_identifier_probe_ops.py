@@ -104,7 +104,7 @@ def test_probe_executor_resolves_and_caps_each_query_without_active_pointer_chan
     migrations = SimpleNamespace(inventory=inventory)
     seen = []
 
-    def worker(_name, _cap):
+    def worker(_name, _cap, **kwargs):
         def factory(found, consume, cap):
             def execute(sql):
                 seen.append((found.id, cap, sql))
@@ -124,8 +124,8 @@ def test_probe_executor_resolves_and_caps_each_query_without_active_pointer_chan
     assert seen == [("s", 100, 'SELECT * FROM "db"."events" LIMIT 1')]
 
 
-def test_bounded_verification_requires_the_reservation_fix_to_be_deployed(monkeypatch):
-    version = 1
+def test_bounded_verification_requires_the_current_worker_contract(monkeypatch):
+    version = 3
     monkeypatch.setattr(deployed_commit, "deployed", lambda: "running")
 
     def source(command, **_):
@@ -141,7 +141,7 @@ def test_bounded_verification_requires_the_reservation_fix_to_be_deployed(monkey
     monkeypatch.setattr(identifier_migrate.subprocess, "run", source)
     with pytest.raises(RuntimeError, match="먼저 배포"):
         identifier_migrate.deployed_capabilities(writer=False, bounded=True)
-    version = 3
+    version = 4
     identifier_migrate.deployed_capabilities(writer=False, bounded=True)
 
 
@@ -164,7 +164,7 @@ def test_probe_accounting_distinguishes_local_refusal_terminal_failure_and_lost_
         None, None, None, None, None, None, SimpleNamespace(list=lambda _: [source])
     )
 
-    def worker(*_):
+    def worker(*_, **kwargs):
         def factory(*_):
             def run(sql):
                 if failure == "sql":

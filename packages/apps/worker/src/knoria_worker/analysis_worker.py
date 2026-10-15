@@ -923,7 +923,9 @@ def _source_probe_inventory(event: dict[str, Any]) -> dict[str, Any]:
     ):
         return {"failed": "Probe inputs must be explicit tables of this source"}
     return current_probe_inventory(
-        session_for(source), [allowed[name] for name in sorted(requested)]
+        session_for(source),
+        [allowed[name] for name in sorted(requested)],
+        catalog=target_for(source, get_settings()).catalog,
     )
 
 
@@ -1122,6 +1124,11 @@ def _source_query(event: dict[str, Any]) -> dict[str, Any]:
         }
     asking = event.get("question_id")
     try:
+        if (
+            event.get("expected_catalog") is not None
+            and target_for(source, get_settings()).catalog != event["expected_catalog"]
+        ):
+            raise ValueError("Source catalog changed after the bounded input review")
         guard_sql(event["sql"], source_columns(runner.snapshot(project_id), source_id))
         query = source_query(
             source,
@@ -1161,6 +1168,7 @@ def _source_query(event: dict[str, Any]) -> dict[str, Any]:
         "scanned_bytes": result.scanned_bytes,
         "truncated": result.truncated,
         "types": list(result.types),
+        "billing_known": result.billing_known,
     }
 
 
