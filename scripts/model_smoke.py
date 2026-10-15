@@ -494,6 +494,52 @@ def agent_streamed(client: Any, model_id: str) -> Any:
     )
 
 
+def agent_turn_in(language: str) -> Callable[[Any, str], Any]:
+    """The agent's call with the screen's chosen reply language (core.response_language):
+    its instruction joins the system prompt of the same request."""
+
+    def run(client: Any, model_id: str) -> Any:
+        from adapters.models.agent_chat import ClaudeAgentModel
+
+        asked = "이 프로젝트에 어떤 지표가 있는지 알려줘."
+        model = ClaudeAgentModel((model_id,), client=client).with_language(language)
+        return asyncio.run(
+            model.complete(
+                model_id, [{"role": "user", "content": [{"text": asked}]}], agent_tools(), 512
+            )
+        )
+
+    return run
+
+
+def agent_streamed_in(language: str) -> Callable[[Any, str], Any]:
+    """The first-screen stream with the screen's chosen reply language."""
+
+    def run(client: Any, model_id: str) -> Any:
+        from adapters.models.agent_streaming import StreamingClaudeAgentModel
+
+        async def text_seen(_: str) -> None:
+            pass
+
+        model = StreamingClaudeAgentModel((model_id,), client=client).with_language(language)
+        return asyncio.run(
+            model.stream(
+                model_id,
+                [
+                    {
+                        "role": "user",
+                        "content": [{"text": "이 프로젝트에 어떤 지표가 있는지 알려줘."}],
+                    }
+                ],
+                agent_tools(),
+                512,
+                text_seen,
+            )
+        )
+
+    return run
+
+
 # A definition question whose word two metrics come close to, after the agent read them:
 # the turn its own clarification is asked in (agent_choices).
 AU_METRICS = {
@@ -699,6 +745,14 @@ def paths(model: str) -> list[Path]:
         ),
         Path("agent_chat.complete", agent_turn, agent_tool_input),
         Path("agent_chat.stream", agent_streamed, agent_tool_input, retry=False, streaming=True),
+        Path("agent_chat.complete (en)", agent_turn_in("en"), agent_tool_input),
+        Path(
+            "agent_chat.stream (ja)",
+            agent_streamed_in("ja"),
+            agent_tool_input,
+            retry=False,
+            streaming=True,
+        ),
         # Which tool it asks back with is the model's choice: on 2026-10-15 Sonnet 5.5
         # read the metrics again before clarifying (twice in a day). One more sample, said
         # in the notes, as the other paths take; a clarify never chosen still fails.
