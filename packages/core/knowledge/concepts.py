@@ -26,6 +26,7 @@ from core.knowledge.identifiers import binding_key, column_parts, independent_sc
 from core.knowledge.model import (
     ConceptBinding,
     ConceptRelation,
+    JoinKnowledge,
     KnowledgeSnapshot,
     TableKnowledge,
 )
@@ -90,9 +91,50 @@ def _label(table: TableKnowledge, columns: list[str]) -> str:
     return " · ".join(named.get(c, c) for c in columns)
 
 
+def _key_type(value: str) -> str:
+    """Types with the same IRI key spelling; never equate numeric and textual keys."""
+    value = "".join(value.lower().split())
+    if value in {"string", "varchar"} or value.startswith("varchar("):
+        return "text"
+    if value in {"tinyint", "smallint", "int", "integer", "bigint"}:
+        return "integer"
+    if value.startswith(("array", "map", "struct", "row")):
+        return ""
+    return value
+
+
+def _verified_reference(
+    join: JoinKnowledge, tables: dict[str, TableKnowledge], parent_key: list[str]
+) -> bool:
+    child, parent = tables.get(join.child_table), tables.get(join.parent_table)
+    if (
+        child is None
+        or parent is None
+        or child.source_id != parent.source_id
+        or not child.source_id
+        or join.parent_unique is not True
+        or join.coverage is None
+        or not 0 < join.coverage <= 1
+        or len(join.pairs) != len(parent_key)
+        or len({c for c, _ in join.pairs}) != len(parent_key)
+        or len({p for _, p in join.pairs}) != len(parent_key)
+    ):
+        return False
+    child_types = {c.name: _key_type(c.type) for c in child.columns}
+    parent_types = {c.name: _key_type(c.type) for c in parent.columns}
+    return all(child_types.get(c) and child_types[c] == parent_types.get(p) for c, p in join.pairs)
+
+
+def _scope(snapshot: KnowledgeSnapshot, concept: str, table: str, columns: list[str]) -> str:
+    return snapshot.identity_scopes.get(binding_key(concept, table, columns)) or independent_scope(
+        snapshot.project_id, concept, table, columns
+    )
+
+
 def derive_concepts(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
     tables = {t.id: t for t in snapshot.tables}
     concepts = {c.name: c for c in snapshot.concepts}
+    scoped = snapshot.identifier_format == "scoped-v1"
     claimed = claims(snapshot)
     spread = Counter(name for name, _ in claimed)
 
@@ -113,6 +155,11 @@ def derive_concepts(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
 
     # References the measured joins show: into a table the concept is the identity of.
     measured: dict[tuple[str, str, tuple[str, ...]], ConceptBinding] = {}
+    reference_options: dict[tuple[str, str, frozenset[str]], list[tuple[ConceptBinding, str]]] = (
+        defaultdict(list)
+    )
+    reference_scopes: dict[str, str] = {}
+    reference_problems: dict[str, list[str]] = defaultdict(list)
     for join in sorted(snapshot.joins, key=lambda j: (-(j.coverage or 0), j.id)):
         if join.parent_conditions or join.parent_table not in identity:
             continue
@@ -123,14 +170,43 @@ def derive_concepts(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
         if identity.get(join.child_table, (None,))[0] == name:
             continue  # the same instances, recorded twice
         columns = [child_of[p] for p in parent_key]
+        binding = ConceptBinding(
+            table=join.child_table, columns=columns, join=join.id, coverage=join.coverage
+        )
+        if scoped:
+            if not _verified_reference(join, tables, parent_key):
+                continue
+            reference_options[(name, join.child_table, frozenset(columns))].append(
+                (binding, _scope(snapshot, name, join.parent_table, parent_key))
+            )
+            continue
         # Two joins into tables of the same concept name the same reference; the one
-        # that found more of its parents speaks for it.
+        # that found more of its parents speaks for it in the legacy namespace.
         measured.setdefault(
             (name, join.child_table, tuple(columns)),
-            ConceptBinding(
-                table=join.child_table, columns=columns, join=join.id, coverage=join.coverage
-            ),
+            binding,
         )
+    for (name, table, _), options in reference_options.items():
+        # A reviewed reference scope can select its issuer. Without that decision,
+        # measured joins may only agree on the same issuer AND ordered key.
+        selected = [
+            (binding, scope)
+            for binding, scope in options
+            if snapshot.identity_scopes.get(binding_key(name, table, binding.columns)) == scope
+        ]
+        choices = selected or options
+        targets = {(scope, tuple(binding.columns)) for binding, scope in choices}
+        binding, scope = choices[0]
+        if len(targets) != 1:
+            binding = binding.model_copy(update={"aligned": False, "join": None})
+            reference_problems[name].append(
+                f"{tables[table].database}.{tables[table].name}의 "
+                f"({', '.join(binding.columns)}) 참조가 여러 대상 개체 범위로 이어져 "
+                "자동으로 연결하지 않았습니다."
+            )
+        else:
+            reference_scopes[binding_key(name, table, binding.columns)] = scope
+        measured[(name, table, tuple(binding.columns))] = binding
     for (name, _, _), binding in measured.items():
         bindings[name].append(binding)
     # A column in a measured reference to one concept can still name another on its own
@@ -154,19 +230,20 @@ def derive_concepts(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
         mine = bindings.get(name, [])
         sizes = Counter(len(b.columns) for b in mine if b.identity)
         key_size = min(sizes, key=lambda n: (-sizes[n], n)) if sizes else 1
-        problems = []
+        problems = list(reference_problems[name])
         aligned = []
         for binding in mine:
-            scoped = snapshot.identifier_format == "scoped-v1"
-            fits = scoped or len(binding.columns) == key_size
+            fits = binding.aligned and (scoped or len(binding.columns) == key_size)
             scope = ""
             if scoped:
                 key = binding_key(name, binding.table, binding.columns)
-                scope = snapshot.identity_scopes.get(key) or independent_scope(
-                    snapshot.project_id, name, binding.table, binding.columns
+                scope = (
+                    snapshot.identity_scopes.get(key)
+                    or reference_scopes.get(key)
+                    or _scope(snapshot, name, binding.table, binding.columns)
                 )
             aligned.append(binding.model_copy(update={"aligned": fits, "identity_scope": scope}))
-            if not fits:
+            if not fits and not scoped:
                 problems.append(
                     f"{binding.table}의 ({', '.join(binding.columns)})는 컬럼 "
                     f"{len(binding.columns)}개로 가리켜, 컬럼 {key_size}개로 식별하는 "
