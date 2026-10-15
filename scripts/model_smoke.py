@@ -699,13 +699,10 @@ def paths(model: str) -> list[Path]:
         ),
         Path("agent_chat.complete", agent_turn, agent_tool_input),
         Path("agent_chat.stream", agent_streamed, agent_tool_input, retry=False, streaming=True),
-        Path(
-            "agent_chat.clarify",
-            agent_clarified,
-            agent_clarify_input,
-            retry=False,
-            streaming=True,
-        ),
+        # Which tool it asks back with is the model's choice: on 2026-10-15 Sonnet 5.5
+        # read the metrics again before clarifying (twice in a day). One more sample, said
+        # in the notes, as the other paths take; a clarify never chosen still fails.
+        Path("agent_chat.clarify", agent_clarified, agent_clarify_input, streaming=True),
         Path(
             "pages.analyze_page",
             lambda c, m: pages.analyze_page(segment, png(), c.converse, m),
