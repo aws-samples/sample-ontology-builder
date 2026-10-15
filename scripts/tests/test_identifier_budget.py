@@ -1,5 +1,6 @@
 import json
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -22,12 +23,11 @@ def report(project, scanned, outcome="equal"):
 
 def test_budget_is_shared_across_projects_and_prior_spend_is_not_reset(tmp_path):
     path = tmp_path / "budget.json"
-    with verification_budget(path, 100, initial_spent=20) as ledger:
-        assert ledger.remaining == 80
-        ledger.settle(report("a", 15))
-    with verification_budget(path, 100) as ledger:
-        assert ledger.remaining == 65
-        ledger.settle(report("b", 10))
+    for project, scanned, remaining in (("a", 15, 80), ("b", 10, 65)):
+        with verification_budget(path, 100, initial_spent=20) as ledger:
+            assert ledger.remaining == remaining
+            ledger.finish_read(ledger.begin_read(), scanned, known=True)
+            ledger.settle(report(project, scanned))
     state = json.loads(path.read_text())
     assert state["used_bytes"] == 45 and not state["pending"]
     assert len(state["runs"]) == 2
@@ -35,19 +35,58 @@ def test_budget_is_shared_across_projects_and_prior_spend_is_not_reset(tmp_path)
         pytest.fail("A caller may not silently enlarge the same budget")
 
 
-def test_interrupted_run_requires_reconciliation_instead_of_a_fresh_budget(tmp_path):
+def test_pre_execution_failure_leaves_budget_reusable(tmp_path):
     path = tmp_path / "budget.json"
-    with pytest.raises(RuntimeError, match="interrupted"), verification_budget(path, 100):
-        raise RuntimeError("interrupted")
+    with pytest.raises(ValueError), verification_budget(path, 100, 10):
+        raise ValueError("workers must be between 1 and 8")
+    with verification_budget(path, 100) as ledger:
+        assert ledger.remaining == 90 and not ledger.state["pending"]
+
+
+def test_interruption_only_locks_reads_that_were_dispatched(tmp_path):
+    path = tmp_path / "budget.json"
+    with pytest.raises(KeyboardInterrupt), verification_budget(path, 100) as ledger:
+        ledger.begin_read()
+        raise KeyboardInterrupt()
     assert json.loads(path.read_text())["pending"]
     with pytest.raises(ValueError, match="reconciliation"), verification_budget(path, 100):
-        pytest.fail("Unaccounted queries cannot be retried with a fresh allowance")
+        pytest.fail("Unaccounted queries cannot be retried")
 
 
-def test_error_with_unknown_billing_charges_the_remaining_allowance(tmp_path):
+def test_reservation_failure_after_known_30_does_not_spend_the_remaining_70(tmp_path):
+    path = tmp_path / "budget.json"
+    with verification_budget(path, 100) as ledger:
+        ledger.finish_read(ledger.begin_read(), 30, known=True)
+        ledger.settle(report("a", 30, "error"))
+    with verification_budget(path, 100) as ledger:
+        assert ledger.remaining == 70 and not ledger.state["pending"]
+
+
+def test_unknown_billing_preserves_measured_bytes_and_blocks_retries(tmp_path):
     path = tmp_path / "budget.json"
     with verification_budget(path, 100, initial_spent=10) as ledger:
-        ledger.settle(report("a", 0, "error"))
-    assert json.loads(path.read_text())["used_bytes"] == 100
-    with pytest.raises(ValueError, match="exhausted"), verification_budget(path, 100):
+        ledger.finish_read(ledger.begin_read(), 5, known=False)
+        ledger.settle(report("a", 5, "error"))
+    state = json.loads(path.read_text())
+    assert state["used_bytes"] == 15 and state["pending"]
+    with pytest.raises(ValueError, match="reconciliation"), verification_budget(path, 100):
         pytest.fail("Unknown billing cannot free reserved spend")
+
+
+def test_known_billing_survives_report_save_failure_and_parallel_reads(tmp_path):
+    path = tmp_path / "budget.json"
+    with pytest.raises(RuntimeError), verification_budget(path, 100) as ledger:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(
+                pool.map(lambda _: ledger.finish_read(ledger.begin_read(), 3, known=True), range(8))
+            )
+        raise RuntimeError("artifact save failed")
+    with verification_budget(path, 100) as ledger:
+        assert ledger.remaining == 76 and not ledger.state["pending"]
+
+
+def test_report_cannot_silently_settle_unobserved_queries(tmp_path):
+    path = tmp_path / "budget.json"
+    with verification_budget(path, 100) as ledger:
+        ledger.settle(report("a", 30))
+    assert json.loads(path.read_text())["pending"]

@@ -141,5 +141,48 @@ def test_bounded_verification_requires_the_reservation_fix_to_be_deployed(monkey
     monkeypatch.setattr(identifier_migrate.subprocess, "run", source)
     with pytest.raises(RuntimeError, match="먼저 배포"):
         identifier_migrate.deployed_capabilities(writer=False, bounded=True)
-    version = 2
+    version = 3
     identifier_migrate.deployed_capabilities(writer=False, bounded=True)
+
+
+@pytest.mark.parametrize(
+    "failure,known,spent", [("local", True, 0), ("sql", True, 30), ("lost", False, 0)]
+)
+def test_probe_accounting_distinguishes_local_refusal_terminal_failure_and_lost_response(
+    monkeypatch, tmp_path, failure, known, spent
+):
+    import json
+
+    from identifier_budget import verification_budget
+
+    from adapters.execution import analysis
+    from core.analysis.athena import QueryFailed
+
+    snapshot, plan = data()
+    source = SimpleNamespace(id="s", project_id="p")
+    inventory = IdentifierInventory(
+        None, None, None, None, None, None, SimpleNamespace(list=lambda _: [source])
+    )
+
+    def worker(*_):
+        def factory(*_):
+            def run(sql):
+                if failure == "sql":
+                    raise QueryFailed("terminal SQL failure", scanned_bytes=30, billing_known=True)
+                raise TimeoutError("worker response lost")
+
+            return run
+
+        return factory
+
+    monkeypatch.setattr(analysis, "worker_query", worker)
+    monkeypatch.setattr(knoria_ops, "deployed_function", lambda _: "worker")
+    path = tmp_path / "budget.json"
+    with verification_budget(path, 200) as ledger:
+        execute = ops.probe_executor(
+            None, SimpleNamespace(inventory=inventory), "p", accounting=ledger
+        )
+        with pytest.raises((ValueError, QueryFailed, TimeoutError)):
+            execute(snapshot, plan.cases[0], 99 if failure == "local" else 100)
+    state = json.loads(path.read_text())
+    assert state["used_bytes"] == spent and state["pending"] is (not known)

@@ -37,6 +37,20 @@ def _canonical(value: str, kind: str) -> str:
     return value
 
 
+def _date_key(value: str) -> datetime:
+    """Compare calendar components, keeping the original literal for the SQL."""
+    digits = "".join(character for character in value if character.isdigit())
+    if len(digits) not in {6, 8, 10, 12}:
+        raise ValueError(f"Unsupported temporal partition: {value}")
+    return datetime(
+        int(digits[:4]),
+        int(digits[4:6]),
+        int(digits[6:8]) if len(digits) >= 8 else 1,
+        int(digits[8:10]) if len(digits) >= 10 else 0,
+        int(digits[10:12]) if len(digits) >= 12 else 0,
+    )
+
+
 def probe_plan(
     snapshot: KnowledgeSnapshot,
     catalogs: dict[str, Catalog],
@@ -45,6 +59,7 @@ def probe_plan(
     per_query_bytes: int = MAX_QUERY_BYTES,
     now: datetime | None = None,
     source_formats: dict[str, str] | None = None,
+    descriptor_digests: dict[str, dict[str, str]] | None = None,
 ) -> ProbePlan:
     if not 0 < per_query_bytes <= MAX_QUERY_BYTES:
         raise ValueError("Per-query limit must be positive and at most 5 GB")
@@ -90,7 +105,10 @@ def probe_plan(
                 if dated:
                     newest = max(
                         inventory.partitions,
-                        key=lambda p: (tuple(p.values[i] for i in dated), tuple(p.values)),
+                        key=lambda p: (
+                            tuple(_date_key(p.values[i]) for i in dated),
+                            tuple(p.values),
+                        ),
                     )
                     selection = "latest"
                 else:
@@ -132,6 +150,9 @@ def probe_plan(
                 ),
                 checked_at=now,
                 partition_selection=selection,
+                descriptor_digest=(descriptor_digests or {})
+                .get(table.source_id, {})
+                .get(physical, ""),
             )
             probe.sql(snapshot)  # Reject unsupported types before any warehouse execution.
             plan.cases.append(

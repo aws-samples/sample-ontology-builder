@@ -67,17 +67,26 @@ def worker_query(function_name: str, max_scanned_bytes: int | None = None) -> Qu
             )
             if body.get("cancelled"):  # its question stopped: billed though it answered nothing
                 consume(body.get("scanned_bytes", 0))
-                raise Cancelled(body.get("scanned_bytes", 0))
+                raise Cancelled(
+                    body.get("scanned_bytes", 0), billing_known=body.get("billing_known", False)
+                )
             if "failed" in body:
                 if "stopped_bytes" in body:  # stopped at its cap: billed though it answered nothing
                     consume(body["stopped_bytes"])
-                    raise ScanStopped(body["failed"], body["stopped_bytes"])
+                    raise ScanStopped(
+                        body["failed"],
+                        body["stopped_bytes"],
+                        billing_known=body.get("billing_known", False),
+                    )
                 # Failed or stopped at its time: what it scanned is billed too.
                 billed = body.get("scanned_bytes", 0)
                 consume(billed)
                 # A worker of an earlier release says no kind: read from its words.
                 raise QueryFailed(
-                    body["failed"], transient=body.get("transient"), scanned_bytes=billed
+                    body["failed"],
+                    transient=body.get("transient"),
+                    scanned_bytes=billed,
+                    billing_known=body.get("billing_known", False),
                 )
             result = QueryResult(
                 body["columns"],

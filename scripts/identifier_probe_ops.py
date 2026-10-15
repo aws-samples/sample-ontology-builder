@@ -1,17 +1,23 @@
 """Operator adapters for metadata-sized table probes, using the deployed query worker."""
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Protocol
 
 from application.knowledge.identifier_inventory import IdentifierInventory
 from application.knowledge.identifier_migration import IdentifierMigrations
 from application.knowledge.identifier_probes import ProbePlan, probe_plan
 from application.knowledge.identifier_verification import BenchmarkCase
-from application.projects.source_store import CsvConfig, load_catalog
 from application.settings import Settings
 from core.analysis.athena import QueryResult
 from core.analysis.inventory import TableInventory
 from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.proposal_identity import fingerprint
+from core.sources.catalog import Catalog
+
+
+class ReadAccounting(Protocol):
+    def begin_read(self) -> str: ...
+    def finish_read(self, ticket: str, scanned: int, *, known: bool) -> None: ...
 
 
 def _inventory(migrations: IdentifierMigrations) -> IdentifierInventory:
@@ -27,30 +33,45 @@ def make_probe_plan(
 
     from adapters.execution.lambdas import call
 
-    catalogs, inventories, formats = {}, {}, {}
+    catalogs, inventories, descriptors = {}, {}, {}
     worker = deployed_function("AnalysisWorker")
     required_sources = {table.source_id for table in snapshot.tables}
     for source in _inventory(migrations).sources.list(snapshot.project_id):
         if source.id not in required_sources:
             continue
-        if source.capture is None:
-            raise ValueError("A captured catalog is required for table verification")
-        catalogs[source.id] = load_catalog(migrations.artifacts, source.capture.catalog_key)
+        requested = {
+            f"{table.database}.{table.name}"
+            for table in snapshot.tables
+            if table.source_id == source.id
+        }
         result = call(
             worker,
             {
-                "action": "source_inventory",
+                "action": "source_probe_inventory",
                 "project_id": snapshot.project_id,
                 "source_id": source.id,
+                "tables": sorted(requested),
             },
             read_timeout=900,
         )
-        if "tables" not in result:
-            raise ValueError("The worker did not return a readable input inventory")
+        if result.get("current_glue") is not True:
+            raise ValueError("The worker did not return current Glue probe metadata")
+        catalogs[source.id] = Catalog.model_validate(result["catalog"])
         inventories[source.id] = [TableInventory.model_validate(t) for t in result["tables"]]
-        if isinstance(source.config, CsvConfig):
-            formats[source.id] = "csv"
-    return probe_plan(snapshot, catalogs, inventories, source_formats=formats)
+        descriptors[source.id] = {
+            name: value["digest"] for name, value in result["descriptors"].items()
+        }
+        if (
+            {table.qualified_name for table in catalogs[source.id].tables} != requested
+            or {table.table for table in inventories[source.id]} != requested
+            or set(descriptors[source.id]) != requested
+            or any(
+                value["digest"] != fingerprint(value["descriptor"])
+                for value in result["descriptors"].values()
+            )
+        ):
+            raise ValueError("Current descriptors do not match the requested probe inventory")
+    return probe_plan(snapshot, catalogs, inventories, descriptor_digests=descriptors)
 
 
 def refreshed_plan(
@@ -82,7 +103,11 @@ def refreshed_plan(
 
 
 def probe_executor(
-    settings: Settings, migrations: IdentifierMigrations, project: str
+    settings: Settings,
+    migrations: IdentifierMigrations,
+    project: str,
+    *,
+    accounting: ReadAccounting | None = None,
 ) -> Callable[[KnowledgeSnapshot, BenchmarkCase, int], QueryResult]:
     from datetime import UTC, datetime, timedelta
 
@@ -105,6 +130,20 @@ def probe_executor(
         source = sources.get(case.probe.source_id)
         if snapshot.project_id != project or source is None or source.project_id != project:
             raise ValueError("Probe source is missing or belongs to another project")
-        return query(source, lambda _: None, min(budget, MAX_QUERY_BYTES))(sql)
+        run = query(source, lambda _: None, min(budget, MAX_QUERY_BYTES))
+        ticket = accounting.begin_read() if accounting else None
+        try:
+            result = run(sql)
+        except BaseException as error:
+            if accounting and ticket is not None:
+                accounting.finish_read(
+                    ticket,
+                    getattr(error, "scanned_bytes", 0),
+                    known=getattr(error, "billing_known", False) is True,
+                )
+            raise
+        if accounting and ticket is not None:
+            accounting.finish_read(ticket, result.scanned_bytes, known=True)
+        return result
 
     return execute

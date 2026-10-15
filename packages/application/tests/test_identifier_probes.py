@@ -211,3 +211,30 @@ def test_query_allowances_never_exceed_the_query_ceiling_or_restart_after_unknow
     budget.finish(allowance, None)
     with pytest.raises(ValueError, match="stopped"):
         budget.reserve_read(1, 5_000_000_000)
+
+
+@pytest.mark.parametrize(
+    "earlier,later",
+    [
+        ("20260901", "2026-10-15"),
+        ("2026-09-01", "20261015"),
+        ("2026-09", "202610"),
+        ("202610150900", "2026-10-15 10:00"),
+    ],
+)
+def test_mixed_date_formats_select_latest_calendar_partition(earlier, later):
+    snapshot, catalogs, inventories = inputs()
+    inventories["s"][0].partitions = [
+        PartCount(values=[later], objects=1, bytes=20),
+        PartCount(values=[earlier], objects=1, bytes=10),
+    ]
+    plan = probe_plan(snapshot, catalogs, inventories)
+    assert plan.ready
+    assert plan.cases[0].probe.partition == {"day": later}
+    assert plan.cases[0].probe.input_bytes == 20
+
+
+def test_invalid_calendar_date_blocks_instead_of_selecting_arbitrary_input():
+    snapshot, catalogs, inventories = inputs()
+    inventories["s"][0].partitions[0].values = ["20260230"]
+    assert not probe_plan(snapshot, catalogs, inventories).ready

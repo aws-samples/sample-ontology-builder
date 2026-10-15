@@ -18,9 +18,10 @@ class Cancelled(BaseException):
     path, to be read again or tried by the next one. `scanned_bytes`: what a query it
     stopped had scanned once it ended, billed though it answered nothing (0: none)."""
 
-    def __init__(self, scanned_bytes: int = 0) -> None:
+    def __init__(self, scanned_bytes: int = 0, *, billing_known: bool = False) -> None:
         super().__init__("question.cancelled")
         self.scanned_bytes = scanned_bytes
+        self.billing_known = billing_known
 
 
 def check(stopped: Stopped | None) -> None:

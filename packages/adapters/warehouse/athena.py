@@ -66,7 +66,9 @@ def _queued_mostly(execution: dict) -> bool:
     return queued > int(statistics.get("EngineExecutionTimeInMillis", 0))
 
 
-def _billed_once_stopped(athena: Any, execution_id: str, seen: int, poll_s: float) -> int:
+def _billed_once_stopped(
+    athena: Any, execution_id: str, seen: int, poll_s: float
+) -> tuple[int, bool]:
     """What a stopped query scanned once it ended (at least what was seen at the stop; if
     it does not end within STOPPED_WAIT_S, the most seen by then)."""
     deadline = _now() + STOPPED_WAIT_S
@@ -80,10 +82,10 @@ def _billed_once_stopped(athena: Any, execution_id: str, seen: int, poll_s: floa
             scanned = int(execution.get("Statistics", {}).get("DataScannedInBytes", 0))
             seen = max(seen, scanned)
             if execution["Status"]["State"] in {"SUCCEEDED", "FAILED", "CANCELLED"}:
-                return seen
+                return seen, "DataScannedInBytes" in execution.get("Statistics", {})
         if _now() > deadline:
             log.warning("athena.stop_unconfirmed %s", json.dumps({"query": execution_id}))
-            return seen
+            return seen, False
         _sleep(wait)
         wait = min(wait * POLL_GROWTH, max(poll_s, POLL_FIRST_S))
 
@@ -125,7 +127,10 @@ def run_query(
         )["QueryExecutionId"]
     except (ClientError, BotoCoreError) as error:
         raise QueryFailed(
-            f"query did not start: {error}", transient=_refused_for_now(error), asked_again=True
+            f"query did not start: {error}",
+            transient=_refused_for_now(error),
+            asked_again=True,
+            billing_known=isinstance(error, ClientError) and not _refused_for_now(error),
         ) from error
 
     deadline = _now() + timeout_s
@@ -136,7 +141,8 @@ def run_query(
             looked = _now()
             if stopped():
                 athena.stop_query_execution(QueryExecutionId=execution_id)
-                raise Cancelled(_billed_once_stopped(athena, execution_id, 0, poll_s))
+                billed, known = _billed_once_stopped(athena, execution_id, 0, poll_s)
+                raise Cancelled(billed, billing_known=known)
         try:
             execution = athena.get_query_execution(QueryExecutionId=execution_id)["QueryExecution"]
         except ClientError as error:
@@ -149,11 +155,13 @@ def run_query(
             if _now() > deadline:
                 # Its time spent turned away by the account's quota: not the query's.
                 athena.stop_query_execution(QueryExecutionId=execution_id)
+                billed, known = _billed_once_stopped(athena, execution_id, 0, poll_s)
                 raise QueryFailed(
                     f"query timed out after {timeout_s:.0f}s",
                     transient=True,
                     asked_again=True,
-                    scanned_bytes=_billed_once_stopped(athena, execution_id, 0, poll_s),
+                    scanned_bytes=billed,
+                    billing_known=known,
                 ) from error
             wait = min(wait * 2, poll_s)
             _sleep(wait)
@@ -164,19 +172,23 @@ def run_query(
         if _now() > deadline:
             athena.stop_query_execution(QueryExecutionId=execution_id)
             seen = int(execution.get("Statistics", {}).get("DataScannedInBytes", 0))
+            billed, known = _billed_once_stopped(athena, execution_id, seen, poll_s)
             raise QueryFailed(
                 f"query timed out after {timeout_s:.0f}s",
                 transient=_queued_mostly(execution),
                 asked_again=True,
-                scanned_bytes=_billed_once_stopped(athena, execution_id, seen, poll_s),
+                scanned_bytes=billed,
+                billing_known=known,
             )
         so_far = int(execution.get("Statistics", {}).get("DataScannedInBytes", 0))
         if max_scanned_bytes is not None and so_far > max_scanned_bytes:
             athena.stop_query_execution(QueryExecutionId=execution_id)
+            billed, known = _billed_once_stopped(athena, execution_id, so_far, poll_s)
             raise ScanStopped(
                 f"쿼리가 스캔 상한({max_scanned_bytes / 1024**3:.0f}GB)을 넘어 멈췄습니다. "
                 "기간이나 조건을 좁혀 주세요.",
-                _billed_once_stopped(athena, execution_id, so_far, poll_s),
+                billed,
+                billing_known=known,
             )
         _sleep(wait)
         wait = min(wait * POLL_GROWTH, poll_s)
@@ -185,7 +197,10 @@ def run_query(
     if state != "SUCCEEDED":
         reason = execution["Status"].get("StateChangeReason", state)
         raise QueryFailed(
-            reason, transient=_failed_for_now(execution, reason), scanned_bytes=scanned
+            reason,
+            transient=_failed_for_now(execution, reason),
+            scanned_bytes=scanned,
+            billing_known="DataScannedInBytes" in execution.get("Statistics", {}),
         )
 
     columns: list[str] = []
