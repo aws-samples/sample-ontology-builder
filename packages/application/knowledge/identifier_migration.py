@@ -466,14 +466,13 @@ class IdentifierMigrations:
                     for snapshot in (before, after, before):
                         if workers == 1:
                             self.identifiers.renew_migration(project, id, token)
-                        upper = (
-                            max(1, case.probe.input_bytes)
-                            if case.probe is not None
-                            else max_scan_bytes - budget.used
-                        )
-                        if upper <= 0:
-                            raise ValueError("Benchmark scan budget exhausted")
-                        budget.reserve(upper)
+                        if case.probe is not None:
+                            upper = budget.reserve_read(case.probe.input_bytes, 5_000_000_000)
+                        else:
+                            upper = max_scan_bytes - budget.used
+                            if upper <= 0:
+                                raise ValueError("Benchmark scan budget exhausted")
+                            budget.reserve(upper)
                         try:
                             result = execute(snapshot, case, upper)
                         except Exception as error:
@@ -483,8 +482,10 @@ class IdentifierMigrations:
                             raise
                         budget.finish(upper, result.scanned_bytes)
                         used += max(0, result.scanned_bytes)
+                        if not 0 <= result.scanned_bytes <= upper:
+                            raise ValueError("Query exceeded its reserved scan allowance")
                         if budget.stopped:
-                            raise ValueError("Benchmark exceeded its scan budget")
+                            raise ValueError("Verification stopped after another failed read")
                         if case.probe is not None and len(result.rows) > 1:
                             raise ValueError("The probe did not obey LIMIT 1")
                         outputs.append(result)

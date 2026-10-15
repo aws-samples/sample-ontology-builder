@@ -170,3 +170,44 @@ def test_unknown_or_excess_scan_stops_future_reads():
         budget.finish(100, actual)
         with pytest.raises(ValueError, match="stopped"):
             budget.reserve(1)
+
+
+def test_query_allowance_can_exceed_object_size_without_exceeding_total_reservations():
+    budget = ScanBudget(100)
+    first = budget.reserve_read(20, 60)
+    second = budget.reserve_read(20, 60)
+    assert (first, second) == (60, 40)
+    assert budget.reserved == 100
+    admitted = threading.Event()
+    started = threading.Event()
+    allowances = []
+
+    def third():
+        started.set()
+        allowance = budget.reserve_read(20, 60)
+        allowances.append(allowance)
+        admitted.set()
+        budget.finish(allowance, 22)
+
+    thread = threading.Thread(target=third)
+    thread.start()
+    assert started.wait(1) and not admitted.wait(0.02)
+    budget.finish(first, 21)
+    thread.join(1)
+    assert admitted.is_set() and allowances == [39]
+    assert not budget.stopped
+    budget.finish(second, 21)
+    assert budget.used == 64 and budget.reserved == 0
+    with pytest.raises(ValueError, match="Insufficient"):
+        budget.reserve_read(37, 60)
+    with pytest.raises(ValueError, match="ceiling"):
+        budget.reserve_read(61, 60)
+
+
+def test_query_allowances_never_exceed_the_query_ceiling_or_restart_after_unknown_billing():
+    budget = ScanBudget(20_000_000_000)
+    allowance = budget.reserve_read(3_735_119_492, 5_000_000_000)
+    assert allowance == 5_000_000_000
+    budget.finish(allowance, None)
+    with pytest.raises(ValueError, match="stopped"):
+        budget.reserve_read(1, 5_000_000_000)

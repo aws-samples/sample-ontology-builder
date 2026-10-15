@@ -171,7 +171,7 @@ def test_bounded_probe_verifies_real_shape_and_covers_the_table(migration):
     )
     assert report.passed and not report.uncovered_tables
     assert [r[0] for r in reads] == [1, candidate.version, 1]
-    assert all(r[2] == 'SELECT * FROM "db"."users" LIMIT 1' and r[3] == 20 for r in reads)
+    assert all(r[2] == 'SELECT * FROM "db"."users" LIMIT 1' and 20 <= r[3] <= 100 for r in reads)
     assert migration.knowledge.pointer("p") == 1
     assert migration.identifiers.migration("p", manifest.id).status == "verified"
 
@@ -186,7 +186,7 @@ def test_probe_failure_never_grants_full_coverage(migration, difference):
         rows = [] if changed and difference == "rows" else [["1"]]
         if changed and difference == "limit":
             rows.append(["2"])
-        scanned = 21 if changed and difference == "budget" else 1
+        scanned = budget + 1 if changed and difference == "budget" else 1
         return QueryResult(columns, rows, scanned, types=("varchar",))
 
     report = migration.verify(
@@ -194,6 +194,22 @@ def test_probe_failure_never_grants_full_coverage(migration, difference):
     )
     assert not report.passed and report.uncovered_tables
     assert migration.knowledge.pointer("p") == 1
+
+
+def test_athena_metering_above_object_length_does_not_fail_a_probe_within_its_limits(migration):
+    manifest, _ = migration.prepare("p", "owner")
+    probe = table_probe_case()
+    probe.probe.input_bytes = 19_908_698
+    seen = []
+
+    def read(snapshot, case, allowance):
+        seen.append(allowance)
+        return QueryResult(["id"], [["x"]], 19_936_228, types=("varchar",))
+
+    report = migration.verify("p", manifest.id, [probe], "owner", read, max_scan_bytes=100_000_000)
+    assert report.passed
+    assert report.results[0].scanned_bytes == 3 * 19_936_228
+    assert all(probe.probe.input_bytes < allowed <= 100_000_000 for allowed in seen)
 
 
 def test_a_review_decision_invalidates_an_older_migration_verification(migration):
