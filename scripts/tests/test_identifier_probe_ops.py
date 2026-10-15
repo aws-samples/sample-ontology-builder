@@ -18,6 +18,7 @@ try:
     import identifier_migrate
     import identifier_probe_ops as ops
     import knoria_ops
+    from identifier_budget import verification_budget
 finally:
     sys.path.pop(0)
 
@@ -125,7 +126,7 @@ def test_probe_executor_resolves_and_caps_each_query_without_active_pointer_chan
 
 
 def test_bounded_verification_requires_the_current_worker_contract(monkeypatch):
-    version = 3
+    version = 4
     monkeypatch.setattr(deployed_commit, "deployed", lambda: "running")
 
     def source(command, **_):
@@ -141,7 +142,7 @@ def test_bounded_verification_requires_the_current_worker_contract(monkeypatch):
     monkeypatch.setattr(identifier_migrate.subprocess, "run", source)
     with pytest.raises(RuntimeError, match="먼저 배포"):
         identifier_migrate.deployed_capabilities(writer=False, bounded=True)
-    version = 4
+    version = 5
     identifier_migrate.deployed_capabilities(writer=False, bounded=True)
 
 
@@ -152,8 +153,6 @@ def test_probe_accounting_distinguishes_local_refusal_terminal_failure_and_lost_
     monkeypatch, tmp_path, failure, known, spent
 ):
     import json
-
-    from identifier_budget import verification_budget
 
     from adapters.execution import analysis
     from core.analysis.athena import QueryFailed

@@ -5,6 +5,7 @@ from typing import Any
 
 import boto3
 
+from adapters.execution.probe_payload import pack_inventory
 from adapters.warehouse.athena_glue import _table
 from adapters.warehouse.inventory import inventory
 from core.knowledge.proposal_identity import fingerprint
@@ -87,14 +88,16 @@ def current_probe_inventory(
         }
         fresh.append(table)
         sized.append(inventory(session, table, parts))
-    return {
-        "current_glue": True,
-        "athena_catalog": catalog,
-        "catalog": Catalog(
-            captured_at=datetime.now(UTC),
-            databases=sorted({table.database for table in fresh}),
-            tables=fresh,
-        ).model_dump(mode="json"),
-        "tables": [table.model_dump(mode="json") for table in sized],
-        "descriptors": descriptors,
-    }
+    return pack_inventory(
+        {
+            "current_glue": True,
+            "athena_catalog": catalog,
+            "catalog": Catalog(
+                captured_at=datetime.now(UTC),
+                databases=sorted({table.database for table in fresh}),
+                tables=fresh,
+            ).model_dump(mode="json"),
+            "tables": [table.model_dump(mode="json") for table in sized],
+            "descriptors": descriptors,
+        }
+    )
