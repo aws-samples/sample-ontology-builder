@@ -5,12 +5,13 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
+from application.knowledge.identifier_probe_failures import ProbeReadFailure
 from core.analysis.profile import ident, literal
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from core.query.spec import QuerySpec
 
-BOUNDED_TABLE_PROBES = 5
+BOUNDED_TABLE_PROBES = 6
 
 
 class TableProbe(BaseModel):
@@ -88,17 +89,42 @@ class BenchmarkCase(BaseModel):
 
 class BenchmarkResult(BaseModel):
     case_id: str
-    outcome: Literal["equal", "expected_change", "changed", "unstable", "incomplete", "error"]
+    outcome: Literal[
+        "equal",
+        "expected_change",
+        "preserved_failure",
+        "changed",
+        "unstable",
+        "incomplete",
+        "error",
+    ]
     before: str = ""
     after: str = ""
     before_rows: int = 0
     after_rows: int = 0
     scanned_bytes: int = 0
     error: str = ""
+    failures: list[ProbeReadFailure] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
+
+    @property
+    def preserves_failure(self) -> bool:
+        return (
+            len(self.failures) == 3
+            and [failure.phase for failure in self.failures] == ["base", "candidate", "base_again"]
+            and all(failure.same_error(self.failures[0]) for failure in self.failures[1:])
+        )
+
+    @model_validator(mode="after")
+    def failure_evidence(self):
+        if self.outcome == "preserved_failure" and not self.preserves_failure:
+            raise ValueError("Preserved failure needs three matching, ordered read failures")
+        return self
 
 
 class MigrationVerification(BaseModel):
-    format: Literal[1] = 1
+    format: Literal[1, 2] = 1
     project_id: str
     manifest_id: str
     base_version: int
@@ -115,8 +141,19 @@ class MigrationVerification(BaseModel):
 
     @property
     def passed(self) -> bool:
+        cases = {case.id: case for case in self.cases}
         return not self.uncovered_tables and all(
-            result.outcome in {"equal", "expected_change"} for result in self.results
+            result.outcome in {"equal", "expected_change"}
+            or (
+                self.format == 2
+                and result.outcome == "preserved_failure"
+                and result.preserves_failure
+                and result.case_id in cases
+                and cases[result.case_id].probe is not None
+                and [failure.version for failure in result.failures]
+                == [self.base_version, self.candidate_version, self.base_version]
+            )
+            for result in self.results
         )
 
     @property

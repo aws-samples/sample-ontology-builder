@@ -1454,12 +1454,52 @@ def _identifier_fixture() -> dict[str, Any] | None:
         0,
     )
     manifest, candidate = service.prepare(project, USER)
+    from application.knowledge.identifier_verification import (
+        BOUNDED_TABLE_PROBES,
+        BenchmarkCase,
+        TableProbe,
+    )
+    from core.analysis.athena import QueryFailed, QueryResult
+
+    verification_key = ""
+    if BOUNDED_TABLE_PROBES >= 6:
+        cases = [
+            BenchmarkCase(
+                id=table.id,
+                title=table.id,
+                comparison="columns_and_rows",
+                probe=TableProbe(
+                    table=table.id,
+                    source_id=table.source_id,
+                    database=table.database,
+                    name=table.name,
+                    input_bytes=1,
+                    inventory_digest="a" * 64,
+                    checked_at=datetime.now(UTC),
+                ),
+            )
+            for table in before.tables
+        ]
+
+        def existing_failure(*_args: Any) -> QueryResult:
+            raise QueryFailed(
+                "HIVE_BAD_DATA: Malformed ORC file. Cannot read SQL type 'varchar' "
+                "from ORC stream '.id' of type LONG with attributes {} [s3://fixture/file]",
+                billing_known=True,
+            )
+
+        report = service.verify(
+            project, manifest.id, cases, USER, existing_failure, max_scan_bytes=100
+        )
+        assert report.passed and report.format == 2
+        verification_key = report.key
     return {
         "project": project,
         "version": candidate.version,
         "table": manifest.table_map["db.users"],
         "manifest": manifest.key,
         "reference_review": decision.review.model_dump(mode="json"),
+        "verification": verification_key,
     }
 
 
@@ -2504,6 +2544,23 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
             assert read.model_dump().get("review_basis") == data["review_basis"]
         return "prepared review drafts are not exposed as legacy pending changes"
 
+    def preserved_failure_proof() -> str:
+        from pydantic import ValidationError
+
+        from application.knowledge.identifier_verification import (
+            BOUNDED_TABLE_PROBES,
+            MigrationVerification,
+        )
+
+        key = written["identifiers"]["verification"]
+        try:
+            proof = MigrationVerification.model_validate_json(artifacts.get_json(key))
+        except ValidationError:
+            assert BOUNDED_TABLE_PROBES < 6
+            return "older release refuses the new proof; knowledge remains readable"
+        assert BOUNDED_TABLE_PROBES >= 6 and proof.passed and proof.format == 2
+        return "preserved source failures and all three read receipts retained"
+
     return [
         ("question", question),
         ("question kept in S3", large_question),
@@ -2543,6 +2600,11 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         *(
             [("scoped identifier candidate", identifier_snapshot)]
             if written.get("identifiers")
+            else []
+        ),
+        *(
+            [("preserved migration failure proof", preserved_failure_proof)]
+            if written.get("identifiers", {}).get("verification")
             else []
         ),
     ]

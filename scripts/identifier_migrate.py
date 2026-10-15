@@ -65,7 +65,7 @@ def deployed_capabilities(
         and constant(
             "packages/application/knowledge/identifier_verification.py", "BOUNDED_TABLE_PROBES"
         )
-        != 5
+        != 6
     ):
         raise RuntimeError("범위를 고정한 전수 검증 코드를 먼저 배포하세요.")
     if (
@@ -397,6 +397,16 @@ def main() -> None:
             "verification": report.key,
             "passed": report.passed,
             "report": report.model_dump(mode="json"),
+            "preserved_failures": [
+                {
+                    "case": case.model_dump(mode="json"),
+                    "result": result.model_dump(mode="json"),
+                }
+                for result in report.results
+                if result.outcome == "preserved_failure"
+                for case in report.cases
+                if case.id == result.case_id
+            ],
         }
     else:
         if not args.manifest or not args.verification or not args.reason:

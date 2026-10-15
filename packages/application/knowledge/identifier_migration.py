@@ -20,6 +20,11 @@ from application.knowledge.identifier_manifest import (
     migrated,
     plan,
 )
+from application.knowledge.identifier_probe_failures import (
+    ProbePhase,
+    ProbeReadFailure,
+    probe_failure,
+)
 from application.knowledge.identifier_store import (
     IdentifierConflict,
     IdentifierRepository,
@@ -456,6 +461,7 @@ class IdentifierMigrations:
 
             def compare(case: BenchmarkCase) -> tuple[BenchmarkResult, set[str]]:
                 used = 0
+                failures: list[ProbeReadFailure] = []
                 try:
                     old_tables = benchmark_tables(before, case)
                     new_tables = benchmark_tables(after, case)
@@ -463,7 +469,8 @@ class IdentifierMigrations:
                     if mapped_tables != new_tables:
                         raise ValueError("The benchmark changed the tables it reads")
                     outputs = []
-                    for snapshot in (before, after, before):
+                    phases: tuple[ProbePhase, ...] = ("base", "candidate", "base_again")
+                    for phase, snapshot in zip(phases, (before, after, before), strict=True):
                         if workers == 1:
                             self.identifiers.renew_migration(project, id, token)
                         if case.probe is not None:
@@ -481,6 +488,14 @@ class IdentifierMigrations:
                                 upper, billed, known=getattr(error, "billing_known", False) is True
                             )
                             used += max(0, billed or 0)
+                            failed = probe_failure(error, phase, snapshot.version)
+                            if case.probe is not None and failed is not None and not budget.stopped:
+                                failures.append(failed)
+                                if outputs or not failed.same_error(failures[0]):
+                                    raise ValueError(
+                                        "The probe failure differs across versions"
+                                    ) from error
+                                continue
                             raise
                         budget.finish(upper, result.scanned_bytes, known=result.billing_known)
                         used += max(0, result.scanned_bytes)
@@ -490,9 +505,21 @@ class IdentifierMigrations:
                             raise ValueError("Query exceeded its reserved scan allowance")
                         if budget.stopped:
                             raise ValueError("Verification stopped after another failed read")
+                        if failures:
+                            raise ValueError("The probe changed from failure to success")
                         if case.probe is not None and len(result.rows) > 1:
                             raise ValueError("The probe did not obey LIMIT 1")
                         outputs.append(result)
+                    if failures:
+                        return (
+                            BenchmarkResult(
+                                case_id=case.id,
+                                outcome="preserved_failure",
+                                scanned_bytes=used,
+                                failures=failures,
+                            ),
+                            new_tables,
+                        )
                     first, second, _ = outputs
                     a, b, again = (
                         result_fingerprint(result, case.comparison) for result in outputs
@@ -528,6 +555,7 @@ class IdentifierMigrations:
                             outcome="error",
                             scanned_bytes=used,
                             error=str(error)[:1000],
+                            failures=failures,
                         ),
                         set(),
                     )
@@ -544,6 +572,7 @@ class IdentifierMigrations:
             covered = set().union(*(tables for _, tables in compared))
             now = datetime.now(UTC)
             report = MigrationVerification(
+                format=2 if any(result.outcome == "preserved_failure" for result in results) else 1,
                 project_id=project,
                 manifest_id=id,
                 base_version=manifest.base_version,
