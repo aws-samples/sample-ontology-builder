@@ -6,8 +6,13 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 import boto3
+from botocore.config import Config
 
 from application.projects.project_deletion import Execution
+
+# Projects erased at once list one workgroup's history together, and ListQueryExecutions
+# throttles at a few calls a second (six deletions on 2026-10-16): wait and ask again.
+_PATIENT = Config(retries={"mode": "adaptive", "max_attempts": 12})
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
@@ -19,7 +24,7 @@ RUNS_AS = {
 
 def athena_executions(workgroup: str, client: Any = None) -> Iterator[Execution]:
     """The queries Athena still remembers of `workgroup` (it forgets after 45 days)."""
-    athena = client or boto3.client("athena")
+    athena = client or boto3.client("athena", config=_PATIENT)
     pages = athena.get_paginator("list_query_executions").paginate(WorkGroup=workgroup)
     for page in pages:
         ids = page.get("QueryExecutionIds", [])
