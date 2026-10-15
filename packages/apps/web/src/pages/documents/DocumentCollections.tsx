@@ -1,5 +1,15 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, FolderOpen, Plus, Search } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+  FolderOpen,
+  LoaderCircle,
+  Plus,
+  Search,
+} from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
@@ -13,6 +23,7 @@ import {
   proposalState,
   uploadFiles,
   type BundleProposal,
+  type BundleUnit,
   type BundleTable,
   type CollectionImport,
   type DocumentCollection,
@@ -343,6 +354,7 @@ function CollectionContents({
   );
   const read = useQuery({
     queryKey: key,
+    placeholderData: (previous) => previous,
     queryFn: () => collectionApi.read(projectId, importId, { offset, query, failures, directory }),
     refetchInterval: (q) =>
       liveInterval(
@@ -366,49 +378,10 @@ function CollectionContents({
   if (!read.data) return <p role="status">{t('list.loading')}</p>;
   const view = read.data,
     item = view.import;
-  if (documentId)
-    return (
-      <div className="collection-document">
-        <DocumentDetail
-          projectId={projectId}
-          documentId={documentId}
-          canEdit={canEdit}
-          onBack={() => setDocumentId('')}
-        />
-      </div>
-    );
-  return (
-    <div className="collection-content">
-      {view.collection.active_import && view.collection.active_import !== item.id && (
-        <Button variant="secondary" onClick={() => onImport(view.collection.active_import)}>
-          {t('collection.currentVersion')}
-        </Button>
-      )}
-      <div className="collection-progress" role="status">
-        <strong>{t(`collection.phase.${item.phase}`)}</strong>
-        <span>
-          {t('collection.progress', {
-            done: item.completed,
-            total: item.total,
-            failed: item.failed,
-          })}
-        </span>
-        {working(item) && (
-          <progress max={Math.max(1, item.total)} value={item.completed + item.failed} />
-        )}
-      </div>
+  const notices = (
+    <>
       {item.error && <p className="form-error">{item.error}</p>}
       {action.isError && <LoadError error={action.error} />}
-      {view.counts && (
-        <p className="field-hint">
-          {t('collection.changes', {
-            added: view.counts.new,
-            changed: view.counts.changed,
-            unchanged: view.counts.unchanged,
-            skipped: view.skipped_count ?? 0,
-          })}
-        </p>
-      )}
       <SkippedFiles files={view.skipped ?? []} />
       {!!view.warnings?.length && (
         <details>
@@ -419,32 +392,6 @@ function CollectionContents({
             ))}
           </ul>
         </details>
-      )}
-      {canEdit && (
-        <div className="collection-actions">
-          {['ready', 'review'].includes(item.phase) && (
-            <Button
-              disabled={action.isPending || (item.phase === 'review' && !item.failed)}
-              onClick={() => action.mutate('analyze')}
-            >
-              {t(item.phase === 'review' ? 'collection.retry' : 'collection.analyze')}
-            </Button>
-          )}
-          {item.phase === 'failed' && (
-            <Button disabled={action.isPending} onClick={() => action.mutate('prepare')}>
-              {t('collection.retryPrepare')}
-            </Button>
-          )}
-          {['uploaded', 'ready', 'analyzing', 'failed'].includes(item.phase) && (
-            <Button
-              variant="secondary"
-              disabled={action.isPending}
-              onClick={() => action.mutate('cancel')}
-            >
-              {t('collection.cancel')}
-            </Button>
-          )}
-        </div>
       )}
       {item.phase === 'ready' && !!view.missing?.length && (
         <details className="collection-removals">
@@ -468,141 +415,307 @@ function CollectionContents({
           ))}
         </details>
       )}
-      <div className="collection-tabs" role="group" aria-label={t('collection.views')}>
-        {(['documents', 'summary', 'search', 'proposals', 'tables'] as const).map((kind) => (
-          <button key={kind} type="button" aria-pressed={tab === kind} onClick={() => setTab(kind)}>
-            {t(`collection.tabs.${kind}`)}
-          </button>
-        ))}
-      </div>
-      {tab === 'documents' && (
-        <>
-          <div className="collection-filters">
-            <label>
-              <Search size={15} />
-              <input
-                type="search"
-                aria-label={t('collection.find')}
-                placeholder={t('collection.find')}
-                value={query}
-                onChange={(event) => {
-                  setQuery(event.target.value);
-                  setOffset(0);
-                }}
-              />
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={failures}
-                onChange={(event) => {
-                  setFailures(event.target.checked);
-                  setOffset(0);
-                }}
-              />
-              {t('collection.failedOnly')}
-            </label>
+    </>
+  );
+  return (
+    <div className="collection-content">
+      <div className="collection-overview">
+        {view.collection.active_import && view.collection.active_import !== item.id && (
+          <Button
+            className="collection-version-link"
+            variant="secondary"
+            onClick={() => onImport(view.collection.active_import)}
+          >
+            {t('collection.currentVersion')}
+          </Button>
+        )}
+        <div className="collection-progress" role="status" data-phase={item.phase}>
+          <div className="collection-progress-heading">
+            {working(item) ? (
+              <LoaderCircle className="collection-working" size={20} aria-hidden="true" />
+            ) : item.failed || item.phase === 'failed' ? (
+              <AlertCircle size={20} aria-hidden="true" />
+            ) : item.phase === 'review' ? (
+              <CheckCircle2 size={20} aria-hidden="true" />
+            ) : (
+              <FolderOpen size={20} aria-hidden="true" />
+            )}
+            <strong>{t(`collection.phase.${item.phase}`)}</strong>
+            <span>
+              {t('collection.progress', {
+                done: item.completed,
+                total: item.total,
+                failed: item.failed,
+              })}
+            </span>
           </div>
-          <nav className="collection-path" aria-label={t('collection.folderPath')}>
-            <button
-              type="button"
-              onClick={() => {
-                setDirectory('');
-                setOffset(0);
-              }}
-            >
-              {t('collection.root')}
-            </button>
-            {directory
-              .split('/')
-              .filter(Boolean)
-              .map((part, index, parts) => (
-                <button
-                  type="button"
-                  key={index}
-                  onClick={() => {
-                    setDirectory(parts.slice(0, index + 1).join('/'));
-                    setOffset(0);
-                  }}
-                >
-                  {' '}
-                  / {part}
-                </button>
-              ))}
-          </nav>
-          <div className="collection-folders">
-            {view.directories?.map((folder) => (
-              <button
-                type="button"
-                key={folder.path}
-                onClick={() => {
-                  setDirectory(folder.path);
-                  setOffset(0);
-                }}
+          {working(item) && (
+            <progress
+              aria-label={t('collection.progress', {
+                done: item.completed,
+                total: item.total,
+                failed: item.failed,
+              })}
+              max={Math.max(1, item.total)}
+              value={item.completed + item.failed}
+            />
+          )}
+        </div>
+        {view.counts && (
+          <p className="field-hint">
+            {t('collection.changes', {
+              added: view.counts.new,
+              changed: view.counts.changed,
+              unchanged: view.counts.unchanged,
+              skipped: view.skipped_count ?? 0,
+            })}
+          </p>
+        )}
+        {canEdit && (
+          <div className="collection-actions">
+            {['ready', 'review'].includes(item.phase) && (
+              <Button
+                disabled={action.isPending || (item.phase === 'review' && !item.failed)}
+                onClick={() => action.mutate('analyze')}
               >
-                <FolderOpen size={14} />
-                {folder.name} <small>{folder.count}</small>
+                {t(item.phase === 'review' ? 'collection.retry' : 'collection.analyze')}
+              </Button>
+            )}
+            {item.phase === 'failed' && (
+              <Button disabled={action.isPending} onClick={() => action.mutate('prepare')}>
+                {t('collection.retryPrepare')}
+              </Button>
+            )}
+            {['uploaded', 'ready', 'analyzing', 'failed'].includes(item.phase) && (
+              <Button
+                variant="secondary"
+                disabled={action.isPending}
+                onClick={() => action.mutate('cancel')}
+              >
+                {t('collection.cancel')}
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+      {documentId ? (
+        <div className="collection-detail-scroll">
+          <DocumentDetail
+            projectId={projectId}
+            documentId={documentId}
+            canEdit={canEdit}
+            onBack={() => setDocumentId('')}
+          />
+        </div>
+      ) : (
+        <>
+          <div className="collection-tabs" role="group" aria-label={t('collection.views')}>
+            {(['documents', 'summary', 'search', 'proposals', 'tables'] as const).map((kind) => (
+              <button
+                key={kind}
+                type="button"
+                aria-pressed={tab === kind}
+                onClick={() => setTab(kind)}
+              >
+                {t(`collection.tabs.${kind}`)}
               </button>
             ))}
           </div>
-          <ul className="collection-units">
-            {view.items.map((unit) => (
-              <li key={unit.document_id}>
-                <button type="button" onClick={() => setDocumentId(unit.document_id)}>
-                  <span>
-                    <strong>{unit.title || unit.path}</strong>
-                    <small>{unit.path}</small>
-                    {!!Object.keys(unit.metadata ?? {}).length && (
-                      <small className="collection-metadata">
-                        {Object.entries(unit.metadata)
-                          .filter(([name]) => name !== 'row_grouping')
-                          .slice(0, 4)
-                          .map(([name, value]) => `${name}: ${value}`)
-                          .join(' · ')}
-                      </small>
-                    )}
-                  </span>
-                  <small>
-                    {unit.document
-                      ? documentProgress({ ...unit.document, queue_position: unit.queue_position })
-                      : t('list.loading')}
-                  </small>
-                </button>
-              </li>
-            ))}
-          </ul>
-          <Pager offset={offset} total={view.total} onChange={setOffset} />
+          <div className="collection-view" data-tab={tab}>
+            {tab !== 'documents' && <div className="collection-notices">{notices}</div>}
+            {tab === 'documents' && (
+              <>
+                <div className="collection-filters">
+                  <label>
+                    <Search size={15} />
+                    <input
+                      type="search"
+                      aria-label={t('collection.find')}
+                      placeholder={t('collection.find')}
+                      value={query}
+                      onChange={(event) => {
+                        setQuery(event.target.value);
+                        setOffset(0);
+                      }}
+                    />
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={failures}
+                      onChange={(event) => {
+                        setFailures(event.target.checked);
+                        setOffset(0);
+                      }}
+                    />
+                    {t('collection.failedOnly')}
+                  </label>
+                </div>
+                <div className="collection-browser">
+                  <div className="collection-notices">{notices}</div>
+                  <nav className="collection-path" aria-label={t('collection.folderPath')}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDirectory('');
+                        setOffset(0);
+                      }}
+                    >
+                      {t('collection.root')}
+                    </button>
+                    {directory
+                      .split('/')
+                      .filter(Boolean)
+                      .map((part, index, parts) => (
+                        <button
+                          type="button"
+                          key={index}
+                          onClick={() => {
+                            setDirectory(parts.slice(0, index + 1).join('/'));
+                            setOffset(0);
+                          }}
+                        >
+                          {' '}
+                          / {part}
+                        </button>
+                      ))}
+                  </nav>
+                  <div className="collection-folders">
+                    {view.directories?.map((folder) => (
+                      <button
+                        type="button"
+                        key={folder.path}
+                        onClick={() => {
+                          setDirectory(folder.path);
+                          setOffset(0);
+                        }}
+                      >
+                        <FolderOpen size={14} />
+                        {folder.name} <small>{folder.count}</small>
+                      </button>
+                    ))}
+                  </div>
+                  {view.items.length ? (
+                    <ul className="collection-units">
+                      {view.items.map((unit) => (
+                        <CollectionDocumentRow
+                          key={unit.document_id}
+                          unit={unit}
+                          onOpen={() => setDocumentId(unit.document_id)}
+                        />
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="collection-empty">{t('collection.noMatches')}</p>
+                  )}
+                </div>
+                <Pager offset={offset} total={view.total} onChange={setOffset} />
+              </>
+            )}
+            {tab === 'summary' &&
+              (item.phase === 'review' ? (
+                <CollectionSummary
+                  projectId={projectId}
+                  importId={importId}
+                  onOpen={setDocumentId}
+                />
+              ) : (
+                <p>{t('collection.afterAnalysis')}</p>
+              ))}
+            {tab === 'search' && (
+              <CollectionSearch
+                projectId={projectId}
+                collectionId={view.collection.id}
+                ready={!!view.collection.active_import || item.completed > 0}
+                onOpen={setDocumentId}
+              />
+            )}
+            {tab === 'proposals' &&
+              (item.phase === 'review' ? (
+                <CollectionProposals
+                  projectId={projectId}
+                  item={item}
+                  canEdit={canEdit && view.collection.active_import === item.id}
+                  onChanged={refresh}
+                />
+              ) : (
+                <p>{t('collection.afterAnalysis')}</p>
+              ))}
+            {tab === 'tables' && (
+              <CollectionTables
+                projectId={projectId}
+                importId={importId}
+                tables={view.tables ?? []}
+              />
+            )}
+          </div>
         </>
       )}
-      {tab === 'summary' &&
-        (item.phase === 'review' ? (
-          <CollectionSummary projectId={projectId} importId={importId} onOpen={setDocumentId} />
-        ) : (
-          <p>{t('collection.afterAnalysis')}</p>
-        ))}
-      {tab === 'search' && (
-        <CollectionSearch
-          projectId={projectId}
-          collectionId={view.collection.id}
-          ready={!!view.collection.active_import || item.completed > 0}
-          onOpen={setDocumentId}
-        />
-      )}
-      {tab === 'proposals' &&
-        (item.phase === 'review' ? (
-          <CollectionProposals
-            projectId={projectId}
-            item={item}
-            canEdit={canEdit && view.collection.active_import === item.id}
-            onChanged={refresh}
-          />
-        ) : (
-          <p>{t('collection.afterAnalysis')}</p>
-        ))}
-      {tab === 'tables' && (
-        <CollectionTables projectId={projectId} importId={importId} tables={view.tables ?? []} />
-      )}
     </div>
+  );
+}
+
+function CollectionDocumentRow({ unit, onOpen }: { unit: BundleUnit; onOpen: () => void }) {
+  const { t } = useTranslation('documents');
+  const document = unit.document;
+  const status = document?.status ?? 'uploaded';
+  const busy = status === 'processing';
+  const partial = document?.quality?.state === 'partial';
+  const description = unit.metadata?.description || document?.summary;
+  const filename = unit.path.split('/').at(-1) ?? unit.path;
+  const suffix = filename.includes('.') ? filename.split('.').at(-1) : undefined;
+  const extension = suffix && /^[a-z0-9]{1,8}$/i.test(suffix) ? suffix.toUpperCase() : undefined;
+  const progress = document
+    ? documentProgress({ ...document, queue_position: unit.queue_position })
+    : t('list.loading');
+  return (
+    <li
+      className="collection-document-row"
+      data-status={status}
+      data-partial={partial || undefined}
+    >
+      <button type="button" onClick={onOpen}>
+        <span className="collection-file-icon" aria-hidden="true">
+          <FileText size={22} />
+        </span>
+        <span className="collection-file-copy">
+          <span className="collection-file-heading">
+            <strong>{unit.title || filename}</strong>
+            {extension && <span className="collection-file-kind">{extension}</span>}
+          </span>
+          <small className="collection-file-path">{unit.path}</small>
+          {description && <span className="collection-file-description">{description}</span>}
+          {unit.metadata?.rows && Number.isFinite(Number(unit.metadata.rows)) && (
+            <span className="collection-file-meta">
+              <span>{t('collection.rowCount', { count: Number(unit.metadata.rows) })}</span>
+            </span>
+          )}
+        </span>
+        <span className="collection-file-status">
+          <span className="collection-status-label">
+            {busy ? (
+              <LoaderCircle size={14} className="collection-working" aria-hidden="true" />
+            ) : status === 'failed' || partial ? (
+              <AlertCircle size={14} aria-hidden="true" />
+            ) : status === 'analyzed' ? (
+              <CheckCircle2 size={14} aria-hidden="true" />
+            ) : null}
+            {progress}
+          </span>
+          {busy &&
+            document?.stage === 'extract' &&
+            document.queue_ticket == null &&
+            !!document.segments && (
+              <progress
+                aria-label={progress}
+                max={document.segments}
+                value={Math.min(document.extracted, document.segments)}
+              />
+            )}
+        </span>
+        <ChevronRight className="collection-file-open" size={17} aria-hidden="true" />
+      </button>
+    </li>
   );
 }
 
@@ -1051,9 +1164,9 @@ function CollectionSearch({
       {search.isError && <LoadError error={search.error} />}
       <ul className="collection-units">
         {search.data?.matches.map((match, index) => (
-          <li key={`${match.document_id}-${index}`}>
+          <li className="collection-document-row" key={`${match.document_id}-${index}`}>
             <button onClick={() => onOpen(match.document_id)}>
-              <span>
+              <span className="collection-file-copy">
                 <strong>{match.source?.path || match.name}</strong>
                 <small>{match.evidence.quote}</small>
               </span>
@@ -1195,9 +1308,9 @@ function CollectionSummary({
       </div>
       <ul className="collection-units">
         {summary.data.items.map((item) => (
-          <li key={item.document_id}>
+          <li className="collection-document-row" key={item.document_id}>
             <button onClick={() => onOpen(item.document_id)}>
-              <span>
+              <span className="collection-file-copy">
                 <strong>{item.title}</strong>
                 <small>{item.summary}</small>
               </span>

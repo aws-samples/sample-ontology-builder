@@ -262,6 +262,7 @@ COMPUTED_QUESTION = frozenset(
         "agent_turn_id",
         "reference_day",
         "model_id",
+        "response_language",  # the person's ko/en/ja UI preference, not data-derived words
         "cancel_requested",
         "lease",  # never served at all (Question: exclude)
         "withheld",

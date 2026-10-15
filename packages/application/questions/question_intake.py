@@ -29,6 +29,7 @@ from application.questions.question_store import (
 from application.questions.small_talk import reply as small_talk_reply
 from application.refusals import Refused
 from core.query.answer import Answer
+from core.response_language import ResponseLanguage
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
 
@@ -38,6 +39,7 @@ ModelId = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200
 
 
 class QuestionInput(BaseModel):
+    response_language: ResponseLanguage | None = None
     question: Text
     conversation_id: str | None = None
     # The model its asker picked (QuestionRunner.choices); none, or one not listed: the
@@ -47,6 +49,8 @@ class QuestionInput(BaseModel):
 
 class ClarificationReply(BaseModel):
     """One of the offered options, or the user's own words."""
+
+    response_language: ResponseLanguage | None = None
 
     option: int | None = None
     text: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] | None = None
@@ -121,6 +125,7 @@ def asked(
         project_id=project_id,
         conversation_id=conversation.id,
         question=body.question,
+        response_language=body.response_language,
         asked_by=user,
         asked_at=now,
         status="running",
@@ -128,7 +133,7 @@ def asked(
         agent_turn_id=agent_turn_id,
         reference_day=reference_day,
     )
-    said = small_talk_reply(body.question)
+    said = small_talk_reply(body.question, body.response_language)
     if said is not None:
         active = knowledge.active(project_id)
         replied_to = Answer(
@@ -224,6 +229,7 @@ def replied(
         project_id=project_id,
         conversation_id=asked_back.conversation_id,
         question=asked_back.question,
+        response_language=body.response_language or asked_back.response_language,
         asked_by=user,
         asked_at=now,
         status="running",

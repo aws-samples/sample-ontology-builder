@@ -3,6 +3,8 @@ import type ko from '../ko/documents';
 
 export default {
   collection: {
+    noMatches: 'No documents match these filters.',
+    rowCount: '{{count}} rows',
     allSources: 'View all source documents',
     family: 'Original family {{number}}',
     familyUnknown: 'Original family unknown',

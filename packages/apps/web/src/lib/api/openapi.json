@@ -12317,6 +12317,16 @@
    },
    "ClarificationReply": {
     "properties": {
+     "response_language": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ResponseLanguage"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "option": {
       "anyOf": [
        {
@@ -22141,6 +22151,16 @@
    },
    "QuestionInput": {
     "properties": {
+     "response_language": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ResponseLanguage"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "question": {
       "type": "string",
       "maxLength": 1000,
@@ -23796,6 +23816,14 @@
      "how"
     ],
     "title": "RereadResult"
+   },
+   "ResponseLanguage": {
+    "type": "string",
+    "enum": [
+     "ko",
+     "en",
+     "ja"
+    ]
    },
    "RetainDefinition": {
     "properties": {
@@ -27027,6 +27055,16 @@
    },
    "TurnInput": {
     "properties": {
+     "response_language": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ResponseLanguage"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "question": {
       "type": "string",
       "maxLength": 1000,
@@ -28060,6 +28098,16 @@
    },
    "application__questions__question_store__Question": {
     "properties": {
+     "response_language": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ResponseLanguage"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "id": {
       "type": "string",
       "title": "Id"

@@ -3243,3 +3243,31 @@ button.sources-panel-preview:hover .mini-graph circle {
     animation: none;
   }
 }
+
+.header-review-button {
+  flex: none;
+  min-height: 34px;
+  padding: 6px 10px;
+  gap: 7px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+@media (max-width: 700px) {
+  .header-review-button > span {
+    display: none;
+  }
+}
+
+.header-slot {
+  gap: 8px;
+}
+@media (min-width: 1101px) {
+  .glass-workspace > .arrival-part {
+    min-height: 0;
+  }
+  .knowledge-deck {
+    max-height: calc(100dvh - var(--header-height) - 24px - clamp(20px, 3vh, 56px));
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+}

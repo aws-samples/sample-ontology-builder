@@ -1,3 +1,4 @@
+import { CollapsibleProgress, useProgressExpansion } from './CollapsibleProgress';
 import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { ArrowDownRight, Check } from 'lucide-react';
@@ -106,10 +107,14 @@ export function PipelineRail({
       entries: extendProgress(trail.since === since ? trail.entries : [], stage, step, tried),
     });
   }
+  const [expanded, setExpanded] = useProgressExpansion(since);
   const known = pathKnown(stage ?? '', step);
   return (
-    <ol className="question-progress-steps" aria-label={t('answer.rail.label')}>
-      {trail.entries.map((entry, index) => (
+    <CollapsibleProgress
+      label={t('answer.rail.label')}
+      expanded={expanded}
+      onExpandedChange={setExpanded}
+      items={trail.entries.map((entry, index) => (
         <ProgressStep
           key={`${since}:${index}`}
           entry={entry}
@@ -118,7 +123,7 @@ export function PipelineRail({
           still={still}
         />
       ))}
-    </ol>
+    />
   );
 }
 

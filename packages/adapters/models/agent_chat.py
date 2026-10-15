@@ -10,6 +10,7 @@ from application.questions.agent_loop import SYSTEM, ModelReply
 from application.questions.cost_metrics import spent
 from application.questions.question_models import claude_only
 from core.bedrock import tokens_of, usd
+from core.response_language import ResponseLanguage, StreamingResponseLanguageClient
 
 RUNS_AS = {"ClaudeAgentModel": ("answerer",)}
 
@@ -23,6 +24,11 @@ class ClaudeAgentModel:
                 read_timeout=60,
                 retries={"total_max_attempts": 1, "mode": "standard"},
             )
+        )
+
+    def with_language(self, language: ResponseLanguage) -> ClaudeAgentModel:
+        return type(self)(
+            self.allowed, client=StreamingResponseLanguageClient(self.client, language)
         )
 
     async def complete(

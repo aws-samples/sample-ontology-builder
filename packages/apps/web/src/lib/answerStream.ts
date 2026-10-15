@@ -1,4 +1,4 @@
-import i18n from '../i18n';
+import i18n, { locale } from '../i18n';
 import { invocationsOf, invokeRuntime, runtimeSession } from './agentcore';
 import type { Answer, ClarifyReply, Engine, Question, Step } from './questions';
 import type { AgentConnection, AgentTurn } from './agentChat';
@@ -46,7 +46,10 @@ export function setAnswerer(arn: string | undefined, on: boolean | undefined) {
 export const answersStream = () => invocations !== null;
 
 function payload(input: AskInput) {
-  const model = input.modelId ? { model_id: input.modelId } : {};
+  const model = {
+    response_language: locale(),
+    ...(input.modelId ? { model_id: input.modelId } : {}),
+  };
   if ('replyTo' in input) {
     return { project_id: input.projectId, reply_to: input.replyTo, reply: input.reply, ...model };
   }

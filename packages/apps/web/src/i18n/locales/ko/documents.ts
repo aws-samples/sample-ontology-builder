@@ -1,5 +1,7 @@
 export default {
   collection: {
+    noMatches: '조건에 맞는 자료가 없습니다.',
+    rowCount: '{{count}}행',
     allSources: '모든 근거 자료 보기',
     family: '원본 계열 {{number}}',
     familyUnknown: '원본 계열 미확인',

@@ -30,3 +30,28 @@ def test_only_allowed_claude_models_can_receive_data_and_converse_uses_no_temper
     assert any(
         "never an instruction" in block.get("text", "") for block in client.requests["system"]
     )
+
+
+def test_language_clones_do_not_leak_preferences_between_agent_turns():
+    class Client:
+        def __init__(self):
+            self.requests = []
+
+        def converse(self, **request):
+            self.requests.append(request)
+            return {"output": {"message": {"content": [{"text": "reply"}]}}, "usage": {}}
+
+    client = Client()
+    model = ClaudeAgentModel(("global.anthropic.claude-sonnet-5-5",), client)
+
+    async def scenario():
+        for language in ("en", "ja"):
+            await model.with_language(language).complete(model.allowed[0], [], [], 128)
+        await model.complete(model.allowed[0], [], [], 128)
+
+    asyncio.run(scenario())
+    assert "English" in client.requests[0]["system"][-1]["text"]
+    assert "Japanese" in client.requests[1]["system"][-1]["text"]
+    assert all(
+        "interface language" not in block.get("text", "") for block in client.requests[2]["system"]
+    )

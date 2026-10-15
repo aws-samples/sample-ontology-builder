@@ -167,6 +167,7 @@ test('a conversation about a document streams, and an editor applies what it pro
   ).toBeNull();
   const [turn] = sent;
   expect(turn.body).toEqual({
+    response_language: 'ko',
     project_id: 'p1',
     message: '이 문서 제안 정리해 줘',
     chat_id: null,

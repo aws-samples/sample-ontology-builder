@@ -293,8 +293,12 @@ def test_model_selection_goes_to_shared_intake_once_and_a_lost_post_is_not_retri
 def test_ask_and_reply_take_exactly_intakes_fields_and_pass_every_one():
     """A field intake's QuestionInput or ClarificationReply gains is an argument of the MCP
     tool and reaches the API's route; none is copied, so none is dropped."""
-    asked = QuestionInput(question="sales", conversation_id="c", model_id="chosen-model")
-    replied = ClarificationReply(option=1, text="mine", remember=True, model_id="other")
+    asked = QuestionInput(
+        question="sales", conversation_id="c", model_id="chosen-model", response_language="en"
+    )
+    replied = ClarificationReply(
+        option=1, text="mine", remember=True, model_id="other", response_language="ja"
+    )
     # Every field set: a field added to intake without a value here fails this test.
     for value in (asked, replied):
         assert value.model_fields_set == set(type(value).model_fields), type(value)

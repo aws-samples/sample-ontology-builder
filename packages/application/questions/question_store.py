@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, PrivateAttr, model_validator
 from core.query.answer import Answer
 from core.query.firewall import DataScope
 from core.query.path import parallel_types
+from core.response_language import ResponseLanguage
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 
@@ -172,6 +173,9 @@ class QuestionProgress(BaseModel):
 
 
 class Question(BaseModel):
+    response_language: ResponseLanguage | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     id: str
     project_id: str
     conversation_id: str = ""

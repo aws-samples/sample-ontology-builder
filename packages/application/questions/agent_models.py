@@ -17,6 +17,7 @@ from application.questions.question_store import (
 )
 from core.query.answer import Answer
 from core.query.spec import Clarification, Option
+from core.response_language import ResponseLanguage
 
 PROMPT_VERSION = "agent-chat-5"
 TurnStatus = Literal["queued", "running", "waiting", "completed", "cancelled", "failed"]
@@ -125,6 +126,9 @@ class ToolCall(BaseModel):
 
 
 class AgentTurn(BaseModel):
+    response_language: ResponseLanguage | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     model_config = ConfigDict(extra="allow")
     id: str
     project_id: str
@@ -227,6 +231,7 @@ class AgentTurn(BaseModel):
             project_id=self.project_id,
             conversation_id=self.conversation_id,
             question=self.question,
+            response_language=self.response_language,
             asked_by=self.user,
             asked_at=self.created_at,
             status=status,

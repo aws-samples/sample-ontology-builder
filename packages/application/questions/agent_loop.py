@@ -16,6 +16,7 @@ from application.questions.agent_store import TurnChanged
 from application.questions.agent_words import leaks, names_read
 from application.questions.emf import say
 from application.refusals import Refused
+from core.response_language import ResponseLanguage, response_instruction
 from core.untrusted import BLOCK
 
 SYSTEM = [
@@ -117,6 +118,11 @@ class AgentModel(Protocol):
         tools: list[dict[str, Any]],
         output_tokens: int,
     ) -> ModelReply: ...
+
+
+@runtime_checkable
+class LocalizedAgentModel(Protocol):
+    def with_language(self, language: ResponseLanguage) -> AgentModel: ...
 
 
 @runtime_checkable
@@ -251,11 +257,14 @@ class AgentLoop:
             if self.changed:
                 await self.changed(turn)
 
-        if isinstance(self.model, StreamingAgentModel):
-            return await self.model.stream(
+        model = self.model
+        if turn.response_language is not None and isinstance(model, LocalizedAgentModel):
+            model = model.with_language(turn.response_language)
+        if isinstance(model, StreamingAgentModel):
+            return await model.stream(
                 turn.model_id, turn.messages, schemas, turn.limits.output_tokens, text
             )
-        return await self.model.complete(
+        return await model.complete(
             turn.model_id, turn.messages, schemas, turn.limits.output_tokens
         )
 
@@ -378,7 +387,19 @@ class AgentLoop:
                 if turn.model_calls >= turn.limits.model_calls:
                     raise TurnLimit("모델 호출 한도에 도달했습니다.")
                 if (
-                    len(json.dumps([SYSTEM, schemas, turn.messages], ensure_ascii=False).encode())
+                    len(
+                        json.dumps(
+                            [
+                                SYSTEM,
+                                response_instruction(turn.response_language)
+                                if turn.response_language
+                                else "",
+                                schemas,
+                                turn.messages,
+                            ],
+                            ensure_ascii=False,
+                        ).encode()
+                    )
                     > turn.limits.context_bytes
                 ):
                     raise TurnLimit("이번 질문의 문맥 한도에 도달했습니다.")

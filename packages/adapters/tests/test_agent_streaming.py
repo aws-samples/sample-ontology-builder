@@ -145,3 +145,23 @@ def test_streaming_rejects_unapproved_models_before_a_network_call():
                 unused,
             )
         )
+
+
+def test_streaming_agent_honors_selected_response_language():
+    class Client:
+        def converse_stream(self, **request):
+            self.request = request
+            return {
+                "stream": Source(
+                    [delta(0, text="Hello"), {"messageStop": {"stopReason": "end_turn"}}]
+                )
+            }
+
+    client = Client()
+
+    async def ignore(_):
+        pass
+
+    model = StreamingClaudeAgentModel((MODEL,), client).with_language("ja")
+    asyncio.run(model.stream(MODEL, [], [], 128, ignore))
+    assert "Japanese" in client.request["system"][-1]["text"]

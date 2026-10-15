@@ -143,3 +143,31 @@ def test_user_admission_is_shared_between_rest_and_mcp_and_starts_only_two_jobs(
     )
     assert denied.status_code == 429 and denied.headers["retry-after"] == "5"
     assert len(started) == 2
+
+
+def test_screen_language_reaches_the_question_model_without_rewriting_the_question(
+    client, as_user, project, model
+):
+    model.calls.clear()
+    response = client.post(
+        f"/projects/{project}/chat/questions",
+        headers=as_user("alice"),
+        json={"question": "결제 건수", "response_language": "en"},
+    )
+    assert response.status_code == 202
+    assert response.json()["question"] == "결제 건수"
+    assert response.json()["response_language"] == "en"
+    assert model.calls
+    assert all("English" in call["system"][-1]["text"] for call in model.calls)
+
+
+def test_greeting_uses_ui_language_instead_of_input_language(client, as_user, project, model):
+    model.calls.clear()
+    response = client.post(
+        f"/projects/{project}/chat/questions",
+        headers=as_user("alice"),
+        json={"question": "안녕하세요", "response_language": "ja"},
+    )
+    assert response.status_code == 202
+    assert response.json()["answer"]["message"].startswith("こんにちは")
+    assert not model.calls

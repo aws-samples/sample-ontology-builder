@@ -3767,6 +3767,7 @@ export interface components {
          * @description One of the offered options, or the user's own words.
          */
         ClarificationReply: {
+            response_language?: components["schemas"]["ResponseLanguage"] | null;
             /** Option */
             option?: number | null;
             /** Text */
@@ -8281,6 +8282,7 @@ export interface components {
         };
         /** QuestionInput */
         QuestionInput: {
+            response_language?: components["schemas"]["ResponseLanguage"] | null;
             /** Question */
             question: string;
             /** Conversation Id */
@@ -9103,6 +9105,8 @@ export interface components {
             error: string;
             compared?: components["schemas"]["Compared"] | null;
         };
+        /** @enum {string} */
+        ResponseLanguage: "ko" | "en" | "ja";
         /** RetainDefinition */
         RetainDefinition: {
             /** Target */
@@ -10560,6 +10564,7 @@ export interface components {
         };
         /** TurnInput */
         TurnInput: {
+            response_language?: components["schemas"]["ResponseLanguage"] | null;
             /** Question */
             question: string;
             /** Conversation Id */
@@ -11044,6 +11049,7 @@ export interface components {
         };
         /** Question */
         application__questions__question_store__Question: {
+            response_language?: components["schemas"]["ResponseLanguage"] | null;
             /** Id */
             id: string;
             /** Project Id */

@@ -679,3 +679,10 @@ def test_a_scoped_column_denied_since_is_of_its_table_however_many_dots_it_holds
     denied = kept_to(SALES_ID, denied=(f"{SALES_ID}.payload.id",))
     assert answer_scope.within_scope(made, denied, SCOPED).withheld == NARROWED
     assert answer_scope.within_scope(made, kept_to(SALES_ID), SCOPED).withheld == ""
+
+
+def test_response_language_is_kept_without_exposing_a_withheld_answer():
+    question = answered(f"SELECT n FROM {SALES}").model_copy(update={"response_language": "ja"})
+    served = within_scope(question, kept_to("dw.other"))
+    assert served.answer is None and served.withheld
+    assert served.response_language == "ja"

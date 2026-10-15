@@ -18,6 +18,7 @@ from core.knowledge.steward import (
     stamped,
 )
 from core.query.spec import Condition, Dimension, Measure, Period
+from core.response_language import ResponseLanguage, response_instruction
 from knoria_steward.desk import Desk
 
 PROPOSAL_SCHEMA = {k: v for k, v in Proposal.model_json_schema().items() if k != "title"}
@@ -111,6 +112,7 @@ def steward_agent(
     source: str,
     messages: list[dict[str, Any]],
     model: Model | None = None,
+    response_language: ResponseLanguage | None = None,
 ) -> Agent:
     if model is None:
         drop_foreign_key()  # the Bedrock client strands makes reads the environment
@@ -124,7 +126,10 @@ def steward_agent(
             max_tokens=16000,
             cache_config=CacheConfig(strategy="auto"),
         ),
-        system_prompt=context_of(desk.snapshot, today),
+        system_prompt=[
+            *context_of(desk.snapshot, today),
+            *([{"text": response_instruction(response_language)}] if response_language else []),
+        ],
         tools=tools_for(desk, source),
         messages=messages,
         callback_handler=None,

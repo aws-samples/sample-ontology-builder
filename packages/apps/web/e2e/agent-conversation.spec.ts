@@ -640,3 +640,34 @@ test("the agent's own question about a word is choice buttons, and the word kept
     await c.clean();
   }
 });
+
+test('long live progress folds itself and preserves an explicit expansion', async ({ page }) => {
+  const c = await conversation(page);
+  try {
+    const progress = Array.from({ length: 9 }, (_, i) => ({
+      sequence: i + 1,
+      phase: i === 0 ? 'understand' : i % 2 ? 'knowledge' : 'documents',
+      call_id: `read-${i}`,
+      stage: '',
+      step: '',
+    }));
+    await c.progress({ progress: progress.slice(0, 5) });
+    const panel = page.locator('.agent-turn');
+    await expect(panel.locator('.question-progress-step')).toHaveCount(5);
+    await expect(panel.getByRole('button', { name: /중간 단계/ })).toHaveCount(0);
+    await c.progress({ progress: progress.slice(0, 7) });
+    await expect(panel.locator('.question-progress-step')).toHaveCount(5);
+    await panel.getByRole('button', { name: '중간 단계 2개 펼치기' }).click();
+    await expect(panel.locator('.question-progress-step')).toHaveCount(7);
+    await c.progress({ progress });
+    await expect(panel.locator('.question-progress-step')).toHaveCount(9);
+    await panel.getByRole('button', { name: '진행 단계 접기' }).click();
+    await expect(panel.locator('.question-progress-step')).toHaveCount(5);
+    await page.screenshot({
+      path: '../../../docs/local/ui-review/progress-collapsed.png',
+      animations: 'disabled',
+    });
+  } finally {
+    await c.clean();
+  }
+});

@@ -105,6 +105,7 @@ test('a question is taken as recorded, then its steps and its answer follow, the
   const [url, init] = fetched.mock.calls[0] as unknown as [string, RequestInit];
   expect(url).toBe(`/answerer/runtimes/${encodeURIComponent(ARN)}/invocations?qualifier=DEFAULT`);
   expect(JSON.parse(String(init.body))).toEqual({
+    response_language: 'ko',
     project_id: 'p1',
     question: '7월 매출',
     conversation_id: null,
@@ -127,6 +128,7 @@ test('a reply to a question asked back is sent as one', async () => {
   );
   const [, init] = fetched.mock.calls[0] as unknown as [string, RequestInit];
   expect(JSON.parse(String(init.body))).toEqual({
+    response_language: 'ko',
     project_id: 'p1',
     reply_to: 'q1',
     reply: { option: 0, remember: true },
@@ -209,6 +211,7 @@ test('a question names the model its asker picked', async () => {
   );
   const [, init] = fetched.mock.calls[0] as unknown as [string, RequestInit];
   expect(JSON.parse(String(init.body))).toEqual({
+    response_language: 'ko',
     project_id: 'p1',
     question: '7월 매출',
     conversation_id: null,

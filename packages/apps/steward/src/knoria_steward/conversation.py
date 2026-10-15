@@ -42,6 +42,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.steward import Check, MeasureInput
 from core.query.firewall import EVERYTHING
 from core.query.notes import texts
+from core.response_language import ResponseLanguage
 from knoria_api.streaming import HEARTBEAT, beating
 from knoria_steward.agent import steward_agent
 from knoria_steward.desk import Desk
@@ -58,6 +59,7 @@ class TurnAbout(BaseModel):
 
 
 class TurnInput(BaseModel):
+    response_language: ResponseLanguage | None = None
     project_id: str
     message: Text
     # Continues this conversation; a new one starts without it.
@@ -230,6 +232,7 @@ async def turn(services: Services, user: str, payload: dict[str, Any]) -> AsyncI
             source=f"chat:{chat.id}",
             messages=transcript,
             model=services.model,
+            response_language=request.response_language,
         )
         told: set[str] = set()
         shown = 0

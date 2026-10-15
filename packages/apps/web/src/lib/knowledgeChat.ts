@@ -1,4 +1,4 @@
-import i18n from '../i18n';
+import i18n, { locale } from '../i18n';
 import { invocationsOf, invokeRuntime, runtimeSession } from './agentcore';
 import { request } from './api';
 import type { Change, Impact } from './knowledge';
@@ -93,6 +93,7 @@ export async function talk(input: TurnInput, onEvent: (event: TurnEvent) => void
     {
       project_id: input.projectId,
       message: input.message,
+      response_language: locale(),
       chat_id: input.chatId ?? null,
       about: input.about ? { kind: input.about.kind, id: input.about.id } : null,
     },

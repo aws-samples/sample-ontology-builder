@@ -1,3 +1,4 @@
+import { CollapsibleProgress, useProgressExpansion } from './CollapsibleProgress';
 import { Check, ChevronDown, RotateCcw, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -86,6 +87,7 @@ export function AgentTurnPanel({
   connection?: AgentConnection;
 }) {
   const { t } = useTranslation('agent');
+  const [expanded, setExpanded] = useProgressExpansion(turn.id);
   const active = turnActive(turn) && !turn.cancel_requested;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -114,8 +116,11 @@ export function AgentTurnPanel({
       : t(`phases.${step.phase}.title`);
   };
   const rail = (
-    <ol className="question-progress-steps" aria-label={t('title')}>
-      {steps.map((step, index) => {
+    <CollapsibleProgress
+      label={t('title')}
+      expanded={expanded}
+      onExpandedChange={setExpanded}
+      items={steps.map((step, index) => {
         const current = active && index === steps.length - 1;
         const interrupted = !active && index === steps.length - 1 && turn.status !== 'completed';
         const failed = step.failed || interrupted;
@@ -143,7 +148,7 @@ export function AgentTurnPanel({
           </li>
         );
       })}
-    </ol>
+    />
   );
   return (
     <div className="agent-turn" data-active={active || undefined}>
@@ -160,7 +165,7 @@ export function AgentTurnPanel({
         </div>
       ) : (
         turn.calls.length > 0 && (
-          <details className="agent-turn-history">
+          <details className="agent-turn-history" open={expanded || undefined}>
             <summary>
               {turn.status === 'failed' || turn.status === 'cancelled' ? (
                 <X size={14} aria-hidden="true" />

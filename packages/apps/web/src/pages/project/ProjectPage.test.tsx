@@ -253,7 +253,13 @@ test('with the answerer on, a question streams its steps and its answer, and is 
   await userEvent.type(box, '7월 매출{Enter}');
   await waitUntil(() =>
     expect(stream.sent).toEqual([
-      { project_id: 'p1', question: '7월 매출', conversation_id: null, model_id: DEFAULT_MODEL },
+      {
+        project_id: 'p1',
+        question: '7월 매출',
+        conversation_id: null,
+        model_id: DEFAULT_MODEL,
+        response_language: 'ko',
+      },
     ]),
   );
   // Taken and recorded by the answerer, as the API would have.
@@ -341,7 +347,12 @@ test('with the answerer on, a reply to a question asked back is streamed too', a
   await userEvent.click(screen.getByRole('button', { name: '답하기' }));
   await waitUntil(() =>
     expect(stream.sent).toEqual([
-      { project_id: 'p1', reply_to: 'q1', reply: { option: 0, remember: false } },
+      {
+        project_id: 'p1',
+        reply_to: 'q1',
+        reply: { option: 0, remember: false },
+        response_language: 'ko',
+      },
     ]),
   );
   // Not through the API's reply.
@@ -632,7 +643,9 @@ test('an unknown word is asked back; the answer serves the question, kept only w
   // Answered at once: the button goes, and the card says it is finding the answer.
   expect(screen.queryByRole('button', { name: '답하기' })).toBeNull();
   expect(screen.getByText('답을 찾는 중')).toBeInTheDocument();
-  await waitUntil(() => expect(replies).toEqual([{ option: 0, remember: true }]));
+  await waitUntil(() =>
+    expect(replies).toEqual([{ option: 0, remember: true, response_language: 'ko' }]),
+  );
 });
 
 test('a value the question left open is chosen for that question alone', async () => {
@@ -663,7 +676,9 @@ test('a value the question left open is chosen for that question alone', async (
   // A viewer answers their own question too.
   await userEvent.click(screen.getAllByRole('radio')[0]);
   await userEvent.click(screen.getByRole('button', { name: '답하기' }));
-  await waitUntil(() => expect(replies).toEqual([{ option: 0, remember: false }]));
+  await waitUntil(() =>
+    expect(replies).toEqual([{ option: 0, remember: false, response_language: 'ko' }]),
+  );
 });
 
 test('a window is part of the address: a link opens it, back closes it', async () => {
@@ -730,7 +745,14 @@ test('the model picked in the composer is sent with each question and kept for t
   expect(localStorage.getItem('knoria-question-model')).toBe(DEEP_MODEL);
   await userEvent.type(box, '7월 매출{Enter}');
   await waitUntil(() =>
-    expect(asks).toEqual([{ question: '7월 매출', conversation_id: null, model_id: DEEP_MODEL }]),
+    expect(asks).toEqual([
+      {
+        question: '7월 매출',
+        conversation_id: null,
+        model_id: DEEP_MODEL,
+        response_language: 'ko',
+      },
+    ]),
   );
 });
 
@@ -756,7 +778,14 @@ test('the first question waits for model options and uses the remembered choice'
   await waitUntil(() => expect(box).toBeEnabled());
   await userEvent.type(box, '7월 매출{Enter}');
   await waitUntil(() =>
-    expect(asks).toEqual([{ question: '7월 매출', conversation_id: null, model_id: DEEP_MODEL }]),
+    expect(asks).toEqual([
+      {
+        question: '7월 매출',
+        conversation_id: null,
+        model_id: DEEP_MODEL,
+        response_language: 'ko',
+      },
+    ]),
   );
 });
 

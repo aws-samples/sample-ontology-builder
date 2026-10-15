@@ -2,6 +2,8 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/common';
 
 export default {
+  progressExpand: 'Show {{count}} intermediate steps',
+  progressCollapse: 'Collapse progress',
   toEnd: 'Jump to the newest',
   language: { label: 'Display language' },
   loading: 'Loading',

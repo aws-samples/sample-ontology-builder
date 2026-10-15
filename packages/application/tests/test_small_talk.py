@@ -49,3 +49,10 @@ def test_every_word_is_its_own_normal_form_and_has_a_reply():
         for kind, words in kinds.items():
             assert kind in REPLIES[language]
             assert all(normalized(w) == w for w in words), (language, kind)
+
+
+def test_selected_interface_language_overrides_the_greetings_language():
+    assert reply("안녕하세요", "en") == REPLIES["en"]["greeting"]
+    assert reply("hello", "ja") == REPLIES["ja"]["greeting"]
+    assert reply("ありがとう", "ko") == REPLIES["ko"]["thanks"]
+    assert reply("안녕, 매출을 알려줘", "en") is None
