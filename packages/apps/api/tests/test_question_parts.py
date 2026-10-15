@@ -17,7 +17,10 @@ COMPOUND = "7월 결제 건수와 가입 유저 수"
 
 
 class Routed:
-    """The model: a spec for each question it is asked, by its words."""
+    """The model: a spec for each question it is asked, by its words, in the names of the
+    knowledge it was set to (`rename`, set by `project`: its ids are the analysis's)."""
+
+    rename = staticmethod(lambda value: value)
 
     def __init__(self):
         self.calls = []
@@ -35,15 +38,18 @@ class Routed:
         else:
             spec = {"answerable": True, "measures": [{"metric": SALES, "label": "결제 건수"}]}
         return {
-            "output": {"message": {"content": [{"toolUse": {"input": spec}}]}},
+            "output": {"message": {"content": [{"toolUse": {"input": Routed.rename(spec)}}]}},
             "usage": {"inputTokens": 1, "outputTokens": 1},
         }
 
 
-def project(client, as_user):
+def project(client, as_user, scoped=None):
     alice = as_user("alice")
     found = client.post("/projects", json={"name": "p"}, headers=alice).json()["id"]
     client.post(f"/projects/{found}/sources", json={"name": "DW", "config": CONFIG}, headers=alice)
+    Routed.rename = staticmethod(
+        (lambda value: scoped(found, value)) if scoped else (lambda value: value)
+    )
     return found
 
 
@@ -53,11 +59,11 @@ def ask(client, project_id, text, who, conversation=None):
 
 
 def test_a_compound_question_is_split_and_each_part_answered_in_its_conversation(
-    app, client, as_user
+    app, client, as_user, scoped
 ):
     app.state.question_runner.model_client = Routed
     app.state.question_runner.split_questions = True
-    project_id = project(client, as_user)
+    project_id = project(client, as_user, scoped)
     alice = as_user("alice")
     parent = ask(client, project_id, COMPOUND, alice)
     got = client.get(f"/projects/{project_id}/questions/{parent['id']}", headers=alice).json()
@@ -74,16 +80,17 @@ def test_a_compound_question_is_split_and_each_part_answered_in_its_conversation
     assert {(q["asked_at"], q["asked_by"]) for q in parts} == {(got["asked_at"], "alice")}
 
 
-def test_each_part_is_read_within_the_askers_scope_as_if_asked_alone(app, client, as_user):
+def test_each_part_is_read_within_the_askers_scope_as_if_asked_alone(app, client, as_user, scoped):
     app.state.question_runner.model_client = Routed
     app.state.question_runner.split_questions = True
-    project_id = project(client, as_user)
+    project_id = project(client, as_user, scoped)
     alice, vera = as_user("alice"), as_user("vera")
     app.state.projects.add_member(project_id, "vera", Role.VIEWER)
-    shown = SALES.rsplit(".", 1)[0]
-    client.put(
+    shown = scoped(project_id, SALES.rsplit(".", 1)[0])
+    put = client.put(
         f"/projects/{project_id}/members/vera/scope", json={"tables": [shown]}, headers=alice
     )
+    assert put.status_code == 200, put.text
     parent = ask(client, project_id, COMPOUND, vera)
     listed = client.get(
         f"/projects/{project_id}/conversations/{parent['conversation_id']}/questions",
@@ -102,7 +109,7 @@ def test_each_part_is_read_within_the_askers_scope_as_if_asked_alone(app, client
 
 
 def test_an_evaluation_scores_a_compound_case_by_its_parts_and_counts_it_split(
-    app, client, as_user, source_queries
+    app, client, as_user, source_queries, scoped
 ):
     """The case's question is split, each part answered as the question it is and each
     gold read against the parts' answers: matched when every gold is one part's answer.
@@ -113,7 +120,7 @@ def test_an_evaluation_scores_a_compound_case_by_its_parts_and_counts_it_split(
 
     app.state.question_runner.model_client = Routed
     app.state.question_runner.split_questions = True
-    project_id = project(client, as_user)
+    project_id = project(client, as_user, scoped)
     source_queries.result = QueryResult(["n"], [["7"]], 0, types=("bigint",))
     gold = EvalPart(gold_sql="SELECT count(*) FROM game_dw.sales_txn")
     cases = [
@@ -139,7 +146,7 @@ def test_an_evaluation_scores_a_compound_case_by_its_parts_and_counts_it_split(
 
 
 def test_a_question_split_whose_gold_is_one_question_is_wrong_and_counted_a_false_split(
-    app, client, as_user, source_queries
+    app, client, as_user, source_queries, scoped
 ):
     """A case with one gold whose question the answer splits: not matched, and counted
     apart as a false split (the split path's error on a real question), its parts kept."""
@@ -148,7 +155,7 @@ def test_a_question_split_whose_gold_is_one_question_is_wrong_and_counted_a_fals
 
     app.state.question_runner.model_client = Routed
     app.state.question_runner.split_questions = True
-    project_id = project(client, as_user)
+    project_id = project(client, as_user, scoped)
     source_queries.result = QueryResult(["n"], [["7"]], 0, types=("bigint",))
     case = EvalCase(id="one", question=COMPOUND, gold_sql="SELECT count(*) FROM game_dw.sales_txn")
     report = evaluate(app.state.question_starter._runner, project_id, [case], workers=1)
@@ -159,7 +166,7 @@ def test_a_question_split_whose_gold_is_one_question_is_wrong_and_counted_a_fals
 
 
 def test_a_part_that_names_nothing_the_knowledge_decides_is_asked_back_on_its_own(
-    app, client, as_user
+    app, client, as_user, scoped
 ):
     """A part whose subject is ambiguous (which game) is asked back as any question
     is, through its own clarification; the other part is answered."""
@@ -183,7 +190,7 @@ def test_a_part_that_names_nothing_the_knowledge_decides_is_asked_back_on_its_ow
 
     app.state.question_runner.model_client = Asking
     app.state.question_runner.split_questions = True
-    project_id = project(client, as_user)
+    project_id = project(client, as_user, scoped)
     alice = as_user("alice")
     parent = ask(client, project_id, COMPOUND, alice)
     listed = client.get(
@@ -195,12 +202,12 @@ def test_a_part_that_names_nothing_the_knowledge_decides_is_asked_back_on_its_ow
 
 
 def test_with_splitting_off_a_compound_question_is_not_answered_and_its_parts_named(
-    app, client, as_user
+    app, client, as_user, scoped
 ):
     """Off (the default until the release before reads a split question): nothing is
     split, no part is asked, and the answer names the parts to ask one by one."""
     app.state.question_runner.model_client = Routed
-    project_id = project(client, as_user)
+    project_id = project(client, as_user, scoped)
     alice = as_user("alice")
     parent = ask(client, project_id, COMPOUND, alice)
     got = client.get(f"/projects/{project_id}/questions/{parent['id']}", headers=alice).json()
@@ -209,7 +216,7 @@ def test_with_splitting_off_a_compound_question_is_not_answered_and_its_parts_na
 
 
 def test_a_split_question_starts_two_parts_and_each_part_starts_the_one_two_after_it(
-    app, client, as_user
+    app, client, as_user, scoped
 ):
     """Each part is its own worker run (start_part), and one question asks the model no
     more at a time than PARTS_AT_ONCE questions would: the question starts the first
@@ -244,7 +251,7 @@ def test_a_split_question_starts_two_parts_and_each_part_starts_the_one_two_afte
 
     running: list[str] = []
     runner.start_part = start
-    project_id = project(client, as_user)
+    project_id = project(client, as_user, scoped)
     parent = ask(client, project_id, three, as_user("alice"))
     assert PARTS_AT_ONCE == 2
     assert started == [("결제 건수", ""), ("환불 건수", "결제 건수"), ("유저 수", "")]
@@ -276,12 +283,12 @@ def _split_runner(app, start):
     return runner
 
 
-def test_a_waiting_part_is_started_once_however_often_it_is_handed_on(app, client, as_user):
+def test_a_waiting_part_is_started_once_however_often_it_is_handed_on(app, client, as_user, scoped):
     """A part is claimed with the time it is handed on (its deadline counts from it): a
     second hand, as a part's run delivered again, finds it claimed and starts nothing."""
     started: list[str] = []
     runner = _split_runner(app, lambda part: started.append(part.question))
-    project_id = project(client, as_user)
+    project_id = project(client, as_user, scoped)
     parent = ask(client, project_id, THREE, as_user("alice"))
     first, _, third = parent["parts"]
     assert started == ["결제 건수", "유저 수"]
@@ -293,7 +300,7 @@ def test_a_waiting_part_is_started_once_however_often_it_is_handed_on(app, clien
     assert runner.questions.get(project_id, third).started_at is not None
 
 
-def test_a_part_that_cannot_be_started_fails_and_the_line_goes_on(app, client, as_user):
+def test_a_part_that_cannot_be_started_fails_and_the_line_goes_on(app, client, as_user, scoped):
     started: list[str] = []
 
     def start(part):
@@ -302,7 +309,7 @@ def test_a_part_that_cannot_be_started_fails_and_the_line_goes_on(app, client, a
         started.append(part.question)
 
     runner = _split_runner(app, start)
-    project_id = project(client, as_user)
+    project_id = project(client, as_user, scoped)
     parent = ask(client, project_id, THREE, as_user("alice"))
     first = runner.questions.get(project_id, parent["parts"][0])
     assert (first.status, first.error) == ("failed", "job.start_failed")
@@ -310,7 +317,7 @@ def test_a_part_that_cannot_be_started_fails_and_the_line_goes_on(app, client, a
 
 
 def test_a_split_that_cannot_be_kept_fails_its_parts_and_starts_none(
-    app, client, as_user, monkeypatch
+    app, client, as_user, monkeypatch, scoped
 ):
     started: list[str] = []
     runner = _split_runner(app, lambda part: started.append(part.question))
@@ -322,7 +329,7 @@ def test_a_split_that_cannot_be_kept_fails_its_parts_and_starts_none(
         kept(question, finished)
 
     monkeypatch.setattr(runner, "_finish", full)
-    project_id = project(client, as_user)
+    project_id = project(client, as_user, scoped)
     parent = ask(client, project_id, THREE, as_user("alice"))
     assert parent["status"] == "failed" and started == []
     parts = [q for q in runner.questions.list(project_id, 50) if q.parent_id == parent["id"]]
@@ -333,7 +340,7 @@ def test_a_split_that_cannot_be_kept_fails_its_parts_and_starts_none(
 
 
 def test_an_operator_s_evaluation_splits_compound_questions_for_its_run_alone(
-    app, client, as_user, source_queries, settings, monkeypatch
+    app, client, as_user, source_queries, settings, monkeypatch, scoped
 ):
     """`split` on an evaluate event is the operator's for that run (a flag change measured
     before it is made): the compound case is split while the deployment's setting is off,
@@ -345,7 +352,7 @@ def test_an_operator_s_evaluation_splits_compound_questions_for_its_run_alone(
     monkeypatch.setattr(analysis_worker, "get_settings", lambda: settings)
     app.state.question_runner.model_client = Routed
     app.state.question_runner.split_questions = False
-    project_id = project(client, as_user)
+    project_id = project(client, as_user, scoped)
     source_queries.result = QueryResult(["n"], [["7"]], 0, types=("bigint",))
     gold = {"gold_sql": "SELECT count(*) FROM game_dw.sales_txn"}
     case = {"id": "two", "question": COMPOUND, "parts": [gold, gold]}
@@ -363,7 +370,7 @@ def test_an_operator_s_evaluation_splits_compound_questions_for_its_run_alone(
 
 
 def test_a_part_that_splits_again_is_said_so_and_a_question_splitting_is_off_for_is_not(
-    app, client, as_user
+    app, client, as_user, scoped
 ):
     class Splits(Routed):
         def converse(self, **request):
@@ -375,7 +382,7 @@ def test_a_part_that_splits_again_is_said_so_and_a_question_splitting_is_off_for
 
     runner = app.state.question_runner
     runner.model_client = Splits
-    project_id = project(client, as_user)
+    project_id = project(client, as_user, scoped)
     runner.split_questions = False
     off = ask(client, project_id, COMPOUND, as_user("alice"))
     assert off["answer"]["message"].startswith("이 질문은 여러 계산으로 나뉩니다:")

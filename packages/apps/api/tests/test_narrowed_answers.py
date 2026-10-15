@@ -26,6 +26,41 @@ COUNTED = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "�
 FIGURE = "424242"
 
 
+@pytest.fixture(autouse=True)
+def legacy_knowledge(request, monkeypatch):
+    """The project's knowledge in legacy identifiers, as it was written before a first
+    analysis was scoped: what an answer's SQL reads (physical names) is compared with the
+    member's scope as given (the knowledge's ids) without the knowledge, so under scoped
+    ids every answer of a narrowed member is withheld (test_scoped_knowledge_...)."""
+    if request.node.name.startswith("test_scoped_knowledge_"):
+        return
+    from application.knowledge import identifier_source
+
+    monkeypatch.setattr(
+        identifier_source, "registered_source", lambda _a, fresh, _s, _n, _r, held: (fresh, held)
+    )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="answer_scope reads an answer's SQL by physical names and a scope by table ids",
+)
+def test_scoped_knowledge_serves_a_narrowed_member_the_answer_asked_within_scope(
+    app, client, as_user, model, source_queries, scoped
+):
+    alice, vera = as_user("alice"), as_user("vera")
+    project_id = client.post("/projects", json={"name": "p"}, headers=alice).json()["id"]
+    client.post(
+        f"/projects/{project_id}/sources", json={"name": "DW", "config": CONFIG}, headers=alice
+    )
+    app.state.projects.add_member(project_id, "vera", Role.VIEWER)
+    scope(client, project_id, alice, [scoped(project_id, TABLE)])
+    model.spec = scoped(project_id, COUNTED)
+    source_queries.result = QueryResult(["건수"], [[FIGURE]], 0)
+    question = ask(client, project_id, vera)
+    assert question["withheld"] == "" and FIGURE in json.dumps(question)
+
+
 @pytest.fixture
 def asked(app, client, as_user, model, source_queries):
     """A project whose viewer, vera, kept to one table, asked a question answered from

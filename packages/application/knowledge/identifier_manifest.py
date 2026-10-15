@@ -10,7 +10,7 @@ from application.knowledge.identifier_store import IdentifierRepository, TableId
 from application.knowledge.reference_reviewing import with_reviews
 from core.knowledge.concepts import derive_concepts, entity_template
 from core.knowledge.identifier_references import remap_references
-from core.knowledge.identifiers import binding_key
+from core.knowledge.identifiers import FIRST_VERSION_SCOPED, binding_key
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from core.knowledge.rdf import table_class
@@ -153,6 +153,19 @@ def empty_snapshot(project: str) -> KnowledgeSnapshot:
         code_domains=[],
         concepts=[],
         metrics=[],
+    )
+
+
+def first_snapshot(project: str) -> KnowledgeSnapshot:
+    """What a project with no knowledge builds its first version on: scoped from the
+    start, its ids issued by the registry, with nothing to migrate (FIRST_VERSION_SCOPED).
+    The migration's own basis stays `empty_snapshot`: a plan reads legacy knowledge."""
+    return empty_snapshot(project).model_copy(
+        update={
+            "identifier_format": "scoped-v1",
+            "schema_version": 3,
+            "identifier_manifest": FIRST_VERSION_SCOPED,
+        }
     )
 
 

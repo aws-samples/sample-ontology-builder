@@ -24,6 +24,24 @@ RELABEL = {"kind": "table.update", "table": "game_dw.sales_txn", "label": "공�
 REFUNDS = "game_dw.refund_txn.refund_txn_rows"
 
 
+def in_version(app, project_id, number, name):
+    """The id version `number` gives the table 'db.table' or the metric 'db.table.metric'
+    (its tables are scoped): a candidate's tables are not all the active version's."""
+    version = find_version(app.state.knowledge, project_id, number)
+    snapshot = load_snapshot(app.state.artifacts, version)
+    named = {t.id: f"{t.database}.{t.name}" for t in snapshot.tables}
+    ids = {
+        **{physical: id for id, physical in named.items()},
+        **{f"{named[m.table]}.{m.name}": m.id for m in snapshot.metrics if m.table in named},
+    }
+    return ids[name]
+
+
+def relabel(app, project_id):
+    """RELABEL on the table as the first version names it."""
+    return {**RELABEL, "table": in_version(app, project_id, 1, RELABEL["table"])}
+
+
 @pytest.fixture
 def project_id(client, as_user):
     project = client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
@@ -103,7 +121,7 @@ def test_an_edit_applied_while_a_candidate_waits_is_not_lost_at_promotion(
     # An editor's edit on the active version while v2 waits: v3, made from v1.
     applied = client.post(
         f"/projects/{project_id}/knowledge/changes",
-        json={"changes": [RELABEL], "apply": True},
+        json={"changes": [relabel(app, project_id)], "apply": True},
         headers=as_user("alice"),
     )
     assert applied.status_code == 201
@@ -131,7 +149,7 @@ def test_an_edit_applied_while_a_candidate_waits_is_not_lost_at_promotion(
     assert (promoted.status, promoted.decisions[-1].replaced) == ("published", 3)
     snapshot = load_snapshot(artifacts, knowledge.active(project_id))
     assert "refund_txn" in {t.name for t in snapshot.tables}
-    assert snapshot.table("game_dw.sales_txn").label == "공통 매출"
+    assert snapshot.table(in_version(app, project_id, 1, "game_dw.sales_txn")).label == "공통 매출"
 
 
 def test_a_promotion_is_recorded_and_rolled_back_by_promoting_the_version_it_replaced(
@@ -178,7 +196,7 @@ def test_a_promotion_past_versions_published_since_drops_them_only_when_forced(
     candidate(app, client, project_id, as_user, connector)
     client.post(
         f"/projects/{project_id}/knowledge/changes",
-        json={"changes": [RELABEL], "apply": True},
+        json={"changes": [relabel(app, project_id)], "apply": True},
         headers=as_user("alice"),
     )
     knowledge, artifacts = app.state.knowledge, app.state.artifacts
@@ -205,7 +223,7 @@ def test_a_discarded_candidate_keeps_its_files_and_is_never_made_active(
     # The next version takes the number after it.
     client.post(
         f"/projects/{project_id}/knowledge/changes",
-        json={"changes": [RELABEL], "apply": True},
+        json={"changes": [relabel(app, project_id)], "apply": True},
         headers=as_user("alice"),
     )
     assert knowledge.active(project_id).version == 3
@@ -224,7 +242,8 @@ def test_a_candidate_is_evaluated_and_probed_read_only_by_the_worker(
     app, client, project_id, as_user, connector, model, worker, settings
 ):
     candidate(app, client, project_id, as_user, connector)
-    model.spec = {"answerable": True, "measures": [{"metric": REFUNDS, "label": "환불 건수"}]}
+    refunds = in_version(app, project_id, 2, REFUNDS)
+    model.spec = {"answerable": True, "measures": [{"metric": refunds, "label": "환불 건수"}]}
     artifacts, knowledge = app.state.artifacts, app.state.knowledge
     newest = f"projects/{project_id}/knowledge/newest.json"
     app.state.question_runner.with_newest(
@@ -310,7 +329,8 @@ def test_an_editor_applies_a_candidate_from_the_screen_and_its_history_says_who_
         f"/projects/{project_id}/knowledge/versions/2/changes", headers=as_user("alice")
     ).json()
     assert changes["previous"] == 1 and changes["version"]["status"] == "candidate"
-    assert ("game_dw.refund_txn", "added") in {(r["id"], r["how"]) for r in changes["reached"]}
+    refunds = in_version(app, project_id, 2, "game_dw.refund_txn")
+    assert (refunds, "added") in {(r["id"], r["how"]) for r in changes["reached"]}
     assert _decide(client, as_user, project_id, 2, "promote", reason="  ").status_code == 422
 
     promoted = _decide(client, as_user, project_id, 2, "promote")
@@ -383,7 +403,7 @@ def test_a_candidate_made_before_a_newer_version_is_not_applied_from_the_screen(
     # An editor's edit applied while v2 waits: v3, made from v1, is not in v2.
     client.post(
         f"/projects/{project_id}/knowledge/changes",
-        json={"changes": [RELABEL], "apply": True},
+        json={"changes": [relabel(app, project_id)], "apply": True},
         headers=as_user("alice"),
     )
     refused = _decide(client, as_user, project_id, 2, "promote")

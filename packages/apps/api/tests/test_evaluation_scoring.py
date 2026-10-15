@@ -28,13 +28,15 @@ GOLD = "SELECT count(*) AS n FROM game_dw.sales_txn WHERE 1 = 1"
 
 
 @pytest.fixture
-def project_id(client, as_user, model):
+def project_id(client, as_user, model, scoped):
     project = client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
     client.post(
         f"/projects/{project}/sources", json={"name": "DW", "config": CONFIG},
         headers=as_user("alice"),
     )  # fmt: skip
-    model.spec = {"answerable": True, "measures": [{"metric": ROWS, "label": "건수"}]}
+    model.spec = scoped(
+        project, {"answerable": True, "measures": [{"metric": ROWS, "label": "건수"}]}
+    )
     return project
 
 
@@ -67,29 +69,28 @@ def test_a_stored_gold_is_read_while_it_was_run_for_this_sql_and_day(
 
 
 def test_asking_back_between_allowed_tables_is_right_and_counted_apart(
-    app, project_id, model, source_queries
+    app, project_id, model, source_queries, scoped
 ):
+    sales, users = scoped(project_id, ["game_dw.sales_txn", "game_dw.user_mst"])
     model.spec = {
         "answerable": False,
         "clarify": {
             "kind": "choice", "term": "건수", "question": "어느 쪽인가요?",
-            "options": [{"label": "결제", "refers": [{"table": "game_dw.sales_txn"}]}],
+            "options": [{"label": "결제", "refers": [{"table": sales}]}],
         },
     }  # fmt: skip
     source_queries.result = QueryResult(["n"], [["3"]], 10, types=("bigint",))
     allowed = EvalCase(
         id="asked", question="건수", gold_sql=GOLD, gold_result=stored("3"),
         gold_result_for=gold_key(GOLD, None),
-        clarify_acceptable=["game_dw.sales_txn", "game_dw.user_mst"],
+        clarify_acceptable=[sales, users],
     )  # fmt: skip
     not_allowed = allowed.model_copy(update={"id": "not", "clarify_acceptable": []})
-    elsewhere = allowed.model_copy(
-        update={"id": "else", "clarify_acceptable": ["game_dw.user_mst"]}
-    )
+    elsewhere = allowed.model_copy(update={"id": "else", "clarify_acceptable": [users]})
     report = scored(app, project_id, allowed, not_allowed, elsewhere)
     by = {c.id: c for c in report.cases}
     assert by["asked"].status == "needs_clarification"
-    assert by["asked"].clarify_tables == ["game_dw.sales_txn"] and by["asked"].clarify_correct
+    assert by["asked"].clarify_tables == [sales] and by["asked"].clarify_correct
     assert not by["not"].clarify_correct and not by["else"].clarify_correct
     # Never read as an answer: the answers' count is untouched.
     assert report.clarify_matched == 1 and report.matched_v2 == 0 and report.cascade_matched == 0

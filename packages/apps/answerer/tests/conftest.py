@@ -115,3 +115,29 @@ def services(app):
         yield Services(api=app, poll_seconds=0.01)
     finally:
         pool.shutdown(wait=True)
+
+
+@pytest.fixture
+def scoped(app):
+    """The knowledge's ids for the physical names the tests write (the API tests' Scoped):
+    a project's first analysis is scoped."""
+    return fakes.Scoped(app)
+
+
+@pytest.fixture(autouse=True)
+def answers_in_knowledge_ids(app, model, scoped):
+    """The fake model answers in the ids of the knowledge it was shown, as a model does
+    (the API's test_questions does the same): the project is the one whose table ids the
+    request holds; SQL is left as written (it names tables physically)."""
+    plain = model.converse
+
+    def converse(**request):
+        shown = str(request)
+        for project in list(app.state.knowledge._active):
+            tables, _ = scoped._names(project)
+            if any(id in shown for id in tables.values()):
+                model.spec = scoped(project, model.spec)
+                break
+        return plain(**request)
+
+    model.converse = converse

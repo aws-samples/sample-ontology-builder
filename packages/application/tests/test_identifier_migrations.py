@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 
 import duckdb
@@ -1248,3 +1249,259 @@ def test_missing_ontop_files_refuse_verification_and_both_promotion_paths(migrat
     assert repaired.version == candidate.version
     assert migration.artifacts.get_json(key)
     assert migration.identifiers.migration("p", manifest.id).verification_key == ""
+
+
+# A new project: scoped from its first version, with nothing to migrate.
+
+
+def first_analysis(project="n", version=1):
+    """One source's analysis as the pipeline builds it, in physical names: two tables, a
+    join, a metric and a concept over both."""
+    from core.knowledge.model import JoinKnowledge
+
+    users = TableKnowledge(
+        id="db.users",
+        source_id="s",
+        database="db",
+        name="users",
+        columns=[ColumnKnowledge(name="id", type="string", role="identifier")],
+        key_columns=["id"],
+        key_verified=True,
+    )
+    orders = TableKnowledge(
+        id="db.orders",
+        source_id="s",
+        database="db",
+        name="orders",
+        columns=[ColumnKnowledge(name="customer_id", type="string")],
+    )
+    return KnowledgeSnapshot(
+        project_id=project,
+        version=version,
+        created_at=datetime(2026, 10, 16, tzinfo=UTC),
+        analysis_runs=[f"run-{version}"],
+        tables=[users, orders],
+        joins=[
+            JoinKnowledge(
+                id="orders-users",
+                child_table="db.orders",
+                parent_table="db.users",
+                pairs=[("customer_id", "id")],
+                cardinality="N:1",
+                inner_safe=True,
+                parent_unique=True,
+                coverage=1,
+            )
+        ],
+        code_domains=[],
+        concepts=[Concept(name="customer", label="Customer", identifiers=["db.users.id"])],
+        metrics=[
+            MetricKnowledge(
+                id="db.users.count",
+                name="count",
+                label="Customers",
+                table="db.users",
+                aggregation="count_distinct",
+                target_column="id",
+                time_column=None,
+            )
+        ],
+    )
+
+
+def analyse(artifacts, knowledge, identifiers, project="n", *, candidate=False):
+    """What Pipeline.analyse does with an analysis: its ids registered over the active
+    knowledge, merged, published over it."""
+    from application.knowledge.identifier_source import registered_source
+    from application.knowledge.knowledge_store import next_version
+    from core.knowledge.merge import replace_source
+
+    active = knowledge.active(project)
+    previous = load_snapshot(artifacts, active) if active else None
+    fresh = first_analysis(project, next_version(knowledge, project))
+    effective, held = registered_source(previous, fresh, "s", "Source", identifiers, frozenset())
+    return publish_version(
+        artifacts,
+        knowledge,
+        replace_source(previous, effective, "s", held=held),
+        origin=fresh.analysis_runs[0],
+        applied="automatic",
+        replaces=active.version if active else None,
+        candidate=candidate,
+    )
+
+
+@pytest.fixture
+def new_project():
+    knowledge = InMemoryKnowledgeRepository()
+    return InMemoryArtifactStore(), knowledge, InMemoryIdentifierRepository(knowledge.source_epoch)
+
+
+def test_a_new_projects_first_analysis_is_scoped_with_registry_ids(new_project):
+    from rdflib import Graph
+
+    from application.knowledge.identifier_source import member_key
+    from core.knowledge.identifiers import FIRST_VERSION_SCOPED, TABLE_ID
+    from core.knowledge.ontop import db_metadata
+    from core.knowledge.rdf import RR, validate_iri_names
+    from core.knowledge.references import validate_references
+
+    artifacts, knowledge, identifiers = new_project
+    version = analyse(artifacts, knowledge, identifiers)
+    assert version.status == "published" and knowledge.pointer("n") == version.version
+    assert version.schema_version == 3 and mapping_form(artifacts, version) == 5
+    snapshot = load_snapshot(artifacts, version)
+    assert snapshot.identifier_format == "scoped-v1"
+    assert snapshot.identifier_manifest == FIRST_VERSION_SCOPED
+    assert snapshot.table_aliases == {}
+    ids = {t.name: t.id for t in snapshot.tables}
+    assert all(TABLE_ID.fullmatch(id) for id in ids.values())
+    assert ids == {name: identifiers.table("n", "s", "db", name).id for name in ("users", "orders")}
+    assert {t.source_name for t in snapshot.tables} == {"Source"}
+    [metric], [join] = snapshot.metrics, snapshot.joins
+    assert metric.table == ids["users"]
+    assert metric.id == identifiers.member("n", "s", "metric", member_key(metric)).id
+    assert metric.id.startswith("metric_") and join.id.startswith("join_")
+    assert (join.child_table, join.parent_table) == (ids["orders"], ids["users"])
+    assert snapshot.concepts[0].identifiers == [f"{ids['users']}.id"]
+    assert snapshot.concepts[0].bindings[0].identity_scope
+    validate_iri_names(snapshot)
+    validate_references(snapshot, None)
+    mapping = Graph().parse(data=artifacts.get_json(version.mapping_key), format="turtle")
+    relations = {str(o) for o in mapping.objects(None, RR.tableName)}
+    # Ontop reads each table's rows view, named by its registry id (mapping form 5).
+    assert relations and {r.rsplit(".", 1)[1].strip('"') for r in relations} <= set(ids.values())
+    Graph().parse(data=artifacts.get_json(version.ontology_key), format="turtle")
+    prefix = version_prefix("n", version.version)
+    metadata = json.loads(artifacts.get_json(f"{prefix}/ontop-metadata.json"))
+    assert metadata == db_metadata(snapshot)
+    compiled = compile_plan(
+        snapshot, QuerySpec(answerable=True, measures=[Measure(metric=metric.id, label="n")])
+    )
+    assert compiled.base_table == ids["users"] and '"db"."users"' in compiled.sql
+
+
+def test_a_second_analysis_keeps_the_first_versions_ids(new_project):
+    artifacts, knowledge, identifiers = new_project
+    first = load_snapshot(artifacts, analyse(artifacts, knowledge, identifiers))
+    edited = first.model_copy(
+        update={
+            "version": 2,
+            "tables": [
+                t.model_copy(update={"label": "Reviewed"}) if t.name == "users" else t
+                for t in first.tables
+            ],
+        }
+    )
+    publish_version(artifacts, knowledge, edited, origin="edit", applied="approved", replaces=1)
+    second = load_snapshot(artifacts, analyse(artifacts, knowledge, identifiers))
+    assert second.version == 3 and second.identifier_format == "scoped-v1"
+    assert second.identifier_manifest == first.identifier_manifest
+    assert [t.id for t in second.tables] == [t.id for t in first.tables]
+    assert [m.id for m in second.metrics] == [m.id for m in first.metrics]
+    assert [j.id for j in second.joins] == [j.id for j in first.joins]
+
+
+def test_a_first_analysis_without_the_registry_writer_is_refused(new_project):
+    from application.knowledge.identifier_source import registered_source
+
+    with pytest.raises(IdentifierConflict, match="registry"):
+        registered_source(None, first_analysis(), "s", "Source", None, frozenset())
+
+
+def test_legacy_knowledge_is_analysed_as_before_until_it_is_migrated(migration):
+    from application.knowledge.identifier_source import registered_source
+
+    active = load_snapshot(migration.artifacts, migration.knowledge.active("p"))
+    fresh = active.model_copy(update={"version": 2})
+    again, held = registered_source(
+        active, fresh, "s", "Source", migration.identifiers, frozenset({"db.users"})
+    )
+    assert again is fresh and held == frozenset({"db.users"})
+
+
+def test_the_first_version_marker_does_not_bypass_a_migration(migration):
+    from application.knowledge.identifier_manifest import first_snapshot
+    from application.knowledge.knowledge_store import NewerKnowledge
+
+    over_legacy = first_snapshot("p").model_copy(update={"version": 2})
+    for candidate in (False, True):
+        with pytest.raises(NewerKnowledge, match="대응표"):
+            publish_version(
+                migration.artifacts,
+                migration.knowledge,
+                over_legacy,
+                origin="x",
+                applied="approved",
+                replaces=1,
+                candidate=candidate,
+            )
+    assert migration.knowledge.pointer("p") == 1 and len(migration.knowledge.list("p")) == 1
+
+
+def test_a_project_with_only_discarded_versions_starts_scoped(new_project):
+    from application.knowledge.knowledge_store import discard_version
+
+    artifacts, knowledge, identifiers = new_project
+    legacy = first_analysis()
+    publish_version(
+        artifacts,
+        knowledge,
+        legacy,
+        origin="old",
+        applied="approved",
+        replaces=None,
+        candidate=True,
+    )
+    discard_version(knowledge, "n", 1, by="owner", reason="Wrong source")
+    version = analyse(artifacts, knowledge, identifiers)
+    assert version.version == 2 and knowledge.pointer("n") == 2
+    assert load_snapshot(artifacts, version).identifier_format == "scoped-v1"
+
+
+def test_a_waiting_legacy_candidate_keeps_a_project_from_starting_scoped(new_project):
+    from application.knowledge.knowledge_store import NewerKnowledge
+
+    artifacts, knowledge, identifiers = new_project
+    publish_version(
+        artifacts,
+        knowledge,
+        first_analysis(),
+        origin="old",
+        applied="approved",
+        replaces=None,
+        candidate=True,
+    )
+    with pytest.raises(NewerKnowledge, match="후보"):
+        analyse(artifacts, knowledge, identifiers)
+    assert knowledge.pointer("n") is None and len(knowledge.list("n")) == 1
+
+
+def test_a_scoped_first_candidate_is_analysed_again_and_promoted_without_a_manifest(new_project):
+    artifacts, knowledge, identifiers = new_project
+    held = analyse(artifacts, knowledge, identifiers, candidate=True)
+    assert held.status == "candidate" and knowledge.pointer("n") is None
+    again = analyse(artifacts, knowledge, identifiers, candidate=True)
+    assert again.version == 2
+    assert [t.id for t in load_snapshot(artifacts, again).tables] == [
+        t.id for t in load_snapshot(artifacts, held).tables
+    ]
+    promoted = promote_version(artifacts, knowledge, "n", 2, by="owner", reason="All tables read")
+    assert promoted.status == "published" and knowledge.pointer("n") == 2
+
+
+def test_a_document_only_project_starts_scoped_and_its_analysis_stays_scoped(new_project):
+    from application.knowledge.identifier_manifest import first_snapshot
+    from core.knowledge.edit import ConceptAdd, apply_changes
+
+    artifacts, knowledge, identifiers = new_project
+    defined = apply_changes(
+        first_snapshot("n"), [ConceptAdd(name="customer", label="Customer", description="A buyer")]
+    ).model_copy(update={"version": 1})
+    version = publish_version(
+        artifacts, knowledge, defined, origin="change:c", applied="approved", replaces=None
+    )
+    assert load_snapshot(artifacts, version).identifier_format == "scoped-v1"
+    analysed = load_snapshot(artifacts, analyse(artifacts, knowledge, identifiers))
+    assert analysed.identifier_format == "scoped-v1" and len(analysed.tables) == 2
+    assert {c.name for c in analysed.concepts} == {"customer"}

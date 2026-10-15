@@ -1,4 +1,5 @@
 import sys
+import uuid
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,26 @@ CONFIG = {
     "output_location": "s3://results/athena/",
 }
 ROWS_METRIC = "game_dw.sales_txn.sales_txn_rows"
+
+
+@pytest.fixture(autouse=True)
+def answers_in_knowledge_ids(app, model, scoped):
+    """The fake model answers in the ids of the knowledge it was shown, as a model does:
+    a project's first analysis is scoped (registered ids), and the specs these tests write
+    name tables and metrics physically. The project is the one whose table ids the request
+    holds; SQL is left as written (it names tables physically)."""
+    plain = model.converse
+
+    def converse(**request):
+        shown = str(request)
+        for project in list(app.state.knowledge._active):
+            tables, _ = scoped._names(project)
+            if any(id in shown for id in tables.values()):
+                model.spec = scoped(project, model.spec)
+                break
+        return plain(**request)
+
+    model.converse = model.answering = converse
 
 
 @pytest.fixture
@@ -31,17 +52,20 @@ def test_questions_wait_for_knowledge(client, project_id, as_user):
 
 
 def test_a_question_is_answered_with_sql_on_the_active_knowledge(
-    client, project_id, as_user, model, source_queries
+    client, project_id, as_user, model, source_queries, scoped
 ):
     client.post(
         f"/projects/{project_id}/sources",
         json={"name": "DW", "config": CONFIG},
         headers=as_user("alice"),
     )
-    model.spec = {
-        "answerable": True,
-        "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}],
-    }
+    model.spec = scoped(
+        project_id,
+        {
+            "answerable": True,
+            "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}],
+        },
+    )
     source_queries.sql.clear()
 
     asked = ask(client, project_id, as_user("alice"))
@@ -407,7 +431,7 @@ def test_an_answered_question_can_be_compared_with_ontop(client, project_id, as_
 
 
 def test_sql_that_writes_or_reads_beyond_the_knowledge_never_reaches_the_source(
-    app, client, project_id, as_user, source_queries
+    app, client, project_id, as_user, source_queries, scoped
 ):
     from core.analysis.athena import QueryFailed
     from core.query.firewall import DataScope
@@ -419,21 +443,22 @@ def test_sql_that_writes_or_reads_beyond_the_knowledge_never_reaches_the_source(
     )
     runner = app.state.question_runner
     snapshot = runner.snapshot(project_id, "alice")
-    table = ROWS_METRIC.rsplit(".", 1)[0]
+    name = ROWS_METRIC.rsplit(".", 1)[0]
+    table = scoped(project_id, name)
     run = runner.sql_runner(project_id, snapshot)
     source_queries.sql.clear()
     source_queries.limits.clear()
-    for sql in [f"DROP TABLE {table}", "SELECT * FROM information_schema.tables"]:
+    for sql in [f"DROP TABLE {name}", "SELECT * FROM information_schema.tables"]:
         with pytest.raises(QueryFailed):
             run(table, sql)
     kept_out = runner.sql_runner(project_id, snapshot, DataScope(tables=frozenset()))
     with pytest.raises(QueryFailed, match="볼 권한"):
-        kept_out(table, f"SELECT count(*) FROM {table}")
+        kept_out(table, f"SELECT count(*) FROM {name}")
     assert source_queries.sql == []
-    run(table, f"SELECT count(*) FROM {table}")
+    run(table, f"SELECT count(*) FROM {name}")
     assert len(source_queries.sql) == 1
     # A query asked to stay within fewer bytes (a check of an answer) is stopped there.
-    run(table, f"SELECT count(*) FROM {table}", max_scanned_bytes=4096)
+    run(table, f"SELECT count(*) FROM {name}", max_scanned_bytes=4096)
     assert source_queries.limits == [None, 4096]
 
 
@@ -493,7 +518,7 @@ def test_a_query_asked_to_stay_within_fewer_bytes_keeps_the_question_limit_too(m
 
 
 def test_owners_decide_what_of_the_data_each_member_reads(
-    app, client, project_id, as_user, model, source_queries
+    app, client, project_id, as_user, model, source_queries, scoped
 ):
     client.post(
         f"/projects/{project_id}/sources",
@@ -501,14 +526,14 @@ def test_owners_decide_what_of_the_data_each_member_reads(
         headers=as_user("alice"),
     )
     app.state.projects.add_member(project_id, "vera", Role.VIEWER)
-    table = ROWS_METRIC.rsplit(".", 1)[0]
+    table = scoped(project_id, ROWS_METRIC.rsplit(".", 1)[0])
     members = f"/projects/{project_id}/members"
 
     assert client.get(members, headers=as_user("vera")).status_code == 403
-    scoped = client.put(
+    set_scope = client.put(
         f"{members}/vera/scope", json={"tables": [], "denied_columns": []}, headers=as_user("alice")
     )
-    said = scoped.json()
+    said = set_scope.json()
     assert {k: said[k] for k in ("sub", "role", "tables", "denied_columns")} == {
         "sub": "vera",
         "role": "viewer",
@@ -547,7 +572,7 @@ def test_owners_decide_what_of_the_data_each_member_reads(
 
 
 def test_a_member_kept_to_part_of_the_data_sees_only_that_knowledge_and_no_raw_source(
-    app, client, project_id, as_user
+    app, client, project_id, as_user, scoped
 ):
     source = client.post(
         f"/projects/{project_id}/sources",
@@ -557,7 +582,7 @@ def test_a_member_kept_to_part_of_the_data_sees_only_that_knowledge_and_no_raw_s
     app.state.projects.add_member(project_id, "vera", Role.VIEWER)
     app.state.projects.add_member(project_id, "ed", Role.EDITOR)
     members = f"/projects/{project_id}/members"
-    table = ROWS_METRIC.rsplit(".", 1)[0]
+    table = scoped(project_id, ROWS_METRIC.rsplit(".", 1)[0])
     catalog = f"/projects/{project_id}/sources/{source['id']}/catalog"
     assert client.get(catalog, headers=as_user("vera")).status_code == 200
 
@@ -646,7 +671,7 @@ def test_answers_about_one_word_add_up_and_are_not_asked_again(client, project_i
 
 def by_tool(model, **answers):
     """The fake model answering each tool (record_query, record_sql) its own way."""
-    plain = type(model).converse.__get__(model)
+    plain = model.answering
 
     def converse(**request):
         model.spec = answers[request["toolConfig"]["tools"][0]["toolSpec"]["name"]]
@@ -656,7 +681,7 @@ def by_tool(model, **answers):
 
 
 def test_a_question_the_spec_cannot_say_is_answered_by_sql_the_model_writes_within_scope(
-    app, client, project_id, as_user, model, source_queries
+    app, client, project_id, as_user, model, source_queries, scoped
 ):
     from core.analysis.athena import QueryResult
 
@@ -669,6 +694,7 @@ def test_a_question_the_spec_cannot_say_is_answered_by_sql_the_model_writes_with
     )
     source_queries.result = QueryResult(["건수"], [["3"]], 0)
     answered = ask(client, project_id, as_user("alice")).json()
+    table = scoped(project_id, table)
 
     assert answered["status"] == "answered"
     assert (answered["answer"]["engine"], answered["answer"]["rows"]) == ("direct", [["3"]])
@@ -837,7 +863,7 @@ def test_the_questions_passed_on_are_gathered_by_the_shape_the_spec_could_not_sa
             record_sql={"answerable": True, "sql": f'SELECT count(*) AS "건수" FROM {table}'},
         )
         ask(client, project_id, as_user("alice"), f"{shape} 질문")
-    model.converse = type(model).converse.__get__(model)
+    model.converse = model.answering
     model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "건수"}]}
     ask(client, project_id, as_user("alice"))
 
@@ -1087,7 +1113,7 @@ def test_a_table_with_no_dated_partition_is_read_with_its_newest_day_measured_on
     connected(client, project_id, as_user)
     runner = app.state.question_runner
     snapshot = runner.snapshot(project_id)
-    table = snapshot.tables[0]
+    table = sales(snapshot)
     undated = table.model_copy(
         update={
             "latest_partition": {},
@@ -1149,7 +1175,9 @@ def test_an_answer_carries_what_the_documents_say_and_stands_without_it(
     assert (kept["status"], kept["answer"]["evidence"]) == ("answered", [])
 
 
-def test_a_scope_is_set_in_the_knowledge_s_names_or_refused(app, client, project_id, as_user):
+def test_a_scope_is_set_in_the_knowledge_s_names_or_refused(
+    app, client, project_id, as_user, scoped
+):
     client.post(
         f"/projects/{project_id}/sources",
         json={"name": "DW", "config": CONFIG},
@@ -1157,7 +1185,7 @@ def test_a_scope_is_set_in_the_knowledge_s_names_or_refused(app, client, project
     )
     app.state.projects.add_member(project_id, "vera", Role.VIEWER)
     scope = f"/projects/{project_id}/members/vera/scope"
-    table = ROWS_METRIC.rsplit(".", 1)[0]
+    table = scoped(project_id, ROWS_METRIC.rsplit(".", 1)[0])
     column = next(
         c.name
         for c in app.state.question_runner.snapshot(project_id).table(table).columns
@@ -1239,7 +1267,7 @@ def test_a_dated_table_is_read_on_its_newest_partition_now_not_when_it_was_analy
     connected(client, project_id, as_user)
     runner = app.state.question_runner
     snapshot = runner.snapshot(project_id)
-    table = snapshot.tables[0]
+    table = sales(snapshot)
     dated = table.model_copy(
         update={
             "temporal_partition_keys": ["base_dt"],
@@ -1275,11 +1303,16 @@ def test_a_dated_table_is_read_on_its_newest_partition_now_not_when_it_was_analy
     assert read.tables[0].latest_partition == {"base_dt": "2026-09-26"}
 
 
+def sales(snapshot):
+    """The sales_txn table: registered ids do not sort as the physical names did."""
+    return next(t for t in snapshot.tables if t.name == "sales_txn")
+
+
 def dated(app, project_id, analysed):
     """The runner, over a table pinned on its temporal partition keys as `analysed`."""
     runner = app.state.question_runner
     snapshot = runner.snapshot(project_id)
-    table = snapshot.tables[0]
+    table = sales(snapshot)
     kind = type(table.columns[0])
     pinned = table.model_copy(
         update={
@@ -1521,7 +1554,7 @@ def test_the_newest_partition_kept_is_never_moved_back_from(
 
 
 def test_a_failed_newest_measurement_is_logged_and_tried_again_soon(
-    app, client, project_id, as_user, monkeypatch, caplog
+    app, client, project_id, as_user, monkeypatch, caplog, scoped
 ):
     import logging
     from datetime import UTC, datetime, timedelta
@@ -1541,7 +1574,8 @@ def test_a_failed_newest_measurement_is_logged_and_tried_again_soon(
 
     with caplog.at_level(logging.WARNING, logger="application.questions.newest_data"):
         assert newest().latest_partition == {"base_dt": "2026-07-29"}
-    [logged] = [r for r in caplog.records if "game_dw.sales_txn" in r.getMessage()]
+    named = scoped(project_id, "game_dw.sales_txn")
+    [logged] = [r for r in caplog.records if named in r.getMessage()]
     assert "$partitions" in logged.getMessage() and "COLUMN_NOT_FOUND" in logged.getMessage()
     # Not taken as measured for the hour: a few minutes later it is measured again.
     table.failure = None
@@ -1604,7 +1638,7 @@ def test_a_newest_day_after_today_is_not_the_newest(
     connected(client, project_id, as_user)
     runner = app.state.question_runner
     snapshot = runner.snapshot(project_id)
-    table = snapshot.tables[0]
+    table = sales(snapshot)
     undated = table.model_copy(
         update={
             "latest_partition": {},
@@ -1624,10 +1658,11 @@ def test_a_newest_day_after_today_is_not_the_newest(
 
 
 def undated(table, name):
-    """`table` as another one with no dated partition, whose time column is `paid_on`."""
+    """`table` as another one with no dated partition, whose time column is `paid_on`:
+    the same table (its registered id) when named as it is, else one of another id."""
     return table.model_copy(
         update={
-            "id": f"{table.database}.{name}",
+            "id": table.id if name == table.name else f"table_{uuid.uuid4().hex}",
             "name": name,
             "latest_partition": {},
             "columns": [
@@ -1646,7 +1681,7 @@ def test_a_large_table_without_a_dated_partition_is_not_scanned_and_the_answer_s
     connected(client, project_id, as_user)
     runner = app.state.question_runner
     snapshot = runner.snapshot(project_id)
-    large = undated(snapshot.tables[0], snapshot.tables[0].name)
+    large = undated(sales(snapshot), "sales_txn")
     runner.snapshot = lambda *_a, **_k: snapshot.model_copy(update={"tables": [large]})
     model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
     source_queries.sql.clear()
@@ -1668,7 +1703,7 @@ def test_a_table_the_question_cannot_read_is_not_measured_for_it(
     connected(client, project_id, as_user)
     runner = app.state.question_runner
     snapshot = runner.snapshot(project_id)
-    read, other = (undated(snapshot.tables[0], n) for n in ("sales_txn", "audit_log"))
+    read, other = (undated(sales(snapshot), n) for n in ("sales_txn", "audit_log"))
     runner.snapshot = lambda *_a, **_k: snapshot.model_copy(update={"tables": [read, other]})
     source_queries.result = QueryResult(["newest"], [["2026-09-26"]], 1_234_567)
     source_queries.sql.clear()
@@ -1746,7 +1781,7 @@ def test_a_table_of_unknown_size_is_not_scanned_and_the_answer_says_so(
     connected(client, project_id, as_user)
     runner = app.state.question_runner
     snapshot = runner.snapshot(project_id)
-    table = undated(snapshot.tables[0], snapshot.tables[0].name)
+    table = undated(sales(snapshot), "sales_txn")
     # No analysis run keeps a profile of it: how much finding its newest day reads is unknown.
     unprofiled = snapshot.model_copy(update={"tables": [table], "analysis_runs": []})
     runner.snapshot = lambda *_a, **_k: unprofiled
@@ -1772,7 +1807,7 @@ def test_a_table_s_profile_is_read_once_a_knowledge_version(
     connected(client, project_id, as_user)
     runner = app.state.question_runner
     snapshot = runner.snapshot(project_id)
-    table = undated(snapshot.tables[0], snapshot.tables[0].name)
+    table = undated(sales(snapshot), "sales_txn")
     current = {"snapshot": snapshot.model_copy(update={"tables": [table]})}
     runner.snapshot = lambda *_a, **_k: current["snapshot"]
     store, read = runner.artifacts, []
@@ -1877,7 +1912,7 @@ def test_ontop_passes_on_a_question_whose_figure_has_an_unmapped_namesake():
 
 
 def test_a_comparison_reads_as_the_answer_paths_read_and_a_cut_result_is_not_compared(
-    app, client, project_id, as_user, model, source_queries, monkeypatch
+    app, client, project_id, as_user, model, source_queries, monkeypatch, scoped
 ):
     from datetime import UTC, datetime
 
@@ -1899,7 +1934,7 @@ def test_a_comparison_reads_as_the_answer_paths_read_and_a_cut_result_is_not_com
         def engine(**kwargs):
             def answer(text, snapshot, periods=()):
                 sql = f'SELECT guid AS "유저" FROM {table} ORDER BY 1'
-                found = kwargs["run_sql"](snapshot)(table, sql)
+                found = kwargs["run_sql"](snapshot)(scoped(project_id, table), sql)
                 return PathAnswer(
                     status="answered",
                     sql=sql,
@@ -2155,7 +2190,7 @@ def test_the_newest_data_is_measured_beside_the_model_s_reading_and_read_after_i
     connected(client, project_id, as_user)
     runner = app.state.question_runner
     snapshot = runner.snapshot(project_id)
-    table = snapshot.tables[0]
+    table = sales(snapshot)
     dated = table.model_copy(
         update={
             "temporal_partition_keys": ["base_dt"],

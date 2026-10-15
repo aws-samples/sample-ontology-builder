@@ -32,15 +32,18 @@ def _strings(value):
             yield from _strings(v)
 
 
-def test_no_route_names_a_table_the_member_may_not_see(app, client, as_user, model):
+def test_no_route_names_a_table_the_member_may_not_see(app, client, as_user, model, scoped):
     alice, vera = as_user("alice"), as_user("vera")
     project = client.post("/projects", json={"name": "p"}, headers=alice).json()["id"]
     source = client.post(
         f"/projects/{project}/sources", json={"name": "DW", "config": CONFIG}, headers=alice
     ).json()
     app.state.projects.add_member(project, "vera", Role.VIEWER)
-    shown = ROWS_METRIC.rsplit(".", 1)[0]
-    client.put(f"/projects/{project}/members/vera/scope", json={"tables": [shown]}, headers=alice)
+    shown = scoped(project, ROWS_METRIC.rsplit(".", 1)[0])
+    put = client.put(
+        f"/projects/{project}/members/vera/scope", json={"tables": [shown]}, headers=alice
+    )
+    assert put.status_code == 200, put.text
     everything = client.get(f"/projects/{project}/knowledge/pages", headers=alice).json()["data"][
         "snapshot"
     ]
@@ -54,7 +57,9 @@ def test_no_route_names_a_table_the_member_may_not_see(app, client, as_user, mod
         headers=alice,
     )
     assert applied.status_code == 201, applied.text
-    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
+    model.spec = scoped(
+        project, {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
+    )
     asked = client.post(
         f"/projects/{project}/questions", json={"question": "결제 건수"}, headers=vera
     ).json()

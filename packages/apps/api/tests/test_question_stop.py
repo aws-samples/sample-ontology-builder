@@ -40,6 +40,12 @@ def project_id(client, as_user):
 
 
 @pytest.fixture
+def counted(project_id, scoped):
+    """COUNTED in the knowledge's ids: the project's analysis issued them."""
+    return scoped(project_id, COUNTED)
+
+
+@pytest.fixture
 def stopping(app):
     app.state.stop_questions = True
 
@@ -91,9 +97,9 @@ def test_only_claude_models_may_be_listed_and_the_default_is_always_one():
 
 
 def test_a_question_asked_through_the_api_is_answered_with_its_picked_model(
-    app, client, project_id, as_user, model
+    app, client, project_id, as_user, model, counted
 ):
-    model.spec = COUNTED
+    model.spec = counted
     model.calls.clear()
     asked = client.post(
         f"/projects/{project_id}/questions",
@@ -141,9 +147,9 @@ def test_a_question_is_stopped_by_its_asker_or_an_owner_and_by_no_one_else(
 
 
 def test_a_question_no_longer_running_is_returned_as_it_is(
-    app, client, project_id, as_user, model, stopping
+    app, client, project_id, as_user, model, stopping, counted
 ):
-    model.spec = COUNTED
+    model.spec = counted
     asked = client.post(
         f"/projects/{project_id}/questions",
         json={"question": "결제 건수"},
@@ -154,9 +160,9 @@ def test_a_question_no_longer_running_is_returned_as_it_is(
 
 
 def test_a_question_stopped_before_its_run_begins_is_cancelled_asking_no_model(
-    app, project_id, model, stopping
+    app, project_id, model, stopping, counted
 ):
-    model.spec = COUNTED
+    model.spec = counted
     model.calls.clear()
     question = running(app, project_id)
     cancel_question(app.state.projects, app.state.questions, project_id, question.id, "owner")
@@ -172,9 +178,9 @@ def test_a_question_stopped_before_its_run_begins_is_cancelled_asking_no_model(
 
 
 def test_a_stop_that_comes_while_the_last_query_runs_keeps_the_question_cancelled_and_billed(
-    app, client, project_id, as_user, model, stopping
+    app, client, project_id, as_user, model, stopping, counted
 ):
-    model.spec = COUNTED
+    model.spec = counted
     stored = app.state.questions
 
     def stopped_meanwhile(source, consume, max_scanned_bytes=None, *, stop=None):

@@ -16,6 +16,7 @@ from core.query.firewall import Refused
 from knoria_api import edit_verification
 
 sys.path.insert(0, str(Path(__file__).parent))
+from test_knowledge_changes import Named
 from test_knowledge_chat import chat_with
 
 CONFIG = {
@@ -84,7 +85,7 @@ def test_a_new_name_alone_asks_the_source_nothing(app, client, project_id, as_us
 
 
 def test_a_metric_the_engine_cannot_plan_is_refused_and_nothing_is_applied(
-    app, client, project_id, as_user, source_queries, monkeypatch
+    app, client, project_id, as_user, source_queries, monkeypatch, scoped
 ):
     before = version(app, project_id)
 
@@ -99,7 +100,7 @@ def test_a_metric_the_engine_cannot_plan_is_refused_and_nothing_is_applied(
     assert response.status_code == 422
     body = response.json()["detail"]
     assert body["code"] == "knowledge.edit_invalid"
-    assert "game_dw.sales_txn.buyers" in body["metrics"]
+    assert scoped(project_id, "game_dw.sales_txn.buyers") in body["metrics"]
     assert version(app, project_id) == before
 
 
@@ -133,7 +134,7 @@ def test_a_check_the_engine_turned_away_for_now_is_to_be_tried_again(
 
 
 def test_a_verification_past_its_budget_answers_in_time_and_is_to_be_tried_again(
-    app, client, project_id, as_user, monkeypatch
+    app, client, project_id, as_user, monkeypatch, scoped
 ):
     monkeypatch.setattr(edit_verification, "BUDGET_S", 0.3)
 
@@ -149,13 +150,15 @@ def test_a_verification_past_its_budget_answers_in_time_and_is_to_be_tried_again
     refused = applying(client, project_id, as_user, ADDED)
     took = time.monotonic() - started
     assert refused.status_code == 503
-    assert refused.json()["detail"]["unfinished"] == ["game_dw.sales_txn.buyers"]
+    assert refused.json()["detail"]["unfinished"] == [
+        scoped(project_id, "game_dw.sales_txn.buyers")
+    ]
     # Answered at the budget, not when the engine would have: within the gateway's time.
     assert took < 0.3 + 1.0
 
 
 def test_a_version_published_while_it_was_verified_is_not_overwritten(
-    app, client, project_id, as_user, source_queries
+    app, client, project_id, as_user, source_queries, scoped
 ):
     knowledge, artifacts = app.state.knowledge, app.state.artifacts
     published = []
@@ -189,13 +192,14 @@ def test_a_version_published_while_it_was_verified_is_not_overwritten(
     assert response.status_code == 409
     assert version(app, project_id) == published[0]
     now = load_snapshot(artifacts, knowledge.active(project_id))
-    assert "game_dw.sales_txn.buyers" not in {m.id for m in now.metrics}
+    assert scoped(project_id, "game_dw.sales_txn.buyers") not in {m.id for m in now.metrics}
+    assert not any(m.name == "buyers" for m in now.metrics)
 
 
 def test_the_steward_s_apply_verifies_what_it_adds_and_refuses_what_does_not_compute(
-    app, client, project_id, as_user, source_queries
+    app, client, project_id, as_user, source_queries, scoped
 ):
-    chat_with(client, project_id, {"summary": "구매자 수", "changes": [ADDED]})
+    chat_with(client, project_id, {"summary": "구매자 수", "changes": [scoped(project_id, ADDED)]})
     source_queries.sql.clear()
 
     def refusing(source, consume, max_scanned_bytes=None):
@@ -223,17 +227,18 @@ def test_the_steward_s_apply_verifies_what_it_adds_and_refuses_what_does_not_com
 
 
 def test_only_a_verification_may_ask_for_a_plan_sql_a_model_writes_may_not(
-    app, project_id, source_queries
+    app, project_id, source_queries, scoped
 ):
+    sales = scoped(project_id, "game_dw.sales_txn")
     runner = app.state.question_runner
     run = runner.sql_runner(project_id, runner.snapshot(project_id))
     planned = 'EXPLAIN SELECT count(*) FROM "game_dw"."sales_txn"'
     # The runner every other path writes SQL through (the direct answer's, a steward's).
     source_queries.sql.clear()
     with pytest.raises(Refused):
-        run("game_dw.sales_txn", planned)
+        run(sales, planned)
     assert source_queries.sql == []
-    run("game_dw.sales_txn", planned, plan=True)
+    run(sales, planned, plan=True)
     assert source_queries.sql == [planned]
     # And the one caller that asks for one is the verification.
     sys.path.insert(0, str(Path(__file__).parents[3] / "adapters/tests"))
@@ -244,5 +249,5 @@ def test_only_a_verification_may_ask_for_a_plan_sql_a_model_writes_may_not(
 
 
 @pytest.fixture
-def client(reviewed_client):
-    return reviewed_client
+def client(reviewed_client, scoped):
+    return Named(reviewed_client, scoped)

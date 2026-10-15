@@ -2,12 +2,18 @@
 change (each a version of their own), filled when a language is added, never over a
 person's words, and retried by an editor."""
 
+import sys
+from pathlib import Path
+
 import pytest
 
 from application.knowledge.translation import InlineTranslationStarter, Translation
 from application.projects.access import Role
 from core.knowledge.forms import Generated
 from core.knowledge.translate import Batch
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_knowledge_changes import Named
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
@@ -83,7 +89,7 @@ def sales(knowledge):
 
 
 def test_an_analysis_then_a_change_each_get_their_forms_as_a_version_of_their_own(
-    app, client, as_user, echoed
+    app, client, as_user, echoed, scoped
 ):
     loaded = []
     app.state.graph_loader = lambda project_id, version: loaded.append(version)
@@ -105,7 +111,7 @@ def test_an_analysis_then_a_change_each_get_their_forms_as_a_version_of_their_ow
         headers=as_user("alice"),
     )
     assert change.status_code == 201 and change.json()["applied_version"] == 3
-    assert echoed == [[("game_dw.sales_txn", ("en", "ja"))]]
+    assert echoed == [[(scoped(project, "game_dw.sales_txn"), ("en", "ja"))]]
     knowledge = active(client, project, as_user)
     assert knowledge["version"]["version"] == 4
     assert sales(knowledge)["i18n"]["ja"]["label"] == "매출 [ja]"
@@ -180,9 +186,10 @@ def test_an_editor_retries_and_a_viewer_cannot(app, client, as_user, echoed):
 
 
 @pytest.fixture
-def client(reviewed_client):
-    """A client that has read each edit's impact before applying it (conftest)."""
-    return reviewed_client
+def client(reviewed_client, scoped):
+    """A client that has read each edit's impact before applying it (conftest), naming
+    tables by the knowledge's ids (test_knowledge_changes.Named)."""
+    return Named(reviewed_client, scoped)
 
 
 def test_the_last_round_is_said_only_to_a_reader_of_all_the_data(app, client, as_user, echoed):

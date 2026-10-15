@@ -2,6 +2,7 @@
 
 import json
 
+from application.knowledge.identifier_manifest import first_snapshot
 from application.knowledge.identifier_store import IdentifierConflict, IdentifierRepository
 from application.knowledge.reference_reviewing import with_reviews
 from core.knowledge.identifier_references import remap_references
@@ -74,10 +75,17 @@ def registered_source(
     registry: IdentifierRepository | None,
     held: frozenset[str],
 ) -> tuple[KnowledgeSnapshot, frozenset[str]]:
-    if active is None or active.identifier_format == "legacy":
+    """`fresh`, one source's analysis, with the registry's ids for its tables and members.
+
+    A project with no active knowledge is scoped from its first version: its ids are
+    issued here the same way, over an empty scoped basis (first_snapshot), with nothing
+    published to keep. Only knowledge already legacy stays legacy, until it is migrated.
+    """
+    if active is not None and active.identifier_format == "legacy":
         return fresh, held
     if registry is None:
         raise IdentifierConflict("Scoped knowledge requires the identifier registry writer")
+    active = active or first_snapshot(fresh.project_id)
     seed_members(active, registry)
     mapping = {
         f"{table.database}.{table.name}": table.id

@@ -155,7 +155,7 @@ def term_review(app, client, as_user, project, *, different=True, narrow=False, 
 
 @pytest.mark.parametrize(("different", "narrow"), [(True, False), (False, False), (True, True)])
 def test_term_selection_publishes_only_its_definition_scope_and_normalized_synonyms(
-    app, client, as_user, project, different, narrow
+    app, client, as_user, project, different, narrow, scoped
 ):
     root, path, view, a, b = term_review(
         app, client, as_user, project, different=different, narrow=narrow
@@ -190,9 +190,8 @@ def test_term_selection_publishes_only_its_definition_scope_and_normalized_synon
         "snapshot"
     ]
     term = next(t for t in snapshot["terms"] if t["term"] == "Clients")
-    assert {r["table"] for r in term["refers"]} == (
-        {"game_dw.sales_txn"} if different else {"game_dw.sales_txn", "game_dw.user_mst"}
-    )
+    expected = ["game_dw.sales_txn"] if different else ["game_dw.sales_txn", "game_dw.user_mst"]
+    assert {r["table"] for r in term["refers"]} == set(scoped(project, expected))
 
 
 def test_synonym_supplement_overflow_preserves_readable_draft_and_allows_correction(
@@ -256,7 +255,7 @@ def test_draft_write_revalidates_nested_models_before_any_write(
 
 @pytest.mark.parametrize("purpose", ["schema", "guide"])
 def test_schema_attachment_holds_first_analysis_and_pins_approved_revision(
-    app, client, as_user, project, profiler, purpose
+    app, client, as_user, project, profiler, purpose, scoped
 ):
     root = f"/projects/{project}"
     pipeline = app.state.document_starter._pipeline
@@ -299,14 +298,15 @@ def test_schema_attachment_holds_first_analysis_and_pins_approved_revision(
     seen = client.get(root + "/knowledge/pages", headers=as_user("alice")).json()["data"][
         "snapshot"
     ]
-    assert seen["schema_version"] == 2
+    # Scoped from its first version (schema 3), which also reads source context (2).
+    assert seen["schema_version"] == 3
     assert seen["source_context"] == {source["id"]: revision}
     assert (
         next(t for t in seen["tables"] if t["name"] == "sales_txn")["columns"][0]["description"]
         == "고객 식별자"
     )
     context = client.get(root + "/knowledge/source-context", headers=as_user("alice")).json()
-    assert context["terms"][0]["tables"] == ["game_dw.sales_txn"]
+    assert context["terms"][0]["tables"] == scoped(project, ["game_dw.sales_txn"])
     # Stored semantics stay readable when the write flag is disabled.
     app.state.source_context_enabled = False
     assert app.state.question_runner.snapshot(project, "alice")._source_context["terms"]
@@ -444,7 +444,7 @@ def test_context_review_requires_whole_editor_and_uses_compare_and_swap(
 
 
 def test_active_context_scope_hides_unavailable_inventory_and_private_bindings(
-    app, client, as_user, project
+    app, client, as_user, project, scoped
 ):
     view = attach(app, client, as_user, project)
     call(
@@ -461,16 +461,15 @@ def test_active_context_scope_hides_unavailable_inventory_and_private_bindings(
     view = approved(client, as_user, project, view)
     call(client, as_user, "post", path + "/analyze", version=view["draft"]["version"])
     whole = app.state.question_runner.snapshot(project, "alice")
-    scoped = app.state.question_runner.snapshot(
-        project, "alice", DataScope(tables=["game_dw.user_mst"])
-    )
+    users = scoped(project, "game_dw.user_mst")
+    narrowed = app.state.question_runner.snapshot(project, "alice", DataScope(tables=[users]))
     assert whole._source_context["terms"]
-    assert not scoped._source_context["terms"]
-    assert set(scoped._source_context["tables"]) == {"game_dw.user_mst"}
+    assert not narrowed._source_context["terms"]
+    assert set(narrowed._source_context["tables"]) == {users}
 
 
 def test_a_narrowed_member_reads_the_context_of_what_their_scope_shows(
-    app, client, as_user, project
+    app, client, as_user, project, scoped
 ):
     """The MCP tool's route and the question path, for a member narrowed to one table and
     then to every table but one column: nothing of the hidden table, nor the description
@@ -493,12 +492,11 @@ def test_a_narrowed_member_reads_the_context_of_what_their_scope_shows(
     assert "고객 식별자" in whole.text and "매출 내역" in whole.text
     assert "sales_txn" in client.get(route, headers=as_user("viewer")).text
 
-    app.state.projects.set_scope(
-        project, "viewer", DataScope(tables=frozenset({"game_dw.user_mst"}))
-    )
+    users = scoped(project, "game_dw.user_mst")
+    app.state.projects.set_scope(project, "viewer", DataScope(tables=frozenset({users})))
     seen = client.get(route, headers=as_user("viewer"))
     assert seen.status_code == 200, seen.text
-    assert set(seen.json()["tables"]) == {"game_dw.user_mst"}
+    assert set(seen.json()["tables"]) == {users}
     assert not seen.json()["terms"]
     assert "sales_txn" not in seen.text and "매출 내역" not in seen.text
     asked = app.state.question_runner.snapshot(project, "viewer")
@@ -507,7 +505,7 @@ def test_a_narrowed_member_reads_the_context_of_what_their_scope_shows(
     app.state.projects.set_scope(
         project,
         "viewer",
-        DataScope(denied_columns=frozenset({"game_dw.sales_txn.guid"})),
+        DataScope(denied_columns=frozenset({scoped(project, "game_dw.sales_txn.guid")})),
     )
     seen = client.get(route, headers=as_user("viewer"))
     assert seen.status_code == 200, seen.text
@@ -515,7 +513,7 @@ def test_a_narrowed_member_reads_the_context_of_what_their_scope_shows(
     knowledge = client.get(f"/projects/{project}/knowledge/pages", headers=as_user("viewer"))
     assert "고객 식별자" not in knowledge.text
     asked = app.state.question_runner.snapshot(project, "viewer")
-    sales = next(t for t in asked.tables if t.id == "game_dw.sales_txn")
+    sales = next(t for t in asked.tables if t.id == scoped(project, "game_dw.sales_txn"))
     assert "guid" not in {c.name for c in sales.columns}
     assert "고객 식별자" not in str(intent.catalog(asked)) + str(direct.catalog(asked))
 

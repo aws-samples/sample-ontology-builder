@@ -8,7 +8,7 @@ from application.knowledge import evidence
 from application.knowledge.change_review import conflicting_writes
 from application.knowledge.change_store import ChangeSet
 from application.knowledge.expansion_basis import validate_selected
-from application.knowledge.identifier_manifest import empty_snapshot
+from application.knowledge.identifier_manifest import first_snapshot
 from application.knowledge.knowledge_store import (
     KnowledgeRepository,
     load_snapshot,
@@ -34,7 +34,7 @@ def publish(
 ) -> list[ChangeSet]:
     active = knowledge.active(project)
     before = (
-        load_snapshot(request.app.state.artifacts, active) if active else empty_snapshot(project)
+        load_snapshot(request.app.state.artifacts, active) if active else first_snapshot(project)
     )
     if before.version != base_version:
         raise HTTPException(409, "확인한 뒤 지식 버전이 바뀌었습니다.")

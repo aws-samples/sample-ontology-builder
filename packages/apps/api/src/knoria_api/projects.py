@@ -62,8 +62,11 @@ class ProjectList(BaseModel):
     projects: list[ProjectOut]
 
 
-TableName = Annotated[str, StringConstraints(pattern=r"^[\w-]+\.[\w-]+$")]
-ColumnName = Annotated[str, StringConstraints(pattern=r"^[\w-]+\.[\w-]+\.[\w-]+$")]
+# A table as the knowledge names it: a scoped table id (table_<hex>), or a legacy id
+# (database.table); a column, either followed by its name. _checked_scope refuses a name
+# the knowledge does not hold.
+TableName = Annotated[str, StringConstraints(pattern=r"^[\w-]+(?:\.[\w-]+)?$")]
+ColumnName = Annotated[str, StringConstraints(pattern=r"^[\w-]+(?:\.[\w-]+){1,2}$")]
 
 
 class ScopeInput(BaseModel):

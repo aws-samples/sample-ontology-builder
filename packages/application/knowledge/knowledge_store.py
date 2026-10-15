@@ -29,7 +29,7 @@ from application.knowledge.identifier_verification import MigrationVerification
 from application.knowledge.source_epoch import SourceEpoch
 from core.knowledge.concepts import derive_concepts
 from core.knowledge.forms import settled
-from core.knowledge.identifiers import validate_read
+from core.knowledge.identifiers import FIRST_VERSION_SCOPED, validate_read
 from core.knowledge.model import SNAPSHOT_SCHEMA, STORED, WRITE_SNAPSHOT_SCHEMA, KnowledgeSnapshot
 from core.knowledge.ontop import db_metadata
 from core.knowledge.ontop_rows import MAPPING_FORMAT_FILE, mapping_format
@@ -323,6 +323,26 @@ def prepare_snapshot(
     return snapshot
 
 
+def first_version_open(
+    artifacts: ArtifactStore, knowledge: KnowledgeRepository, project_id: str
+) -> bool:
+    """Whether a project with no active knowledge may write its first version scoped,
+    with no migration: no version it holds could still be made active in the legacy form.
+
+    A new project is one with no version, or only versions that are discarded or scoped.
+    A discarded version is never made active again (promote_version refuses it), so one
+    left by an earlier attempt, of either form, has nothing to migrate. A scoped candidate
+    (a first version with a table not read waits as one) is of the same form. A legacy
+    candidate waiting could still be promoted under scoped knowledge: it is discarded or
+    migrated first.
+    """
+    return all(
+        version.status == "discarded"
+        or load_snapshot(artifacts, version).identifier_format == "scoped-v1"
+        for version in knowledge.list(project_id)
+    )
+
+
 def publish_version(
     artifacts: ArtifactStore,
     knowledge: KnowledgeRepository,
@@ -372,22 +392,31 @@ def publish_version(
     if snapshot.identifier_format == "scoped-v1" and (
         previous is None or previous.identifier_format != "scoped-v1"
     ):
-        if not candidate:
+        first = snapshot.identifier_manifest == FIRST_VERSION_SCOPED
+        if first and previous is None:
+            # A new project's first knowledge, scoped from the start: nothing to migrate.
+            if not first_version_open(artifacts, knowledge, snapshot.project_id):
+                raise NewerKnowledge(
+                    "옛 식별자 형식의 후보 버전이 남아 있어 새 형식으로 처음 쓸 수 없습니다. "
+                    "그 후보를 폐기하거나 이관한 뒤 다시 하세요."
+                )
+        elif first or not candidate:
             raise NewerKnowledge("식별자 전환은 대응표를 가진 후보 버전으로 먼저 준비하세요.")
-        manifest = IdentifierManifest.model_validate_json(
-            artifacts.get_json(snapshot.identifier_manifest)
-        )
-        if (
-            snapshot.identifier_manifest != manifest.key
-            or origin != f"identifier-migration:{manifest.id}"
-        ):
-            raise NewerKnowledge("식별자 후보의 대응표와 발행 작업이 다릅니다.")
-        expected = migrated(previous or empty_snapshot(snapshot.project_id), manifest)
-        excluded = {"version", "created_at"}
-        if expected.model_dump(mode="json", exclude=excluded) != snapshot.model_dump(
-            mode="json", exclude=excluded
-        ):
-            raise NewerKnowledge("식별자 대응표 밖의 변경은 이관 후보에 포함할 수 없습니다.")
+        else:
+            manifest = IdentifierManifest.model_validate_json(
+                artifacts.get_json(snapshot.identifier_manifest)
+            )
+            if (
+                snapshot.identifier_manifest != manifest.key
+                or origin != f"identifier-migration:{manifest.id}"
+            ):
+                raise NewerKnowledge("식별자 후보의 대응표와 발행 작업이 다릅니다.")
+            expected = migrated(previous or empty_snapshot(snapshot.project_id), manifest)
+            excluded = {"version", "created_at"}
+            if expected.model_dump(mode="json", exclude=excluded) != snapshot.model_dump(
+                mode="json", exclude=excluded
+            ):
+                raise NewerKnowledge("식별자 대응표 밖의 변경은 이관 후보에 포함할 수 없습니다.")
     snapshot = prepare_snapshot(snapshot, previous)
     required_schema = snapshot.schema_version
     if applied == "automatic" and previous is not None:
@@ -544,9 +573,25 @@ def promote_version(
     if target.schema_version >= 3:
         target_snapshot = load_snapshot(artifacts, target)
         previous_snapshot = load_snapshot(artifacts, active) if active else None
-        if target.origin.startswith("identifier-migration:") or (
-            target_snapshot.identifier_format == "scoped-v1"
-            and (previous_snapshot is None or previous_snapshot.identifier_format != "scoped-v1")
+        # A new project's first version, scoped from the start (publish_version): no
+        # manifest, nothing migrated to verify.
+        first = (
+            previous_snapshot is None
+            and target_snapshot.identifier_manifest == FIRST_VERSION_SCOPED
+            and not target.origin.startswith("identifier-migration:")
+        )
+        if first and not first_version_open(artifacts, knowledge, project_id):
+            raise DecisionRefused(
+                "옛 식별자 형식의 후보 버전이 남아 있습니다. 그 후보를 폐기하거나 이관하세요."
+            )
+        if not first and (
+            target.origin.startswith("identifier-migration:")
+            or (
+                target_snapshot.identifier_format == "scoped-v1"
+                and (
+                    previous_snapshot is None or previous_snapshot.identifier_format != "scoped-v1"
+                )
+            )
         ):
             if identifier_verification is None:
                 raise DecisionRefused(

@@ -10,6 +10,7 @@ from datetime import date
 from typing import Any
 
 from core.analysis.athena import QueryFailed, QueryResult
+from core.knowledge.identifiers import physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.ontop_rows import ExpandError, expand
 from core.knowledge.sql import row_rules, without_hidden_rules
@@ -214,7 +215,12 @@ def sparql_path(
                 return _proved_empty(written.sparql, tokens)
             # Where it runs: the source of a table the person reads (a rule may read one
             # they may not).
-            where = expanded.tables[0].id if expanded.tables else tables[0]
+            # A physical name read is the table's id only in legacy knowledge.
+            where = (
+                expanded.tables[0].id
+                if expanded.tables
+                else physical_ids(snapshot).get(tables[0].lower(), tables[0])
+            )
             found = run_sql(snapshot)(where, expanded.sql, *([checked] if checked else []))
         except (NotReadOnly, QueryFailed, LookupError) as error:
             return PathAnswer(

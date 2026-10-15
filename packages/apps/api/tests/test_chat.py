@@ -17,15 +17,18 @@ CONFIG = {
 
 
 @pytest.fixture
-def project(client, as_user, model):
+def project(client, as_user, model, scoped):
     p = client.post("/projects", json={"name": "chat"}, headers=as_user("alice")).json()["id"]
     client.post(
         f"/projects/{p}/sources", json={"name": "DW", "config": CONFIG}, headers=as_user("alice")
     )
-    model.spec = {
-        "answerable": True,
-        "measures": [{"metric": "game_dw.sales_txn.sales_txn_rows", "label": "결제 건수"}],
-    }
+    model.spec = scoped(
+        p,
+        {
+            "answerable": True,
+            "measures": [{"metric": "game_dw.sales_txn.sales_txn_rows", "label": "결제 건수"}],
+        },
+    )
     return p
 
 
