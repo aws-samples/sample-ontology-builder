@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from io import BytesIO
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from unittest import mock
 
 import boto3
@@ -79,6 +79,9 @@ from core.query.tooluse import decoded
 from core.sources.catalog import Column, Table
 from knoria_evaluator.conversation import turn as registration_turn
 from knoria_steward.desk import Desk
+
+if TYPE_CHECKING:
+    from core.response_language import ResponseLanguage
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -494,7 +497,7 @@ def agent_streamed(client: Any, model_id: str) -> Any:
     )
 
 
-def agent_turn_in(language: str) -> Callable[[Any, str], Any]:
+def agent_turn_in(language: ResponseLanguage) -> Callable[[Any, str], Any]:
     """The agent's call with the screen's chosen reply language (core.response_language):
     its instruction joins the system prompt of the same request."""
 
@@ -512,7 +515,7 @@ def agent_turn_in(language: str) -> Callable[[Any, str], Any]:
     return run
 
 
-def agent_streamed_in(language: str) -> Callable[[Any, str], Any]:
+def agent_streamed_in(language: ResponseLanguage) -> Callable[[Any, str], Any]:
     """The first-screen stream with the screen's chosen reply language."""
 
     def run(client: Any, model_id: str) -> Any:
@@ -521,7 +524,10 @@ def agent_streamed_in(language: str) -> Callable[[Any, str], Any]:
         async def text_seen(_: str) -> None:
             pass
 
-        model = StreamingClaudeAgentModel((model_id,), client=client).with_language(language)
+        model = cast(
+            StreamingClaudeAgentModel,
+            StreamingClaudeAgentModel((model_id,), client=client).with_language(language),
+        )
         return asyncio.run(
             model.stream(
                 model_id,
