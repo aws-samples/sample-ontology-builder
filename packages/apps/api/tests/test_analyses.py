@@ -265,7 +265,7 @@ def test_an_edit_a_reanalysis_could_not_apply_is_recorded_on_the_run(
 
 
 def test_a_reanalysis_links_with_the_no_value_markers_the_knowledge_knows(
-    client, source, as_user, monkeypatch
+    client, source, as_user, monkeypatch, scoped
 ):
     from application.analysis import analysis
 
@@ -283,7 +283,12 @@ def test_a_reanalysis_links_with_the_no_value_markers_the_knowledge_knows(
         json={
             "title": "no value",
             "changes": [
-                {"kind": "column.update", "table": table, "column": "guid", "no_value_marker": "~"}
+                {
+                    "kind": "column.update",
+                    "table": scoped(project, table),
+                    "column": "guid",
+                    "no_value_marker": "~",
+                }
             ],
             "apply": True,
         },
@@ -556,7 +561,7 @@ def test_labels_the_model_gave_that_name_nothing_are_noted_on_the_run(
 
 
 def test_tables_still_sharing_a_label_in_the_version_published_are_named_on_the_run(
-    client, source, as_user, monkeypatch
+    client, source, as_user, monkeypatch, scoped
 ):
     from application.analysis import analysis
 
@@ -573,7 +578,8 @@ def test_tables_still_sharing_a_label_in_the_version_published_are_named_on_the_
     client.post(base, headers=as_user("alice"))
     latest = analyses(client, source, as_user).json()["analyses"][0]
     # Read from what was published (every table of the knowledge), named as the run's.
-    assert seen == [["game_dw.sales_txn", "game_dw.user_mst"]]
+    published = scoped(source["project_id"], ["game_dw.sales_txn", "game_dw.user_mst"])
+    assert seen == [sorted(published)]
     assert latest["label_collisions"] == [["game_dw.sales_txn", "game_dw.user_mst"]]
 
 

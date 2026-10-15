@@ -1303,6 +1303,7 @@ def _write() -> dict[str, Any]:
     return {
         "expansion": _expansion_fixture(),
         "identifiers": identifiers,
+        "first_scoped": _first_scoped_fixture(),
         "source_checks": source_checks,
         "context_revision": context_revision,
         "codes": sorted(KO),
@@ -1500,6 +1501,78 @@ def _identifier_fixture() -> dict[str, Any] | None:
         "manifest": manifest.key,
         "reference_review": decision.review.model_dump(mode="json"),
         "verification": verification_key,
+    }
+
+
+def _first_scoped_fixture() -> dict[str, Any] | None:
+    """A new project's first analysis, written scoped from its first version (no
+    migration, no manifest): what the release before reads of it."""
+    try:
+        from core.knowledge.identifiers import FIRST_VERSION_SCOPED
+    except ImportError:
+        return None  # A writer from before first versions were scoped.
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.identifier_store import DynamoIdentifierRepository
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from application.knowledge.identifier_source import registered_source
+    from application.knowledge.knowledge_store import publish_version
+    from core.knowledge.merge import replace_source
+    from core.knowledge.model import (
+        ColumnKnowledge,
+        Concept,
+        KnowledgeSnapshot,
+        MetricKnowledge,
+        TableKnowledge,
+    )
+
+    project = PROJECT + "-first-scoped"
+    artifacts = S3ArtifactStore(BUCKET)
+    knowledge = DynamoKnowledgeRepository(TABLE)
+    # As the analysis builds it, in physical names: registered_source issues the ids.
+    fresh = KnowledgeSnapshot(
+        project_id=project,
+        version=1,
+        created_at=AT,
+        analysis_runs=[RUN],
+        tables=[
+            TableKnowledge(
+                id="db.users",
+                source_id="source-first",
+                database="db",
+                name="users",
+                columns=[ColumnKnowledge(name="id", type="string", role="identifier")],
+                key_columns=["id"],
+                key_verified=True,
+            )
+        ],
+        joins=[],
+        code_domains=[],
+        concepts=[Concept(name="customer", label="Customer", identifiers=["db.users.id"])],
+        metrics=[
+            MetricKnowledge(
+                id="db.users.count",
+                name="count",
+                label="Customers",
+                table="db.users",
+                aggregation="count_distinct",
+                target_column="id",
+                time_column=None,
+            )
+        ],
+    )
+    scoped, held = registered_source(
+        None, fresh, "source-first", "Source", DynamoIdentifierRepository(TABLE), frozenset()
+    )
+    first = replace_source(None, scoped, "source-first", held=held)
+    version = publish_version(
+        artifacts, knowledge, first, origin=RUN, applied="automatic", replaces=None
+    )
+    assert version.status == "published" and first.identifier_manifest == FIRST_VERSION_SCOPED
+    return {
+        "project": project,
+        "version": version.version,
+        "table": first.tables[0].id,
+        "metric": first.metrics[0].id,
     }
 
 
@@ -2523,6 +2596,31 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         assert str(graph.value(table_class(asset, info["table"]), KN.physicalTable)) == "db.users"
         return "schema 3, mapping 5, scoped entities and physical SQL read; registry records remain"
 
+    def first_scoped() -> str:
+        from application.knowledge.knowledge_store import load_snapshot, mapping_form
+        from core.knowledge.rdf import KN, ontology_graph, table_class
+        from core.query.plan import compile_plan
+        from core.query.spec import Measure, QuerySpec
+
+        info = written["first_scoped"]
+        repository = DynamoKnowledgeRepository(TABLE)
+        version = repository.get(info["project"], info["version"])
+        assert version is not None and repository.active(info["project"]) == version
+        asset = load_snapshot(artifacts, version)
+        assert asset.identifier_format == "scoped-v1" and asset.schema_version == 3
+        assert [t.id for t in asset.tables] == [info["table"]]
+        assert asset.concepts[0].bindings[0].identity_scope
+        assert mapping_form(artifacts, version) == 5
+        compiled = compile_plan(
+            asset,
+            QuerySpec(answerable=True, measures=[Measure(metric=info["metric"], label="n")]),
+            today_is=AT.date(),
+        )
+        assert compiled.base_table == info["table"] and '"db"."users"' in compiled.sql
+        graph = ontology_graph(asset)
+        assert str(graph.value(table_class(asset, info["table"]), KN.physicalTable)) == "db.users"
+        return "first version scoped without a manifest: schema 3, mapping 5, metric SQL read"
+
     def private_review() -> str:
         from adapters.persistence.change_store import DynamoChangeRepository
 
@@ -2600,6 +2698,11 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         *(
             [("scoped identifier candidate", identifier_snapshot)]
             if written.get("identifiers")
+            else []
+        ),
+        *(
+            [("new project's first version, scoped", first_scoped)]
+            if written.get("first_scoped")
             else []
         ),
         *(

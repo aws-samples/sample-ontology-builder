@@ -265,9 +265,11 @@ def test_subquery_history_is_not_presented_as_another_message_from_the_person(
 
 
 def test_service_choice_precedes_all_queries_and_resumes_the_original_request_and_day(
-    app, client, as_user, connected, enabled, source_queries, model
+    app, client, as_user, connected, enabled, source_queries, model, scoped
 ):
     from datetime import date
+
+    sales, users = scoped(connected, [SALES, USERS])
 
     choice = tool(
         "clarify",
@@ -276,8 +278,8 @@ def test_service_choice_precedes_all_queries_and_resumes_the_original_request_an
             "term": "서비스",
             "question": "어느 서비스의 표준 AU와 사업 AU를 함께 볼까요?",
             "options": [
-                {"label": "알파", "description": "알파 서비스의 두 지표", "ref": SALES},
-                {"label": "베타", "description": "베타 서비스의 두 지표", "ref": USERS},
+                {"label": "알파", "description": "알파 서비스의 두 지표", "ref": sales},
+                {"label": "베타", "description": "베타 서비스의 두 지표", "ref": users},
             ],
         },
         "choose-1",
@@ -733,7 +735,7 @@ def test_a_data_question_with_an_unmatched_word_goes_to_ask_and_shows_the_engine
 
 
 def test_a_split_part_that_asks_back_ends_the_turn_on_its_card(
-    app, client, as_user, connected, enabled, model
+    app, client, as_user, connected, enabled, model, scoped
 ):
     """One part of a split calculation is asked back: the person's choice comes first,
     and the model is not given the card to answer or paraphrase."""
@@ -749,7 +751,7 @@ def test_a_split_part_that_asks_back_ends_the_turn_on_its_card(
             elif "결제 건수와" in text:
                 spec = {"answerable": False, "reason": "두 계산", "parts": ["결제 건수", ambiguous]}
             else:
-                spec = COUNTED
+                spec = scoped(connected, COUNTED)
             return {
                 "output": {"message": {"content": [{"toolUse": {"input": spec}}]}},
                 "usage": {"inputTokens": 1, "outputTokens": 1},
@@ -786,18 +788,19 @@ def own_choice(kind, refs, id="ask-1"):
 
 
 def test_the_agents_own_choices_stand_for_ids_its_tools_read_and_a_kept_term_is_learned(
-    app, client, as_user, connected, enabled, source_queries
+    app, client, as_user, connected, enabled, source_queries, scoped
 ):
     """A definition question (not a calculation) is asked back by the agent itself, with
     choice buttons. An option naming an id no tool result gave is refused back to the
     model. The person's pick, kept, waits for review as the engine's words do, and the
     agent continues from it, told which metric the option stands for."""
     asked = "건수 정의가 뭐야?"
+    sales, users = scoped(connected, [SALES, USERS])
     routing = Model(
-        own_choice("term", [SALES, "game_dw.invented.metric"], "too-soon"),
+        own_choice("term", [sales, "game_dw.invented.metric"], "too-soon"),
         tool("list_metrics", {}, "read-1"),
-        own_choice("term", [SALES, "game_dw.invented.metric"], "invented"),
-        own_choice("term", [SALES, USERS], "grounded"),
+        own_choice("term", [sales, "game_dw.invented.metric"], "invented"),
+        own_choice("term", [sales, users], "grounded"),
     )
     receipt = create(client, as_user, connected, question=asked)
     source_queries.sql.clear()
@@ -819,9 +822,9 @@ def test_the_agents_own_choices_stand_for_ids_its_tools_read_and_a_kept_term_is_
         "회원 건수",
     ]
     # The ids stay on the turn; the person reads labels.
-    assert SALES not in json.dumps(shown, ensure_ascii=False)
-    assert [c.ref for c in turn.choices] == [SALES, USERS]
-    assert turn.choices[0].table == "game_dw.sales_txn"
+    assert sales not in json.dumps(shown, ensure_ascii=False)
+    assert [c.ref for c in turn.choices] == [sales, users]
+    assert turn.choices[0].table == scoped(connected, "game_dw.sales_txn")
 
     reply = {"option": 0, "remember": True}
     body = {"question": asked, "conversation_id": turn.conversation_id, "reply_to": turn.id}
@@ -835,7 +838,7 @@ def test_the_agents_own_choices_stand_for_ids_its_tools_read_and_a_kept_term_is_
     assert [c.id for c in pending] == [learned.change_id]  # once, though asked twice
     [taught] = pending[0].changes
     assert taught.term.meaning == "결제 건수: 결제 기록의 행 수"
-    assert [r.table for r in taught.term.refers] == ["game_dw.sales_txn"]
+    assert [r.table for r in taught.term.refers] == [scoped(connected, "game_dw.sales_txn")]
     assert second["question"]["knowledge_added"]["change_id"] == learned.change_id
     assert app.state.questions.get(connected, turn.id).status == "clarified"
 
@@ -844,13 +847,14 @@ def test_the_agents_own_choices_stand_for_ids_its_tools_read_and_a_kept_term_is_
     continued = enabled.get(connected, second["turn"]["id"], "alice")
     assert continued.status == "completed" and continued.reply_applied
     context = json.dumps(answer.requests[0]["messages"], ensure_ascii=False)
-    assert f'\\"ref\\": \\"{SALES}\\"' in context and "결제 기록의 행 수" in context
+    assert f'\\"ref\\": \\"{sales}\\"' in context and "결제 기록의 행 수" in context
     assert continued.display().knowledge_added == learned
 
 
 def test_a_choice_of_item_or_an_unkept_answer_teaches_no_word_for_review(
-    app, client, as_user, connected, enabled
+    app, client, as_user, connected, enabled, scoped
 ):
+    refs = scoped(connected, [SALES, USERS])
     for kind, remember, nonce in (
         ("choice", True, "pick-a-choice-kept"),
         ("term", False, "pick-a-term-unkept"),
@@ -858,7 +862,7 @@ def test_a_choice_of_item_or_an_unkept_answer_teaches_no_word_for_review(
         receipt = create(client, as_user, connected, nonce=f"{nonce}-asked", question="건수?")
         run(
             app,
-            Model(tool("list_metrics", {}), own_choice(kind, [SALES, USERS])),
+            Model(tool("list_metrics", {}), own_choice(kind, refs)),
             connected,
             receipt["turn"]["id"],
         )

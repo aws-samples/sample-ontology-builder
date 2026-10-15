@@ -405,3 +405,63 @@ class ReviewedClient:
 def reviewed_client(app):
     with TestClient(app) as client:
         yield ReviewedClient(client)
+
+
+class Scoped:
+    """A project's first analysis writes scoped identifiers (registered_source): its tables
+    and members carry registry ids, not the physical names a test writes. `scoped(project,
+    value)`: `value` (a string, or lists, tuples and dicts of them, keys too) with each
+    physical table name ('db.table', or the prefix of 'db.table.column') and each metric's
+    name as legacy knowledge wrote its id ('db.table.metric') replaced by the active
+    knowledge's id; `scoped.physical(project, value)` the other way."""
+
+    def __init__(self, app):
+        self.app = app
+
+    def _names(self, project: str) -> tuple[dict[str, str], dict[str, str]]:
+        from application.knowledge.knowledge_store import load_snapshot
+
+        version = self.app.state.knowledge.active(project)
+        assert version is not None, "the project has no active knowledge yet"
+        snapshot = load_snapshot(self.app.state.artifacts, version)
+        tables = {f"{t.database}.{t.name}": t.id for t in snapshot.tables}
+        named = {t.id: f"{t.database}.{t.name}" for t in snapshot.tables}
+        members = {f"{named[m.table]}.{m.name}": m.id for m in snapshot.metrics if m.table in named}
+        return tables, members
+
+    @staticmethod
+    def _walk(value, tables: dict[str, str], members: dict[str, str]):
+        if isinstance(value, str):
+            if value in members:
+                return members[value]
+            if value in tables:
+                return tables[value]
+            for name, id in tables.items():
+                if value.startswith(name + "."):
+                    return id + value[len(name) :]
+            return value
+        if isinstance(value, list | tuple):
+            return type(value)(Scoped._walk(v, tables, members) for v in value)
+        if isinstance(value, dict):
+            return {
+                Scoped._walk(k, tables, members): Scoped._walk(v, tables, members)
+                for k, v in value.items()
+            }
+        return value
+
+    def __call__(self, project: str, value):
+        tables, members = self._names(project)
+        return self._walk(value, tables, members)
+
+    def physical(self, project: str, value):
+        tables, members = self._names(project)
+        return self._walk(
+            value,
+            {id: name for name, id in tables.items()},
+            {id: name for name, id in members.items()},
+        )
+
+
+@pytest.fixture
+def scoped(app) -> Scoped:
+    return Scoped(app)

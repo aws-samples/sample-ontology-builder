@@ -21,7 +21,7 @@ from application.knowledge.expansion_models import (
 from application.knowledge.expansion_publication import publish_decision, published_version
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import ExpansionConflict
-from application.knowledge.identifier_manifest import empty_snapshot
+from application.knowledge.identifier_manifest import first_snapshot
 from application.knowledge.knowledge_store import load_snapshot
 from application.projects.access import Role, require_whole_data
 from core.knowledge.edit import apply_changes
@@ -82,7 +82,7 @@ def require_review_mode(request: Request) -> None:
 def current(request: Request, project: str) -> KnowledgeSnapshot:
     knowledge = request.app.state.knowledge
     active = knowledge.active(project)
-    return load_snapshot(request.app.state.artifacts, active) if active else empty_snapshot(project)
+    return load_snapshot(request.app.state.artifacts, active) if active else first_snapshot(project)
 
 
 @router.get("/cases")

@@ -23,16 +23,24 @@ def project(client, as_user):
     return id
 
 
-def test_raw_apply_requests_require_both_reviewed_version_and_contents(client, as_user, project):
+@pytest.fixture
+def change(project, scoped):
+    """CHANGE in the knowledge's ids: the project's analysis issued them."""
+    return scoped(project, CHANGE)
+
+
+def test_raw_apply_requests_require_both_reviewed_version_and_contents(
+    client, as_user, project, change
+):
     base = f"/projects/{project}/knowledge"
     assert (
         client.post(
-            f"{base}/changes", json={"changes": [CHANGE], "apply": True}, headers=as_user("alice")
+            f"{base}/changes", json={"changes": [change], "apply": True}, headers=as_user("alice")
         ).status_code
         == 422
     )
     proposed = client.post(
-        f"{base}/changes", json={"changes": [CHANGE]}, headers=as_user("alice")
+        f"{base}/changes", json={"changes": [change]}, headers=as_user("alice")
     ).json()
     assert (
         client.post(f"{base}/changes/{proposed['id']}/apply", headers=as_user("alice")).status_code
@@ -53,10 +61,10 @@ def test_raw_apply_requests_require_both_reviewed_version_and_contents(client, a
 
 
 def test_changed_values_must_be_reviewed_and_a_new_result_invalidates_old_consent(
-    client, as_user, project, monkeypatch
+    client, as_user, project, monkeypatch, change
 ):
     def ask(self, _project, question, snapshot, **kwargs):
-        value = "13" if snapshot.table("game_dw.sales_txn").label == "Revised sales" else "12"
+        value = "13" if snapshot.table(change["table"]).label == "Revised sales" else "12"
         return Answer(
             question=question,
             status="answered",
@@ -78,11 +86,11 @@ def test_changed_values_must_be_reviewed_and_a_new_result_invalidates_old_consen
         headers=as_user("alice"),
     ).json()
     impact = client.post(
-        f"{knowledge}/impact", json={"changes": [CHANGE], "run": False}, headers=as_user("alice")
+        f"{knowledge}/impact", json={"changes": [change], "run": False}, headers=as_user("alice")
     ).json()
     started = client.post(
         f"{evals}/runs",
-        json={"case_ids": [reference["id"]], "changes": [CHANGE]},
+        json={"case_ids": [reference["id"]], "changes": [change]},
         headers=as_user("alice"),
     ).json()
     run = client.get(f"{evals}/runs/{started['id']}", headers=as_user("alice")).json()
@@ -90,7 +98,7 @@ def test_changed_values_must_be_reviewed_and_a_new_result_invalidates_old_consen
     assert result["before"]["verdict"] == result["after"]["verdict"] == "passed"
     assert result["change"] == "changed"
     body = {
-        "changes": [CHANGE],
+        "changes": [change],
         "apply": True,
         "base_version": impact["base_version"],
         "impact_token": impact["impact_token"],

@@ -70,7 +70,7 @@ ROWS = "game_dw.sales_txn.sales_txn_rows"
 
 
 def test_an_answered_question_says_its_cost_once_by_its_model(
-    client, as_user, model, source_queries, monkeypatch
+    client, as_user, model, source_queries, monkeypatch, scoped
 ):
     said = []
     monkeypatch.setattr(
@@ -80,7 +80,9 @@ def test_an_answered_question_says_its_cost_once_by_its_model(
     project_id = client.post("/projects", json={"name": "p"}, headers=alice).json()["id"]
     source = {"name": "DW", "config": CONFIG}
     client.post(f"/projects/{project_id}/sources", json=source, headers=alice)
-    model.spec = {"answerable": True, "measures": [{"metric": ROWS, "label": "결제 건수"}]}
+    model.spec = scoped(
+        project_id, {"answerable": True, "measures": [{"metric": ROWS, "label": "결제 건수"}]}
+    )
 
     asked = {"question": "결제 건수"}
     client.post(f"/projects/{project_id}/questions", json=asked, headers=alice)

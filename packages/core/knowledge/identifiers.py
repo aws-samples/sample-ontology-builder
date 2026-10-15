@@ -12,6 +12,10 @@ if TYPE_CHECKING:
 
 IdentifierFormat = Literal["legacy", "scoped-v1"]
 TABLE_ID = re.compile(r"table_[0-9a-f]{32}")
+# The identifier_manifest of knowledge scoped from its project's first version: nothing was
+# migrated, so no manifest exists to name. Never an artifact key; readers (validate_read,
+# in this release and those before it) only require the field to be set.
+FIRST_VERSION_SCOPED = "first-version:scoped-v1"
 
 
 def column_parts(value: str) -> tuple[str, str]:

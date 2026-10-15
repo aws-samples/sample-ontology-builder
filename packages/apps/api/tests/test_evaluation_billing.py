@@ -30,7 +30,7 @@ def project_id(client, as_user):
 
 
 @pytest.fixture
-def runner(app, client, project_id, as_user, model, source_queries):
+def runner(app, client, project_id, as_user, model, source_queries, scoped):
     client.post(
         f"/projects/{project_id}/sources",
         json={
@@ -44,10 +44,13 @@ def runner(app, client, project_id, as_user, model, source_queries):
         },
         headers=as_user("alice"),
     )
-    model.spec = {
-        "answerable": True,
-        "measures": [{"table": "game_dw.sales_txn", "aggregation": "count", "label": "건수"}],
-    }
+    model.spec = scoped(
+        project_id,
+        {
+            "answerable": True,
+            "measures": [{"table": "game_dw.sales_txn", "aggregation": "count", "label": "건수"}],
+        },
+    )
     source_queries.result = QueryResult(["n"], [["3"]], 1000, types=("bigint",))
     return app.state.question_runner
 

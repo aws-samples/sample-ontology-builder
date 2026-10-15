@@ -1,6 +1,11 @@
 import json
+import sys
+from pathlib import Path
 
 import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_knowledge_changes import Named
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
@@ -51,13 +56,15 @@ def test_new_integrity_errors_are_structured_422_in_impact_propose_and_legacy_ap
         raw = {"kind": "metric.remove", "metric": "payers"}
         code = "knowledge.missing_denominator"
     else:
-        before = rewrite_active(
-            app,
-            project_id,
-            lambda s: s["terms"].append(
-                {**TERM["term"], "term": "a.b"},
-            ),
-        )
+
+        def edit(snapshot):
+            # The collision is of the legacy encoding (rdf.validate_iri_names); scoped
+            # identifiers encode each name losslessly, so the knowledge is made legacy.
+            snapshot.pop("identifier_format")
+            snapshot.pop("identifier_manifest")
+            snapshot["terms"].append({**TERM["term"], "term": "a.b"})
+
+        before = rewrite_active(app, project_id, edit)
         raw = {**TERM, "term": {**TERM["term"], "term": "a__b"}}
         code = "knowledge.rdf_identifier_collision"
     paths = f"/projects/{project_id}/knowledge"
@@ -101,16 +108,18 @@ def test_new_integrity_errors_are_structured_422_in_impact_propose_and_legacy_ap
 
 
 def test_legacy_missing_denominator_allows_ordinary_edits_and_is_visible_in_problems(
-    app, client, project_id, as_user
+    app, client, project_id, as_user, scoped
 ):
     from core.knowledge.edit import MetricUpdate
     from knoria_api.knowledge_changes import impact_token
 
+    rows = scoped(project_id, ROWS_METRIC)
+
     before = rewrite_active(app, project_id, lambda s: s["metrics"][0].update(divide_by="missing"))
-    change = MetricUpdate(metric=ROWS_METRIC, label="Readable label")
+    change = MetricUpdate(metric=rows, label="Readable label")
     paths = f"/projects/{project_id}/knowledge"
     page = client.get(paths + "/pages", headers=as_user("alice")).json()["data"]["snapshot"]
-    existing = next(m for m in page["metrics"] if m["id"] == ROWS_METRIC)
+    existing = next(m for m in page["metrics"] if m["id"] == rows)
     assert any("knowledge.missing_denominator" in p for p in existing["problems"])
     impact = client.post(
         paths + "/impact", json={"changes": [change.model_dump()]}, headers=as_user("alice")
@@ -135,19 +144,19 @@ def test_legacy_missing_denominator_allows_ordinary_edits_and_is_visible_in_prob
     from application.knowledge.knowledge_store import load_snapshot
 
     now = load_snapshot(app.state.artifacts, app.state.knowledge.active(project_id))
-    metric = next(m for m in now.metrics if m.id == ROWS_METRIC)
+    metric = next(m for m in now.metrics if m.id == rows)
     assert metric.label == "Readable label" and metric.divide_by == "missing"
     assert any("knowledge.missing_denominator" in p for p in metric.problems)
 
 
 def test_final_publication_integrity_error_is_also_structured_422(
-    app, client, project_id, as_user, monkeypatch
+    app, client, project_id, as_user, monkeypatch, scoped
 ):
     from core.knowledge.edit import TermAdd
     from core.knowledge.model import TermKnowledge
     from knoria_api import knowledge_changes
 
-    change = TermAdd(term=TermKnowledge.model_validate(TERM["term"]))
+    change = TermAdd(term=TermKnowledge.model_validate(scoped(project_id, TERM["term"])))
     before = app.state.knowledge.active(project_id)
 
     def bad_verification(_before, after):
@@ -182,13 +191,15 @@ def test_final_publication_integrity_error_is_also_structured_422(
 
 
 @pytest.fixture
-def project_id(client, as_user, model):
+def project_id(client, as_user, model, scoped):
     headers = as_user("alice")
     project = client.post("/projects", json={"name": "p"}, headers=headers).json()["id"]
     client.post(
         f"/projects/{project}/sources", json={"name": "DW", "config": CONFIG}, headers=headers
     )
-    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
+    model.spec = scoped(
+        project, {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
+    )
     asked = client.post(
         f"/projects/{project}/questions", json={"question": "결제 건수"}, headers=headers
     ).json()
@@ -205,7 +216,7 @@ def impact_of(client, project_id, as_user, **body):
 
 
 def test_removing_a_metric_breaks_the_confirmed_question_that_counts_with_it(
-    client, project_id, as_user
+    client, project_id, as_user, scoped
 ):
     found = impact_of(
         client, project_id, as_user, changes=[{"kind": "metric.remove", "metric": ROWS_METRIC}]
@@ -214,9 +225,8 @@ def test_removing_a_metric_breaks_the_confirmed_question_that_counts_with_it(
     [broken] = found["differing"]
     assert (broken["question"], broken["how"], broken["confirmed"]) == ("결제 건수", "breaks", True)
     assert found["safe"] is False
-    assert {"kind": "metric", "id": ROWS_METRIC, "how": "removed"}.items() <= found["reached"][
-        0
-    ].items()
+    rows = scoped(project_id, ROWS_METRIC)
+    assert {"kind": "metric", "id": rows, "how": "removed"}.items() <= found["reached"][0].items()
 
 
 def test_a_new_word_reaches_the_term_and_changes_no_answer(client, project_id, as_user):
@@ -309,5 +319,5 @@ def test_a_version_says_what_it_changed_and_where_it_came_from_and_can_be_gone_b
 
 
 @pytest.fixture
-def client(reviewed_client):
-    return reviewed_client
+def client(reviewed_client, scoped):
+    return Named(reviewed_client, scoped)

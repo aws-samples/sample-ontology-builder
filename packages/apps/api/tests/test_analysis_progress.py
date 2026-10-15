@@ -119,7 +119,7 @@ def test_a_table_whose_stage_crashed_is_failed_alone_and_the_run_goes_on(
 
 @pytest.mark.parametrize("stage", ["profile", "interpret"])
 def test_a_table_that_failed_a_reanalysis_keeps_its_published_knowledge(
-    app, client, as_user, stage, monkeypatch
+    app, client, as_user, stage, monkeypatch, scoped
 ):
     from application.analysis.analysis import start_run
     from application.knowledge.knowledge_store import load_snapshot
@@ -152,7 +152,7 @@ def test_a_table_that_failed_a_reanalysis_keeps_its_published_knowledge(
         f"/projects/{project}/sources", json={"name": "DW", "config": CONFIG}, headers=alice
     )
     before = load_snapshot(app.state.artifacts, app.state.knowledge.active(project))
-    kept_table = before.table("game_dw.user_mst")
+    kept_table = before.table(scoped(project, "game_dw.user_mst"))
     assert kept_table.label == "사용자 마스터"
     first.clear()  # analysed again, the model says nothing of it
     kept_metrics = [m for m in before.metrics if m.table == kept_table.id]

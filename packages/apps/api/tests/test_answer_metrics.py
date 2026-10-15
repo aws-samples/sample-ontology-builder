@@ -54,21 +54,25 @@ def _ended(monkeypatch) -> list[tuple[str, bool, str]]:
     return ended
 
 
-def _ask(client, as_user, text: str) -> None:
+def _ask(client, as_user, text: str, spec=None, model=None) -> None:
+    """`spec(project)`: what the model answers, set once the source is analysed (its ids
+    are the knowledge's, issued by that analysis)."""
     alice = as_user("alice")
     project_id = client.post("/projects", json={"name": "p"}, headers=alice).json()["id"]
     source = {"name": "DW", "config": CONFIG}
     client.post(f"/projects/{project_id}/sources", json=source, headers=alice)
+    if spec is not None:
+        model.spec = spec(project_id)
     client.post(f"/projects/{project_id}/questions", json={"question": text}, headers=alice)
 
 
 def test_an_answered_question_says_its_end_once(
-    client, as_user, model, source_queries, monkeypatch
+    client, as_user, model, source_queries, monkeypatch, scoped
 ):
     ended = _ended(monkeypatch)
-    model.spec = {"answerable": True, "measures": [{"metric": ROWS, "label": "결제 건수"}]}
+    spec = {"answerable": True, "measures": [{"metric": ROWS, "label": "결제 건수"}]}
 
-    _ask(client, as_user, "결제 건수")
+    _ask(client, as_user, "결제 건수", spec=lambda project: scoped(project, spec), model=model)
 
     assert ended == [("answered", False, Settings.model_fields["llm_model_id"].default)]
 

@@ -429,7 +429,9 @@ class Pipeline:
                     if v is not None
                 )
                 if known:
-                    markers.setdefault(table.id, {})[column.name] = known
+                    # By physical name, as the link stage looks them up: a scoped table's
+                    # id is not its name.
+                    markers.setdefault(f"{table.database}.{table.name}", {})[column.name] = known
         return markers
 
     def interpret(self, event: dict[str, Any]) -> dict[str, Any]:
@@ -734,7 +736,7 @@ class Pipeline:
             # that redefined one) is checked against the tables as they now are.
             with report.phase("verify_changes"):
                 snapshot = verify_changed(
-                    snapshot, fresh, planned, holds_time_on(catalog, profiles)
+                    snapshot, effective, planned, holds_time_on(catalog, profiles)
                 )
             # What the engine turned away holds what the active version found for it.
             snapshot = carry_unverified(snapshot, previous)
@@ -750,7 +752,7 @@ class Pipeline:
                     source_id=run.source_id,
                     done=paired,
                 )
-            unverified = unverified_counts(snapshot, {t.id for t in fresh.tables})
+            unverified = unverified_counts(snapshot, {t.id for t in effective.tables})
             # A label that names metrics of different semantics: distinct labels proposed.
             snapshot = propose_labels(snapshot, run.id)
             # The scan floor each table's own reads measure, proposed apart from the one a

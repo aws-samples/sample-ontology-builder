@@ -22,14 +22,16 @@ GOLD = "SELECT count(*) FROM game_dw.sales_txn"
 
 
 @pytest.fixture
-def project_id(client, as_user, model):
+def project_id(client, as_user, model, scoped):
     project = client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
     client.post(
         f"/projects/{project}/sources",
         json={"name": "DW", "config": CONFIG},
         headers=as_user("alice"),
     )
-    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "건수"}]}
+    model.spec = scoped(
+        project, {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "건수"}]}
+    )
     return project
 
 

@@ -230,7 +230,7 @@ def test_a_linked_question_its_tables_do_not_answer_is_linked_wider_once_then_a_
 
 
 def test_a_linked_question_that_is_answered_reads_the_choices_made_before_it(
-    app, client, project_id, as_user, model, source_queries, monkeypatch
+    app, client, project_id, as_user, model, source_queries, monkeypatch, scoped
 ):
     """Answered past the target (linking on), its answer still reads what the person
     picked earlier in the conversation, not the tables linked for it (2026-10-11: the
@@ -241,7 +241,7 @@ def test_a_linked_question_that_is_answered_reads_the_choices_made_before_it(
 
     connect(client, project_id, as_user)
     monkeypatch.setattr(linking, "needed", lambda snapshot: True)
-    rows = "game_dw.sales_txn.sales_txn_rows"
+    rows = scoped(project_id, "game_dw.sales_txn.sales_txn_rows")
     model.spec = {"answerable": True, "measures": [{"metric": rows, "label": "건수"}]}
     source_queries.result = QueryResult(["건수"], [["42"]], 0)
     runner = app.state.question_runner

@@ -41,16 +41,17 @@ def reanalysed(app, project_id, client=None, as_user=None, connector=None):
 
 
 def test_an_edit_applied_while_an_analysis_verifies_is_replayed_on_what_it_publishes(
-    app, client, project_id, as_user, connector, monkeypatch
+    app, client, project_id, as_user, connector, monkeypatch, scoped
 ):
     verify_keys = analysis.verify_keys
     edited = []
+    relabel = scoped(project_id, RELABEL)
 
     def while_verifying(snapshot, query):
         if not edited:
             applied = client.post(
                 f"/projects/{project_id}/knowledge/changes",
-                json={"changes": [RELABEL], "apply": True},
+                json={"changes": [relabel], "apply": True},
                 headers=as_user("alice"),
             )
             edited.append(applied.status_code)
@@ -70,7 +71,7 @@ def test_an_edit_applied_while_an_analysis_verifies_is_replayed_on_what_it_publi
     assert (candidate.status, candidate.base_version) == ("candidate", 2)
     assert "analysis.semantic_review" in finished.held_candidate
     snapshot = load_snapshot(app.state.artifacts, candidate)
-    assert snapshot.table("game_dw.sales_txn").label == "공통 매출"  # the edit replayed
+    assert snapshot.table(relabel["table"]).label == "공통 매출"  # the edit replayed
     assert "refund_txn" in {t.name for t in snapshot.tables}  # and the analysis kept
 
 

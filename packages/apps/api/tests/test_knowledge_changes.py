@@ -449,7 +449,7 @@ def test_whom_a_rule_is_about_is_set_by_an_edit_and_outlives_a_reanalysis(
 
 
 def test_a_reviewed_batch_rejects_changed_contents_even_on_the_same_version(
-    app, client, project_id, as_user
+    app, client, project_id, as_user, scoped
 ):
     from core.knowledge.edit import TableUpdate
 
@@ -461,11 +461,8 @@ def test_a_reviewed_batch_rejects_changed_contents_even_on_the_same_version(
     ).json()
     store = app.state.knowledge_changes
     old = store.get(project_id, proposal["id"])
-    store.put(
-        old.model_copy(
-            update={"changes": [TableUpdate(table="game_dw.sales_txn", label="다른 정의")]}
-        )
-    )
+    sales = scoped(project_id, "game_dw.sales_txn")
+    store.put(old.model_copy(update={"changes": [TableUpdate(table=sales, label="다른 정의")]}))
     refused = client.post(
         f"/projects/{project_id}/knowledge/changes/apply",
         json={
@@ -511,6 +508,26 @@ def test_conflicting_batch_does_not_silently_keep_the_last_definition(client, pr
     assert active(client, project_id, as_user)["version"]["version"] == 1
 
 
+class Named:
+    """The tests write tables by their physical names; a project's knowledge is scoped
+    from its first version, so a request's body is sent with the knowledge's ids for them
+    (conftest.Scoped). A name the knowledge does not have is sent as it is."""
+
+    def __init__(self, client, scoped):
+        self.client, self.scoped = client, scoped
+
+    def __getattr__(self, name):
+        return getattr(self.client, name)
+
+    def post(self, url, **kwargs):
+        import re
+
+        project = re.match(r"/projects/([^/]+)/", url)
+        if project and "json" in kwargs and self.app.state.knowledge.active(project[1]):
+            kwargs = {**kwargs, "json": self.scoped(project[1], kwargs["json"])}
+        return self.client.post(url, **kwargs)
+
+
 @pytest.fixture
-def client(reviewed_client):
-    return reviewed_client
+def client(reviewed_client, scoped):
+    return Named(reviewed_client, scoped)

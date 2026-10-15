@@ -193,17 +193,66 @@ def test_the_worker_reaches_the_customer_for_the_api(monkeypatch, connector):
         remote.list_databases(access, "p1")
 
 
-def test_a_second_source_reading_the_same_database_is_refused(client, project_id, as_user):
+def test_a_second_source_reading_the_same_database_is_refused_only_under_legacy_knowledge(
+    app, client, project_id, as_user
+):
+    from datetime import UTC, datetime
+
+    from application.knowledge.knowledge_store import load_snapshot, publish_version
+    from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+
     first = client.post(
         f"/projects/{project_id}/sources",
         json={"name": "DW", "config": CONFIG},
         headers=as_user("alice"),
     )
     assert first.status_code == 201
-    # Its tables would be the first source's tables by name: one would overwrite the other.
+    active = app.state.knowledge.active(project_id)
+    assert load_snapshot(app.state.artifacts, active).identifier_format == "scoped-v1"
+    # A new project's first analysis is scoped: each source's tables have ids of their own,
+    # so a second source reading the same database overwrites nothing.
     again = client.post(
         f"/projects/{project_id}/sources",
         json={"name": "DW 2", "config": CONFIG},
         headers=as_user("alice"),
     )
-    assert again.status_code == 409 and CONFIG["databases"][0] in again.json()["detail"]
+    assert again.status_code == 201, again.text
+
+    # Under legacy knowledge its tables would be the first source's tables by name: one
+    # would overwrite the other.
+    legacy = client.post("/projects", json={"name": "old"}, headers=as_user("alice")).json()["id"]
+    source = app.state.sources.get(project_id, first.json()["id"])
+    app.state.sources.put(source.model_copy(update={"project_id": legacy, "id": "source-old"}))
+    database = CONFIG["databases"][0]
+    publish_version(
+        app.state.artifacts,
+        app.state.knowledge,
+        KnowledgeSnapshot(
+            project_id=legacy,
+            version=1,
+            created_at=datetime.now(UTC),
+            analysis_runs=[],
+            tables=[
+                TableKnowledge(
+                    id=f"{database}.sales_txn",
+                    source_id="source-old",
+                    database=database,
+                    name="sales_txn",
+                    columns=[],
+                )
+            ],
+            joins=[],
+            code_domains=[],
+            concepts=[],
+            metrics=[],
+        ),
+        origin="seed",
+        applied="approved",
+        replaces=None,
+    )
+    refused = client.post(
+        f"/projects/{legacy}/sources",
+        json={"name": "DW 2", "config": CONFIG},
+        headers=as_user("alice"),
+    )
+    assert refused.status_code == 409 and database in refused.json()["detail"]
