@@ -556,6 +556,12 @@ def promote_version(
             manifest = IdentifierManifest.model_validate_json(
                 artifacts.get_json(target_snapshot.identifier_manifest)
             )
+            try:
+                manifest.require_current_reference_policy()
+            except ValueError as error:
+                raise DecisionRefused(
+                    "참조 개체 범위 정책을 검증한 새 이관 후보를 준비하세요."
+                ) from error
             report = MigrationVerification.model_validate_json(
                 artifacts.get_json(identifier_verification),
                 context=STORED,

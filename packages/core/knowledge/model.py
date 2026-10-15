@@ -413,8 +413,8 @@ class ConceptBinding(Persisted):
     # False: its key has another shape than the concept's, so it cannot name the same
     # instance; kept to be seen and corrected, left out of the graph and the mapping.
     aligned: bool = True
-    # Explicit issuer scope in scoped-v1. Equal concept names or measured joins do
-    # not grant permission to merge independent keys.
+    # Issuer scope in scoped-v1. A verified reference uses its target's scope;
+    # equal names or joins never merge independently owned identity bindings.
     identity_scope: str = Field(default="", exclude_if=lambda value: not value)
 
 

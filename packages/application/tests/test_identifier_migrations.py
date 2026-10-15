@@ -132,6 +132,389 @@ def test_migration_is_candidate_only_and_retries_reuse_one_candidate(migration):
     assert old.model_dump_json() == original
 
 
+def test_reference_scope_policy_preserves_historical_manifest_ids(migration):
+    from application.knowledge.identifier_manifest import IdentifierManifest, migrated, plan
+    from core.knowledge.proposal_identity import fingerprint
+
+    snapshot = load_snapshot(migration.artifacts, migration.knowledge.active("p"))
+    current = plan(snapshot, migration.identifiers, 0)
+    historical_body = current.model_dump(
+        mode="json", exclude={"reference_scope_policy", "reference_scopes"}
+    )
+    historical = IdentifierManifest.model_validate(historical_body)
+    assert historical.model_dump(mode="json") == historical_body
+    assert historical.id == fingerprint(historical_body)
+    assert current.reference_scope_policy == "verified-parent-v1"
+    assert current.id != historical.id
+    with pytest.raises(ValueError, match="prepare a new candidate"):
+        migrated(snapshot, historical)
+
+
+def historical_candidate(migration):
+    """An intact candidate as a writer without reference-scope policy metadata stored it."""
+    from application.knowledge.identifier_manifest import IdentifierManifest, migrated, plan
+    from application.knowledge.identifier_store import MigrationRun
+
+    before = load_snapshot(migration.artifacts, migration.knowledge.active("p"))
+    inventory = migration.inventory("p", before)
+    current = plan(before, migration.identifiers, 0, source_names={"s": "Source"}).model_copy(
+        update={"inventory_digest": inventory.digest, "inventory_counts": inventory.counts}
+    )
+    historical = IdentifierManifest.model_validate(
+        current.model_dump(exclude={"reference_scope_policy", "reference_scopes"})
+    )
+    migration.artifacts.put_json(current.key, current.model_dump_json())
+    scoped = migrated(before, current).model_copy(update={"version": 2})
+    candidate = publish_version(
+        migration.artifacts,
+        migration.knowledge,
+        scoped,
+        origin=f"identifier-migration:{current.id}",
+        applied="approved",
+        replaces=1,
+        candidate=True,
+    ).model_copy(update={"origin": f"identifier-migration:{historical.id}"})
+    migration.knowledge.put_version(candidate)
+    migration.artifacts.put_json(
+        candidate.snapshot_key,
+        load_snapshot(migration.artifacts, candidate)
+        .model_copy(update={"identifier_manifest": historical.key})
+        .model_dump_json(),
+    )
+    migration.artifacts.put_json(historical.key, historical.model_dump_json())
+    migration.identifiers.start_migration(
+        MigrationRun(
+            id=historical.id,
+            project_id="p",
+            manifest_key=historical.key,
+            base_version=1,
+            source_revision=0,
+            created_by="historical-writer",
+            created_at=before.created_at,
+            candidate_version=candidate.version,
+            status="candidate",
+        )
+    )
+    return historical, candidate
+
+
+def test_new_reference_policy_never_reuses_or_rewrites_a_historical_candidate(migration):
+    historical, old_candidate = historical_candidate(migration)
+    original = {
+        key: body
+        for key, body in migration.artifacts._items.items()
+        if key.startswith(f"{version_prefix('p', old_candidate.version)}/") or key == historical.key
+    }
+    assert migration.manifest("p", historical.id) == historical
+    assert load_snapshot(migration.artifacts, old_candidate).identifier_manifest == historical.key
+    manifest, candidate = migration.prepare("p", "owner")
+    assert manifest.id != historical.id
+    assert candidate.version == 3 and old_candidate.version == 2
+    assert migration.knowledge.get("p", 2) == old_candidate
+    assert migration.knowledge.pointer("p") == 1
+    for key, body in original.items():
+        assert migration.artifacts.get_json(key) == body
+    again, reused = migration.prepare("p", "owner")
+    assert again.id == manifest.id and reused.version == candidate.version
+
+
+def test_historical_scope_policy_refuses_verification_and_both_promotion_paths(migration):
+    historical, candidate = historical_candidate(migration)
+    with pytest.raises(IdentifierConflict, match="reference scope policy"):
+        migration.verify("p", historical.id, [case()], "owner", execute, max_scan_bytes=100)
+    with pytest.raises(IdentifierConflict, match="reference scope policy"):
+        migration.promote(
+            "p",
+            historical.id,
+            "owner",
+            "Do not promote the old scope transformation",
+            confirmed_manifest=historical.id,
+            confirmed_verification="old-verification",
+        )
+    with pytest.raises(DecisionRefused, match="참조 개체 범위 정책"):
+        promote_version(
+            migration.artifacts,
+            migration.knowledge,
+            "p",
+            candidate.version,
+            by="owner",
+            reason="The generic force path must reject the old policy too",
+            identifier_verification="old-verification",
+            force=True,
+        )
+    assert migration.knowledge.pointer("p") == 1
+
+
+def test_reference_scope_manifest_proves_the_ordered_target_and_effective_scope():
+    from application.knowledge.identifier_manifest import ScopeApproval, migrated, plan
+    from core.knowledge.identifiers import binding_key
+    from core.knowledge.model import JoinKnowledge
+
+    parent = TableKnowledge(
+        id="db.parents",
+        source_id="s",
+        database="db",
+        name="parents",
+        columns=[
+            ColumnKnowledge(name="tenant", type="string"),
+            ColumnKnowledge(name="id", type="string"),
+        ],
+        key_columns=["tenant", "id"],
+        key_verified=True,
+    )
+    child = TableKnowledge(
+        id="db.children",
+        source_id="s",
+        database="db",
+        name="children",
+        columns=[
+            ColumnKnowledge(name="parent_id", type="string"),
+            ColumnKnowledge(name="tenant_id", type="string"),
+        ],
+    )
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime(2026, 10, 1, tzinfo=UTC),
+        tables=[parent, child],
+        joins=[
+            JoinKnowledge(
+                id="child-parent",
+                child_table=child.id,
+                parent_table=parent.id,
+                pairs=[("parent_id", "id"), ("tenant_id", "tenant")],
+                cardinality="N:1",
+                inner_safe=True,
+                parent_unique=True,
+                coverage=1,
+            )
+        ],
+        concepts=[
+            Concept(
+                name="parent", label="Parent", identifiers=["db.parents.tenant", "db.parents.id"]
+            )
+        ],
+        analysis_runs=[],
+        code_domains=[],
+        metrics=[],
+    )
+    identities = InMemoryIdentifierRepository()
+    manifest = plan(
+        snapshot,
+        identities,
+        0,
+        [
+            ScopeApproval(
+                scope="approved-parent",
+                bindings=[binding_key("parent", parent.id, ["tenant", "id"])],
+                by="owner",
+                reason="Parent key scope",
+            )
+        ],
+    )
+    [proof] = manifest.reference_scopes
+    assert proof.concept == "parent" and proof.join_id == "child-parent"
+    assert proof.reference_binding == binding_key(
+        "parent", manifest.table_map[child.id], ["tenant_id", "parent_id"]
+    )
+    assert proof.target_binding == binding_key(
+        "parent", manifest.table_map[parent.id], ["tenant", "id"]
+    )
+    assert proof.scope == "approved-parent"
+    result = migrated(snapshot, manifest)
+    assert {binding.identity_scope for binding in result.concepts[0].bindings} == {
+        "approved-parent"
+    }
+    with pytest.raises(ValueError, match="derived reference scopes"):
+        migrated(snapshot, manifest.model_copy(update={"reference_scopes": []}))
+    with pytest.raises(ValueError, match="derived reference scopes"):
+        migrated(
+            snapshot,
+            manifest.model_copy(
+                update={"reference_scopes": [proof.model_copy(update={"scope": "unreviewed"})]}
+            ),
+        )
+    assert snapshot.tables[0].id == "db.parents" and snapshot.identifier_format == "legacy"
+
+
+def test_ambiguous_reference_requires_a_matching_scope_and_remains_visible_until_reviewed():
+    from application.knowledge.identifier_manifest import ScopeApproval, migrated, plan
+    from core.knowledge.identifiers import binding_key, independent_scope
+    from core.knowledge.model import JoinKnowledge
+
+    parents = [
+        TableKnowledge(
+            id=f"db.{name}",
+            source_id="s",
+            database="db",
+            name=name,
+            columns=[ColumnKnowledge(name="id", type="string")],
+            key_columns=["id"],
+            key_verified=True,
+        )
+        for name in ("parents_a", "parents_b")
+    ]
+    child = TableKnowledge(
+        id="db.children",
+        source_id="s",
+        database="db",
+        name="children",
+        columns=[ColumnKnowledge(name="parent_id", type="string")],
+    )
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime(2026, 10, 1, tzinfo=UTC),
+        tables=[*parents, child],
+        joins=[
+            JoinKnowledge(
+                id=f"child-{parent.name}",
+                child_table=child.id,
+                parent_table=parent.id,
+                pairs=[("parent_id", "id")],
+                cardinality="N:1",
+                inner_safe=True,
+                parent_unique=True,
+                coverage=1,
+            )
+            for parent in parents
+        ],
+        concepts=[
+            Concept(name="parent", label="Parent", identifiers=[f"{p.id}.id" for p in parents])
+        ],
+        analysis_runs=[],
+        code_domains=[],
+        metrics=[],
+    )
+    identities = InMemoryIdentifierRepository()
+    unreviewed = plan(snapshot, identities, 0)
+    child_key = binding_key("parent", unreviewed.table_map[child.id], ["parent_id"])
+    notices = [n for n in unreviewed.notices if n.kind == "unresolved_reference_scope"]
+    assert len(notices) == 1 and notices[0].target == child_key
+    assert notices[0].severity == "review"
+    unresolved = migrated(snapshot, unreviewed)
+    assert not next(b for b in unresolved.concepts[0].bindings if not b.identity).aligned
+    target_scope = independent_scope("p", "parent", unreviewed.table_map[parents[0].id], ["id"])
+    approval = ScopeApproval(
+        scope=target_scope,
+        bindings=[binding_key("parent", child.id, ["parent_id"])],
+        by="owner",
+        reason="This reference points at parents_a",
+    )
+    reviewed = plan(snapshot, identities, 0, [approval])
+    assert not any(n.kind == "unresolved_reference_scope" for n in reviewed.notices)
+    resolved = migrated(snapshot, reviewed)
+    reference = next(b for b in resolved.concepts[0].bindings if not b.identity)
+    assert reference.aligned and reference.identity_scope == target_scope
+    assert reference.join == "child-parents_a"
+    assert len({b.identity_scope for b in resolved.concepts[0].bindings if b.identity}) == 2
+    # An explicit decision is kept in scopes, never represented as an inferred proof.
+    assert reviewed.reference_scopes == []
+    with pytest.raises(ValueError, match="select one verified target"):
+        plan(snapshot, identities, 0, [approval.model_copy(update={"scope": "unrelated"})])
+
+
+def test_scope_approval_can_select_an_existing_alternate_order_but_never_create_a_binding():
+    import json
+
+    from application.knowledge.identifier_manifest import ScopeApproval, migrated, plan
+    from core.knowledge.identifiers import binding_key, independent_scope
+    from core.knowledge.model import JoinKnowledge
+
+    parents = [
+        TableKnowledge(
+            id=f"db.{name}",
+            source_id="s",
+            database="db",
+            name=name,
+            columns=[
+                ColumnKnowledge(name="tenant", type="string"),
+                ColumnKnowledge(name="id", type="string"),
+            ],
+            key_columns=["tenant", "id"],
+            key_verified=True,
+        )
+        for name in ("parents_a", "parents_b")
+    ]
+    child = TableKnowledge(
+        id="db.children",
+        source_id="s",
+        database="db",
+        name="children",
+        columns=[ColumnKnowledge(name=name, type="string") for name in ("left", "right")],
+    )
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime(2026, 10, 1, tzinfo=UTC),
+        tables=[*parents, child],
+        joins=[
+            JoinKnowledge(
+                id=f"child-{parent.name}",
+                child_table=child.id,
+                parent_table=parent.id,
+                pairs=list(zip(columns, ["tenant", "id"], strict=True)),
+                cardinality="N:1",
+                inner_safe=True,
+                parent_unique=True,
+                coverage=1,
+            )
+            for parent, columns in zip(parents, [["left", "right"], ["right", "left"]], strict=True)
+        ],
+        concepts=[
+            Concept(
+                name="parent",
+                label="Parent",
+                identifiers=[
+                    f"{parent.id}.{column}" for parent in parents for column in ("tenant", "id")
+                ],
+            )
+        ],
+        analysis_runs=[],
+        code_domains=[],
+        metrics=[],
+    )
+    identities = InMemoryIdentifierRepository()
+    initial = plan(snapshot, identities, 0)
+    original = next(
+        binding
+        for binding in migrated(snapshot, initial).concepts[0].bindings
+        if not binding.identity
+    )
+    assert original.columns == ["left", "right"] and not original.aligned
+    target_scope = independent_scope(
+        "p", "parent", initial.table_map[parents[1].id], ["tenant", "id"]
+    )
+    approval = ScopeApproval(
+        scope=target_scope,
+        bindings=[binding_key("parent", child.id, ["right", "left"])],
+        by="owner",
+        reason="The reversed child key names parents_b",
+    )
+    reviewed = plan(snapshot, identities, 0, [approval])
+    reference = next(
+        binding
+        for binding in migrated(snapshot, reviewed).concepts[0].bindings
+        if not binding.identity
+    )
+    assert reference.aligned and reference.columns == ["right", "left"]
+    assert reference.join == "child-parents_b" and reference.identity_scope == target_scope
+    for invalid in (
+        ["parent", child.id, "right"],
+        ["unknown", child.id, ["right", "left"]],
+        ["parent", "db.unknown", ["right", "left"]],
+        ["parent", child.id, ["right", "unknown"]],
+        ["parent", child.id, ["right", "right"]],
+    ):
+        with pytest.raises(ValueError, match="binding"):
+            plan(
+                snapshot,
+                identities,
+                0,
+                [approval.model_copy(update={"bindings": [json.dumps(invalid)]})],
+            )
+
+
 def test_only_an_exact_reviewed_comparison_can_promote(migration):
     manifest, candidate = migration.prepare("p", "owner")
     with pytest.raises(DecisionRefused, match="대응표"):

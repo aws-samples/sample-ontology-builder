@@ -400,6 +400,10 @@ class IdentifierMigrations:
         valid_for: timedelta = timedelta(hours=1),
     ) -> MigrationVerification:
         manifest = self.manifest(project, id)
+        try:
+            manifest.require_current_reference_policy()
+        except ValueError as error:
+            raise IdentifierConflict(str(error)) from error
         run = self.identifiers.migration(project, id)
         if run is not None and run.status not in {"candidate", "verified", "promoted"}:
             raise IdentifierConflict("Finish preparing the reserved candidate before verification")
@@ -531,6 +535,10 @@ class IdentifierMigrations:
         if confirmed_manifest != id or not reason.strip():
             raise ValueError("Confirm the exact reviewed manifest and give a reason")
         manifest = self.manifest(project, id)
+        try:
+            manifest.require_current_reference_policy()
+        except ValueError as error:
+            raise IdentifierConflict(str(error)) from error
         run = self.identifiers.migration(project, id)
         if run is None or not run.verification_key or run.candidate_version is None:
             raise IdentifierConflict("A completed migration comparison is required")

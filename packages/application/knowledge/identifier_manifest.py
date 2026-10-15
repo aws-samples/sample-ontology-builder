@@ -14,6 +14,8 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from core.knowledge.rdf import table_class
 
+REFERENCE_SCOPE_POLICY: Literal["verified-parent-v1"] = "verified-parent-v1"
+
 
 class TableMove(BaseModel):
     old_id: str
@@ -35,6 +37,14 @@ class MigrationNotice(BaseModel):
     severity: Literal["information", "review", "block"] = "review"
 
 
+class ReferenceScopeProof(BaseModel):
+    concept: str
+    reference_binding: str
+    target_binding: str
+    join_id: str
+    scope: str
+
+
 class IdentifierManifest(BaseModel):
     format: Literal[1] = 1
     project_id: str
@@ -46,6 +56,13 @@ class IdentifierManifest(BaseModel):
     notices: list[MigrationNotice] = []
     inventory_digest: str = ""
     inventory_counts: dict[str, int] = {}
+    # Omitted historical fields preserve the content address of existing manifests.
+    reference_scope_policy: Literal["verified-parent-v1"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    reference_scopes: list[ReferenceScopeProof] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
 
     @property
     def id(self) -> str:
@@ -58,6 +75,62 @@ class IdentifierManifest(BaseModel):
     @property
     def table_map(self) -> dict[str, str]:
         return {move.old_id: move.identity.id for move in self.tables}
+
+    def require_current_reference_policy(self) -> None:
+        if self.reference_scope_policy != REFERENCE_SCOPE_POLICY:
+            raise ValueError(
+                "The migration predates the verified reference scope policy; "
+                "prepare a new candidate"
+            )
+
+
+def reference_scope_proofs(snapshot: KnowledgeSnapshot) -> list[ReferenceScopeProof]:
+    """Record inherited scopes, tied to an exact ordered reference and parent identity."""
+    joins = {join.id: join for join in snapshot.joins}
+    result = []
+    for concept in snapshot.concepts:
+        identities = {
+            binding.table: binding
+            for binding in concept.bindings
+            if binding.identity and binding.aligned
+        }
+        for reference in concept.bindings:
+            key = binding_key(concept.name, reference.table, reference.columns)
+            if (
+                reference.identity
+                or not reference.aligned
+                or not reference.join
+                or key in snapshot.identity_scopes
+            ):
+                continue
+            join = joins.get(reference.join)
+            if join is None or join.child_table != reference.table or join.parent_conditions:
+                continue
+            target = identities.get(join.parent_table)
+            if (
+                target is None
+                or not target.identity_scope
+                or target.identity_scope != reference.identity_scope
+            ):
+                continue
+            child_of = {parent: child for child, parent in join.pairs}
+            if (
+                len(join.pairs) != len(target.columns)
+                or len({child for child, _ in join.pairs}) != len(join.pairs)
+                or set(child_of) != set(target.columns)
+                or reference.columns != [child_of[parent] for parent in target.columns]
+            ):
+                raise ValueError("An inherited reference scope has no matching ordered parent key")
+            result.append(
+                ReferenceScopeProof(
+                    concept=concept.name,
+                    reference_binding=key,
+                    target_binding=binding_key(concept.name, target.table, target.columns),
+                    join_id=join.id,
+                    scope=target.identity_scope,
+                )
+            )
+    return sorted(result, key=lambda proof: (proof.concept, proof.reference_binding, proof.join_id))
 
 
 def snapshot_digest(snapshot: KnowledgeSnapshot) -> str:
@@ -108,31 +181,48 @@ def plan(
     scoped = derive_concepts(
         remap_references(snapshot, mapping).model_copy(update={"identifier_format": "scoped-v1"})
     )
-    available = {
-        binding_key(concept.name, binding.table, binding.columns): (
-            concept.name,
-            len(binding.columns),
-        )
-        for concept in scoped.concepts
-        for binding in concept.bindings
-        if binding.aligned
-    }
+    concepts = {concept.name for concept in scoped.concepts}
+    tables = set(mapping.values())
     chosen: dict[str, str] = {}
     approved = []
     for approval in approvals or []:
         bindings = []
+        shapes = set()
         for key in approval.bindings:
-            concept, table, columns = json.loads(key)
+            parts = json.loads(key)
+            if not isinstance(parts, list) or len(parts) != 3:
+                raise ValueError("An approved scope requires a concept, table and ordered columns")
+            concept, table, columns = parts
+            if (
+                not isinstance(concept, str)
+                or concept not in concepts
+                or not isinstance(table, str)
+                or mapping.get(table, table) not in tables
+                or not isinstance(columns, list)
+                or not columns
+                or any(not isinstance(column, str) or not column for column in columns)
+                or len(set(columns)) != len(columns)
+            ):
+                raise ValueError("An approved scope names an unknown or malformed binding")
             key = binding_key(concept, mapping.get(table, table), columns)
-            if key not in available:
-                raise ValueError("An approved scope names a binding not in this manifest")
             if key in chosen and chosen[key] != approval.scope:
                 raise ValueError("One binding cannot belong to conflicting identity scopes")
             chosen[key] = approval.scope
             bindings.append(key)
-        if len({available[key] for key in bindings}) != 1:
+            shapes.add((concept, len(columns)))
+        if len(shapes) != 1:
             raise ValueError("Approved bindings must have the same concept and ordered key arity")
         approved.append(approval.model_copy(update={"bindings": sorted(set(bindings))}))
+    scoped = derive_concepts(scoped.model_copy(update={"identity_scopes": chosen}))
+    available = {
+        binding_key(concept.name, binding.table, binding.columns): binding
+        for concept in scoped.concepts
+        for binding in concept.bindings
+    }
+    if any(key not in available for key in chosen):
+        raise ValueError("An approved scope names a binding not in this manifest")
+    if any(not available[key].aligned for key in chosen):
+        raise ValueError("An approved scope must select one verified target with an ordered key")
     notices = [
         MigrationNotice(
             kind="entity_namespace",
@@ -146,6 +236,19 @@ def plan(
         for concept in snapshot.concepts
         if concept.bindings
     ]
+    notices.extend(
+        MigrationNotice(
+            kind="unresolved_reference_scope",
+            target=binding_key(concept.name, binding.table, binding.columns),
+            reason=(
+                "The reference does not select one verified target identity and ordered key. "
+                "It remains outside entity mappings until its target scope is reviewed."
+            ),
+        )
+        for concept in scoped.concepts
+        for binding in concept.bindings
+        if not binding.identity and not binding.aligned
+    )
     return IdentifierManifest(
         project_id=snapshot.project_id,
         base_version=snapshot.version,
@@ -154,10 +257,13 @@ def plan(
         tables=moves,
         scopes=approved,
         notices=notices,
+        reference_scope_policy=REFERENCE_SCOPE_POLICY,
+        reference_scopes=reference_scope_proofs(scoped),
     )
 
 
 def migrated(snapshot: KnowledgeSnapshot, manifest: IdentifierManifest) -> KnowledgeSnapshot:
+    manifest.require_current_reference_policy()
     if (snapshot.project_id, snapshot.version, snapshot_digest(snapshot)) != (
         manifest.project_id,
         manifest.base_version,
@@ -209,7 +315,10 @@ def migrated(snapshot: KnowledgeSnapshot, manifest: IdentifierManifest) -> Knowl
     updated._row_rules = None
     updated._source_context = None
     updated._linked = None
-    return derive_concepts(updated)
+    updated = derive_concepts(updated)
+    if reference_scope_proofs(updated) != manifest.reference_scopes:
+        raise ValueError("The derived reference scopes differ from the reviewed manifest")
+    return updated
 
 
 def summary(
@@ -219,6 +328,8 @@ def summary(
         "manifest": manifest.id,
         "project_id": manifest.project_id,
         "base_version": manifest.base_version,
+        "reference_scope_policy": manifest.reference_scope_policy,
+        "reference_scopes": [proof.model_dump() for proof in manifest.reference_scopes],
         "tables": [
             {
                 "source_id": move.identity.source_id,
