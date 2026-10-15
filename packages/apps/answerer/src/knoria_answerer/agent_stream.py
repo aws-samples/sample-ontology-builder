@@ -166,7 +166,13 @@ async def stream(
         if claimed is not None:
             launch(services, claimed)
         shown = await asyncio.to_thread(
-            get_question, project, turn_id, principal, api.state.projects, api.state.questions
+            get_question,
+            project,
+            turn_id,
+            principal,
+            api.state.projects,
+            api.state.questions,
+            api.state.question_runner,
         )
         yield {
             "type": "accepted",
@@ -180,7 +186,13 @@ async def stream(
         while True:
             turn = await asyncio.to_thread(services.agent.get, project, turn_id, user)
             shown = await asyncio.to_thread(
-                get_question, project, turn_id, principal, api.state.projects, api.state.questions
+                get_question,
+                project,
+                turn_id,
+                principal,
+                api.state.projects,
+                api.state.questions,
+                api.state.question_runner,
             )
             readable = await asyncio.to_thread(services.agent.readable, turn)
             withheld = shown.withheld or ("" if readable else "access.narrowed")

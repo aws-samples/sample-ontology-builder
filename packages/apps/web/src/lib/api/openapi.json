@@ -24528,7 +24528,7 @@
      "denied_columns": {
       "items": {
        "type": "string",
-       "pattern": "^[\\w-]+(?:\\.[\\w-]+){1,2}$"
+       "pattern": "^[\\w-]+(?:\\.[\\w-]+)+$"
       },
       "type": "array",
       "title": "Denied Columns",

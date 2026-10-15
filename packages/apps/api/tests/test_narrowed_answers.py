@@ -12,6 +12,7 @@ import pytest
 
 from application.projects.access import Role
 from core.analysis.athena import QueryResult
+from packages.apps.api.tests.conftest import Scoped
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
@@ -20,49 +21,36 @@ CONFIG = {
     "output_location": "s3://results/athena/",
 }
 ROWS_METRIC = "game_dw.sales_txn.sales_txn_rows"
+# The answer's table by its physical name, as SQL reads it; the knowledge names it by its
+# id (table_id): in legacy knowledge the same name, in scoped a registry id.
 TABLE = ROWS_METRIC.rsplit(".", 1)[0]
 COUNTED = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
 # The figure the answer found: nowhere in what a narrowed member is served.
 FIGURE = "424242"
 
 
-@pytest.fixture(autouse=True)
-def legacy_knowledge(request, monkeypatch):
-    """The project's knowledge in legacy identifiers, as it was written before a first
-    analysis was scoped: what an answer's SQL reads (physical names) is compared with the
-    member's scope as given (the knowledge's ids) without the knowledge, so under scoped
-    ids every answer of a narrowed member is withheld (test_scoped_knowledge_...)."""
-    if request.node.name.startswith("test_scoped_knowledge_"):
-        return
-    from application.knowledge import identifier_source
+@pytest.fixture(autouse=True, params=["legacy", "scoped-v1"])
+def identifier_format(request, monkeypatch):
+    """Each case on knowledge of either identifier format: a project's first analysis
+    is scoped; legacy is the knowledge written before it was (no registry ids)."""
+    if request.param == "legacy":
+        from application.knowledge import identifier_source
 
-    monkeypatch.setattr(
-        identifier_source, "registered_source", lambda _a, fresh, _s, _n, _r, held: (fresh, held)
-    )
+        monkeypatch.setattr(
+            identifier_source,
+            "registered_source",
+            lambda _active, fresh, _source, _name, _registry, held: (fresh, held),
+        )
+    return request.param
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="answer_scope reads an answer's SQL by physical names and a scope by table ids",
-)
-def test_scoped_knowledge_serves_a_narrowed_member_the_answer_asked_within_scope(
-    app, client, as_user, model, source_queries, scoped
-):
-    alice, vera = as_user("alice"), as_user("vera")
-    project_id = client.post("/projects", json={"name": "p"}, headers=alice).json()["id"]
-    client.post(
-        f"/projects/{project_id}/sources", json={"name": "DW", "config": CONFIG}, headers=alice
-    )
-    app.state.projects.add_member(project_id, "vera", Role.VIEWER)
-    scope(client, project_id, alice, [scoped(project_id, TABLE)])
-    model.spec = scoped(project_id, COUNTED)
-    source_queries.result = QueryResult(["건수"], [[FIGURE]], 0)
-    question = ask(client, project_id, vera)
-    assert question["withheld"] == "" and FIGURE in json.dumps(question)
+def table_id(app, project_id: str) -> str:
+    """The answer's table as the project's knowledge names it."""
+    return Scoped(app)(project_id, TABLE)
 
 
 @pytest.fixture
-def asked(app, client, as_user, model, source_queries):
+def asked(app, client, as_user, model, source_queries, identifier_format):
     """A project whose viewer, vera, kept to one table, asked a question answered from
     it; the owner asked it too."""
     alice, vera = as_user("alice"), as_user("vera")
@@ -72,7 +60,9 @@ def asked(app, client, as_user, model, source_queries):
     )
     app.state.projects.add_member(project_id, "vera", Role.VIEWER)
     scope(client, project_id, alice, [TABLE])
-    model.spec = COUNTED
+    knowledge = app.state.question_runner.snapshot(project_id)
+    assert knowledge.identifier_format == identifier_format
+    model.spec = Scoped(app)(project_id, COUNTED)
     source_queries.result = QueryResult(["건수"], [[FIGURE]], 0)
     question = ask(client, project_id, vera)
     assert question["status"] == "answered" and question["answer"]["sql"]
@@ -91,9 +81,14 @@ def ask(client, project_id, headers):
 
 
 def scope(client, project_id, owner, tables, denied=()):
+    """vera kept to `tables` (physical names or the knowledge's ids), `denied` hidden."""
+    named = Scoped(client.app)
     set_ = client.put(
         f"/projects/{project_id}/members/vera/scope",
-        json={"tables": tables, "denied_columns": list(denied)},
+        json={
+            "tables": named(project_id, tables),
+            "denied_columns": named(project_id, list(denied)),
+        },
         headers=owner,
     )
     assert set_.status_code == 200, set_.text
@@ -190,7 +185,9 @@ def test_a_follow_up_is_not_read_in_the_light_of_an_answer_withheld(
     project_id, question, _ = asked
     vera = as_user("vera")
     other = next(
-        t.id for t in app.state.question_runner.snapshot(project_id).tables if t.id != TABLE
+        t.id
+        for t in app.state.question_runner.snapshot(project_id).tables
+        if t.id != table_id(app, project_id)
     )
 
     def earlier_turns():
@@ -213,7 +210,8 @@ def test_an_answer_keeps_the_scope_it_was_made_within_and_never_serves_it(app, c
     owner's every table. The question as served names neither."""
     project_id, question, owners = asked
     kept = app.state.questions.get(project_id, question["id"])
-    assert kept.answered_within is not None and kept.answered_within.tables == [TABLE]
+    assert kept.answered_within is not None
+    assert kept.answered_within.tables == [table_id(app, project_id)]
     whole = app.state.questions.get(project_id, owners["id"])
     assert whole.answered_within is not None and whole.answered_within.tables is None
     assert "answered_within" not in json.dumps(question)
@@ -242,7 +240,9 @@ def test_a_run_that_fails_is_held_to_the_scope_it_ran_within_not_one_narrowed_si
     project_id, _, _ = asked
     alice, vera = as_user("alice"), as_user("vera")
     runner = app.state.question_runner
-    other = next(t.id for t in runner.snapshot(project_id).tables if t.id != TABLE)
+    other = next(
+        t.id for t in runner.snapshot(project_id).tables if t.id != table_id(app, project_id)
+    )
     scope(client, project_id, alice, [TABLE, other])
     hidden = f"{other}.price"
 
@@ -255,7 +255,7 @@ def test_a_run_that_fails_is_held_to_the_scope_it_ran_within_not_one_narrowed_si
     assert failed["status"] == "failed"
     kept = app.state.questions.get(project_id, failed["id"])
     assert kept.answered_within is not None
-    assert set(kept.answered_within.tables or []) == {TABLE, other}
+    assert set(kept.answered_within.tables or []) == {table_id(app, project_id), other}
     again = client.get(f"/projects/{project_id}/questions/{failed['id']}", headers=vera)
     assert again.json()["withheld"] == "access.narrowed" and hidden not in again.text
 
@@ -265,7 +265,11 @@ def wider(app, client, as_user, asked):
     """vera kept to two tables, the answer's and another (`hidden`: a column of the
     other), as a question of hers is answered; narrowed to the answer's table after."""
     project_id, _, _ = asked
-    other = next(t for t in app.state.question_runner.snapshot(project_id).tables if t.id != TABLE)
+    other = next(
+        t
+        for t in app.state.question_runner.snapshot(project_id).tables
+        if t.id != table_id(app, project_id)
+    )
     hidden = f"{other.id}.{other.columns[0].name}"
     scope(client, project_id, as_user("alice"), [TABLE, other.id])
     return project_id, other, hidden
@@ -292,7 +296,7 @@ def test_a_word_taught_from_the_answer_in_the_wider_scope_is_not_served_narrowed
     project_id, other, hidden = wider
     vera = as_user("vera")
     column = hidden.rsplit(".", 1)[1]
-    model.spec = COUNTED | {
+    model.spec = Scoped(client.app)(project_id, COUNTED) | {
         "assumed_terms": [
             {
                 "term": "회원",
@@ -336,7 +340,7 @@ def compared(app, monkeypatch, model, project_id, question, spec, sql=""):
     monkeypatch.setattr(runner, "later_runner", lambda *_: lambda _: query)
     model.spec = spec
     done = analysis_worker._compare({"project_id": project_id, "question_id": question["id"]})
-    assert all(t == TABLE for t in read)
+    assert all(t == table_id(app, project_id) for t in read)
     return done["status"]
 
 
@@ -397,7 +401,7 @@ def test_a_clarification_asked_in_the_wider_scope_is_not_there_to_reply_to_narro
                 {
                     "label": "결제한 사람",
                     "meaning": "결제한 사람이다.",
-                    "refers": [{"table": TABLE}],
+                    "refers": [{"table": table_id(app, project_id)}],
                 },
             ],
         },
@@ -427,7 +431,7 @@ def test_an_assumption_not_served_narrowed_is_not_there_to_confirm(client, as_us
     project_id, other, hidden = wider
     vera, alice = as_user("vera"), as_user("alice")
     column = hidden.rsplit(".", 1)[1]
-    model.spec = COUNTED | {
+    model.spec = Scoped(client.app)(project_id, COUNTED) | {
         "assumed_terms": [
             {
                 "term": term,
@@ -457,14 +461,18 @@ def test_a_comparison_is_held_to_the_scope_it_was_asked_within_not_the_answers(
     answer is made within her scope, the comparison is not, and what it said is not
     served (before, it was held to the answer's scope alone, covered)."""
     project_id, question, _ = asked
-    other = next(t for t in app.state.question_runner.snapshot(project_id).tables if t.id != TABLE)
+    other = next(
+        t
+        for t in app.state.question_runner.snapshot(project_id).tables
+        if t.id != table_id(app, project_id)
+    )
     hidden = f"{other.id}.{other.columns[0].name}"
     scope(client, project_id, as_user("alice"), [TABLE, other.id])
     said = {"answerable": False, "reason": f"{hidden}의 뜻을 확인해야 합니다.", "sparql": ""}
     assert compared(app, monkeypatch, model, project_id, question, said) == "not_answerable"
     kept = app.state.questions.get(project_id, question["id"]).ontop
     assert kept.compared_within is not None
-    assert set(kept.compared_within.tables or []) == {TABLE, other.id}
+    assert set(kept.compared_within.tables or []) == {table_id(app, project_id), other.id}
     for read in served_narrowed(client, as_user, project_id, question, hidden):
         assert read["ontop"]["status"] == "not_answerable" and read["ontop"]["message"] == ""
         assert "compared_within" not in read["ontop"]

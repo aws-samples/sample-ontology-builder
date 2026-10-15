@@ -1,6 +1,7 @@
 """Turn intake, leases, cancellation and the existing readers' Question projection."""
 
 import hashlib
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -11,7 +12,7 @@ from application.projects.repository import ProjectRepository
 from application.questions.agent_choices import taught_term
 from application.questions.agent_models import ENDED, AgentLimits, AgentTurn, TurnInput
 from application.questions.agent_store import TurnChanged, TurnRepository
-from application.questions.answer_scope import within_scope
+from application.questions.answer_scope import Relations, within_scope
 from application.questions.question_intake import conversation_or_404
 from application.questions.question_models import claude_only, picked
 from application.questions.question_store import (
@@ -43,8 +44,13 @@ class AgentService:
         models: tuple[str, ...],
         limits: AgentLimits | None = None,
         changes: ChangeRepository | None = None,
+        *,
+        relations: Callable[[str], Relations],
     ) -> None:
         self.turns, self.projects, self.knowledge = turns, projects, knowledge
+        # How each project's knowledge names the tables a question's SQL read
+        # (QuestionRunner.relations): what a turn's question is held to its reader by.
+        self.relations = relations
         self.conversations, self.questions = conversations, questions
         self.models, self.limits = claude_only(models), limits or AgentLimits()
         # Where a word taught by an answer to the agent's own clarification waits for
@@ -72,7 +78,7 @@ class AgentService:
             }
         )
         now = self.projects.scope_of(turn.project_id, turn.user) if scope is None else scope
-        return not within_scope(probe, now).withheld
+        return not within_scope(probe, now, self.relations(turn.project_id)).withheld
 
     def rescoped(self, turn: AgentTurn) -> bool:
         """Whether the turn may go on reading: its reader's scope now covers the one its
@@ -134,7 +140,9 @@ class AgentService:
                 or original.conversation_id != conversation.id
                 or original.status != "needs_clarification"
                 or body.reply is None
-                or within_scope(original, self.projects.scope_of(project, user)).withheld
+                or within_scope(
+                    original, self.projects.scope_of(project, user), self.relations(project)
+                ).withheld
             ):
                 raise Refused(409, "이 대화에서 답할 수 있는 되묻기가 아닙니다.")
             selected_model = selected_model or original.model_id

@@ -18,7 +18,7 @@ from application.knowledge.knowledge_store import KnowledgeRepository, find_vers
 from application.projects.source_context_objects import load_revisions
 from application.projects.source_store import SourceRepository
 from application.questions import answer_metrics, cost_metrics
-from application.questions.answer_scope import within_scope
+from application.questions.answer_scope import Relations, lazily, within_scope
 from application.questions.conversation_state import chosen_of, history_of
 from application.questions.evidence import Evidence
 from application.questions.local_time import LOCAL_ZONE
@@ -464,8 +464,9 @@ class QuestionRunner(TermLearning, NewestData):
                 applied = KnowledgeAdded(term=found.term, meaning=found.meaning)
         # The turns before it as its person may see them now (answer_scope): an answer
         # that read data their scope no longer covers says nothing to the model.
+        names = self.relations(question.project_id)
         turns = [
-            within_scope(q, scope)
+            within_scope(q, scope, names)
             for q in self.questions.in_conversation(question.project_id, question.conversation_id)
         ]
         earlier = history_of(turns, question)
@@ -549,6 +550,21 @@ class QuestionRunner(TermLearning, NewestData):
             # What it was computed within: all it says is held to it when shown again.
             "answered_within": AnsweredScope.of(scope),
         }
+
+    def relations(self, project_id: str) -> Relations:
+        """How the project's whole knowledge, the version questions are answered on, names
+        the tables a stored answer's SQL read (answer_scope.within_scope): read when a
+        relation is first asked, as its reader may see none of it."""
+
+        def whole() -> KnowledgeSnapshot | None:
+            version = (
+                self.knowledge.active(project_id)
+                if self.version is None
+                else find_version(self.knowledge, project_id, self.version)
+            )
+            return load_snapshot(self.artifacts, version) if version is not None else None
+
+        return lazily(whole)
 
     def snapshot(
         self, project_id: str, user: str | None = None, scope: DataScope | None = None

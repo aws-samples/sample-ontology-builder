@@ -27,6 +27,7 @@ def attach(app: FastAPI, settings: Settings) -> None:
         # A word a reply teaches is proposed where the turn is taken in (the API's
         # create); the answerer only runs turns taken in, so its backend has none.
         changes=getattr(app.state, "knowledge_changes", None),
+        relations=lambda project: app.state.question_runner.relations(project),
     )
 
 

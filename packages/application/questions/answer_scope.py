@@ -22,6 +22,8 @@ question routes, the conversation's history, the answerer's stream, the steward'
 opening on a question, the turns a follow-up is read in the light of.
 """
 
+from collections.abc import Callable
+
 import sqlglot
 from pydantic import BaseModel
 from sqlglot import exp
@@ -29,12 +31,45 @@ from sqlglot.errors import SqlglotError
 
 from application.projects.access import reads_within
 from application.questions.question_store import AnsweredScope, OntopRun, Question, as_served
+from core.knowledge.identifiers import column_parts, physical_ids
+from core.knowledge.model import KnowledgeSnapshot
 from core.query.answer import Answer
 from core.query.firewall import EVERYTHING, DataScope
 from core.query.notes import Note
 
 # Why an answer is not shown: its reader's scope no longer covers what it read.
 NARROWED = "access.narrowed"
+
+# A relation an answer's SQL reads (database.table, as written) as the knowledge names the
+# table, by the id a scope names it by; None: the knowledge names no one table so (none,
+# or two of one name, as two sources may hold): read as outside every scope.
+Relations = Callable[[str], str | None]
+
+
+def relations(snapshot: KnowledgeSnapshot | None) -> Relations:
+    """How `snapshot`, the project's whole knowledge (not a reader's view of it: a table
+    they may not see must still be found, to be one they may not read), names what SQL
+    reads. Legacy knowledge names a table by its physical name; scoped, by a registry id,
+    found by name only where one table has it. No knowledge names none."""
+    if snapshot is None:
+        return lambda _relation: None
+    if snapshot.identifier_format == "legacy":
+        return lambda relation: relation
+    named = physical_ids(snapshot)
+    return lambda relation: named.get(relation.lower())
+
+
+def lazily(load: Callable[[], KnowledgeSnapshot | None]) -> Relations:
+    """`relations` of the snapshot `load` reads, read once, when a relation is first
+    asked: a question with no SQL (a greeting, a choice asked back) reads none."""
+    found: list[Relations] = []
+
+    def resolve(relation: str) -> str | None:
+        if not found:
+            found.append(relations(load()))
+        return found[0](relation)
+
+    return resolve
 
 
 def _read_by(sql: str) -> tuple[set[str], set[str]] | None:
@@ -70,9 +105,17 @@ def _sql_said(question: Question) -> list[str]:
     return [sql for sql in said if sql]
 
 
-def _reads_within(sql: str, scope: DataScope) -> bool:
+def _reads_within(sql: str, scope: DataScope, names: Relations) -> bool:
+    """Whether `sql` reads within `scope`: each relation it reads named once by the
+    knowledge (else not: fail closed), and that table and the columns read within it."""
     read = _read_by(sql)
-    return read is not None and reads_within(scope, *read)
+    if read is None:
+        return False
+    relations, columns = read
+    tables = [names(relation) for relation in relations]
+    if any(table is None for table in tables):
+        return False
+    return reads_within(scope, [t for t in tables if t is not None], columns)
 
 
 def _covers(now: DataScope, then: DataScope) -> bool:
@@ -86,7 +129,7 @@ def _covers(now: DataScope, then: DataScope) -> bool:
     denied_then = {c.lower() for c in then.denied_columns}
     readable_then = None if then.tables is None else {t.lower() for t in then.tables}
     for column in now.denied_columns:
-        table = column.lower().rsplit(".", 1)[0]
+        table = column_parts(column.lower())[0]
         if column.lower() not in denied_then and (readable_then is None or table in readable_then):
             return False
     return True
@@ -109,14 +152,14 @@ def _says(question: Question) -> bool:
     return question.answer is not None or question.ontop is not None or bool(question.error)
 
 
-def _readable(question: Question, scope: DataScope) -> bool:
+def _readable(question: Question, scope: DataScope, names: Relations) -> bool:
     """Whether the question may be shown to a reader held to `scope`: its rows are what
     its SQL read, so every SQL that shows rows (its answer's, its comparison's) reads
     within `scope`. With none, what it says (a message, an error, its reading of the
     question, a choice asked back) is all it shows: held to the scope it was made within;
     one answered before that was kept has nothing to hold it to, and is withheld."""
     said = _sql_said(question)
-    if not all(_reads_within(sql, scope) for sql in said):
+    if not all(_reads_within(sql, scope, names) for sql in said):
         return False
     if said or not _says(question):
         return True
@@ -492,19 +535,20 @@ def _uncompared(compared: OntopRun) -> OntopRun:
     return compared.model_copy(update=_cleared(compared, SAID_ONTOP))
 
 
-def within_scope(question: Question, scope: DataScope) -> Question:
+def within_scope(question: Question, scope: DataScope, names: Relations) -> Question:
     """`question` as its reader, held to `scope` now, may see it. Its rows while every
     SQL showing them reads within `scope`; what it says beside them (a message, an error,
     its reading of the question, a note of other knowledge, a word taught from it, the
     paths passed on) while the scope it was made within is covered by `scope`, else
     without it; what its comparison said (its SPARQL, its message) while the scope that
     was asked within is; the documents' evidence never, for a member kept to part of the
-    data. Withheld whole (NARROWED) when neither holds. A copy served with any of it left
+    data. Withheld whole (NARROWED) when neither holds. `names`: how the project's
+    knowledge names the tables its SQL reads (relations; lazily). A copy served with any of it left
     out is never stored (question_store.as_served: stored_json refuses it)."""
     if scope == EVERYTHING:
         return question
     unsaid = _cleared(question, SAID_QUESTION)
-    if not _readable(question, scope):
+    if not _readable(question, scope, names):
         return as_served(
             question, update={**unsaid, "answer": None, "ontop": None, "withheld": NARROWED}
         )
@@ -529,7 +573,9 @@ def within_scope(question: Question, scope: DataScope) -> Question:
         # A path passed on whose SQL (one the firewall refused, or one read before the
         # scope narrowed) reads outside `scope` is shown without it.
         passed = [
-            f if not f.sql or _reads_within(f.sql, scope) else f.model_copy(update={"sql": ""})
+            f
+            if not f.sql or _reads_within(f.sql, scope, names)
+            else f.model_copy(update={"sql": ""})
             for f in answer.fallthrough
         ]
         if passed != answer.fallthrough:
