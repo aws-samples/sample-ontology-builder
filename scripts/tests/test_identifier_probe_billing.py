@@ -202,3 +202,39 @@ def test_unknown_billing_stops_waiters_before_releasing_the_reservation(
     assert sum(result.scanned_bytes for result in report.results) == scanned
     state = json.loads(path.read_text())
     assert state["pending"] and state["used_bytes"] == scanned
+
+
+def test_known_existing_failure_remains_fully_billed_through_worker_and_ledger(
+    migration, wired, tmp_path, monkeypatch
+):
+    athena, adapter = wired
+    message = (
+        "HIVE_BAD_DATA: Malformed ORC file. Cannot read SQL type 'varchar' "
+        "from ORC stream '.id' of type LONG with attributes {} [s3://bucket/part/file]"
+    )
+    monkeypatch.setattr(
+        athena,
+        "get_query_execution",
+        lambda **_: {
+            "QueryExecution": {
+                "Status": {"State": "FAILED", "StateChangeReason": message},
+                "Statistics": {"DataScannedInBytes": 3},
+            }
+        },
+    )
+    manifest, _ = migration.prepare("p", "owner")
+    path = tmp_path / "budget.json"
+    with verification_budget(path, 100) as ledger:
+        report = migration.verify(
+            "p",
+            manifest.id,
+            [table_probe_case()],
+            "owner",
+            ops.probe_executor(None, adapter, "p", accounting=ledger),
+            max_scan_bytes=ledger.remaining,
+        )
+        ledger.settle(report)
+    state = json.loads(path.read_text())
+    assert report.passed and report.results[0].outcome == "preserved_failure"
+    assert len(athena.calls) == 3 and report.results[0].scanned_bytes == 9
+    assert state["used_bytes"] == 9 and not state["pending"]
