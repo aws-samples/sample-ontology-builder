@@ -14,6 +14,8 @@ from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowle
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 try:
+    import deployed_commit
+    import identifier_migrate
     import identifier_probe_ops as ops
     import knoria_ops
 finally:
@@ -120,3 +122,24 @@ def test_probe_executor_resolves_and_caps_each_query_without_active_pointer_chan
     assert seen == []
     assert execute(snapshot, plan.cases[0], 100).rows == [["x"]]
     assert seen == [("s", 100, 'SELECT * FROM "db"."events" LIMIT 1')]
+
+
+def test_bounded_verification_requires_the_reservation_fix_to_be_deployed(monkeypatch):
+    version = 1
+    monkeypatch.setattr(deployed_commit, "deployed", lambda: "running")
+
+    def source(command, **_):
+        path = command[-1]
+        if path.endswith("model.py"):
+            text = "SNAPSHOT_SCHEMA = 3\n"
+        elif path.endswith("ontop_rows.py"):
+            text = "READS_MAPPING_FORMATS = (1, 2, 3, 4, 5)\n"
+        else:
+            text = f"BOUNDED_TABLE_PROBES = {version}\n"
+        return SimpleNamespace(stdout=text)
+
+    monkeypatch.setattr(identifier_migrate.subprocess, "run", source)
+    with pytest.raises(RuntimeError, match="먼저 배포"):
+        identifier_migrate.deployed_capabilities(writer=False, bounded=True)
+    version = 2
+    identifier_migrate.deployed_capabilities(writer=False, bounded=True)

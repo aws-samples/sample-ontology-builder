@@ -35,6 +35,28 @@ class ScanBudget:
                     self.stopped = True
             self._changed.notify_all()
 
+    def reserve_read(self, input_bytes: int, ceiling: int) -> int:
+        """Reserve scan allowance above input size, within the query and total limits.
+
+        Object length is an admission floor, not an exact Athena metering ceiling.
+        """
+        minimum = max(1, input_bytes)
+        if input_bytes < 0 or ceiling < minimum:
+            raise ValueError("The physical input does not fit the query ceiling")
+        with self._changed:
+            while True:
+                if self.stopped:
+                    raise ValueError("Verification stopped after an incomplete or failed read")
+                remaining = self.limit - self.used
+                if remaining < minimum:
+                    raise ValueError("Insufficient budget for the known input bound")
+                available = remaining - self.reserved
+                if available >= minimum:
+                    allowance = min(ceiling, available)
+                    self.reserved += allowance
+                    return allowance
+                self._changed.wait(timeout=1)
+
     def stop(self) -> None:
         with self._changed:
             self.stopped = True
