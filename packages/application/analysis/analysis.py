@@ -76,7 +76,7 @@ from core.knowledge.edit import replay
 from core.knowledge.forms import carried
 from core.knowledge.labels import label_collisions
 from core.knowledge.merge import replace_source
-from core.knowledge.model import TableKnowledge
+from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.knowledge.row_identity import measure_row_identities
 from core.knowledge.scan_floor import answered, propose_floors
 from core.knowledge.semantics import measure_semantics, propose_labels
@@ -203,6 +203,18 @@ def holds_time_on(
         return holds_time(types.get((table, column), ""), observed)
 
     return holds
+
+
+def renamed_tables(fresh: KnowledgeSnapshot, named: KnowledgeSnapshot) -> dict[str, str]:
+    """Each of `fresh`'s table ids as `named`, the same source's tables with the ids the
+    knowledge gives them (identifier_source.registered_source), names it: by physical
+    name, one source's tables having one each."""
+    ids = {(t.database, t.name): t.id for t in named.tables}
+    return {
+        t.id: ids[(t.database, t.name)]
+        for t in fresh.tables
+        if (t.database, t.name) in ids and ids[(t.database, t.name)] != t.id
+    }
 
 
 def refuse_outside_failures(profiles: dict[str, TableProfile]) -> None:
@@ -781,6 +793,9 @@ class Pipeline:
                 newest,
                 version=number,
                 dropped=defective,
+                # The movements and scope values were measured on the analysis as it read
+                # the tables, by physical name; the knowledge names them by registry id.
+                renamed=renamed_tables(fresh, effective),
             )
             # A first version with a table not read has nothing to keep of it: it waits as
             # a candidate, said on the run, rather than answer as if the table were known.

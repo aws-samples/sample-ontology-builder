@@ -1505,3 +1505,20 @@ def test_a_document_only_project_starts_scoped_and_its_analysis_stays_scoped(new
     analysed = load_snapshot(artifacts, analyse(artifacts, knowledge, identifiers))
     assert analysed.identifier_format == "scoped-v1" and len(analysed.tables) == 2
     assert {c.name for c in analysed.concepts} == {"customer"}
+
+
+def test_an_analysis_reads_are_renamed_to_the_tables_registry_ids(new_project):
+    """The scan floor's reads of a run are measured before registered_source: they are
+    pooled on the table as the published knowledge names it (analysis.renamed_tables)."""
+    from application.analysis.analysis import renamed_tables
+    from application.knowledge.identifier_source import registered_source
+
+    _artifacts, _knowledge, identifiers = new_project
+    fresh = first_analysis()
+    effective, _ = registered_source(None, fresh, "s", "Source", identifiers, frozenset())
+    ids = {t.name: t.id for t in effective.tables}
+    assert renamed_tables(fresh, effective) == {
+        "db.users": ids["users"],
+        "db.orders": ids["orders"],
+    }
+    assert renamed_tables(fresh, fresh) == {}  # legacy: the ids are the names
