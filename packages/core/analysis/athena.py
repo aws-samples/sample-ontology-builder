@@ -95,6 +95,9 @@ class QueryResult:
     # Each column's type as the engine says it (decimal(38,2), bigint, date, varchar);
     # empty when not told (a result built by hand, a store that kept only the values).
     types: tuple[str, ...] = ()
+    # Explicit, measured results default to known. Live adapters must distinguish a
+    # missing statistic from an engine-reported zero, even when the query succeeded.
+    billing_known: bool = True
 
 
 _TABLES = re.compile(r'FROM\s+"?([\w$]+)"?\."?([\w$]+)"?', re.IGNORECASE)
@@ -188,4 +191,5 @@ def cut(result: QueryResult, sql: str, whole: bool) -> QueryResult:
         f"결과가 {len(result.rows)}행에서 잘려 전부 읽지 못했습니다 ({tables}): "
         "부분 결과로 재지 않습니다.",
         scanned_bytes=result.scanned_bytes,
+        billing_known=result.billing_known,
     )

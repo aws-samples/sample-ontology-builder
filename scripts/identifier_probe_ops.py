@@ -12,6 +12,7 @@ from core.analysis.athena import QueryResult
 from core.analysis.inventory import TableInventory
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
+from core.sources.athena_glue import DEFAULT_CATALOG
 from core.sources.catalog import Catalog
 
 
@@ -54,7 +55,10 @@ def make_probe_plan(
             },
             read_timeout=900,
         )
-        if result.get("current_glue") is not True:
+        if (
+            result.get("current_glue") is not True
+            or result.get("athena_catalog") != DEFAULT_CATALOG
+        ):
             raise ValueError("The worker did not return current Glue probe metadata")
         catalogs[source.id] = Catalog.model_validate(result["catalog"])
         inventories[source.id] = [TableInventory.model_validate(t) for t in result["tables"]]
@@ -116,7 +120,9 @@ def probe_executor(
     from adapters.execution.analysis import worker_query
     from application.knowledge.identifier_probes import MAX_QUERY_BYTES
 
-    query = worker_query(deployed_function("AnalysisWorker"), MAX_QUERY_BYTES)
+    query = worker_query(
+        deployed_function("AnalysisWorker"), MAX_QUERY_BYTES, expected_catalog=DEFAULT_CATALOG
+    )
     sources = {source.id: source for source in _inventory(migrations).sources.list(project)}
 
     def execute(snapshot: KnowledgeSnapshot, case: BenchmarkCase, budget: int) -> QueryResult:
@@ -143,7 +149,7 @@ def probe_executor(
                 )
             raise
         if accounting and ticket is not None:
-            accounting.finish_read(ticket, result.scanned_bytes, known=True)
+            accounting.finish_read(ticket, result.scanned_bytes, known=result.billing_known)
         return result
 
     return execute

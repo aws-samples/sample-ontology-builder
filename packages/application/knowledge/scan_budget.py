@@ -24,12 +24,14 @@ class ScanBudget:
             self.reserved += upper
             return upper
 
-    def finish(self, upper: int, actual: int | None) -> None:
+    def finish(self, upper: int, actual: int | None, *, known: bool = True) -> None:
         with self._changed:
             self.reserved -= upper
-            if actual is None:
+            # Mark unknown billing before releasing waiters, retaining any observed
+            # lower bound without treating it as the completed query's final cost.
+            if actual is None or not known:
                 self.stopped = True
-            else:
+            if actual is not None:
                 self.used += actual
                 if actual < 0 or actual > upper or self.used > self.limit:
                     self.stopped = True

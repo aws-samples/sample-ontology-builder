@@ -38,7 +38,12 @@ def worker_scoped_query(function_name: str, max_scanned_bytes: int | None = None
     return factory
 
 
-def worker_query(function_name: str, max_scanned_bytes: int | None = None) -> QueryFactory:
+def worker_query(
+    function_name: str,
+    max_scanned_bytes: int | None = None,
+    *,
+    expected_catalog: str | None = None,
+) -> QueryFactory:
     """source_query, run in the worker: the API's own role cannot reach customer accounts.
     A query for a question (`stop`) names it: the worker reads whether it was stopped."""
 
@@ -62,6 +67,11 @@ def worker_query(function_name: str, max_scanned_bytes: int | None = None) -> Qu
                     "max_scanned_bytes": _within(max_scanned_bytes, asked),
                     **({"policy": policy} if policy else {}),
                     **({"question_id": stop.question_id} if stop is not None else {}),
+                    **(
+                        {"expected_catalog": expected_catalog}
+                        if expected_catalog is not None
+                        else {}
+                    ),
                 },
                 read_timeout=300,
             )
@@ -95,6 +105,7 @@ def worker_query(function_name: str, max_scanned_bytes: int | None = None) -> Qu
                 truncated=body.get("truncated", False),
                 # Absent from a worker before types were said: none.
                 types=tuple(body.get("types", ())),
+                billing_known=body.get("billing_known") is True,
             )
             consume(result.scanned_bytes)
             return result

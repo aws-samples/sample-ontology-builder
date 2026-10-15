@@ -194,13 +194,14 @@ def run_query(
         wait = min(wait * POLL_GROWTH, poll_s)
 
     scanned = int(execution.get("Statistics", {}).get("DataScannedInBytes", 0))
+    billing_known = "DataScannedInBytes" in execution.get("Statistics", {})
     if state != "SUCCEEDED":
         reason = execution["Status"].get("StateChangeReason", state)
         raise QueryFailed(
             reason,
             transient=_failed_for_now(execution, reason),
             scanned_bytes=scanned,
-            billing_known="DataScannedInBytes" in execution.get("Statistics", {}),
+            billing_known=billing_known,
         )
 
     columns: list[str] = []
@@ -216,10 +217,19 @@ def run_query(
         for row in page["ResultSet"]["Rows"][1 if number == 0 else 0 :]:
             if len(rows) >= max_rows:
                 return cut(
-                    QueryResult(columns, rows, scanned, truncated=True, types=types), sql, whole
+                    QueryResult(
+                        columns,
+                        rows,
+                        scanned,
+                        truncated=True,
+                        types=types,
+                        billing_known=billing_known,
+                    ),
+                    sql,
+                    whole,
                 )
             rows.append([cell.get("VarCharValue") for cell in row["Data"]])
-    return QueryResult(columns, rows, scanned, types=types)
+    return QueryResult(columns, rows, scanned, types=types, billing_known=billing_known)
 
 
 def _type(info: dict) -> str:
