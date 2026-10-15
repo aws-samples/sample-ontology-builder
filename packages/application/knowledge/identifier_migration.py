@@ -163,6 +163,7 @@ class IdentifierMigrations:
     read_evidence: (
         Callable[[KnowledgeVersion, KnowledgeSnapshot], evidence.EvidenceLedger] | None
     ) = None
+    after_publish: Callable[[str, int], None] | None = None
 
     def _basis(self, manifest: IdentifierManifest) -> KnowledgeSnapshot:
         active = self.knowledge.active(manifest.project_id)
@@ -602,6 +603,33 @@ class IdentifierMigrations:
             return report
 
     def promote(
+        self,
+        project: str,
+        id: str,
+        by: str,
+        reason: str,
+        *,
+        confirmed_manifest: str,
+        confirmed_verification: str,
+    ) -> KnowledgeVersion:
+        """Activate durably before scheduling the same work as a normal publication.
+
+        An already-active retry repeats the follow-up calls, so a failed dispatch can
+        be recovered without another activation or another promotion decision.
+        """
+        promoted = self._promote(
+            project,
+            id,
+            by,
+            reason,
+            confirmed_manifest=confirmed_manifest,
+            confirmed_verification=confirmed_verification,
+        )
+        if self.after_publish is not None:
+            self.after_publish(project, promoted.version)
+        return promoted
+
+    def _promote(
         self,
         project: str,
         id: str,
