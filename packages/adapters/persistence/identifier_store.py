@@ -5,18 +5,21 @@ from datetime import UTC, datetime
 from typing import Any
 
 import boto3
+from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from adapters.persistence.source_epoch import conflicted
+from adapters.persistence.source_epoch import advance, conflicted
 from application.knowledge import identifier_store as identifier_rules
 from application.knowledge.identifier_store import (
     IdentifierConflict,
     MemberIdentity,
     MemberKind,
     MigrationRun,
+    ReferenceReviewRecord,
     TableIdentity,
     locator,
 )
+from core.knowledge.reference_reviews import ReferenceReview
 
 RUNS_AS = {"DynamoIdentifierRepository": ("api", "worker")}
 
@@ -24,6 +27,65 @@ RUNS_AS = {"DynamoIdentifierRepository": ("api", "worker")}
 class DynamoIdentifierRepository:
     def __init__(self, table_name: str) -> None:
         self._table = boto3.resource("dynamodb").Table(table_name)
+
+    def reference_reviews(self, project: str) -> list[ReferenceReviewRecord]:
+        request: dict[str, Any] = {
+            "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project}")
+            & Key("SK").begins_with("IDENTIFIER#REFERENCE_REVIEW#"),
+            "ConsistentRead": True,
+        }
+        rows: list[ReferenceReviewRecord] = []
+        while True:
+            page = self._table.query(**request)
+            rows.extend(ReferenceReviewRecord.model_validate_json(i["body"]) for i in page["Items"])
+            if "LastEvaluatedKey" not in page:
+                return rows
+            request["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+    def save_reference_review(
+        self, project: str, review: ReferenceReview, expected: int
+    ) -> ReferenceReviewRecord:
+        if expected < 0:
+            raise ValueError("Expected revision must be nonnegative")
+        record = ReferenceReviewRecord(
+            project_id=project,
+            review=review.model_copy(update={"revision": expected + 1}),
+            revision=expected + 1,
+        )
+        item = {
+            **self._key(project, "REFERENCE_REVIEW#" + review.key),
+            "body": record.model_dump_json(),
+            "revision": record.revision,
+        }
+        head: dict[str, Any] = {
+            "TableName": self._table.name,
+            "Item": item,
+            "ConditionExpression": "#revision = :expected"
+            if expected
+            else "attribute_not_exists(PK)",
+        }
+        if expected:
+            head.update(
+                ExpressionAttributeNames={"#revision": "revision"},
+                ExpressionAttributeValues={":expected": expected},
+            )
+        event = {
+            **self._key(project, f"REFERENCE_REVIEW_EVENT#{review.key}#{record.revision:06d}"),
+            "body": record.model_dump_json(),
+        }
+        try:
+            self._table.meta.client.transact_write_items(
+                TransactItems=[
+                    {"Put": head},
+                    self._put(event),
+                    advance(self._table.name, project),
+                ]
+            )
+        except ClientError as error:
+            if conflicted(error):
+                raise IdentifierConflict("Reference review changed") from error
+            raise
+        return record
 
     def _key(self, project: str, key: str) -> dict[str, str]:
         return {"PK": f"PROJECT#{project}", "SK": f"IDENTIFIER#{key}"}

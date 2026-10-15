@@ -7,12 +7,14 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from application.knowledge.identifier_store import IdentifierRepository, TableIdentity
+from application.knowledge.reference_reviewing import with_reviews
 from core.knowledge.concepts import derive_concepts, entity_template
 from core.knowledge.identifier_references import remap_references
 from core.knowledge.identifiers import binding_key
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from core.knowledge.rdf import table_class
+from core.knowledge.reference_reviews import ReferenceReview
 
 REFERENCE_SCOPE_POLICY: Literal["verified-parent-v1"] = "verified-parent-v1"
 
@@ -61,6 +63,9 @@ class IdentifierManifest(BaseModel):
         default=None, exclude_if=lambda value: value is None
     )
     reference_scopes: list[ReferenceScopeProof] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
+    reference_reviews: list[ReferenceReview] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )
 
@@ -181,9 +186,12 @@ def plan(
     scoped = derive_concepts(
         remap_references(snapshot, mapping).model_copy(update={"identifier_format": "scoped-v1"})
     )
+    scoped = with_reviews(
+        scoped, [record.review for record in registry.reference_reviews(snapshot.project_id)]
+    )
     concepts = {concept.name for concept in scoped.concepts}
     tables = set(mapping.values())
-    chosen: dict[str, str] = {}
+    chosen: dict[str, str] = dict(scoped.identity_scopes)
     approved = []
     for approval in approvals or []:
         bindings = []
@@ -236,13 +244,39 @@ def plan(
         for concept in snapshot.concepts
         if concept.bindings
     ]
+    acknowledged = {
+        binding_key(case.concept, case.table, binding.columns)
+        for case in scoped._reference_cases
+        for binding in [
+            b
+            for c in scoped.concepts
+            if c.name == case.concept
+            for b in c.bindings
+            if b.table == case.table and set(b.columns) == set(case.columns)
+        ]
+        if any(
+            review.outcome == "unlinked" and case.accepts(review)
+            for review in scoped.reference_reviews
+        )
+    }
     notices.extend(
         MigrationNotice(
-            kind="unresolved_reference_scope",
+            kind=(
+                "reviewed_reference_scope"
+                if binding_key(concept.name, binding.table, binding.columns) in acknowledged
+                else "unresolved_reference_scope"
+            ),
             target=binding_key(concept.name, binding.table, binding.columns),
             reason=(
-                "The reference does not select one verified target identity and ordered key. "
+                "Reviewed: leave this reference outside entity mappings."
+                if binding_key(concept.name, binding.table, binding.columns) in acknowledged
+                else "The reference does not select one verified target identity and ordered key. "
                 "It remains outside entity mappings until its target scope is reviewed."
+            ),
+            severity=(
+                "information"
+                if binding_key(concept.name, binding.table, binding.columns) in acknowledged
+                else "review"
             ),
         )
         for concept in scoped.concepts
@@ -259,6 +293,7 @@ def plan(
         notices=notices,
         reference_scope_policy=REFERENCE_SCOPE_POLICY,
         reference_scopes=reference_scope_proofs(scoped),
+        reference_reviews=scoped.reference_reviews,
     )
 
 
@@ -315,7 +350,7 @@ def migrated(snapshot: KnowledgeSnapshot, manifest: IdentifierManifest) -> Knowl
     updated._row_rules = None
     updated._source_context = None
     updated._linked = None
-    updated = derive_concepts(updated)
+    updated = with_reviews(updated, manifest.reference_reviews)
     if reference_scope_proofs(updated) != manifest.reference_scopes:
         raise ValueError("The derived reference scopes differ from the reviewed manifest")
     return updated

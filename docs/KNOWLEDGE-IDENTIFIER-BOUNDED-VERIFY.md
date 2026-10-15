@@ -1,0 +1,119 @@
+# 범위를 고정한 전수 이관 검증과 참조 판단
+
+검증 계약은 그대로다. 모든 테이블에서 기준 → 후보 → 기준을 실제 실행하며,
+하나라도 실행되지 않거나 읽기 오류·스키마 차이·행 수 차이가 있으면 통과하지 않는다.
+지표의 값 비교는 기존 SQL/QuerySpec 검증 경로에 남긴다.
+
+## 테이블별 계획
+
+```sh
+env -u AWS_BEARER_TOKEN_BEDROCK mise exec -- uv run python scripts/identifier_migrate.py \
+  scan-plan PROJECT --by OPERATOR --out docs/local/identifiers/PROJECT-scan-plan.json
+```
+
+Glue/S3 inventory와 캡처한 카탈로그를 읽어 테이블별 입력 바이트 수와 파티션을 먼저 기록한다.
+SQL이나 모델을 실행하지 않는다.
+
+- 날짜 파티션은 최신 값의 물리 파티션 하나를 선택하고 모든 파티션 키를 고정한다.
+- 날짜가 없는 분류 파티션은 파일이 있는 작은 파티션 하나를 선택하고
+  `partition_selection: representative`로 명시한다. 이를 최신 날짜라고 부르지 않는다.
+- 비파티션 테이블은 전체 파일 크기를 입력 상한으로 사용한다.
+- 읽을 수 없거나 크기를 확정하지 못한 입력, 지원하지 않는 형식, 5GB를 넘는 단일 입력은
+  `blocked`에 남는다. 일부 테이블만으로 전수 검증을 통과시키지 않는다.
+
+`LIMIT 1`은 반환 행 수의 제한이며 파일 스캔량의 상한이 아니다. 질의당 최소 과금액을
+실제 스캔 비용의 상한으로 사용하지 않는다. 284개 테이블이면 최대 실행 수는 284가 아니라
+기준·후보·기준을 합친 852회다.
+
+## 실행
+
+검증 코드를 먼저 배포한다. CLI는 배포된 코드의 `BOUNDED_TABLE_PROBES`를 확인한다.
+계획을 검토한 뒤 다음처럼 실행한다.
+
+```sh
+env -u AWS_BEARER_TOKEN_BEDROCK mise exec -- uv run python scripts/identifier_migrate.py \
+  verify PROJECT --by OPERATOR --manifest MANIFEST \
+  --scan-plan docs/local/identifiers/PROJECT-scan-plan.json \
+  --budget-file docs/local/identifiers/verification-budget.json \
+  --max-scan-bytes 50000000000 --workers 4 \
+  --out docs/local/identifiers/PROJECT-verification.json
+```
+
+여러 프로젝트에 **같은 budget-file**을 사용한다. 이미 사용한 스캔량이 있으면 파일을
+처음 만들 때 `--initial-spent-bytes N`으로 이월한다. 기존 파일의 사용량은 다음 호출에서
+초기화하지 않는다. 작업이 중단돼 과금이 불명확하면 같은 예산으로 자동 재시도하지 않는다.
+파일에 pending 상태를 남기므로 실행 내역을 확인해 예산을 정산해야 한다.
+
+입력 inventory를 실행 전에 다시 읽어 계획과 대조한다. 바뀌었거나 만료된 계획은 실행하지
+않는다. 각 버전의 테이블 ID를 독립적으로 물리 위치에 풀어 계획의 소스·DB·테이블과 대조하고,
+`SELECT * ... LIMIT 1`을 실행한다. 파티션 조건을 생략하거나 원래 SQL로 덮어쓸 수 없다.
+
+결과는 **컬럼 이름·순서·타입과 행 수**를 비교한다. LIMIT 1의 임의 행 값은 비교하지 않는다.
+2행 이상을 돌려주거나 잘린 결과는 성공으로 보지 않는다. 스키마 차이를 expected_change로
+면제할 수도 없다.
+
+테이블별 작업을 최대 8개까지 병렬 실행할 수 있다. 질의 실행 전에 입력 크기를 예약하고,
+종료 후 실제 사용량을 반영한다. 예약되지 않은 읽기를 시작하지 않는다. 프로젝트 사이에서는
+예산 파일 잠금을 공유하며 프로젝트별 검증을 직렬화한다. 실행 중 바이트 cutoff는 보조 수단이다.
+
+## 참조 판단
+
+```sh
+env -u AWS_BEARER_TOKEN_BEDROCK mise exec -- uv run python scripts/identifier_migrate.py \
+  references PROJECT --version CANDIDATE --by OPERATOR \
+  --out docs/local/identifiers/PROJECT-references.json
+```
+
+기본 목록은 같은 전제로 이미 검토한 항목을 제외한다. `--include-reviewed`를 붙이면 과거
+판단도 함께 볼 수 있다. 각 항목은 참조 키, 가능한 대상·순서·타입·scope에서 계산한 basis,
+기존 판단의 revision을 제공한다.
+
+판단 파일은 다음 구조의 배열이다. table에는 해당 후보의 내부 테이블 ID를 사용한다.
+
+```json
+[
+  {
+    "expected_revision": 0,
+    "review": {
+      "concept": "customer",
+      "table": "table_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "source_id": "SOURCE",
+      "columns": ["customer_id"],
+      "basis": "검토 목록의 64자리 basis",
+      "outcome": "unlinked",
+      "scope": "",
+      "by": "OPERATOR",
+      "reason": "확인한 근거로는 유일한 대상 발급 주체를 정할 수 없어 미연결로 유지",
+      "at": "2026-10-15T00:00:00Z"
+    }
+  }
+]
+```
+
+연결을 선택하면 `outcome: linked`와 목록에 있는 대상 scope, 정확한 참조 키 순서를 지정한다.
+근거 없는 scope나 바뀐 basis는 거절한다. 실행한 OPERATOR와 저장 시각은 서버 측 CLI가 기록한다.
+
+```sh
+env -u AWS_BEARER_TOKEN_BEDROCK mise exec -- uv run python scripts/identifier_migrate.py \
+  decide-references PROJECT --version CANDIDATE --by OPERATOR \
+  --decisions docs/local/identifiers/PROJECT-decisions.json \
+  --out docs/local/identifiers/PROJECT-recorded-decisions.json
+```
+
+이 명령도 `REFERENCE_REVIEW_FORMAT`을 지원하는 코드가 배포된 뒤에만 쓸 수 있다.
+현재 판단과 변경 이력, source revision 증가는 한 트랜잭션이다. revision이 다른 갱신은
+거절하며, 부분 저장 후 같은 파일의 재시도는 이미 같은 내용으로 기록된 항목을 재사용한다.
+새 판단은 기존 이관 검증의 기준 revision을 무효화한다.
+
+판단 저장 자체는 활성 지식을 바꾸지 않는다. 이후 새 이관 후보나 재분석에 반영한다.
+미연결 판단은 후보·키 조건이 같으면 재사용하고, 여전히 모호한데 대상 집합이 달라졌으면
+다시 검토 대상으로 표시한다. 이미 적용한 연결은 기존 identity_scopes의 명시적 승인처럼
+유지하며, 새로운 판단이 그 승인을 변경한다.
+
+스냅샷의 reference_reviews는 판단의 영수증이다. 실제 연결은 기존 identity_scopes에
+저장하고, 미연결은 원래 모호해서 제외된 매핑을 유지한다. 빈 영수증은 직렬화하지 않는다.
+이전 리더는 새 영수증을 이해하지 못하더라도 보존하며 실제 매핑은 기존 필드로 읽는다.
+롤백한 코드가 새 판단 기능까지 제공하는 것은 아니다.
+
+고객별 샘플·판단 파일·실행 기록은 원래 체크아웃의 docs/local/에 보관하며 커밋하지 않는다.
+운영 승격, 문서 재분석은 계속 별도 확인 단계다.

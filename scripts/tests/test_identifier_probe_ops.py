@@ -1,0 +1,122 @@
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from application.knowledge.identifier_inventory import IdentifierInventory
+from application.knowledge.identifier_probes import ProbePlan
+from application.knowledge.identifier_verification import BenchmarkCase, TableProbe
+from application.projects.source_store import CsvConfig, Source
+from core.analysis.athena import QueryResult
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+
+sys.path.insert(0, str(Path(__file__).parents[1]))
+try:
+    import identifier_probe_ops as ops
+    import knoria_ops
+finally:
+    sys.path.pop(0)
+
+
+def data():
+    now = datetime.now(UTC)
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=now,
+        tables=[
+            TableKnowledge(
+                id="db.events",
+                source_id="s",
+                database="db",
+                name="events",
+                columns=[ColumnKnowledge(name="id", type="string")],
+            )
+        ],
+        joins=[],
+        concepts=[],
+        metrics=[],
+        code_domains=[],
+        analysis_runs=[],
+    )
+    case = BenchmarkCase(
+        id="events",
+        title="Events",
+        comparison="columns_and_rows",
+        probe=TableProbe(
+            table="db.events",
+            source_id="s",
+            database="db",
+            name="events",
+            input_bytes=100,
+            inventory_digest="a" * 64,
+            checked_at=now,
+        ),
+    )
+    plan = ProbePlan(
+        project_id="p",
+        base_version=1,
+        created_at=now,
+        expires_at=now + timedelta(minutes=30),
+        cases=[case],
+    )
+    return snapshot, plan
+
+
+def test_scan_plan_is_refreshed_and_changed_bytes_are_rejected_before_execution(monkeypatch):
+    snapshot, plan = data()
+    fresh = plan.model_copy(deep=True)
+    fresh.cases[0].probe.checked_at += timedelta(seconds=1)
+    monkeypatch.setattr(ops, "make_probe_plan", lambda *_: fresh)
+    assert ops.refreshed_plan(None, None, snapshot, plan) == fresh
+    fresh.cases[0].probe.input_bytes += 1
+    with pytest.raises(ValueError, match="changed"):
+        ops.refreshed_plan(None, None, snapshot, plan)
+    with pytest.raises(ValueError, match="current"):
+        ops.refreshed_plan(
+            None,
+            None,
+            snapshot,
+            plan.model_copy(update={"expires_at": datetime.now(UTC) - timedelta(seconds=1)}),
+        )
+
+
+def test_probe_executor_resolves_and_caps_each_query_without_active_pointer_changes(monkeypatch):
+    from adapters.execution import analysis
+
+    snapshot, plan = data()
+    source = Source(
+        id="s",
+        project_id="p",
+        kind="csv_upload",
+        name="S",
+        config=CsvConfig(glue_database="db", tables=[]),
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    inventory = IdentifierInventory(
+        None, None, None, None, None, None, SimpleNamespace(list=lambda _: [source])
+    )
+    migrations = SimpleNamespace(inventory=inventory)
+    seen = []
+
+    def worker(_name, _cap):
+        def factory(found, consume, cap):
+            def execute(sql):
+                seen.append((found.id, cap, sql))
+                return QueryResult(["id"], [["x"]], 3, types=("varchar",))
+
+            return execute
+
+        return factory
+
+    monkeypatch.setattr(analysis, "worker_query", worker)
+    monkeypatch.setattr(knoria_ops, "deployed_function", lambda _: "worker")
+    execute = ops.probe_executor(None, migrations, "p")
+    with pytest.raises(ValueError, match="reserved"):
+        execute(snapshot, plan.cases[0], 99)
+    assert seen == []
+    assert execute(snapshot, plan.cases[0], 100).rows == [["x"]]
+    assert seen == [("s", 100, 'SELECT * FROM "db"."events" LIMIT 1')]

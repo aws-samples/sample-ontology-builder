@@ -3,6 +3,7 @@
 import json
 
 from application.knowledge.identifier_store import IdentifierConflict, IdentifierRepository
+from application.knowledge.reference_reviewing import with_reviews
 from core.knowledge.identifier_references import remap_references
 from core.knowledge.model import (
     CodeDomain,
@@ -116,10 +117,14 @@ def registered_source(
                 for key, scope in active.identity_scopes.items()
                 if json.loads(key)[1] in tables
             },
+            "reference_reviews": [r for r in active.reference_reviews if r.table in tables],
             "tables": [table.model_copy(update={"source_name": name}) for table in moved.tables],
         }
     )
     moved._row_rules = None
     moved._source_context = None
     moved._linked = None
+    moved = with_reviews(
+        moved, [record.review for record in registry.reference_reviews(fresh.project_id)]
+    )
     return moved, frozenset(mapping.get(table, table) for table in held)

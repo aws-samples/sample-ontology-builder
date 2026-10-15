@@ -2,12 +2,14 @@
 
 import hashlib
 import json
-import threading
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from application.knowledge.source_epoch import SourceEpoch
+from core.knowledge.reference_reviews import ReferenceReview
 
 
 def locator(*parts: str) -> str:
@@ -63,10 +65,21 @@ class MigrationRun(BaseModel):
     error: str = ""
 
 
+class ReferenceReviewRecord(BaseModel):
+    project_id: str
+    review: ReferenceReview
+    revision: int = 1
+
+
 MIGRATION_LEASE = timedelta(minutes=5)
+REFERENCE_REVIEW_FORMAT = 1
 
 
 class IdentifierRepository(Protocol):
+    def reference_reviews(self, project: str) -> list[ReferenceReviewRecord]: ...
+    def save_reference_review(
+        self, project: str, review: ReferenceReview, expected: int
+    ) -> ReferenceReviewRecord: ...
     def table(
         self,
         project: str,
@@ -101,8 +114,9 @@ class IdentifierRepository(Protocol):
 
 
 class InMemoryIdentifierRepository:
-    def __init__(self) -> None:
-        self._lock = threading.RLock()
+    def __init__(self, source_epoch: SourceEpoch | None = None) -> None:
+        self.source_epoch = source_epoch or SourceEpoch()
+        self._lock = self.source_epoch.lock
         self.tables: dict[tuple[str, str], TableIdentity] = {}
         self.by_id: dict[tuple[str, str], TableIdentity] = {}
         self.members: dict[tuple[str, str], MemberIdentity] = {}
@@ -110,6 +124,34 @@ class InMemoryIdentifierRepository:
         self.retired: set[tuple[str, str]] = set()
         self._migrations: dict[tuple[str, str], MigrationRun] = {}
         self._migration_claims: dict[tuple[str, str], tuple[str, datetime]] = {}
+        self._reference_reviews: dict[tuple[str, str], ReferenceReviewRecord] = {}
+        self.reference_review_history: list[ReferenceReviewRecord] = []
+
+    def reference_reviews(self, project):
+        with self._lock:
+            return [
+                record.model_copy(deep=True)
+                for (owner, _), record in self._reference_reviews.items()
+                if owner == project
+            ]
+
+    def save_reference_review(self, project, review, expected):
+        if expected < 0:
+            raise ValueError("Expected revision must be nonnegative")
+        with self._lock:
+            key = (project, review.key)
+            current = self._reference_reviews.get(key)
+            if (current.revision if current else 0) != expected:
+                raise IdentifierConflict("Reference review changed")
+            record = ReferenceReviewRecord(
+                project_id=project,
+                review=review.model_copy(update={"revision": expected + 1}),
+                revision=expected + 1,
+            )
+            self._reference_reviews[key] = record.model_copy(deep=True)
+            self.reference_review_history.append(record.model_copy(deep=True))
+            self.source_epoch.advance(project)
+            return record
 
     def table(self, project, source, database, name, *, proposed_id=None):
         key = (project, locator(source, database, name))

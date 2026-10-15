@@ -30,6 +30,7 @@ from core.knowledge.model import (
     KnowledgeSnapshot,
     TableKnowledge,
 )
+from core.knowledge.reference_reviews import ReferenceCase, ReferenceChoice
 
 # A claim longer than this is a list of separate identifiers, not a composite key.
 MAX_KEY_COLUMNS = 4
@@ -160,6 +161,8 @@ def derive_concepts(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
     )
     reference_scopes: dict[str, str] = {}
     reference_problems: dict[str, list[str]] = defaultdict(list)
+    review_cases: list[ReferenceCase] = []
+    reviews = {review.key: review for review in snapshot.reference_reviews}
     for join in sorted(snapshot.joins, key=lambda j: (-(j.coverage or 0), j.id)):
         if join.parent_conditions or join.parent_table not in identity:
             continue
@@ -198,11 +201,45 @@ def derive_concepts(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
         targets = {(scope, tuple(binding.columns)) for binding, scope in choices}
         binding, scope = choices[0]
         if len(targets) != 1:
+            case = ReferenceCase(
+                concept=name,
+                table=table,
+                source_id=tables[table].source_id,
+                columns=sorted(options[0][0].columns),
+                choices=[
+                    ReferenceChoice(
+                        table=join.parent_table,
+                        columns=[parent_of[column] for column in binding.columns],
+                        reference_columns=binding.columns,
+                        scope=scope,
+                        join=join.id,
+                        key_types=[
+                            _key_type(
+                                next(c.type for c in tables[table].columns if c.name == column)
+                            )
+                            for column in binding.columns
+                        ],
+                    )
+                    for binding, scope in options
+                    for join in snapshot.joins
+                    if join.id == binding.join
+                    for parent_of in [dict(join.pairs)]
+                ],
+            )
             binding = binding.model_copy(update={"aligned": False, "join": None})
+            review_cases.append(case)
+            reviewed = reviews.get(case.key)
+            acknowledged = bool(
+                reviewed and reviewed.outcome == "unlinked" and case.accepts(reviewed)
+            )
             reference_problems[name].append(
                 f"{tables[table].database}.{tables[table].name}의 "
                 f"({', '.join(binding.columns)}) 참조가 여러 대상 개체 범위로 이어져 "
-                "자동으로 연결하지 않았습니다."
+                + (
+                    "검토 후 연결하지 않기로 했습니다."
+                    if acknowledged
+                    else "자동으로 연결하지 않았습니다."
+                )
             )
         else:
             reference_scopes[binding_key(name, table, binding.columns)] = scope
@@ -281,7 +318,9 @@ def derive_concepts(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
                             i18n=worded.get(relation_id, {}),
                         )
                     )
-    return snapshot.model_copy(update={"concepts": derived, "concept_relations": relations})
+    result = snapshot.model_copy(update={"concepts": derived, "concept_relations": relations})
+    result._reference_cases = review_cases
+    return result
 
 
 def entity_template(project_id: str, concept: str, columns: list[str], *, scope: str = "") -> str:

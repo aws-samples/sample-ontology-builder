@@ -4,7 +4,7 @@ import json
 from collections import Counter
 from collections.abc import Callable
 
-from core.knowledge.identifiers import column_parts
+from core.knowledge.identifiers import binding_key, column_parts
 from core.knowledge.model import (
     NO_SCOPE_PROPOSAL,
     ColumnKnowledge,
@@ -161,19 +161,43 @@ def replace_source(
             # identifier aliases or identity-issuer approvals.
             "table_aliases": {**fresh.table_aliases, **active.table_aliases},
             "identity_scopes": {**fresh.identity_scopes, **active.identity_scopes},
+            "reference_reviews": list(
+                {
+                    r.key: r
+                    for r in sorted(
+                        [*active.reference_reviews, *fresh.reference_reviews],
+                        key=lambda review: review.revision,
+                    )
+                }.values()
+            ),
         }
     )
     alive = {table.id for table in merged.tables}
+    scopes = dict(merged.identity_scopes)
+    fresh_reviews = {r.key: r for r in fresh.reference_reviews}
+    for review in active.reference_reviews:
+        newer = fresh_reviews.get(review.key)
+        if (
+            review.outcome == "linked"
+            and review.source_id == source_id
+            and review.table not in held
+            and newer is not None
+            and newer.revision >= review.revision
+        ):
+            key = binding_key(review.concept, review.table, review.columns)
+            if scopes.get(key) == review.scope:
+                scopes.pop(key)
+                if key in fresh.identity_scopes:
+                    scopes[key] = fresh.identity_scopes[key]
     merged = merged.model_copy(
         update={
             "table_aliases": {
                 old: new for old, new in merged.table_aliases.items() if new in alive
             },
             "identity_scopes": {
-                key: scope
-                for key, scope in merged.identity_scopes.items()
-                if json.loads(key)[1] in alive
+                key: scope for key, scope in scopes.items() if json.loads(key)[1] in alive
             },
+            "reference_reviews": [r for r in merged.reference_reviews if r.table in alive],
         }
     )
     return _stamped(merged, run)

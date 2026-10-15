@@ -215,7 +215,7 @@ def create_app(
         app.state.questions = InMemoryQuestionRepository()
         app.state.conversations = InMemoryConversationRepository()
         app.state.knowledge_changes = InMemoryChangeRepository(app.state.knowledge)
-        app.state.identifiers = InMemoryIdentifierRepository()
+        app.state.identifiers = InMemoryIdentifierRepository(app.state.knowledge.source_epoch)
         app.state.expansion_records = InMemoryExpansionRepository(
             app.state.knowledge.source_epoch.lock
         )

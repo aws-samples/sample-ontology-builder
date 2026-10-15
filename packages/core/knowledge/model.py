@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, 
 
 from core.analysis.interpret import Aggregation, ColumnRole, Filter, TableRole
 from core.knowledge.identifiers import IdentifierFormat
+from core.knowledge.reference_reviews import ReferenceCase, ReferenceReview
 
 # Highest knowledge schema this reader understands. Semantic fields raise this floor
 # so a rollback cannot silently reinterpret their meaning.
@@ -584,6 +585,12 @@ class KnowledgeSnapshot(Persisted):
     identity_scopes: dict[str, str] = Field(
         default_factory=dict, exclude_if=lambda value: not value
     )
+    # Non-semantic receipts: links themselves remain in identity_scopes, which older
+    # scoped readers understand. Unlinked receipts only acknowledge an ambiguity.
+    reference_reviews: list[ReferenceReview] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
+    _reference_cases: list[ReferenceCase] = PrivateAttr(default_factory=list)
     identifier_manifest: str = Field(default="", exclude_if=lambda value: not value)
     # Exact historical ID -> internal ID mappings from the reviewed manifest.
     table_aliases: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)

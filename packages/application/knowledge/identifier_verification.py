@@ -3,10 +3,61 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
+from core.analysis.profile import ident, literal
+from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from core.query.spec import QuerySpec
+
+BOUNDED_TABLE_PROBES = 1
+
+
+class TableProbe(BaseModel):
+    """A frozen input bound. The executor resolves each version's table independently."""
+
+    table: str
+    source_id: str
+    database: str
+    name: str
+    partition: dict[str, str] = Field(default_factory=dict)
+    partition_types: dict[str, str] = Field(default_factory=dict)
+    input_bytes: int = Field(ge=0)
+    inventory_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    checked_at: AwareDatetime
+    partition_selection: Literal["unpartitioned", "latest", "representative"] = "unpartitioned"
+
+    def sql(self, snapshot: KnowledgeSnapshot) -> tuple[str, str]:
+        table = snapshot.table(self.table)
+        if (table.source_id, table.database, table.name) != (
+            self.source_id,
+            self.database,
+            self.name,
+        ):
+            raise ValueError("The resolved table moved outside its reviewed physical input")
+        if set(self.partition) != set(self.partition_types):
+            raise ValueError("The probe must constrain every partition key")
+        known_partitions = {column.name for column in table.columns if column.partition_key}
+        if known_partitions and known_partitions != set(self.partition):
+            raise ValueError("The probe omitted a known partition key")
+        clauses = []
+        for key, value in self.partition.items():
+            kind = self.partition_types[key].lower()
+            if kind in {"tinyint", "smallint", "int", "integer", "bigint"}:
+                try:
+                    number = int(value)
+                except ValueError as error:
+                    raise ValueError("Invalid integer partition value") from error
+                expression = str(number)
+            elif kind == "date":
+                expression = "DATE " + literal(date.fromisoformat(value).isoformat())
+            elif kind in {"string", "varchar", "char"} or kind.startswith(("varchar(", "char(")):
+                expression = literal(value)
+            else:
+                raise ValueError(f"Unsupported partition type: {kind}")
+            clauses.append(f"{ident(key)} = {expression}")
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        return table.id, f"SELECT * FROM {ident(table.database)}.{ident(table.name)}{where} LIMIT 1"
 
 
 class BenchmarkCase(BaseModel):
@@ -18,6 +69,20 @@ class BenchmarkCase(BaseModel):
     expected_digest: str = ""
     expected_reason: str = ""
     as_of: date | None = None
+    probe: TableProbe | None = Field(default=None, exclude_if=lambda value: value is None)
+    comparison: Literal["values", "columns_and_rows"] = Field(
+        default="values", exclude_if=lambda value: value == "values"
+    )
+
+    @model_validator(mode="after")
+    def probe_contract(self):
+        if self.probe is not None and (self.sql or self.spec is not None):
+            raise ValueError("A table probe cannot override its generated SQL")
+        if self.probe is not None and (self.expected_digest or self.expected_reason):
+            raise ValueError("A table probe requires equal columns and row counts")
+        if self.comparison == "columns_and_rows" and self.probe is None:
+            raise ValueError("Column/row comparison requires a bounded table probe")
+        return self
 
 
 class BenchmarkResult(BaseModel):

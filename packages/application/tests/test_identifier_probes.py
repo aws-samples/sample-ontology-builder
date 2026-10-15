@@ -1,0 +1,172 @@
+import threading
+from datetime import UTC, datetime
+
+import pytest
+
+from application.knowledge.identifier_migration import result_fingerprint
+from application.knowledge.identifier_probes import probe_plan
+from application.knowledge.scan_budget import ScanBudget
+from core.analysis.athena import QueryResult
+from core.analysis.inventory import PartCount, TableInventory
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.sources.catalog import Catalog, Column, Table
+
+
+def inputs(*, partitioned=True, size=100):
+    now = datetime.now(UTC)
+    table = TableKnowledge(
+        id="db.events",
+        source_id="s",
+        database="db",
+        name="events",
+        columns=[ColumnKnowledge(name="id", type="string")],
+    )
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=now,
+        analysis_runs=[],
+        tables=[table],
+        joins=[],
+        concepts=[],
+        metrics=[],
+        code_domains=[],
+    )
+    catalog = Catalog(
+        captured_at=now,
+        databases=["db"],
+        tables=[
+            Table(
+                database="db",
+                name="events",
+                location="s3://bucket/events/",
+                storage_format="parquet",
+                columns=[Column(name="id", type="string")],
+                partition_keys=[Column(name="day", type="string")] if partitioned else [],
+            )
+        ],
+    )
+    inventory = TableInventory(
+        table="db.events",
+        storage_format="parquet",
+        location="s3://bucket/events/",
+        partition_keys=["day"] if partitioned else [],
+        objects=2,
+        bytes=size * 2,
+        partitions=[
+            PartCount(values=["2026-10-14"], objects=1, bytes=size),
+            PartCount(values=["2026-10-15"], objects=1, bytes=size),
+        ]
+        if partitioned
+        else [],
+    )
+    return snapshot, {"s": catalog}, {"s": [inventory]}
+
+
+def test_latest_partition_probe_cannot_be_redirected_and_reads_only_one_row():
+    snapshot, catalogs, inventories = inputs()
+    planned = probe_plan(snapshot, catalogs, inventories)
+    assert planned.ready and len(planned.cases) == 1
+    case = planned.cases[0]
+    assert case.comparison == "columns_and_rows"
+    assert case.probe.partition == {"day": "2026-10-15"}
+    assert case.probe.input_bytes == 100
+    _, sql = case.probe.sql(snapshot)
+    assert sql == 'SELECT * FROM "db"."events" WHERE "day" = \'2026-10-15\' LIMIT 1'
+    redirected = snapshot.model_copy(
+        update={"tables": [snapshot.tables[0].model_copy(update={"name": "other"})]}
+    )
+    with pytest.raises(ValueError, match="moved"):
+        case.probe.sql(redirected)
+
+
+def test_large_unpartitioned_table_is_blocked_before_reading():
+    snapshot, catalogs, inventories = inputs(partitioned=False, size=3_000_000_000)
+    planned = probe_plan(snapshot, catalogs, inventories)
+    assert not planned.ready and not planned.cases
+    assert "exceed" in planned.blocked[0]["reason"]
+
+
+def test_nondated_partition_selects_one_populated_representative_and_records_that_choice():
+    snapshot, catalogs, inventories = inputs()
+    catalogs["s"].tables[0].partition_keys = [Column(name="category", type="string")]
+    table = inventories["s"][0]
+    table.partition_keys = ["category"]
+    table.partitions = [
+        PartCount(values=["empty"], objects=0, bytes=0),
+        PartCount(values=["small"], objects=1, bytes=10),
+        PartCount(values=["large"], objects=2, bytes=20),
+    ]
+    [case] = probe_plan(snapshot, catalogs, inventories).cases
+    assert case.probe.partition_selection == "representative"
+    assert case.probe.partition == {"category": "small"}
+
+
+def test_integer_partition_aliases_cannot_broaden_one_partition_to_two():
+    snapshot, catalogs, inventories = inputs()
+    catalogs["s"].tables[0].partition_keys[0].type = "int"
+    inventories["s"][0].partitions = [
+        PartCount(values=["01"], objects=1, bytes=10),
+        PartCount(values=["1"], objects=1, bytes=10),
+    ]
+    planned = probe_plan(snapshot, catalogs, inventories)
+    assert not planned.ready
+    assert "more than one" in planned.blocked[0]["reason"]
+
+
+def test_unread_input_is_not_zero_cost_and_unknown_format_requires_managed_source_evidence():
+    snapshot, catalogs, inventories = inputs(partitioned=False)
+    table = inventories["s"][0]
+    table.unread = ["AccessDenied"]
+    assert not probe_plan(snapshot, catalogs, inventories).ready
+    table.unread = []
+    table.storage_format = ""
+    assert not probe_plan(snapshot, catalogs, inventories).ready
+    assert probe_plan(snapshot, catalogs, inventories, source_formats={"s": "csv"}).ready
+
+
+def test_columns_rows_mode_does_not_compare_arbitrary_limit_one_values_but_checks_schema():
+    a = QueryResult(["id"], [["one"]], 0, types=("varchar",))
+    b = QueryResult(["id"], [["another"]], 0, types=("varchar",))
+    assert result_fingerprint(a, "columns_and_rows") == result_fingerprint(b, "columns_and_rows")
+    assert result_fingerprint(a) != result_fingerprint(b)
+    for changed in (
+        QueryResult(["other"], [["one"]], 0, types=("varchar",)),
+        QueryResult(["id"], [["one"]], 0, types=("bigint",)),
+        QueryResult(["id"], [], 0, types=("varchar",)),
+    ):
+        assert result_fingerprint(a, "columns_and_rows") != result_fingerprint(
+            changed, "columns_and_rows"
+        )
+
+
+def test_parallel_scan_reservations_wait_and_account_actual_bytes():
+    budget = ScanBudget(100)
+    budget.reserve(80)
+    started, admitted = threading.Event(), threading.Event()
+
+    def second():
+        started.set()
+        budget.reserve(70)
+        admitted.set()
+        budget.finish(70, 20)
+
+    worker = threading.Thread(target=second)
+    worker.start()
+    assert started.wait(1)
+    assert not admitted.wait(0.02)
+    budget.finish(80, 10)
+    worker.join(1)
+    assert not worker.is_alive() and admitted.is_set()
+    assert budget.used == 30 and budget.reserved == 0
+    with pytest.raises(ValueError, match="Insufficient"):
+        budget.reserve(71)
+
+
+def test_unknown_or_excess_scan_stops_future_reads():
+    for actual in (None, 101, -1):
+        budget = ScanBudget(100)
+        budget.reserve(100)
+        budget.finish(100, actual)
+        with pytest.raises(ValueError, match="stopped"):
+            budget.reserve(1)
