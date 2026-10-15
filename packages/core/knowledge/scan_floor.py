@@ -30,7 +30,7 @@ proposal, so until then the answers' samples join at publish.
 """
 
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -130,18 +130,23 @@ def propose_floors(
     previous: KnowledgeSnapshot | None = None,
     version: int | None = None,
     dropped: frozenset[int] = frozenset(),
+    renamed: Mapping[str, str] | None = None,
 ) -> KnowledgeSnapshot:
     """The source's tables, each with its samples pooled (those `previous`, the source's
     newest version, held under the table's layout, and `reads`: this run's, of `version`,
     and the stored answers') and the floor they propose, less those measured under a
     version in `dropped` (discarded for a measurement defect); scan_floor itself is left
-    as it is."""
+    as it is. `renamed`: the ids the reads and `previous` name a table by, where they are
+    not `snapshot`'s (an analysis measures before its tables get their registry ids)."""
+    names = renamed or {}
     by_table: dict[str, list[FloorSample]] = {}
     for table_id, sample in samples(reads):
         if sample.version is None:
             sample = sample.model_copy(update={"version": version})
-        by_table.setdefault(table_id, []).append(sample)
-    held = {t.id: t.scan_floor_samples for t in previous.tables} if previous else {}
+        by_table.setdefault(names.get(table_id, table_id), []).append(sample)
+    held: dict[str, list[FloorSample]] = {}
+    for t in previous.tables if previous else []:
+        held.setdefault(names.get(t.id, t.id), []).extend(t.scan_floor_samples)
     tables = []
     for table in snapshot.tables:
         if table.source_id != source_id:

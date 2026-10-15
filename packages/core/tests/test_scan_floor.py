@@ -216,3 +216,30 @@ def test_samples_of_a_version_discarded_for_wrong_measurements_leave_every_pool(
         known(), [], "run-3", "s", previous=second, version=7, dropped=frozenset({5})
     )
     assert {s.version for s in third.tables[0].scan_floor_samples} == {4, 6}
+
+
+def test_reads_measured_under_physical_names_pool_on_the_tables_registry_ids():
+    """An analysis measures its movements and scope values before its tables get their
+    registry ids: those reads, and the newest version's samples under an id it no longer
+    has, are the table's as the knowledge now names it."""
+    sales_id = "table_" + "a" * 32
+    scoped = snapshot(
+        [
+            table("dw.sales", [column("dt", "string", "time", partition_key=True)]).model_copy(
+                update={"id": sales_id}
+            )
+        ]
+    )
+    measured = [("movement", read("dw.sales", f"m{i}", 500 + 100 * i)) for i in range(3)]
+    earlier = propose_floors(
+        known(), at("run-0", [("row_identity", read("dw.sales", "r0", 300))]), "run-0", "s"
+    )
+    dropped = propose_floors(scoped, at("run-1", measured), "run-1", "s", earlier)
+    assert dropped.tables[0].scan_floor_samples == []
+    after = propose_floors(
+        scoped, at("run-1", measured), "run-1", "s", earlier, renamed={"dw.sales": sales_id}
+    )
+    [sales] = after.tables
+    assert {s.sql_digest for s in sales.scan_floor_samples} == {"m0", "m1", "m2", "r0"}
+    proposal = sales.scan_floor_proposal
+    assert proposal is not None and (proposal.samples, proposal.low) == (4, 0.3)
