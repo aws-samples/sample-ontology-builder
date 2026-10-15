@@ -33,6 +33,7 @@ def make_probe_plan(
     from knoria_ops import deployed_function
 
     from adapters.execution.lambdas import call
+    from adapters.execution.probe_payload import unpack_inventory
 
     catalogs, inventories, descriptors = {}, {}, {}
     worker = deployed_function("AnalysisWorker")
@@ -45,15 +46,17 @@ def make_probe_plan(
             for table in snapshot.tables
             if table.source_id == source.id
         }
-        result = call(
-            worker,
-            {
-                "action": "source_probe_inventory",
-                "project_id": snapshot.project_id,
-                "source_id": source.id,
-                "tables": sorted(requested),
-            },
-            read_timeout=900,
+        result = unpack_inventory(
+            call(
+                worker,
+                {
+                    "action": "source_probe_inventory",
+                    "project_id": snapshot.project_id,
+                    "source_id": source.id,
+                    "tables": sorted(requested),
+                },
+                read_timeout=900,
+            )
         )
         if (
             result.get("current_glue") is not True

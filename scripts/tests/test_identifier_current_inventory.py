@@ -232,3 +232,31 @@ def test_catalog_change_after_plan_is_rejected_by_the_query_worker(pipeline, mon
     )
     assert "catalog changed" in result["failed"]
     assert result["billing_known"] and result["scanned_bytes"] == 0
+
+
+def test_single_table_over_lambda_limit_preserves_descriptor_checks(pipeline):
+    import json
+
+    from adapters.execution.probe_payload import unpack_inventory
+
+    warehouse, migrations, snapshot = pipeline
+    warehouse.raw["Parameters"] = {"comment": "description " * 600_000}
+    wire = analysis_worker._source_probe_inventory(
+        {
+            "project_id": "p",
+            "source_id": "s",
+            "tables": ["db.events"],
+        }
+    )
+    assert wire["wire_format"] == "probe-inventory-gzip-v1"
+    assert len(json.dumps(wire)) < 6 * 1024 * 1024
+    decoded = unpack_inventory(wire)
+    assert (
+        decoded["descriptors"]["db.events"]["descriptor"]["table"]["parameters"]
+        == warehouse.raw["Parameters"]
+    )
+    plan = ops.make_probe_plan(None, migrations, snapshot)
+    assert plan.ready and plan.cases[0].probe.input_bytes == 100
+    warehouse.raw["Parameters"]["comment"] += " changed"
+    with pytest.raises(ValueError, match="changed"):
+        ops.refreshed_plan(None, migrations, snapshot, plan)
