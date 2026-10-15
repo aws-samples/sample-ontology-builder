@@ -10,7 +10,7 @@ import json
 import logging
 import math
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -76,6 +76,7 @@ from core.knowledge.edit import replay
 from core.knowledge.forms import carried
 from core.knowledge.labels import label_collisions
 from core.knowledge.merge import replace_source
+from core.knowledge.model import TableKnowledge
 from core.knowledge.row_identity import measure_row_identities
 from core.knowledge.scan_floor import answered, propose_floors
 from core.knowledge.semantics import measure_semantics, propose_labels
@@ -181,9 +182,14 @@ class ProfilesRefused(Exception):
 
 
 def holds_time_on(
-    catalog: Catalog, profiles: dict[str, TableProfile]
+    catalog: Catalog,
+    profiles: dict[str, TableProfile],
+    tables: Iterable[TableKnowledge] = (),
 ) -> Callable[[str, str], bool]:
-    """Whether a table's column holds time, on this run's profile (interpret.holds_time)."""
+    """Whether a table's column holds time, on this run's profile (interpret.holds_time).
+    Asked by the knowledge's table id; the catalog and the profiles are by physical name,
+    the id only in legacy knowledge: `tables`, the knowledge's, say each id's name."""
+    named = {t.id: f"{t.database}.{t.name}" for t in tables}
     types = {
         (f"{t.database}.{t.name}", c.name): c.type
         for t in catalog.tables
@@ -191,6 +197,7 @@ def holds_time_on(
     }
 
     def holds(table: str, column: str) -> bool:
+        table = named.get(table, table)
         profile = profiles.get(table)
         observed = next((c for c in profile.columns if c.name == column), None) if profile else None
         return holds_time(types.get((table, column), ""), observed)
@@ -736,7 +743,10 @@ class Pipeline:
             # that redefined one) is checked against the tables as they now are.
             with report.phase("verify_changes"):
                 snapshot = verify_changed(
-                    snapshot, effective, planned, holds_time_on(catalog, profiles)
+                    snapshot,
+                    effective,
+                    planned,
+                    holds_time_on(catalog, profiles, effective.tables),
                 )
             # What the engine turned away holds what the active version found for it.
             snapshot = carry_unverified(snapshot, previous)

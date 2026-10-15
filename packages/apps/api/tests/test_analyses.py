@@ -635,3 +635,61 @@ def test_whether_a_column_holds_time_is_read_on_the_run_s_own_profile():
 @pytest.fixture
 def client(reviewed_client):
     return reviewed_client
+
+
+def test_a_metric_kept_over_a_scoped_reanalysis_keeps_its_time_column_verdict(
+    app, client, project_id, as_user, connector, monkeypatch, scoped
+):
+    """A metric the analysis did not make, kept over it and checked again: its time column
+    is read on the run's profile by its table's physical name, not its registry id (one
+    asked by id found no profile, and said a timestamp held no time)."""
+    from application.knowledge.knowledge_store import load_snapshot, publish_version
+    from core.analysis.interpret import TIME_COLUMN_PROBLEM
+    from core.knowledge.model import MetricKnowledge
+    from core.sources.catalog import Column
+
+    capture = connector.capture
+
+    def with_time(config, session_name):
+        found = capture(config, session_name)
+        for table in found.tables:
+            table.columns.append(Column(name="paid_at", type="timestamp"))
+        return found
+
+    monkeypatch.setattr(connector, "capture", with_time)
+    source = client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    ).json()
+    state = app.state
+    first = load_snapshot(state.artifacts, state.knowledge.active(project_id))
+    assert first.identifier_format == "scoped-v1"
+    sales = scoped(project_id, "game_dw.sales_txn")
+    paid = MetricKnowledge(
+        id="metric_" + "e" * 32,
+        name="paid",
+        label="결제",
+        table=sales,
+        aggregation="count",
+        target_column=None,
+        time_column="paid_at",
+    )
+    kept = first.model_copy(update={"version": 2, "metrics": [*first.metrics, paid]})
+    publish_version(
+        state.artifacts, state.knowledge, kept, origin="test", applied="approved", replaces=1
+    )
+    again = client.post(
+        f"/projects/{project_id}/sources/{source['id']}/analyses", headers=as_user("alice")
+    )
+    assert again.status_code == 202, again.text
+    [run] = [
+        r
+        for r in analyses(client, source, as_user).json()["analyses"]
+        if r["id"] == again.json()["id"]
+    ]
+    assert run["status"] == "succeeded", run
+    # What it published, active or held as a candidate (none: nothing changed).
+    after = load_snapshot(state.artifacts, state.knowledge.latest(project_id))
+    [metric] = [m for m in after.metrics if m.id == paid.id]
+    assert not [p for p in metric.problems if p.startswith(TIME_COLUMN_PROBLEM)], metric.problems
