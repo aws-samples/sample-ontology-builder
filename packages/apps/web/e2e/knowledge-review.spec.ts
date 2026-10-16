@@ -83,7 +83,32 @@ test('187 proposals are navigable as decisions, with a single readable detail an
   await expect(model.locator('canvas')).toBeVisible();
   await expect(model.getByRole('navigation')).toBeVisible();
   await page.screenshot({ path: info.outputPath('review-model.png'), fullPage: true });
-  await model.getByRole('button', { name: '닫기', exact: true }).click();
+  await model.getByRole('button', { name: /03 개념 분해/ }).click();
+  const layerButtons = model.locator('.diorama-label-layer');
+  const layers = await layerButtons.count();
+  expect(layers).toBeGreaterThan(0);
+  const layerName = await layerButtons.first().locator('span').textContent();
+  await layerButtons.first().click();
+  await expect(model.locator('.diorama-caption h3')).toHaveText(layerName!);
+  await expect(layerButtons).toHaveCount(0);
+  await expect(model.getByRole('button', { name: '전체 층으로' })).toBeFocused();
+  await page.screenshot({ path: info.outputPath('review-model-layer.png'), fullPage: true });
+  await model.getByRole('button', { name: '전체 층으로' }).click();
+  await expect(layerButtons).toHaveCount(layers);
+  await expect(layerButtons.first()).toBeFocused();
+  const path = await model.locator('.diorama-leaders path').first().getAttribute('d');
+  const corner = /^M ([\d.-]+) ([\d.-]+)/.exec(path!)!;
+  await model.locator('canvas').click({
+    position: { x: Number(corner[1]) - 8, y: Number(corner[2]) - 8 },
+  });
+  await expect(model.getByRole('button', { name: '전체 층으로' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(model).toBeVisible();
+  await expect(layerButtons).toHaveCount(layers);
+  await expect(model.getByRole('button', { name: '전체 층으로' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(model).not.toBeVisible();
+  await expect(dialog).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
   await dialog.getByRole('button', { name: '방문 사용자 026 검토', exact: true }).click();

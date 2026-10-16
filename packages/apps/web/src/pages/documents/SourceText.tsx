@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import type { Mark } from './DocumentViewer';
 import { useTranslation } from 'react-i18next';
+import { ModelMarkdown } from '../../components/ModelMarkdown';
+import { DocumentLoading } from './DocumentLoading';
 
 /** A piece of the segment's text: where it starts, and the words. */
 export type Span = { start: number; text: string };
@@ -128,6 +130,15 @@ export function SourceText({
   onPick: (id: string) => void;
 }) {
   const { t } = useTranslation('documents');
+  // A source opened without annotations can use the full Markdown renderer. The
+  // annotated view below keeps original character offsets for picking evidence.
+  if (!plain && marks.length === 0) {
+    return (
+      <div className="source-text" aria-label={t('sourceText.label')}>
+        <ModelMarkdown text={text} fallback={<DocumentLoading />} />
+      </div>
+    );
+  }
   const words = (span: Span) => marked(span, marks, onPick);
   return (
     <div className={`source-text${plain ? ' plain' : ''}`} aria-label={t('sourceText.label')}>

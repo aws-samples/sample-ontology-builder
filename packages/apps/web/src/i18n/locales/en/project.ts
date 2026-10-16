@@ -59,8 +59,11 @@ export default {
       'Awaiting review · used in this conversation now, and in everyone’s questions once applied',
     addedVersion: 'Knowledge v{{version}} · view on the map',
     assumedRead: '<0>{{term}}</0> · {{meaning}}',
-    saved: 'Saved to the knowledge',
-    remember: 'Right, remember it',
+    saved: 'Proposed as knowledge',
+    remember: 'Yes, propose as knowledge',
+    termReview: 'Review term meanings · {{count}}',
+    termReviewHelp:
+      'These meanings were used for this answer. Propose them as knowledge, then apply them in review to use them across the project.',
     seeDifferently: 'It means something else',
     discussSeed: '“{{term}}” should be read like this: ',
     cannotAnswer: 'The current knowledge cannot answer this.',

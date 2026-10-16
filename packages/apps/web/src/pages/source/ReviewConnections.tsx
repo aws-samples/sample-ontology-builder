@@ -1,7 +1,8 @@
 import { Box, Network } from 'lucide-react';
-import { lazy, Suspense, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from '../../components/Dialog';
+import { LoaderMark } from '../../components/LoaderMark';
 import { tableTitle, type KnowledgeSnapshot } from '../../lib/knowledge';
 import { GraphGlance } from '../project/GraphGlance';
 import type { Go } from './KnowledgeLists';
@@ -20,6 +21,8 @@ export function ReviewConnections({
 }) {
   const { t } = useTranslation('review');
   const [model, setModel] = useState(false);
+  const [ready, setReady] = useState(false);
+  const modelReady = useCallback(() => setReady(true), []);
   const signature = tables.join('|');
   const trace = useMemo(() => new Set(signature.split('|').filter(Boolean)), [signature]);
   const connected = useMemo(() => {
@@ -32,6 +35,20 @@ export function ReviewConnections({
     }
     return snapshot.tables.filter((table) => ids.has(table.id));
   }, [snapshot, trace]);
+  const joins = useMemo(
+    () =>
+      snapshot.joins.filter(
+        (j) =>
+          connected.some((t) => t.id === j.child_table) &&
+          connected.some((t) => t.id === j.parent_table),
+      ),
+    [snapshot.joins, connected],
+  );
+  const metrics = useMemo(
+    () => snapshot.metrics.filter((m) => connected.some((t) => t.id === m.table)),
+    [snapshot.metrics, connected],
+  );
+  const concepts = useMemo(() => snapshot.concepts ?? [], [snapshot.concepts]);
   return (
     <section className="review-connections" aria-label={t('connections')}>
       <div className="review-connections-glance">
@@ -58,7 +75,14 @@ export function ReviewConnections({
             ),
           )}
         </div>
-        <button type="button" className="review-model-open" onClick={() => setModel(true)}>
+        <button
+          type="button"
+          className="review-model-open"
+          onClick={() => {
+            setReady(false);
+            setModel(true);
+          }}
+        >
           <Box size={14} />
           {t('model')}
         </button>
@@ -70,24 +94,29 @@ export function ReviewConnections({
         className="review-model-dialog"
       >
         {model && (
-          <div className="review-model-scene">
-            <Suspense fallback={<p className="field-hint">{t('loadingConnections')}</p>}>
-              <Diorama
-                tables={connected}
-                joins={snapshot.joins.filter(
-                  (j) =>
-                    connected.some((t) => t.id === j.child_table) &&
-                    connected.some((t) => t.id === j.parent_table),
-                )}
-                metrics={snapshot.metrics.filter((m) => connected.some((t) => t.id === m.table))}
-                concepts={snapshot.concepts ?? []}
-                waiting={{ concepts: 0, proposals: 0 }}
-                onTable={(id) => {
-                  setModel(false);
-                  onFocus?.({ kind: 'table', id });
-                }}
-              />
-            </Suspense>
+          <div className="review-model-scene" aria-busy={!ready}>
+            <div className="review-model-content" data-ready={ready} inert={!ready}>
+              <Suspense fallback={null}>
+                <Diorama
+                  tables={connected}
+                  joins={joins}
+                  metrics={metrics}
+                  concepts={concepts}
+                  waiting={{ concepts: 0, proposals: 0 }}
+                  onReady={modelReady}
+                  onTable={(id) => {
+                    setModel(false);
+                    onFocus?.({ kind: 'table', id });
+                  }}
+                />
+              </Suspense>
+            </div>
+            {!ready && (
+              <div className="review-model-loading" role="status">
+                <LoaderMark />
+                <span>{t('loadingConnections')}</span>
+              </div>
+            )}
           </div>
         )}
       </Dialog>

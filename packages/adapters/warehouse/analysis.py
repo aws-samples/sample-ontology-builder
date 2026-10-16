@@ -10,7 +10,7 @@ from application.analysis.analysis import QueryFactory, ScopedQuery, Stop
 from application.projects.source_access import target_for
 from application.projects.source_store import Source
 from application.settings import get_settings
-from core.analysis.athena import QueryFailed, QueryResult
+from core.analysis.athena import QUERY_TIMEOUT_S, QueryFailed, QueryResult
 from core.analysis.profile import ScanMeter, TableProfile
 from core.sources.catalog import Table
 from core.stopping import Cancelled
@@ -31,6 +31,7 @@ def source_query(
     *,
     policy: str | None = None,
     stop: Stop | None = None,
+    timeout_s: float = QUERY_TIMEOUT_S,
 ) -> Callable[[str], QueryResult]:
     """`policy`: the session policy a scoped person's queries are held to by the engine
     (core.sources.scope_policy). `stop`: the question it runs for (QueryFactory)."""
@@ -44,6 +45,7 @@ def source_query(
                 target,
                 sql,
                 max_rows=50_000,
+                timeout_s=timeout_s,
                 max_scanned_bytes=max_scanned_bytes,
                 stopped=stop.requested if stop is not None else None,
             )

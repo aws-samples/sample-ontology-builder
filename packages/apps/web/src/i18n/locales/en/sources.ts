@@ -2,6 +2,24 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/sources';
 
 export default {
+  sample: {
+    open: 'Run sample SQL',
+    title: '{{table}} · Sample SQL',
+    hint: 'Query raw data from the selected table. Knowledge exclusion rules are not applied.',
+    partitionHint: 'The latest partition is unknown. Add partition conditions to your SQL.',
+    sql: 'Sample SQL',
+    run: 'Run',
+    running: 'Querying data…',
+    reset: 'Default SQL',
+    limits: 'Up to 100 rows · 20s · Stop when scan exceeds 100MB',
+    rows: '{{count}} rows',
+    scanned: 'Scanned {{bytes}}',
+    truncated: 'Showing only the first 100 rows.',
+    result: 'Sample query results',
+    noRows: 'No rows match the conditions.',
+    executed: 'Executed SQL',
+    beforeRun: 'Review or edit the SQL, then run it. You can also use ⌘/Ctrl + Enter.',
+  },
   stage: {
     import: 'Import',
     queued: 'Queued',

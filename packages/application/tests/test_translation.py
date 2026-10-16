@@ -207,6 +207,24 @@ def test_a_failed_batch_leaves_the_knowledge_standing_and_its_forms_missing(worl
     assert job.run("p").missing == {"en": 0, "ja": 0}
 
 
+def test_partial_translation_publishes_good_forms_and_reports_missing_names(world):
+    job, model, _ = world
+
+    def partial(items, base):
+        batch = model(items, base)
+        # A final model response still lacks one requested translation after retry.
+        return Batch(forms=batch.forms[1:], tokens=batch.tokens, error="label is required")
+
+    job.translate = partial
+    record = job.run("p")
+    assert record.failed == 3
+    assert record.written == 11
+    assert sum(record.missing.values()) == 3
+    assert record.error == "label is required"
+    assert job.knowledge.active("p").status == "published"
+    assert job.knowledge.active("p").version == record.version
+
+
 def test_a_change_published_meanwhile_fences_out_the_forms_of_what_it_changed(world):
     job, model, _ = world
 

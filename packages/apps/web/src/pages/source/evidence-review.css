@@ -1,0 +1,96 @@
+.dialog.evidence-review-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(760px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  overflow: hidden;
+}
+
+.evidence-review-dialog > .dialog-header,
+.evidence-review-header {
+  flex-shrink: 0;
+}
+
+.evidence-review-header {
+  padding: 12px 20px 16px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.evidence-review-header > p {
+  margin: 0 0 16px;
+}
+
+.evidence-review-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.evidence-review-tools label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px;
+}
+
+.evidence-review-tools input {
+  flex-shrink: 0;
+  margin: 0;
+  accent-color: var(--brand);
+}
+
+.evidence-review-tools .button {
+  min-height: 34px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.evidence-review-content {
+  min-height: 0;
+  padding: 0 20px 24px;
+  overflow: auto;
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.evidence-review-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 130px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--muted);
+}
+
+.evidence-review-empty p {
+  margin: 0;
+}
+
+.evidence-review-content > .item-list {
+  margin: 0;
+}
+
+.evidence-review-content .item-body {
+  min-width: 0;
+}
+
+.evidence-review-content form,
+.evidence-review-content form label {
+  display: grid;
+  gap: 8px;
+}
+
+.evidence-review-content textarea {
+  width: 100%;
+  min-height: 80px;
+}

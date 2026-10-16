@@ -452,6 +452,24 @@
 }
 
 /* A written document as it was written, like a page: headings, lists, tables. */
+.document-source-loading {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-height: 160px;
+  padding: 24px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.document-source-loading .loader-mark {
+  width: 36px;
+  height: 36px;
+}
+
 .source-text {
   padding: 16px 18px;
   border: 1px solid rgb(var(--shine-rgb) / 10%);
@@ -480,12 +498,12 @@
   margin: 0 0 10px;
 }
 
-.source-text :is(h3, h4, h5, h6) {
+.source-text :is(h1, h2, h3, h4, h5, h6) {
   margin: 16px 0 8px;
   line-height: 1.4;
 }
 
-.source-text h3 {
+.source-text :is(h1, h2, h3) {
   font-size: 17px;
 }
 
@@ -495,6 +513,23 @@
 
 .source-text :is(h5, h6) {
   font-size: 13.5px;
+}
+
+.source-text :is(ul, ol) {
+  padding-left: 24px;
+  margin: 8px 0;
+}
+
+.source-text li {
+  margin: 4px 0;
+}
+
+.source-text pre {
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgb(var(--surface-rgb) / 55%);
+  white-space: pre;
 }
 
 .source-text .source-item {

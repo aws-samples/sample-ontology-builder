@@ -51,9 +51,9 @@ const snapshot = {
   tables: [
     {
       id: 'shop.orders',
-      source_id: 's1',
       database: 'shop',
       name: 'orders',
+      source_id: 's1',
       label: 'Orders',
       role: 'event',
       rows: 4800,
@@ -64,6 +64,31 @@ const snapshot = {
   ],
   metrics: [{ id: 'shop.orders:revenue', table: 'shop.orders', label: 'Revenue', status: 'valid' }],
 } as unknown as KnowledgeSnapshot;
+
+test('scoped table IDs still attach labels and analysis to their physical catalog table', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      url.endsWith('/catalog') ? Response.json(catalog) : Response.json({ analyses: [] }),
+    ),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TableExplorer
+        projectId="p1"
+        source={source}
+        snapshot={{ ...snapshot, tables: [{ ...snapshot.tables[0], id: 'table_scoped_id' }] }}
+      />
+    </QueryClientProvider>,
+  );
+  const detail = await screen.findByRole('region', { name: 'Orders' });
+  expect(within(detail).getByText('4,800')).toBeInTheDocument();
+  expect(within(detail).queryByText(/분석이 아직 이 테이블/)).not.toBeInTheDocument();
+  await userEvent.click(within(detail).getByRole('button', { name: '샘플 SQL 실행' }));
+  expect(screen.getByRole('textbox', { name: '샘플 SQL' })).toHaveValue(
+    'SELECT *\nFROM "shop"."orders"\nWHERE "day" = CAST(\'2026-09-28\' AS DATE)\nLIMIT 100',
+  );
+});
 
 test('a table is explored by what its columns are, and a question is put together from it and asked', async () => {
   vi.stubGlobal(
@@ -101,13 +126,16 @@ test('a table is explored by what its columns are, and a question is put togethe
       .map((li) => li.textContent),
   ).toEqual(['web', 'app']);
   await userEvent.keyboard('{Escape}');
-  const ask = within(orders).getByRole('region', { name: '이 테이블로 물어보기' });
+  expect(screen.queryByRole('textbox', { name: '물어볼 질문' })).not.toBeInTheDocument();
+  await userEvent.click(within(orders).getByRole('button', { name: '이 테이블로 물어보기' }));
+  const ask = screen.getByRole('dialog', { name: '이 테이블로 물어보기' });
   await userEvent.click(within(ask).getByRole('button', { name: 'Channel' }));
   await userEvent.click(within(ask).getByRole('button', { name: '지난달' }));
   const question = within(ask).getByLabelText('물어볼 질문');
   expect(question).toHaveValue('지난달 Channel별 Revenue');
   await userEvent.click(within(ask).getByRole('button', { name: '대화에서 묻기' }));
   expect(asked).toHaveBeenCalledWith('지난달 Channel별 Revenue');
+  expect(screen.queryByRole('dialog', { name: '이 테이블로 물어보기' })).not.toBeInTheDocument();
 
   // A table is found by a column too, and says which.
   await userEvent.type(screen.getByLabelText('테이블이나 컬럼 검색'), 'amount');

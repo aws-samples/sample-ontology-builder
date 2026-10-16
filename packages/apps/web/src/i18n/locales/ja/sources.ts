@@ -2,6 +2,25 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/sources';
 
 export default {
+  sample: {
+    open: 'サンプルSQLを実行',
+    title: '{{table}} · サンプルSQL',
+    hint: '選択したテーブルの元データを照会します。ナレッジの除外ルールは適用されません。',
+    partitionHint:
+      '最新パーティションの情報がありません。SQLにパーティション条件を指定してください。',
+    sql: 'サンプルSQL',
+    run: '実行',
+    running: 'データを照会中…',
+    reset: '既定のSQL',
+    limits: '最大100行 · 20秒 · スキャン100MB超過時に停止',
+    rows: '{{count}}行',
+    scanned: 'スキャン {{bytes}}',
+    truncated: '最初の100行のみ表示しています。',
+    result: 'サンプル照会結果',
+    noRows: '条件に一致する行はありません。',
+    executed: '実行したSQL',
+    beforeRun: 'SQLを確認・編集して実行してください。⌘/Ctrl + Enterでも実行できます。',
+  },
   stage: {
     import: '取り込み',
     queued: '準備',

@@ -104,10 +104,16 @@ export default {
   exclusionReason: 'Reason for excluding',
   exclusionPremises:
     'Remember only while the document, content, definition and relevant knowledge stay the same. Ordinary withdrawal is not remembered.',
-  rememberedExclusions: 'Remembered exclusions',
-  forgetExclusion: 'Clear exclusion memory',
+  rememberedExclusions: 'Manage hidden proposals',
+  rememberedExclusionsHint:
+    'Manage proposals hidden to prevent the same suggestions from recurring.',
+  hiddenProposalsEmpty: 'No hidden proposals',
+  hiddenProposalsEmptyHint:
+    'Proposals appear here when you choose not to show them again while withdrawing them.',
+  hiddenProposalsHelp: 'When can a proposal appear again?',
+  forgetExclusion: 'Allow proposing again',
   forgetExclusionHint:
-    'Clearing memory makes the proposal available in the collection or the next document analysis. The past withdrawal remains recorded.',
+    'Allowing again makes the proposal available in the collection or the next document analysis. It does not apply knowledge, and the past withdrawal remains recorded.',
   moreInGroup: 'Show {{count}} more remaining items',
   autoNext: 'Next item after choosing',
   nextWaiting: 'Next unreviewed item',
@@ -215,6 +221,13 @@ export default {
   incoming: 'Proposed changes',
   newKnowledge: 'New knowledge',
   evidenceLinks: 'Evidence locations',
+  documentEvidence: 'Source document',
+  openDocumentEvidence: 'Evidence {{number}} · Section {{segment}}',
+  evidenceVersion: 'Analysis v{{version}} · Cited section {{segment}}',
+  unversionedEvidence:
+    'This reference has no analysis version. Showing the currently stored source.',
+  backToEvidence: 'Back to cited section',
+  evidenceMissing: 'The cited section could not be found.',
   connections: 'Connections to current knowledge',
   connectedTables: '{{count}} related tables around the selected knowledge.',
   model: 'Explore the connections as a model',

@@ -1,5 +1,7 @@
 /* The project's knowledge at a glance: a deck of glass cards, each opening into more. */
 .knowledge-deck {
+  --deck-top-space: var(--project-content-top);
+  --deck-gutter: 8px;
   position: relative;
   display: grid;
   /* One track no wider than the column the page gives the deck: without it the track
@@ -8,7 +10,12 @@
   align-self: start;
   gap: 12px;
   grid-column: 1;
-  margin-top: clamp(20px, 3vh, 56px);
+  /* Leave room inside the scrollport for lift, focus rings and the glass edge.
+     Negative outer margins keep the cards aligned with their original column. */
+  margin-top: calc(var(--deck-top-space) - var(--deck-gutter));
+  margin-inline: calc(-1 * var(--deck-gutter));
+  padding: var(--deck-gutter);
+  scroll-padding-block: var(--deck-gutter);
 }
 
 .deck-card-head {
@@ -262,7 +269,6 @@
 
 @media (max-width: 1100px) {
   .knowledge-deck {
-    margin-top: 12px;
     max-height: 45dvh;
     overflow-y: auto;
   }
@@ -317,7 +323,6 @@
 @media (height < 820px) {
   .knowledge-deck {
     gap: 10px;
-    margin-top: 14px;
   }
 
   .knowledge-deck .graph-glance {

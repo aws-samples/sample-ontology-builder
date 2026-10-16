@@ -57,8 +57,11 @@ export default {
     awaitingReview: 'レビュー待ち · この会話ではすぐに使い、反映後は全員の質問で使われます',
     addedVersion: 'ナレッジ v{{version}} · マップで見る',
     assumedRead: '<0>{{term}}</0> · {{meaning}}',
-    saved: 'ナレッジに保存済み',
-    remember: 'その通り、覚える',
+    saved: 'ナレッジに提案済み',
+    remember: 'はい、ナレッジとして提案',
+    termReview: '用語の解釈を確認 · {{count}}件',
+    termReviewHelp:
+      '今回の回答で使った解釈です。ナレッジとして提案し、レビューで適用するとプロジェクト全体で利用できます。',
     seeDifferently: '別の意味です',
     discussSeed: '「{{term}}」はこう解釈すべきです: ',
     cannotAnswer: '現在のナレッジでは回答できません。',

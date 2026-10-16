@@ -353,5 +353,6 @@ export default {
     lastFailed: 'The last translation could not write {{count}}.',
     retry: 'Write missing translations',
     started: 'Translation started',
+    incomplete: 'Translation finished with {{count}} still missing. You can retry.',
   },
 } satisfies Messages<typeof ko>;

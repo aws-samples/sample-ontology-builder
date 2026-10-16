@@ -3,6 +3,8 @@ read through its tool, kept to what was asked, asked once more when out of shape
 
 import json
 
+import pytest
+
 from core.analysis import interpret
 from core.knowledge.forms import Item
 from core.knowledge.translate import SYSTEM, request, tool_spec, translate
@@ -49,7 +51,11 @@ def test_an_answer_is_kept_to_the_items_and_languages_asked():
                 {
                     "ref": "i0",
                     "forms": {
-                        "en": {"label": "Payment amount", "synonyms": ["amount"]},
+                        "en": {
+                            "label": "Payment amount",
+                            "description": "Amount per payment (KRW)",
+                            "synonyms": ["amount"],
+                        },
                         "zh": {"label": "支付金额"},
                     },
                 },
@@ -74,7 +80,16 @@ def test_an_answer_out_of_shape_is_asked_once_more_with_why():
     answers = iter(
         [
             {"output": {"message": {"content": [{"text": "here you go"}]}}},
-            answered([{"ref": "i0", "forms": {"ja": {"label": "決済金額"}}}]),
+            answered(
+                [
+                    {
+                        "ref": "i0",
+                        "forms": {
+                            "ja": {"label": "決済金額", "description": "決済1件の金額(ウォン)"}
+                        },
+                    }
+                ]
+            ),
         ]
     )
     sent = []
@@ -94,6 +109,87 @@ def test_a_model_that_fails_twice_gives_no_forms_and_says_why():
 
     batch = translate([(COLUMN, ["en"])], "ko", invoke)
     assert batch.forms == [] and "read timed out" in batch.error
+
+
+@pytest.mark.parametrize(
+    ("bad", "reason"),
+    [
+        (
+            {"label": "Thirty-day cumulative VAT-applied payment amount", "description": "Amount"},
+            "40",
+        ),
+        ({"label": "", "description": "Amount"}, "label is required"),
+        ({"label": "Payment", "description": " "}, "description is required"),
+    ],
+)
+def test_invalid_forms_are_retried_without_rewriting_valid_languages(bad, reason):
+    sent = []
+
+    def invoke(payload):
+        sent.append(payload)
+        if len(sent) == 1:
+            return answered(
+                [
+                    {
+                        "ref": "i0",
+                        "forms": {
+                            "en": bad,
+                            "ja": {"label": "決済金額", "description": "決済1件の金額"},
+                        },
+                    }
+                ]
+            )
+        assert payload["items"][0]["languages"] == ["en"]
+        assert reason in payload["previous_answer_was_not_used"]
+        assert payload["translation_rules"]["label_max_characters"] == 40
+        return answered(
+            [
+                {
+                    "ref": "i0",
+                    "forms": {
+                        "en": {
+                            "label": "30-day VAT payments",
+                            "description": "Payment amount per transaction",
+                        },
+                    },
+                }
+            ]
+        )
+
+    batch = translate([(COLUMN, ["en", "ja"])], "ko", invoke)
+    assert len(sent) == 2 and not batch.error
+    assert {g.lang: g.label for g in batch.forms} == {
+        "ja": "決済金額",
+        "en": "30-day VAT payments",
+    }
+    assert batch.tokens["input"] == 240
+    assert batch.tokens["output"] == 80
+
+
+def test_an_omitted_item_is_retried_and_good_forms_survive_a_second_failure():
+    sent = []
+
+    def invoke(payload):
+        sent.append(payload)
+        if len(sent) == 1:
+            return answered(
+                [
+                    {
+                        "ref": "i0",
+                        "forms": {
+                            "en": {"label": "Amount", "description": "Payment amount"},
+                        },
+                    }
+                ]
+            )
+        assert len(payload["items"]) == 1
+        assert payload["items"][0]["identifier"] == RELATION.id
+        return answered([])
+
+    batch = translate([(COLUMN, ["en"]), (RELATION, ["en"])], "ko", invoke)
+    assert len(sent) == 2
+    assert [form.id for form in batch.forms] == [COLUMN.id]
+    assert "expected exactly one form" in batch.error
 
 
 def test_an_analysis_writes_its_words_in_the_projects_base_language():

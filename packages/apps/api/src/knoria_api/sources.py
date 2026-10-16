@@ -3,7 +3,7 @@
 import contextlib
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -26,6 +26,8 @@ from application.projects.source_store import (
     load_catalog,
     save_catalog,
 )
+from application.projects.table_samples import SampleQuery, TableSample, sample_sql
+from core.analysis.athena import QueryFailed
 from core.query.firewall import EVERYTHING, DataScope, visible
 from core.source_context.model import digest
 from core.sources import athena_glue
@@ -434,6 +436,44 @@ def get_catalog(
     if source.capture is None:
         raise HTTPException(409, "아직 테이블 정보를 가져오는 중입니다.")
     return load_catalog(artifacts, source.capture.catalog_key)
+
+
+class TableSampleInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    database: str = Field(min_length=1, max_length=255)
+    table: str = Field(min_length=1, max_length=255)
+    sql: str = Field(min_length=1, max_length=20_000)
+
+
+@router.post("/{source_id}/sample")
+def table_sample(
+    project_id: str,
+    source_id: str,
+    body: TableSampleInput,
+    request: Request,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    sources: Sources,
+    artifacts: Artifacts,
+) -> TableSample:
+    """Read a raw table sample; the same whole-data boundary as the catalog view."""
+    require_whole_data(projects, project_id, principal.sub)
+    source = source_or_404(sources, project_id, source_id)
+    if source.capture is None:
+        raise HTTPException(409, "테이블 정보를 먼저 가져와 주세요.")
+    try:
+        sql = sample_sql(
+            load_catalog(artifacts, source.capture.catalog_key),
+            body.database,
+            body.table,
+            body.sql,
+        )
+        run = cast(SampleQuery, request.app.state.table_samples)
+        result = run(source, body.database, body.table, sql)
+        require_whole_data(projects, project_id, principal.sub)
+        return result
+    except QueryFailed as error:
+        raise HTTPException(422, str(error)) from error
 
 
 @router.post("/{source_id}/capture")

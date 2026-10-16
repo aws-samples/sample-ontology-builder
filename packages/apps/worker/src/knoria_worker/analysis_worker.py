@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime
-from functools import cache
+from functools import cache, partial
 from typing import Any
 
 import boto3
@@ -1108,6 +1108,25 @@ def _copy_delete(event: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _source_sample(event: dict[str, Any]) -> dict[str, Any]:
+    """Recheck a source's current catalog before a bounded, raw single-table sample."""
+    from application.projects.table_samples import SAMPLE_TIMEOUT_S, local_samples
+
+    runner = _questions()
+    source = runner.sources.get(event["project_id"], event["source_id"])
+    if source is None:
+        return {"failed": "소스를 찾을 수 없습니다.", "billing_known": True, "scanned_bytes": 0}
+    sample = local_samples(runner.artifacts, partial(source_query, timeout_s=SAMPLE_TIMEOUT_S))
+    try:
+        return sample(source, event["database"], event["table"], event["sql"]).model_dump()
+    except QueryFailed as error:
+        return {
+            "failed": str(error)[:1000],
+            "scanned_bytes": error.scanned_bytes,
+            "billing_known": error.billing_known,
+        }
+
+
 def _source_query(event: dict[str, Any]) -> dict[str, Any]:
     """A query the API asked for (an edit's effect measured before it is applied), or
     the answerer for a question (`question_id`: stopped here when its asker stops it).
@@ -1218,6 +1237,7 @@ ACTIONS = {
     "discard_version": lambda: _discard_version,
     "athena_glue": lambda: _athena_glue,
     "source_query": lambda: _source_query,
+    "source_sample": lambda: _source_sample,
     "source_inventory": lambda: _source_inventory,
     "source_probe_inventory": lambda: _source_probe_inventory,
     "copy_manifest": lambda: _copy_manifest,

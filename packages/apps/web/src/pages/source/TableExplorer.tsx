@@ -4,6 +4,7 @@ import type { LucideIcon } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { spring } from '../../components/motion';
 import { locale } from '../../i18n';
@@ -21,6 +22,7 @@ import type { TableResult } from '../../lib/analyses';
 import { sourcesApi, type Source, type Table } from '../../lib/sources';
 import { useLatestAnalysis } from './AnalysisProgress';
 import './explorer.css';
+import { TableSampleDialog } from './TableSampleDialog';
 
 const ROLE_ICON: Record<ColumnKnowledge['role'], LucideIcon> = {
   identifier: KeyRound,
@@ -78,7 +80,9 @@ export function TableExplorer({
     );
   }
   const known = new Map(
-    (snapshot?.tables ?? []).filter((k) => k.source_id === source.id).map((k) => [k.id, k]),
+    (snapshot?.tables ?? [])
+      .filter((k) => k.source_id === source.id)
+      .map((k) => [`${k.database}.${k.name}`, k]),
   );
   const status = new Map<string, TableResult>(
     (latest.data?.tables ?? []).map((r) => [`${r.database}.${r.table}`, r]),
@@ -194,7 +198,13 @@ export function TableExplorer({
             exit={{ opacity: 0, x: -8, transition: { duration: 0.12 } }}
             transition={spring.snappy}
           >
-            <TableView row={chosen} snapshot={snapshot} onAsk={onAsk} />
+            <TableView
+              projectId={projectId}
+              sourceId={source.id}
+              row={chosen}
+              snapshot={snapshot}
+              onAsk={onAsk}
+            />
           </motion.section>
         )}
       </AnimatePresence>
@@ -203,10 +213,14 @@ export function TableExplorer({
 }
 
 function TableView({
+  projectId,
+  sourceId,
   row,
   snapshot,
   onAsk,
 }: {
+  projectId: string;
+  sourceId: string;
   row: Row;
   snapshot: KnowledgeSnapshot | undefined;
   onAsk?: (question: string) => void;
@@ -249,7 +263,10 @@ function TableView({
         </dl>
       </header>
       {!known && <p className="field-hint">{t('explore.notRead')}</p>}
-      {known && onAsk && <Ask table={known} snapshot={snapshot} onAsk={onAsk} />}
+      <div className="explorer-actions">
+        <TableSampleDialog projectId={projectId} sourceId={sourceId} table={table} known={known} />
+        {known && onAsk && <AskDialog table={known} snapshot={snapshot} onAsk={onAsk} />}
+      </div>
       <h4 className="explorer-sub">{t('explore.columns', { count: columns.length })}</h4>
       <ul className="explorer-columns">
         {columns.map(({ name, type, about, partition }, i) => {
@@ -293,6 +310,42 @@ function TableView({
  * to break it down by (its codes and times), and when. The question reads as it is made,
  * can be written over, and is asked in the conversation.
  */
+function AskDialog({
+  table,
+  snapshot,
+  onAsk,
+}: {
+  table: TableKnowledge;
+  snapshot: KnowledgeSnapshot | undefined;
+  onAsk: (question: string) => void;
+}) {
+  const { t } = useTranslation('sources');
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button variant="secondary" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        <Sparkles size={14} aria-hidden="true" />
+        {t('explore.ask')}
+      </Button>
+      <Dialog
+        open={open}
+        title={t('explore.ask')}
+        onClose={() => setOpen(false)}
+        className="explorer-ask-dialog"
+      >
+        <Ask
+          table={table}
+          snapshot={snapshot}
+          onAsk={(question) => {
+            setOpen(false);
+            onAsk(question);
+          }}
+        />
+      </Dialog>
+    </>
+  );
+}
+
 function Ask({
   table,
   snapshot,
@@ -322,11 +375,8 @@ function Ask({
   const [written, setWritten] = useState<string | null>(null);
   const question = written ?? made;
   return (
-    <section className="explorer-ask" aria-labelledby="explorer-ask-title">
-      <h4 id="explorer-ask-title">
-        <Sparkles size={14} aria-hidden="true" />
-        {t('explore.ask')}
-      </h4>
+    <div className="explorer-ask">
+      <p className="explorer-ask-table">{title}</p>
       <div className="explorer-choice" role="group" aria-label={t('explore.what')}>
         <span>{t('explore.what')}</span>
         {counts.map((c) => (
@@ -399,7 +449,7 @@ function Ask({
         </button>
       </form>
       <p className="field-hint">{t('explore.askNote')}</p>
-    </section>
+    </div>
   );
 }
 

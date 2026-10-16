@@ -223,6 +223,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/sources/{source_id}/sample": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Table Sample
+         * @description Read a raw table sample; the same whole-data boundary as the catalog view.
+         */
+        post: operations["table_sample_projects__project_id__sources__source_id__sample_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/sources/{source_id}/capture": {
         parameters: {
             query?: never;
@@ -10263,6 +10283,34 @@ export interface components {
              */
             error: string;
         };
+        /** TableSample */
+        TableSample: {
+            /** Sql */
+            sql: string;
+            /** Columns */
+            columns: string[];
+            /** Rows */
+            rows: (string | null)[][];
+            /** Types */
+            types: string[];
+            /** Truncated */
+            truncated: boolean;
+            /** Scanned Bytes */
+            scanned_bytes: number;
+            /** Billing Known */
+            billing_known: boolean;
+            /** Elapsed Ms */
+            elapsed_ms: number;
+        };
+        /** TableSampleInput */
+        TableSampleInput: {
+            /** Database */
+            database: string;
+            /** Table */
+            table: string;
+            /** Sql */
+            sql: string;
+        };
         /** TableUpdate */
         TableUpdate: {
             /**
@@ -11704,6 +11752,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Catalog"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    table_sample_projects__project_id__sources__source_id__sample_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TableSampleInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TableSample"];
                 };
             };
             /** @description Validation Error */

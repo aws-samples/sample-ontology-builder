@@ -17,7 +17,8 @@ from typing import Any
 from pydantic import BaseModel, Field, ValidationError
 
 from core.bedrock import LONG_OUTPUT_TOKENS, tokens_of
-from core.knowledge.forms import FIELDS, Generated, Item
+from core.knowledge.forms import FIELDS, Generated, Item, generated_error
+from core.knowledge.labels import NAME_LENGTH
 from core.knowledge.model import LANGUAGES
 from core.untrusted import BLOCK
 
@@ -55,7 +56,7 @@ class Translated(BaseModel):
     items: list[TranslatedItem]
 
 
-SYSTEM = """You write the words of a data warehouse's knowledge graph in other languages.
+SYSTEM = f"""You write the words of a data warehouse's knowledge graph in other languages.
 Answer only through the `record_forms` tool, one entry per item you are given.
 
 Each item is one thing the graph knows (a table, a column, a metric, a concept, a relation,
@@ -71,7 +72,9 @@ Rules:
   names, snake_case words, metric ids), code values and quoted values (Y, N, 'MOBILE',
   KR), numbers and units' symbols, product or game titles and other proper names written
   in the base text, and any text in quotation marks.
-- A label stays a short name (a few words, no sentence, no final period).
+- A label stays a short name (at most {NAME_LENGTH} characters, no final period). Use
+  familiar abbreviations to fit; keep the full meaning in the description. Do not omit
+  a label or description when the base item has one.
 - Synonyms are the words a question in that language would use for the item: 0 to 5,
   natural ones, not literal renderings of each base synonym. None when there are none.
 - Give only the fields the item has (`fields`), and only the languages it asks for.
@@ -96,6 +99,12 @@ def request(items: Sequence[tuple[Item, Sequence[str]]], base: str) -> dict[str,
     is, its base words, the fields it has, the languages it needs)."""
     return {
         "base_language": NAMES.get(base, base),
+        "translation_rules": {
+            "label_max_characters": NAME_LENGTH,
+            "required_fields": "Include a non-empty label and description whenever the base "
+            "item has them. Shorten long names using familiar abbreviations; retain the full "
+            "meaning in the description. Never omit a requested item or language.",
+        },
         "items": [
             {
                 "ref": f"i{n}",
@@ -148,17 +157,27 @@ class Batch:
 
 
 def translate(items: Sequence[tuple[Item, Sequence[str]]], base: str, invoke: Invoke) -> Batch:
-    """The forms the model writes for `items`, each in its languages; an answer out of shape
-    is asked for once more, with why."""
+    """Keep valid forms; retry only missing or invalid forms once, with why."""
     payload = request(items, base)
     first = _attempt(items, payload, invoke)
     if not first.error:
         return first
-    again = _attempt(items, payload | {"previous_answer_was_not_used": first.error[:500]}, invoke)
+    complete = {(g.kind, g.id, g.lang) for g in first.forms}
+    pending = [
+        (item, remaining)
+        for item, languages in items
+        if (remaining := [lang for lang in languages if (item.kind, item.id, lang) not in complete])
+    ]
+    again = _attempt(
+        pending,
+        request(pending, base) | {"previous_answer_was_not_used": first.error[:1000]},
+        invoke,
+    )
     tokens = {
         k: first.tokens.get(k, 0) + again.tokens.get(k, 0) for k in {*first.tokens, *again.tokens}
     }
     again.tokens = tokens
+    again.forms = [*first.forms, *again.forms]
     return again
 
 
@@ -182,13 +201,26 @@ def _attempt(
     except ValidationError as error:
         return Batch(tokens=tokens, error=f"invalid answer: {error}"[:1000])
     asked = {f"i{n}": (item, set(languages)) for n, (item, languages) in enumerate(items)}
-    forms = []
+    received: dict[tuple[str, str], list[Words]] = {}
     for entry in answer.items:
         if entry.ref not in asked:
             continue
-        item, languages = asked[entry.ref]
+        _, languages = asked[entry.ref]
         for lang, words in entry.forms.items():
             if lang not in languages:
+                continue
+            received.setdefault((entry.ref, lang), []).append(words)
+    forms = []
+    errors = []
+    for ref, (item, languages) in asked.items():
+        for lang in sorted(languages):
+            found = received.get((ref, lang), [])
+            if len(found) != 1:
+                errors.append(f"{item.id} ({lang}): expected exactly one form, got {len(found)}")
+                continue
+            words = found[0]
+            if problem := generated_error(item, words.label, words.description):
+                errors.append(f"{item.id} ({lang}): {problem}")
                 continue
             forms.append(
                 Generated(
@@ -201,4 +233,4 @@ def _attempt(
                     synonyms=tuple(words.synonyms),
                 )
             )
-    return Batch(forms=forms, tokens=tokens)
+    return Batch(forms=forms, tokens=tokens, error="; ".join(errors)[:1000])

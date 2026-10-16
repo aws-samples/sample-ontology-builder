@@ -131,6 +131,81 @@ def test_unknown_source_is_404(client, project_id, as_user):
     assert response.status_code == 404
 
 
+def test_sample_reads_an_unanalysed_catalog_table_with_a_bounded_result(
+    app, client, project_id, as_user, source_queries, monkeypatch
+):
+    from application.projects.table_samples import SAMPLE_SCAN_BYTES
+    from core.analysis.athena import QueryResult
+
+    monkeypatch.setattr(app.state.analysis_starter, "start", lambda *_: None)
+    source = create_source(client, project_id, as_user).json()
+    app.state.projects.add_member(project_id, "vera", Role.VIEWER)
+    source_queries.result = QueryResult(["guid"], [[str(i)] for i in range(101)], 1234)
+    response = client.post(
+        f"/projects/{project_id}/sources/{source['id']}/sample",
+        json={
+            "database": "game_dw",
+            "table": "sales_txn",
+            "sql": "SELECT guid FROM game_dw.sales_txn",
+        },
+        headers=as_user("vera"),
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert len(result["rows"]) == 100 and result["truncated"]
+    assert result["scanned_bytes"] == 1234
+    assert "LIMIT 101" in source_queries.sql[-1]
+    assert source_queries.limits[-1] == SAMPLE_SCAN_BYTES
+    assert app.state.knowledge.active(project_id) is None
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "DELETE FROM game_dw.sales_txn",
+        "SELECT * FROM game_dw.sales_txn; DROP TABLE game_dw.sales_txn",
+        "SELECT * FROM game_dw.user_mst",
+        "SELECT * FROM other.game_dw.sales_txn",
+        "SELECT * FROM game_dw.sales_txn JOIN game_dw.user_mst USING (guid)",
+        "SELECT 1",
+    ],
+)
+def test_sample_refuses_writes_and_reads_outside_the_selected_table(
+    client, project_id, as_user, source_queries, sql
+):
+    source = create_source(client, project_id, as_user).json()
+    source_queries.sql.clear()
+    result = client.post(
+        f"/projects/{project_id}/sources/{source['id']}/sample",
+        json={"database": "game_dw", "table": "sales_txn", "sql": sql},
+        headers=as_user("alice"),
+    )
+    assert result.status_code == 422, result.text
+    assert source_queries.sql == []
+
+
+def test_sample_keeps_the_catalog_whole_data_permission_boundary(
+    app, client, project_id, as_user, source_queries
+):
+    from core.query.firewall import DataScope
+
+    source = create_source(client, project_id, as_user).json()
+    source_queries.sql.clear()
+    app.state.projects.add_member(project_id, "vera", Role.VIEWER)
+    app.state.projects.set_scope(
+        project_id,
+        "vera",
+        DataScope(
+            denied_columns=frozenset({"game_dw.sales_txn.guid"}),
+        ),
+    )
+    url = f"/projects/{project_id}/sources/{source['id']}/sample"
+    body = {"database": "game_dw", "table": "sales_txn", "sql": "SELECT * FROM game_dw.sales_txn"}
+    assert client.post(url, json=body, headers=as_user("vera")).status_code == 403
+    assert client.post(url, json=body, headers=as_user("bob")).status_code == 404
+    assert source_queries.sql == []
+
+
 def test_a_table_bucket_source_queries_its_own_catalog(client, project_id, as_user, settings):
     from application.projects.source_access import target_for
     from application.projects.source_store import Source

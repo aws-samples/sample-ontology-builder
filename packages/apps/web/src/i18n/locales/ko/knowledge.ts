@@ -344,5 +344,6 @@ export default {
     lastFailed: '마지막 번역에서 {{count}}개를 만들지 못했습니다.',
     retry: '빠진 번역 만들기',
     started: '번역을 시작했습니다',
+    incomplete: '번역이 끝났지만 {{count}}개가 남았습니다. 다시 시도할 수 있습니다.',
   },
 } as const;

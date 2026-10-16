@@ -4,9 +4,10 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
+import { Select } from '../../components/Select';
+import { ProposalEvidence } from '../source/ProposalEvidence';
 import {
   changeFamily,
-  changeTables,
   describeChange,
   describeMetric,
   overlapping,
@@ -18,7 +19,6 @@ import { EvaluationButton } from '../evaluation/EvaluationDialog';
 import { ImpactView } from '../source/ImpactView';
 import { cameFrom, waitedSince } from '../source/pending-changes';
 import { usePendingReview } from '../source/usePendingReview';
-import { ReviewConnections } from '../source/ReviewConnections';
 import { WithdrawChange } from '../source/WithdrawChange';
 import '../source/proposal-workspace.css';
 import './review.css';
@@ -54,7 +54,7 @@ export function PendingReview({
       open={open}
       title={t('panel.pendingChanges')}
       onClose={onClose}
-      className="knowledge-review-dialog"
+      className="knowledge-review-dialog pending-review-dialog"
     >
       {open && snapshot && (
         <PendingBody projectId={projectId} snapshot={snapshot} canApply={canApply} />
@@ -115,7 +115,6 @@ function PendingBody({
   const [words, setWords] = useState('');
   const [family, setFamily] = useState<ChangeFamily | ''>('');
   const [pointed, setPointed] = useState<string | null>(null);
-  const [hovered, setHovered] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [reading, setReading] = useState(false);
   const listRef = useRef<HTMLUListElement>(null);
@@ -133,7 +132,6 @@ function PendingBody({
   const start = Math.min(page * 25, Math.max(0, Math.ceil(filtered.length / 25) - 1) * 25);
   const shown = filtered.slice(start, start + 25);
   const focused = pending.find((s) => s.id === pointed) ?? shown[0];
-  const tracing = pending.find((s) => s.id === hovered) ?? focused;
   useLayoutEffect(() => {
     if (listRef.current) listRef.current.scrollTop = 0;
   }, [start, words, family]);
@@ -145,56 +143,63 @@ function PendingBody({
   if (review.loading) return <p className="field-hint">{t('loading', { ns: 'common' })}</p>;
   if (!pending.length) return <p className="field-hint">{t('review.nothing')}</p>;
   return (
-    <div className="proposal-workspace" data-reading={reading || undefined}>
-      <p className="review-intro">{tr('pendingNote')}</p>
-      {review.changed > 0 && (
-        <p className="form-error" role="status">
-          {tr('selectionChanged', { count: review.changed })}
-        </p>
-      )}
-      <div className="decision-filters">
-        <label className="decision-search">
-          <Search size={15} />
-          <input
-            type="search"
-            aria-label={tr('search')}
-            placeholder={tr('search')}
-            value={words}
-            onChange={(e) => {
-              setWords(e.target.value);
-              setPage(0);
-              setPointed(null);
-            }}
-          />
-        </label>
-        <select
-          value={family}
-          aria-label={tr('allKinds')}
-          onChange={(e) => {
-            setFamily(e.target.value as ChangeFamily | '');
-            setPage(0);
-            setPointed(null);
-          }}
-        >
-          <option value="">{tr('allKinds')}</option>
-          {FAMILIES.map((f) => (
-            <option key={f} value={f}>
-              {t(`review.family.${f}`)}
-            </option>
-          ))}
-        </select>
-      </div>
-      {canApply && (
-        <div className="decision-tools">
-          <button type="button" onClick={() => review.chooseAll(filtered.map((s) => s.id))}>
-            {tr('chooseAll')}
-          </button>
-          <button type="button" onClick={review.chooseNone}>
-            {tr('chooseNone')}
-          </button>
-          <span>{tr('selected', { count: chosen.length })}</span>
+    <div
+      className="proposal-workspace pending-review-workspace"
+      data-reading={reading || undefined}
+    >
+      <div className="pending-review-toolbar">
+        <div className="pending-review-controls">
+          <p className="review-intro">{tr('pendingNote')}</p>
+          {review.changed > 0 && (
+            <p className="form-error" role="status">
+              {tr('selectionChanged', { count: review.changed })}
+            </p>
+          )}
+          <div className="decision-filters">
+            <label className="decision-search">
+              <Search size={15} />
+              <input
+                type="search"
+                aria-label={tr('search')}
+                placeholder={tr('search')}
+                value={words}
+                onChange={(e) => {
+                  setWords(e.target.value);
+                  setPage(0);
+                  setPointed(null);
+                }}
+              />
+            </label>
+            <Select
+              value={family}
+              aria-label={tr('allKinds')}
+              onChange={(e) => {
+                setFamily(e.target.value as ChangeFamily | '');
+                setPage(0);
+                setPointed(null);
+              }}
+            >
+              <option value="">{tr('allKinds')}</option>
+              {FAMILIES.map((f) => (
+                <option key={f} value={f}>
+                  {t(`review.family.${f}`)}
+                </option>
+              ))}
+            </Select>
+          </div>
+          {canApply && (
+            <div className="decision-tools">
+              <button type="button" onClick={() => review.chooseAll(filtered.map((s) => s.id))}>
+                {tr('chooseAll')}
+              </button>
+              <button type="button" onClick={review.chooseNone}>
+                {tr('chooseNone')}
+              </button>
+              <span>{tr('selected', { count: chosen.length })}</span>
+            </div>
+          )}
         </div>
-      )}
+      </div>
       <ReviewWorkbench
         listRef={listRef}
         detailRef={detailRef}
@@ -214,10 +219,6 @@ function PendingBody({
                   )}
                   <button
                     type="button"
-                    onMouseEnter={() => setHovered(set.id)}
-                    onMouseLeave={() => setHovered(null)}
-                    onFocus={() => setHovered(set.id)}
-                    onBlur={() => setHovered(null)}
                     aria-current={focused?.id === set.id ? 'true' : undefined}
                     onClick={() => {
                       setPointed(set.id);
@@ -288,29 +289,25 @@ function PendingBody({
                       <strong>{tr('incoming')}</strong>
                       <p>{describeChange(c, snapshot)}</p>
                       {!!focused.evidence_by_change?.[i]?.length && (
-                        <small>
-                          {tr('evidenceLinks')} · {focused.evidence_by_change[i].join(' · ')}
-                        </small>
+                        <ProposalEvidence
+                          projectId={projectId}
+                          references={focused.evidence_by_change[i]}
+                        />
                       )}
                     </li>
                   ))}
                 </ul>
                 {!!focused.evidence?.length &&
                   !Object.keys(focused.evidence_by_change ?? {}).length && (
-                    <details>
-                      <summary>{tr('evidenceLinks')}</summary>
-                      <ul>
-                        {focused.evidence.map((e) => (
-                          <li key={e}>
-                            <code>{e}</code>
-                          </li>
-                        ))}
-                      </ul>
-                    </details>
+                    <ProposalEvidence projectId={projectId} references={focused.evidence} />
                   )}
                 {canApply && (
-                  <div className="decision-tools">
-                    <button type="button" onClick={() => review.toggle(focused.id)}>
+                  <div className="decision-tools pending-review-actions">
+                    <button
+                      type="button"
+                      className="pending-review-include"
+                      onClick={() => review.toggle(focused.id)}
+                    >
                       {review.isChosen(focused.id)
                         ? tr('undo')
                         : tk('pending.include', { title: focused.title })}
@@ -329,12 +326,6 @@ function PendingBody({
           </>
         }
       />
-      {tracing && (
-        <ReviewConnections
-          snapshot={snapshot}
-          tables={[...new Set(tracing.changes.flatMap((c) => changeTables(c, snapshot)))]}
-        />
-      )}
       {canApply && chosen.length > 0 && (
         <section className="review-draft-details" aria-label={t('review.lands')}>
           <h3>{t('review.version', { from: snapshot.version, to: snapshot.version + 1 })}</h3>

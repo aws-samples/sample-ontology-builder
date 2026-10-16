@@ -144,3 +144,61 @@ test('the status says what each language misses and an editor writes it again', 
   );
   expect(await screen.findByText('번역을 시작했습니다')).toBeInTheDocument();
 });
+
+test('a completed translation with gaps unlocks retry and reports the remaining count', async () => {
+  let posts = 0;
+  const last = {
+    at: '2026-10-16T09:00:00Z',
+    version: 6,
+    written: 0,
+    failed: 2,
+    missing: { en: 2 },
+    error: 'label is required',
+    more: false,
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posts += 1;
+        return Response.json(null, { status: 202 });
+      }
+      return Response.json({
+        ...translations,
+        last: posts ? { ...last, at: `2026-10-16T09:0${posts}:00Z` } : last,
+      });
+    }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TranslationStatus projectId="p1" canEdit />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(await screen.findByRole('button', { name: '빠진 번역 만들기' }));
+  expect(
+    await screen.findByText('번역이 끝났지만 2개가 남았습니다. 다시 시도할 수 있습니다.'),
+  ).toBeVisible();
+  const retry = screen.getByRole('button', { name: '빠진 번역 만들기' });
+  expect(retry).toBeEnabled();
+  await userEvent.click(retry);
+  await waitUntil(() => expect(posts).toBe(2));
+});
+
+test('a translation request failure is shown and can be retried', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === 'POST'
+        ? Response.json({ detail: '작업을 시작하지 못했습니다.' }, { status: 503 })
+        : Response.json(translations),
+    ),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TranslationStatus projectId="p1" canEdit />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(await screen.findByRole('button', { name: '빠진 번역 만들기' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('작업을 시작하지 못했습니다.');
+  expect(screen.getByRole('button', { name: '빠진 번역 만들기' })).toBeEnabled();
+});

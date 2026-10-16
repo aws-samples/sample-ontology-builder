@@ -279,7 +279,8 @@ def test_a_generated_form_missing_a_field_its_item_has_is_still_missing():
     again; one with both is. Synonyms are the model's to give or not."""
     snapshot = knowledge()
     label_only = generated(snapshot, "table", "dw.sales", "en", label="Sales")
-    written, _ = forms.with_generated(snapshot, [label_only])
+    written, dropped = forms.with_generated(snapshot, [label_only])
+    assert dropped == 1 and written == snapshot
     assert ("table", "dw.sales") in {(i.kind, i.id) for i, lang in missing(written, ["en"])}
     assert forms.counts(written, ["en"])["en"]["done"] < len(
         [i for i in forms.items(written) if i.label or i.description or i.synonyms]
@@ -289,6 +290,19 @@ def test_a_generated_form_missing_a_field_its_item_has_is_still_missing():
     )
     written, _ = forms.with_generated(snapshot, [both])
     assert ("table", "dw.sales") not in {(i.kind, i.id) for i, lang in missing(written, ["en"])}
+
+
+def test_an_overlong_generated_name_does_not_replace_a_valid_form():
+    snapshot = knowledge()
+    good = generated(snapshot, "table", "dw.sales", "en", label="Sales", description="Payments")
+    snapshot, _ = forms.with_generated(snapshot, [good])
+    too_long = generated(
+        snapshot, "table", "dw.sales", "en", label="x" * 41, description="New description"
+    )
+    written, dropped = forms.with_generated(snapshot, [too_long])
+    assert dropped == 1
+    assert written == snapshot
+    assert written.tables[0].i18n["en"].label == "Sales"
 
 
 @pytest.mark.parametrize(

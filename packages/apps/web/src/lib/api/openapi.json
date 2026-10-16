@@ -688,6 +688,68 @@
     }
    }
   },
+  "/projects/{project_id}/sources/{source_id}/sample": {
+   "post": {
+    "tags": [
+     "sources"
+    ],
+    "summary": "Table Sample",
+    "description": "Read a raw table sample; the same whole-data boundary as the catalog view.",
+    "operationId": "table_sample_projects__project_id__sources__source_id__sample_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "source_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Source Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TableSampleInput"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TableSample"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/sources/{source_id}/capture": {
    "post": {
     "tags": [
@@ -26460,6 +26522,103 @@
      "scanned_bytes"
     ],
     "title": "TableResult"
+   },
+   "TableSample": {
+    "properties": {
+     "sql": {
+      "type": "string",
+      "title": "Sql"
+     },
+     "columns": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Columns"
+     },
+     "rows": {
+      "items": {
+       "items": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "type": "array"
+      },
+      "type": "array",
+      "title": "Rows"
+     },
+     "types": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Types"
+     },
+     "truncated": {
+      "type": "boolean",
+      "title": "Truncated"
+     },
+     "scanned_bytes": {
+      "type": "integer",
+      "title": "Scanned Bytes"
+     },
+     "billing_known": {
+      "type": "boolean",
+      "title": "Billing Known"
+     },
+     "elapsed_ms": {
+      "type": "integer",
+      "title": "Elapsed Ms"
+     }
+    },
+    "type": "object",
+    "required": [
+     "sql",
+     "columns",
+     "rows",
+     "types",
+     "truncated",
+     "scanned_bytes",
+     "billing_known",
+     "elapsed_ms"
+    ],
+    "title": "TableSample"
+   },
+   "TableSampleInput": {
+    "properties": {
+     "database": {
+      "type": "string",
+      "maxLength": 255,
+      "minLength": 1,
+      "title": "Database"
+     },
+     "table": {
+      "type": "string",
+      "maxLength": 255,
+      "minLength": 1,
+      "title": "Table"
+     },
+     "sql": {
+      "type": "string",
+      "maxLength": 20000,
+      "minLength": 1,
+      "title": "Sql"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "database",
+     "table",
+     "sql"
+    ],
+    "title": "TableSampleInput"
    },
    "TableUpdate": {
     "properties": {

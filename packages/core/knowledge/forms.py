@@ -262,12 +262,24 @@ def clean(kind: Kind, label: str, description: str, synonyms: Iterable[str]) -> 
     return TextForm(label=named, description=said, synonyms=words, origin="generated", basis="-")
 
 
+def generated_error(item: Item, label: str, description: str) -> str:
+    """Reject an incomplete generated form before cleaning can silently empty its name."""
+    if len(label.strip()) > NAME_LENGTH:
+        return f"label must be at most {NAME_LENGTH} characters; shorten the name"
+    if item.label and not label.strip():
+        return "label is required because the base item has a label"
+    if item.description and not description.strip():
+        return "description is required because the base item has a description"
+    return ""
+
+
 def with_generated(
     snapshot: KnowledgeSnapshot, generated: Iterable[Generated]
 ) -> tuple[KnowledgeSnapshot, int]:
     """The snapshot with the forms the model wrote, and how many were dropped: one for an
     item no longer there, or whose words changed since it was asked (its basis: a late
     answer is fenced out), or holding a form a person edited (never written over)."""
+    current_items = {(item.kind, item.id): item for item in items(snapshot)}
     by_item: dict[tuple[str, str], list[Generated]] = {}
     for g in generated:
         by_item.setdefault((g.kind, g.id), []).append(g)
@@ -279,6 +291,8 @@ def with_generated(
             if g.basis != now or g.lang == snapshot.base_language:
                 continue
             if (held := forms.get(g.lang)) is not None and held.origin == "edited":
+                continue
+            if generated_error(current_items[kind, id_], g.label, g.description):
                 continue
             form = clean(kind, g.label, g.description, g.synonyms)
             if form is None:

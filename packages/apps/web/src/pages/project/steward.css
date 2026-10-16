@@ -378,8 +378,15 @@
 }
 
 .answer-assumed .answer-assumed-other {
-  border-color: rgb(var(--teal-rgb) / 50%);
-  color: var(--link);
+  border-color: var(--line);
+  color: var(--muted);
+  background: transparent;
+}
+
+.answer-assumed .answer-assumed-other:hover {
+  border-color: var(--line);
+  color: var(--ink);
+  background: rgb(var(--surface-rgb) / 36%);
 }
 
 .steward-earlier {

@@ -214,25 +214,51 @@
 }
 
 /* Asking from the table: what, by what, when, and the question it makes. */
-.explorer-ask {
-  display: grid;
-  gap: 10px;
-  padding: 14px;
-  border: 1px solid rgb(87 196 216 / 22%);
-  border-radius: var(--radius-md);
-  background:
-    radial-gradient(ellipse at 0% 0%, rgb(87 196 216 / 10%), transparent 60%),
-    rgb(var(--glass-rgb) / 45%);
+.explorer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
-.explorer-ask h4 {
-  display: flex;
-  align-items: center;
+.explorer-actions > .button {
+  flex: none;
+  width: auto;
+  min-height: 34px;
+  padding: 6px 10px;
   gap: 6px;
-  margin: 0;
-  color: var(--link);
   font-size: var(--text-xs);
-  font-weight: 600;
+}
+
+.dialog.explorer-ask-dialog {
+  width: min(880px, calc(100vw - 32px));
+  max-height: calc(100dvh - 40px);
+}
+
+.dialog.explorer-ask-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.explorer-ask-dialog > .dialog-header {
+  flex-shrink: 0;
+}
+
+.explorer-ask {
+  display: grid;
+  gap: 18px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 20px 20px;
+}
+
+.explorer-ask-table {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
 
 .explorer-choice {

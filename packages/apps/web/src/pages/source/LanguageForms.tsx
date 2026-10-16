@@ -14,19 +14,26 @@ import { keys } from '../../lib/query-keys';
 import { useDraft } from './DraftContext';
 import { Field } from './edit-parts';
 import { words } from './knowledge-edits';
+import { LoadError } from '../../components/LoadError';
 
 // An item's words in the knowledge's other languages (knowledge/forms.py): what each holds
 // (translated, written by a person, to check again, none yet), edited beside the base words
 // in the item's own edit dialog, and sent as `form.set` changes in the same draft.
 
 /** The project's knowledge languages and what each holds, read once a version. */
-export function useKnowledgeLanguages(projectId: string | undefined) {
+export function useKnowledgeLanguages(projectId: string | undefined, watchAfter?: string | null) {
   return useQuery({
     queryKey: keys.knowledge.translations(projectId ?? ''),
     queryFn: () => knowledgeApi.translations(projectId!),
     enabled: Boolean(projectId),
     retry: false,
     staleTime: 60_000,
+    refetchInterval: (query) => {
+      if (watchAfter === undefined) return false;
+      const data = query.state.data;
+      const finished = data?.last && data.last.at !== watchAfter && !data.last.more;
+      return finished ? false : 3000;
+    },
   });
 }
 
@@ -171,16 +178,19 @@ export function LanguageForms({
 export function TranslationStatus({ projectId, canEdit }: { projectId: string; canEdit: boolean }) {
   const { t } = useTranslation('knowledge');
   const client = useQueryClient();
-  const found = useKnowledgeLanguages(projectId);
-  const retry = useMutation({
+  const retry = useMutation<null, Error, string | null>({
     mutationFn: () => knowledgeApi.translate(projectId),
     onSuccess: () => client.invalidateQueries({ queryKey: keys.knowledge.all(projectId) }),
   });
+  const found = useKnowledgeLanguages(projectId, retry.isSuccess ? retry.variables : undefined);
   const data = found.data;
   // An answer of another shape (an older API) says nothing about languages.
   if (!data?.languages || data.languages.length < 2 || !data.counts) return null;
   const others = Object.entries(data.counts);
   const missing = others.reduce((n, [, c]) => n + c.missing, 0);
+  const waiting =
+    retry.isPending ||
+    (retry.isSuccess && (!data.last || data.last.at === retry.variables || data.last.more));
   return (
     <div className="translation-status" role="status">
       <Languages size={13} aria-hidden="true" />
@@ -204,12 +214,19 @@ export function TranslationStatus({ projectId, canEdit }: { projectId: string; c
         <button
           type="button"
           className="edit-button"
-          disabled={retry.isPending || retry.isSuccess}
-          onClick={() => retry.mutate()}
+          disabled={waiting}
+          onClick={() => retry.mutate(data.last?.at ?? null)}
         >
           <RefreshCw size={12} aria-hidden="true" />
-          {retry.isSuccess ? t('forms.started') : t('forms.retry')}
+          {waiting ? t('forms.started') : t('forms.retry')}
         </button>
+      )}
+      {retry.isSuccess && !waiting && missing > 0 && (
+        <span className="missing">{t('forms.incomplete', { count: missing })}</span>
+      )}
+      {retry.isError && <LoadError error={retry.error} compact />}
+      {found.isError && (
+        <LoadError error={found.error} onRetry={() => void found.refetch()} compact />
       )}
     </div>
   );

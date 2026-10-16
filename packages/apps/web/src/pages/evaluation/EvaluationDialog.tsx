@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { LoadError } from '../../components/LoadError';
+import { LoaderMark } from '../../components/LoaderMark';
 import {
   evaluationKeys,
   evaluationsApi,
@@ -28,6 +29,16 @@ import { locale } from '../../i18n';
 import './evaluation.css';
 
 const EvaluationRegistration = lazy(() => import('./EvaluationRegistration'));
+
+function EvaluationLoading() {
+  const { t } = useTranslation();
+  return (
+    <div className="evaluation-loading" role="status">
+      <LoaderMark />
+      <span>{t('loading')}</span>
+    </div>
+  );
+}
 
 export type EvaluationContext = {
   projectId: string;
@@ -217,9 +228,9 @@ function EvaluationWorkspace({
           <h3>{t(editor === 'new' ? 'add' : 'editor.editTitle')}</h3>
           <p>{t('editor.intro')}</p>
         </header>
-      ) : tab !== 'register' ? (
+      ) : (
         <p className="field-hint">{t('intro')}</p>
-      ) : null}
+      )}
       {(changes.length > 0 || applies.length > 0) && (
         <p className="evaluation-draft">{t('draft', { count: allChanges.length })}</p>
       )}
@@ -240,7 +251,7 @@ function EvaluationWorkspace({
               {t('registration.start')}
             </button>
           )}
-          {canEdit && tab !== 'register' && (!empty || tab === 'runs') && (
+          {canEdit && tab !== 'register' && !cases.isPending && (!empty || tab === 'runs') && (
             <Button
               variant="secondary"
               onClick={() => {
@@ -254,254 +265,263 @@ function EvaluationWorkspace({
           )}
         </div>
       )}
-      {!editing &&
-        tab === 'cases' &&
-        canEdit &&
-        (changes.length > 0 || applies.length > 0) &&
-        (related.length > 0 ? (
-          <Button variant="secondary" onClick={() => choose(related)}>
-            {t('related', { count: related.length })}
-          </Button>
-        ) : (
-          <p className="field-hint">{t('noRelated')}</p>
-        ))}
-      {tab === 'cases' &&
-        (editor ? (
-          <ReferenceEditor
-            projectId={projectId}
-            key={editor === 'new' ? 'new' : editor.id}
-            current={editor === 'new' ? undefined : editor}
-            seed={
-              editor === 'new'
-                ? {
-                    tables: [...affectedTables],
-                    knowledge_refs: [...affectedRefs],
-                  }
-                : undefined
-            }
-            onCancel={() => setEditor(null)}
-            onSaved={(c) => {
-              setEditor(null);
-              setSelected(
-                (before) =>
-                  new Map(
-                    [
-                      ...before,
-                      [c.id, { id: c.id, revision: c.revision, title: c.title }] as const,
-                    ].slice(0, 200),
-                  ),
-              );
-              setWords('');
-              setCursors(['']);
-            }}
-          />
-        ) : (
-          <>
-            {!empty && !cases.isPending && (
-              <div className="evaluation-list-tools">
-                <label className="evaluation-search">
-                  <Search size={16} />
-                  <input
-                    type="search"
-                    aria-label={t('search')}
-                    placeholder={t('search')}
-                    value={words}
-                    onChange={(e) => {
-                      setWords(e.target.value);
-                      setCursors(['']);
-                    }}
-                  />
-                </label>
-                {(cases.data?.total ?? items.length) > 0 && (
-                  <label className="reference-checkbox">
+      <div className="evaluation-tab-content" data-tab={tab}>
+        {!editing &&
+          tab === 'cases' &&
+          canEdit &&
+          (changes.length > 0 || applies.length > 0) &&
+          (related.length > 0 ? (
+            <Button variant="secondary" onClick={() => choose(related)}>
+              {t('related', { count: related.length })}
+            </Button>
+          ) : (
+            <p className="field-hint">{t('noRelated')}</p>
+          ))}
+        {tab === 'cases' &&
+          (editor ? (
+            <ReferenceEditor
+              projectId={projectId}
+              key={editor === 'new' ? 'new' : editor.id}
+              current={editor === 'new' ? undefined : editor}
+              seed={
+                editor === 'new'
+                  ? {
+                      tables: [...affectedTables],
+                      knowledge_refs: [...affectedRefs],
+                    }
+                  : undefined
+              }
+              onCancel={() => setEditor(null)}
+              onSaved={(c) => {
+                setEditor(null);
+                setSelected(
+                  (before) =>
+                    new Map(
+                      [
+                        ...before,
+                        [c.id, { id: c.id, revision: c.revision, title: c.title }] as const,
+                      ].slice(0, 200),
+                    ),
+                );
+                setWords('');
+                setCursors(['']);
+              }}
+            />
+          ) : (
+            <>
+              {!empty && !cases.isPending && (
+                <div className="evaluation-list-tools">
+                  <label className="evaluation-search">
+                    <Search size={16} />
                     <input
-                      type="checkbox"
-                      checked={archived}
+                      type="search"
+                      aria-label={t('search')}
+                      placeholder={t('search')}
+                      value={words}
                       onChange={(e) => {
-                        setArchived(e.target.checked);
+                        setWords(e.target.value);
                         setCursors(['']);
                       }}
                     />
-                    {t('archived')}
                   </label>
-                )}
-              </div>
-            )}
-            {cases.isError && (
-              <LoadError error={cases.error} onRetry={() => void cases.refetch()} />
-            )}
-            {cases.isPending && (
-              <p className="evaluation-empty" role="status">
-                {t('loading', { ns: 'common' })}
-              </p>
-            )}
-            {empty && (
+                  {(cases.data?.total ?? items.length) > 0 && (
+                    <label className="reference-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={archived}
+                        onChange={(e) => {
+                          setArchived(e.target.checked);
+                          setCursors(['']);
+                        }}
+                      />
+                      {t('archived')}
+                    </label>
+                  )}
+                </div>
+              )}
+              {cases.isError && (
+                <LoadError error={cases.error} onRetry={() => void cases.refetch()} />
+              )}
+              {cases.isPending && <EvaluationLoading />}
+              {empty && (
+                <section className="evaluation-empty-state">
+                  <div className="evaluation-empty-mark">
+                    <ListChecks size={27} aria-hidden="true" />
+                  </div>
+                  <h3>{t('editor.emptyTitle')}</h3>
+                  <p>{t('editor.emptyHint')}</p>
+                  <div className="evaluation-empty-steps" aria-hidden="true">
+                    <span>{t('editor.stepQuestion')}</span>
+                    <ArrowRight size={13} />
+                    <span>{t('editor.stepExpectation')}</span>
+                    <ArrowRight size={13} />
+                    <span>{t('editor.stepCompare')}</span>
+                  </div>
+                  {canEdit && (
+                    <Button onClick={() => setEditor('new')}>
+                      <Plus size={14} aria-hidden="true" />
+                      {t('editor.emptyAction')}
+                    </Button>
+                  )}
+                </section>
+              )}
+              {canEdit && !!items.length && (
+                <div className="evaluation-actions">
+                  <button type="button" onClick={() => choose(shown)}>
+                    {t('choose')}
+                  </button>
+                  <button type="button" onClick={() => setSelected(new Map())}>
+                    {t('clear')}
+                  </button>
+                  <span>{t('selected', { count: chosen.length })}</span>
+                </div>
+              )}
+              <ReferenceCaseList
+                projectId={projectId}
+                items={shown}
+                canEdit={canEdit}
+                selected={new Set(selected.keys())}
+                onPick={pick}
+                onEdit={setEditor}
+                onArchive={(c) => archive.mutate(c)}
+                busy={archive.isPending}
+              />
+              {(cursors.length > 1 || cases.data?.next) && (
+                <nav className="decision-pages" aria-label={t('casePages')}>
+                  <button
+                    type="button"
+                    disabled={cursors.length === 1}
+                    onClick={() => setCursors((old) => old.slice(0, -1))}
+                  >
+                    {t('previous')}
+                  </button>
+                  <span>{cursors.length}</span>
+                  <button
+                    type="button"
+                    disabled={!cases.data?.next}
+                    onClick={() => setCursors((old) => [...old, cases.data!.next!])}
+                  >
+                    {t('next')}
+                  </button>
+                </nav>
+              )}
+              {!empty && !cases.isPending && !cases.isError && !shown.length && (
+                <p>{t('noMatch')}</p>
+              )}
+              {canEdit && (!!items.length || chosen.length > 0) && (
+                <section className="evaluation-launch">
+                  <div className="reference-ranges">
+                    <label>
+                      {t('model')}
+                      <select value={model} onChange={(e) => setModel(e.target.value)}>
+                        <option value="">{t('defaultModel')}</option>
+                        {(options.data?.models ?? []).map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      {t('candidateModel')}
+                      <select value={candidate} onChange={(e) => setCandidate(e.target.value)}>
+                        <option value="">{t('sameModel')}</option>
+                        {(options.data?.models ?? []).map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <label className="reference-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={compare}
+                      onChange={(e) => setCompare(e.target.checked)}
+                    />
+                    {t('compare')}
+                  </label>
+                  <label className="reference-field evaluation-budget">
+                    {t('scanBudget')}
+                    <input
+                      type="number"
+                      min={0.01}
+                      max={100}
+                      step={0.1}
+                      value={scanGiB}
+                      onChange={(e) => setScanGiB(e.target.value)}
+                    />
+                  </label>
+                  <p className="field-hint">{t('live')}</p>
+                  <Button
+                    disabled={
+                      chosen.length === 0 ||
+                      !snapshot ||
+                      start.isPending ||
+                      !(Number(scanGiB) > 0 && Number(scanGiB) <= 100)
+                    }
+                    onClick={() => start.mutate()}
+                  >
+                    {t(start.isPending ? 'starting' : 'run')}
+                  </Button>
+                </section>
+              )}
+              {(start.error ?? archive.error) && (
+                <p role="alert" className="form-error">
+                  {(start.error ?? archive.error)?.message}
+                </p>
+              )}
+            </>
+          ))}
+        {tab === 'runs' && (
+          <>
+            {runs.isError && <LoadError error={runs.error} onRetry={() => void runs.refetch()} />}
+            {runs.isPending && <EvaluationLoading />}
+            {!runs.isPending && !runs.data?.runs.length && !runs.isError && (
               <section className="evaluation-empty-state">
                 <div className="evaluation-empty-mark">
-                  <ListChecks size={27} aria-hidden="true" />
+                  <FlaskConical size={27} aria-hidden="true" />
                 </div>
-                <h3>{t('editor.emptyTitle')}</h3>
-                <p>{t('editor.emptyHint')}</p>
-                <div className="evaluation-empty-steps" aria-hidden="true">
-                  <span>{t('editor.stepQuestion')}</span>
-                  <ArrowRight size={13} />
-                  <span>{t('editor.stepExpectation')}</span>
-                  <ArrowRight size={13} />
-                  <span>{t('editor.stepCompare')}</span>
-                </div>
-                {canEdit && (
-                  <Button onClick={() => setEditor('new')}>
-                    <Plus size={14} aria-hidden="true" />
-                    {t('editor.emptyAction')}
-                  </Button>
-                )}
+                <h3>{t('noRuns')}</h3>
               </section>
             )}
-            {canEdit && !!items.length && (
-              <div className="evaluation-actions">
-                <button type="button" onClick={() => choose(shown)}>
-                  {t('choose')}
-                </button>
-                <button type="button" onClick={() => setSelected(new Map())}>
-                  {t('clear')}
-                </button>
-                <span>{t('selected', { count: chosen.length })}</span>
-              </div>
-            )}
-            <ReferenceCaseList
-              projectId={projectId}
-              items={shown}
-              canEdit={canEdit}
-              selected={new Set(selected.keys())}
-              onPick={pick}
-              onEdit={setEditor}
-              onArchive={(c) => archive.mutate(c)}
-              busy={archive.isPending}
-            />
-            {(cursors.length > 1 || cases.data?.next) && (
-              <nav className="decision-pages" aria-label={t('casePages')}>
+            <div className="evaluation-run-list">
+              {(runs.data?.runs ?? []).map((run) => (
                 <button
+                  key={run.id}
                   type="button"
-                  disabled={cursors.length === 1}
-                  onClick={() => setCursors((old) => old.slice(0, -1))}
+                  aria-label={t('openRun', { id: run.id })}
+                  aria-pressed={runId === run.id}
+                  onClick={() => setRunId(run.id)}
                 >
-                  {t('previous')}
+                  <strong>
+                    {new Date(run.created_at).toLocaleString(locale())} ·{' '}
+                    {t(`status.${run.status}`)}
+                  </strong>
+                  <span>{t('scope', { version: run.base_version, count: run.cases })}</span>
+                  <span>{t('summary', run)}</span>
+                  {run.compare && <span>{t('changes', run)}</span>}
                 </button>
-                <span>{cursors.length}</span>
-                <button
-                  type="button"
-                  disabled={!cases.data?.next}
-                  onClick={() => setCursors((old) => [...old, cases.data!.next!])}
-                >
-                  {t('next')}
-                </button>
-              </nav>
-            )}
-            {!empty && !cases.isPending && !cases.isError && !shown.length && <p>{t('noMatch')}</p>}
-            {canEdit && (!!items.length || chosen.length > 0) && (
-              <section className="evaluation-launch">
-                <div className="reference-ranges">
-                  <label>
-                    {t('model')}
-                    <select value={model} onChange={(e) => setModel(e.target.value)}>
-                      <option value="">{t('defaultModel')}</option>
-                      {(options.data?.models ?? []).map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    {t('candidateModel')}
-                    <select value={candidate} onChange={(e) => setCandidate(e.target.value)}>
-                      <option value="">{t('sameModel')}</option>
-                      {(options.data?.models ?? []).map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-                <label className="reference-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={compare}
-                    onChange={(e) => setCompare(e.target.checked)}
-                  />
-                  {t('compare')}
-                </label>
-                <label className="reference-field evaluation-budget">
-                  {t('scanBudget')}
-                  <input
-                    type="number"
-                    min={0.01}
-                    max={100}
-                    step={0.1}
-                    value={scanGiB}
-                    onChange={(e) => setScanGiB(e.target.value)}
-                  />
-                </label>
-                <p className="field-hint">{t('live')}</p>
-                <Button
-                  disabled={
-                    chosen.length === 0 ||
-                    !snapshot ||
-                    start.isPending ||
-                    !(Number(scanGiB) > 0 && Number(scanGiB) <= 100)
-                  }
-                  onClick={() => start.mutate()}
-                >
-                  {t(start.isPending ? 'starting' : 'run')}
-                </Button>
-              </section>
-            )}
-            {(start.error ?? archive.error) && (
-              <p role="alert" className="form-error">
-                {(start.error ?? archive.error)?.message}
-              </p>
+              ))}
+            </div>
+            {runId && (
+              <EvaluationResults
+                key={runId}
+                projectId={projectId}
+                runId={runId}
+                models={options.data?.models}
+                canEdit={canEdit}
+              />
             )}
           </>
-        ))}
-      {tab === 'runs' && (
-        <>
-          {runs.isError && <LoadError error={runs.error} onRetry={() => void runs.refetch()} />}
-          {!runs.isPending && !runs.data?.runs.length && !runs.isError && <p>{t('noRuns')}</p>}
-          <div className="evaluation-run-list">
-            {(runs.data?.runs ?? []).map((run) => (
-              <button
-                key={run.id}
-                type="button"
-                aria-label={t('openRun', { id: run.id })}
-                aria-pressed={runId === run.id}
-                onClick={() => setRunId(run.id)}
-              >
-                <strong>
-                  {new Date(run.created_at).toLocaleString(locale())} · {t(`status.${run.status}`)}
-                </strong>
-                <span>{t('scope', { version: run.base_version, count: run.cases })}</span>
-                <span>{t('summary', run)}</span>
-                {run.compare && <span>{t('changes', run)}</span>}
-              </button>
-            ))}
-          </div>
-          {runId && (
-            <EvaluationResults
-              key={runId}
-              projectId={projectId}
-              runId={runId}
-              models={options.data?.models}
-              canEdit={canEdit}
-            />
-          )}
-        </>
-      )}
-      {tab === 'register' && canEdit && (
-        <Suspense fallback={<p role="status">{t('starting')}</p>}>
-          <EvaluationRegistration key={projectId} projectId={projectId} />
-        </Suspense>
-      )}
+        )}
+        {tab === 'register' && canEdit && (
+          <Suspense fallback={<EvaluationLoading />}>
+            <EvaluationRegistration key={projectId} projectId={projectId} />
+          </Suspense>
+        )}
+      </div>
     </div>
   );
 }

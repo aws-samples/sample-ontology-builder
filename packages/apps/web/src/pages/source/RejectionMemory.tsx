@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { EyeOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
@@ -8,6 +9,7 @@ import { request } from '../../lib/api';
 import type { components } from '../../lib/api/schema.gen';
 import { keys } from '../../lib/query-keys';
 import { collectionKeys } from '../../lib/document-collections';
+import './rejection-memory.css';
 
 type Rejections = components['schemas']['RejectionList'];
 type Rejection = components['schemas']['ReviewRejection'];
@@ -37,40 +39,69 @@ export function RejectionMemory({ projectId, canEdit }: { projectId: string; can
       void client.invalidateQueries({ queryKey: collectionKeys.all(projectId) });
     },
   });
+  const items = query.data?.pages.flatMap((page) => page.items) ?? [];
   return (
     <>
-      <Button variant="secondary" onClick={() => setOpen(true)}>
+      <button
+        type="button"
+        className="knowledge-version-changes"
+        title={t('rememberedExclusionsHint')}
+        onClick={() => setOpen(true)}
+      >
+        <EyeOff size={14} aria-hidden="true" />
         {t('rememberedExclusions')}
-      </Button>
-      <Dialog open={open} title={t('rememberedExclusions')} onClose={() => setOpen(false)}>
-        <p>{t('exclusionPremises')}</p>
-        <p>{t('forgetExclusionHint')}</p>
-        {query.isPending && <p role="status">{t('loadingConnections')}</p>}
-        {query.error && <LoadError error={query.error} onRetry={() => void query.refetch()} />}
-        <ul className="item-list">
-          {query.data?.pages.flatMap((page) =>
-            page.items.map((item) => (
-              <li key={`${item.scope}:${item.key}`} className="item">
-                <div className="item-body">
-                  <strong>{item.title}</strong>
-                  <p>{item.reason}</p>
-                  <small>{item.by}</small>
+      </button>
+      <Dialog
+        open={open}
+        title={t('rememberedExclusions')}
+        onClose={() => setOpen(false)}
+        className="rejection-memory-dialog"
+      >
+        <div className="rejection-memory-content">
+          <p className="rejection-memory-intro">{t('rememberedExclusionsHint')}</p>
+          {query.isPending && <p role="status">{t('loading', { ns: 'common' })}</p>}
+          {query.error && <LoadError error={query.error} onRetry={() => void query.refetch()} />}
+          {query.isSuccess && !items.length && !query.hasNextPage && (
+            <div className="rejection-memory-empty" role="status">
+              <EyeOff size={24} aria-hidden="true" />
+              <strong>{t('hiddenProposalsEmpty')}</strong>
+              <p>{t('hiddenProposalsEmptyHint')}</p>
+            </div>
+          )}
+          {!!items.length && (
+            <ul className="rejection-memory-list">
+              {items.map((item) => (
+                <li key={`${item.scope}:${item.key}`}>
+                  <div>
+                    <strong>{item.title}</strong>
+                    <p>{item.reason}</p>
+                    <small>{item.by}</small>
+                  </div>
                   {canEdit && (
-                    <Button disabled={forget.isPending} onClick={() => forget.mutate(item)}>
+                    <Button
+                      variant="secondary"
+                      disabled={forget.isPending}
+                      onClick={() => forget.mutate(item)}
+                    >
                       {t('forgetExclusion')}
                     </Button>
                   )}
-                </div>
-              </li>
-            )),
+                </li>
+              ))}
+            </ul>
           )}
-        </ul>
-        {query.hasNextPage && (
-          <Button disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
-            {t('next')}
-          </Button>
-        )}
-        {forget.error && <LoadError error={forget.error} />}
+          {query.hasNextPage && (
+            <Button disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+              {t('next')}
+            </Button>
+          )}
+          {forget.error && <LoadError error={forget.error} />}
+          <details className="rejection-memory-help">
+            <summary>{t('hiddenProposalsHelp')}</summary>
+            <p>{t('exclusionPremises')}</p>
+            <p>{t('forgetExclusionHint')}</p>
+          </details>
+        </div>
       </Dialog>
     </>
   );
