@@ -220,6 +220,10 @@ def test_a_refresh_with_nothing_changed_fetches_only_what_it_had_and_reads_nothi
     site.pages[f"{ORIGIN}/docs/sitemap.xml"] = site.pages[f"{ORIGIN}/docs/sitemap.xml"].replace(
         "</urlset>", f"<url><loc>{ORIGIN}/docs/later/</loc></url></urlset>"
     )
+    # A page rebuilt: other bytes (a script's version), the same reading.
+    site.pages[f"{ORIGIN}/docs/a/"] = site.pages[f"{ORIGIN}/docs/a/"].replace(
+        "<body>", "<body><script src='/app.js?v=2'></script>"
+    )
     found = sources.get("p", found.id)
     found = sources.refresh("p", found.id, found.version, "editor")
     asked = len(site.asked)
@@ -242,6 +246,7 @@ def test_a_refresh_with_nothing_changed_fetches_only_what_it_had_and_reads_nothi
     report = json.loads(service.files.get_json(f"{source_prefix('p', found.id)}/report.json"))
     assert report["refresh"]["new_pages"] == [f"{ORIGIN}/docs/later/"]
     assert report["refresh"]["fetched_again"] == 0
+    assert report["refresh"]["unchanged_by"] == {"hash": found.fetched - 1, "content": 1}
 
 
 def _overview(asked):

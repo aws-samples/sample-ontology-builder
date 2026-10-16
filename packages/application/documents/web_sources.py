@@ -24,6 +24,7 @@ import hashlib
 import json
 import time
 import uuid
+from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -417,8 +418,10 @@ class WebSources:
             frontier = Frontier.from_said(
                 json.loads(self.files.get_json(f"{base}/crawl/frontier.json"))
             )
+            counted = Counter(c.unchanged_by for c in self._rounds(found))
             result.report["refresh"] = {
                 "unchanged": found.unchanged,
+                "unchanged_by": {k or "changed": v for k, v in counted.items()},
                 "fetched_again": found.fetched - found.unchanged,
                 "new_pages": sorted(frontier.new),
             }
