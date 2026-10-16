@@ -1,0 +1,57 @@
+import { expect, test } from '@playwright/test';
+import { showcase } from './showcase';
+
+// The project page's knowledge deck in every language the UI speaks: its cards fit the
+// column the page gives it, whatever a language's labels are, and nothing scrolls sideways.
+
+const NAME = 'e2e sidebar overflow';
+let id = '';
+test.beforeEach(async ({ page, request }) => {
+  const made = await request.post('/api/projects', { data: { name: NAME, description: '' } });
+  id = (await made.json()).id;
+  // Something to check, so that card is drawn with its rows.
+  await showcase(page, id, { review: true });
+});
+test.afterEach(async ({ request }) => {
+  const gone = await request.delete(`/api/projects/${id}`, { data: { confirm: NAME } });
+  expect(gone.ok()).toBe(true);
+});
+
+const shot = process.env.KNORIA_SIDEBAR_SHOTS;
+
+for (const language of ['ko', 'en', 'ja']) {
+  for (const width of [1440, 1280, 1024, 390]) {
+    test(`the knowledge deck does not scroll sideways in ${language} at ${width}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.addInitScript((l) => localStorage.setItem('knoria.language', l), language);
+      await page.goto(`/projects/${id}`);
+      const deck = page.locator('.knowledge-deck');
+      // At 1100px and narrower the deck is folded to one line until asked.
+      if (width <= 1100) await deck.locator('.deck-fold').click();
+      await expect(deck.locator('.deck-check-list button').first()).toBeVisible();
+      await expect(deck.locator('.growth-strands')).toBeVisible();
+      await expect(page.locator('html')).toHaveAttribute('lang', language);
+      if (shot) {
+        await page.screenshot({
+          path: `../../../docs/local/ui-review/en-sidebar/${shot}-${language}-${width}.png`,
+        });
+      }
+      // What sticks out past the deck, named so a failure says where.
+      const outside = await deck.evaluate((el) => {
+        const right = el.getBoundingClientRect().right;
+        return [...el.querySelectorAll('*')]
+          .filter((c) => c.getBoundingClientRect().right > right + 0.5)
+          .map((c) => `${c.tagName.toLowerCase()}.${c.className}`);
+      });
+      expect(outside).toEqual([]);
+      expect(await deck.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+        ),
+      ).toBe(true);
+    });
+  }
+}

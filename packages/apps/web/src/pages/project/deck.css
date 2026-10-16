@@ -2,6 +2,9 @@
 .knowledge-deck {
   position: relative;
   display: grid;
+  /* One track no wider than the column the page gives the deck: without it the track
+     grows to its widest row's one line (a long label in English), past the column. */
+  grid-template-columns: minmax(0, 1fr);
   align-self: start;
   gap: 12px;
   grid-column: 1;
@@ -66,7 +69,7 @@
 
 .deck-figures {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
 }
 
@@ -85,6 +88,7 @@
 .deck-figure small {
   color: var(--muted);
   font-size: var(--text-2xs);
+  overflow-wrap: anywhere;
 }
 
 .deck-later {
@@ -152,6 +156,7 @@
 
 .deck-check {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   padding: 11px 8px 6px 14px;
 }
@@ -164,6 +169,7 @@
 
 .deck-check-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   margin: 0;
   padding: 0;
