@@ -336,7 +336,7 @@ export function KnowledgePanel({
               {checks.map((c) => (
                 <li key={c.label}>
                   <button type="button" onClick={c.open}>
-                    <span>{c.label}</span>
+                    <span title={c.label}>{c.label}</span>
                     <strong>{c.count.toLocaleString(locale())}</strong>
                     <ChevronRight size={14} aria-hidden="true" />
                   </button>
