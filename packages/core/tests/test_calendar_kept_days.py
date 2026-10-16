@@ -206,3 +206,47 @@ def test_the_interpreter_reads_the_definition_alike(asked):
 
     found = differ(snapshot([_visits()]), asked, _rows())
     assert found.kind == "match", found
+
+
+def test_a_value_written_in_another_form_than_the_column_s_lays_every_bucket():
+    """Text is compared as text: '20260724' is no day of a column writing 2026-07-24, so
+    no row is left out and every bucket is the rows'."""
+    assert _days(answered(_asked(_day("!=", "20260724")))) == [21, 22, 23, 24, 25, 26, 27]
+    assert _days(answered(_asked(_day("!=", "2026-07-24")), "compact")) == list(range(21, 28))
+
+
+def test_a_value_no_calendar_has_lays_every_bucket():
+    assert _days(answered(_asked(_day("!=", "2026-02-30")))) == list(range(21, 28))
+
+
+def test_a_figure_s_own_condition_on_the_date_lays_every_bucket():
+    """fig.own: a figure's condition keeps its own rows only; the calendar is the
+    question's, and another figure beside it may count the day (M3)."""
+    own = Measure(
+        table="dw.visits",
+        column="guid",
+        aggregation="count_distinct",
+        label="n",
+        filters=[_day("!=", "2026-07-24")],
+    )
+    asked = _asked().model_copy(update={"measures": [own]})
+    found = answered(asked)
+    assert _days(found) == list(range(21, 28))
+    assert [row[1] for row in found if str(row[0]).startswith("2026-07-24")] == [0]
+
+
+def test_a_time_column_s_condition_lays_every_bucket():
+    """A time compared to a day keeps the day's other moments: the bucket has rows."""
+    visits = table(
+        "dw.hits",
+        [column("hit_at", "timestamp", "time"), column("guid", "string", "identifier")],
+    )
+    asked = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.hits", column="guid", aggregation="count", label="n")],
+        dimensions=[Dimension(table="dw.hits", column="hit_at", label="day", time_grain="day")],
+        filters=[Condition(table="dw.hits", column="hit_at", op="!=", value="2026-07-24")],
+        period=Period(start=date(2026, 7, 21), end=date(2026, 7, 27)),
+    )
+    compiled = compile_plan(snapshot([visits]), asked, today_is=TODAY)
+    assert "off:" not in compiled.explain
