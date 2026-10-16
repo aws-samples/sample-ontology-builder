@@ -1,6 +1,16 @@
 import { expect, test } from '@playwright/test';
 import { showcase } from './showcase';
 
+// Every project made here is deleted after its test: the in-memory API is shared by every
+// spec, and one left behind took the first-project button from the specs after this one.
+const made: { id: string; name: string }[] = [];
+test.afterEach(async ({ request }) => {
+  for (const { id, name } of made.splice(0)) {
+    const gone = await request.delete(`/api/projects/${id}`, { data: { confirm: name } });
+    expect(gone.ok()).toBe(true);
+  }
+});
+
 for (const viewport of [
   { width: 1440, height: 1000 },
   { width: 390, height: 844 },
@@ -10,10 +20,11 @@ for (const viewport of [
     request,
   }) => {
     await page.setViewportSize(viewport);
-    const made = await request.post('/api/projects', {
+    const created = await request.post('/api/projects', {
       data: { name: 'Collection layout test', description: '' },
     });
-    const { id } = await made.json();
+    const { id } = await created.json();
+    made.push({ id, name: 'Collection layout test' });
     const item = {
       id: 'import-ui',
       collection_id: 'collection-ui',
@@ -111,8 +122,9 @@ for (const viewport of [
 
 test('review inbox in the header does not add a page scroll row', async ({ page, request }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  const made = await request.post('/api/projects', { data: { name: 'Header controls' } });
-  const { id } = await made.json();
+  const created = await request.post('/api/projects', { data: { name: 'Header controls' } });
+  const { id } = await created.json();
+  made.push({ id, name: 'Header controls' });
   await showcase(page, id);
   await page.route(`**/api/projects/${id}/knowledge/review/settings`, (route) =>
     route.fulfill({ json: { enabled: true, mode: 'observe' } }),

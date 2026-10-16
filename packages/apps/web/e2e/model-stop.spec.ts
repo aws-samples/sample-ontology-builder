@@ -200,7 +200,14 @@ test('the model picked is sent with the question, and a running question is stop
   await box.press('Enter');
   await expect
     .poll(() => sent.asked)
-    .toEqual([{ question: 'item count', conversation_id: null, model_id: DEEP_MODEL }]);
+    .toEqual([
+      {
+        question: 'item count',
+        conversation_id: null,
+        model_id: DEEP_MODEL,
+        response_language: 'ko',
+      },
+    ]);
 
   // While it runs, the send button stops it.
   const stop = page.getByRole('button', { name: '답 만들기 중지' });

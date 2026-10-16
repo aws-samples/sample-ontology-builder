@@ -2,12 +2,19 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider, type RouteObject } from 'react-router';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import { sideKnowledge } from '../test-knowledge';
 import { routes } from './App';
 import { RouteError } from './RouteError';
 
 afterEach(() => vi.unstubAllGlobals());
+
+// The project page's code, fetched once before the tests: the router loads it lazily, and
+// its first transform here can take longer than a find waits (the page still loading). What
+// these tests read is how a failure is said, not how long the code takes to come.
+beforeAll(async () => {
+  await import('../pages/project/ProjectPage');
+}, 60_000);
 
 const project = { id: 'p1', name: 'analytics', description: '', role: 'owner' };
 const source = {
