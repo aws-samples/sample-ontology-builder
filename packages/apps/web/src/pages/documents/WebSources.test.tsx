@@ -22,6 +22,10 @@ const source = {
   failed_pages: 0,
   measured_usd: 0,
   measured_tokens: 0,
+  refresh: false,
+  unchanged: 0,
+  new_pages: 0,
+  summary_key: '',
   collection_id: '',
   import_id: '',
 } as WebSource;
@@ -113,8 +117,36 @@ test('a source read past its caps says by how much and is imported only with lar
   expect(raise).toHaveBeenCalledWith('p', over, { pages: 5000, tokens: 5_000_000, usd: 90 });
 });
 
-test('an imported source is the collection list own, not listed here again', async () => {
-  show([{ ...source, phase: 'imported' } as WebSource]);
-  expect(await screen.findByRole('button', { name: '웹 사이트 추가' })).toBeVisible();
-  expect(screen.queryByRole('button', { name: /docs\.example\.com/ })).toBeNull();
+test('an imported source is listed with its refresh', async () => {
+  const imported = {
+    ...source,
+    phase: 'imported',
+    refresh: true,
+    unchanged: 3,
+    new_pages: 1,
+  } as WebSource;
+  vi.spyOn(webApi, 'read').mockResolvedValue({ source: imported, preview, report: null });
+  const again = vi
+    .spyOn(webApi, 'refresh')
+    .mockResolvedValue({ source: { ...imported, phase: 'crawling' } });
+  show([imported]);
+  await userEvent.click(await screen.findByRole('button', { name: /docs\.example\.com/ }));
+  expect(await screen.findByText(/같은 페이지 3개/)).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '바뀐 페이지만 다시 가져오기' }));
+  expect(again).toHaveBeenCalledWith('p', imported);
+});
+
+test('an imported source writes its summary and shows it once written', async () => {
+  const imported = { ...source, phase: 'imported', summary_key: 'k' } as WebSource;
+  vi.spyOn(webApi, 'read').mockResolvedValue({ source: imported, preview, report: null });
+  const ask = vi
+    .spyOn(webApi, 'askSummary')
+    .mockResolvedValue({ source: { ...imported, phase: 'summarizing' } });
+  vi.spyOn(webApi, 'summary').mockResolvedValue({ markdown: '# docs.example.com\n\n- A finding' });
+  show([imported]);
+  await userEvent.click(await screen.findByRole('button', { name: /docs\.example\.com/ }));
+  await userEvent.click(await screen.findByRole('button', { name: '사이트 요약 만들기' }));
+  expect(ask).toHaveBeenCalledWith('p', imported);
+  await userEvent.click(screen.getByText('사이트 요약'));
+  expect(await screen.findByText('A finding')).toBeVisible();
 });

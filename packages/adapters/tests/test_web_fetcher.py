@@ -252,3 +252,11 @@ def test_a_cache_only_fetcher_asks_nothing(site, tmp_path):
     assert offline.get(f"http://docs.test:{site}/p/").body == b"kept"
     assert offline.get(f"http://docs.test:{site}/q/").error == "not_cached"
     assert len(_Site.seen) == 1
+
+
+def test_validators_kept_by_the_caller_ask_whether_a_page_changed(site):
+    _Site.routes["/p/"] = (200, {"ETag": '"v1"'}, b"page")
+    fetcher = _fetcher(site)
+    first = fetcher.get(f"http://docs.test:{site}/p/")
+    again = fetcher.get(f"http://docs.test:{site}/p/", validators={"etag": first.headers["etag"]})
+    assert again.status == 304 and again.body == b"" and _Site.seen[1]["if-none-match"] == '"v1"'

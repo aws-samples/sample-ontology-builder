@@ -35,7 +35,7 @@ class _Site:
         self.redirects = redirects or {}
         self.asked: list[str] = []
 
-    def get(self, url: str, *, max_bytes: int | None = None) -> _Response:
+    def get(self, url: str, *, max_bytes: int | None = None, validators=None) -> _Response:
         self.asked.append(url)
         final = self.redirects.get(url, url)
         body = self.pages.get(final)

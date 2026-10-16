@@ -133,3 +133,53 @@ def test_a_web_source_is_added_previewed_and_started_in_the_worker(app, client, 
     listed = client.get(root, headers=as_user("viewer")).json()["sources"]
     assert [s["id"] for s in listed] == [source["id"]]
     assert client.get(f"{root}/web-missing", headers=as_user("viewer")).status_code == 404
+
+
+def test_only_an_imported_web_source_is_fetched_again(app, client, as_user):
+    project = client.post("/projects", json={"name": "Docs"}, headers=as_user("alice")).json()["id"]
+    started = []
+    app.state.collection_starter = SimpleNamespace(
+        start_web=lambda source, mode: started.append(mode)
+    )
+    sources = app.state.web_sources
+    sources.check_url = _refuse_private
+    sources.fetcher_for = lambda scope: _Site()
+    root = f"/projects/{project}/web-sources"
+    source = client.post(
+        root, json={"start_url": f"{ORIGIN}/docs/"}, headers=as_user("alice")
+    ).json()["source"]
+    asked = client.post(
+        f"{root}/{source['id']}/refresh",
+        json={"version": source["version"]},
+        headers=as_user("alice"),
+    )
+    assert asked.status_code == 409 and started == ["web_preview"]
+    found = sources.get(project, source["id"])
+    imported = sources.records.put(found.model_copy(update={"phase": "imported"}), found.version)
+    again = client.post(
+        f"{root}/{source['id']}/refresh",
+        json={"version": imported.version},
+        headers=as_user("alice"),
+    )
+    assert again.status_code == 202 and again.json()["source"]["refresh"] is True
+    assert started == ["web_preview", "web_crawl"]
+
+
+def test_a_summary_is_asked_of_an_imported_source_only(app, client, as_user):
+    project = client.post("/projects", json={"name": "Docs"}, headers=as_user("alice")).json()["id"]
+    app.state.collection_starter = SimpleNamespace(start_web=lambda source, mode: None)
+    sources = app.state.web_sources
+    sources.check_url = _refuse_private
+    root = f"/projects/{project}/web-sources"
+    source = client.post(
+        root, json={"start_url": f"{ORIGIN}/docs/"}, headers=as_user("alice")
+    ).json()["source"]
+    assert (
+        client.post(
+            f"{root}/{source['id']}/summary",
+            json={"version": source["version"]},
+            headers=as_user("alice"),
+        ).status_code
+        == 409
+    )
+    assert client.get(f"{root}/{source['id']}/summary", headers=as_user("alice")).status_code == 404

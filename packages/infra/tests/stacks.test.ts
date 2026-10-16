@@ -13,6 +13,7 @@ import {
   LINK_ROUNDS,
   PUBLISH_ROUNDS,
   WEB_ROUNDS,
+  WEB_SUMMARY_ROUNDS,
   answererContext,
   ocrReader,
   rendererReader,
@@ -1438,10 +1439,21 @@ describe('app', () => {
     );
     const collection = definitions.find((d) => d.StartAt === 'CollectionWork');
     const stages = JSON.stringify(collection);
-    for (const action of ['web_preview', 'web_crawl', 'web_assemble', 'web_confirm', 'web_fail']) {
+    for (const action of [
+      'web_preview',
+      'web_crawl',
+      'web_assemble',
+      'web_confirm',
+      'web_fail',
+      'web_summarize',
+    ]) {
       expect(stages).toContain(`"action":"${action}"`);
     }
     expect(WEB_ROUNDS).toBe(limit('WEB_ROUNDS'));
+    expect(WEB_SUMMARY_ROUNDS).toBe(limit('WEB_SUMMARY_ROUNDS'));
+    expect(WEB_SUMMARY_ROUNDS * limit('WORKER_TIMEOUT_SECONDS')).toBeLessThanOrEqual(
+      limit('COLLECTION_TIMEOUT_SECONDS'),
+    );
     // Every round a whole worker run, and a quarter hour for the import's own stages.
     expect(WEB_ROUNDS * limit('WORKER_TIMEOUT_SECONDS')).toBeLessThanOrEqual(
       limit('COLLECTION_TIMEOUT_SECONDS') - 15 * 60,

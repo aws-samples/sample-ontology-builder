@@ -348,6 +348,7 @@ export default {
       previewed: 'Waiting for sections',
       crawling: 'Importing',
       over_cap: 'Over its caps',
+      summarizing: 'Writing its summary',
       imported: 'Imported as a collection',
       failed: 'Failed',
     },
@@ -371,6 +372,11 @@ export default {
     start: 'Start import',
     overCap:
       'Read, it went over its caps, so nothing was imported ({{reason}}). Measured ${{usd}}, {{tokens}} tokens.',
+    refresh: 'Fetch changed pages again',
+    refreshed:
+      '{{unchanged}} pages unchanged since were not read again; {{fresh}} new pages are reported, not imported.',
+    summarize: 'Write the site summary',
+    summary: 'Site summary',
     raise: 'Raise the caps and import',
     imported: 'Imported as a collection. Its analysis shows in the collection list below.',
     failed: 'Failed: {{error}}',

@@ -20,7 +20,7 @@ import time
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Protocol
 
 from core.web import dedupe, estimate, robots, sitemap
@@ -54,7 +54,13 @@ class Response(Protocol):
 
 
 class Fetcher(Protocol):
-    def get(self, url: str, *, max_bytes: int | None = None) -> Response: ...
+    def get(
+        self,
+        url: str,
+        *,
+        max_bytes: int | None = None,
+        validators: dict[str, str] | None = None,
+    ) -> Response: ...
 
 
 @dataclass
@@ -188,10 +194,26 @@ class Crawled:
 
 
 def _fetch_one(
-    fetcher: Fetcher, discovery: Discovery, url: str, depth: int, rules: tuple[SiteRule, ...]
+    fetcher: Fetcher,
+    discovery: Discovery,
+    url: str,
+    depth: int,
+    rules: tuple[SiteRule, ...],
+    before: Crawled | None = None,
 ) -> Crawled:
     started = time.monotonic()
-    response = fetcher.get(url)
+    if before is None:
+        response = fetcher.get(url)
+    else:
+        response = fetcher.get(
+            url, validators={"etag": before.etag, "last-modified": before.last_modified}
+        )
+        unchanged = response.status == 304 or (
+            response.ok and before.body_sha256 == hashlib.sha256(response.body).hexdigest()
+        )
+        if unchanged and response.error is None:
+            # Not changed since: what was read of it then, not read again.
+            return replace(before, depth=depth, from_cache=True, seconds=time.monotonic() - started)
     done = Crawled(url=url, depth=depth, status=response.status, from_cache=response.from_cache)
     done.final_url = normal(response.final_url) or url
     done.html_bytes = len(response.body)
@@ -235,18 +257,49 @@ class Frontier:
     seen: set[str] = field(default_factory=set)
     # Pages left out when the page cap was reached.
     capped: int = 0
+    # A refresh fetches only the pages it had (`known`); pages in scope it did not have
+    # are reported (`new`), not fetched: a person includes them.
+    known: set[str] | None = None
+    new: set[str] = field(default_factory=set)
 
     @classmethod
-    def of(cls, discovery: Discovery) -> Frontier:
-        return cls([(url, 0) for url in sorted(discovery.pages)], set(discovery.pages))
+    def of(cls, discovery: Discovery, known: set[str] | None = None) -> Frontier:
+        pages = sorted(discovery.pages)
+        if known is None:
+            return cls([(url, 0) for url in pages], set(pages))
+        kept = [url for url in pages if url in known]
+        return cls(
+            [(url, 0) for url in kept],
+            set(kept),
+            known=known,
+            new={u for u in pages if u not in known},
+        )
+
+    def met(self, url: str) -> bool:
+        """Whether a page led to may be fetched (else, in a refresh, a new page)."""
+        if self.known is not None and url not in self.known:
+            self.new.add(url)
+            return False
+        return True
 
     def said(self) -> dict[str, Any]:
-        return {"waiting": self.waiting, "seen": sorted(self.seen), "capped": self.capped}
+        return {
+            "waiting": self.waiting,
+            "seen": sorted(self.seen),
+            "capped": self.capped,
+            "known": sorted(self.known) if self.known is not None else None,
+            "new": sorted(self.new),
+        }
 
     @classmethod
     def from_said(cls, said: dict[str, Any]) -> Frontier:
+        known = said.get("known")
         return cls(
-            [(str(u), int(d)) for u, d in said["waiting"]], set(said["seen"]), said["capped"]
+            [(str(u), int(d)) for u, d in said["waiting"]],
+            set(said["seen"]),
+            said["capped"],
+            set(known) if known is not None else None,
+            set(said.get("new", [])),
         )
 
 
@@ -265,6 +318,7 @@ def crawl_round(
     rules: tuple[SiteRule, ...] = DEFAULT_RULES,
     deadline: float | None = None,
     progress: Callable[[int, int], None] | None = None,
+    before: dict[str, Crawled] | None = None,
 ) -> list[Crawled]:
     """Pages of the frontier fetched and read until it is empty or the deadline (a
     monotonic time) passes, those they lead to added to it (an alias's target, a
@@ -281,7 +335,10 @@ def crawl_round(
             batch = frontier.waiting[: CHUNK if room is None else min(CHUNK, room)]
             del frontier.waiting[: len(batch)]
             for crawled in pool.map(
-                lambda item: _fetch_one(fetcher, discovery, *item, rules), batch
+                lambda item: _fetch_one(
+                    fetcher, discovery, *item, rules, (before or {}).get(item[0])
+                ),
+                batch,
             ):
                 out.append(crawled)
                 if progress:
@@ -299,6 +356,7 @@ def crawl_round(
                         and lead not in frontier.seen
                         and discovery.scope.refusal(lead) is None
                         and discovery.robots.allowed(lead)
+                        and frontier.met(lead)
                     ):
                         frontier.seen.add(lead)
                         frontier.waiting.append((lead, crawled.depth + 1))
@@ -403,6 +461,8 @@ def assemble(
         row = {
             "url": identity,
             "fetched_as": c.url,
+            # Not changed since the crawl before (a refresh): not read again.
+            "unchanged": c.from_cache,
             "title": page.title,
             "tier": tiered.tier,
             "tier_reason": tiered.reason,

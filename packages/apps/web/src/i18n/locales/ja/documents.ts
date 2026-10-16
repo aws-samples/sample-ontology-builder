@@ -339,6 +339,7 @@ export default {
       previewed: 'セクションの選択待ち',
       crawling: '取り込み中',
       over_cap: '上限超過',
+      summarizing: '要約を作成中',
       imported: '資料のまとまりとして取り込み済み',
       failed: '失敗',
     },
@@ -361,6 +362,11 @@ export default {
     start: '取り込みを開始',
     overCap:
       '読んだ結果、上限を超えたため取り込みませんでした({{reason}})。測定 ${{usd}}、{{tokens}}トークン。',
+    refresh: '変わったページだけ取り直す',
+    refreshed:
+      '前回と同じ{{unchanged}}ページは読み直していません。新しい{{fresh}}ページは取り込まずにお知らせします。',
+    summarize: 'サイトの要約を作る',
+    summary: 'サイトの要約',
     raise: '上限を上げて取り込む',
     imported: '資料のまとまりとして取り込みました。下の一覧で分析の進み具合を確認できます。',
     failed: '失敗しました: {{error}}',

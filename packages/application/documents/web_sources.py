@@ -25,13 +25,14 @@ import json
 import time
 import uuid
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
 from application.analysis.deadlines import WEB_ROUND_SECONDS, WEB_ROUNDS
 from application.documents.collections import Collections
-from application.documents.document_store import DocumentFiles
+from application.documents.document_store import DocumentFiles, load_analysis
 from application.documents.web_site import (
     Crawled,
     Fetcher,
@@ -50,7 +51,15 @@ from application.documents.web_store import (
     WebSourceChanged,
     WebSourceRepository,
 )
+from application.documents.web_summary import (
+    SitePage,
+    markdown,
+    section_key,
+    summarize_section,
+    summarize_site,
+)
 from core.documents.bundle import MAX_FILES
+from core.documents.overview import Invoke
 from core.web import estimate, preview
 from core.web.scope import Scope
 from core.web.site_rules import DEFAULT_RULES, SiteRule
@@ -139,12 +148,17 @@ class WebSources:
         tiers: tuple[TierRule, ...] = DEFAULT_TIERS,
         round_seconds: float = ROUND_SECONDS,
         workers: int = WORKERS,
+        # The document overview's call (core.documents.overview.bedrock_overview), which
+        # writes the site's summary from its pages' readings; and the project's language.
+        overview: Invoke | None = None,
+        language_of: Callable[[str], str] = lambda project: "ko",
     ) -> None:
         self.records, self.files, self.collections = records, files, collections
         self.fetcher_for, self.check_url = fetcher_for, check_url
         self.tier_models = tier_models or {"A": "sonnet", "B": "sonnet", "C": None, "D": None}
         self.rules, self.tiers = rules, tiers
         self.round_seconds, self.workers = round_seconds, workers
+        self.overview, self.language_of = overview, language_of
 
     # The record.
 
@@ -230,6 +244,53 @@ class WebSources:
             error="",
         )
 
+    def refresh(self, project: str, id: str, version: int, user: str) -> WebSource:
+        """An imported source fetched again: only the pages it has, each asked whether
+        it changed (its ETag, Last-Modified, then its body's hash), new pages in scope
+        reported, not imported. Its folder is the collection's next import: a page
+        unchanged is the same file, so its document is not read again."""
+        found = self.get(project, id)
+        if found.version != version or found.phase != "imported":
+            raise WebSourceChanged("Only an imported web source is fetched again")
+        if self.collections is not None and found.collection_id:
+            head = self.collections.head(project, found.collection_id)
+            if head.pending_import:
+                current = self.collections.imported(project, head.pending_import)
+                if current.phase in {"uploaded", "preparing", "ready", "analyzing"}:
+                    raise WebSourceChanged("Its collection's import is not finished yet")
+        base = source_prefix(project, id)
+        # What it had: every page read so far, kept as the refresh's "before".
+        had = self._before(found) | {c.url: c for c in self._rounds(found)}
+        self.files.write(
+            f"{base}/crawl/before.json.gz",
+            gzip.compress(json.dumps(round_said(list(had.values()))).encode()),
+            "application/gzip",
+        )
+        return self._put(
+            found,
+            phase="crawling",
+            refresh=True,
+            chosen_by=user,
+            run_token=uuid.uuid4().hex,
+            started_at=datetime.now(UTC),
+            round=0,
+            fetched=0,
+            known=len(had),
+            unchanged=0,
+            new_pages=0,
+            failed_pages=0,
+            error="",
+        )
+
+    def _before(self, found: WebSource) -> dict[str, Crawled]:
+        """The pages a refresh compares with (none for a first crawl)."""
+        if not found.refresh:
+            return {}
+        data = gzip.decompress(
+            self.files.read(f"{source_prefix(found.project_id, found.id)}/crawl/before.json.gz")
+        )
+        return {c.url: c for c in rounds_from(json.loads(data))}
+
     def raise_caps(self, project: str, id: str, version: int, caps: Caps) -> WebSource:
         """An import over its caps, given larger ones: assembled again from the pages
         kept (none fetched again)."""
@@ -286,9 +347,10 @@ class WebSources:
         base = source_prefix(found.project_id, found.id)
         scope = Scope.of(found.start_url, found.sections or None)
         fetcher = self.fetcher_for(scope)
+        before = self._before(found)
         if found.round == 0:
             discovery = discover(fetcher, found.start_url, found.sections or None)
-            frontier = Frontier.of(discovery)
+            frontier = Frontier.of(discovery, set(before) if found.refresh else None)
             self.files.put_json(
                 f"{base}/crawl/discovery.json", json.dumps(discovery_said(discovery))
             )
@@ -308,6 +370,7 @@ class WebSources:
             max_pages=found.caps.pages,
             rules=self.rules,
             deadline=started + self.round_seconds,
+            before=before,
         )
         self.files.write(
             f"{base}/crawl/round-{found.round:04d}.json.gz",
@@ -323,13 +386,20 @@ class WebSources:
             fetched=fetched,
             known=fetched + len(frontier.waiting),
             failed_pages=found.failed_pages + sum(1 for c in batch if c.kind == "failed"),
+            unchanged=found.unchanged + sum(1 for c in batch if c.from_cache),
+            new_pages=len(frontier.new),
         )
         return {"continue": bool(frontier.waiting), "round": found.round + 1}
 
-    def measured(self, report: dict[str, Any], pages: list[dict[str, Any]]) -> dict[str, Any]:
-        """What reading the pages costs as configured: by tier, and in all."""
+    def measured(
+        self, report: dict[str, Any], pages: list[dict[str, Any]], refresh: bool = False
+    ) -> dict[str, Any]:
+        """What reading the pages costs as configured: by tier, and in all (a refresh's,
+        its changed pages alone: an unchanged one is not read again)."""
         unique = [
-            (p["tier"], p["chars"]) for p in pages if not p["duplicate_of"] and p["tier"] != "E"
+            (p["tier"], p["chars"])
+            for p in pages
+            if not p["duplicate_of"] and p["tier"] != "E" and not (refresh and p["unchanged"])
         ]
         cost = estimate.cost(unique, configured_scenario(self.tier_models))
         model_tokens = sum(
@@ -343,7 +413,16 @@ class WebSources:
         base = source_prefix(found.project_id, found.id)
         discovery = discovery_from(json.loads(self.files.get_json(f"{base}/crawl/discovery.json")))
         result = assemble(discovery, self._rounds(found), tiers=self.tiers)
-        spent = self.measured(result.report, result.pages)
+        if found.refresh:
+            frontier = Frontier.from_said(
+                json.loads(self.files.get_json(f"{base}/crawl/frontier.json"))
+            )
+            result.report["refresh"] = {
+                "unchanged": found.unchanged,
+                "fetched_again": found.fetched - found.unchanged,
+                "new_pages": sorted(frontier.new),
+            }
+        spent = self.measured(result.report, result.pages, found.refresh)
         result.report["configured"] = spent
         result.report["seconds"] = round(time.monotonic() - started, 1)
         self.files.put_json(
@@ -398,12 +477,120 @@ class WebSources:
         item = self.collections.confirm(item.project_id, item.id, item.version, [])
         return {"import_id": item.id, "token": item.run_token}
 
+    # The site's summary.
+
+    def ask_summary(self, project: str, id: str, version: int) -> WebSource:
+        """An imported source's summary, written in the worker from its pages' readings
+        once its collection has published them."""
+        found = self.get(project, id)
+        if found.version != version or found.phase != "imported":
+            raise WebSourceChanged("Only an imported web source is summarized")
+        if self.collections is None or not found.collection_id:
+            raise ValueError("The source has no collection yet")
+        head = self.collections.head(project, found.collection_id)
+        if not head.document_ids:
+            raise ValueError("Its collection has published no document yet")
+        return self._put(found, phase="summarizing", run_token=uuid.uuid4().hex)
+
+    def _site_pages(self, found: WebSource) -> list[SitePage]:
+        """Each published page's reading: its summary and statements (no page read)."""
+        assert self.collections is not None
+        head = self.collections.head(found.project_id, found.collection_id)
+        prefix = urlsplit(found.start_url).path
+
+        def one(id: str) -> SitePage | None:
+            document = self.collections.documents.get(found.project_id, id)
+            if document is None or not document.source or not document.analysis_version:
+                return None
+            analysis = load_analysis(self.files, found.project_id, id, document.analysis_version)
+            if analysis is None:
+                return None
+            url = document.source.metadata.get("sourceUrl", "")
+            path = urlsplit(url).path
+            path = path[len(prefix) :] if path.startswith(prefix) else path.lstrip("/")
+            section = "/".join([p for p in path.split("/") if p][:2]) or "/"
+            return SitePage(
+                url=url,
+                title=document.source.title,
+                section=section,
+                summary=analysis.summary,
+                statements=[
+                    (s.kind, s.term, s.text, s.evidence.quote) for s in analysis.statements
+                ],
+            )
+
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            pages = [p for p in pool.map(one, head.document_ids) if p and p.url]
+        return sorted(pages, key=lambda p: p.url)
+
+    def summarize(self, event: dict[str, Any]) -> dict[str, Any]:
+        """A round of the summary: its sections, each from its pages' readings, until
+        the round's time is up; the site from them once all are."""
+        found = self._current(event, "summarizing")
+        if self.overview is None:
+            raise RuntimeError("WebSources: no overview call assembled")
+        started = time.monotonic()
+        base = f"{source_prefix(found.project_id, found.id)}/summary"
+        language = self.language_of(found.project_id)
+        pages = self._site_pages(found)
+        by_section: dict[str, list[SitePage]] = {}
+        for page in pages:
+            by_section.setdefault(page.section, []).append(page)
+        done: dict[str, dict[str, Any]] = {}
+        for name in by_section:
+            try:
+                done[name] = json.loads(
+                    self.files.get_json(f"{base}/sections/{section_key(name)}.json")
+                )
+            except Exception:
+                continue
+        left = [name for name in by_section if name not in done]
+
+        def one(name: str) -> None:
+            if time.monotonic() - started > self.round_seconds:
+                return
+            said = summarize_section(by_section[name], self.overview, language)  # type: ignore[arg-type]
+            self.files.put_json(
+                f"{base}/sections/{section_key(name)}.json", json.dumps(said, ensure_ascii=False)
+            )
+            done[name] = said
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(one, left))
+        round = int(event.get("round", 0)) + 1
+        if len(done) < len(by_section):
+            return {"continue": True, "round": round}
+        sections = [done[name] for name in sorted(by_section, key=lambda n: -len(by_section[n]))]
+        overall = summarize_site(sections, self.overview, language)
+        site = urlsplit(found.start_url).netloc
+        self.files.put_json(
+            f"{base}/summary.json",
+            json.dumps(
+                {"site": overall, "sections": sections, "pages": len(pages)}, ensure_ascii=False
+            ),
+        )
+        key = f"{base}/summary.md"
+        self.files.write(key, markdown(site, overall, sections).encode(), "text/markdown")
+        found = self._current(event, "summarizing")
+        self._put(found, phase="imported", summary_key=key, error="")
+        return {"continue": False, "round": round}
+
+    def summary(self, project: str, id: str) -> str:
+        found = self.get(project, id)
+        if not found.summary_key:
+            raise LookupError("No summary yet")
+        return self.files.read(found.summary_key).decode()
+
     def fail(self, event: dict[str, Any]) -> None:
         found = self.records.get(event["project_id"], event["web_source_id"])
         if found is None or found.run_token != event.get("token"):
             return
         error = event.get("error")
         said = error if isinstance(error, str) else json.dumps(error, ensure_ascii=False)
+        if found.phase == "summarizing":
+            # Its summary failed: it stays imported, said why.
+            self._put(found, phase="imported", error=said[:1000])
+            return
         if found.phase == "imported":
             # A stage of the collection's import failed: the import says so, as one a
             # person uploaded would (the source itself is imported).

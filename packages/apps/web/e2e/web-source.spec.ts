@@ -35,6 +35,10 @@ test('a website is found, its sections chosen with caps, and its import started'
     failed_pages: 0,
     measured_usd: 0,
     measured_tokens: 0,
+    refresh: false,
+    unchanged: 0,
+    new_pages: 0,
+    summary_key: '',
     collection_id: '',
     import_id: '',
   };

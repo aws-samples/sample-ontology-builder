@@ -1,6 +1,7 @@
 import { request } from './api';
 
-export type WebPhase = 'previewing' | 'previewed' | 'crawling' | 'over_cap' | 'imported' | 'failed';
+export type WebPhase =
+  'previewing' | 'previewed' | 'crawling' | 'over_cap' | 'imported' | 'summarizing' | 'failed';
 export type WebCaps = { pages: number; tokens: number; usd: number };
 export type WebSource = {
   id: string;
@@ -19,6 +20,10 @@ export type WebSource = {
   failed_pages: number;
   measured_usd: number;
   measured_tokens: number;
+  refresh: boolean;
+  unchanged: number;
+  new_pages: number;
+  summary_key: string;
   collection_id: string;
   import_id: string;
 };
@@ -64,6 +69,16 @@ export const webApi = {
       caps,
       confirm: true,
     }),
+  refresh: (p: string, source: WebSource) =>
+    post<{ source: WebSource }>(`${root(p)}/${encodeURIComponent(source.id)}/refresh`, {
+      version: source.version,
+    }),
+  askSummary: (p: string, source: WebSource) =>
+    post<{ source: WebSource }>(`${root(p)}/${encodeURIComponent(source.id)}/summary`, {
+      version: source.version,
+    }),
+  summary: (p: string, id: string) =>
+    request<{ markdown: string }>(`${root(p)}/${encodeURIComponent(id)}/summary`),
   raiseCaps: (p: string, source: WebSource, caps: WebCaps) =>
     post<{ source: WebSource }>(`${root(p)}/${encodeURIComponent(source.id)}/caps`, {
       version: source.version,
@@ -73,7 +88,7 @@ export const webApi = {
 
 /** Whether the worker is still at it: polled until it is not. */
 export const webWorking = (source?: WebSource) =>
-  !!source && ['previewing', 'crawling'].includes(source.phase);
+  !!source && ['previewing', 'crawling', 'summarizing'].includes(source.phase);
 
 /** The pages of the sections chosen (none chosen: all of them). */
 export function chosenPages(preview: WebPreview, chosen: string[]): number {

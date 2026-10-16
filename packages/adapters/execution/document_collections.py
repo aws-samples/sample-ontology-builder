@@ -9,7 +9,7 @@ import boto3
 RUNS_AS = {"StepFunctionsCollectionStarter": ("api",)}
 
 # The modes of a web source's run of the collection state machine (infra: CollectionMode).
-WEB_MODES = {"web_preview", "web_crawl", "web_assemble"}
+WEB_MODES = {"web_preview", "web_crawl", "web_assemble", "web_summary"}
 
 
 class StepFunctionsCollectionStarter:
@@ -89,6 +89,10 @@ class InlineCollectionStarter:
                 try:
                     if mode == "web_preview":
                         sources.preview(event)
+                        return
+                    if mode == "web_summary":
+                        while sources.summarize(event)["continue"]:
+                            pass
                         return
                     if mode == "web_crawl":
                         while sources.crawl(event)["continue"]:

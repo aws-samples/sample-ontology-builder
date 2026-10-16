@@ -131,6 +131,56 @@ def start(
     return {"source": source.model_dump(mode="json")}
 
 
+class Refresh(BaseModel):
+    version: int = Field(ge=1)
+
+
+@router.post("/{source_id}/refresh", status_code=202)
+def refresh(
+    request: Request,
+    project_id: str,
+    source_id: str,
+    body: Refresh,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+) -> dict[str, Any]:
+    """An imported site fetched again: only its pages, each asked whether it changed;
+    one unchanged is not read again, new pages in scope are reported, not imported."""
+    require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
+    source = call(service(request).refresh, project_id, source_id, body.version, principal.sub)
+    launch(request, source, "web_crawl")
+    return {"source": source.model_dump(mode="json")}
+
+
+@router.post("/{source_id}/summary", status_code=202)
+def ask_summary(
+    request: Request,
+    project_id: str,
+    source_id: str,
+    body: Refresh,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+) -> dict[str, Any]:
+    """The site's summary, written in the worker from its pages' readings (no page is
+    read again), each finding with links to the pages it rests on."""
+    require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
+    source = call(service(request).ask_summary, project_id, source_id, body.version)
+    launch(request, source, "web_summary")
+    return {"source": source.model_dump(mode="json")}
+
+
+@router.get("/{source_id}/summary")
+def read_summary(
+    request: Request,
+    project_id: str,
+    source_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+) -> dict[str, Any]:
+    require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
+    return {"markdown": call(service(request).summary, project_id, source_id)}
+
+
 @router.post("/{source_id}/caps", status_code=202)
 def raise_caps(
     request: Request,

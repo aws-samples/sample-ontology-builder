@@ -301,6 +301,10 @@ def _web_sources() -> WebSources:
         lambda scope: site_fetcher(scope.origin, settings.web_source_per_second),
         check_url=check_public,
         tier_models=tier_readings(settings.llm_model_id, settings.document_tier_models),
+        overview=overview_with_bedrock(settings.llm_model_id),
+        language_of=lambda project_id: knowledge_languages(
+            DynamoProjectRepository(settings.table_name), project_id
+        )[0],
     )
 
 
@@ -1242,6 +1246,7 @@ ACTIONS = {
     "web_crawl": lambda: _web_sources().crawl,
     "web_assemble": lambda: _web_sources().assemble,
     "web_confirm": lambda: _web_sources().confirm,
+    "web_summarize": lambda: _web_sources().summarize,
     "web_fail": lambda: _web_fail,
     "document_queue_claim": lambda: _queue_claim,
     "document_queue_done": lambda: _queue_done,

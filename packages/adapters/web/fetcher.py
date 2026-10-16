@@ -342,9 +342,17 @@ class Fetcher:
 
     # A fetch.
 
-    def get(self, url: str, *, max_bytes: int | None = None) -> Fetched:
+    def get(
+        self,
+        url: str,
+        *,
+        max_bytes: int | None = None,
+        validators: dict[str, str] | None = None,
+    ) -> Fetched:
         """The URL's response after its redirects; `error` says why when there is none
-        (refused by the guard, too many redirects, failed after the retries)."""
+        (refused by the guard, too many redirects, failed after the retries).
+        `validators` (an earlier response's etag and last-modified, kept by the caller)
+        ask whether it changed: unchanged, the answer is a 304 with no body."""
         started = time.monotonic()
         bound = max_bytes or self.max_bytes
         cached = self._cached(url)
@@ -362,11 +370,12 @@ class Fetcher:
         try:
             for hop in range(self.max_redirects + 1):
                 asked = dict(base)
-                if cached is not None and current == url:
-                    if cached.headers.get("etag"):
-                        asked["If-None-Match"] = cached.headers["etag"]
-                    if cached.headers.get("last-modified"):
-                        asked["If-Modified-Since"] = cached.headers["last-modified"]
+                known = cached.headers if cached is not None else (validators or {})
+                if current == url:
+                    if known.get("etag"):
+                        asked["If-None-Match"] = known["etag"]
+                    if known.get("last-modified"):
+                        asked["If-Modified-Since"] = known["last-modified"]
                 for attempt in range(self.retries + 1):
                     attempts += 1
                     try:
