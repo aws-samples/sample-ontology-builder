@@ -852,6 +852,7 @@ dependencies = [
     { name = "boto3" },
     { name = "knoria-application" },
     { name = "knoria-core" },
+    { name = "urllib3" },
 ]
 
 [package.metadata]
@@ -859,6 +860,7 @@ requires-dist = [
     { name = "boto3", specifier = ">=1.43.100" },
     { name = "knoria-application", editable = "packages/application" },
     { name = "knoria-core", editable = "packages/core" },
+    { name = "urllib3", specifier = ">=2.5" },
 ]
 
 [[package]]
@@ -956,6 +958,7 @@ dependencies = [
     { name = "boto3" },
     { name = "cramjam" },
     { name = "ijson" },
+    { name = "lxml" },
     { name = "openpyxl" },
     { name = "pypdf" },
     { name = "pypdfium2" },
@@ -976,6 +979,7 @@ requires-dist = [
     { name = "boto3", specifier = ">=1.43.100" },
     { name = "cramjam", specifier = ">=2.13.0" },
     { name = "ijson", specifier = ">=3.4" },
+    { name = "lxml", specifier = ">=6.1" },
     { name = "openpyxl", specifier = ">=3.1.5" },
     { name = "pypdf", specifier = ">=6.19.0" },
     { name = "pypdfium2", specifier = ">=5.13.0" },

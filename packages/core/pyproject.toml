@@ -7,6 +7,8 @@ dependencies = [
     "boto3>=1.43.100",
     "cramjam>=2.13.0",
     "ijson>=3.4",
+    # HTML as a tree (a web page's content, its menu): already python-docx's dependency.
+    "lxml>=6.1",
     "openpyxl>=3.1.5",
     "pypdf>=6.19.0",
     "pyyaml>=6.0.3",

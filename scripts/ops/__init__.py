@@ -12,6 +12,7 @@ script, knoria_ops is that module, and a test's stand-in for one of them is the 
     stack       live-env, cost, csp-reports, index-pending, hold-conversations,
                 vectors-backfill, vectors-smoke
     leftovers   leftovers, delete-leftovers
+    web         web-probe
 """
 
 import argparse

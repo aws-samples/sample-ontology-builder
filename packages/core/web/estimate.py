@@ -1,0 +1,152 @@
+"""What a web source would cost to read, before and after it is fetched: tokens at four
+characters each, model calls at one a section (core.documents.prepare's
+MAX_SECTION_CHARS), and the price under each scenario's model and depth per tier.
+
+The prices are docs/web-sources/STRATEGY.md §0's (per million tokens). The depth of a
+reading is its output tokens per input token: a full reading (tier A, definitions,
+conditions, figures and relations) writes about twice what it reads (STRATEGY.md §5's
+6-8M out for 3.4M in), a summary with its key statements about a third. Every call also
+sends the fixed prompt (system prompt, schema, project knowledge), read from the prompt
+cache after the first call."""
+
+from dataclasses import asdict, dataclass, field
+from math import ceil
+
+from core.documents.prepare import MAX_SECTION_CHARS
+
+CHARS_PER_TOKEN = 4
+# Before a page is fetched its length is unknown: STRATEGY.md §0's mean source page.
+ASSUMED_PAGE_CHARS = 4800
+
+
+@dataclass(frozen=True)
+class Price:
+    input: float
+    output: float
+    cache_read: float
+
+
+PRICES = {
+    "sonnet": Price(input=2.20, output=11.0, cache_read=0.11),
+    "haiku": Price(input=0.11, output=0.55, cache_read=0.011),
+}
+
+
+@dataclass(frozen=True)
+class Reading:
+    """How a tier's pages are read: by which model and how deep, or by code (None)."""
+
+    model: str | None
+    output_per_input: float = 0.0
+
+
+FULL = 2.0
+SUMMARY = 0.33
+
+
+@dataclass(frozen=True)
+class Scenario:
+    name: str
+    tiers: dict[str, Reading]
+
+
+SCENARIOS = (
+    Scenario("all_sonnet_full", {t: Reading("sonnet", FULL) for t in "ABCDE"}),
+    Scenario(
+        "tiered",
+        {
+            "A": Reading("sonnet", FULL),
+            "B": Reading("haiku", SUMMARY),
+            "C": Reading(None),
+            "D": Reading(None),
+            "E": Reading(None),
+        },
+    ),
+)
+
+
+@dataclass(frozen=True)
+class Assumptions:
+    prompt_tokens_per_call: int = 6000
+    concurrency: int = 8
+    seconds_per_call: float = 20.0
+    fetch_per_second: float = 3.0
+
+
+DEFAULT = Assumptions()
+
+
+def tokens(chars: int) -> int:
+    return ceil(chars / CHARS_PER_TOKEN)
+
+
+def calls(chars: int) -> int:
+    return max(1, ceil(chars / MAX_SECTION_CHARS))
+
+
+@dataclass
+class Cost:
+    scenario: str
+    calls: int = 0
+    input_tokens: int = 0
+    prompt_cache_tokens: int = 0
+    output_tokens: int = 0
+    dollars: float = 0.0
+    hours: float = 0.0
+    by_tier: dict[str, dict[str, float]] = field(default_factory=dict)
+
+
+def cost(pages: list[tuple[str, int]], scenario: Scenario, assume: Assumptions = DEFAULT) -> Cost:
+    """The cost of reading `pages` (tier, Markdown characters) the scenario's way."""
+    out = Cost(scenario.name)
+    for tier, chars in pages:
+        reading = scenario.tiers.get(tier, Reading(None))
+        row = out.by_tier.setdefault(tier, {"pages": 0, "calls": 0, "dollars": 0.0})
+        row["pages"] += 1
+        if reading.model is None:
+            continue
+        price = PRICES[reading.model]
+        made = calls(chars)
+        read = tokens(chars)
+        written = ceil(read * reading.output_per_input)
+        cached = made * assume.prompt_tokens_per_call
+        dollars = (
+            read * price.input + cached * price.cache_read + written * price.output
+        ) / 1_000_000
+        out.calls += made
+        out.input_tokens += read
+        out.prompt_cache_tokens += cached
+        out.output_tokens += written
+        out.dollars += dollars
+        row["calls"] += made
+        row["dollars"] += dollars
+    out.dollars = round(out.dollars, 2)
+    for row in out.by_tier.values():
+        row["dollars"] = round(row["dollars"], 2)
+    out.hours = round(out.calls * assume.seconds_per_call / assume.concurrency / 3600, 2)
+    return out
+
+
+def costs(pages: list[tuple[str, int]], assume: Assumptions = DEFAULT) -> list[Cost]:
+    return [cost(pages, s, assume) for s in SCENARIOS]
+
+
+def assumptions_said(assume: Assumptions = DEFAULT) -> dict[str, object]:
+    return {
+        **asdict(assume),
+        "chars_per_token": CHARS_PER_TOKEN,
+        "section_chars": MAX_SECTION_CHARS,
+        "assumed_page_chars_before_fetch": ASSUMED_PAGE_CHARS,
+        "prices_per_million": {k: asdict(v) for k, v in PRICES.items()},
+        "scenarios": {s.name: {t: asdict(r) for t, r in s.tiers.items()} for s in SCENARIOS},
+    }
+
+
+def percentiles(values: list[int], points: tuple[int, ...] = (50, 90, 99)) -> dict[str, int]:
+    """Nearest-rank percentiles, and the largest."""
+    if not values:
+        return {**{f"p{p}": 0 for p in points}, "max": 0}
+    ordered = sorted(values)
+    said = {f"p{p}": ordered[max(0, ceil(p / 100 * len(ordered)) - 1)] for p in points}
+    said["max"] = ordered[-1]
+    return said

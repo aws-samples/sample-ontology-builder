@@ -7,16 +7,14 @@ service to become text: `Prepared.unread` names those segments, and the pipeline
 fills them in.
 """
 
-import html
 import io
 import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from html.parser import HTMLParser
-from typing import ClassVar
 
 from core.documents import markdown
+from core.documents.html_markdown import markdown_of, markdown_table
 from core.documents.layout import pdf_blocks
 from core.documents.model import Segment
 
@@ -93,7 +91,9 @@ def prepare(
 
         return read_spreadsheet(data)
     if media_type == "text/html":
-        return _sections(_html(data.decode("utf-8", errors="replace")))
+        # Headings past the third are kept at it: a section starts at each (_sections).
+        text = data.decode("utf-8", errors="replace")
+        return _sections(markdown_of(text, max_heading=3))
     if media_type == "text/markdown":
         return _markdown(data.decode("utf-8-sig", errors="replace"))
     if media_type == "text/plain":
@@ -242,18 +242,7 @@ def _cut(text: str) -> list[str]:
     return pieces
 
 
-def _table(rows: list[list[str]]) -> str:
-    rows = [
-        [(cell or "").replace("|", "\\|").replace("\n", " ").strip() for cell in r] for r in rows
-    ]
-    rows = [r for r in rows if any(r)]
-    if not rows:
-        return ""
-    width = max(len(r) for r in rows)
-    rows = [r + [""] * (width - len(r)) for r in rows]
-    lines = ["| " + " | ".join(rows[0]) + " |", "|" + " --- |" * width]
-    lines += ["| " + " | ".join(r) + " |" for r in rows[1:]]
-    return "\n".join(lines)
+_table = markdown_table
 
 
 def _docx(data: bytes) -> str:
@@ -312,44 +301,3 @@ def _pptx(data: bytes) -> Prepared:
     if not segments:
         raise UnsupportedDocument("슬라이드가 없습니다.")
     return Prepared(segments=segments)
-
-
-class _Markdown(HTMLParser):
-    """HTML as markdown enough to read and cite: headings, paragraphs, list items, cells."""
-
-    _BLOCKS: ClassVar = {"p", "div", "section", "article", "br", "li", "tr", "table", "ul", "ol"}
-    _SKIP: ClassVar = {"script", "style", "noscript", "head"}
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.parts: list[str] = []
-        self._skip = 0
-
-    def handle_starttag(self, tag: str, attrs) -> None:
-        if tag in self._SKIP:
-            self._skip += 1
-        elif re.fullmatch(r"h[1-6]", tag):
-            self.parts.append("\n\n" + "#" * min(int(tag[1]), 3) + " ")
-        elif tag == "li":
-            self.parts.append("\n- ")
-        elif tag in {"td", "th"}:
-            self.parts.append(" | ")
-        elif tag in self._BLOCKS:
-            self.parts.append("\n\n" if tag != "tr" else "\n")
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag in self._SKIP:
-            self._skip = max(0, self._skip - 1)
-        elif re.fullmatch(r"h[1-6]", tag):
-            self.parts.append("\n\n")
-
-    def handle_data(self, data: str) -> None:
-        if not self._skip:
-            self.parts.append(re.sub(r"\s+", " ", data))
-
-
-def _html(text: str) -> str:
-    parser = _Markdown()
-    parser.feed(text)
-    body = html.unescape("".join(parser.parts))
-    return "\n".join(line.strip() for line in body.split("\n"))
