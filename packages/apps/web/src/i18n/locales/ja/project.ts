@@ -62,6 +62,7 @@ export default {
     seeDifferently: '別の意味です',
     discussSeed: '「{{term}}」はこう解釈すべきです: ',
     cannotAnswer: '現在のナレッジでは回答できません。',
+    internalError: 'この質問の計算中に内部エラーが発生しました。エラーは記録されています。',
     failed: '回答を作成できませんでした。{{error}}',
     stopped: '中止しました',
     stoppedNote: 'この質問は回答の作成前に中止しました。',

@@ -221,11 +221,12 @@ class _Compile:
 
 
 # The plan's own mistake on a spec (plan.crash, plan.render_mismatch): said, and a later
-# path tries; for a construct only the plan answers (plan_only.py), none does.
+# path tries; for a construct only the plan answers (plan_only.py), none does, and these
+# words are the answer: an internal error, kept with the question (answer.plan_crash). Not
+# a reason of the question's own (2026-10-16: a code set's crash was said to be "a count
+# per period bucket", the one construct the words were first written for).
 _PLAN_FAILED = "이 질문의 계산을 만드는 중 오류가 나 이 경로로 답하지 못했습니다."
-_ROUTED_CRASH = (
-    "이 계산은 지금 만들 수 없습니다. 기간 버킷마다 세는 계산이라 다른 방식으로 답하지 않습니다."
-)
+_PLAN_CRASHED = "이 질문을 계산하는 중 내부 오류가 났습니다. 오류는 기록되었습니다."
 
 
 def _compiled(
@@ -262,7 +263,7 @@ def _compiled(
 
 
 def _failed(code: str, spec: QuerySpec, crash: PlanCrash | None = None) -> _Compile:
-    said = _ROUTED_CRASH if plan_only(spec) else _PLAN_FAILED
+    said = _PLAN_CRASHED if plan_only(spec) else _PLAN_FAILED
     return _Compile(told=said, said=said, refusal=_refusal(code, {}), ended=True, crash=crash)
 
 

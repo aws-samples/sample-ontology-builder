@@ -64,6 +64,8 @@ export default {
     seeDifferently: 'It means something else',
     discussSeed: '“{{term}}” should be read like this: ',
     cannotAnswer: 'The current knowledge cannot answer this.',
+    internalError:
+      'An internal error occurred while computing this question. It has been recorded.',
     failed: 'Could not make an answer. {{error}}',
     stopped: 'Stopped',
     stoppedNote: 'This question was stopped before its answer was made.',

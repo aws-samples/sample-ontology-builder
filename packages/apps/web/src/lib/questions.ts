@@ -97,6 +97,8 @@ export type Answer = {
   /** How the spec read the question, in the reader's words (the server's shown_reason). */
   reason_shown?: string;
   message: string;
+  /** Why it was not answered, coded (core/query/refusals.py); none when it was. */
+  refusal?: { code: string; params?: Record<string, unknown> } | null;
   clarification: Clarification | null;
   knowledge_version: number;
   elapsed_ms: Record<string, number>;

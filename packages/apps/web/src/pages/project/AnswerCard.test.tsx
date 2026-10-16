@@ -131,6 +131,41 @@ test('a question no path answered lists each path and why', () => {
   expect(screen.getByText('데이터 없음')).toBeInTheDocument();
 });
 
+test("the plan's own mistake is said as an internal error, kept, in the reader's language", async () => {
+  // The server's words were once a reason of another question's ("a count per period
+  // bucket"); the code says what happened, whatever the words.
+  const crashed = question({
+    status: 'not_answerable',
+    error:
+      '이 계산은 지금 만들 수 없습니다. 기간 버킷마다 세는 계산이라 다른 방식으로 답하지 않습니다.',
+    answer: {
+      ...answer,
+      status: 'not_answerable',
+      engine: 'queryspec',
+      fallthrough: [],
+      refusal: { code: 'plan.crash', params: {} },
+    },
+  });
+  const { rerender } = render(<AnswerCard question={crashed} />);
+  expect(
+    screen.getByText('이 질문을 계산하는 중 내부 오류가 났습니다. 오류는 기록되었습니다.'),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/버킷/)).not.toBeInTheDocument();
+  await i18n.changeLanguage('en');
+  rerender(<AnswerCard question={crashed} />);
+  expect(
+    screen.getByText(
+      'An internal error occurred while computing this question. It has been recorded.',
+    ),
+  ).toBeInTheDocument();
+  await i18n.changeLanguage('ja');
+  rerender(<AnswerCard question={crashed} />);
+  expect(
+    screen.getByText('この質問の計算中に内部エラーが発生しました。エラーは記録されています。'),
+  ).toBeInTheDocument();
+  await i18n.changeLanguage('ko');
+});
+
 test('a reply to a greeting is said as prose, not a card, and its suggestions ask', async () => {
   const { default: userEvent } = await import('@testing-library/user-event');
   const asked: string[] = [];

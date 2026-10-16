@@ -619,6 +619,9 @@ function DocumentsSay({ evidence }: { evidence: DocumentEvidence[] }) {
  * reply, a question asked back, a refusal, a failure), is said in the conversation as
  * prose, as a person would.
  */
+/** The refusal codes of the plan's own mistake on a question (core/query/answer.py). */
+const PLAN_MISTAKES = new Set(['plan.crash', 'plan.render_mismatch']);
+
 export function inCard(question: Question): boolean {
   return question.status === 'answered' && Boolean(question.answer);
 }
@@ -685,8 +688,12 @@ export function AnswerCard({
   if (question.status === 'running' && !seenRunning) setSeenRunning(true);
   const arrived = seenRunning && question.status !== 'running';
   const card = inCard(question);
-  const problem =
-    question.status === 'not_answerable'
+  // The plan's own mistake (core/query/answer.py _PLAN_CRASHED) is said as what it is, in
+  // the reader's language: an internal error, kept with the question.
+  const crashed = PLAN_MISTAKES.has(answer?.refusal?.code ?? '');
+  const problem = crashed
+    ? t('answer.internalError')
+    : question.status === 'not_answerable'
       ? jobError(question.error) || t('answer.cannotAnswer')
       : t('answer.failed', { error: jobError(question.error) });
   // The words a reply in words alone says: what follows them comes in once they have.
