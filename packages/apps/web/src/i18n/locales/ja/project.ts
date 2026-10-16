@@ -253,7 +253,8 @@ export default {
     openSources: 'ソースを見る',
     sources: 'ソース',
     toCheck: '確認すること',
-    foldCheck: '確認すること {{count}}',
+    foldCheck: '確認する分野 {{count}}件',
+    checkCategories: '{{count}}分野',
   },
   review: {
     nothing: '今レビューするものはありません。',

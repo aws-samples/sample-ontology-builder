@@ -93,6 +93,7 @@ from core.knowledge.verify import (
 from core.source_context.model import ContextError, Revision
 from core.source_context.project import apply_context, enrich_catalog
 from core.sources.catalog import Catalog, Table
+from core.sources.value_definitions import defined_code
 from core.stopping import Stopped
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -390,7 +391,7 @@ class Pipeline:
                     filters,
                     # Every link query reads all its rows (a sketch, a lookup): a cut one fails.
                     report.query(every_row(reads.factory(self.query_factory)(source, consume))),
-                    markers=self._markers(run.project_id, run.source_id),
+                    markers=self._markers(run.project_id, run.source_id, catalog),
                     provided=structural_links(source, self.artifacts, profiles),
                 )
         except RoundPaused:
@@ -430,22 +431,35 @@ class Pipeline:
             counts[rel.status] = counts.get(rel.status, 0) + 1
         return {"relationships": counts, "continue": False, "round": round_}
 
-    def _markers(self, project_id: str, source_id: str) -> Markers:
+    def _markers(self, project_id: str, source_id: str, catalog: Catalog) -> Markers:
         """Each column's "no value" markers the knowledge in force knows for the source:
         the one a person confirmed and the one an analysis proposed."""
         active = self.knowledge.active(project_id)
         if active is None:
             return {}
         snapshot = load_snapshot(self.artifacts, active)
+        captured = {
+            (table.database, table.name, column.name): column
+            for table in catalog.tables
+            for column in [*table.columns, *table.partition_keys]
+        }
         markers: Markers = {}
         for table in snapshot.tables:
             if table.source_id != source_id:
                 continue
             for column in table.columns:
+                current = captured.get((table.database, table.name, column.name))
+                if current is None or (current.type, current.description) != (
+                    column.type,
+                    column.source_description,
+                ):
+                    continue
                 known = frozenset(
                     v
                     for v in (column.no_value_marker, column.proposed_no_value_marker)
                     if v is not None
+                    and not defined_code(column.source_description, v)
+                    and v not in column.declined_no_value_markers
                 )
                 if known:
                     # By physical name, as the link stage looks them up: a scoped table's

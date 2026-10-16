@@ -6,6 +6,8 @@ exists, a sum is over numbers, a filter value fits its column) so an edit that
 could not run is refused before it becomes a version.
 """
 
+import hashlib
+import json
 import re
 from collections import defaultdict
 from typing import Annotated, Literal
@@ -34,6 +36,7 @@ from core.knowledge.model import (
     TextForm,
 )
 from core.knowledge.sql import LiteralError, typed
+from core.sources.value_definitions import defined_code
 
 _NUMERIC = re.compile(r"^(tinyint|smallint|int|integer|bigint|float|real|double|decimal)")
 
@@ -61,6 +64,11 @@ class ColumnUpdate(BaseModel):
     # proposal or the marker in force, which no later analysis proposes again.
     no_value_marker: str | None = None
     declined_no_value_marker: str | None = None
+    # The source/column evidence reviewed. Recorded decisions bind this on the server;
+    # replay refuses the decision when the evidence changed.
+    no_value_basis: str | None = Field(
+        default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda value: value is None
+    )
     # Whether the column is a lifecycle, its states entered by events, as a person says
     # it: the measured rule (dynamics.lifecycle) decides only where no one has.
     lifecycle: bool | None = None
@@ -422,6 +430,11 @@ def _no_value_decision(column: ColumnKnowledge, change: ColumnUpdate) -> dict:
         "proposed_no_value_marker_by": None,
     }
     if (marker := change.no_value_marker) is not None:
+        if defined_code(column.source_description, marker):
+            raise EditError(
+                f"[no_value.source_conflict] {column.name}: {marker!r}는 원천 설명에 "
+                "코드값으로 정의되어 있습니다. 원천 정의를 먼저 확인하세요."
+            )
         try:
             typed(column.type, marker)
         except LiteralError as error:
@@ -429,6 +442,17 @@ def _no_value_decision(column: ColumnKnowledge, change: ColumnUpdate) -> dict:
         declined = [v for v in declined if v != marker]
         update |= {"no_value_marker": marker, **proposal}
     if (value := change.declined_no_value_marker) is not None:
+        # Older writers removed the candidate from observations before approval.
+        # Restore only a value the old proposal actually measured (not an arbitrary
+        # rejection supplied by a caller, nor an unmeasured replayed proposal).
+        if (
+            column.values
+            and column.proposed_no_value_marker == value
+            and column.proposed_no_value_share is not None
+        ):
+            update["values"] = list(dict.fromkeys([*column.values, value]))
+        if value in (column.proposed_no_value_marker, column.no_value_marker):
+            update["no_value_groups"] = {}
         declined = list(dict.fromkeys([*declined, value]))
         if column.no_value_marker == value:
             update["no_value_marker"] = None
@@ -526,8 +550,33 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                 if v is not None
             }
             column = _column(snapshot, change.table, change.column)
+            if change.no_value_basis is not None and change.no_value_basis != no_value_basis(
+                _table(snapshot, change.table), column
+            ):
+                raise EditError(
+                    f"[no_value.basis_changed] {column.name}: 원천 정의나 컬럼 구조가 "
+                    "달라졌습니다. 값 없음 판단을 다시 검토하세요."
+                )
             update |= _no_value_decision(column, change)
-            return _with_column(snapshot, change.table, change.column, **update)
+            updated = _with_column(snapshot, change.table, change.column, **update)
+            if change.declined_no_value_marker is not None:
+                table = _table(updated, change.table)
+                # A measured fallback based on a rejected marker cannot keep changing
+                # counting identity after that marker was rejected.
+                updated = _with_table(
+                    updated,
+                    table.model_copy(
+                        update={
+                            "row_identities": [
+                                identity
+                                for identity in table.row_identities
+                                if (identity.column, identity.marker)
+                                != (change.column, change.declined_no_value_marker)
+                            ]
+                        }
+                    ),
+                )
+            return updated
         case ExclusionSet():
             table = _table(snapshot, change.table)
             if change.value is not None:
@@ -916,6 +965,16 @@ def recorded(snapshot: KnowledgeSnapshot, changes: list[Change]) -> KnowledgeSna
 
 
 def _as_decided(snapshot: KnowledgeSnapshot, change: Change) -> Change:
+    if isinstance(change, ColumnUpdate) and (
+        change.no_value_marker is not None or change.declined_no_value_marker is not None
+    ):
+        return change.model_copy(
+            update={
+                "no_value_basis": no_value_basis(
+                    _table(snapshot, change.table), _column(snapshot, change.table, change.column)
+                )
+            }
+        )
     if not isinstance(change, ProposalAccept):
         return change
     proposed = snapshot.metrics[_metric_index(snapshot, change.metric)].proposed
@@ -934,6 +993,23 @@ def _as_decided(snapshot: KnowledgeSnapshot, change: Change) -> Change:
         clear_time=proposed.time_column is None,
         clear_divide_by=proposed.divide_by is None,
     )
+
+
+def no_value_basis(table: TableKnowledge, column: ColumnKnowledge) -> str:
+    """Stable across samples, labels and translations; scoped to physical source."""
+    return hashlib.sha256(
+        json.dumps(
+            [
+                table.source_id,
+                table.database,
+                table.name,
+                column.name,
+                column.type,
+                column.source_description,
+            ],
+            ensure_ascii=False,
+        ).encode()
+    ).hexdigest()
 
 
 def computation(metric: MetricKnowledge) -> MetricComputation:

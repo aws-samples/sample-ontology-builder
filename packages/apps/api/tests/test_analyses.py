@@ -264,8 +264,9 @@ def test_an_edit_a_reanalysis_could_not_apply_is_recorded_on_the_run(
     assert latest["skipped_edits"] == ["metric.update: 없는 지표 dw.gone"]
 
 
+@pytest.mark.parametrize("changed_source", [False, True])
 def test_a_reanalysis_links_with_the_no_value_markers_the_knowledge_knows(
-    client, source, as_user, monkeypatch, scoped
+    client, source, as_user, monkeypatch, scoped, changed_source
 ):
     from application.analysis import analysis
 
@@ -295,8 +296,20 @@ def test_a_reanalysis_links_with_the_no_value_markers_the_knowledge_knows(
         headers=as_user("alice"),
     )
     assert confirmed.status_code == 201, confirmed.text
+    if changed_source:
+        load_catalog = analysis.load_catalog
+
+        def redefined(*args, **kwargs):
+            catalog = load_catalog(*args, **kwargs).model_copy(deep=True)
+            for captured_table in catalog.tables:
+                for column in captured_table.columns:
+                    if column.name == "guid":
+                        column.description = "Normal: ~"
+            return catalog
+
+        monkeypatch.setattr(analysis, "load_catalog", redefined)
     client.post(f"/projects/{project}/sources/{source['id']}/analyses", headers=as_user("alice"))
-    assert seen[-1] == {table: {"guid": frozenset({"~"})}}
+    assert seen[-1] == ({} if changed_source else {table: {"guid": frozenset({"~"})}})
 
 
 def test_the_movement_queries_have_a_cap_of_their_own_a_share_of_the_budget(

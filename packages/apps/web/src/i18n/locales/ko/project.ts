@@ -250,7 +250,8 @@ export default {
     openSources: '소스 보기',
     sources: '소스',
     toCheck: '확인할 것',
-    foldCheck: '확인할 것 {{count}}',
+    foldCheck: '확인할 분야 {{count}}개',
+    checkCategories: '{{count}}개 분야',
   },
   review: {
     nothing: '지금 검토할 것이 없습니다.',

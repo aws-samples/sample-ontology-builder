@@ -1,0 +1,89 @@
+import { expect, test } from '@playwright/test';
+import { showcase, showcaseSnapshot, knowledgePage } from './showcase';
+
+for (const width of [1440, 390]) {
+  test(`source evidence groups keep exceptions and scroll within the review at ${width}px`, async ({
+    page,
+    request,
+  }) => {
+    const name = 'e2e value evidence';
+    const response = await request.post('/api/projects', { data: { name } });
+    const { id } = await response.json();
+    try {
+      await showcase(page, id);
+      const base = showcaseSnapshot.tables[0];
+      const examples = Array.from({ length: 30 }, (_, n) => ({
+        ...base,
+        id: `shop.sample_${n}`,
+        name: `sample_${n}`,
+        label: `Sample ${String(n).padStart(2, '0')}`,
+        columns: [
+          {
+            ...base.columns[0],
+            name: 'status',
+            label: '수집 상태',
+            type: 'string',
+            role: 'code',
+            source_description: 'Missing: _; A: collected',
+            proposed_no_value_marker: '_',
+            proposed_no_value_share: 0.25,
+          },
+        ],
+      }));
+      await page.route(`**/api/projects/${id}/knowledge/pages`, (route) =>
+        route.fulfill(
+          knowledgePage({
+            json: {
+              version: {
+                version: 12,
+                status: 'active',
+                applied: 'approved',
+                created_at: '2026-10-09T00:00:00Z',
+              },
+              snapshot: {
+                ...showcaseSnapshot,
+                project_id: id,
+                tables: [...showcaseSnapshot.tables, ...examples],
+              },
+            },
+          }),
+        ),
+      );
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/projects/${id}`);
+      if (width < 640) await page.getByRole('button', { name: /^지식 개념/ }).click();
+      await page.getByRole('button', { name: /^분석이 제안한 변경/ }).click();
+      await page.getByRole('button', { name: /값 없음 표기 묶음 검토/ }).click();
+      const dialog = page.getByRole('dialog', { name: '값 없음 표기 — 근거별 검토' });
+      await expect(dialog.getByRole('checkbox')).toHaveCount(30);
+      await dialog.getByRole('button', { name: '이 묶음 선택' }).click();
+      await dialog.getByRole('checkbox').first().uncheck();
+      await expect(dialog.getByText('29개 선택', { exact: true })).toBeVisible();
+      expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      if (width > 640) {
+        const header = await dialog.locator('.dialog-header').boundingBox();
+        const list = dialog.locator('.no-value-batch-items');
+        await list.hover();
+        await page.mouse.wheel(0, 1400);
+        await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+        expect(await dialog.locator('.dialog-header').boundingBox()).toEqual(header);
+      }
+      await dialog.getByRole('button', { name: '선택한 29개 제안 거절' }).click();
+      const saved = await page.evaluate(
+        (projectId) => JSON.parse(localStorage.getItem(`knoria:draft:${projectId}`)!),
+        id,
+      );
+      expect(saved.changes).toHaveLength(29);
+      expect(saved.changes.every((c: { table: string }) => c.table !== 'shop.sample_0')).toBe(true);
+      expect(saved.base).toBe(12);
+      await page.screenshot({ path: `../../../docs/local/review-values/batch-${width}.png` });
+      await page.keyboard.press('Escape');
+      await expect(dialog).not.toBeVisible();
+      await expect(page.getByRole('dialog', { name: '분석이 제안한 변경' })).toBeVisible();
+    } finally {
+      expect((await request.delete(`/api/projects/${id}`, { data: { confirm: name } })).ok()).toBe(
+        true,
+      );
+    }
+  });
+}

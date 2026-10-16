@@ -2,6 +2,34 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/review';
 
 export default {
+  batch: {
+    interpretation: 'Analysis interpretation',
+    conflictShort: 'Conflicts with source definition',
+    sameScopeShort: 'Matches current behavior',
+    open: 'Review missing-value groups · {{groups}} groups / {{count}} columns',
+    title: 'Missing-value markers — review by evidence',
+    group: 'Evidence group',
+    columns: '{{count}} columns',
+    note: 'Items share the same source, column meaning and source description. Check the evidence and each table; leave exceptions unselected.',
+    source: 'Source column description',
+    noSource: 'No source description: this column is reviewed separately.',
+    conflict:
+      'The source defines this marker as a code. It cannot be confirmed as missing. Reject the conflicting proposal or correct the source definition first.',
+    selectGroup: 'Select this group',
+    clear: 'Clear selection',
+    selected: '{{count}} selected',
+    metrics: 'Referenced by {{count}} current metrics',
+    queued: 'In draft',
+    sampleNote: 'Shares refer to non-NULL sampled values, not the entire dataset.',
+    impactNote:
+      'Zero current metric references does not mean future questions or joins are unaffected.',
+    accept: 'Confirm {{count}} selected as missing',
+    reject: 'Reject {{count}} selected proposals',
+    draftNote:
+      'Only selected columns enter the draft. Close this window and review the combined impact before applying. Decisions are reused while the column’s source evidence remains unchanged.',
+    sameScope:
+      'This confirms the existing default exclusion scope. It does not introduce a new exclusion behavior; review the combined impact when applying other changes.',
+  },
   registry: {
     reconcile: 'Compare with current knowledge',
     reconciled: 'Confirmed {{count}} definitions already in the knowledge.',

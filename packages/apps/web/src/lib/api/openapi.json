@@ -13836,6 +13836,18 @@
       ],
       "title": "Declined No Value Marker"
      },
+     "no_value_basis": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "No Value Basis"
+     },
      "lifecycle": {
       "anyOf": [
        {

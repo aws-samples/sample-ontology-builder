@@ -26,6 +26,8 @@ import type { Go } from './KnowledgeLists';
 import { Proposals } from './ProposalList';
 import { ReviewDraft } from './ReviewDraft';
 import { ReviewConnections } from './ReviewConnections';
+import { NoValueBatchReview } from './NoValueBatchReview';
+import { sourceConflict, unchangedScope } from '../../lib/no-value-review';
 import { useSteward } from '../project/StewardDock';
 import { EvaluationButton } from '../evaluation/EvaluationDialog';
 import './proposal-workspace.css';
@@ -119,7 +121,7 @@ export function ProposalWorkspace({
       (filter === 'all' || stateOf(d) === filter) &&
       d.searchable.includes(words.trim().toLowerCase()),
   );
-  const groups = DECISIONS.flatMap((kind) => {
+  const groups = [...new Set(visible.map((d) => d.kinds[0]))].flatMap((kind) => {
     const items = visible.filter((decision) => decision.kinds[0] === kind);
     return items.length ? [{ kind, items }] : [];
   });
@@ -171,6 +173,7 @@ export function ProposalWorkspace({
   return (
     <div className="proposal-workspace" data-reading={reading || undefined}>
       <p className="review-intro">{t('note')}</p>
+      <NoValueBatchReview decisions={decisions} snapshot={snapshot} />
       <div className="decision-filters">
         <label className="decision-search">
           <Search size={16} aria-hidden="true" />
@@ -285,6 +288,12 @@ export function ProposalWorkspace({
                                 {d.tableLabel}
                               </small>
                               <strong>{d.title}</strong>
+                              {sourceConflict(d.proposal) && (
+                                <small>{t('batch.conflictShort')}</small>
+                              )}
+                              {unchangedScope(d.proposal) && (
+                                <small>{t('batch.sameScopeShort')}</small>
+                              )}
                             </span>
                             {(filter === 'all' || answer) && (
                               <small
@@ -360,6 +369,10 @@ export function ProposalWorkspace({
                   </div>
                 </header>
                 <div className="decision-meaning">
+                  {sourceConflict(selected.proposal) && (
+                    <p className="no-value-batch-conflict">{t('batch.conflict')}</p>
+                  )}
+                  {unchangedScope(selected.proposal) && <p>{t('batch.sameScope')}</p>}
                   <div className="decision-meaning-head">
                     <strong>{t('decision')}</strong>
                     <button

@@ -71,6 +71,7 @@ export type ColumnKnowledge = {
   type: string;
   label: string;
   description: string;
+  source_description?: string;
   role: ColumnRole;
   synonyms: string[];
   unit: string | null;
@@ -113,6 +114,7 @@ export type TableKnowledge = {
   rows: number | null;
   columns: ColumnKnowledge[];
   key_columns: string[];
+  unique_sets?: string[][];
   key_verified: boolean;
 };
 
@@ -1174,6 +1176,16 @@ export function proposalFingerprint(proposal: Proposal): string {
         : [
             p.column.name,
             p.column.label,
+            p.column.type,
+            p.column.source_description,
+            p.column.description,
+            p.column.role,
+            p.table.source_id,
+            p.table.role,
+            p.table.key_columns,
+            p.table.unique_sets,
+            p.column.exclusion_scope,
+            p.column.proposed_exclusion_scope_reason,
             p.column.excludes_rows_when,
             p.column.proposed_exclusion,
             p.column.proposed_exclusion_scope,

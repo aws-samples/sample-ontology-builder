@@ -23,6 +23,7 @@ from core.knowledge.model import (
     UnconfirmedPair,
 )
 from core.sources.catalog import Catalog
+from core.sources.value_definitions import defined_code
 
 MAX_DOMAIN_VALUES = 500
 _HANGUL = re.compile(r"[가-힣]")
@@ -47,7 +48,9 @@ def _observed_values(profile: TableProfile | None, column: str) -> list[str]:
     values += [v.value for v in found.rare]
     if any(len(v) > MAX_LISTED_LENGTH for v in values):
         return []  # free text, not a set of codes
-    return [v for v in values if not no_value(v, _measured(found))]
+    # Observations are not a confirmed rule. In particular a punctuation code must
+    # remain available even while its proposed meaning is being reviewed.
+    return list(dict.fromkeys(values))
 
 
 def _scope_proposal(known: ColumnMeaning | None) -> dict[str, object]:
@@ -61,12 +64,16 @@ def _scope_proposal(known: ColumnMeaning | None) -> dict[str, object]:
     }
 
 
-def _no_value_proposal(profile: TableProfile | None, column: str) -> dict[str, object]:
+def _no_value_proposal(
+    profile: TableProfile | None, column: str, source_description: str = ""
+) -> dict[str, object]:
     """The placeholder the column's sample holds for "no value", as a proposal a person
     confirms (never applied here), with the share of sampled values it takes."""
     found = next((c for c in profile.columns if c.name == column), None) if profile else None
     marker = no_value_marker(found) if found else None
-    if found is None or marker is None:
+    if found is None or marker is None or not found.non_null:
+        return {}
+    if defined_code(source_description, marker.value):
         return {}
     return {
         "proposed_no_value_marker": marker.value,
@@ -290,7 +297,7 @@ def assemble(
                     role=known.role if known else "other",
                     synonyms=known.synonyms if known else [],
                     unit=known.unit if known else None,
-                    **_no_value_proposal(profile, column.name),
+                    **_no_value_proposal(profile, column.name, column.description),
                     excludes_rows_when=known.excludes_rows_when if known else None,
                     **_scope_proposal(known),
                     partition_key=column in source_table.partition_keys,
