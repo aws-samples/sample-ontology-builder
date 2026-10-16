@@ -36,3 +36,24 @@ def test_each_request_is_logged_by_its_route_not_its_ids(client, as_user, caplog
         r for r in caplog.records if getattr(r, "route", "") == "/projects/{project_id}/sources"
     ]
     assert (listed.status, listed.method, listed.project) == (200, "GET", project)
+
+
+def test_a_warning_keeps_the_document_and_the_kind_of_error_it_names():
+    """expansion.observe_pending said only its project (2026-10-16: 1,221 of them, the
+    cause unread): the document and the error's kind are kept."""
+    record = logging.LogRecord(
+        "application.knowledge.expansion_intake",
+        logging.WARNING,
+        __file__,
+        1,
+        "expansion.observe_pending",
+        None,
+        None,
+    )
+    record.project, record.document, record.error_type = "p", "bundle-document-1", "ValueError"
+    line = json.loads(JsonLines().format(record))
+    assert (line["document"], line["error_type"], line["project"]) == (
+        "bundle-document-1",
+        "ValueError",
+        "p",
+    )

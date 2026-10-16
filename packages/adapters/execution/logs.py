@@ -19,6 +19,10 @@ _FIELDS = (
     "action",
     "project",
     "outcome",
+    # What a warning names of what it failed on (expansion_intake: the document, the
+    # kind of error).
+    "document",
+    "error_type",
     # A CSP violation (csp_reports.py): the three fields it is kept as.
     "blocked_origin",
     "directive",
