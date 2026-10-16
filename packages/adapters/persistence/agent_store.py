@@ -17,7 +17,8 @@ from core.knowledge.model import STORED
 RUNS_AS = {"DynamoTurnRepository": ("api", "answerer")}
 
 
-def _request(user: str, request: str) -> str:
+def request_key(user: str, request: str) -> str:
+    """The sort key of a turn's request: the request id a user sent it with."""
     return "AGENTREQUEST#" + hashlib.sha256(f"{user}:{request}".encode()).hexdigest()
 
 
@@ -35,7 +36,7 @@ class DynamoTurnRepository:
 
     def requested(self, project_id: str, user: str, request_id: str) -> AgentTurn | None:
         item = self._table.get_item(
-            Key={"PK": f"PROJECT#{project_id}", "SK": _request(user, request_id)},
+            Key={"PK": f"PROJECT#{project_id}", "SK": request_key(user, request_id)},
             ConsistentRead=True,
         ).get("Item")
         return self.get(project_id, item["turn_id"]) if item else None
@@ -110,7 +111,7 @@ class DynamoTurnRepository:
                             "TableName": self._table.name,
                             "Item": {
                                 "PK": f"PROJECT#{turn.project_id}",
-                                "SK": _request(turn.user, turn.request_id),
+                                "SK": request_key(turn.user, turn.request_id),
                                 "turn_id": turn.id,
                             },
                             "ConditionExpression": "attribute_not_exists(SK)",

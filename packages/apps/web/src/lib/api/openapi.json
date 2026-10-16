@@ -3174,6 +3174,58 @@
     }
    }
   },
+  "/projects/{project_id}/conversations/{conversation_id}": {
+   "delete": {
+    "tags": [
+     "questions"
+    ],
+    "summary": "Delete Conversation Route",
+    "description": "Delete a conversation, its turns and the answers in it (conversation_deletion): its\nstarter, or an owner. What the project learned from it is kept, and said: examples and\nreference cases saved from its answers (with the questions they name, taken out of\nit), and the words it taught. Refused while one of its answers is being made; run\nagain, it finishes what a deletion stopped part way left.",
+    "operationId": "delete_conversation_route_projects__project_id__conversations__conversation_id__delete",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "conversation_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Conversation Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConversationDeleted"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/conversations/{conversation_id}/questions": {
    "get": {
     "tags": [
@@ -14056,6 +14108,73 @@
      "updated_at"
     ],
     "title": "Conversation"
+   },
+   "ConversationDeleted": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "questions_deleted": {
+      "type": "integer",
+      "title": "Questions Deleted"
+     },
+     "turns_deleted": {
+      "type": "integer",
+      "title": "Turns Deleted"
+     },
+     "kept": {
+      "$ref": "#/components/schemas/ConversationKept"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "questions_deleted",
+     "turns_deleted",
+     "kept"
+    ],
+    "title": "ConversationDeleted",
+    "description": "The answer to a deletion: what this call deleted, and what is kept."
+   },
+   "ConversationKept": {
+    "properties": {
+     "questions": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Questions",
+      "default": []
+     },
+     "verified": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Verified",
+      "default": []
+     },
+     "references": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "References",
+      "default": []
+     },
+     "knowledge_changes": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Knowledge Changes",
+      "default": []
+     }
+    },
+    "type": "object",
+    "title": "ConversationKept",
+    "description": "What a deleted conversation leaves to the project, by id."
    },
    "ConversationList": {
     "properties": {

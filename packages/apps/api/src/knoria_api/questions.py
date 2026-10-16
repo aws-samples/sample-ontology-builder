@@ -21,6 +21,11 @@ from application.analysis.deadlines import START_FAILED
 from application.projects.access import Role, require
 from application.projects.repository import ProjectRepository
 from application.questions.answer_scope import Relations, within_scope
+from application.questions.conversation_deletion import (
+    ConversationDeleted,
+    ConversationDeletions,
+    delete_conversation,
+)
 from application.questions.fallthroughs import FallthroughReport, report
 from application.questions.local_time import LOCAL_ZONE
 from application.questions.question_intake import (
@@ -151,6 +156,37 @@ def list_conversations(
 ) -> ConversationList:
     require(projects, project_id, principal.sub, Role.VIEWER)
     return ConversationList(conversations=conversations.of_user(project_id, principal.sub))
+
+
+@router.delete("/conversations/{conversation_id}")
+def delete_conversation_route(
+    project_id: str,
+    conversation_id: str,
+    request: Request,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    conversations: Conversations,
+    questions: Questions,
+    runner: Runner,
+) -> ConversationDeleted:
+    """Delete a conversation, its turns and the answers in it (conversation_deletion): its
+    starter, or an owner. What the project learned from it is kept, and said: examples and
+    reference cases saved from its answers (with the questions they name, taken out of
+    it), and the words it taught. Refused while one of its answers is being made; run
+    again, it finishes what a deletion stopped part way left."""
+    deletions: ConversationDeletions = request.app.state.conversation_deletions
+    return delete_conversation(
+        projects,
+        conversations,
+        questions,
+        request.app.state.agent_service.turns,
+        runner.verified,
+        request.app.state.evaluations,
+        deletions,
+        project_id,
+        conversation_id,
+        principal.sub,
+    )
 
 
 @router.get("/conversations/{conversation_id}/questions")

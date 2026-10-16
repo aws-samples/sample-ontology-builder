@@ -186,6 +186,14 @@
 }
 
 .history-panel li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.history-panel li > button:first-child {
+  flex: 1;
   min-width: 0;
 }
 
@@ -252,4 +260,53 @@
   flex: none;
   color: var(--muted);
   font-size: 11px;
+}
+
+/* A row's delete: quiet at its right end, shown with the row's hover or focus (always on
+   a touch screen), red only under the pointer. The time it covers steps aside. */
+.history-panel li .history-delete {
+  position: absolute;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 7px;
+  color: var(--muted);
+  opacity: 0;
+  transition:
+    opacity var(--dur-quick) var(--ease-out),
+    background var(--dur-quick) var(--ease-out),
+    color var(--dur-quick) var(--ease-out);
+}
+
+.history-panel li:hover .history-delete,
+.history-panel li:focus-within .history-delete {
+  opacity: 1;
+}
+
+.history-panel li:has(.history-delete):hover > button:first-child,
+.history-panel li:has(.history-delete):focus-within > button:first-child {
+  padding-right: 36px;
+}
+
+.history-panel li:has(.history-delete):hover > button:first-child time,
+.history-panel li:has(.history-delete):focus-within > button:first-child time {
+  visibility: hidden;
+}
+
+.history-panel li .history-delete:hover,
+.history-panel li .history-delete:focus-visible {
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+
+@media (hover: none) {
+  .history-panel li .history-delete {
+    opacity: 1;
+  }
+  .history-panel li:has(.history-delete) > button:first-child {
+    padding-right: 36px;
+  }
 }

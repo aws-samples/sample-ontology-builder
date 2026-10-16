@@ -369,6 +369,19 @@ export default {
     find: 'Find a conversation',
     none: 'No conversation has those words.',
     empty: 'Your conversations appear here once you ask.',
+    delete: 'Delete {{title}}',
+    remove: {
+      title: 'Delete conversation',
+      confirm: 'Delete the conversation “{{title}}”?',
+      what: 'The conversation and the questions and answers in it will be removed. This cannot be undone.',
+      kept: 'Questions saved as references, answers confirmed as examples and words the conversation taught are project knowledge, so they stay.',
+      cancel: 'Cancel',
+      submit: 'Delete',
+      deleting: 'Deleting…',
+      running:
+        'An answer is still being made, so it cannot be deleted yet. Try again once it finishes or is stopped.',
+      forbidden: 'Only the person who started the conversation or a project owner can delete it.',
+    },
   },
   desk: {
     open: 'See in detail',

@@ -1,9 +1,11 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { expect, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { HeaderSlotContext } from '../../app/HeaderSlot';
-import type { Conversation } from '../../lib/questions';
+import { waitUntil } from '../../test-wait';
+import type { Conversation, ConversationDeleted } from '../../lib/questions';
 import { ConversationMenu } from './ConversationMenu';
 
 const two = [
@@ -11,30 +13,53 @@ const two = [
   { id: 'c2', title: '둘째 대화', created_at: '', updated_at: '2026-09-29T10:00:00Z' },
 ];
 
+afterEach(() => vi.unstubAllGlobals());
+
 function Top({
   conversations = two,
   current = 'c2',
   onPick = () => {},
   onNew = () => {},
+  onDeleted = () => {},
 }: {
   conversations?: Conversation[];
   current?: string | null;
   onPick?: (id: string) => void;
   onNew?: () => void;
+  onDeleted?: (deleted: ConversationDeleted) => void;
 }) {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const [client] = useState(() => new QueryClient());
   return (
-    <HeaderSlotContext.Provider value={slot}>
-      <div ref={setSlot} />
-      <button type="button">elsewhere</button>
-      <ConversationMenu
-        conversations={conversations}
-        current={current}
-        onPick={onPick}
-        onNew={onNew}
-      />
-    </HeaderSlotContext.Provider>
+    <QueryClientProvider client={client}>
+      <HeaderSlotContext.Provider value={slot}>
+        <div ref={setSlot} />
+        <button type="button">elsewhere</button>
+        <ConversationMenu
+          projectId="p1"
+          conversations={conversations}
+          current={current}
+          onPick={onPick}
+          onNew={onNew}
+          onDeleted={onDeleted}
+        />
+      </HeaderSlotContext.Provider>
+    </QueryClientProvider>
   );
+}
+
+const deleted: ConversationDeleted = {
+  id: 'c2',
+  questions_deleted: 3,
+  turns_deleted: 1,
+  kept: { questions: [], verified: [], references: [], knowledge_changes: [] },
+};
+
+async function askToDelete(title: string) {
+  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
+  const list = screen.getByRole('region', { name: '대화 이력' });
+  await userEvent.click(within(list).getByRole('button', { name: `${title} 삭제` }));
+  return screen.findByRole('dialog', { name: '대화 삭제' });
 }
 
 test('the history opens onto the conversation open now, and Escape gives the focus back', async () => {
@@ -47,7 +72,7 @@ test('the history opens onto the conversation open now, and Escape gives the foc
   expect(trigger).toHaveAttribute('aria-expanded', 'true');
   const list = screen.getByRole('region', { name: '대화 이력' });
   expect(trigger).toHaveAttribute('aria-controls', list.id);
-  expect(within(list).getByRole('button', { name: /둘째 대화/ })).toHaveFocus();
+  expect(within(list).getByRole('button', { name: /^둘째 대화(?! 삭제)/ })).toHaveFocus();
   // The count is the list's heading, not a number in the control.
   expect(within(list).getByRole('list', { name: '대화 2개' })).toBeInTheDocument();
   await userEvent.keyboard('{Escape}');
@@ -82,13 +107,13 @@ test('the arrow keys walk the list round, and a pick closes it', async () => {
   await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
   const list = screen.getByRole('region', { name: '대화 이력' });
   const fresh = within(list).getByRole('button', { name: '새 대화' });
-  const first = within(list).getByRole('button', { name: /첫 대화/ });
+  const first = within(list).getByRole('button', { name: /^첫 대화(?! 삭제)/ });
   await userEvent.keyboard('{ArrowDown}');
   expect(fresh).toHaveFocus();
   await userEvent.keyboard('{ArrowDown}');
   expect(first).toHaveFocus();
   await userEvent.keyboard('{End}');
-  expect(within(list).getByRole('button', { name: /둘째 대화/ })).toHaveFocus();
+  expect(within(list).getByRole('button', { name: /^둘째 대화(?! 삭제)/ })).toHaveFocus();
   await userEvent.keyboard('{Home}{ArrowUp}{ArrowUp}{Enter}');
   expect(onPick).toHaveBeenCalledWith('c1');
   expect(screen.queryByRole('region', { name: '대화 이력' })).toBeNull();
@@ -126,4 +151,62 @@ test('a short list has no box to find in', async () => {
   render(<Top />);
   await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
   expect(screen.queryByRole('searchbox')).toBeNull();
+});
+
+test('each conversation has a delete that asks first, saying what goes and what stays', async () => {
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  const onDeleted = vi.fn();
+  render(<Top onDeleted={onDeleted} />);
+  const dialog = await askToDelete('첫 대화');
+  expect(screen.queryByRole('region', { name: '대화 이력' })).toBeNull();
+  expect(within(dialog).getByText('“첫 대화” 대화를 삭제할까요?')).toBeInTheDocument();
+  expect(within(dialog).getByText(/질문·답변이 지워집니다/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/프로젝트 지식이라 그대로 남습니다/)).toBeInTheDocument();
+  await userEvent.click(within(dialog).getByRole('button', { name: '취소' }));
+  expect(screen.queryByRole('dialog', { name: '대화 삭제' })).toBeNull();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(onDeleted).not.toHaveBeenCalled();
+});
+
+test('the arrow keys walk the conversations, not their deletes', async () => {
+  render(<Top />);
+  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
+  const list = screen.getByRole('region', { name: '대화 이력' });
+  await userEvent.keyboard('{End}');
+  expect(within(list).getByRole('button', { name: /^둘째 대화(?! 삭제)/ })).toHaveFocus();
+  await userEvent.tab();
+  expect(within(list).getByRole('button', { name: '둘째 대화 삭제' })).toHaveFocus();
+});
+
+test('a deletion confirmed is sent, and the menu is told what it removed', async () => {
+  const fetch = vi.fn(async () => Response.json(deleted));
+  vi.stubGlobal('fetch', fetch);
+  const onDeleted = vi.fn();
+  render(<Top onDeleted={onDeleted} />);
+  const dialog = await askToDelete('둘째 대화');
+  await userEvent.click(within(dialog).getByRole('button', { name: '삭제' }));
+  await waitUntil(() => expect(onDeleted).toHaveBeenCalledWith(deleted));
+  const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+  expect(url).toBe('/api/projects/p1/conversations/c2');
+  expect(init.method).toBe('DELETE');
+  expect(screen.queryByRole('dialog', { name: '대화 삭제' })).toBeNull();
+});
+
+test('a conversation still answering is not deleted, and the dialog says why', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({ detail: '답을 만드는 중인 대화는 삭제할 수 없습니다.' }, { status: 409 }),
+    ),
+  );
+  const onDeleted = vi.fn();
+  render(<Top onDeleted={onDeleted} />);
+  const dialog = await askToDelete('둘째 대화');
+  await userEvent.click(within(dialog).getByRole('button', { name: '삭제' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+    '답을 만드는 중이라 지금은 삭제할 수 없습니다.',
+  );
+  expect(onDeleted).not.toHaveBeenCalled();
+  expect(screen.getByRole('dialog', { name: '대화 삭제' })).toBeInTheDocument();
 });

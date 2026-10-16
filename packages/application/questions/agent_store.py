@@ -81,3 +81,8 @@ class InMemoryTurnRepository:
                 ],
                 key=lambda t: t.created_at,
             )
+
+    def remove(self, project_id: str, turn_id: str) -> None:
+        """Test stand-in only: a conversation's deletion (conversation_deletion)."""
+        with self._lock:
+            self._items.pop((project_id, turn_id), None)

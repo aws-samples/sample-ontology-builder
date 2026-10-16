@@ -35,6 +35,11 @@ RUNS_AS = {
 }
 
 
+def question_folder(project_id: str, question_id: str) -> str:
+    """Where a question's bodies are kept (each write's under its digest)."""
+    return f"projects/{project_id}/questions/{question_id}/"
+
+
 def _as_read(question: Question) -> dict[str, Any]:
     """The put's condition: the item is as `question` was read (its rev), or not there, or
     written by a release before revs."""
@@ -89,9 +94,7 @@ class DynamoQuestionRepository:
             # Named by its content: two writes of one question never point at each
             # other's body. Written before the item, so the item never points at none.
             digest = hashlib.sha256(body.encode()).hexdigest()[:16]
-            item["body_key"] = (
-                f"projects/{question.project_id}/questions/{question.id}/{digest}.json"
-            )
+            item["body_key"] = f"{question_folder(question.project_id, question.id)}{digest}.json"
             self._bodies.put_json(item["body_key"], body)
             item["question"] = _without_rows(question)
         else:

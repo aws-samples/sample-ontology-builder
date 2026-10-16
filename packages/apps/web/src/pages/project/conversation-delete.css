@@ -1,0 +1,39 @@
+/* Deleting a conversation: the question, what goes, what stays, and the two buttons, in
+   the dialog's glass at its narrow width. */
+.conversation-delete {
+  width: min(440px, calc(100vw - 32px));
+}
+
+.conversation-delete-form {
+  display: grid;
+  gap: 10px;
+  padding: 4px 20px 18px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.conversation-delete-form p {
+  margin: 0;
+}
+
+.conversation-delete-ask {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.conversation-delete-ask svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--danger-ink);
+}
+
+.conversation-delete-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}

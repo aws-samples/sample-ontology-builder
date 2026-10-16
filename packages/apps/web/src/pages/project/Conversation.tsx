@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isAbsent, LoadError } from '../../components/LoadError';
@@ -69,6 +69,7 @@ export function Conversation({
   onOpenKnowledge: (trace?: AnswerTrace) => void;
 }) {
   const { t } = useTranslation('project');
+  const queryClient = useQueryClient();
   const knowledge = useKnowledge(projectId);
   const [current, setCurrent] = useConversationInUrl();
   // What is being written is kept for this tab, per conversation (lib/draft).
@@ -317,6 +318,7 @@ export function Conversation({
         onClose={closeDesk}
       />
       <ConversationMenu
+        projectId={projectId}
         conversations={conversations.data?.conversations ?? []}
         current={current}
         onPick={setCurrent}
@@ -324,6 +326,20 @@ export function Conversation({
           setCurrent(null);
           forgetSent();
           setText('');
+        }}
+        onDeleted={({ id }) => {
+          // The one open now gone: a new, empty conversation in its place.
+          if (id === current) {
+            setCurrent(null);
+            forgetSent();
+            setText('');
+          }
+          queryClient.removeQueries({ queryKey: keys.conversation(projectId, id) });
+          queryClient.removeQueries({ queryKey: keys.agentTurns(projectId, id) });
+          void queryClient.invalidateQueries({
+            queryKey: keys.conversations(projectId),
+            exact: true,
+          });
         }}
       />
     </>

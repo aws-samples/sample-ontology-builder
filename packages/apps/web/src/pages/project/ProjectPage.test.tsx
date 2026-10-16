@@ -342,7 +342,7 @@ test('with the answerer on, a reply to a question asked back is streamed too', a
     String(url).startsWith('/answerer/') ? stream.respond(init) : shown(url, init),
   );
   await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
-  await userEvent.click(await screen.findByRole('button', { name: /하늘별 매출/ }));
+  await userEvent.click(await screen.findByRole('button', { name: /^(?!.* 삭제$).*하늘별 매출/ }));
   await userEvent.click((await screen.findAllByRole('radio'))[0]);
   await userEvent.click(screen.getByRole('button', { name: '답하기' }));
   await waitUntil(() =>
@@ -633,7 +633,7 @@ test('an unknown word is asked back; the answer serves the question, kept only w
   renderPage([source], 'owner', [clarifying]);
 
   await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
-  await userEvent.click(await screen.findByRole('button', { name: /하늘별 매출/ }));
+  await userEvent.click(await screen.findByRole('button', { name: /^(?!.* 삭제$).*하늘별 매출/ }));
   expect(await screen.findByText("'하늘별'는 어떤 게임인가요?")).toBeInTheDocument();
   await userEvent.click(screen.getAllByRole('radio')[0]);
   const keep = screen.getByRole('checkbox', { name: /"하늘별"의 뜻을 지식에 기억하기/ });
@@ -669,7 +669,7 @@ test('a value the question left open is chosen for that question alone', async (
   renderPage([source], 'viewer', [choosing]);
 
   await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
-  await userEvent.click(await screen.findByRole('button', { name: /패치 전후/ }));
+  await userEvent.click(await screen.findByRole('button', { name: /^(?!.* 삭제$).*패치 전후/ }));
   expect(await screen.findByText('어느 패치를 기준으로 비교할까요?')).toBeInTheDocument();
   expect(screen.getByText('고른 답은 이 질문에만 씁니다.')).toBeInTheDocument();
   expect(screen.queryByRole('checkbox')).toBeNull();

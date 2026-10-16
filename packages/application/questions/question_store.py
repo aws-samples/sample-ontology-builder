@@ -340,6 +340,11 @@ class InMemoryQuestionRepository:
             key=lambda q: q.asked_at,
         )
 
+    def remove(self, project_id: str, question_id: str) -> None:
+        """Test stand-in only: a conversation's deletion (conversation_deletion)."""
+        with self._lock:
+            self._questions.pop((project_id, question_id), None)
+
 
 class InMemoryConversationRepository:
     """The DynamoDB store's stand-in for tests, held to it by test_store_contract.py:
@@ -357,6 +362,10 @@ class InMemoryConversationRepository:
     def of_user(self, project_id: str, user: str) -> list[Conversation]:
         mine = [c for (p, _), c in self._items.items() if p == project_id and c.created_by == user]
         return sorted(mine, key=lambda c: c.updated_at, reverse=True)
+
+    def remove(self, project_id: str, conversation_id: str) -> None:
+        """Test stand-in only: a conversation's deletion (conversation_deletion)."""
+        self._items.pop((project_id, conversation_id), None)
 
 
 def settle_if_unchanged(questions: QuestionRepository, read: Question, settled: Question) -> bool:
