@@ -869,3 +869,68 @@ def test_a_wave_is_twice_its_width_and_says_where_the_next_begins():
     pipeline.calls.release("another")
     second = pipeline.wave({**event, "cursor": 20})
     assert (second["width"], second["cursor"], second["done"]) == (30, 50, True)
+
+
+def test_a_collection_finishes_under_review_mode_over_documents_with_entities(service):
+    """The finish observes each document's reading again for the knowledge's new
+    candidates: with its entities and relations, as its publish registered it (a
+    reading stripped of them reads as a different analysis, which review mode refuses)."""
+    from application.knowledge.expansion_intake import ExpansionIntake, observe_document
+    from application.knowledge.expansion_registry import ExpansionRegistry
+    from application.knowledge.expansion_store import InMemoryExpansionRepository
+    from core.documents.model import DocumentEntity, DocumentRelation
+
+    service.expansion = ExpansionIntake(
+        ExpansionRegistry(InMemoryExpansionRepository(), InMemoryArtifactStore()), mode="review"
+    )
+    text = "A profile defines enrollment settings."
+    evidence = Evidence(segment=0, start=0, end=len(text), quote=text)
+
+    def analyze(document):
+        service.analyses.append(document.source.path)
+        version = document.processing_version
+        save_segment(
+            service.files, "p", document.id, Segment(index=0, kind="section", text=text), version
+        )
+        analysis = DocumentAnalysis(
+            project_id="p",
+            document_id=document.id,
+            version=version,
+            content_version=version,
+            created_at=datetime.now(UTC),
+            model="test",
+            prompt_version="test",
+            summary="Profile settings",
+            entities=[
+                DocumentEntity(id="e1", name="Profile", concept="policy", mentions=[evidence]),
+                DocumentEntity(id="e2", name="Enrollment", concept="process", mentions=[evidence]),
+            ],
+            relations=[
+                DocumentRelation(
+                    id="r1", subject="e1", predicate="defines", object="e2", evidence=evidence
+                )
+            ],
+            statements=[
+                DocumentStatement(
+                    id="s", kind="definition", term="Profile", text=text, evidence=evidence
+                )
+            ],
+        )
+        save_analysis(service.files, analysis)
+        analyzed = document.model_copy(
+            update={
+                "status": "analyzed",
+                "analysis_version": version,
+                "content_version": version,
+                "segments": 1,
+            }
+        )
+        service.documents.put(analyzed)
+        # As the pipeline's publish does: the reading registered whole.
+        observe_document(service.expansion, analyzed, analysis)
+
+    service.queue.run = analyze
+    _, item = prepared(service, {"a.md": "# A\n\nProfiles.", "b.md": "# B\n\nEnrollment."})
+    item = analyzed(service, item)
+    assert item.phase == "review" and item.failed == 0
+    assert len(service.head("p", item.collection_id).document_ids) == 2

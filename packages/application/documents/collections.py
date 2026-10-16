@@ -658,19 +658,23 @@ class Collections:
                 if doc.analysis_version
                 else None
             )
-            if analysis:
-                analysis = analysis.model_copy(update={"entities": [], "relations": []})
             return doc, analysis
 
         with ThreadPoolExecutor(max_workers=8) as pool:
-            readings = [(d, a) for d, a in pool.map(read, accepted) if a is not None]
+            whole = [(d, a) for d, a in pool.map(read, accepted) if a is not None]
         root = prefix(item.project_id, head.id, item.id)
-        groups = proposal_groups(readings)
         if self.expansion is not None:
             from application.knowledge.expansion_intake import observe_document
 
-            for document, analysis in readings:
+            # Each reading as its publish registered it, its entities and relations
+            # included: stripped of them it is another analysis than the one registered
+            # (refused in review mode, a warning for every document in observe mode).
+            for document, analysis in whole:
                 observe_document(self.expansion, document, analysis)
+        # What the proposals and the summary read: no entity nor relation of them.
+        readings = [(d, a.model_copy(update={"entities": [], "relations": []})) for d, a in whole]
+        del whole
+        groups = proposal_groups(readings)
         self.files.put_json(root + "/proposals.json", json.dumps(groups, ensure_ascii=False))
         summary = {
             "documents": len(accepted),
