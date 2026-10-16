@@ -137,6 +137,7 @@ class _Client:
                 "message": {"content": [{"toolUse": {"input": {"summary": "s", "statements": []}}}]}
             },
             "stopReason": "tool_use",
+            "usage": {"inputTokens": 1_000_000, "outputTokens": 0},
         }
 
 
@@ -313,3 +314,45 @@ def test_the_site_summary_is_written_from_the_pages_readings_with_their_links(
     assert written.startswith("# d.example\n")
     assert f"]({ORIGIN}/docs/" in written
     assert asked and all("sections" in b or "section_findings" in b for b in asked)
+
+
+def test_an_import_stops_at_its_budget_keeping_what_was_read(service):  # noqa: F811
+    from application.analysis.deadlines import BUDGET_REACHED
+    from application.documents.import_spend import InMemoryImportSpend
+
+    from .test_document_collections import _analyze
+
+    spend = InMemoryImportSpend()
+    service.spend = spend
+    service.queue.turns.collection_budget = service.over_budget
+    # Each document's reading costs a dollar, counted as the pipeline counts its calls.
+    service.queue.run = lambda d: (spend.add("p", d.source.import_id, 1.0), _analyze(service, d))
+    _, item = prepared(service, {f"page-{i}.md": f"# Page {i}\n\nWords {i}." for i in range(4)})
+    item = service.records.put_import(item.model_copy(update={"budget_usd": 1.5}), item.version)
+    item = service.confirm("p", item.id, item.version, [])
+    event = {"project_id": "p", "import_id": item.id, "token": item.run_token}
+    if service.enqueue(event)["finish"]:
+        service.finish(event)
+    item = service.imported("p", item.id)
+    assert item.phase == "review" and (item.completed, item.failed) == (2, 2)
+    assert item.stopped.startswith(f"[{BUDGET_REACHED}]") and "$2.00" in item.stopped
+    documents = {d.source.path: d for d in service.documents.list("p") if d.source}
+    assert (
+        sorted(d.error for d in documents.values() if d.status == "failed") == [BUDGET_REACHED] * 2
+    )
+    # What was read before it is published.
+    head = service.head("p", item.collection_id)
+    assert len(head.document_ids) == 2
+
+
+def test_each_reading_call_is_counted_for_its_import():
+    from application.documents.import_spend import InMemoryImportSpend
+
+    pipeline = _pipeline(_Client())
+    pipeline.spend = InMemoryImportSpend()
+    pipeline.model_id = "global.anthropic.claude-sonnet-5-5"
+    pipeline._read_text(_document("A"), 1, SEGMENT, None)
+    # A million input tokens at Sonnet 5.5's price.
+    assert pipeline.spend.get("p", "i") == pytest.approx(2.20)
+    pipeline._read_text(_document("C"), 1, SEGMENT, None)  # by code: nothing spent
+    assert pipeline.spend.get("p", "i") == pytest.approx(2.20)

@@ -7,11 +7,12 @@ import i18n from '../i18n';
 // not know is its own words, without the code; any other error is the job's own words.
 const CODES: Record<
   string,
-  'deadlinePassed' | 'startFailed' | 'cancelled' | 'outOfScope' | 'scopeTooFine'
+  'deadlinePassed' | 'startFailed' | 'cancelled' | 'budgetReached' | 'outOfScope' | 'scopeTooFine'
 > = {
   'job.deadline_passed': 'deadlinePassed',
   'job.start_failed': 'startFailed',
   'job.cancelled': 'cancelled',
+  'job.budget_reached': 'budgetReached',
   'source.out_of_scope': 'outOfScope',
   'scope.policy_too_large': 'scopeTooFine',
 };

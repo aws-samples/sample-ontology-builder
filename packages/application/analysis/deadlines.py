@@ -80,6 +80,9 @@ DEADLINE_PASSED = "job.deadline_passed"
 START_FAILED = "job.start_failed"
 # A queued document whose collection import was cancelled or failed before its turn.
 CANCELLED = "job.cancelled"
+# A queued document whose import's model spend reached its budget before its turn: not
+# read; the documents read before it are kept and published.
+BUDGET_REACHED = "job.budget_reached"
 
 log = logging.getLogger(__name__)
 

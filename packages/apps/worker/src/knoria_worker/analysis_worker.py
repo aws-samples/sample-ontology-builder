@@ -46,6 +46,7 @@ from adapters.persistence.document_store import (
 from adapters.persistence.document_vectors import VectorDelete, VectorPut
 from adapters.persistence.expansion_store import DynamoExpansionRepository
 from adapters.persistence.identifier_store import DynamoIdentifierRepository
+from adapters.persistence.import_spend import DynamoImportSpend
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from adapters.persistence.project_deletion import DynamoRecords, S3Prefixes, SharedQueryResults
 from adapters.persistence.question_store import DynamoQuestionRepository
@@ -283,6 +284,7 @@ def _collections() -> Collections:
         expansion=_expansion(),
         queue=_queue(),
         drop_vectors=_document_search().forget,
+        spend=DynamoImportSpend(settings.table_name),
     )
 
 
@@ -322,6 +324,7 @@ def _turns() -> QueueTurns:
         _queue().serve,
         record=_collections().record_document,
         collection_current=_collections().current_job,
+        collection_budget=_collections().over_budget,
         reindex=_document_search().reindex,
         lanes=settings.document_lanes,
         calls=DynamoModelCalls(settings.table_name),
@@ -348,6 +351,7 @@ def _documents() -> DocumentPipeline:
         changes=DynamoChangeRepository(settings.table_name),
         model_id=settings.llm_model_id,
         tier_models=settings.document_tier_models,
+        spend=DynamoImportSpend(settings.table_name),
         read_fn=read_with_bedrock(settings.llm_model_id),
         summary_invoke=overview_with_bedrock(settings.llm_model_id),
         render_office=lambda_renderer(

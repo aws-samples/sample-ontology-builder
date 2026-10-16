@@ -10,6 +10,7 @@ from adapters.persistence.document_collections import (
 )
 from application.documents.collection_store import InMemoryCollectionRepository, VisibleDocuments
 from application.documents.collections import Collections
+from application.documents.import_spend import InMemoryImportSpend
 from application.documents.web_sources import WebSources, tier_readings
 from application.documents.web_store import InMemoryWebSources
 from application.settings import Settings
@@ -75,6 +76,11 @@ def attach(app: FastAPI, settings: Settings) -> None:
         collections.drop_vectors = state.document_search.forget
         queue.turns.record = collections.record_document
         queue.turns.collection_current = collections.current_job
+        # An import's budget holds in local runs too: its documents' calls counted here.
+        spend = InMemoryImportSpend()
+        collections.spend = spend
+        state.document_starter._pipeline.spend = spend
+        queue.turns.collection_budget = collections.over_budget
         queue.turns.reindex = state.document_search.reindex
         queue.finish = lambda event: _finish(collections, event)
         state.collection_starter = InlineCollectionStarter(collections, state.web_sources)

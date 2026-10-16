@@ -17,10 +17,12 @@ import uuid
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import cast
 
 from application.analysis.deadlines import (
+    BUDGET_REACHED,
     CANCELLED,
     PIPELINE_TIMEOUT_SECONDS,
     QUEUE_TIMEOUT_SECONDS,
@@ -47,6 +49,7 @@ from application.documents.document_store import (
     load_analysis,
     original_key,
 )
+from application.documents.import_spend import ImportSpend
 from application.documents.knowledge_input import capture_basis
 from application.documents.review_plans import ReviewPlans
 from application.knowledge.change_evidence import store as store_evidence
@@ -103,12 +106,15 @@ class Collections:
         # Deletes a document's search vectors, every version (DocumentSearch.forget).
         drop_vectors: Callable[[Document], int] | None = None,
         expansion=None,
+        # What each import's documents have cost on the model (DocumentPipeline adds).
+        spend: ImportSpend | None = None,
     ):
         self.records, self.documents, self.files = records, documents, files
         self.knowledge, self.artifacts, self.changes = knowledge, artifacts, changes
         self.analysis_profile = analysis_profile
         self.queue, self.drop_vectors = queue, drop_vectors
         self.expansion = expansion
+        self.spend = spend
 
     def head(self, project, id) -> Collection:
         found = self.records.get(project, id)
@@ -233,6 +239,7 @@ class Collections:
         *,
         origin: str,
         collection_id: str = "",
+        budget_usd: float = 0.0,
     ) -> CollectionImport:
         """An import of files the server holds (a web source's folder): listed as a
         picked folder is, each written to its upload key, then marked uploaded as a
@@ -240,7 +247,9 @@ class Collections:
         _, item, _ = self.create(
             project, name, user, collection_id, [(p, len(b)) for p, b in files.items()]
         )
-        item = self.records.put_import(item.model_copy(update={"origin": origin}), item.version)
+        item = self.records.put_import(
+            item.model_copy(update={"origin": origin, "budget_usd": budget_usd}), item.version
+        )
         for entry in self._listing(item)["files"]:
             self.files.write(entry["key"], files[entry["path"]], "application/octet-stream")
         return self.uploaded(project, item.id, item.version)
@@ -816,6 +825,33 @@ class Collections:
         if item.phase == "analyzing":
             self._unqueue(item)
         return cancelled
+
+    def over_budget(self, job: QueueJob) -> str | None:
+        """BUDGET_REACHED when the job's import has a budget its documents' model reading
+        has reached: said once on the import (`stopped`), why its analysis ended short."""
+        if job.collection is None or self.spend is None:
+            return None
+        item = self.records.get_import(job.project_id, job.collection.import_id)
+        if item is None or not item.budget_usd:
+            return None
+        spent = self.spend.get(item.project_id, item.id)
+        if spent < item.budget_usd:
+            return None
+        if not item.stopped:
+            # Another lane may say it first, or a document be counted meanwhile.
+            with suppress(CollectionChanged):
+                self.records.put_import(
+                    item.model_copy(
+                        update={
+                            "stopped": (
+                                f"[{BUDGET_REACHED}] 모델 비용 ${spent:.2f}가 상한 "
+                                f"${item.budget_usd:.2f}에 닿아 남은 문서를 읽지 않았습니다."
+                            )
+                        }
+                    ),
+                    item.version,
+                )
+        return BUDGET_REACHED
 
     def current_job(self, job: QueueJob) -> bool:
         """Whether a queued document's import is still analyzing, with this run."""

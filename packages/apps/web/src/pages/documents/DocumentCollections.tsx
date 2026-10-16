@@ -31,6 +31,7 @@ import {
 } from '../../lib/document-collections';
 import { KnowledgeReviewInbox } from '../project/KnowledgeReviewInbox';
 import { documentProgress } from '../../lib/documents';
+import { jobError } from '../../lib/jobs';
 import { keys } from '../../lib/query-keys';
 import { liveInterval } from '../../lib/realtime';
 import { useRealtimeQuery } from '../../lib/useRealtime';
@@ -383,6 +384,7 @@ function CollectionContents({
   const notices = (
     <>
       {item.error && <p className="form-error">{item.error}</p>}
+      {item.stopped && <p className="form-error">{jobError(item.stopped)}</p>}
       {action.isError && <LoadError error={action.error} />}
       <SkippedFiles files={view.skipped ?? []} />
       {!!view.warnings?.length && (

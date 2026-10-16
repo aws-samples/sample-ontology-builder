@@ -57,6 +57,10 @@ class CollectionImport(BaseModel):
     # Where its files came from when the server wrote them: "web" (a web source's
     # crawl, application.documents.web_sources). A browser's upload says nothing.
     origin: str = Field(default="", exclude_if=lambda value: not value)
+    # The most its documents' model reading may cost (dollars; 0, none: a web source's
+    # caps), and why its analysis stopped short of its documents (it reached it).
+    budget_usd: float = Field(default=0.0, exclude_if=lambda value: not value)
+    stopped: str = Field(default="", exclude_if=lambda value: not value)
 
 
 class CollectionChanged(Exception):
