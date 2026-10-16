@@ -2665,6 +2665,89 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/web-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Sources */
+        get: operations["list_sources_projects__project_id__web_sources_get"];
+        put?: never;
+        /**
+         * Create
+         * @description A web site to add: its URL checked (http(s), a public address), its pages found
+         *     in the worker (robots.txt and sitemaps; no page body fetched).
+         */
+        post: operations["create_projects__project_id__web_sources_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/web-sources/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read
+         * @description The source, its preview once found, its measurement once read.
+         */
+        get: operations["read_projects__project_id__web_sources__source_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/web-sources/{source_id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start
+         * @description The sections chosen and the caps: refused above the page cap; the pages fetched
+         *     and read in the worker, then held to the token and dollar caps before import.
+         */
+        post: operations["start_projects__project_id__web_sources__source_id__start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/web-sources/{source_id}/caps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Raise Caps
+         * @description Larger caps for a source read past its own: imported from the pages kept.
+         */
+        post: operations["raise_caps_projects__project_id__web_sources__source_id__caps_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3378,6 +3461,28 @@ export interface components {
             enabled: boolean;
             /** Can Review */
             can_review: boolean;
+        };
+        /**
+         * Caps
+         * @description The most an import of the site may take: pages fetched, tokens read by a model,
+         *     and dollars, at the per-tier reading's prices.
+         */
+        Caps: {
+            /**
+             * Pages
+             * @default 5000
+             */
+            pages: number;
+            /**
+             * Tokens
+             * @default 5000000
+             */
+            tokens: number;
+            /**
+             * Usd
+             * @default 30
+             */
+            usd: number;
         };
         /** CaptureSummary */
         CaptureSummary: {
@@ -4659,18 +4764,6 @@ export interface components {
             /** Conversations */
             conversations: components["schemas"]["Conversation"][];
         };
-        /** Create */
-        Create: {
-            /** Name */
-            name: string;
-            /**
-             * Collection Id
-             * @default
-             */
-            collection_id: string;
-            /** Files */
-            files: components["schemas"]["PickedFile"][];
-        };
         /** CreateContext */
         CreateContext: {
             /** Request Id */
@@ -5621,6 +5714,11 @@ export interface components {
              * @default []
              */
             inputs: string[];
+            /**
+             * Reading
+             * @default
+             */
+            reading: string;
         };
         /**
          * DocumentStatement
@@ -8425,6 +8523,12 @@ export interface components {
              */
             tried: string[];
         };
+        /** RaiseCaps */
+        RaiseCaps: {
+            /** Version */
+            version: number;
+            caps: components["schemas"]["Caps"];
+        };
         /** Reached */
         Reached: {
             /**
@@ -9931,6 +10035,16 @@ export interface components {
             /** Next */
             next?: number | null;
         };
+        /** Start */
+        Start: {
+            /** Version */
+            version: number;
+            /** Sections */
+            sections?: string[];
+            caps?: components["schemas"]["Caps"];
+            /** Confirm */
+            confirm: boolean;
+        };
         /** StartEvaluation */
         StartEvaluation: {
             /** Case Ids */
@@ -11280,6 +11394,23 @@ export interface components {
              * @default false
              */
             multiple: boolean;
+        };
+        /** Create */
+        knoria_api__document_collections__Create: {
+            /** Name */
+            name: string;
+            /**
+             * Collection Id
+             * @default
+             */
+            collection_id: string;
+            /** Files */
+            files: components["schemas"]["PickedFile"][];
+        };
+        /** Create */
+        knoria_api__web_sources__Create: {
+            /** Start Url */
+            start_url: string;
         };
     };
     responses: never;
@@ -16584,7 +16715,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Create"];
+                "application/json": components["schemas"]["knoria_api__document_collections__Create"];
             };
         };
         responses: {
@@ -16939,6 +17070,186 @@ export interface operations {
                 content: {
                     "application/json": {
                         [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_sources_projects__project_id__web_sources_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_projects__project_id__web_sources_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["knoria_api__web_sources__Create"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_projects__project_id__web_sources__source_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_projects__project_id__web_sources__source_id__start_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Start"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    raise_caps_projects__project_id__web_sources__source_id__caps_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RaiseCaps"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
                     };
                 };
             };

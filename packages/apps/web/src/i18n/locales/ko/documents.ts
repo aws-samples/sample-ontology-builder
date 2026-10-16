@@ -325,4 +325,42 @@ export default {
     title: '문서 추가',
     hint: '올린 문서는 목록에서 분석이 이어집니다. 창을 닫아도 됩니다.',
   },
+  web: {
+    add: '웹 사이트 추가',
+    title: '웹 사이트',
+    url: '시작 URL',
+    urlHint:
+      '이 주소 아래의 문서 페이지를 찾습니다. robots.txt를 따르고 사이트에 초당 3번까지만 요청합니다. 먼저 사이트맵으로 페이지와 견적을 보여 주고, 확인한 뒤에 가져옵니다.',
+    find: '페이지 찾기',
+    phase: {
+      previewing: '페이지를 찾는 중',
+      previewed: '섹션 선택을 기다림',
+      crawling: '가져오는 중',
+      over_cap: '상한을 넘음',
+      imported: '자료 묶음으로 가져옴',
+      failed: '실패',
+    },
+    progress: '{{fetched}} / {{known}}페이지',
+    found: '페이지 {{pages}}개 (사이트맵 {{sitemaps}}개, robots.txt가 막은 페이지 {{blocked}}개)',
+    sections: '가져올 섹션',
+    pages: '{{count}}페이지',
+    lastmod: '수정 {{first}} ~ {{last}}',
+    subsections: '하위 {{count}}개',
+    allWhenNone: '하나도 고르지 않으면 전체를 가져옵니다.',
+    estimate:
+      '선택 {{pages}}페이지 · 약 {{tokens}} 토큰 · 가져오기 약 {{minutes}}분 · 모두 Sonnet으로 읽을 때의 상한 ${{dollars}}',
+    estimateHint:
+      '릴리스 노트·KBA·FAQ·레퍼런스(등급 C·D)는 코드로 읽고, 빈 페이지·목록(E)은 문서로 만들지 않습니다. 읽은 뒤의 실제 견적이 상한을 넘으면 가져오지 않습니다.',
+    caps: '상한',
+    capPages: '페이지',
+    capTokens: '모델이 읽을 토큰',
+    capUsd: '금액(USD)',
+    confirm: '견적과 상한을 확인했습니다',
+    start: '가져오기 시작',
+    overCap:
+      '읽은 결과 상한을 넘어 가져오지 않았습니다({{reason}}). 측정 ${{usd}}, 토큰 {{tokens}}.',
+    raise: '상한을 올려 가져오기',
+    imported: '자료 묶음으로 가져왔습니다. 아래 자료 묶음 목록에서 분석 진행을 볼 수 있습니다.',
+    failed: '실패했습니다: {{error}}',
+  },
 } as const;

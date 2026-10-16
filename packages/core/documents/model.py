@@ -60,6 +60,10 @@ class DocumentSource(BaseModel):
     metadata: dict[str, str] = {}
     referenced_media: bool = False
     inputs: list[str] = []
+    # How the document is read, when the server that wrote its file said so: a web
+    # page's tier (core.web.tiers; C and D by code, A and B each by its tier's model).
+    # Never taken from a file's own metadata: a folder's names mean nothing by themselves.
+    reading: str = Field(default="", exclude_if=lambda value: not value)
 
 
 class SourceLocation(BaseModel):

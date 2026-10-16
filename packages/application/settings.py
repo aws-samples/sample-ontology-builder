@@ -74,6 +74,12 @@ class Settings(BaseSettings):
     # The models a question may be answered with, comma-separated (model_choices: the
     # default first, then these).
     question_models: Annotated[tuple[str, ...], NoDecode] = QUESTION_MODELS
+    # The model a web page's tier is read by when not llm_model_id (docs/web-sources/
+    # STRATEGY.md §9: decided by the phase 1 bench); tiers C and D are read by code.
+    # JSON, e.g. {"B": "global.anthropic.claude-haiku-5-5"}.
+    document_tier_models: dict[str, str] = {}
+    # A web source's requests a second to its site.
+    web_source_per_second: float = 3.0
     # Whether a person may stop a question while it is answered (status cancelled). Off
     # until the release before it reads a cancelled question, as split_questions.
     stop_questions: bool = False
@@ -186,6 +192,7 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _claude_models(self) -> Settings:
         claude_only(self.model_choices)
+        claude_only(tuple(self.document_tier_models.values()))
         return self
 
     @property

@@ -35,6 +35,7 @@ import { keys } from '../../lib/query-keys';
 import { liveInterval } from '../../lib/realtime';
 import { useRealtimeQuery } from '../../lib/useRealtime';
 import { DocumentDetail } from './DocumentDetail';
+import { WebSources } from './WebSources';
 import { RejectionMemory } from '../source/RejectionMemory';
 import './document-collections.css';
 
@@ -91,6 +92,7 @@ export function DocumentCollections({
           </Button>
         )}
       </header>
+      <WebSources projectId={projectId} canEdit={canEdit} />
       {list.isError && <LoadError error={list.error} onRetry={() => void list.refetch()} compact />}
       {!list.data?.collections?.length && <p className="field-hint">{t('collection.intro')}</p>}
       <ul>

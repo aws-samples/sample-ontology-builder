@@ -54,6 +54,9 @@ class CollectionImport(BaseModel):
     knowledge_basis: DocumentKnowledgeBasis | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # Where its files came from when the server wrote them: "web" (a web source's
+    # crawl, application.documents.web_sources). A browser's upload says nothing.
+    origin: str = Field(default="", exclude_if=lambda value: not value)
 
 
 class CollectionChanged(Exception):

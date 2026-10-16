@@ -56,6 +56,9 @@ REMEMBERED_CHANGE = "change-rollback-remembered"
 COLLECTION = "collection-rollback"
 COLLECTION_IMPORT = "import-rollback"
 BUNDLE_DOCUMENT = "bundle-document-rollback"
+# A web site as a document source (2026-10-17): its record, and its collection's import
+# made by the server (origin "web"), its document read by a tier (source.reading).
+WEB_SOURCE = "web-rollback"
 # Conversations deleted (2026-10-16), in a project of their own: one finished, one stopped
 # right after it was hidden, and one kept beside them; a question of the finished one kept
 # for the example confirmed from it.
@@ -986,6 +989,7 @@ def _write() -> dict[str, Any]:
     _document_content(artifacts)
     _document_index(artifacts)
     _collection(artifacts)
+    _web_source()
     _withdrawn_document()
     _deleted_conversations(artifacts)
     _remembered_rejection()
@@ -1943,6 +1947,7 @@ def _collection(artifacts: Any) -> None:
             run_token="token-rollback",
             finished_ids=[BUNDLE_DOCUMENT],
             warnings=["Referenced images are not fetched automatically."],
+            origin="web",
         ),
         None,
     )
@@ -1965,6 +1970,7 @@ def _collection(artifacts: Any) -> None:
         title="등록 안내",
         document_type="document",
         metadata={"owner": "운영팀", "reviewed": "2026-01-02"},
+        reading="B",
     )
     DynamoDocumentRepository(TABLE).put_new(
         Document(
@@ -2029,6 +2035,36 @@ def _collection(artifacts: Any) -> None:
             },
             ensure_ascii=False,
         ),
+    )
+
+
+def _web_source() -> None:
+    """A web source imported: its sections, caps and measurement, its collection's
+    import (the collection fixture's)."""
+    from adapters.persistence.web_sources import DynamoWebSources
+    from application.documents.web_store import Caps, WebSource
+
+    DynamoWebSources(TABLE).put(
+        WebSource(
+            id=WEB_SOURCE,
+            project_id=PROJECT,
+            start_url="https://docs.example.com/guide/",
+            created_at=AT,
+            created_by=USER,
+            phase="imported",
+            run_token="token-web",
+            sections=["admin"],
+            caps=Caps(pages=100, tokens=1_000_000, usd=10),
+            round=2,
+            fetched=40,
+            known=40,
+            measured={"A": {"pages": 3, "calls": 4, "usd": 0.3}},
+            measured_usd=0.3,
+            measured_tokens=3000,
+            collection_id=COLLECTION,
+            import_id=COLLECTION_IMPORT,
+        ),
+        None,
     )
 
 
@@ -2571,6 +2607,30 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
             kinds.append(change.kind if change else "-")
         return f"hidden from its documents; change feed: {', '.join(kinds)}"
 
+    def web_source() -> str:
+        try:
+            known = importlib.util.find_spec("application.documents.web_store") is not None
+        except ModuleNotFoundError:
+            known = False
+        if known:
+            from adapters.persistence.web_sources import DynamoWebSources
+
+            found = DynamoWebSources(TABLE).get(PROJECT, WEB_SOURCE)
+            assert found is not None and found.phase == "imported"
+            assert found.import_id == COLLECTION_IMPORT and found.caps.pages == 100
+            return "read"
+        # The release before knows no web source: its record is a kind it never lists,
+        # and its change feed passes it by.
+        try:
+            from adapters.persistence.realtime_events import changed
+        except ModuleNotFoundError:
+            return "hidden (no change feed in this release)"
+        stored_item = {
+            k: v["S"] for k, v in _item(PROJECT, f"WEB_SOURCE#{WEB_SOURCE}").items() if "S" in v
+        }
+        change = changed("event", stored_item)
+        return f"unknown to it; change feed: {change.kind if change else '-'}"
+
     def verified_query() -> str:
         repo = DynamoVerifiedRepository(TABLE)
         assert repo.get(PROJECT, VERIFIED) is not None
@@ -2843,6 +2903,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ("document segment + analysis", document_content),
         ("document semantic index (shards)", document_index),
         ("document collection + its document", collection),
+        ("web source", web_source),
         ("knowledge version", knowledge_version),
         ("knowledge snapshot + replay", snapshot),
         ("knowledge candidates", candidates),

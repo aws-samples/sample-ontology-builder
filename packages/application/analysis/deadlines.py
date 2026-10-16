@@ -53,6 +53,11 @@ QUEUE_TIMEOUT_SECONDS = 1209600
 # the link ran in rounds (2026-10-11).
 LINK_ROUNDS = 2
 PUBLISH_ROUNDS = 5
+# A web source's crawl, one worker invocation a round (application.documents.web_sources:
+# each round fetches for WEB_ROUND_SECONDS, then writes what it fetched): this many rounds
+# at most, within the collection machine's run beside the import's own stages.
+WEB_ROUNDS = 3
+WEB_ROUND_SECONDS = 600
 
 QUESTION_DEADLINE = timedelta(seconds=WORKER_TIMEOUT_SECONDS) + timedelta(minutes=1)
 # A split question's parts answered at once, at most: one question asks the model no more
