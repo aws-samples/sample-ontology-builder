@@ -39,6 +39,8 @@
     uv run python scripts/knoria_ops.py delete-leftovers --from <dry-run .txt|.json> [--confirm]
     uv run python scripts/knoria_ops.py inventory <project_id> <source_id> --out <tables.json>
     uv run python scripts/knoria_ops.py warehouse-copy <step> <import_id> [...]
+    uv run python scripts/knoria_ops.py web-probe <start_url> --out docs/local/web-probe/<host>/
+        [--sections a,b] [--max-pages N] [--preview-only]   # no AWS, no model call
 
 `leftovers` only reads: what projects that are not active left in each store, written
 as a report (.txt) and the exact list the deletion takes (.json beside it), both under
@@ -85,7 +87,17 @@ from typing import TYPE_CHECKING, Any
 
 import boto3
 from botocore.config import Config
-from ops import analysis, copying, evaluation, knowledge, leftovers, questions, stack, versions
+from ops import (
+    analysis,
+    copying,
+    evaluation,
+    knowledge,
+    leftovers,
+    questions,
+    stack,
+    versions,
+    web,
+)
 
 # Importable from here, as before the commands had modules of their own (tests read them).
 from ops.copying import _copy_run as _copy_run
@@ -103,7 +115,7 @@ if TYPE_CHECKING:
     from application.settings import Settings
 
 # Each group's commands, added to the parser in this order.
-GROUPS = (analysis, questions, evaluation, knowledge, leftovers, versions, copying, stack)
+GROUPS = (analysis, questions, evaluation, knowledge, leftovers, versions, copying, stack, web)
 
 
 def deployed_function(prefix: str) -> str:

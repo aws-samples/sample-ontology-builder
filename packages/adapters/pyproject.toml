@@ -7,6 +7,8 @@ dependencies = [
     "boto3>=1.43.100",
     "knoria-application",
     "knoria-core",
+    # The web fetcher's (adapters.web.fetcher): already botocore's dependency.
+    "urllib3>=2.5",
 ]
 
 [tool.uv.sources]
