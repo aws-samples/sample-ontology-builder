@@ -167,6 +167,17 @@ export type Table = {
 
 export type Catalog = { captured_at: string; databases: string[]; tables: Table[] };
 
+export type TableSample = {
+  sql: string;
+  columns: string[];
+  rows: (string | null)[][];
+  types: string[];
+  truncated: boolean;
+  scanned_bytes: number;
+  billing_known: boolean;
+  elapsed_ms: number;
+};
+
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/sources`;
 
 export const sourcesApi = {
@@ -181,6 +192,15 @@ export const sourcesApi = {
     }),
   catalog: (projectId: string, sourceId: string) =>
     request<Catalog>(`${base(projectId)}/${encodeURIComponent(sourceId)}/catalog`),
+  sample: (
+    projectId: string,
+    sourceId: string,
+    body: { database: string; table: string; sql: string },
+  ) =>
+    request<TableSample>(`${base(projectId)}/${encodeURIComponent(sourceId)}/sample`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   trust: (projectId: string) =>
     request<{ external_id: string }>(`${base(projectId)}/athena-glue/trust`),
   listDatabases: (projectId: string, access: AthenaGlueAccess) =>

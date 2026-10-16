@@ -55,6 +55,73 @@
   gap: 6px;
   align-items: baseline;
   translate: 0 -50%;
+  pointer-events: auto;
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 3px 5px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+
+.diorama-label-layer:hover {
+  border-color: var(--line);
+  background: rgb(var(--surface-rgb) / 85%);
+}
+
+.diorama-label-layer:focus-visible,
+.diorama-layer-back:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
+.diorama-caption[data-layer] {
+  pointer-events: auto;
+}
+
+.diorama-caption[data-layer] h3 {
+  margin: 6px 0 3px;
+  color: var(--ink);
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.diorama-layer-topline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 6px;
+}
+
+.diorama-layer-topline kbd {
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.diorama-layer-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 4px;
+  padding: 3px 4px;
+  background: transparent;
+  color: var(--brand);
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.diorama-layer-back:hover {
+  color: var(--ink);
+  background: rgb(var(--pearl-rgb) / 6%);
 }
 
 .diorama-label-layer b {

@@ -123,9 +123,9 @@ export type Diorama = {
   layers: Layer[];
   cells: Cell[];
   checks: Check[];
-  place: (mode: DioramaMode, i: number) => Place;
+  place: (mode: DioramaMode, i: number, layer?: string) => Place;
   flight: (from: DioramaMode, to: DioramaMode) => Flight;
-  view: (mode: DioramaMode) => { target: THREE.Vector3; size: number };
+  view: (mode: DioramaMode, layer?: string) => { target: THREE.Vector3; size: number };
   /** The layer each atom is in, in concepts (an index into `layers`, -1: none). */
   layerOf: number[];
   /** Whether an atom is a key the joins or the tables' grain read (relations). */
@@ -322,7 +322,7 @@ export function diorama(
     });
   });
 
-  const place = (mode: DioramaMode, i: number): Place => {
+  const place = (mode: DioramaMode, i: number, layer?: string): Place => {
     const base = model[i];
     if (mode === 'model') return base;
     if (mode === 'relations') {
@@ -331,7 +331,7 @@ export function diorama(
     }
     if (mode === 'concepts') {
       const l = layerOf[i];
-      if (l < 0) return { ...base, alpha: 0.08 };
+      if (l < 0) return { ...base, alpha: layer ? 0 : 0.08 };
       const tower = towerOf.get(atoms[i].table.id)!;
       const n = slot.get(i) ?? 0;
       const across = Math.max(1, Math.ceil(Math.sqrt(used.get(`${l}:${tower.table.id}`) ?? 1)));
@@ -344,7 +344,7 @@ export function diorama(
         h: 2.4,
         d: unit * 0.86,
         color: layers[l].color,
-        alpha: 1,
+        alpha: layer && layers[l].key !== layer ? 0 : 1,
       };
     }
     return inventory.get(i)!;
@@ -371,8 +371,12 @@ export function diorama(
   };
 
   const ground = Math.max(span.w, span.d) + 120;
-  const view = (mode: DioramaMode) => {
+  const view = (mode: DioramaMode, layer?: string) => {
     if (mode === 'concepts') {
+      const selected = layers.find((l) => l.key === layer);
+      if (selected) {
+        return { target: new THREE.Vector3(0, selected.y, 0), size: ground * 1.05 };
+      }
       return {
         target: new THREE.Vector3(0, ((layers.length + 1) * LAYER_GAP) / 2, 0),
         size: ground * 1.05 + layers.length * LAYER_GAP * 0.9,

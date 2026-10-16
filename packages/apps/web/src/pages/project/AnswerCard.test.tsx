@@ -1,4 +1,5 @@
 import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { answerColumns } from '../../lib/answer-columns';
 import { answerTrend } from '../../lib/answer-trend';
 import { trendGeometry } from '../../lib/trend';
@@ -44,6 +45,49 @@ const question = (over: Partial<Question>): Question => ({
   knowledge_added: null,
   remembered: [],
   ...over,
+});
+
+test('term review stays folded until opened and proposes the selected meaning', async () => {
+  const user = userEvent.setup();
+  const onRemember = vi.fn();
+  const onDiscuss = vi.fn();
+  const q = question({
+    answer: {
+      ...answer,
+      spec: {
+        measures: [],
+        dimensions: [],
+        period: null,
+        reason: '',
+        assumed_terms: [
+          { term: '기타', meaning: '주요 국가 이외의 국가', refers: [] },
+          { term: '국가', meaning: '가입 국가', refers: [] },
+        ],
+      },
+    },
+  });
+  const { rerender } = render(
+    <AnswerCard question={q} canReply onRemember={onRemember} onDiscuss={onDiscuss} />,
+  );
+  expect(screen.getByText('가입 국가', { exact: false })).not.toBeVisible();
+  await user.click(screen.getByText('용어 해석 확인 · 2개'));
+  const propose = screen.getAllByRole('button', { name: '맞아요, 지식으로 제안' });
+  await user.click(propose[1]);
+  expect(onRemember).toHaveBeenCalledExactlyOnceWith(1);
+  rerender(
+    <AnswerCard
+      question={{ ...q, remembered: [1] }}
+      canReply
+      onRemember={onRemember}
+      onDiscuss={onDiscuss}
+    />,
+  );
+  expect(screen.getByText('지식 제안됨')).toBeVisible();
+  expect(screen.getAllByRole('button', { name: '맞아요, 지식으로 제안' })).toHaveLength(1);
+  await user.click(screen.getByRole('button', { name: '다르게 봐야 해요' }));
+  expect(onDiscuss).toHaveBeenCalledWith("'기타'은(는) 이렇게 봐야 해요: ");
+  await user.click(screen.getByText('용어 해석 확인 · 2개'));
+  expect(screen.getByText('지식 제안됨')).not.toBeVisible();
 });
 
 test('an answer the model wrote the SQL for says so, and a running question says which path it tries', () => {

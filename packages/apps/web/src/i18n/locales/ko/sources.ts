@@ -1,4 +1,22 @@
 export default {
+  sample: {
+    open: '샘플 SQL 실행',
+    title: '{{table}} · 샘플 SQL',
+    hint: '선택한 테이블의 원본 데이터를 조회합니다. 지식의 제외 규칙은 적용하지 않습니다.',
+    partitionHint: '최신 파티션 정보가 없습니다. SQL에 조회할 파티션 조건을 지정해 주세요.',
+    sql: '샘플 SQL',
+    run: '실행',
+    running: '데이터를 조회하는 중…',
+    reset: '기본 SQL',
+    limits: '최대 100행 · 20초 · 스캔 100MB 초과 시 중단',
+    rows: '{{count}}행',
+    scanned: '스캔 {{bytes}}',
+    truncated: '앞 100행만 표시합니다.',
+    result: '샘플 조회 결과',
+    noRows: '조건에 맞는 행이 없습니다.',
+    executed: '실제로 실행한 SQL',
+    beforeRun: 'SQL을 확인하거나 수정한 뒤 실행하세요. ⌘/Ctrl + Enter로도 실행할 수 있습니다.',
+  },
   stage: {
     import: '가져오기',
     queued: '준비',

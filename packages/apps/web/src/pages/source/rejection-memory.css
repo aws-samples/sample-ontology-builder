@@ -1,0 +1,81 @@
+.dialog.rejection-memory-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(620px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  overflow: hidden;
+}
+
+.rejection-memory-dialog > .dialog-header {
+  flex-shrink: 0;
+}
+
+.rejection-memory-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  padding: 12px 20px 24px;
+  overflow: auto;
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.rejection-memory-content p {
+  margin: 0;
+}
+
+.rejection-memory-intro,
+.rejection-memory-help,
+.rejection-memory-list small {
+  color: var(--muted);
+}
+
+.rejection-memory-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 28px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  text-align: center;
+}
+
+.rejection-memory-empty > svg,
+.rejection-memory-empty > p {
+  color: var(--muted);
+}
+
+.rejection-memory-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rejection-memory-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.rejection-memory-list > li > div {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.rejection-memory-help > summary {
+  cursor: pointer;
+}
+
+.rejection-memory-help > p {
+  margin-top: 8px;
+}

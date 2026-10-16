@@ -54,8 +54,11 @@ export default {
     awaitingReview: '검토 대기 · 이 대화에서는 바로 쓰고, 적용되면 모두의 질문에 쓰입니다',
     addedVersion: '지식 v{{version}} · 지도에서 보기',
     assumedRead: '<0>{{term}}</0> · {{meaning}}',
-    saved: '지식에 저장됨',
-    remember: '맞아요, 기억하기',
+    saved: '지식 제안됨',
+    remember: '맞아요, 지식으로 제안',
+    termReview: '용어 해석 확인 · {{count}}개',
+    termReviewHelp:
+      '이번 답변에서 해석한 뜻입니다. 지식으로 제안하고 검토에서 적용하면 프로젝트에서 함께 사용합니다.',
     seeDifferently: '다르게 봐야 해요',
     discussSeed: "'{{term}}'은(는) 이렇게 봐야 해요: ",
     cannotAnswer: '지금 지식으로는 답할 수 없습니다.',

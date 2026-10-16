@@ -349,5 +349,6 @@ export default {
     lastFailed: '前回の翻訳で{{count}}件を作れませんでした。',
     retry: '不足している翻訳を作る',
     started: '翻訳を開始しました',
+    incomplete: '翻訳は完了しましたが、{{count}}件が未完了です。再試行できます。',
   },
 } satisfies Messages<typeof ko>;

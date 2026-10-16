@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   BookPlus,
   Check,
+  ChevronDown,
   CircleStop,
   ListTree,
   Loader2,
@@ -724,14 +725,19 @@ export function AnswerCard({
         </button>
       )}
       {question.applied_answer && (
-        <p className="knowledge-added applied-answer">
-          <MessageSquareReply size={15} aria-hidden="true" />
-          <span>
-            {t('answer.appliedAnswer')} · <strong>{question.applied_answer.term}</strong>{' '}
-            {question.applied_answer.meaning}
-          </span>
-          <small>{t('answer.appliedAnswerNote')}</small>
-        </p>
+        <details className="applied-answer-note">
+          <summary>
+            <MessageSquareReply size={13} aria-hidden="true" />
+            <span>{t('answer.appliedAnswer')}</span>
+            <ChevronDown size={12} className="applied-answer-chevron" aria-hidden="true" />
+          </summary>
+          <div className="applied-answer-detail">
+            <p>
+              <strong>{question.applied_answer.term}</strong> · {question.applied_answer.meaning}
+            </p>
+            <small>{t('answer.appliedAnswerNote')}</small>
+          </div>
+        </details>
       )}
       <div
         className={card ? 'qa-answer qa-card' : 'qa-answer'}
@@ -782,48 +788,56 @@ export function AnswerCard({
             <AnswerReason text={answer.reason_shown ?? ''} />
             {/* What to heed and how it was read come after the answer, not before it. */}
             <AnsweredBy answer={answer} />
-            {assumed.length > 0 && (
-              <ul className="answer-assumed">
-                {assumed.map((item, index) => {
-                  const done = question.remembered?.includes(index);
-                  return (
-                    <li key={item.term}>
-                      <span>
-                        <Trans
-                          t={t}
-                          i18nKey="answer.assumedRead"
-                          values={{ term: item.term, meaning: item.meaning }}
-                          components={[<strong key="term" />]}
-                        />
-                      </span>
-                      {done ? (
-                        <small>{t('answer.saved')}</small>
-                      ) : (
-                        <span className="answer-assumed-actions">
-                          {canReply && (
-                            <button type="button" onClick={() => onRemember?.(index)}>
-                              {t('answer.remember')}
-                            </button>
-                          )}
-                          {onDiscuss && (
-                            <button
-                              type="button"
-                              className="answer-assumed-other"
-                              onClick={() =>
-                                onDiscuss(t('answer.discussSeed', { term: item.term }))
-                              }
-                            >
-                              {t('answer.seeDifferently')}
-                            </button>
-                          )}
-                        </span>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
             <DocumentsSay evidence={answer.evidence ?? []} />
+            {assumed.length > 0 && (
+              <details className="answer-term-review">
+                <summary>
+                  <BookPlus size={13} aria-hidden="true" />
+                  <span>{t('answer.termReview', { count: assumed.length })}</span>
+                  <ChevronDown size={12} aria-hidden="true" />
+                </summary>
+                <p className="answer-term-review-help">{t('answer.termReviewHelp')}</p>
+                <ul className="answer-assumed">
+                  {assumed.map((item, index) => {
+                    const done = question.remembered?.includes(index);
+                    return (
+                      <li key={item.term}>
+                        <span>
+                          <Trans
+                            t={t}
+                            i18nKey="answer.assumedRead"
+                            values={{ term: item.term, meaning: item.meaning }}
+                            components={[<strong key="term" />]}
+                          />
+                        </span>
+                        {done ? (
+                          <small>{t('answer.saved')}</small>
+                        ) : (
+                          <span className="answer-assumed-actions">
+                            {canReply && (
+                              <button type="button" onClick={() => onRemember?.(index)}>
+                                {t('answer.remember')}
+                              </button>
+                            )}
+                            {onDiscuss && (
+                              <button
+                                type="button"
+                                className="answer-assumed-other"
+                                onClick={() =>
+                                  onDiscuss(t('answer.discussSeed', { term: item.term }))
+                                }
+                              >
+                                {t('answer.seeDifferently')}
+                              </button>
+                            )}
+                          </span>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </details>
+            )}
             <footer className="answer-footer">
               <div className="answer-context" role="group" aria-label={t('answer.information')}>
                 <div className="answer-context-links">

@@ -39,13 +39,14 @@ test('clearing remembered exclusion keeps a past decision and does not apply kno
       <RejectionMemory projectId="p" canEdit />
     </QueryClientProvider>,
   );
-  await userEvent.click(screen.getByRole('button', { name: '기억한 제외' }));
+  await userEvent.click(screen.getByRole('button', { name: '숨긴 제안 관리' }));
   expect(await screen.findByText('Incorrect interpretation')).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: '제외 기억 해제' }));
+  await userEvent.click(screen.getByRole('button', { name: '다시 제안 허용' }));
   expect(sent).toEqual([
     {
       url: '/api/projects/p/knowledge/changes/remembered/reopen',
       body: { scope: 'document:d', key: 'a'.repeat(64), change_id: 'change-1' },
     },
   ]);
+  expect(await screen.findByText('숨긴 제안이 없습니다')).toBeVisible();
 });

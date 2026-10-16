@@ -1,6 +1,7 @@
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Any, cast
 
 from fastapi import FastAPI, Request, Response
@@ -17,6 +18,7 @@ from adapters.execution.json_import import LambdaJsonPreparer
 from adapters.execution.office_renderer import docker_renderer
 from adapters.execution.project_deletion import LambdaEraseStarter
 from adapters.execution.source_catalog import WorkerAthenaGlueConnector
+from adapters.execution.table_samples import worker_samples
 from adapters.execution.translation import translation_starter
 from adapters.models.analysis import interpret_with_bedrock
 from adapters.models.bedrock import question_client
@@ -109,6 +111,7 @@ from application.projects.repository import (
 )
 from application.projects.source_catalog import AthenaGlueConnector
 from application.projects.source_store import InMemorySourceRepository, SourceChanged
+from application.projects.table_samples import SAMPLE_TIMEOUT_S, local_samples
 from application.questions import question_runner, question_starters
 from application.questions.conversation_deletion import InMemoryConversationDeletions
 from application.questions.question_store import (
@@ -416,6 +419,13 @@ def create_app(
     runner.verified = app.state.verified
     # The API learns a confirmed term itself; questions are answered in the worker.
     app.state.question_runner = runner
+    app.state.table_samples = (
+        local_samples(app.state.artifacts, query_factory)
+        if query_factory
+        else worker_samples(settings.source_function_name)
+        if settings.source_function_name
+        else local_samples(app.state.artifacts, partial(source_query, timeout_s=SAMPLE_TIMEOUT_S))
+    )
     app.state.evaluation_model_client = model_client or evaluation_client
     app.state.evaluation_grader = grader(app.state.evaluation_model_client, runner.model_id)
     # Whether a person may stop a question while it runs (Settings.stop_questions).

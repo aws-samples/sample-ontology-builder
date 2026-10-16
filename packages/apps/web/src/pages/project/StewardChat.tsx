@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp, Check, Database, GitPullRequestArrow, Minus, Sparkles, X } from 'lucide-react';
-import { useState, type PointerEvent, memo } from 'react';
+import { useEffect, useRef, useState, type PointerEvent, memo } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   describeChange,
@@ -328,6 +328,13 @@ export function StewardChat({
   const knowledge = useKnowledge(projectId);
   const pending = usePendingChanges(projectId);
   const [text, setText] = useState(start.seed ?? '');
+  const composer = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const input = composer.current;
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(input.value.length, input.value.length);
+  }, []);
   const [live, setLive] = useState<Live | null>(null);
   // The reply is said once it is whole, not word by word as it streams.
   const [replied, setReplied] = useState('');
@@ -564,8 +571,7 @@ export function StewardChat({
         }}
       >
         <textarea
-          // Opened, the steward has the focus where one writes to it.
-          autoFocus
+          ref={composer}
           aria-label={t('steward.to')}
           rows={3}
           value={text}

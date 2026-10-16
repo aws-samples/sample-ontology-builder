@@ -1,5 +1,6 @@
 import { motion } from 'motion/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as THREE from 'three';
 import { Atoms } from '../../components/diorama/atoms';
@@ -37,6 +38,7 @@ export default function KnowledgeDiorama({
   concepts,
   waiting,
   onTable,
+  onReady,
 }: {
   tables: TableKnowledge[];
   joins: JoinKnowledge[];
@@ -44,19 +46,27 @@ export default function KnowledgeDiorama({
   concepts: ConceptKnowledge[];
   waiting: { concepts: number; proposals: number };
   onTable: (id: string) => void;
+  /** Called after the initial arrangement has finished and its frame has been drawn. */
+  onReady?: () => void;
 }) {
   const { t } = useTranslation('concepts');
   const host = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<DioramaMode>('model');
+  const [layerKey, setLayerKey] = useState<string | null>(null);
+  const pointerStart = useRef<{ x: number; y: number } | null>(null);
   const shape = useMemo(
     () => diorama(tables, joins, metrics, concepts, waiting),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- its two numbers, not the object
     [tables, joins, metrics, concepts, waiting.concepts, waiting.proposals],
   );
-  const scene = useRef<{ stage: Stage; atoms: Atoms; extras: Extras; mode: DioramaMode } | null>(
-    null,
-  );
+  const scene = useRef<{
+    stage: Stage;
+    atoms: Atoms;
+    extras: Extras;
+    mode: DioramaMode;
+    layer: string | null;
+  } | null>(null);
 
   useEffect(() => {
     if (!host.current) return;
@@ -77,13 +87,19 @@ export default function KnowledgeDiorama({
       arc: 0,
       order: (i) => shape.place('model', i).y / 120,
     });
-    stage.move((at) => atoms.update(at));
+    let assembled = false;
+    let notified = false;
+    stage.move((at) => {
+      const moving = atoms.update(at);
+      assembled = !moving;
+      return moving;
+    });
     stage.look(shape.view('model'), 0);
     for (const tower of shape.towers) {
-      stage.anchor(
-        `tower:${tower.table.id}`,
-        () => new THREE.Vector3(tower.x, tower.top + 6, tower.z),
-      );
+      stage.anchor(`tower:${tower.table.id}`, () => {
+        const layer = shape.layers.find((l) => l.key === scene.current?.layer);
+        return new THREE.Vector3(tower.x, layer ? layer.y + 6 : tower.top + 6, tower.z);
+      });
     }
     shape.layers.forEach((layer) => {
       stage.anchor(`layer:${layer.key}`, () =>
@@ -97,19 +113,86 @@ export default function KnowledgeDiorama({
           : null,
       );
     }
-    const stop = stage.onFrame((at) => placeLabels(overlay.current, at));
-    scene.current = { stage, atoms, extras, mode: 'model' };
+    const stop = stage.onFrame((at) => {
+      placeLabels(overlay.current, at);
+      if (assembled && !notified) {
+        notified = true;
+        onReady?.();
+      }
+    });
+    scene.current = { stage, atoms, extras, mode: 'model', layer: null };
     return () => {
       stop();
       atoms.dispose();
       stage.dispose();
       scene.current = null;
     };
-  }, [shape]);
+  }, [shape, onReady]);
+
+  const focusLayer = useCallback(
+    (key: string | null) => {
+      const s = scene.current;
+      if (!s || s.mode !== 'concepts') return;
+      if (key !== null && !shape.layers.some((layer) => layer.key === key)) return;
+      const previous = s.layer;
+      s.layer = key;
+      s.atoms.fly((i) => shape.place('concepts', i, key ?? undefined), {
+        duration: s.stage.still ? 0 : 650,
+        stagger: 0,
+        arc: 0,
+      });
+      s.stage.move((at) => s.atoms.update(at));
+      s.extras.focusLayer(key);
+      s.stage.look(shape.view('concepts', key ?? undefined), s.stage.still ? 0 : 650);
+      setLayerKey(key);
+      requestAnimationFrame(() => {
+        const root = host.current?.parentElement;
+        const target =
+          key === null
+            ? [...(root?.querySelectorAll<HTMLButtonElement>('.diorama-label-layer') ?? [])].find(
+                (button) => button.dataset.anchor === `layer:${previous}`,
+              )
+            : root?.querySelector<HTMLButtonElement>('.diorama-layer-back');
+        target?.focus({ preventScroll: true });
+      });
+    },
+    [shape],
+  );
+
+  useEffect(() => {
+    if (mode !== 'concepts' || layerKey === null) return;
+    const root = host.current?.parentElement;
+    const dialog = root?.closest('dialog');
+    const cancel = (event: Event) => {
+      if (event.target !== dialog || scene.current?.layer == null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      focusLayer(null);
+    };
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || scene.current?.layer == null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      focusLayer(null);
+    };
+    if (dialog) dialog.addEventListener('cancel', cancel);
+    else root?.addEventListener('keydown', keydown);
+    return () => {
+      dialog?.removeEventListener('cancel', cancel);
+      root?.removeEventListener('keydown', keydown);
+    };
+  }, [mode, layerKey, focusLayer]);
 
   const choose = (next: DioramaMode) => {
     const s = scene.current;
-    if (!s || next === s.mode) return;
+    if (!s) return;
+    if (next === s.mode) {
+      if (next === 'concepts' && s.layer) focusLayer(null);
+      return;
+    }
+    s.layer = null;
+    s.extras.focusLayer(null);
+    setLayerKey(null);
     const flight = shape.flight(s.mode, next);
     const duration = s.stage.still ? 0 : flight.duration;
     s.atoms.fly((i) => shape.place(next, i), { ...flight, duration });
@@ -130,6 +213,13 @@ export default function KnowledgeDiorama({
   const press = (event: React.MouseEvent) => {
     const s = scene.current;
     if (!s) return;
+    const from = pointerStart.current;
+    if (from && Math.hypot(event.clientX - from.x, event.clientY - from.y) > 5) return;
+    if (mode === 'concepts' && s.layer === null) {
+      const layer = s.extras.layerAt(event.clientX, event.clientY);
+      if (layer !== null) focusLayer(layer);
+      return;
+    }
     const points =
       mode === 'model' || mode === 'relations'
         ? shape.towers.map((tower) => ({
@@ -137,38 +227,67 @@ export default function KnowledgeDiorama({
             at: new THREE.Vector3(tower.x, tower.top / 2, tower.z),
           }))
         : shape.atoms.flatMap((a, i) =>
-            s.atoms.shown(i) ? [{ key: a.table.id, at: s.atoms.centre(i) }] : [],
+            s.atoms.shown(i) &&
+            (s.layer === null || shape.layers[shape.layerOf[i]]?.key === s.layer)
+              ? [{ key: a.table.id, at: s.atoms.centre(i) }]
+              : [],
           );
     const picked = s.stage.pick(event.clientX, event.clientY, points);
     if (picked) onTable(picked);
   };
 
-  const labels = labelsOf(shape, mode);
+  const selectedLayer =
+    mode === 'concepts' ? shape.layers.find((l) => l.key === layerKey) : undefined;
+  const labels = labelsOf(shape, mode, selectedLayer?.key);
   const linked = shape.arcs.length;
   const toCheck = shape.checks.reduce((n, c) => n + c.count, 0);
 
   return (
-    <div className="diorama" data-mode={mode}>
-      <div ref={host} className="diorama-stage" onClick={press} aria-hidden="true" />
-      <div ref={overlay} className="diorama-overlay" aria-hidden="true">
-        <svg className="diorama-leaders">
+    <div className="diorama" data-mode={mode} data-layer={selectedLayer?.key}>
+      <div
+        ref={host}
+        className="diorama-stage"
+        onClick={press}
+        onPointerDown={(event) => {
+          pointerStart.current = { x: event.clientX, y: event.clientY };
+        }}
+        aria-hidden="true"
+      />
+      <div ref={overlay} className="diorama-overlay">
+        <svg className="diorama-leaders" aria-hidden="true">
           {labels
             .filter((label) => label.kind === 'layer')
             .map((label) => (
               <path key={`${label.key}:${label.title}`} data-leader={label.key} />
             ))}
         </svg>
-        {labels.map((label) => (
-          <span
-            key={`${label.key}:${label.title}`}
-            className={`diorama-label diorama-label-${label.kind}`}
-            data-anchor={label.key}
-          >
-            {label.count !== undefined && <b>{label.count.toLocaleString()}</b>}
-            <span>{label.title}</span>
-            {label.sub && <small>{label.sub}</small>}
-          </span>
-        ))}
+        {labels.map((label) =>
+          label.kind === 'layer' ? (
+            <button
+              type="button"
+              key={`${label.key}:${label.title}`}
+              className="diorama-label diorama-label-layer"
+              data-anchor={label.key}
+              aria-label={t('diorama.openLayer', { name: label.title })}
+              onClick={() => focusLayer(label.key.slice('layer:'.length))}
+            >
+              <b>{label.count?.toLocaleString()}</b>
+              <span>{label.title}</span>
+              {label.sub && <small>{label.sub}</small>}
+            </button>
+          ) : (
+            <span
+              aria-hidden="true"
+              key={`${label.key}:${label.title}`}
+              className={`diorama-label diorama-label-${label.kind}`}
+              data-anchor={label.key}
+            >
+              {label.count !== undefined && <b>{label.count.toLocaleString()}</b>}
+              <span>{label.title}</span>
+              {label.sub && <small>{label.sub}</small>}
+            </span>
+          ),
+        )}
       </div>
       <nav className="diorama-modes" aria-label={t('diorama.modes')}>
         {MODES.map((m, n) => (
@@ -188,12 +307,36 @@ export default function KnowledgeDiorama({
       <motion.header
         key={mode}
         className="diorama-caption"
+        data-layer={selectedLayer ? 'true' : undefined}
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
         transition={spring.gentle}
       >
-        <p className="diorama-eyebrow">{t(`diorama.eyebrow.${mode}`)}</p>
-        <p>{t(`diorama.caption.${mode}`)}</p>
+        {selectedLayer ? (
+          <>
+            <div className="diorama-layer-topline">
+              <button type="button" className="diorama-layer-back" onClick={() => focusLayer(null)}>
+                <ArrowLeft size={14} aria-hidden="true" />
+                {t('diorama.allLayers')}
+              </button>
+              <kbd aria-hidden="true">Esc</kbd>
+            </div>
+            <h3>{selectedLayer.label}</h3>
+            <p>
+              {t('diorama.layerContents', {
+                count: selectedLayer.atoms,
+                tables: selectedLayer.tables,
+              })}
+            </p>
+            {!selectedLayer.atoms && <p>{t('diorama.emptyLayer')}</p>}
+          </>
+        ) : (
+          <>
+            <p className="diorama-eyebrow">{t(`diorama.eyebrow.${mode}`)}</p>
+            <p>{t(`diorama.caption.${mode}`)}</p>
+            {mode === 'concepts' && <p>{t('diorama.pickLayer')}</p>}
+          </>
+        )}
         {mode === 'relations' && (
           <dl className="diorama-counts">
             <div>
@@ -241,7 +384,20 @@ export default function KnowledgeDiorama({
   );
 }
 
-function labelsOf(shape: Diorama, mode: DioramaMode): Label[] {
+function labelsOf(shape: Diorama, mode: DioramaMode, layer?: string): Label[] {
+  if (mode === 'concepts' && layer) {
+    const index = shape.layers.findIndex((l) => l.key === layer);
+    const tables = new Set(
+      shape.atoms.filter((_, i) => shape.layerOf[i] === index).map((a) => a.table.id),
+    );
+    return shape.towers
+      .filter((tower) => tables.has(tower.table.id))
+      .map((tower) => ({
+        key: `tower:${tower.table.id}`,
+        kind: 'tower',
+        title: tableTitle(tower.table),
+      }));
+  }
   if (mode === 'model') {
     return [...shape.towers]
       .sort((a, b) => (b.table.rows ?? 0) - (a.table.rows ?? 0))
@@ -278,6 +434,8 @@ function labelsOf(shape: Diorama, mode: DioramaMode): Label[] {
 type Extras = {
   show: (mode: DioramaMode, ms: number) => void;
   layerCorner: (key: string) => THREE.Vector3 | null;
+  focusLayer: (key: string | null) => void;
+  layerAt: (x: number, y: number) => string | null;
 };
 
 /** The arcs, the concept layers' plates and the inventory's cells, each faded in its mode. */
@@ -329,6 +487,7 @@ function buildExtras(stage: Stage, shape: Diorama): Extras {
     ? [Math.min(...xs) - 20, Math.max(...xs) + 20, Math.min(...zs) - 20, Math.max(...zs) + 20]
     : [-50, 50, -50, 50];
   const corners = new Map<string, THREE.Vector3>();
+  const layerObjects = new Map<string, { plate: THREE.Mesh; rim: THREE.LineLoop }>();
   const plates = shape.layers.flatMap((layer) => {
     const plate = new THREE.Mesh(
       new THREE.PlaneGeometry(x1 - x0, z1 - z0),
@@ -346,6 +505,8 @@ function buildExtras(stage: Stage, shape: Diorama): Extras {
       new THREE.LineBasicMaterial({ color: layer.color, opacity: 0.55 }),
     );
     corners.set(layer.key, new THREE.Vector3(x1, layer.y - 1.4, z1));
+    plate.userData.layer = layer.key;
+    layerObjects.set(layer.key, { plate, rim });
     return [plate, rim];
   });
   add('concepts', plates);
@@ -390,5 +551,28 @@ function buildExtras(stage: Stage, shape: Diorama): Extras {
       now = mode;
     },
     layerCorner: (key) => corners.get(key) ?? null,
+    focusLayer(key) {
+      for (const [id, { plate, rim }] of layerObjects) {
+        plate.visible = rim.visible = key === null || id === key;
+      }
+    },
+    layerAt(x, y) {
+      const rect = stage.canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(
+        new THREE.Vector2(
+          ((x - rect.left) / rect.width) * 2 - 1,
+          -((y - rect.top) / rect.height) * 2 + 1,
+        ),
+        stage.camera,
+      );
+      stage.scene.updateMatrixWorld(true);
+      const [hit] = ray.intersectObjects(
+        [...layerObjects.values()].map(({ plate }) => plate),
+        false,
+      );
+      return hit ? String(hit.object.userData.layer) : null;
+    },
   };
 }

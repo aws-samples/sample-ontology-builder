@@ -29,6 +29,34 @@ describe('blocks', () => {
 });
 
 describe('SourceText', () => {
+  it('renders Markdown emphasis, lists and code in an unannotated source', async () => {
+    const { container } = render(
+      <SourceText
+        text={
+          '# 용어 안내\n\n- **신규 유저(NRU)**: 가입한 유저\n- *환불* 금액\n\n`COUNT(*)`\n\n| 코드 | 값 |\n|---|---|\n| A | 1 |'
+        }
+        plain={false}
+        marks={[]}
+        onPick={() => undefined}
+      />,
+    );
+    expect(await screen.findByRole('heading', { name: '용어 안내' })).toBeInTheDocument();
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    expect(container.querySelector('strong')).toHaveTextContent('신규 유저(NRU)');
+    expect(container.querySelector('em')).toHaveTextContent('환불');
+    expect(container.querySelector('code')).toHaveTextContent('COUNT(*)');
+    expect(screen.getByRole('cell', { name: 'A' })).toBeInTheDocument();
+    expect(container).not.toHaveTextContent('**');
+  });
+
+  it('keeps Markdown syntax literal in plain text', () => {
+    const { container } = render(
+      <SourceText text="**literal**" plain marks={[]} onPick={() => undefined} />,
+    );
+    expect(container).toHaveTextContent('**literal**');
+    expect(container.querySelector('strong')).toBeNull();
+  });
+
   it('marks the evidence inside a table cell', () => {
     const start = text.indexOf('VIP');
     render(

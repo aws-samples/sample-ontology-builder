@@ -1,10 +1,58 @@
 .dialog.evaluation-dialog {
   width: min(1200px, calc(100vw - 40px));
+  height: min(940px, calc(100dvh - 40px));
   max-height: calc(100dvh - 40px);
-  scroll-padding-bottom: 90px;
+  overflow: hidden;
+}
+.dialog.evaluation-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.evaluation-dialog > .dialog-header {
+  flex-shrink: 0;
 }
 .evaluation-workspace {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
   padding: 0 24px 24px;
+  overflow: hidden;
+}
+.evaluation-workspace > :not(.evaluation-tab-content) {
+  flex-shrink: 0;
+}
+.evaluation-tab-content {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  padding: 4px;
+  scroll-padding-block: 12px 90px;
+}
+.evaluation-tab-content[data-tab='register'] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.evaluation-loading {
+  display: flex;
+  flex: 1;
+  min-height: 240px;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.evaluation-loading .loader-mark {
+  width: 36px;
+  height: 36px;
 }
 .evaluation-actions {
   display: flex;
@@ -433,26 +481,6 @@
 }
 
 /* Reference registration follows a question, then one clear expectation. */
-.dialog.evaluation-dialog:has(.reference-editor) {
-  display: flex;
-  flex-direction: column;
-  width: min(900px, calc(100vw - 40px));
-  overflow: hidden;
-}
-.dialog.evaluation-dialog:has(.reference-editor) > .dialog-header {
-  flex: none;
-  padding: 18px 60px 14px 24px;
-  border-bottom: 1px solid rgb(var(--glass-edge-rgb) / 9%);
-}
-.dialog.evaluation-dialog:has(.reference-editor) > .evaluation-workspace {
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scroll-padding-block: 18px 90px;
-}
-.dialog.evaluation-dialog:has(.evaluation-empty-state) {
-  width: min(1020px, calc(100vw - 40px));
-}
 .evaluation-navigation .button {
   margin-left: auto;
 }
@@ -1117,11 +1145,12 @@
   margin: 0 auto 18px;
 }
 @media (max-width: 640px) {
-  .dialog.evaluation-dialog:has(.reference-editor) {
+  .dialog.evaluation-dialog {
     width: calc(100vw - 24px);
+    height: calc(100dvh - 24px);
     max-height: calc(100dvh - 24px);
   }
-  .dialog.evaluation-dialog:has(.reference-editor) > .evaluation-workspace {
+  .dialog.evaluation-dialog > .evaluation-workspace {
     padding: 0 14px 14px;
   }
   .reference-criterion-body {

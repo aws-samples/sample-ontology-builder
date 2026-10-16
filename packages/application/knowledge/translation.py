@@ -132,13 +132,12 @@ class Translation:
                 spent[kind] = spent.get(kind, 0) + n
             done = start + len(part)
             if said.error:
-                failed += sum(len(languages) for _, languages in part)
+                failed += sum(len(languages) for _, languages in part) - len(said.forms)
                 errors.append(said.error)
                 log.warning(
                     "translate.batch_failed %s",
                     json.dumps({"project": project_id, "items": len(part), "error": said.error}),
                 )
-                continue
             generated += said.forms
         if spent:
             cost_metrics.spent(spent, self.model_id, ENGINE)

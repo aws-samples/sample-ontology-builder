@@ -1,4 +1,8 @@
 /* Project canvas: sources on the left, the question in the middle. */
+:root {
+  --project-content-top: clamp(20px, 3vh, 56px);
+}
+
 .project-canvas {
   position: relative;
   min-height: calc(100dvh - var(--header-height));
@@ -1125,6 +1129,10 @@
 }
 
 @media (max-width: 1100px) {
+  :root {
+    --project-content-top: 12px;
+  }
+
   .project-canvas {
     padding-bottom: 12px;
   }
@@ -1564,38 +1572,44 @@
 }
 
 .question-thread {
+  --thread-fade: 40px;
   display: grid;
   flex: 1;
   align-content: start;
   gap: 36px;
   min-height: 0;
   margin: 8px 0 0;
-  padding: 8px 10px 28px 4px;
+  padding: calc(var(--thread-fade) + 16px) 10px calc(var(--thread-fade) + 16px) 4px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  scroll-padding-block: 16px 28px;
+  scroll-padding-block: calc(var(--thread-fade) + 16px);
+  /* Fade the scrolling content itself into the page, without a blocking overlay.
+     Padding keeps the first and last content clear of the fades at either end. */
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--thread-fade),
+    #000 calc(100% - var(--thread-fade)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--thread-fade),
+    #000 calc(100% - var(--thread-fade)),
+    transparent 100%
+  );
+}
+
+.question-thread > .to-end {
+  bottom: calc(var(--thread-fade) + 8px);
 }
 
 .question-compose-area {
   position: relative;
   flex: none;
   padding: 18px 4px 0;
-}
-
-.question-compose-area[data-conversation]::before {
-  content: '';
-  position: absolute;
-  inset: 0 4px auto;
-  height: 1px;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgb(var(--glass-edge-rgb) / 16%) 16%,
-    rgb(var(--glass-edge-rgb) / 16%) 84%,
-    transparent
-  );
-  pointer-events: none;
 }
 
 .qa {
@@ -2648,6 +2662,48 @@ button.sources-panel-preview:hover .mini-graph circle {
   color: var(--ink);
 }
 
+.answer-term-review {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.answer-term-review > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.answer-term-review > summary::-webkit-details-marker {
+  display: none;
+}
+
+.answer-term-review > summary:hover {
+  color: var(--ink);
+}
+
+.answer-term-review > summary:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
+.answer-term-review > summary > svg:last-child {
+  opacity: 0.6;
+}
+
+.answer-term-review[open] > summary > svg:last-child {
+  transform: rotate(180deg);
+}
+
+.answer-term-review-help {
+  margin: 6px 0;
+  line-height: 1.5;
+}
+
 .answer-assumed {
   display: grid;
   gap: 6px;
@@ -2663,30 +2719,35 @@ button.sources-panel-preview:hover .mini-graph circle {
   justify-content: space-between;
   gap: 8px;
   padding: 8px 12px;
-  border: 1px dashed color-mix(in srgb, var(--success-border) 80%, transparent);
-  border-radius: 10px;
+  border-top: 1px solid var(--line);
   font-size: 12.5px;
 }
 
 .answer-assumed strong {
-  color: var(--success-ink);
+  color: var(--ink);
 }
 
 .answer-assumed button {
   padding: 4px 10px;
-  border: 1px solid var(--success-border);
+  border: 1px solid rgb(var(--teal-rgb) / 50%);
   border-radius: 8px;
-  color: var(--success-ink);
+  color: var(--link);
   font-size: 12px;
 }
 
 .answer-assumed button:hover {
-  background: color-mix(in srgb, var(--success-soft) 80%, transparent);
+  color: var(--ink);
+  background: rgb(var(--teal-rgb) / 16%);
 }
 
 .answer-assumed small {
-  color: var(--success-ink);
+  color: var(--muted);
   font-size: 11.5px;
+}
+
+.answer-term-review .answer-assumed-actions {
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 
 /* Header controls */
@@ -2966,8 +3027,67 @@ button.sources-panel-preview:hover .mini-graph circle {
   font-size: 11.5px;
 }
 
-.knowledge-added.applied-answer {
-  cursor: default;
+.applied-answer-note {
+  justify-self: stretch;
+  width: 100%;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.applied-answer-note > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.applied-answer-note > summary::-webkit-details-marker {
+  display: none;
+}
+
+.applied-answer-note > summary:hover {
+  color: var(--ink);
+}
+
+.applied-answer-note > summary:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
+.applied-answer-chevron {
+  opacity: 0.6;
+}
+
+.applied-answer-note[open] .applied-answer-chevron {
+  transform: rotate(180deg);
+}
+
+.applied-answer-detail {
+  margin-top: 3px;
+  padding: 6px 10px;
+  border-left: 2px solid var(--line);
+  border-radius: 0 6px 6px 0;
+  background: rgb(var(--surface-rgb) / 36%);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.applied-answer-detail strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.applied-answer-detail > p {
+  margin: 0 0 2px;
+}
+
+.applied-answer-detail > small {
+  font-size: 11px;
 }
 
 /* Which path answered, when it was not the QuerySpec. */
@@ -3262,12 +3382,26 @@ button.sources-panel-preview:hover .mini-graph circle {
   gap: 8px;
 }
 @media (min-width: 1101px) {
+  .question-main {
+    padding-top: var(--project-content-top);
+  }
+  .question-main > .question-thread {
+    margin-top: 0;
+  }
   .glass-workspace > .arrival-part {
     min-height: 0;
   }
   .knowledge-deck {
-    max-height: calc(100dvh - var(--header-height) - 24px - clamp(20px, 3vh, 56px));
+    max-height: calc(
+      100dvh - var(--header-height) - 24px - var(--deck-top-space) + var(--deck-gutter)
+    );
     overflow-y: auto;
     scrollbar-width: thin;
+  }
+}
+
+@media (height < 820px) {
+  :root {
+    --project-content-top: 14px;
   }
 }

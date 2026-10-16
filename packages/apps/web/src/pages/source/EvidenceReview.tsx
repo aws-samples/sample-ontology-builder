@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { FileCheck2, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
@@ -11,6 +12,7 @@ import {
   type EvidenceReport,
 } from '../../lib/knowledge-evidence';
 import { keys } from '../../lib/query-keys';
+import './evidence-review.css';
 
 export function EvidenceReview({ projectId, canEdit }: { projectId: string; canEdit: boolean }) {
   const { t } = useTranslation('knowledge');
@@ -36,39 +38,58 @@ export function EvidenceReview({ projectId, canEdit }: { projectId: string; canE
         {t('evidence.title')}
         {first && first.needs_review > 0 && ` · ${first.needs_review}`}
       </button>
-      <Dialog open={open} title={t('evidence.title')} onClose={() => setOpen(false)} wide>
-        <p>{t('evidence.note')}</p>
-        <label>
-          <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />
-          {t('evidence.showAll')}
-        </label>
-        <Button onClick={() => void refresh()}>{t('evidence.refresh')}</Button>
-        {query.isPending && <p role="status">{t('evidence.loading')}</p>}
-        {query.error && <LoadError error={query.error} onRetry={() => void refresh()} compact />}
-        {first && !first.complete && <p role="status">{t('evidence.incomplete')}</p>}
-        {first?.total === 0 && <p>{t('evidence.empty')}</p>}
-        <ul className="item-list">
-          {query.data?.pages.flatMap((page) =>
-            page.definitions.map((item) => (
-              <EvidenceItem
-                key={`${item.target}:${item.review_id || `${page.version}:${page.source_revision}`}`}
-                projectId={projectId}
-                item={item}
-                basis={page}
-                canEdit={canEdit}
-                onRetained={async () => {
-                  await client.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
-                  await refresh();
-                }}
-              />
-            )),
+      <Dialog
+        open={open}
+        title={t('evidence.title')}
+        onClose={() => setOpen(false)}
+        className="evidence-review-dialog"
+      >
+        <div className="evidence-review-header">
+          <p>{t('evidence.note')}</p>
+          <div className="evidence-review-tools">
+            <label>
+              <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />
+              {t('evidence.showAll')}
+            </label>
+            <Button variant="secondary" disabled={query.isFetching} onClick={() => void refresh()}>
+              <RefreshCw size={14} aria-hidden="true" />
+              {t('evidence.refresh')}
+            </Button>
+          </div>
+        </div>
+        <div className="evidence-review-content">
+          {query.isPending && <p role="status">{t('evidence.loading')}</p>}
+          {query.error && <LoadError error={query.error} onRetry={() => void refresh()} compact />}
+          {first && !first.complete && <p role="status">{t('evidence.incomplete')}</p>}
+          {first?.complete && first.total === 0 && (
+            <div className="evidence-review-empty" role="status">
+              <FileCheck2 size={26} aria-hidden="true" />
+              <p>{t('evidence.empty')}</p>
+            </div>
           )}
-        </ul>
-        {query.hasNextPage && (
-          <Button disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
-            {t('evidence.more')}
-          </Button>
-        )}
+          <ul className="item-list">
+            {query.data?.pages.flatMap((page) =>
+              page.definitions.map((item) => (
+                <EvidenceItem
+                  key={`${item.target}:${item.review_id || `${page.version}:${page.source_revision}`}`}
+                  projectId={projectId}
+                  item={item}
+                  basis={page}
+                  canEdit={canEdit}
+                  onRetained={async () => {
+                    await client.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
+                    await refresh();
+                  }}
+                />
+              )),
+            )}
+          </ul>
+          {query.hasNextPage && (
+            <Button disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+              {t('evidence.more')}
+            </Button>
+          )}
+        </div>
       </Dialog>
     </>
   );

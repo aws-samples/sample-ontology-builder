@@ -154,8 +154,11 @@ test('a conversation about a document streams, and an editor applies what it pro
   await userEvent.click(screen.getByRole('button', { name: 'open' }));
 
   expect(screen.getByText('memo.md')).toBeInTheDocument();
-  const box = screen.getByLabelText('Knoria AI에게');
-  await userEvent.type(box, '제안 정리해 줘{Enter}');
+  const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Knoria AI에게' });
+  expect(box).toHaveFocus();
+  expect(box.selectionStart).toBe('이 문서 '.length);
+  expect(box.selectionEnd).toBe('이 문서 '.length);
+  await userEvent.keyboard('제안 정리해 줘{Enter}');
 
   expect(await screen.findByText('겹치는 대기 변경을 묶었습니다. 반영할까요?')).toBeInTheDocument();
   // Said once, whole, when the turn ends; not as it streamed.
