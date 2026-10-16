@@ -458,6 +458,8 @@ class WebSources:
             result.files,
             origin="web",
             collection_id=found.collection_id,
+            # Its caps hold while its pages are read too, not only at its estimate.
+            budget_usd=found.caps.usd,
         )
         self._put(
             found,

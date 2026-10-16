@@ -370,3 +370,24 @@ test.each(['pending', 'rejected'] as const)(
     );
   },
 );
+
+test('an import stopped at its model cost cap says so in the reader language', async () => {
+  const stopped = {
+    ...item,
+    phase: 'review',
+    stopped: '[job.budget_reached] cap words',
+  } as CollectionImport;
+  vi.spyOn(collectionApi, 'list').mockResolvedValue({
+    collections: [{ ...collection, import: stopped }],
+  });
+  vi.spyOn(collectionApi, 'read').mockResolvedValue({ ...view, import: stopped });
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <DocumentCollections projectId="p" canEdit />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(await screen.findByRole('button', { name: /Guides/ }));
+  expect(await screen.findByText(/모델 비용이 상한에 닿아/)).toBeVisible();
+});

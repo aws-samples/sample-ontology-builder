@@ -190,6 +190,9 @@ class QueueTurns:
         record: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         collection_current: Callable[[QueueJob], bool] | None = None,
         reindex: Callable[[Document], str] | None = None,
+        # Why a collection's document is not to be read (its import's budget reached:
+        # Collections.over_budget), or None.
+        collection_budget: Callable[[QueueJob], str | None] | None = None,
         lanes: int = 1,
         calls: ModelCalls | None = None,
     ) -> None:
@@ -198,6 +201,7 @@ class QueueTurns:
         # Counts a collection document's end for its import (Collections.record_document).
         self.record = record
         self.collection_current = collection_current
+        self.collection_budget = collection_budget
         self.reindex = reindex
 
     def _failed(self, document: Document, error: str) -> None:
@@ -228,6 +232,12 @@ class QueueTurns:
         if job.collection and self.collection_current and not self.collection_current(job):
             self._failed(document, CANCELLED)
             return {"run": False, "failed": CANCELLED}
+        stopped = self.collection_budget(job) if job.collection and self.collection_budget else None
+        if stopped:
+            # Its turn ends as a failure counted for its import, which finishes, publishing
+            # the documents read before the budget was reached.
+            self._failed(document, stopped)
+            return {"run": False, "failed": stopped}
         self.serve(job.ticket)
         now = datetime.now(UTC)
         begun = document.model_copy(

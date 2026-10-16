@@ -109,9 +109,11 @@ SOURCES = [
     *(p / "src" for p in (ROOT / "packages" / "apps").iterdir() if (p / "src").is_dir()),
 ]
 MODEL_CALLS = {"converse", "converse_stream", "invoke_model", "invoke_model_with_response_stream"}
-# The client every replayed request is sent through (adapters.models.bedrock.model_client):
-# its calls are the paths' own, asked here for real, not a path of their own.
+# The clients every replayed request is sent through (adapters.models.bedrock.model_client;
+# the document pipeline's counting pass-through): their calls are the paths' own, asked
+# here for real, not paths of their own.
 CLIENT = ROOT / "packages" / "adapters" / "models" / "forced_tool.py"
+CLIENTS = {CLIENT, ROOT / "packages" / "application" / "documents" / "counted_client.py"}
 TODAY = date(2026, 7, 31)
 
 # Synthetic knowledge: two tables and their join, one metric, one concept.
@@ -1138,7 +1140,7 @@ def call_sites() -> list[str]:
     found = []
     for base in SOURCES:
         for path in sorted(base.rglob("*.py")):
-            if "tests" in path.relative_to(base).parts or path == CLIENT:
+            if "tests" in path.relative_to(base).parts or path in CLIENTS:
                 continue
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in ast.walk(tree):

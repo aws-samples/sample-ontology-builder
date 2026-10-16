@@ -21,6 +21,7 @@ from typing import Any, Protocol, cast
 from application.analysis.analysis import QueryFactory
 from application.artifacts import ArtifactStore
 from application.documents.content_snapshot import snapshot_legacy_content
+from application.documents.counted_client import Counted
 from application.documents.document_store import (
     DocumentBusy,
     DocumentFiles,
@@ -40,7 +41,9 @@ from application.knowledge.knowledge_store import KnowledgeRepository, load_snap
 from application.projects.repository import STORED_LANGUAGES
 from application.projects.source_context_objects import material_key, missing
 from application.projects.source_store import SourceRepository
+from application.questions import cost_metrics
 from core.analysis.athena import QueryResult
+from core.bedrock import tokens_of, usd
 from core.documents.bundle_reading import METADATA_ONLY
 from core.documents.extract import (
     PROMPT_VERSION,
@@ -262,6 +265,9 @@ class DocumentPipeline:
     # tier is the document's source.reading (core.web.tiers, docs/web-sources/STRATEGY.md
     # §9). Tiers C and D are read by code (core.web.structured), no model.
     tier_models: dict[str, str] = field(default_factory=dict)
+    # What each collection import's documents have cost (application.documents.
+    # import_spend): added to as each call returns, read as each document's turn begins.
+    spend: Any = None
 
     def _base(self, project_id: str) -> str:
         return self.languages(project_id)[0]
@@ -274,6 +280,21 @@ class DocumentPipeline:
 
     def _model_for(self, document: Document) -> str:
         return self.tier_models.get(self._tier(document), self.model_id)
+
+    def _counted(self, document: Document) -> Any:
+        """The model client for the document's calls, each call's cost said as the other
+        paths say theirs (ModelUsd) and added to its import's spend (its budget's)."""
+        return Counted(
+            self.model_client(), lambda response, model: self._spent(document, response, model)
+        )
+
+    def _spent(self, document: Document, response: dict[str, Any], model: str) -> None:
+        tokens = tokens_of(response.get("usage", {}))
+        cost_metrics.spent(tokens, model, "documents")
+        if self.spend is not None and document.source is not None:
+            dollars = usd(tokens, model)
+            if dollars:
+                self.spend.add(document.project_id, document.source.import_id, dollars)
 
     def _document(self, event: dict[str, Any]) -> Document:
         document = self.documents.get(event["project_id"], event["document_id"])
@@ -685,7 +706,7 @@ class DocumentPipeline:
         else:
             segments = self._read_pages(document, segments)
             invoke = self.invoke or bedrock_invoke(
-                self.model_client(), self.model_id, self._base(document.project_id)
+                self._counted(document), self.model_id, self._base(document.project_id)
             )
             pieces = extract_split(segments, ontology_context(snapshot), invoke)
         known = {c.name for c in snapshot.concepts} if snapshot else set()
@@ -766,7 +787,7 @@ class DocumentPipeline:
                 lambda s, context, whole: read_segment(
                     s,
                     context,
-                    self.model_client().converse,
+                    self._counted(document).converse,
                     model,
                     whole,
                     self._base(document.project_id),
@@ -792,7 +813,7 @@ class DocumentPipeline:
             lambda segment, image: analyze_page(
                 segment,
                 image,
-                self.model_client().converse,
+                self._counted(document).converse,
                 self.model_id,
                 self._base(document.project_id),
             )
@@ -849,6 +870,7 @@ class DocumentPipeline:
                 if not missing(error):
                     raise
             result = original(body)
+            self._spent(document, result, self.model_id)
             if result.get("stopReason") != "max_tokens":
                 for block in result.get("output", {}).get("message", {}).get("content", []):
                     if "toolUse" not in block:

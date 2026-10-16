@@ -1948,6 +1948,8 @@ def _collection(artifacts: Any) -> None:
             finished_ids=[BUNDLE_DOCUMENT],
             warnings=["Referenced images are not fetched automatically."],
             origin="web",
+            budget_usd=30.0,
+            stopped="[job.budget_reached] stopped at its cap",
         ),
         None,
     )
@@ -2041,9 +2043,12 @@ def _collection(artifacts: Any) -> None:
 def _web_source() -> None:
     """A web source imported: its sections, caps and measurement, its collection's
     import (the collection fixture's)."""
+    from adapters.persistence.import_spend import DynamoImportSpend
     from adapters.persistence.web_sources import DynamoWebSources
     from application.documents.web_store import Caps, WebSource
 
+    # Its import's model spend, a record kind of its own (IMPORT_SPEND#).
+    DynamoImportSpend(TABLE).add(PROJECT, COLLECTION_IMPORT, 12.5)
     DynamoWebSources(TABLE).put(
         WebSource(
             id=WEB_SOURCE,

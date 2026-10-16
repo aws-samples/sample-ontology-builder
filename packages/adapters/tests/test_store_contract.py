@@ -912,3 +912,14 @@ def test_a_web_source_is_written_with_its_revision_checked(kind):
         sources.put(first, first.version)
     assert sources.get("p", "w") == second and sources.get("p", "x") is None
     assert [s.id for s in sources.list("p")] == ["w"] and sources.list("q") == []
+
+
+def test_an_import_s_spend_is_added_to_and_read_back(kind):
+    from adapters.persistence.import_spend import DynamoImportSpend
+    from application.documents.import_spend import InMemoryImportSpend
+
+    spend = store(kind, InMemoryImportSpend, DynamoImportSpend)
+    assert spend.get("p", "i") == 0.0
+    spend.add("p", "i", 0.25)
+    spend.add("p", "i", 1.5)
+    assert spend.get("p", "i") == pytest.approx(1.75) and spend.get("p", "j") == 0.0

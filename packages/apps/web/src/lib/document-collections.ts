@@ -13,6 +13,8 @@ export type CollectionImport = {
   error: string;
   warnings: string[];
   change_ids: string[];
+  /** Why its analysis ended short of its documents (its model cost cap reached). */
+  stopped?: string;
 };
 export type DocumentCollection = {
   id: string;
