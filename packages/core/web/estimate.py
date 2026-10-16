@@ -2,7 +2,7 @@
 characters each, model calls at one a section (core.documents.prepare's
 MAX_SECTION_CHARS), and the price under each scenario's model and depth per tier.
 
-The prices are docs/web-sources/STRATEGY.md §0's (per million tokens). The depth of a
+The prices are core.bedrock's (per million tokens, STRATEGY.md §0's too). The depth of a
 reading is its output tokens per input token: a full reading (tier A, definitions,
 conditions, figures and relations) writes about twice what it reads (STRATEGY.md §5's
 6-8M out for 3.4M in), a summary with its key statements about a third. Every call also
@@ -12,6 +12,7 @@ cache after the first call."""
 from dataclasses import asdict, dataclass, field
 from math import ceil
 
+from core.bedrock import Price, price_of
 from core.documents.prepare import MAX_SECTION_CHARS
 
 CHARS_PER_TOKEN = 4
@@ -19,17 +20,17 @@ CHARS_PER_TOKEN = 4
 ASSUMED_PAGE_CHARS = 4800
 
 
-@dataclass(frozen=True)
-class Price:
-    input: float
-    output: float
-    cache_read: float
-
-
-PRICES = {
-    "sonnet": Price(input=2.20, output=11.0, cache_read=0.11),
-    "haiku": Price(input=0.11, output=0.55, cache_read=0.011),
+# The models a tier may be read by, priced by core.bedrock's one table.
+MODELS = {
+    "sonnet": "global.anthropic.claude-sonnet-5-5",
+    "haiku": "global.anthropic.claude-haiku-5-5",
 }
+
+
+def _price(model: str) -> Price:
+    price = price_of(MODELS[model])
+    assert price is not None, model
+    return price
 
 
 @dataclass(frozen=True)
@@ -105,14 +106,12 @@ def cost(pages: list[tuple[str, int]], scenario: Scenario, assume: Assumptions =
         row["pages"] += 1
         if reading.model is None:
             continue
-        price = PRICES[reading.model]
+        price = _price(reading.model)
         made = calls(chars)
         read = tokens(chars)
         written = ceil(read * reading.output_per_input)
         cached = made * assume.prompt_tokens_per_call
-        dollars = (
-            read * price.input + cached * price.cache_read + written * price.output
-        ) / 1_000_000
+        dollars = (read * price.input + cached * price.read + written * price.output) / 1_000_000
         out.calls += made
         out.input_tokens += read
         out.prompt_cache_tokens += cached
@@ -137,7 +136,7 @@ def assumptions_said(assume: Assumptions = DEFAULT) -> dict[str, object]:
         "chars_per_token": CHARS_PER_TOKEN,
         "section_chars": MAX_SECTION_CHARS,
         "assumed_page_chars_before_fetch": ASSUMED_PAGE_CHARS,
-        "prices_per_million": {k: asdict(v) for k, v in PRICES.items()},
+        "prices_per_million": {k: asdict(_price(k)) for k in MODELS},
         "scenarios": {s.name: {t: asdict(r) for t, r in s.tiers.items()} for s in SCENARIOS},
     }
 
