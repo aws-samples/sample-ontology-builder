@@ -194,3 +194,122 @@ def test_tiers_c_and_d_are_read_by_code_their_quotes_the_page_s_own():
     [said] = extraction.statements
     assert said.term == "E1" and said.quote.quote == "| E1 | The license is expired |"
     assert pipeline._read_overview(_document("C"), 1) == []
+
+
+def test_a_refresh_with_nothing_changed_fetches_only_what_it_had_and_reads_nothing(
+    service,  # noqa: F811
+):
+    site = _site()
+    sources = _sources(service, site)
+    found = sources.create("p", START, "editor")
+    sources.preview(_event(found))
+    found = sources.get("p", found.id)
+    found = sources.start("p", found.id, found.version, [], Caps(usd=100), "editor")
+    while sources.crawl(_event(found))["continue"]:
+        found = sources.get("p", found.id)
+    first = sources.assemble(_event(sources.get("p", found.id)))
+    service.prepare({"project_id": "p", "import_id": first["import_id"], "token": first["token"]})
+    confirmed = sources.confirm({"project_id": "p", "import_id": first["import_id"]})
+    event = {"project_id": "p", "import_id": first["import_id"], "token": confirmed["token"]}
+    if service.enqueue(event)["finish"]:
+        service.finish(event)
+    read_first = list(service.analyses)
+    assert read_first and service.imported("p", first["import_id"]).phase == "review"
+    # A page appears in the sitemap since: reported, not fetched.
+    site.pages[f"{ORIGIN}/docs/sitemap.xml"] = site.pages[f"{ORIGIN}/docs/sitemap.xml"].replace(
+        "</urlset>", f"<url><loc>{ORIGIN}/docs/later/</loc></url></urlset>"
+    )
+    found = sources.get("p", found.id)
+    found = sources.refresh("p", found.id, found.version, "editor")
+    asked = len(site.asked)
+    while sources.crawl(_event(found))["continue"]:
+        found = sources.get("p", found.id)
+    found = sources.get("p", found.id)
+    assert f"{ORIGIN}/docs/later/" not in site.asked[asked:]
+    assert found.unchanged == found.fetched and found.new_pages == 1
+    again = sources.assemble(_event(found))
+    assert again["imported"] and sources.get("p", found.id).measured_usd == 0
+    service.prepare({"project_id": "p", "import_id": again["import_id"], "token": again["token"]})
+    item = service.imported("p", again["import_id"])
+    assert item.unchanged == item.total
+    confirmed = sources.confirm({"project_id": "p", "import_id": item.id})
+    event = {"project_id": "p", "import_id": item.id, "token": confirmed["token"]}
+    if service.enqueue(event)["finish"]:
+        service.finish(event)
+    # No document read again.
+    assert service.analyses == read_first
+    report = json.loads(service.files.get_json(f"{source_prefix('p', found.id)}/report.json"))
+    assert report["refresh"]["new_pages"] == [f"{ORIGIN}/docs/later/"]
+    assert report["refresh"]["fetched_again"] == 0
+
+
+def _overview(asked):
+    """The overview call's stand-in: one finding a part, quoting its first statement."""
+
+    def invoke(body):
+        asked.append(body)
+        if "section_findings" in body:
+            findings = body["section_findings"][:1]
+        else:
+            first = body["sections"][0]
+            findings = [
+                {
+                    "text": f"{first['title']}: {first['statements'][0]['text']}",
+                    "quote": {
+                        "segment": first["segment"],
+                        "quote": first["statements"][0]["quote"],
+                    },
+                }
+            ]
+        return {
+            "output": {
+                "message": {
+                    "content": [
+                        {
+                            "toolUse": {
+                                "input": {
+                                    "document_type": "site",
+                                    "purpose": "p",
+                                    "findings": findings,
+                                }
+                            }
+                        }
+                    ]
+                }
+            },
+            "stopReason": "tool_use",
+        }
+
+    return invoke
+
+
+def test_the_site_summary_is_written_from_the_pages_readings_with_their_links(
+    service,  # noqa: F811
+):
+    asked = []
+    site = _site()
+    sources = _sources(service, site, overview=_overview(asked))
+    found = sources.create("p", START, "editor")
+    sources.preview(_event(found))
+    found = sources.get("p", found.id)
+    found = sources.start("p", found.id, found.version, [], Caps(usd=100), "editor")
+    while sources.crawl(_event(found))["continue"]:
+        found = sources.get("p", found.id)
+    done = sources.assemble(_event(sources.get("p", found.id)))
+    service.prepare({"project_id": "p", "import_id": done["import_id"], "token": done["token"]})
+    confirmed = sources.confirm({"project_id": "p", "import_id": done["import_id"]})
+    event = {"project_id": "p", "import_id": done["import_id"], "token": confirmed["token"]}
+    if service.enqueue(event)["finish"]:
+        service.finish(event)
+    fetched = len(site.asked)
+    found = sources.get("p", found.id)
+    found = sources.ask_summary("p", found.id, found.version)
+    assert sources.summarize(_event(found)) == {"continue": False, "round": 1}
+    found = sources.get("p", found.id)
+    assert found.phase == "imported" and found.summary_key
+    written = sources.summary("p", found.id)
+    # Its pages were not fetched again, and every finding links the pages it rests on.
+    assert len(site.asked) == fetched
+    assert written.startswith("# d.example\n")
+    assert f"]({ORIGIN}/docs/" in written
+    assert asked and all("sections" in b or "section_findings" in b for b in asked)

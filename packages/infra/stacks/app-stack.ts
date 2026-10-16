@@ -199,6 +199,8 @@ export const LINK_ROUNDS = 2;
 export const PUBLISH_ROUNDS = 5;
 /** How many rounds a web source's crawl runs in at most (application/analysis/deadlines.py). */
 export const WEB_ROUNDS = 3;
+/** How many rounds a web source's summary runs in at most (application/analysis/deadlines.py). */
+export const WEB_SUMMARY_ROUNDS = 3;
 
 /** Web routes without a file extension are served by the SPA; /api/* never reaches this. */
 // /{prefix}/runtimes/{arn}/invocations reaches AgentCore as /runtimes/{arn}/invocations:
@@ -1455,6 +1457,34 @@ export class AppStack extends Stack {
       )
       .otherwise(webAssemble);
     webCrawl.next(webCrawled);
+    const webSummarize = stage(
+      'WebSummarize',
+      'web_summarize',
+      { ...webIds, 'round.$': '$.summary.round' },
+      '$.summary',
+    );
+    const webSummaryGoing = Condition.and(
+      Condition.isPresent('$.summary.continue'),
+      Condition.booleanEquals('$.summary.continue', true),
+    );
+    webSummarize.next(
+      new Choice(this, 'WebSummarized')
+        .when(
+          Condition.and(
+            webSummaryGoing,
+            Condition.numberLessThan('$.summary.round', WEB_SUMMARY_ROUNDS),
+          ),
+          webSummarize,
+        )
+        .when(
+          webSummaryGoing,
+          new Fail(this, 'WebSummaryUnfinished', {
+            error: 'WebSummaryUnfinished',
+            cause: `[web.summary_unfinished] 사이트 요약이 ${WEB_SUMMARY_ROUNDS}번의 실행에도 끝나지 않았습니다.`,
+          }),
+        )
+        .otherwise(new Succeed(this, 'WebSummaryWritten')),
+    );
     const collectionWork = new Parallel(this, 'CollectionWork', { outputPath: '$[0]' })
       .branch(
         new Choice(this, 'CollectionMode')
@@ -1475,6 +1505,13 @@ export class AppStack extends Stack {
             }).next(webCrawl),
           )
           .when(Condition.stringEquals('$.mode', 'web_assemble'), webAssemble)
+          .when(
+            Condition.stringEquals('$.mode', 'web_summary'),
+            new Pass(this, 'WebSummaryFirst', {
+              result: Result.fromObject({ round: 0 }),
+              resultPath: '$.summary',
+            }).next(webSummarize),
+          )
           .otherwise(
             stage('CollectionEnqueue', 'collection_enqueue', collectionIds).next(
               new Choice(this, 'CollectionNothingQueued')

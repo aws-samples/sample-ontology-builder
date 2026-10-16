@@ -337,6 +337,7 @@ export default {
       previewed: '섹션 선택을 기다림',
       crawling: '가져오는 중',
       over_cap: '상한을 넘음',
+      summarizing: '요약을 쓰는 중',
       imported: '자료 묶음으로 가져옴',
       failed: '실패',
     },
@@ -359,6 +360,11 @@ export default {
     start: '가져오기 시작',
     overCap:
       '읽은 결과 상한을 넘어 가져오지 않았습니다({{reason}}). 측정 ${{usd}}, 토큰 {{tokens}}.',
+    refresh: '바뀐 페이지만 다시 가져오기',
+    refreshed:
+      '지난번과 같은 페이지 {{unchanged}}개는 다시 읽지 않았습니다. 새로 생긴 페이지 {{fresh}}개는 가져오지 않고 알려 드립니다.',
+    summarize: '사이트 요약 만들기',
+    summary: '사이트 요약',
     raise: '상한을 올려 가져오기',
     imported: '자료 묶음으로 가져왔습니다. 아래 자료 묶음 목록에서 분석 진행을 볼 수 있습니다.',
     failed: '실패했습니다: {{error}}',

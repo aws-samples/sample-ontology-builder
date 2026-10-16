@@ -58,6 +58,8 @@ PUBLISH_ROUNDS = 5
 # at most, within the collection machine's run beside the import's own stages.
 WEB_ROUNDS = 3
 WEB_ROUND_SECONDS = 600
+# Its summary, a round a run likewise: sections summarized until the round's time is up.
+WEB_SUMMARY_ROUNDS = 3
 
 QUESTION_DEADLINE = timedelta(seconds=WORKER_TIMEOUT_SECONDS) + timedelta(minutes=1)
 # A split question's parts answered at once, at most: one question asks the model no more

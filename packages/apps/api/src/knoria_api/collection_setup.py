@@ -83,8 +83,10 @@ def attach(app: FastAPI, settings: Settings) -> None:
 def _web_sources(app: FastAPI, settings: Settings) -> None:
     """Web sites as document sources: their records, the guard a start URL is checked
     by, the collection their pages are imported into (application.documents.web_sources)."""
+    from adapters.models.document_pipeline import overview_with_bedrock
     from adapters.persistence.web_sources import DynamoWebSources
     from adapters.web.fetcher import check_public, site_fetcher
+    from application.projects.repository import knowledge_languages
 
     state = app.state
     state.web_sources = WebSources(
@@ -94,6 +96,8 @@ def _web_sources(app: FastAPI, settings: Settings) -> None:
         lambda scope: site_fetcher(scope.origin, settings.web_source_per_second),
         check_url=check_public,
         tier_models=tier_readings(settings.llm_model_id, settings.document_tier_models),
+        overview=overview_with_bedrock(settings.llm_model_id),
+        language_of=lambda project_id: knowledge_languages(state.projects, project_id)[0],
     )
 
 

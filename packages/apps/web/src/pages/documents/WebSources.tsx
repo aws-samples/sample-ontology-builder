@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { LoadError, isAbsent } from '../../components/LoadError';
+import { ModelMarkdown } from '../../components/ModelMarkdown';
 import { collectionKeys } from '../../lib/document-collections';
 import {
   DEFAULT_CAPS,
@@ -33,7 +34,7 @@ export function WebSources({ projectId, canEdit }: { projectId: string; canEdit:
     refetchInterval: (q) => (q.state.data?.sources?.some(webWorking) ? 3000 : false),
   });
   if (list.isError && isAbsent(list.error)) return null;
-  const shown = (list.data?.sources ?? []).filter((s) => s.phase !== 'imported');
+  const shown = list.data?.sources ?? [];
   return (
     <div className="web-sources">
       {canEdit && (
@@ -151,7 +152,9 @@ function WebSourceSteps({
       {source.phase === 'failed' && source.error && (
         <p className="form-error">{t('web.failed', { error: source.error })}</p>
       )}
-      {source.phase === 'imported' && <p>{t('web.imported')}</p>}
+      {source.phase === 'imported' && (
+        <Imported projectId={projectId} source={source} canEdit={canEdit} onDone={refresh} />
+      )}
       {source.phase === 'over_cap' && (
         <RaiseCaps projectId={projectId} source={source} canEdit={canEdit} onDone={refresh} />
       )}
@@ -163,6 +166,70 @@ function WebSourceSteps({
           canEdit={canEdit}
           onStarted={refresh}
         />
+      )}
+    </div>
+  );
+}
+
+function Imported({
+  projectId,
+  source,
+  canEdit,
+  onDone,
+}: {
+  projectId: string;
+  source: WebSource;
+  canEdit: boolean;
+  onDone: () => void;
+}) {
+  const { t } = useTranslation('documents');
+  const summarize = useMutation({
+    mutationFn: () => webApi.askSummary(projectId, source),
+    onSuccess: onDone,
+  });
+  const [reading, setReading] = useState(false);
+  const written = useQuery({
+    queryKey: [...webKeys.one(projectId, source.id), 'summary', source.summary_key],
+    queryFn: () => webApi.summary(projectId, source.id),
+    enabled: reading && !!source.summary_key,
+  });
+  const again = useMutation({
+    mutationFn: () => webApi.refresh(projectId, source),
+    onSuccess: onDone,
+  });
+  return (
+    <div>
+      <p>{t('web.imported')}</p>
+      {source.refresh && (
+        <p className="field-hint">
+          {t('web.refreshed', { unchanged: source.unchanged, fresh: source.new_pages })}
+        </p>
+      )}
+      {source.error && <p className="form-error">{t('web.failed', { error: source.error })}</p>}
+      {canEdit && (
+        <>
+          {again.isError && <LoadError error={again.error} />}
+          {summarize.isError && <LoadError error={summarize.error} />}
+          <div className="edit-actions">
+            <Button variant="secondary" disabled={again.isPending} onClick={() => again.mutate()}>
+              {t('web.refresh')}
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={summarize.isPending}
+              onClick={() => summarize.mutate()}
+            >
+              {t('web.summarize')}
+            </Button>
+          </div>
+        </>
+      )}
+      {!!source.summary_key && (
+        <details className="web-summary" onToggle={(event) => setReading(event.currentTarget.open)}>
+          <summary>{t('web.summary')}</summary>
+          {written.isError && <LoadError error={written.error} />}
+          {written.data && <ModelMarkdown text={written.data.markdown} />}
+        </details>
       )}
     </div>
   );

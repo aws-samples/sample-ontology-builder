@@ -19,6 +19,8 @@ Phase = Literal[
     "over_cap",
     # Its folder is the collection's new import, prepared and analyzed by the collection.
     "imported",
+    # Its summary is being written from its pages' readings (back to imported after).
+    "summarizing",
     "failed",
 ]
 
@@ -61,6 +63,14 @@ class WebSource(BaseModel):
     measured: dict[str, dict[str, float]] = Field(default_factory=dict)
     measured_usd: float = 0.0
     measured_tokens: int = 0
+    # A refresh: only the pages it had fetched again, each asked whether it changed;
+    # what did not is not read again. Its pages unchanged, and those in scope it did not
+    # have (reported, not imported: a person includes them).
+    refresh: bool = False
+    unchanged: int = 0
+    new_pages: int = 0
+    # Its summary (web_summary), once written: the key of its Markdown.
+    summary_key: str = ""
     # The collection its pages are imported into, and that import.
     collection_id: str = ""
     import_id: str = ""

@@ -9896,6 +9896,185 @@
     }
    }
   },
+  "/projects/{project_id}/web-sources/{source_id}/refresh": {
+   "post": {
+    "tags": [
+     "web-sources"
+    ],
+    "summary": "Refresh",
+    "description": "An imported site fetched again: only its pages, each asked whether it changed;\none unchanged is not read again, new pages in scope are reported, not imported.",
+    "operationId": "refresh_projects__project_id__web_sources__source_id__refresh_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "source_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Source Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Refresh"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Refresh Projects  Project Id  Web Sources  Source Id  Refresh Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/web-sources/{source_id}/summary": {
+   "post": {
+    "tags": [
+     "web-sources"
+    ],
+    "summary": "Ask Summary",
+    "description": "The site's summary, written in the worker from its pages' readings (no page is\nread again), each finding with links to the pages it rests on.",
+    "operationId": "ask_summary_projects__project_id__web_sources__source_id__summary_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "source_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Source Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Refresh"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Ask Summary Projects  Project Id  Web Sources  Source Id  Summary Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "tags": [
+     "web-sources"
+    ],
+    "summary": "Read Summary",
+    "operationId": "read_summary_projects__project_id__web_sources__source_id__summary_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "source_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Source Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Read Summary Projects  Project Id  Web Sources  Source Id  Summary Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/web-sources/{source_id}/caps": {
    "post": {
     "tags": [
@@ -23828,6 +24007,20 @@
     ],
     "title": "ReferencedImage",
     "description": "A picture a text refers to that the upload does not include (a Markdown file's\n`![alt](src)`): only its alt text is there to read. start:end is the reference in the\nsegment's text."
+   },
+   "Refresh": {
+    "properties": {
+     "version": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Version"
+     }
+    },
+    "type": "object",
+    "required": [
+     "version"
+    ],
+    "title": "Refresh"
    },
    "Refusal": {
     "properties": {
