@@ -17,10 +17,14 @@ ALIGN_TOLERANCE = 0.05
 
 
 def _day(value: str) -> date | None:
-    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-        return date.fromisoformat(value)
-    if re.fullmatch(r"\d{8}", value):
-        return date(int(value[:4]), int(value[4:6]), int(value[6:]))
+    """A partition value as its day; None for another form or a day no calendar has."""
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            return date.fromisoformat(value)
+        if re.fullmatch(r"\d{8}", value):
+            return date(int(value[:4]), int(value[4:6]), int(value[6:]))
+    except ValueError:
+        return None
     return None
 
 
