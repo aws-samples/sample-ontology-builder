@@ -163,7 +163,9 @@ def run(args: argparse.Namespace) -> None:
 
     probe, out = Path(args.probe), Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    rows = _sample(probe, args.tiers.split(","), args.per_tier)
+    rows = [
+        r for r in _sample(probe, args.tiers.split(","), args.per_tier) if r["rank"] < args.ranks
+    ]
     (out / "sample.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1), "utf-8")
     client = Budgeted(document_client(), args.max_usd)
     jobs = []
@@ -176,7 +178,7 @@ def run(args: argparse.Namespace) -> None:
 
     def one(job: tuple[dict[str, Any], str]) -> None:
         row, label = job
-        model = CANDIDATE if label == "candidate" else REFERENCE
+        model = args.candidate if label == "candidate" else REFERENCE
         try:
             read = _read(client, model, _segments(probe, row), args.language)
         except BudgetSpent:
@@ -368,6 +370,10 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--max-usd", type=float, default=25.0)
     parser.add_argument("--score", action="store_true", help="only score what is kept")
+    parser.add_argument("--candidate", default=CANDIDATE, help="the candidate model's id")
+    parser.add_argument(
+        "--ranks", type=int, default=10_000, help="read only each tier's first N of the sample"
+    )
     args = parser.parse_args()
     if not args.score:
         run(args)
