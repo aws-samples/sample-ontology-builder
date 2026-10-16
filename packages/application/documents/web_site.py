@@ -15,11 +15,12 @@
 
 The fetcher is a port; adapters.web.fetcher is the one that reaches the network."""
 
+import hashlib
 import time
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, Protocol
 
 from core.web import dedupe, estimate, robots, sitemap
@@ -31,6 +32,8 @@ from core.web.tiers import DEFAULT_RULES as DEFAULT_TIERS
 from core.web.tiers import TierRule, signals, tier_of
 
 MAX_SITEMAPS = 500
+MAX_SPECS = 3
+MAX_SPEC_BYTES = 5 * 1024 * 1024
 LINK_DEPTH = 6
 SAMPLE_PER_TIER = 6
 
@@ -68,6 +71,33 @@ class Discovery:
     left_out: Counter[str] = field(default_factory=Counter)
     robots_blocked: list[str] = field(default_factory=list)
     seconds: float = 0.0
+
+
+def discovery_said(found: Discovery) -> dict[str, Any]:
+    """A discovery as JSON: what a crawl run in rounds starts from each round."""
+    return {
+        **{k: v for k, v in asdict(found).items() if k not in {"scope", "robots", "left_out"}},
+        "scope": {"origin": found.scope.origin, "prefixes": list(found.scope.prefixes)},
+        "robots": asdict(found.robots),
+        "left_out": dict(found.left_out),
+    }
+
+
+def discovery_from(said: dict[str, Any]) -> Discovery:
+    rules = said["robots"]
+    return Discovery(
+        **{
+            **{k: v for k, v in said.items() if k not in {"scope", "robots", "left_out"}},
+            "scope": Scope(said["scope"]["origin"], tuple(said["scope"]["prefixes"])),
+            "robots": robots.Robots(
+                rules=[robots.Rule(**r) for r in rules["rules"]],
+                sitemaps=rules["sitemaps"],
+                crawl_delay=rules["crawl_delay"],
+                disallow_all=rules["disallow_all"],
+            ),
+            "left_out": Counter(said["left_out"]),
+        }
+    )
 
 
 def discover(fetcher: Fetcher, start_url: str, sections: list[str] | None = None) -> Discovery:
@@ -142,6 +172,12 @@ class Crawled:
     alias_of: str | None = None
     seconds: float = 0.0
     read_seconds: float = 0.0
+    # What says whether it changed (asked with the next fetch), and its body's hash.
+    etag: str = ""
+    last_modified: str = ""
+    body_sha256: str = ""
+    # The specifications its API reference is drawn from (an OpenAPI file), by URL.
+    specs: dict[str, str] = field(default_factory=dict)
 
     @property
     def identity(self) -> str:
@@ -159,6 +195,9 @@ def _fetch_one(
     done = Crawled(url=url, depth=depth, status=response.status, from_cache=response.from_cache)
     done.final_url = normal(response.final_url) or url
     done.html_bytes = len(response.body)
+    done.etag = response.headers.get("etag", "")
+    done.last_modified = response.headers.get("last-modified", "")
+    done.body_sha256 = hashlib.sha256(response.body).hexdigest() if response.body else ""
     if response.error or response.status != 200:
         done.kind, done.error = "failed", response.error or f"status {response.status}"
     elif discovery.scope.refusal(done.final_url):
@@ -176,8 +215,94 @@ def _fetch_one(
             page.canonical = None
         if page.refresh and page.refresh != done.final_url and len(page.markdown) < 300:
             done.kind, done.alias_of = "alias", page.refresh
+        # An API reference a script draws: its specification is the content (read by code
+        # as the collection reads an OpenAPI file). Same host only: the fetcher refuses
+        # any other.
+        for spec in page.spec_urls[:MAX_SPECS]:
+            got = fetcher.get(spec, max_bytes=MAX_SPEC_BYTES)
+            if got.ok:
+                done.specs[spec] = got.text()
     done.seconds = time.monotonic() - started
     return done
+
+
+@dataclass
+class Frontier:
+    """The pages left to fetch (each with its depth) and every one met: what a crawl
+    run in rounds keeps between them."""
+
+    waiting: list[tuple[str, int]] = field(default_factory=list)
+    seen: set[str] = field(default_factory=set)
+    # Pages left out when the page cap was reached.
+    capped: int = 0
+
+    @classmethod
+    def of(cls, discovery: Discovery) -> Frontier:
+        return cls([(url, 0) for url in sorted(discovery.pages)], set(discovery.pages))
+
+    def said(self) -> dict[str, Any]:
+        return {"waiting": self.waiting, "seen": sorted(self.seen), "capped": self.capped}
+
+    @classmethod
+    def from_said(cls, said: dict[str, Any]) -> Frontier:
+        return cls(
+            [(str(u), int(d)) for u, d in said["waiting"]], set(said["seen"]), said["capped"]
+        )
+
+
+# Pages fetched between two looks at the deadline.
+CHUNK = 48
+
+
+def crawl_round(
+    fetcher: Fetcher,
+    discovery: Discovery,
+    frontier: Frontier,
+    *,
+    done: int = 0,
+    workers: int = 4,
+    max_pages: int | None = None,
+    rules: tuple[SiteRule, ...] = DEFAULT_RULES,
+    deadline: float | None = None,
+    progress: Callable[[int, int], None] | None = None,
+) -> list[Crawled]:
+    """Pages of the frontier fetched and read until it is empty or the deadline (a
+    monotonic time) passes, those they lead to added to it (an alias's target, a
+    canonical URL; in a links crawl, their links to a depth). `done`: pages fetched in
+    the rounds before, counted against `max_pages`."""
+    out: list[Crawled] = []
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        while frontier.waiting and (deadline is None or time.monotonic() < deadline):
+            room = None if max_pages is None else max_pages - done - len(out)
+            if room is not None and room <= 0:
+                frontier.capped += len(frontier.waiting)
+                frontier.waiting = []
+                break
+            batch = frontier.waiting[: CHUNK if room is None else min(CHUNK, room)]
+            del frontier.waiting[: len(batch)]
+            for crawled in pool.map(
+                lambda item: _fetch_one(fetcher, discovery, *item, rules), batch
+            ):
+                out.append(crawled)
+                if progress:
+                    progress(done + len(out), done + len(out) + len(frontier.waiting))
+                # Where a redirect ended was fetched with it: not again.
+                frontier.seen.add(crawled.final_url)
+                leads = [crawled.alias_of]
+                if crawled.page:
+                    leads.append(crawled.page.canonical)
+                    if discovery.mode == "links" and crawled.depth < LINK_DEPTH:
+                        leads += crawled.page.links
+                for lead in leads:
+                    if (
+                        lead
+                        and lead not in frontier.seen
+                        and discovery.scope.refusal(lead) is None
+                        and discovery.robots.allowed(lead)
+                    ):
+                        frontier.seen.add(lead)
+                        frontier.waiting.append((lead, crawled.depth + 1))
+    return out
 
 
 def crawl(
@@ -189,41 +314,29 @@ def crawl(
     rules: tuple[SiteRule, ...] = DEFAULT_RULES,
     progress: Callable[[int, int], None] | None = None,
 ) -> list[Crawled]:
-    """Every page in scope fetched and read once, those it leads to as well (an alias's
-    target, a redirect's, a canonical URL; in a links crawl, its links to a depth)."""
-    frontier = [(url, 0) for url in sorted(discovery.pages)]
-    seen = set(discovery.pages)
-    done: list[Crawled] = []
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        while frontier:
-            if max_pages is not None:
-                frontier = frontier[: max(0, max_pages - len(done))]
-            if not frontier:
-                break
-            wave = pool.map(lambda item: _fetch_one(fetcher, discovery, *item, rules), frontier)
-            total = len(done) + len(frontier)
-            frontier = []
-            for crawled in wave:
-                done.append(crawled)
-                if progress:
-                    progress(len(done), total)
-                # Where a redirect ended was fetched with it: not again.
-                seen.add(crawled.final_url)
-                leads = [crawled.alias_of]
-                if crawled.page:
-                    leads.append(crawled.page.canonical)
-                    if discovery.mode == "links" and crawled.depth < LINK_DEPTH:
-                        leads += crawled.page.links
-                for lead in leads:
-                    if (
-                        lead
-                        and lead not in seen
-                        and discovery.scope.refusal(lead) is None
-                        and discovery.robots.allowed(lead)
-                    ):
-                        seen.add(lead)
-                        frontier.append((lead, crawled.depth + 1))
-    return done
+    """Every page in scope fetched and read once (crawl_round with no deadline)."""
+    return crawl_round(
+        fetcher,
+        discovery,
+        Frontier.of(discovery),
+        workers=workers,
+        max_pages=max_pages,
+        rules=rules,
+        progress=progress,
+    )
+
+
+def crawled_said(crawled: Crawled, *, keep_html: bool = False) -> dict[str, Any]:
+    """A crawled page as JSON (a page's content HTML left out unless asked for)."""
+    said = asdict(crawled)
+    if said["page"] and not keep_html:
+        said["page"]["content_html"] = ""
+    return said
+
+
+def crawled_from(said: dict[str, Any]) -> Crawled:
+    page = said.get("page")
+    return Crawled(**{**said, "page": Page(**page) if page else None})
 
 
 # The measurement.
@@ -321,6 +434,7 @@ def assemble(
                     menu_path=_menu_place(page),
                     breadcrumb=page.breadcrumb,
                     aliases=sorted(also),
+                    specs=c.specs,
                 )
             )
     menus = merged_menus([c.page.menu for c in primaries.values() if c.page])

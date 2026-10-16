@@ -70,6 +70,7 @@ from application.documents.document_pipeline import DocumentPipeline
 from application.documents.document_queue import QueueJob, QueueTurns
 from application.documents.document_search import DocumentSearch
 from application.documents.document_vectors import VectorIndex
+from application.documents.web_sources import WebSources, tier_readings
 from application.knowledge.expansion_intake import ExpansionIntake
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.knowledge_store import DecisionRefused, discard_version, promote_version
@@ -286,6 +287,29 @@ def _collections() -> Collections:
 
 
 @cache
+def _web_sources() -> WebSources:
+    """Web sites as document sources: previewed, crawled in rounds (this function's
+    internet access: no VPC), imported into their collection (_collections)."""
+    from adapters.persistence.web_sources import DynamoWebSources
+    from adapters.web.fetcher import check_public, site_fetcher
+
+    settings = get_settings()
+    return WebSources(
+        DynamoWebSources(settings.table_name),
+        S3DocumentFiles(settings.document_bucket),
+        _collections(),
+        lambda scope: site_fetcher(scope.origin, settings.web_source_per_second),
+        check_url=check_public,
+        tier_models=tier_readings(settings.llm_model_id, settings.document_tier_models),
+    )
+
+
+def _web_fail(event: dict[str, Any]) -> dict[str, Any]:
+    _web_sources().fail(event)
+    return {"failed": True}
+
+
+@cache
 def _turns() -> QueueTurns:
     """A queued document's turn, begun and ended (the DocumentQueue state machine)."""
     settings = get_settings()
@@ -319,6 +343,7 @@ def _documents() -> DocumentPipeline:
         expansion=_expansion(),
         changes=DynamoChangeRepository(settings.table_name),
         model_id=settings.llm_model_id,
+        tier_models=settings.document_tier_models,
         read_fn=read_with_bedrock(settings.llm_model_id),
         summary_invoke=overview_with_bedrock(settings.llm_model_id),
         render_office=lambda_renderer(
@@ -1213,6 +1238,11 @@ ACTIONS = {
     "collection_enqueue": lambda: _collections().enqueue,
     "collection_finish": lambda: _collections().finish,
     "collection_fail": lambda: _collections().fail,
+    "web_preview": lambda: _web_sources().preview,
+    "web_crawl": lambda: _web_sources().crawl,
+    "web_assemble": lambda: _web_sources().assemble,
+    "web_confirm": lambda: _web_sources().confirm,
+    "web_fail": lambda: _web_fail,
     "document_queue_claim": lambda: _queue_claim,
     "document_queue_done": lambda: _queue_done,
     "document_prepare": lambda: _documents().prepare,

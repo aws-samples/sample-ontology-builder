@@ -197,6 +197,8 @@ export interface AppStackProps extends StackProps {
 /** How many rounds an analysis's link and publish each run in at most (application/analysis/deadlines.py). */
 export const LINK_ROUNDS = 2;
 export const PUBLISH_ROUNDS = 5;
+/** How many rounds a web source's crawl runs in at most (application/analysis/deadlines.py). */
+export const WEB_ROUNDS = 3;
 
 /** Web routes without a file extension are served by the SPA; /api/* never reaches this. */
 // /{prefix}/runtimes/{arn}/invocations reaches AgentCore as /runtimes/{arn}/invocations:
@@ -1376,6 +1378,83 @@ export class AppStack extends Stack {
       'token.$': '$$.Execution.Input.token',
     };
     const collectionFinish = stage('CollectionFinish', 'collection_finish', collectionIds);
+    // A web source's run (application/documents/web_sources.py), in the same machine and
+    // the same worker: its preview; or its crawl, a round a run up to WEB_ROUNDS, then its
+    // assembly, which, within its caps, makes the collection's new import, prepared,
+    // confirmed and queued here as an uploaded folder's are.
+    const webIds = {
+      'project_id.$': '$$.Execution.Input.project_id',
+      'web_source_id.$': '$$.Execution.Input.web_source_id',
+      'token.$': '$$.Execution.Input.token',
+    };
+    const imported = (from: string) => ({
+      'project_id.$': '$$.Execution.Input.project_id',
+      'import_id.$': `${from}.import_id`,
+      'token.$': `${from}.token`,
+    });
+    const webFinish = stage('WebFinish', 'collection_finish', imported('$.confirmed'));
+    const webAssemble = stage('WebAssemble', 'web_assemble', webIds, '$.assembled').next(
+      new Choice(this, 'WebImported')
+        .when(
+          Condition.and(
+            Condition.isPresent('$.assembled.imported'),
+            Condition.booleanEquals('$.assembled.imported', true),
+          ),
+          stage('WebPrepare', 'collection_prepare', imported('$.assembled'), '$.prepared')
+            .next(
+              stage(
+                'WebConfirm',
+                'web_confirm',
+                {
+                  'project_id.$': '$$.Execution.Input.project_id',
+                  'import_id.$': '$.assembled.import_id',
+                },
+                '$.confirmed',
+              ),
+            )
+            .next(stage('WebEnqueue', 'collection_enqueue', imported('$.confirmed'), '$.queued'))
+            .next(
+              new Choice(this, 'WebNothingQueued')
+                .when(
+                  Condition.and(
+                    Condition.isPresent('$.queued.finish'),
+                    Condition.booleanEquals('$.queued.finish', true),
+                  ),
+                  webFinish,
+                )
+                .otherwise(new Succeed(this, 'WebQueued')),
+            ),
+        )
+        // Over its caps: nothing imported, the source says by how much.
+        .otherwise(new Succeed(this, 'WebOverCap')),
+    );
+    const webCrawl = stage(
+      'WebCrawl',
+      'web_crawl',
+      { ...webIds, 'round.$': '$.crawl.round' },
+      '$.crawl',
+    );
+    // A round of a project deleted meanwhile is skipped, said with no "continue": done.
+    const webGoing = Condition.and(
+      Condition.isPresent('$.crawl.continue'),
+      Condition.booleanEquals('$.crawl.continue', true),
+    );
+    const webCrawled = new Choice(this, 'WebCrawled')
+      .when(
+        Condition.and(webGoing, Condition.numberLessThan('$.crawl.round', WEB_ROUNDS)),
+        webCrawl,
+      )
+      .when(
+        webGoing,
+        new Fail(this, 'WebCrawlUnfinished', {
+          error: 'WebCrawlUnfinished',
+          cause:
+            `[web.crawl_unfinished] 사이트를 ${WEB_ROUNDS}번의 실행에 다 가져오지 못했습니다: ` +
+            '페이지 상한을 낮추거나 섹션을 나눠 가져오세요.',
+        }),
+      )
+      .otherwise(webAssemble);
+    webCrawl.next(webCrawled);
     const collectionWork = new Parallel(this, 'CollectionWork', { outputPath: '$[0]' })
       .branch(
         new Choice(this, 'CollectionMode')
@@ -1384,6 +1463,18 @@ export class AppStack extends Stack {
             stage('CollectionPrepare', 'collection_prepare', collectionIds),
           )
           .when(Condition.stringEquals('$.mode', 'finish'), collectionFinish)
+          .when(
+            Condition.stringEquals('$.mode', 'web_preview'),
+            stage('WebPreview', 'web_preview', webIds),
+          )
+          .when(
+            Condition.stringEquals('$.mode', 'web_crawl'),
+            new Pass(this, 'WebCrawlFirst', {
+              result: Result.fromObject({ round: 0 }),
+              resultPath: '$.crawl',
+            }).next(webCrawl),
+          )
+          .when(Condition.stringEquals('$.mode', 'web_assemble'), webAssemble)
           .otherwise(
             stage('CollectionEnqueue', 'collection_enqueue', collectionIds).next(
               new Choice(this, 'CollectionNothingQueued')
@@ -1393,10 +1484,21 @@ export class AppStack extends Stack {
           ),
       )
       .addCatch(
-        stage('CollectionRecordFailure', 'collection_fail', {
-          ...collectionIds,
-          'error.$': '$',
-        }).next(new Fail(this, 'CollectionFailed')),
+        new Choice(this, 'FailedRun')
+          .when(
+            Condition.isPresent('$.web_source_id'),
+            stage('WebRecordFailure', 'web_fail', { ...webIds, 'error.$': '$.error' }).next(
+              new Fail(this, 'WebFailed'),
+            ),
+          )
+          .otherwise(
+            stage('CollectionRecordFailure', 'collection_fail', {
+              ...collectionIds,
+              'error.$': '$.error',
+            }).next(new Fail(this, 'CollectionFailed')),
+          ),
+        // The run's input kept beside the error: a web source's run is told by it.
+        { resultPath: '$.error' },
       );
     const documentCollection = new StateMachine(this, 'DocumentCollection', {
       tracingEnabled: true,

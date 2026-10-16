@@ -195,3 +195,32 @@ def test_an_unreachable_robots_txt_disallows_everything():
     site.get = lambda url, max_bytes=None: _Response(url, url, 0, error="failed: timeout")  # type: ignore[method-assign]
     found = discover(site, f"{ORIGIN}/docs/")
     assert found.pages == {} and found.robots.disallow_all
+
+
+def test_a_crawl_in_rounds_reads_what_one_crawl_reads():
+    from application.documents.web_site import (
+        Frontier,
+        crawl_round,
+        crawled_from,
+        crawled_said,
+        discovery_from,
+        discovery_said,
+    )
+
+    site = _site()
+    found = discover(site, f"{ORIGIN}/docs/")
+    kept = discovery_said(found)
+    frontier, done = Frontier.of(found), []
+    while frontier.waiting:
+        # Each round from what the last kept: the discovery, the frontier, the pages.
+        again = discovery_from(kept)
+        frontier = Frontier.from_said(frontier.said())
+        batch = crawl_round(site, again, frontier, done=len(done), deadline=0.0)
+        assert batch == []  # past its deadline a round starts nothing
+        frontier.waiting = frontier.waiting  # still all there
+        batch = crawl_round(site, again, frontier, done=len(done))
+        done += [crawled_from(crawled_said(c)) for c in batch]
+    whole = crawl(_site(), discover(_site(), f"{ORIGIN}/docs/"))
+    assert sorted(c.url for c in done) == sorted(c.url for c in whole)
+    assert assemble(found, done).report["content"] == assemble(found, whole).report["content"]
+    assert all(c.etag == "" and c.body_sha256 for c in done if c.kind == "page")

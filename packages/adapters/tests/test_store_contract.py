@@ -884,3 +884,31 @@ def test_a_conversation_hidden_is_listed_nowhere_and_its_records_go_once(kind):
     if kind == "dynamo":
         # The body folder of the question deleted, not of the one kept.
         assert erased == ["projects/p/questions/question-1/"]
+
+
+def test_a_web_source_is_written_with_its_revision_checked(kind):
+    from adapters.persistence.web_sources import DynamoWebSources
+    from application.documents.web_store import (
+        Caps,
+        InMemoryWebSources,
+        WebSource,
+        WebSourceChanged,
+    )
+
+    sources = store(kind, InMemoryWebSources, DynamoWebSources)
+    first = sources.put(
+        WebSource(
+            id="w", project_id="p", start_url="https://d.example/", created_at=AT, created_by="u"
+        ),
+        None,
+    )
+    assert first.version == 1
+    with pytest.raises(WebSourceChanged):
+        sources.put(first, None)
+    second = sources.put(
+        first.model_copy(update={"phase": "crawling", "caps": Caps(pages=10)}), first.version
+    )
+    with pytest.raises(WebSourceChanged):
+        sources.put(first, first.version)
+    assert sources.get("p", "w") == second and sources.get("p", "x") is None
+    assert [s.id for s in sources.list("p")] == ["w"] and sources.list("q") == []

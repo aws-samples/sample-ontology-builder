@@ -245,3 +245,36 @@ def test_a_tab_showing_an_embedded_frame_is_not_missing_and_the_frame_is_named()
 <div class="tab-pane" id="t1"><iframe src="/samples/ux.html"></iframe></div></main></body></html>"""
     page = read_page(html, URL)
     assert page.needs_js == [] and page.embeds == ["https://docs.example.com/samples/ux.html"]
+
+
+def test_a_merged_cell_is_said_in_every_row_it_spans():
+    md = markdown_of(
+        "<table><tr><th>Module</th><th>Code</th></tr>"
+        "<tr><td rowspan=2>License</td><td>E1</td></tr><tr><td>E2</td></tr>"
+        "<tr><td colspan=2>Wide</td></tr></table>"
+    )
+    assert md == (
+        "| Module | Code |\n| --- | --- |\n| License | E1 |\n| License | E2 |\n| Wide | |"
+    )
+
+
+def test_a_structured_page_is_read_by_code_each_statement_quoting_its_line():
+    from core.documents.extract import validate
+    from core.documents.model import Segment
+    from core.web.structured import read_structured
+
+    text = (
+        "# 26.10 release notes\n\n## Kiosk {#kiosk}\n\n"
+        "A kiosk is a device that runs one app.\n\n- Devices must run Android 12 or later.\n"
+        '- Added a battery report.\n\n```json\n{"a": 1}\n```\n'
+    )
+    segment = Segment(index=0, kind="section", text=text)
+    page, extraction = read_structured(segment, "26.10 release notes")
+    said = [(s.kind, s.term, s.quote.quote) for s in extraction.statements]
+    assert said == [
+        ("definition", "Kiosk", "A kiosk is a device that runs one app."),
+        ("rule", "Kiosk", "- Devices must run Android 12 or later."),
+        ("fact", "Kiosk", "- Added a battery report."),
+    ]
+    assert validate(extraction, [segment], set(), set(), "x").rejected == []
+    assert page.model.startswith("code:") and page.summary.startswith("26.10 release notes")

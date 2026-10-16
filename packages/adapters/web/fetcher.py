@@ -50,7 +50,7 @@ type Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 type Resolve = Callable[[str, int], list[str]]
 
 
-class Refused(Exception):
+class Refused(ValueError):
     """A URL the guard does not fetch; the message says why."""
 
 
@@ -420,3 +420,24 @@ class Fetcher:
         if fetched.ok:
             self._keep(fetched)
         return fetched
+
+
+def site_fetcher(origin: str, per_second: float = 3.0, connections: int = 4) -> Fetcher:
+    """A fetcher of one site (its origin, `https://host[:port]`) alone, cached nowhere: a
+    worker's, its pages' validators kept by the crawl itself."""
+    parts = urlsplit(origin)
+    host = (parts.hostname or "").lower()
+    port = parts.port
+    return Fetcher(
+        hosts={host},
+        ports={80, 443, *([port] if port else [])},
+        per_second=per_second,
+        connections=connections,
+    )
+
+
+def check_public(url: str) -> None:
+    """The guard's check of a URL a person gives, before anything is fetched: Refused
+    (a ValueError) when it is no public http(s) URL."""
+    parts = urlsplit(url)
+    site_fetcher(f"{parts.scheme}://{parts.netloc}").check(url)

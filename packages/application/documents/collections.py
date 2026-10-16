@@ -67,6 +67,18 @@ UPLOAD_TTL_S = 3600
 READERS = 8
 
 
+# The tiers a web source's manifest may name (core.web.tiers; E pages are no files).
+WEB_TIERS = {"A", "B", "C", "D"}
+
+
+def reading_of(item: CollectionImport, metadata: dict[str, str]) -> str:
+    """How a document of the import is read: its tier, only when the server wrote the
+    import's files (a web source's manifest names it); a folder a person uploaded is read
+    as every folder is, whatever its columns say."""
+    tier = metadata.get("tier", "")
+    return tier if item.origin == "web" and tier in WEB_TIERS else ""
+
+
 def prefix(project: str, collection: str, import_id: str) -> str:
     return f"projects/{project}/document-collections/{collection}/imports/{import_id}"
 
@@ -211,6 +223,27 @@ class Collections:
         item = self.records.put_import(item.model_copy(update={"total": len(picked.files)}), None)
         head = self.records.put(head.model_copy(update={"pending_import": item.id}), head.version)
         return head, item, {"uploads": len(picked.files), "skipped": picked.skipped}
+
+    def import_files(
+        self,
+        project: str,
+        name: str,
+        user: str,
+        files: dict[str, bytes],
+        *,
+        origin: str,
+        collection_id: str = "",
+    ) -> CollectionImport:
+        """An import of files the server holds (a web source's folder): listed as a
+        picked folder is, each written to its upload key, then marked uploaded as a
+        browser's last upload is (preparing, a new token)."""
+        _, item, _ = self.create(
+            project, name, user, collection_id, [(p, len(b)) for p, b in files.items()]
+        )
+        item = self.records.put_import(item.model_copy(update={"origin": origin}), item.version)
+        for entry in self._listing(item)["files"]:
+            self.files.write(entry["key"], files[entry["path"]], "application/octet-stream")
+        return self.uploaded(project, item.id, item.version)
 
     def upload_links(self, project: str, id: str, offset: int, limit: int) -> dict:
         """Links to upload the listing's files from `offset`, each signed for its size."""
@@ -362,6 +395,7 @@ class Collections:
                     metadata=unit.metadata,
                     referenced_media=unit.referenced_media,
                     inputs=[unit.path],
+                    reading=reading_of(item, unit.metadata),
                 )
                 document = Document(
                     id=id,

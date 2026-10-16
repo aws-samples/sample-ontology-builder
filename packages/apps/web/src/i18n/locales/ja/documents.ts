@@ -327,4 +327,42 @@ export default {
     title: '文書を追加',
     hint: 'アップロードした文書の分析は一覧で続きます。このウィンドウは閉じてもかまいません。',
   },
+  web: {
+    add: 'Webサイトを追加',
+    title: 'Webサイト',
+    url: '開始URL',
+    urlHint:
+      'このアドレスの下のドキュメントページを探します。robots.txtに従い、サイトへは1秒に3回までしか要求しません。まずサイトマップからページと見積もりを示し、確認してから取り込みます。',
+    find: 'ページを探す',
+    phase: {
+      previewing: 'ページを探しています',
+      previewed: 'セクションの選択待ち',
+      crawling: '取り込み中',
+      over_cap: '上限超過',
+      imported: '資料のまとまりとして取り込み済み',
+      failed: '失敗',
+    },
+    progress: '{{fetched}} / {{known}}ページ',
+    found: '{{pages}}ページ(サイトマップ{{sitemaps}}件、robots.txtで除外{{blocked}}件)',
+    sections: '取り込むセクション',
+    pages: '{{count}}ページ',
+    lastmod: '更新 {{first}}〜{{last}}',
+    subsections: '下位{{count}}件',
+    allWhenNone: '何も選ばなければ全体を取り込みます。',
+    estimate:
+      '選択{{pages}}ページ・約{{tokens}}トークン・取得 約{{minutes}}分・すべてSonnetで読む場合の上限 ${{dollars}}',
+    estimateHint:
+      'リリースノート・KBA・FAQ・リファレンス(等級C・D)はコードで読み、空のページや一覧(E)は文書にしません。読んだ後の見積もりが上限を超えると取り込みません。',
+    caps: '上限',
+    capPages: 'ページ',
+    capTokens: 'モデルが読むトークン',
+    capUsd: '金額(USD)',
+    confirm: '見積もりと上限を確認しました',
+    start: '取り込みを開始',
+    overCap:
+      '読んだ結果、上限を超えたため取り込みませんでした({{reason}})。測定 ${{usd}}、{{tokens}}トークン。',
+    raise: '上限を上げて取り込む',
+    imported: '資料のまとまりとして取り込みました。下の一覧で分析の進み具合を確認できます。',
+    failed: '失敗しました: {{error}}',
+  },
 } satisfies Messages<typeof ko>;

@@ -12,6 +12,7 @@ import {
   AppStack,
   LINK_ROUNDS,
   PUBLISH_ROUNDS,
+  WEB_ROUNDS,
   answererContext,
   ocrReader,
   rendererReader,
@@ -1423,6 +1424,31 @@ describe('app', () => {
     expect(definition).toContain(
       '\\"ResultPath\\":\\"$.error\\",\\"Next\\":\\"DocumentExtractFailed\\"',
     );
+  });
+
+  test('a web source runs in the collection machine: its crawl in rounds that fit it, then its import', () => {
+    const definitions = Object.values(app.findResources('AWS::StepFunctions::StateMachine')).map(
+      (m) => {
+        const body = m.Properties.DefinitionString;
+        const parts = body['Fn::Join'] ? body['Fn::Join'][1] : [body];
+        return JSON.parse(
+          parts.map((part: unknown) => (typeof part === 'string' ? part : 'ARN')).join(''),
+        );
+      },
+    );
+    const collection = definitions.find((d) => d.StartAt === 'CollectionWork');
+    const stages = JSON.stringify(collection);
+    for (const action of ['web_preview', 'web_crawl', 'web_assemble', 'web_confirm', 'web_fail']) {
+      expect(stages).toContain(`"action":"${action}"`);
+    }
+    expect(WEB_ROUNDS).toBe(limit('WEB_ROUNDS'));
+    // Every round a whole worker run, and a quarter hour for the import's own stages.
+    expect(WEB_ROUNDS * limit('WORKER_TIMEOUT_SECONDS')).toBeLessThanOrEqual(
+      limit('COLLECTION_TIMEOUT_SECONDS') - 15 * 60,
+    );
+    expect(limit('WEB_ROUND_SECONDS')).toBeLessThan(limit('WORKER_TIMEOUT_SECONDS') - 120);
+    // The crawl's rounds are bounded, then it fails said why.
+    expect(stages).toContain('web.crawl_unfinished');
   });
 
   test('documents are analyzed one at a time from one FIFO queue, their pages thirty at once', () => {

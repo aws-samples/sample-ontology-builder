@@ -36,6 +36,9 @@ class Document:
     menu_path: list[str] = field(default_factory=list)
     breadcrumb: list[str] = field(default_factory=list)
     aliases: list[str] = field(default_factory=list)
+    # The OpenAPI specifications the page's reference is drawn from, by URL: each a file
+    # beside it (`<page>.spec-1.yaml`), read as the collection reads a specification.
+    specs: dict[str, str] = field(default_factory=dict)
 
 
 def file_of(url: str, prefix: str = "/") -> str:
@@ -78,17 +81,20 @@ def folder(
         if path in files:
             raise ValueError(f"Two pages make one file: {path}")
         files[path] = (front_matter(doc) + doc.markdown.rstrip() + "\n").encode()
-        rows.append(
-            {
-                "path": path,
-                "title": doc.title,
-                "sourceUrl": doc.url,
-                "lastmod": doc.lastmod or "",
-                "menuPath": " > ".join(doc.menu_path),
-                "breadcrumb": " > ".join(doc.breadcrumb),
-                "tier": doc.tier,
-            }
-        )
+        row = {
+            "path": path,
+            "title": doc.title,
+            "sourceUrl": doc.url,
+            "lastmod": doc.lastmod or "",
+            "menuPath": " > ".join(doc.menu_path),
+            "breadcrumb": " > ".join(doc.breadcrumb),
+            "tier": doc.tier,
+        }
+        rows.append(row)
+        for number, (url, text) in enumerate(sorted(doc.specs.items()), start=1):
+            spec = f"{path[:-3]}.spec-{number}.yaml"
+            files[spec] = text.encode()
+            rows.append({**row, "path": spec, "sourceUrl": url, "tier": "D"})
     out = io.StringIO(newline="")
     writer = csv.DictWriter(out, fieldnames=MANIFEST_COLUMNS, lineterminator="\n")
     writer.writeheader()

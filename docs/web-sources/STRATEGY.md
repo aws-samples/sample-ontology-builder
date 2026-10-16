@@ -210,3 +210,31 @@
 **다음에 줄일 곳:**
 1. **읽기 요청에 캐시 지점을 둔다.** 약 $25를 줄인다. 모든 문서 읽기 요청이 바뀌므로 model-smoke와 prompt-ab가 필요하다.
 2. **B의 깊이를 줄인다.** 요약과 핵심 진술만 쓰는 읽기는 아직 없다. 만들려면 정의 재현율로 따로 판정해야 한다.
+
+## 11. 2단계 구현: 소스 종류 "웹 사이트" (2026-10-17)
+
+- **API**(`knoria_api/web_sources.py`, `/projects/{p}/web-sources`):
+  - `POST ""`: 시작 URL을 받는다. 가드가 먼저 검사한다(http(s)만, 이름이 가리키는 모든 주소가 공개 주소). 통과하면 미리 보기를 worker에서 시작한다.
+  - `GET /{id}`: 기록, 미리 보기(섹션 트리, 수, lastmod 범위, 견적), 측정을 돌려준다.
+  - `POST /{id}/start`: 섹션, 상한(페이지·토큰·$), 확인을 받는다. 고른 페이지가 페이지 상한이나 5,000을 넘으면 거절한다.
+  - `POST /{id}/caps`: 상한을 넘은 소스에 더 큰 상한을 준다. 다시 가져오지 않고 가져온 페이지로 다시 조립한다.
+- **기록:** `WEB_SOURCE#` 항목 하나다(`application/documents/web_store.py`, Dynamo `adapters/persistence/web_sources.py`). 가져온 것은 `projects/{p}/web-sources/{id}/` 아래에 둔다.
+  - `preview.json`, `report.json`
+  - `crawl/discovery.json`, `crawl/frontier.json`
+  - `crawl/round-NNNN.json.gz`: 라운드별 페이지. 메뉴는 해시로 한 번만 두고, 링크는 두지 않는다.
+- **worker:** 기존 DocumentCollection 상태 기계와 AnalysisWorker를 그대로 쓴다. 이 함수는 VPC 밖에 있어 인터넷에 나갈 수 있다. IAM, 네트워크, 새 상태 기계는 없다(합성한 템플릿의 IAM 리소스 65개가 바뀌지 않았다).
+  - `web_preview`
+  - `web_crawl`: 라운드마다 600초를 가져오고, 최대 `WEB_ROUNDS`=3번 돈다.
+  - `web_assemble`: 상한을 넘으면 `over_cap`으로 끝낸다. 넘지 않으면 `Collections.import_files`로 폴더를 컬렉션의 새 import로 만든다(origin `web`).
+  - 이어서 기존 `collection_prepare`, `web_confirm`, `collection_enqueue`를 탄다.
+  - 실패하면 `web_fail`이 처리한다. import 단계에서 실패하면 import가 실패를 말한다.
+- **등급별 읽기:**
+  - 매니페스트의 `tier`는 서버가 쓴 import(origin `web`)일 때만 `DocumentSource.reading`이 된다. 사람이 올린 폴더의 열 이름은 아무 뜻도 갖지 않는다.
+  - C와 D는 `core/web/structured.py`가 읽는다. 제목 구간의 첫 줄, 목록 항목, 표 행(머리글 이름과 함께), 명세의 연산 요약이 각각 정확한 인용을 가진 진술이 된다. 모델은 없고, 문서 요약도 부르지 않는다.
+  - A와 B는 `llm_model_id`로 읽는다. 등급마다 모델을 따로 두려면 `KNORIA_DOCUMENT_TIER_MODELS`(JSON)에 적는다. 1단계 판정에 따라 지금은 비어 있다.
+  - E는 파일로 만들지 않는다.
+- **API 레퍼런스:** 스크립트가 그리는 페이지(Redoc 등)는 `spec-url`의 명세를 같은 호스트에서 가져온다. 그 명세를 `<페이지>.spec-N.yaml`로 함께 넣는다. 컬렉션은 이것을 OpenAPI 문서(D)로 읽는다.
+- **화면:** 문서의 자료 묶음 영역에서 **웹 사이트 추가**를 누른다.
+  - 순서: URL → 섹션 체크박스(페이지 수, 수정일, 하위 섹션) → 견적 → 상한 → 확인 → 시작.
+  - 진행은 `n / m페이지`로 보인다. 가져온 뒤에는 기존 자료 묶음 목록과 진행 화면에 나타난다.
+  - 상한을 넘으면 측정한 금액과 토큰을 보여 주고, 상한을 올려 가져오게 한다.

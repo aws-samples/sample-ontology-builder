@@ -82,6 +82,7 @@ from core.source_context.model import PARSER_VERSION as SCHEMA_PARSER_VERSION
 from core.source_context.model import Material, MaterialRef, Purpose
 from core.source_context.workbook import read_workbook
 from core.untrusted import BLOCK
+from core.web.structured import CODE_TIERS, read_structured
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 
@@ -257,9 +258,22 @@ class DocumentPipeline:
     # Reads a text segment (no page image) and extracts it in one call, and, `whole`, its
     # document's overview (core.documents.reading.read_segment, the model's by default).
     read_text: Callable[[Segment, dict[str, Any], bool], SegmentReading] | None = None
+    # The model a web page's tier is read by, when not the pipeline's (model_id): its
+    # tier is the document's source.reading (core.web.tiers, docs/web-sources/STRATEGY.md
+    # §9). Tiers C and D are read by code (core.web.structured), no model.
+    tier_models: dict[str, str] = field(default_factory=dict)
 
     def _base(self, project_id: str) -> str:
         return self.languages(project_id)[0]
+
+    def _tier(self, document: Document) -> str:
+        return document.source.reading if document.source else ""
+
+    def _by_code(self, document: Document) -> bool:
+        return self._tier(document) in CODE_TIERS
+
+    def _model_for(self, document: Document) -> str:
+        return self.tier_models.get(self._tier(document), self.model_id)
 
     def _document(self, event: dict[str, Any]) -> Document:
         document = self.documents.get(event["project_id"], event["document_id"])
@@ -444,7 +458,7 @@ class DocumentPipeline:
         reader = "|".join(
             [
                 hashlib.sha256(original).hexdigest()[:16],
-                self.model_id,
+                self._model_for(document) + ("|code" if self._by_code(document) else ""),
                 hashlib.sha256((READ_PROMPT + BLOCK["text"]).encode()).hexdigest()[:12],
                 OCR_READER,
                 rendered.reader if rendered is not None else "native-office-2",
@@ -740,14 +754,20 @@ class DocumentPipeline:
             reading = SegmentReading(
                 page=page, pieces=[([segment], Extraction(summary=page.summary))]
             )
+        elif self._by_code(document):
+            page, extraction = read_structured(
+                segment, document.source.title if document.source else ""
+            )
+            reading = SegmentReading(page=page, pieces=[([segment], extraction)])
         else:
             whole = document.segments == 1
+            model = self._model_for(document)
             read = self.read_text or (
                 lambda s, context, whole: read_segment(
                     s,
                     context,
                     self.model_client().converse,
-                    self.model_id,
+                    model,
                     whole,
                     self._base(document.project_id),
                 )
@@ -793,7 +813,10 @@ class DocumentPipeline:
 
     def _read_overview(self, document: Document, version: int) -> list[OverviewDraft] | None:
         """The overview a one-segment document's reading wrote, or None to ask for one;
-        [] for one read by code alone (front matter): its overview is its reading."""
+        [] for one read by code alone (front matter, a web page of a structured tier): its
+        overview is its reading."""
+        if self._by_code(document):
+            return []
         if document.segments == 1:
             try:
                 kept = self.files.get_json(_read_overview_key(document, version))

@@ -149,6 +149,7 @@ from knoria_api import (
     realtime,
     source_context,
     sources,
+    web_sources,
 )
 from knoria_api.auth import Authenticator, build_authenticator
 
@@ -497,6 +498,7 @@ def create_app(
                 app.state.knowledge,
                 app.state.knowledge_changes,
                 settings.llm_model_id,
+                tier_models=settings.document_tier_models,
                 expansion=app.state.expansion_intake,
                 read_fn=read_with_bedrock(settings.llm_model_id),
                 summary_invoke=overview_with_bedrock(settings.llm_model_id),
@@ -647,5 +649,6 @@ def create_app(
     app.include_router(evaluation_imports.router)
     app.include_router(documents.router)
     app.include_router(document_collections.router)
+    app.include_router(web_sources.router)
     app.include_router(csp_reports.router)
     return app

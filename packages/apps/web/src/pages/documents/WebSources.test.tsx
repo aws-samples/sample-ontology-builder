@@ -1,0 +1,120 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, expect, test, vi } from 'vitest';
+import { webApi, type WebPreview, type WebSource } from '../../lib/web-sources';
+import { WebSources } from './WebSources';
+
+const source = {
+  id: 'w',
+  start_url: 'https://docs.example.com/',
+  version: 2,
+  phase: 'previewed',
+  error: '',
+  listed: 3,
+  in_scope: 3,
+  robots_blocked: 1,
+  sections: [],
+  caps: { pages: 5000, tokens: 5_000_000, usd: 30 },
+  round: 0,
+  fetched: 0,
+  known: 0,
+  failed_pages: 0,
+  measured_usd: 0,
+  measured_tokens: 0,
+  collection_id: '',
+  import_id: '',
+} as WebSource;
+const preview: WebPreview = {
+  mode: 'sitemap',
+  sitemaps: ['https://docs.example.com/sitemap.xml'],
+  sitemap_errors: [],
+  left_out: {},
+  sections: {
+    name: '/',
+    pages: 3,
+    lastmod: ['2026-01-01', '2026-03-01'],
+    children: [
+      {
+        name: 'admin',
+        pages: 2,
+        lastmod: ['2026-01-01', '2026-03-01'],
+        children: [{ name: 'guides', pages: 2, lastmod: null, children: [] }],
+      },
+      { name: 'dev', pages: 1, lastmod: null, children: [] },
+    ],
+  },
+  estimate: {
+    pages: 3,
+    tokens: 3600,
+    fetch_minutes: 0.1,
+    upper_bound_all_sonnet_full: { dollars: 0.3, hours: 0.01 },
+  },
+};
+
+afterEach(() => vi.restoreAllMocks());
+
+function show(sources: WebSource[] = []) {
+  vi.spyOn(webApi, 'list').mockResolvedValue({ sources });
+  return render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <WebSources projectId="p" canEdit />
+    </QueryClientProvider>,
+  );
+}
+
+test('a site is found, its sections chosen with caps, and started only once confirmed', async () => {
+  const create = vi.spyOn(webApi, 'create').mockResolvedValue({ source });
+  vi.spyOn(webApi, 'read').mockResolvedValue({ source, preview, report: null });
+  const start = vi
+    .spyOn(webApi, 'start')
+    .mockResolvedValue({ source: { ...source, phase: 'crawling' } });
+  show();
+  await userEvent.click(await screen.findByRole('button', { name: '웹 사이트 추가' }));
+  await userEvent.type(screen.getByLabelText('시작 URL'), 'https://docs.example.com/');
+  await userEvent.click(screen.getByRole('button', { name: '페이지 찾기' }));
+  expect(create).toHaveBeenCalledWith('p', 'https://docs.example.com/');
+  expect(await screen.findByText(/페이지 3개/)).toBeVisible();
+  await userEvent.click(screen.getByRole('checkbox', { name: /admin/ }));
+  expect(screen.getByText(/선택 2페이지/)).toBeVisible();
+  const begin = screen.getByRole('button', { name: '가져오기 시작' });
+  expect(begin).toBeDisabled();
+  await userEvent.clear(screen.getByLabelText('금액(USD)'));
+  await userEvent.type(screen.getByLabelText('금액(USD)'), '12');
+  await userEvent.click(screen.getByRole('checkbox', { name: '견적과 상한을 확인했습니다' }));
+  await userEvent.click(begin);
+  expect(start).toHaveBeenCalledWith('p', source, ['admin'], {
+    pages: 5000,
+    tokens: 5_000_000,
+    usd: 12,
+  });
+});
+
+test('a source read past its caps says by how much and is imported only with larger caps', async () => {
+  const over = {
+    ...source,
+    phase: 'over_cap',
+    error: '$82.6 > $30.0',
+    measured_usd: 82.6,
+    measured_tokens: 1_480_000,
+  } as WebSource;
+  vi.spyOn(webApi, 'read').mockResolvedValue({ source: over, preview, report: null });
+  const raise = vi
+    .spyOn(webApi, 'raiseCaps')
+    .mockResolvedValue({ source: { ...over, phase: 'crawling' } });
+  show([over]);
+  await userEvent.click(await screen.findByRole('button', { name: /docs\.example\.com/ }));
+  expect(await screen.findByText(/측정 \$82\.60/)).toBeVisible();
+  await userEvent.clear(screen.getByLabelText('금액(USD)'));
+  await userEvent.type(screen.getByLabelText('금액(USD)'), '90');
+  await userEvent.click(screen.getByRole('button', { name: '상한을 올려 가져오기' }));
+  expect(raise).toHaveBeenCalledWith('p', over, { pages: 5000, tokens: 5_000_000, usd: 90 });
+});
+
+test('an imported source is the collection list own, not listed here again', async () => {
+  show([{ ...source, phase: 'imported' } as WebSource]);
+  expect(await screen.findByRole('button', { name: '웹 사이트 추가' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: /docs\.example\.com/ })).toBeNull();
+});

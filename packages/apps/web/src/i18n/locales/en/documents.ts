@@ -336,4 +336,43 @@ export default {
     title: 'Add documents',
     hint: 'Uploaded documents go on being analysed in the list; you can close this window.',
   },
+  web: {
+    add: 'Add website',
+    title: 'Website',
+    url: 'Start URL',
+    urlHint:
+      'Finds the documentation pages under this address. It follows robots.txt and asks the site at most 3 times a second. The pages and the estimate are shown from the sitemaps first; nothing is imported until you confirm.',
+    find: 'Find pages',
+    phase: {
+      previewing: 'Finding pages',
+      previewed: 'Waiting for sections',
+      crawling: 'Importing',
+      over_cap: 'Over its caps',
+      imported: 'Imported as a collection',
+      failed: 'Failed',
+    },
+    progress: '{{fetched}} / {{known}} pages',
+    found: '{{pages}} pages ({{sitemaps}} sitemaps, {{blocked}} blocked by robots.txt)',
+    sections: 'Sections to import',
+    pages: '{{count}} pages',
+    pages_one: '{{count}} page',
+    lastmod: 'changed {{first}} to {{last}}',
+    subsections: '{{count}} subsections',
+    allWhenNone: 'With none chosen, all of it is imported.',
+    estimate:
+      '{{pages}} pages chosen · about {{tokens}} tokens · about {{minutes}} min to fetch · ${{dollars}} at most if all read by Sonnet',
+    estimateHint:
+      'Release notes, KBAs, FAQs and references (tiers C and D) are read by code; empty and list pages (E) become no document. If the estimate after reading is over the caps, nothing is imported.',
+    caps: 'Caps',
+    capPages: 'Pages',
+    capTokens: 'Tokens read by a model',
+    capUsd: 'Amount (USD)',
+    confirm: 'I checked the estimate and the caps',
+    start: 'Start import',
+    overCap:
+      'Read, it went over its caps, so nothing was imported ({{reason}}). Measured ${{usd}}, {{tokens}} tokens.',
+    raise: 'Raise the caps and import',
+    imported: 'Imported as a collection. Its analysis shows in the collection list below.',
+    failed: 'Failed: {{error}}',
+  },
 } satisfies Messages<typeof ko>;

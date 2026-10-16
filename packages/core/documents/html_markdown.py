@@ -23,6 +23,11 @@ _LANGUAGE = re.compile(r"(?:^|\s)(?:language|lang|highlight)-([\w+#.-]+)")
 _FENCE = re.compile(r"^\s*(```|~~~)")
 
 
+def _count(value: str | None) -> int:
+    """A rowspan's or colspan's number, bounded (a page cannot ask for a million)."""
+    return max(1, min(int(value), 1000)) if value and value.strip().isdigit() else 1
+
+
 def markdown_table(rows: list[list[str]]) -> str:
     """Rows as a GitHub table, the first row its header; a cell's `|` escaped and its line
     breaks made spaces; empty rows dropped, short rows padded."""
@@ -53,7 +58,40 @@ class _Frame:
 
 @dataclass
 class _Table:
+    """A table's rows as a grid: a cell spanning rows is said again in each row it
+    spans (a merged "Module" cell names every row's module), one spanning columns is
+    followed by empty cells."""
+
     rows: list[list[str]] = field(default_factory=list)
+    # By column: the rows a cell above still spans, and its words.
+    spans: dict[int, tuple[int, str]] = field(default_factory=dict)
+    span: tuple[int, int] = (1, 1)
+
+    def _carry(self) -> None:
+        row = self.rows[-1]
+        while len(row) in self.spans:
+            left, words = self.spans[len(row)]
+            row.append(words)
+            if left <= 1:
+                del self.spans[len(row) - 1]
+            else:
+                self.spans[len(row) - 1] = (left - 1, words)
+
+    def start_row(self) -> None:
+        self.rows.append([])
+        self._carry()
+
+    def add(self, cell: str) -> None:
+        if not self.rows:
+            self.start_row()
+        row = self.rows[-1]
+        rows, columns = self.span
+        at = len(row)
+        row.append(cell)
+        if rows > 1:
+            self.spans[at] = (rows - 1, cell)
+        row.extend([""] * (columns - 1))
+        self._carry()
 
 
 class HtmlMarkdown(HTMLParser):
@@ -198,8 +236,10 @@ class HtmlMarkdown(HTMLParser):
             self._tables.append(_Table())
         elif tag == "tr":
             if self._tables:
-                self._tables[-1].rows.append([])
+                self._tables[-1].start_row()
         elif tag in {"td", "th"}:
+            if self._tables:
+                self._tables[-1].span = (_count(said.get("rowspan")), _count(said.get("colspan")))
             self._open()
         elif tag == "pre":
             self._break()
@@ -271,9 +311,7 @@ class HtmlMarkdown(HTMLParser):
             if len(self._frames) > 1:
                 cell = re.sub(r"\s*\n\s*", "<br>", self._close())
                 if self._tables:
-                    if not self._tables[-1].rows:
-                        self._tables[-1].rows.append([])
-                    self._tables[-1].rows[-1].append(cell)
+                    self._tables[-1].add(cell)
         elif tag == "table":
             if self._tables:
                 table = markdown_table(self._tables.pop().rows)

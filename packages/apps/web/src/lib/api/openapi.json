@@ -8914,7 +8914,7 @@
      "content": {
       "application/json": {
        "schema": {
-        "$ref": "#/components/schemas/Create"
+        "$ref": "#/components/schemas/knoria_api__document_collections__Create"
        }
       }
      }
@@ -9664,6 +9664,285 @@
           "type": "string"
          },
          "title": "Response File Projects  Project Id  Document Collections Imports  Import Id  File Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/web-sources": {
+   "get": {
+    "tags": [
+     "web-sources"
+    ],
+    "summary": "List Sources",
+    "operationId": "list_sources_projects__project_id__web_sources_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response List Sources Projects  Project Id  Web Sources Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "web-sources"
+    ],
+    "summary": "Create",
+    "description": "A web site to add: its URL checked (http(s), a public address), its pages found\nin the worker (robots.txt and sitemaps; no page body fetched).",
+    "operationId": "create_projects__project_id__web_sources_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/knoria_api__web_sources__Create"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Create Projects  Project Id  Web Sources Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/web-sources/{source_id}": {
+   "get": {
+    "tags": [
+     "web-sources"
+    ],
+    "summary": "Read",
+    "description": "The source, its preview once found, its measurement once read.",
+    "operationId": "read_projects__project_id__web_sources__source_id__get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "source_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Source Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Read Projects  Project Id  Web Sources  Source Id  Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/web-sources/{source_id}/start": {
+   "post": {
+    "tags": [
+     "web-sources"
+    ],
+    "summary": "Start",
+    "description": "The sections chosen and the caps: refused above the page cap; the pages fetched\nand read in the worker, then held to the token and dollar caps before import.",
+    "operationId": "start_projects__project_id__web_sources__source_id__start_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "source_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Source Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Start"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Start Projects  Project Id  Web Sources  Source Id  Start Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/web-sources/{source_id}/caps": {
+   "post": {
+    "tags": [
+     "web-sources"
+    ],
+    "summary": "Raise Caps",
+    "description": "Larger caps for a source read past its own: imported from the pages kept.",
+    "operationId": "raise_caps_projects__project_id__web_sources__source_id__caps_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "source_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Source Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RaiseCaps"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Raise Caps Projects  Project Id  Web Sources  Source Id  Caps Post"
         }
        }
       }
@@ -11158,6 +11437,32 @@
      "can_review"
     ],
     "title": "Capabilities"
+   },
+   "Caps": {
+    "properties": {
+     "pages": {
+      "type": "integer",
+      "maximum": 5000.0,
+      "minimum": 1.0,
+      "title": "Pages",
+      "default": 5000
+     },
+     "tokens": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Tokens",
+      "default": 5000000
+     },
+     "usd": {
+      "type": "number",
+      "exclusiveMinimum": 0.0,
+      "title": "Usd",
+      "default": 30.0
+     }
+    },
+    "type": "object",
+    "title": "Caps",
+    "description": "The most an import of the site may take: pages fetched, tokens read by a model,\nand dollars, at the per-tier reading's prices."
    },
    "CaptureSummary": {
     "properties": {
@@ -14254,38 +14559,6 @@
     ],
     "title": "ConversationList"
    },
-   "Create": {
-    "properties": {
-     "name": {
-      "type": "string",
-      "maxLength": 160,
-      "minLength": 1,
-      "title": "Name"
-     },
-     "collection_id": {
-      "type": "string",
-      "maxLength": 100,
-      "pattern": "^[a-zA-Z0-9_-]*$",
-      "title": "Collection Id",
-      "default": ""
-     },
-     "files": {
-      "items": {
-       "$ref": "#/components/schemas/PickedFile"
-      },
-      "type": "array",
-      "maxItems": 5000,
-      "minItems": 1,
-      "title": "Files"
-     }
-    },
-    "type": "object",
-    "required": [
-     "name",
-     "files"
-    ],
-    "title": "Create"
-   },
    "CreateContext": {
     "properties": {
      "request_id": {
@@ -16227,6 +16500,11 @@
       "type": "array",
       "title": "Inputs",
       "default": []
+     },
+     "reading": {
+      "type": "string",
+      "title": "Reading",
+      "default": ""
      }
     },
     "type": "object",
@@ -22487,6 +22765,24 @@
     "title": "QuestionProgress",
     "description": "A recorded progress transition, replayable without rerunning a model or query."
    },
+   "RaiseCaps": {
+    "properties": {
+     "version": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Version"
+     },
+     "caps": {
+      "$ref": "#/components/schemas/Caps"
+     }
+    },
+    "type": "object",
+    "required": [
+     "version",
+     "caps"
+    ],
+    "title": "RaiseCaps"
+   },
    "Reached": {
     "properties": {
      "kind": {
@@ -25706,6 +26002,36 @@
     ],
     "title": "SourcesPage"
    },
+   "Start": {
+    "properties": {
+     "version": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Version"
+     },
+     "sections": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 500,
+      "title": "Sections"
+     },
+     "caps": {
+      "$ref": "#/components/schemas/Caps"
+     },
+     "confirm": {
+      "type": "boolean",
+      "title": "Confirm"
+     }
+    },
+    "type": "object",
+    "required": [
+     "version",
+     "confirm"
+    ],
+    "title": "Start"
+   },
    "StartEvaluation": {
     "properties": {
      "case_ids": {
@@ -28630,6 +28956,53 @@
     ],
     "title": "Question",
     "description": "Something the person decides: options to pick, or their own words."
+   },
+   "knoria_api__document_collections__Create": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Name"
+     },
+     "collection_id": {
+      "type": "string",
+      "maxLength": 100,
+      "pattern": "^[a-zA-Z0-9_-]*$",
+      "title": "Collection Id",
+      "default": ""
+     },
+     "files": {
+      "items": {
+       "$ref": "#/components/schemas/PickedFile"
+      },
+      "type": "array",
+      "maxItems": 5000,
+      "minItems": 1,
+      "title": "Files"
+     }
+    },
+    "type": "object",
+    "required": [
+     "name",
+     "files"
+    ],
+    "title": "Create"
+   },
+   "knoria_api__web_sources__Create": {
+    "properties": {
+     "start_url": {
+      "type": "string",
+      "maxLength": 2000,
+      "minLength": 8,
+      "title": "Start Url"
+     }
+    },
+    "type": "object",
+    "required": [
+     "start_url"
+    ],
+    "title": "Create"
    }
   }
  }

@@ -10,6 +10,8 @@ from adapters.persistence.document_collections import (
 )
 from application.documents.collection_store import InMemoryCollectionRepository, VisibleDocuments
 from application.documents.collections import Collections
+from application.documents.web_sources import WebSources, tier_readings
+from application.documents.web_store import InMemoryWebSources
 from application.settings import Settings
 from knoria_api import realtime
 
@@ -59,6 +61,7 @@ def attach(app: FastAPI, settings: Settings) -> None:
         records.source_epoch = app.state.knowledge.source_epoch
     _reads(app, settings, records)
     state = app.state
+    _web_sources(app, settings)
     if settings.document_collection_state_machine_arn:
         state.collection_starter = StepFunctionsCollectionStarter(
             settings.document_collection_state_machine_arn
@@ -74,7 +77,24 @@ def attach(app: FastAPI, settings: Settings) -> None:
         queue.turns.collection_current = collections.current_job
         queue.turns.reindex = state.document_search.reindex
         queue.finish = lambda event: _finish(collections, event)
-        state.collection_starter = InlineCollectionStarter(collections)
+        state.collection_starter = InlineCollectionStarter(collections, state.web_sources)
+
+
+def _web_sources(app: FastAPI, settings: Settings) -> None:
+    """Web sites as document sources: their records, the guard a start URL is checked
+    by, the collection their pages are imported into (application.documents.web_sources)."""
+    from adapters.persistence.web_sources import DynamoWebSources
+    from adapters.web.fetcher import check_public, site_fetcher
+
+    state = app.state
+    state.web_sources = WebSources(
+        DynamoWebSources(settings.table_name) if settings.table_name else InMemoryWebSources(),
+        state.document_files,
+        state.document_collections,
+        lambda scope: site_fetcher(scope.origin, settings.web_source_per_second),
+        check_url=check_public,
+        tier_models=tier_readings(settings.llm_model_id, settings.document_tier_models),
+    )
 
 
 def _finish(collections: Collections, event: dict[str, Any]) -> None:
