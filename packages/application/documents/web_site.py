@@ -182,6 +182,9 @@ class Crawled:
     etag: str = ""
     last_modified: str = ""
     body_sha256: str = ""
+    # In a refresh, what said it had not changed: "etag" (a 304), "hash" (the same
+    # bytes), "content" (other bytes, the same reading: a site rebuilt); "" changed.
+    unchanged_by: str = ""
     # The specifications its API reference is drawn from (an OpenAPI file), by URL.
     specs: dict[str, str] = field(default_factory=dict)
 
@@ -208,12 +211,26 @@ def _fetch_one(
         response = fetcher.get(
             url, validators={"etag": before.etag, "last-modified": before.last_modified}
         )
-        unchanged = response.status == 304 or (
-            response.ok and before.body_sha256 == hashlib.sha256(response.body).hexdigest()
-        )
-        if unchanged and response.error is None:
+        if response.error is None and response.status == 304:
             # Not changed since: what was read of it then, not read again.
-            return replace(before, depth=depth, from_cache=True, seconds=time.monotonic() - started)
+            return replace(
+                before,
+                depth=depth,
+                from_cache=True,
+                unchanged_by="etag",
+                seconds=time.monotonic() - started,
+            )
+        if response.ok and before.body_sha256 == hashlib.sha256(response.body).hexdigest():
+            # The same bytes under new validators: kept, so the next refresh asks with them.
+            return replace(
+                before,
+                depth=depth,
+                from_cache=True,
+                unchanged_by="hash",
+                etag=response.headers.get("etag", ""),
+                last_modified=response.headers.get("last-modified", ""),
+                seconds=time.monotonic() - started,
+            )
     done = Crawled(url=url, depth=depth, status=response.status, from_cache=response.from_cache)
     done.final_url = normal(response.final_url) or url
     done.html_bytes = len(response.body)
@@ -237,6 +254,15 @@ def _fetch_one(
             page.canonical = None
         if page.refresh and page.refresh != done.final_url and len(page.markdown) < 300:
             done.kind, done.alias_of = "alias", page.refresh
+        if (
+            before is not None
+            and before.page is not None
+            and before.kind == done.kind
+            and (before.page.title, before.page.markdown, before.page.lastmod)
+            == (page.title, page.markdown, page.lastmod)
+        ):
+            # Other bytes, the same reading (a site rebuilt, a script's version changed).
+            done.from_cache, done.unchanged_by = True, "content"
         # An API reference a script draws: its specification is the content (read by code
         # as the collection reads an OpenAPI file). Same host only: the fetcher refuses
         # any other.
