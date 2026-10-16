@@ -135,9 +135,10 @@ def test_the_direct_catalogs_member_sql_keeps_the_rows_the_plan_keeps():
         assert [tuple(r) for r in _ran(loaded(KNOWN, ROWS), sql)] == answered(_users(op))
 
 
-# A dictionary of no dated partition, its days its time columns' (2026-10-16): what the
-# newest data measured of it is laid over the knowledge as the runner reads it
-# (newest_data._with_newest), its oldest day a placeholder no calendar has.
+# A dictionary of no dated partition, its days its time columns' (2026-10-16): its oldest
+# day as the newest data measured it (laid over the knowledge as the runner reads it,
+# application/questions/newest_data, test_newest_data_unreadable_day), a placeholder no
+# calendar has.
 UNDATED = table(
     "meta.code_any",
     [
@@ -153,13 +154,12 @@ UNDATED_SET = SET.model_copy(update={"id": "meta.code_any#set_id=G1", "table": U
 
 
 def _undated(earliest: str | None) -> object:
-    from application.questions.newest_data import _with_newest
-
-    stored = snapshot([USERS, UNDATED], code_sets=[UNDATED_SET])
-    if earliest is None:
-        return stored
-    measured = {UNDATED.id: {"date": "2026-03-31", "earliest_date": earliest}}
-    return _with_newest(stored, measured)
+    measured = (
+        UNDATED
+        if earliest is None
+        else UNDATED.model_copy(update={"newest_date": "2026-03-31", "earliest_date": earliest})
+    )
+    return snapshot([USERS, measured], code_sets=[UNDATED_SET])
 
 
 def _a_day_by_country(op: str) -> QuerySpec:
