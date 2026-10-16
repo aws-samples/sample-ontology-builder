@@ -66,7 +66,11 @@ def test_a_plan_crash_on_it_is_the_answer_its_record_kept_and_no_later_path_read
     assert (found.status, asked) == ("not_answerable", [])
     assert [f.kind for f in found.fallthrough] == ["plan_refused"]
     assert found.refusal is not None and found.refusal.code == "plan.crash"
-    assert found.plan_crash is not None and found.message.startswith("이 계산은 지금 만들 수")
+    assert found.plan_crash is not None
+    # Said as what it is, an internal error kept with the question: not a reason of the
+    # question's own (2026-10-16: "a count per period bucket", of a code set's crash).
+    assert found.message == "이 질문을 계산하는 중 내부 오류가 났습니다. 오류는 기록되었습니다."
+    assert "버킷" not in found.message
 
 
 def test_a_base_table_the_knowledge_does_not_hold_is_a_plan_bug():

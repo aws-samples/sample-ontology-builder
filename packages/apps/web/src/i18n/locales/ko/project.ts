@@ -59,6 +59,7 @@ export default {
     seeDifferently: '다르게 봐야 해요',
     discussSeed: "'{{term}}'은(는) 이렇게 봐야 해요: ",
     cannotAnswer: '지금 지식으로는 답할 수 없습니다.',
+    internalError: '이 질문을 계산하는 중 내부 오류가 났습니다. 오류는 기록되었습니다.',
     failed: '답을 만들지 못했습니다. {{error}}',
     stopped: '중지됨',
     stoppedNote: '이 질문은 답을 만들기 전에 중지했습니다.',
