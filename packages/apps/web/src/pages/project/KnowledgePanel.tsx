@@ -191,7 +191,9 @@ export function KnowledgePanel({
   ].filter((c) => c.count > 0);
   const metrics = snapshot?.metrics.filter((m) => m.status === 'valid') ?? [];
   const latest = [...versions].sort((x, y) => y.version - x.version);
-  const toCheck = checks.reduce((sum, c) => sum + c.count, 0);
+  // These counts have different units (questions, change sets, columns, concepts).
+  // Show categories rather than presenting their sum as independent problems.
+  const toCheck = checks.length;
 
   return (
     <aside
@@ -329,7 +331,7 @@ export function KnowledgePanel({
                 <strong>{t('panel.toCheck')}</strong>
               </span>
               <strong className="deck-count" data-tone="warning">
-                {toCheck.toLocaleString(locale())}
+                {t('panel.checkCategories', { count: toCheck })}
               </strong>
             </h2>
             <ul className="deck-check-list">

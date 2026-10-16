@@ -4358,6 +4358,8 @@ export interface components {
             no_value_marker?: string | null;
             /** Declined No Value Marker */
             declined_no_value_marker?: string | null;
+            /** No Value Basis */
+            no_value_basis?: string | null;
             /** Lifecycle */
             lifecycle?: boolean | null;
         };

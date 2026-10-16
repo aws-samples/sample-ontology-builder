@@ -2,6 +2,33 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/review';
 
 export default {
+  batch: {
+    interpretation: '分析による解釈',
+    conflictShort: '原文の定義と矛盾',
+    sameScopeShort: '現在の動作と同じ',
+    open: '欠損表記をまとめて確認 · {{groups}}組 / {{count}}列',
+    title: '欠損表記 — 根拠ごとの確認',
+    group: '確認する根拠の組',
+    columns: '{{count}}列',
+    note: '同じソース・列の意味・原文の説明を持つ項目をまとめました。根拠と各テーブルを確認し、例外の列は選択から外してください。',
+    source: 'ソースの列説明',
+    noSource: 'ソースの説明がないため、この列を個別に確認します。',
+    conflict:
+      '原文ではこの表記をコード値として定義しています。欠損としては確定できません。矛盾する提案を却下するか、先に原文の定義を修正してください。',
+    selectGroup: 'この組を選択',
+    clear: '選択解除',
+    selected: '{{count}}列を選択',
+    metrics: '現在の指標の参照 {{count}}件',
+    queued: '下書きに追加済み',
+    sampleNote: '割合はサンプル内のNULL以外の値が分母です。データ全体の割合ではありません。',
+    impactNote: '現在の指標の参照が0件でも、今後の質問や結合への影響がないとは限りません。',
+    accept: '選択した{{count}}列を欠損として確認',
+    reject: '選択した{{count}}列の提案を却下',
+    draftNote:
+      '選択した列だけを下書きに追加します。閉じた後、適用前にまとめて影響を確認してください。列の原文の根拠が同じ間は判断を再利用します。',
+    sameScope:
+      '現在の既定の除外範囲と同じ内容の確認です。新しい除外動作ではありません。他の変更と合わせて適用する場合は全体の影響を確認してください。',
+  },
   registry: {
     reconcile: '現在の知識と照合',
     reconciled: '反映済みの定義{{count}}件を確認しました。',

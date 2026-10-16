@@ -7,6 +7,7 @@ import {
   type KnowledgeSnapshot,
   type Proposal,
 } from './knowledge';
+import { sourceConflict, unchangedScope } from './no-value-review';
 
 export const DECISIONS = [
   'identity',
@@ -61,6 +62,21 @@ export function decisionKinds(p: Proposal): DecisionKind[] {
 }
 
 export function decisionsOf(proposals: Proposal[], snapshot: KnowledgeSnapshot): ReviewDecision[] {
+  const identityOrJoin = (decision: ReviewDecision) => {
+    const p = decision.proposal;
+    if (p.kind === 'metric' || p.kind === 'definition_pair') return false;
+    return (
+      p.column.role === 'identifier' ||
+      (p.table.key_columns ?? []).includes(p.column.name) ||
+      (snapshot.joins ?? []).some(
+        (join) =>
+          (join.child_table === p.table.id &&
+            join.pairs.some(([child]) => child === p.column.name)) ||
+          (join.parent_table === p.table.id &&
+            join.pairs.some(([, parent]) => parent === p.column.name)),
+      )
+    );
+  };
   return proposals
     .map((proposal): ReviewDecision => {
       const table = proposalTable(proposal);
@@ -103,6 +119,7 @@ export function decisionsOf(proposals: Proposal[], snapshot: KnowledgeSnapshot):
                 proposal.column.name,
                 proposal.column.label,
                 proposal.column.description,
+                proposal.column.source_description,
                 proposal.column.proposed_exclusion,
                 proposal.column.proposed_no_value_marker,
               ];
@@ -122,7 +139,11 @@ export function decisionsOf(proposals: Proposal[], snapshot: KnowledgeSnapshot):
     })
     .sort(
       (a, b) =>
+        Number(sourceConflict(b.proposal)) - Number(sourceConflict(a.proposal)) ||
+        Number(unchangedScope(a.proposal)) - Number(unchangedScope(b.proposal)) ||
         DECISIONS.indexOf(a.kinds[0]) - DECISIONS.indexOf(b.kinds[0]) ||
+        Number(identityOrJoin(b)) - Number(identityOrJoin(a)) ||
+        b.affectedMetrics.length - a.affectedMetrics.length ||
         a.tableLabel.localeCompare(b.tableLabel) ||
         a.title.localeCompare(b.title),
     );

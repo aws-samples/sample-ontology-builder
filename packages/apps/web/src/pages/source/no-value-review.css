@@ -1,0 +1,139 @@
+.no-value-batch-open {
+  justify-self: start;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  font-size: var(--text-xs);
+}
+
+.dialog.no-value-batch-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(1080px, calc(100vw - 32px));
+  height: min(840px, calc(100dvh - 40px));
+  overflow: hidden;
+}
+
+.no-value-batch-dialog > .dialog-header {
+  flex: none;
+}
+
+.no-value-batch-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 16px;
+  padding: 4px 20px 20px;
+  font-size: var(--text-xs);
+}
+
+.no-value-batch-head,
+.no-value-batch-footer {
+  flex: none;
+  display: grid;
+  gap: 10px;
+}
+
+.no-value-batch-body p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.no-value-batch-evidence {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgb(var(--glass-rgb) / 35%);
+  max-height: 150px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.no-value-batch-body .no-value-batch-conflict {
+  color: var(--warning-ink);
+  margin-top: 8px;
+}
+
+.no-value-batch-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.no-value-batch-tools .button {
+  min-height: 34px;
+  font-size: var(--text-xs);
+  padding: 6px 10px;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.no-value-batch-tools .no-value-confirm {
+  border-color: rgb(var(--teal-rgb) / 50%);
+  color: var(--link);
+}
+
+.no-value-batch-items {
+  flex: 1;
+  min-height: 80px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 2px;
+  list-style: none;
+}
+
+.no-value-batch-items li {
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.no-value-batch-items label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.no-value-batch-items label > span:first-of-type {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.no-value-batch-items small {
+  display: block;
+  color: var(--muted);
+  margin-top: 4px;
+}
+.no-value-batch-items input:focus-visible {
+  outline-offset: 2px;
+}
+.no-value-batch-body .no-value-batch-impact {
+  margin: 8px 0 0 26px;
+  overflow-wrap: anywhere;
+}
+
+.no-value-batch-interpretation {
+  margin: 8px 0 0 26px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.no-value-batch-interpretation summary {
+  cursor: pointer;
+}
+.no-value-batch-footer {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.no-value-batch-footer small {
+  color: var(--muted);
+}
+
+@media (max-width: 640px), (max-height: 640px) {
+  .no-value-batch-body {
+    overflow-y: auto;
+  }
+  .no-value-batch-items {
+    flex: none;
+    overflow: visible;
+  }
+}

@@ -58,12 +58,16 @@ def test_a_code_or_a_stray_symbol_is_not_measured_to_mark_no_value(counts):
     assert no_value_marker(sampled(counts)) is None
 
 
-def assembled(counts: dict[str, int]) -> KnowledgeSnapshot:
+def assembled(counts: dict[str, int], description: str = "") -> KnowledgeSnapshot:
     from core.knowledge.assemble import assemble
     from core.sources.catalog import Catalog, Column, Table
 
     profile = sampled(counts).model_copy(update={"name": "c"})
-    table = Table(database="d", name="t", columns=[Column(name="c", type="string")])
+    table = Table(
+        database="d",
+        name="t",
+        columns=[Column(name="c", type="string", description=description)],
+    )
     return assemble(
         project_id="p",
         version=1,
@@ -86,9 +90,111 @@ def test_the_analysis_proposes_the_marker_with_its_share_and_does_not_apply_it()
     column = column_of(assembled({"_": 25, "A1": 60, "B2": 15}))
     assert (column.proposed_no_value_marker, column.proposed_no_value_share) == ("_", 0.25)
     assert column.no_value_marker is None
+    assert "_" in column.values
     # Named after the analysis that proposed it, once published.
     published = replace_source(None, assembled({"_": 25, "A1": 60, "B2": 15}), "s")
     assert column_of(published).proposed_no_value_marker_by == "run1"
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        "등록 유형 (정상:_ / 로그 미발생:NO_LOG)",
+        "Normal: _; No log: NO_LOG",
+        "`_` = Normal | NO_LOG = No log",
+        "正常\uff1a_ / ログなし\uff1aNO_LOG",
+        "Normal: _; missing: _",  # source conflict, not permission to infer absence
+    ],
+)
+def test_explicit_source_codes_are_kept_and_not_proposed(description):
+    snapshot = assembled({"_": 95, "NO_LOG": 5}, description)
+    column = column_of(snapshot)
+    assert column.proposed_no_value_marker is None
+    assert column.values == ["_", "NO_LOG"]
+    with pytest.raises(EditError, match=r"no_value\.source_conflict"):
+        apply_changes(snapshot, [ColumnUpdate(table="d.t", column="c", no_value_marker="_")])
+
+
+@pytest.mark.parametrize(
+    "description", ["Missing: _", "_ = 해당 없음", "Normal: A_B", "a_code has an underscore"]
+)
+def test_absence_definition_or_unrelated_text_still_requires_review(description):
+    column = column_of(assembled({"_": 25, "A_B": 75}, description))
+    assert column.proposed_no_value_marker == "_"
+    assert "_" in column.values
+
+
+def test_declining_a_legacy_measured_proposal_restores_its_code_and_removes_derived_fallback():
+    from core.knowledge.model import RowIdentity
+
+    before = assembled({"_": 25, "A1": 75})
+    table = before.tables[0].model_copy(
+        update={
+            "columns": [
+                column_of(before).model_copy(
+                    update={
+                        "values": ["A1"],
+                        "no_value_groups": {"g": ["x"]},
+                    }
+                )
+            ],
+            "row_identities": [RowIdentity(column="c", marker="_", instead="other")],
+        }
+    )
+    before = before.model_copy(update={"tables": [table]})
+    change = ColumnUpdate(table="d.t", column="c", declined_no_value_marker="_")
+    after = apply_changes(before, [change])
+    assert column_of(after).values == ["A1", "_"]
+    assert not column_of(after).no_value_groups
+    assert not after.tables[0].row_identities
+    assert apply_changes(after, [change]) == after
+
+
+def test_rejecting_an_arbitrary_value_does_not_invent_an_enum_or_observation():
+    before = assembled({"_": 25, "A1": 75})
+    change = ColumnUpdate(table="d.t", column="c", declined_no_value_marker="not_seen")
+    assert column_of(apply_changes(before, [change])).values == column_of(before).values
+    before.tables[0].columns[0].values = []  # no complete enum was captured
+    after = apply_changes(
+        before, [ColumnUpdate(table="d.t", column="c", declined_no_value_marker="_")]
+    )
+    assert column_of(after).values == []
+
+
+@pytest.mark.parametrize("accept", [False, True])
+def test_reviewed_source_basis_survives_samples_but_not_changed_source_definition(accept):
+    before = assembled({"_": 25, "A1": 75}, "Status code")
+    change = ColumnUpdate(
+        table="d.t",
+        column="c",
+        **({"no_value_marker": "_"} if accept else {"declined_no_value_marker": "_"}),
+    )
+    decided = recorded(before, [change])
+    assert decided.edits[-1]["no_value_basis"]
+    again, skipped = replay(
+        replace_source(decided, assembled({"_": 10, "A1": 90}, "Status code"), "s")
+    )
+    assert not skipped
+    assert column_of(again).proposed_no_value_marker is None
+    changed, skipped = replay(
+        replace_source(decided, assembled({"_": 10, "A1": 90}, "A newly defined status"), "s")
+    )
+    assert any("no_value.basis_changed" in problem for problem in skipped)
+    assert column_of(changed).proposed_no_value_marker == "_"
+    assert not column_of(changed).declined_no_value_markers
+
+
+def test_legacy_decisions_are_bound_before_reanalysis_changes_the_definition():
+    decided = recorded(
+        assembled({"_": 25, "A1": 75}),
+        [ColumnUpdate(table="d.t", column="c", declined_no_value_marker="_")],
+    )
+    decided.edits[0].pop("no_value_basis")
+    changed, skipped = replay(
+        replace_source(decided, assembled({"_": 10, "A1": 90}, "A new definition"), "s")
+    )
+    assert any("no_value.basis_changed" in problem for problem in skipped)
+    assert column_of(changed).proposed_no_value_marker == "_"
 
 
 def test_a_person_confirms_the_marker_or_declines_it_and_neither_is_asked_again():
@@ -178,6 +284,24 @@ def test_the_interpreting_model_is_told_the_measured_marker_not_asked_to_guess_o
     assert (said["c"]["no_value_marker"], said["c"]["no_value_share"]) == ("_", 0.25)
     assert "no_value_marker" not in said["f"]
     assert "no_value_marker" not in ColumnMeaning.model_json_schema()["properties"]
+    # Source codes must not be sent to the model as an already established absence.
+    table.columns[0].description = "Normal: _; No log: NO_LOG"
+    checked = evidence(table, profile, [], {})["columns"][0]["profile"]
+    assert "no_value_marker" not in checked
+    assert "_" in checked["frequent_values"]
+
+
+def test_source_defined_and_declined_codes_are_not_used_for_row_identity_measurement():
+    from core.knowledge.row_identity import marked
+
+    snapshot = assembled({"_": 25, "A1": 75})
+    column = column_of(snapshot)
+    assert marked(snapshot.tables[0]) == {"c": "_"}
+    column.source_description = "Normal: _"
+    assert marked(snapshot.tables[0]) == {}
+    column.source_description = ""
+    column.declined_no_value_markers = ["_"]
+    assert marked(snapshot.tables[0]) == {}
 
 
 def test_a_word_among_numbers_is_out_of_the_column_s_shape_and_proposed():

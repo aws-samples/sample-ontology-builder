@@ -4,6 +4,7 @@ import json
 from collections import Counter
 from collections.abc import Callable
 
+from core.knowledge.edit import no_value_basis
 from core.knowledge.identifiers import binding_key, column_parts
 from core.knowledge.model import (
     NO_SCOPE_PROPOSAL,
@@ -15,6 +16,7 @@ from core.knowledge.model import (
     MetricComputation,
     MetricKnowledge,
 )
+from core.sources.value_definitions import defined_code
 
 
 class SourceConflict(ValueError):
@@ -154,7 +156,7 @@ def replace_source(
             # Terms belong to the project's users, not to an analysis: they stay.
             "terms": active.terms,
             "relation_types": active.relation_types,
-            "edits": active.edits,
+            "edits": _bound_no_value_edits(active),
             "source_context": {**active.source_context, **fresh.source_context},
             "schema_version": max(active.schema_version, fresh.schema_version),
             # Analysis replaces source observations, not the project's reviewed
@@ -324,15 +326,38 @@ def _carried_no_value(column: ColumnKnowledge, old: ColumnKnowledge) -> dict:
     """The fresh column's "no value" proposal, as people decided on the published one: a
     declined marker is not proposed again, and a marker in force the analysis no longer
     measures waits as a proposal (a person's confirmation, replayed, keeps it)."""
-    declined = old.declined_no_value_markers
+    same_basis = (column.type, column.source_description) == (old.type, old.source_description)
+    declined = old.declined_no_value_markers if same_basis else []
     update: dict = {"declined_no_value_markers": declined}
     proposed = column.proposed_no_value_marker
     if proposed in declined:
         proposed = None
         update |= {"proposed_no_value_marker": None, "proposed_no_value_share": None}
-    if proposed is None and old.no_value_marker not in (None, *declined):
+    if (
+        proposed is None
+        and same_basis
+        and old.no_value_marker not in (None, *declined)
+        and not defined_code(column.source_description, old.no_value_marker)
+    ):
         update |= {"proposed_no_value_marker": old.no_value_marker, "proposed_no_value_share": None}
     return update
+
+
+def _bound_no_value_edits(snapshot: KnowledgeSnapshot) -> list[dict]:
+    """Bind legacy decisions to their old evidence before replacing source observations."""
+    columns = {(t.id, c.name): (t, c) for t in snapshot.tables for c in t.columns}
+    edits = []
+    for raw in snapshot.edits:
+        pair = columns.get((raw.get("table"), raw.get("column")))
+        if (
+            raw.get("kind") == "column.update"
+            and pair
+            and not raw.get("no_value_basis")
+            and any(raw.get(k) is not None for k in ("no_value_marker", "declined_no_value_marker"))
+        ):
+            raw = {**raw, "no_value_basis": no_value_basis(*pair)}
+        edits.append(raw)
+    return edits
 
 
 def _stamped(snapshot: KnowledgeSnapshot, run: str | None) -> KnowledgeSnapshot:

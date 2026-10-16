@@ -36,6 +36,7 @@ from core.knowledge.identifiers import column_parts
 from core.knowledge.model import KnowledgeSnapshot, RowIdentity, TableKnowledge
 from core.knowledge.read_budget import ReadBudget
 from core.query.scan_estimate import ReadEstimate, read_estimate, upper_bound
+from core.sources.value_definitions import defined_code
 from core.stats import wilson
 
 HELD = 0.9
@@ -55,7 +56,12 @@ def marked(table: TableKnowledge) -> dict[str, str]:
     found = {}
     for c in table.columns:
         marker = c.no_value_marker or c.proposed_no_value_marker
-        if marker is not None and not c.partition_key:
+        if (
+            marker is not None
+            and not c.partition_key
+            and not defined_code(c.source_description, marker)
+            and marker not in c.declined_no_value_markers
+        ):
             found[c.name] = marker
     return found
 

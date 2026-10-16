@@ -412,12 +412,14 @@ export function DraftButton({
   tone,
   fingerprint,
   onDecided,
+  disabled = false,
 }: {
   change: Change;
   children: ReactNode;
   tone?: 'accept' | 'reject';
   fingerprint?: string;
   onDecided?: () => void;
+  disabled?: boolean;
 }) {
   const { t } = useTranslation('knowledge');
   const draft = useDraft();
@@ -429,7 +431,7 @@ export function DraftButton({
     <button
       type="button"
       className={`draft-button${tone ? ` ${tone}` : ''}`}
-      disabled={queued}
+      disabled={queued || disabled}
       onClick={() => {
         draft.add(change, fingerprint);
         onDecided?.();

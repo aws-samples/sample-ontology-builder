@@ -26,6 +26,7 @@ from core.analysis.unseen import unseen_values
 from core.bedrock import LONG_OUTPUT_TOKENS
 from core.languages import LANGUAGE_NAMES
 from core.sources.catalog import Table
+from core.sources.value_definitions import defined_code
 from core.untrusted import BLOCK
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -254,6 +255,10 @@ def evidence(
             item["partition_key"] = True
         if column.name in profiles:
             item["profile"] = _value_summary(profiles[column.name], 12)
+            measured = item["profile"].get("no_value_marker")
+            if measured is not None and defined_code(column.description, measured):
+                item["profile"].pop("no_value_marker", None)
+                item["profile"].pop("no_value_share", None)
         elif column.name in profile.unreadable_columns:
             item["profile"] = "unreadable"
         columns.append(item)

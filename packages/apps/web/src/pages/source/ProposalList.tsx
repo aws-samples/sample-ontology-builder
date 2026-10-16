@@ -19,6 +19,7 @@ import { ProposalDiff, ProposalOrigin } from './inspector-parts';
 import { useDraft } from './DraftContext';
 import { DraftButton } from './KnowledgeEditor';
 import type { Go } from './KnowledgeLists';
+import { sourceConflict } from '../../lib/no-value-review';
 
 /** The id a proposal's card carries, for a map of them to point at. */
 export const proposalAnchor = (proposal: Proposal) => `proposal-${proposalKey(proposal)}`;
@@ -97,6 +98,7 @@ function ProposalCard({
       <div className="proposal-actions">
         <DraftButton
           change={choices.accept}
+          disabled={sourceConflict(proposal)}
           tone="accept"
           fingerprint={proposalFingerprint(proposal)}
           onDecided={onDecided}
@@ -220,6 +222,11 @@ function Card({
           accept={t('lists.confirm')}
           reject={t('lists.reject')}
         >
+          {column.source_description && (
+            <blockquote className="proposal-source-definition">
+              {column.source_description}
+            </blockquote>
+          )}
           {typeof share === 'number' && <ShareBar share={share} />}
           <p className="inspector-note proposal-why">
             {typeof share === 'number' ? t('lists.noValueWhy') : t('lists.noValueKept')}
