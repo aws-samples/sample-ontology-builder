@@ -33,6 +33,7 @@ from adapters.persistence.analysis_store import DynamoAnalysisRepository
 from adapters.persistence.artifacts import S3ArtifactStore
 from adapters.persistence.change_store import DynamoChangeRepository
 from adapters.persistence.chat_store import DynamoChatRepository
+from adapters.persistence.conversation_deletion import DynamoConversationDeletions
 from adapters.persistence.csv_import import DynamoUploadRepository
 from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
 from adapters.persistence.document_vectors import VectorDelete, VectorQuery
@@ -109,6 +110,7 @@ from application.projects.repository import (
 from application.projects.source_catalog import AthenaGlueConnector
 from application.projects.source_store import InMemorySourceRepository, SourceChanged
 from application.questions import question_runner, question_starters
+from application.questions.conversation_deletion import InMemoryConversationDeletions
 from application.questions.question_store import (
     InMemoryConversationRepository,
     InMemoryQuestionRepository,
@@ -610,6 +612,18 @@ def create_app(
     app.include_router(realtime.router)
     app.include_router(chat.router)
     agent_setup.attach(app, settings)
+    app.state.conversation_deletions = (
+        DynamoConversationDeletions(
+            settings.table_name,
+            S3Prefixes(settings.artifact_bucket).delete_prefix
+            if settings.artifact_bucket
+            else lambda _folder: None,
+        )
+        if settings.table_name
+        else InMemoryConversationDeletions(
+            app.state.conversations, app.state.questions, app.state.agent_service.turns
+        )
+    )
     app.include_router(agent_turns.router)
     app.include_router(knowledge_changes.router)
     from knoria_api import expansion, expansion_tools

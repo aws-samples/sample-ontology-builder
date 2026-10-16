@@ -913,6 +913,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/conversations/{conversation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Conversation Route
+         * @description Delete a conversation, its turns and the answers in it (conversation_deletion): its
+         *     starter, or an owner. What the project learned from it is kept, and said: examples and
+         *     reference cases saved from its answers (with the questions they name, taken out of
+         *     it), and the words it taught. Refused while one of its answers is being made; run
+         *     again, it finishes what a deletion stopped part way left.
+         */
+        delete: operations["delete_conversation_route_projects__project_id__conversations__conversation_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/conversations/{conversation_id}/questions": {
         parameters: {
             query?: never;
@@ -4570,6 +4594,45 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /**
+         * ConversationDeleted
+         * @description The answer to a deletion: what this call deleted, and what is kept.
+         */
+        ConversationDeleted: {
+            /** Id */
+            id: string;
+            /** Questions Deleted */
+            questions_deleted: number;
+            /** Turns Deleted */
+            turns_deleted: number;
+            kept: components["schemas"]["ConversationKept"];
+        };
+        /**
+         * ConversationKept
+         * @description What a deleted conversation leaves to the project, by id.
+         */
+        ConversationKept: {
+            /**
+             * Questions
+             * @default []
+             */
+            questions: string[];
+            /**
+             * Verified
+             * @default []
+             */
+            verified: string[];
+            /**
+             * References
+             * @default []
+             */
+            references: string[];
+            /**
+             * Knowledge Changes
+             * @default []
+             */
+            knowledge_changes: string[];
         };
         /** ConversationList */
         ConversationList: {
@@ -13096,6 +13159,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConversationList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_conversation_route_projects__project_id__conversations__conversation_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationDeleted"];
                 };
             };
             /** @description Validation Error */

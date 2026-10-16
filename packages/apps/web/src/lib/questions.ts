@@ -216,6 +216,22 @@ export type OntopRun = {
 
 export type Conversation = { id: string; title: string; created_at: string; updated_at: string };
 
+/** What a deleted conversation leaves to the project, by id: project knowledge, not history. */
+export type ConversationKept = {
+  /** Questions an example or a reference case names, taken out of the conversation. */
+  questions: string[];
+  verified: string[];
+  references: string[];
+  knowledge_changes: string[];
+};
+
+export type ConversationDeleted = {
+  id: string;
+  questions_deleted: number;
+  turns_deleted: number;
+  kept: ConversationKept;
+};
+
 /**
  * A question as the screen shows it the moment it is sent, before the API has it: running,
  * in the conversation it was asked in ('' for a new one). The API's record replaces it.
@@ -289,6 +305,12 @@ const chat = (projectId: string) => `${base(projectId)}/chat`;
 export const questionsApi = {
   conversations: (projectId: string) =>
     request<{ conversations: Conversation[] }>(`${chat(projectId)}/conversations`),
+  /** Delete a conversation and its answers (its starter, or an owner); kept knowledge is said. */
+  deleteConversation: (projectId: string, conversationId: string) =>
+    request<ConversationDeleted>(
+      `${base(projectId)}/conversations/${encodeURIComponent(conversationId)}`,
+      { method: 'DELETE' },
+    ),
   inConversation: async (projectId: string, conversationId: string) => {
     const read = await request<{ questions: Question[] }>(
       `${chat(projectId)}/conversations/${encodeURIComponent(conversationId)}/questions`,

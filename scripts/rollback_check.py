@@ -56,6 +56,20 @@ REMEMBERED_CHANGE = "change-rollback-remembered"
 COLLECTION = "collection-rollback"
 COLLECTION_IMPORT = "import-rollback"
 BUNDLE_DOCUMENT = "bundle-document-rollback"
+# Conversations deleted (2026-10-16), in a project of their own: one finished, one stopped
+# right after it was hidden, and one kept beside them; a question of the finished one kept
+# for the example confirmed from it.
+DELETING = "project-rollback-deleting"
+KEPT_CONVERSATION = "conv-rollback-kept"
+DELETED_CONVERSATION = "conv-rollback-deleted"
+HIDDEN_CONVERSATION = "conv-rollback-hidden"
+# Their project's owner: not USER, whose projects another read counts.
+DELETER = "bea"
+DELETED_QUESTION = "q-20260920-000101"
+EXAMPLE_QUESTION = "q-20260920-000102"
+HIDDEN_QUESTION = "q-20260920-000103"
+KEPT_QUESTION = "q-20260920-000104"
+DELETED_TURN = "q-20260920-000105"
 USER = "alice"
 TABLE = "knoria-rollback-check"
 BUCKET = "knoria-rollback-check"
@@ -973,6 +987,7 @@ def _write() -> dict[str, Any]:
     _document_index(artifacts)
     _collection(artifacts)
     _withdrawn_document()
+    _deleted_conversations(artifacts)
     _remembered_rejection()
     DynamoVerifiedRepository(TABLE).put(
         VerifiedQuery(
@@ -1736,6 +1751,122 @@ def _withdrawn_document() -> None:
     assert files.stat(original_key(document)) is None
 
 
+def _deleted_conversations(artifacts: Any) -> None:
+    """A conversation deleted as the API deletes one, and one stopped once hidden."""
+    from adapters.persistence.agent_store import DynamoTurnRepository
+    from adapters.persistence.conversation_deletion import DynamoConversationDeletions
+    from adapters.persistence.evaluation_store import DynamoEvaluationRepository
+    from adapters.persistence.project_deletion import S3Prefixes
+    from adapters.persistence.question_store import (
+        DynamoConversationRepository,
+        DynamoQuestionRepository,
+    )
+    from adapters.persistence.repository import DynamoProjectRepository
+    from adapters.persistence.verified_store import DynamoVerifiedRepository
+    from application.projects.repository import Project
+    from application.questions.agent_models import AgentTurn
+    from application.questions.conversation_deletion import (
+        DeletedConversation,
+        delete_conversation,
+    )
+    from application.questions.question_store import AnsweredScope, Conversation, Question
+    from application.questions.verified_store import VerifiedQuery
+
+    projects = DynamoProjectRepository(TABLE)
+    projects.create(
+        Project(id=DELETING, name="삭제", description="", created_at=AT, updated_at=AT), DELETER
+    )
+    conversations = DynamoConversationRepository(TABLE)
+    questions = DynamoQuestionRepository(TABLE, artifacts)
+    turns = DynamoTurnRepository(TABLE)
+    verified = DynamoVerifiedRepository(TABLE)
+    deletions = DynamoConversationDeletions(TABLE, S3Prefixes(BUCKET).delete_prefix)
+    made = {}
+    for i, conversation_id in enumerate(
+        (KEPT_CONVERSATION, DELETED_CONVERSATION, HIDDEN_CONVERSATION)
+    ):
+        made[conversation_id] = Conversation(
+            id=conversation_id,
+            project_id=DELETING,
+            title=conversation_id,
+            created_by=DELETER,
+            created_at=AT + timedelta(minutes=i),
+            updated_at=AT + timedelta(minutes=i),
+        )
+        conversations.put(made[conversation_id])
+    for i, (question_id, conversation_id) in enumerate(
+        (
+            (DELETED_QUESTION, DELETED_CONVERSATION),
+            (EXAMPLE_QUESTION, DELETED_CONVERSATION),
+            (HIDDEN_QUESTION, HIDDEN_CONVERSATION),
+            (KEPT_QUESTION, KEPT_CONVERSATION),
+        )
+    ):
+        questions.put(
+            Question(
+                id=question_id,
+                project_id=DELETING,
+                conversation_id=conversation_id,
+                question="7월 매출",
+                asked_by=DELETER,
+                asked_at=AT + timedelta(minutes=i),
+                status="answered",
+                answer=_answer([]),
+            )
+        )
+    turns.create(
+        AgentTurn(
+            id=DELETED_TURN,
+            project_id=DELETING,
+            user=DELETER,
+            request_id="rollback-deleted-request",
+            conversation_id=DELETED_CONVERSATION,
+            question="7월 매출",
+            model_id="global.anthropic.claude-sonnet-5-5",
+            created_at=AT,
+            deadline=AT + timedelta(minutes=15),
+            scope=AnsweredScope(),
+            status="completed",
+            finished_at=AT + timedelta(minutes=1),
+        )
+    )
+    verified.put(
+        VerifiedQuery(
+            id="verified-rollback-deleted",
+            project_id=DELETING,
+            question="7월 매출",
+            sql="SELECT 1",
+            tables=["game.payments"],
+            engine="direct",
+            question_id=EXAMPLE_QUESTION,
+            confirmed_by=DELETER,
+            confirmed_at=AT,
+            knowledge_version=1,
+        )
+    )
+    done = delete_conversation(
+        projects,
+        conversations,
+        questions,
+        turns,
+        verified,
+        DynamoEvaluationRepository(TABLE, artifacts),
+        deletions,
+        DELETING,
+        DELETED_CONVERSATION,
+        DELETER,
+    )
+    assert done.kept.questions == [EXAMPLE_QUESTION] and done.questions_deleted == 1
+    deletions.hide(
+        DeletedConversation(
+            conversation=made[HIDDEN_CONVERSATION],
+            question_ids=[HIDDEN_QUESTION],
+            deleted_by=DELETER,
+            deleted_at=AT,
+        )
+    )
+
+
 def _remembered_rejection() -> None:
     from adapters.persistence.change_store import DynamoChangeRepository
     from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
@@ -2090,6 +2221,14 @@ def _item(project: str, sk: str) -> dict[str, Any]:
     return found
 
 
+def _absent(project: str, sk: str) -> bool:
+    import boto3
+
+    return "Item" not in boto3.client("dynamodb").get_item(
+        TableName=TABLE, Key={"PK": {"S": f"PROJECT#{project}"}, "SK": {"S": sk}}
+    )
+
+
 def _stored(sk: str, attribute: str) -> str:
     import boto3
 
@@ -2248,6 +2387,27 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         assert repo.get(PROJECT, CONVERSATION) is not None
         assert [c.id for c in repo.of_user(PROJECT, USER)] == [CONVERSATION]
         return ""
+
+    def deleted_conversation() -> str:
+        repo = DynamoConversationRepository(TABLE)
+        listed = [c.id for c in repo.of_user(DELETING, DELETER)]
+        assert listed == [KEPT_CONVERSATION], f"a deleted conversation is listed: {listed}"
+        for gone in (DELETED_CONVERSATION, HIDDEN_CONVERSATION):
+            assert repo.get(DELETING, gone) is None, f"deleted {gone} is readable"
+        held = questions()
+        assert held.get(DELETING, DELETED_QUESTION) is None
+        assert held.in_conversation(DELETING, DELETED_CONVERSATION) == []
+        assert held.in_conversation(DELETING, HIDDEN_CONVERSATION) == []
+        example = held.get(DELETING, EXAMPLE_QUESTION)
+        assert example is not None and example.conversation_id == ""
+        # Every question still there reads, the hidden one's not yet purged too.
+        there = sorted(q.id for q in held.list(DELETING, 50))
+        assert there == [EXAMPLE_QUESTION, HIDDEN_QUESTION, KEPT_QUESTION], there
+        assert [v.question_id for v in DynamoVerifiedRepository(TABLE).list(DELETING)] == [
+            EXAMPLE_QUESTION
+        ]
+        assert _absent(DELETING, f"AGENTTURN#{DELETED_TURN}")
+        return "finished and hidden-only both unlisted; kept example's question readable"
 
     def steward_chat() -> str:
         repo = DynamoChatRepository(TABLE)
@@ -2666,6 +2826,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ("agent turn + result refs", agent_turn),
         ("question notes (words)", note_words),
         ("conversation", conversation),
+        ("deleted conversation stays deleted", deleted_conversation),
         ("steward chat + transcript", steward_chat),
         ("change set", change_set),
         ("remembered exclusion", remembered_rejection),

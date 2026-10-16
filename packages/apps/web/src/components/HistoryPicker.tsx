@@ -1,4 +1,4 @@
-import { ChevronDown, MessagesSquare, Search, SquarePen } from 'lucide-react';
+import { ChevronDown, MessagesSquare, Search, SquarePen, Trash2 } from 'lucide-react';
 import {
   useEffect,
   useId,
@@ -19,13 +19,18 @@ export type HistoryItem = {
   description?: string;
 };
 
-/** The same glass history control in the header, registration and knowledge versions. */
+/**
+ * The same glass history control in the header, registration and knowledge versions.
+ * `onDelete`: each item has a delete button too (named by `labels.delete`); the panel
+ * closes and the caller confirms.
+ */
 export function HistoryPicker({
   items,
   value,
   labels,
   onPick,
   onNew,
+  onDelete,
   disabled = false,
   icon = <MessagesSquare size={15} aria-hidden="true" />,
   fallbackTitle,
@@ -42,9 +47,11 @@ export function HistoryPicker({
     empty: string;
     count: string;
     new?: string;
+    delete?: (title: string) => string;
   };
   onPick: (id: string) => void;
   onNew?: () => void;
+  onDelete?: (id: string) => void;
   disabled?: boolean;
   icon?: ReactNode;
   fallbackTitle?: string;
@@ -137,8 +144,9 @@ export function HistoryPicker({
   }, [open]);
   const walk = (event: KeyboardEvent<HTMLDivElement>) => {
     const stops = Array.from(
-      panel.current?.querySelectorAll<HTMLElement>('input:not(:disabled), button:not(:disabled)') ??
-        [],
+      panel.current?.querySelectorAll<HTMLElement>(
+        'input:not(:disabled), button:not(:disabled):not(.history-delete)',
+      ) ?? [],
     );
     if (!stops.length) return;
     const at = stops.indexOf(document.activeElement as HTMLElement);
@@ -247,6 +255,23 @@ export function HistoryPicker({
                         <span>{item.title}</span>
                         {item.detail}
                       </button>
+                      {onDelete && (
+                        <button
+                          type="button"
+                          className="history-delete"
+                          disabled={disabled}
+                          aria-label={labels.delete?.(item.title)}
+                          title={labels.delete?.(item.title)}
+                          onClick={() => {
+                            // The focus back on the control first: the dialog the caller
+                            // opens gives it back there when it closes.
+                            close(true);
+                            onDelete(item.id);
+                          }}
+                        >
+                          <Trash2 size={13} aria-hidden="true" />
+                        </button>
+                      )}
                     </li>
                   ))}
                 </ul>

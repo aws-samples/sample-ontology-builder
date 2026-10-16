@@ -768,3 +768,119 @@ def test_the_project_s_pending_sets_are_read_by_their_entry_and_the_history_by_p
     second, _ = changes.history("p", 2, before=following)
     assert [c.id for c in second] == ["change-2", "change-1"]
     assert changes.history("p", 2, before="change-1") == ([], None)
+
+
+def deletion_stores(kind):
+    """A conversation's stores and its deletion's, and the folders the deletion erased."""
+    from adapters.persistence.agent_store import DynamoTurnRepository
+    from adapters.persistence.conversation_deletion import DynamoConversationDeletions
+    from adapters.persistence.question_store import DynamoQuestionRepository
+    from application.artifacts import InMemoryArtifactStore
+    from application.questions.agent_store import InMemoryTurnRepository
+    from application.questions.conversation_deletion import InMemoryConversationDeletions
+
+    erased: list[str] = []
+    if kind == "memory":
+        conversations = InMemoryConversationRepository()
+        questions = InMemoryQuestionRepository()
+        turns = InMemoryTurnRepository()
+        deletions = InMemoryConversationDeletions(conversations, questions, turns)
+    else:
+        conversations = DynamoConversationRepository(TABLE)
+        questions = DynamoQuestionRepository(TABLE, InMemoryArtifactStore())
+        turns = DynamoTurnRepository(TABLE)
+        deletions = DynamoConversationDeletions(TABLE, erased.append)
+    return conversations, questions, turns, deletions, erased
+
+
+def test_a_conversation_hidden_is_listed_nowhere_and_its_records_go_once(kind):
+    from application.questions.agent_models import AgentTurn
+    from application.questions.conversation_deletion import (
+        ConversationChanged,
+        ConversationKept,
+        DeletedConversation,
+    )
+    from application.questions.question_store import AnsweredScope
+
+    conversations, questions, turns, deletions, erased = deletion_stores(kind)
+    held = Conversation(
+        id="conversation-1",
+        project_id="p",
+        title="t",
+        created_by="alice",
+        created_at=AT,
+        updated_at=AT,
+    )
+    conversations.put(held)
+
+    def question(i: int, conversation_id: str = held.id) -> Question:
+        return Question(
+            id=f"question-{i}",
+            project_id="p",
+            conversation_id=conversation_id,
+            question="q",
+            asked_by="alice",
+            asked_at=later(i),
+            status="answered",
+        )
+
+    questions.put(question(1))
+    questions.put(question(2))
+    agent = turns.create(
+        AgentTurn(
+            id="question-3",
+            project_id="p",
+            user="alice",
+            request_id="request-1",
+            conversation_id=held.id,
+            question="q",
+            model_id="m",
+            created_at=AT,
+            deadline=later(15),
+            scope=AnsweredScope(),
+            status="completed",
+        )
+    )
+    tombstone = DeletedConversation(
+        conversation=held,
+        question_ids=["question-1"],
+        deleted_by="alice",
+        deleted_at=AT,
+        kept=ConversationKept(questions=["question-2"]),
+    )
+    # Read before a question was asked in it: refused, the conversation listed still.
+    with pytest.raises(ConversationChanged):
+        deletions.hide(
+            tombstone.model_copy(
+                update={"conversation": held.model_copy(update={"updated_at": later(1)})}
+            )
+        )
+    assert [c.id for c in conversations.of_user("p", "alice")] == [held.id]
+    assert deletions.deleted("p", held.id) is None
+
+    hidden = deletions.hide(tombstone)
+    # The question ids the record held are the tombstone's too.
+    assert set(hidden.question_ids) >= {"question-1"}
+    assert conversations.get("p", held.id) is None
+    assert conversations.of_user("p", "alice") == []
+    assert deletions.deleted("p", held.id) == hidden
+    assert deletions.hide(tombstone) == hidden  # hidden already: as it is
+
+    assert deletions.drop_question("p", "question-1", held.id) is True
+    assert deletions.drop_question("p", "question-1", held.id) is False
+    assert deletions.drop_question("p", "question-2", "conversation-other") is False
+    assert questions.get("p", "question-1") is None
+    assert questions.get("p", "question-2") is not None
+    deletions.drop_turn(agent)
+    deletions.drop_turn(agent)
+    assert turns.get("p", agent.id) is None
+    assert turns.requested("p", "alice", "request-1") is None
+    assert turns.list("p", held.id, "alice") == []
+
+    deletions.finish(hidden)
+    done = deletions.deleted("p", held.id)
+    assert done is not None and done.finished_at is not None
+    assert done.model_copy(update={"finished_at": None}) == hidden
+    if kind == "dynamo":
+        # The body folder of the question deleted, not of the one kept.
+        assert erased == ["projects/p/questions/question-1/"]
