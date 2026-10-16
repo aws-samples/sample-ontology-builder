@@ -11,6 +11,7 @@ whose year the calendar decides.
 import re
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta
+from itertools import pairwise
 from zoneinfo import ZoneInfo
 
 from core.query.plan.errors import ResolveError
@@ -313,29 +314,37 @@ def buckets_off(
     kept: Days, grain: str, start: date | None, end: date | None
 ) -> tuple[tuple[date, date], ...]:
     """The runs of a calendar's buckets (each run its first and last bucket) holding no
-    day of `kept`: from bucket `start` to bucket `end`; a calendar of the rows' own
-    buckets (no ends), between the first and the last day kept (no row is before or
-    after them)."""
-    if start is not None and end is not None:
-        low, high = start, shifted_bucket(end, grain, 1) - _ONE
-    elif kept:
-        low, high = kept[0][0], kept[-1][1]
+    day of `kept`: from bucket `start` to bucket `end` (TimeSpine: both or neither); a
+    calendar of the rows' own buckets (no ends), those between two days kept (no row is
+    before the first or after the last)."""
+    if start is None:
+        gaps = [(a[1] + _ONE, b[0] - _ONE) for a, b in pairwise(kept)]
     else:
-        return ()
-    runs = []
-    for first_day, last_day in _apart(kept):
-        a, b = max(first_day, low), min(last_day, high)
-        if a > b:
-            continue
-        try:
-            first = bucket_start(a, grain)
-            if first < a:
-                first = shifted_bucket(first, grain, 1)
-            last = bucket_start(b, grain)
-            if shifted_bucket(last, grain, 1) - _ONE > b:
-                last = shifted_bucket(last, grain, -1)
-        except OverflowError, ValueError:
-            continue  # a bucket past the calendar's last year: no bucket of the question
-        if first <= last:
-            runs.append((first, last))
-    return tuple(runs)
+        assert end is not None
+        low, high = start, _bucket_last(end, grain)
+        gaps = [(max(a, low), min(b, high)) for a, b in _apart(kept)]
+    runs = [_whole_buckets(a, b, grain) for a, b in gaps if a <= b]
+    return tuple(r for r in runs if r is not None)
+
+
+def _bucket_last(start: date, grain: str) -> date:
+    """The last day of the bucket starting on `start` (the calendar's last: date.max)."""
+    try:
+        return shifted_bucket(start, grain, 1) - _ONE
+    except OverflowError, ValueError:
+        return date.max
+
+
+def _whole_buckets(a: date, b: date, grain: str) -> tuple[date, date] | None:
+    """The first and the last bucket wholly within days a to b; None: none is (one
+    begun before `a` in the calendar's last bucket, or past its first)."""
+    try:
+        first = bucket_start(a, grain)
+        if first < a:
+            first = shifted_bucket(first, grain, 1)
+        last = bucket_start(b, grain)
+        if _bucket_last(last, grain) > b:
+            last = shifted_bucket(last, grain, -1)
+    except OverflowError, ValueError:
+        return None
+    return (first, last) if first <= last else None

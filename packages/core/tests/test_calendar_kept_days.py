@@ -213,6 +213,10 @@ def test_a_value_written_in_another_form_than_the_column_s_lays_every_bucket():
     no row is left out and every bucket is the rows'."""
     assert _days(answered(_asked(_day("!=", "20260724")))) == [21, 22, 23, 24, 25, 26, 27]
     assert _days(answered(_asked(_day("!=", "2026-07-24")), "compact")) == list(range(21, 28))
+    # A day of no rows is laid as the calendar's (0), not left out as if the value named it.
+    to_29th = (date(2026, 7, 21), date(2026, 7, 29))
+    found = answered(_asked(_day("!=", "20260729"), period=to_29th))
+    assert _days(found) == list(range(21, 30)) and found[-1][1] == 0
 
 
 def test_a_value_no_calendar_has_lays_every_bucket():
@@ -250,3 +254,89 @@ def test_a_time_column_s_condition_lays_every_bucket():
     )
     compiled = compile_plan(snapshot([visits]), asked, today_is=TODAY)
     assert "off:" not in compiled.explain
+
+
+def test_buckets_off_are_bounded_by_the_calendar_s_last_bucket_s_last_day():
+    d = date
+    # Weeks of 7/20 and 7/27, its days to 8/2: the days left out after them are no bucket.
+    assert (
+        buckets_off(days_kept("<", [d(2026, 7, 29)]), "week", d(2026, 7, 20), d(2026, 7, 27)) == ()
+    )
+    # One day asked: the next day left out is none of its buckets.
+    assert (
+        buckets_off(days_kept("!=", [d(2026, 7, 25)]), "day", d(2026, 7, 24), d(2026, 7, 24)) == ()
+    )
+    assert buckets_off(
+        days_kept("!=", [d(2026, 7, 24)]), "day", d(2026, 7, 24), d(2026, 7, 24)
+    ) == ((d(2026, 7, 24), d(2026, 7, 24)),)
+
+
+def test_a_week_is_off_only_when_every_day_of_it_is():
+    d = date
+    start, end = d(2026, 7, 13), d(2026, 8, 10)
+    # 7/22 to 8/9 left out: the weeks of 7/27 and 8/3 (7/20 and 8/10 keep a day).
+    gap = days_kept("not in", [d(2026, 7, 22) + timedelta(days=n) for n in range(19)])
+    assert buckets_off(gap, "week", start, end) == ((d(2026, 7, 27), d(2026, 8, 3)),)
+    # 7/27 to 8/8 left out: the week of 8/3 keeps 8/9, so only 7/27's is off.
+    gap = days_kept("not in", [d(2026, 7, 27) + timedelta(days=n) for n in range(13)])
+    assert buckets_off(gap, "week", start, end) == ((d(2026, 7, 27), d(2026, 7, 27)),)
+    # Of the rows' own calendar alike.
+    assert buckets_off(gap, "week", None, None) == ((d(2026, 7, 27), d(2026, 7, 27)),)
+
+
+def test_one_day_kept_by_between_or_by_meeting_is_kept():
+    d = date(2026, 7, 24)
+    assert days_kept("between", [d, d]) == ((d, d),)
+    assert meet_days(((d, d),), EVERY_DAY) == ((d, d),)
+    assert meet_days(((d, d),), ((date(2026, 7, 25), date.max),)) == ()
+
+
+def test_the_calendar_s_last_days_are_buckets_too():
+    """No bucket past 9999 is built: the last one ends on date.max."""
+    end = date.max
+    assert buckets_off(days_kept("!=", [end]), "day", date(9999, 12, 30), end) == ((end, end),)
+    june = days_kept("<", [date(9999, 6, 1)])
+    assert buckets_off(june, "year", date(9999, 1, 1), date(9999, 1, 1)) == ()
+    assert (
+        buckets_off(
+            days_kept(">", [date(9999, 12, 1)]), "month", date(9999, 12, 1), date(9999, 12, 1)
+        )
+        == ()
+    )
+    assert buckets_off(
+        days_kept("<", [date(9999, 12, 1)]), "month", date(9999, 11, 1), date(9999, 12, 1)
+    ) == ((date(9999, 12, 1), date(9999, 12, 1)),)
+    gone = days_kept("<", [date(9999, 11, 1)])
+    assert buckets_off(gone, "month", date(9999, 10, 1), date(9999, 12, 1)) == (
+        (date(9999, 11, 1), date(9999, 12, 1)),
+    )
+    # Before the calendar's first day, no bucket is built either.
+    first = days_kept(">", [date(1, 1, 1)])
+    assert buckets_off(first, "day", date(1, 1, 1), date(1, 1, 2)) == (
+        (date(1, 1, 1), date(1, 1, 1)),
+    )
+
+
+def test_a_condition_on_another_date_of_the_rows_lays_every_bucket():
+    """The calendar is of the bucketed date: a condition on another date of the same rows
+    leaves the rows of a day, not the day (the 29th, of no rows, is laid)."""
+    visits = table(
+        "dw.visits",
+        [
+            column("base_dt", "string", "time", partition_key=True),
+            column("seen_dt", "string", "time", values=["2026-07-20"]),
+            column("guid", "string", "identifier"),
+        ],
+        temporal_partition_keys=["base_dt"],
+        latest_partition={"base_dt": "2026-07-29"},
+        earliest_partition={"base_dt": "2026-07-01"},
+    )
+    seen = Condition(table="dw.visits", column="seen_dt", op="!=", value="2026-07-29")
+    asked = _asked(seen, period=(date(2026, 7, 21), date(2026, 7, 29)))
+    compiled = compile_plan(snapshot([visits]), asked, today_is=TODAY)
+    assert "off:" not in compiled.explain
+
+
+def test_a_condition_on_another_column_before_one_on_the_date_leaves_the_day_out_still():
+    other = Condition(table="dw.visits", column="region", op="!=", value="north")
+    assert _days(answered(_asked(other, _day("!=", "2026-07-24")))) == [21, 22, 23, 25, 26, 27]
