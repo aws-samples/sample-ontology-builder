@@ -571,15 +571,14 @@ def _off_calendar(
         found = days_kept(f.op, days) if days is not None else None
         if found is not None:
             kept = meet_days(kept, found)
-    return () if kept == EVERY_DAY else buckets_off(kept, grain, start, end)
+    return buckets_off(kept, grain, start, end)
 
 
 def _days_written(column: BoundColumn, values: tuple[str, ...]) -> list[date] | None:
     """The days the values of a condition on `column` name, as the column compares them:
     a DATE's, a text's written in its own form (the rows' text is compared as text);
     None for another column or value."""
-    kind = column.type.lower()
-    form = "iso_date" if kind.startswith("date") else column.form if column.text else None
+    form = "iso_date" if column.type.lower().startswith("date") else column.form
     if form not in ("iso_date", "compact_date"):
         return None
     days = []
