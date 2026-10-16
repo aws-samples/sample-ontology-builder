@@ -124,11 +124,15 @@ def request(
             }
         ],
     }
+    # The fixed part of every reading's request, read from the prompt cache after the first
+    # call (docs/web-sources/STRATEGY.md §10: about $25 of a large site's import was this
+    # prompt sent again at the input price): the segment and the ontology come after it.
     system = [
         {"text": system_for(language)},
         {"text": _localized(READING, language)},
         *([{"text": WHOLE}] if whole else []),
         BLOCK,
+        {"cachePoint": {"type": "default"}},
     ]
     return {
         "modelId": model,
