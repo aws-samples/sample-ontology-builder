@@ -9,6 +9,7 @@ whose year the calendar decides.
 """
 
 import re
+from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -241,3 +242,100 @@ def shifted_period(start: date, end: date, shift: str) -> tuple[date, date]:
         months = (end.year - start.year) * 12 + end.month - start.month + 1
         return months_later(start, -months), months_later(end, -months)
     return start - (end - start) - timedelta(days=1), start - timedelta(days=1)
+
+
+# ======================================================================================
+# The days a condition on a date keeps, and the buckets none of them is in
+# ======================================================================================
+
+# Days as intervals, both ends included, in order and apart; date.min and date.max stand
+# for no bound.
+Days = tuple[tuple[date, date], ...]
+
+EVERY_DAY: Days = ((date.min, date.max),)
+
+_ONE = timedelta(days=1)
+
+
+def _apart(days: Days) -> Days:
+    """The days `days` leaves out, from date.min to date.max."""
+    out: list[tuple[date, date]] = []
+    start: date | None = date.min
+    for first, last in days:
+        if start is not None and first > start:
+            out.append((start, first - _ONE))
+        start = last + _ONE if last < date.max else None
+    if start is not None:
+        out.append((start, date.max))
+    return tuple(out)
+
+
+def days_kept(op: str, days: Sequence[date]) -> Days | None:
+    """The days a row condition `op` of `days` keeps on a date column; None: a condition
+    that keeps no set of days (like). A row of no date is no day: it is no bucket."""
+    one = sorted(set(days))
+    if op in ("=", "in"):
+        return tuple((d, d) for d in one)
+    if op in ("!=", "not in"):
+        return _apart(tuple((d, d) for d in one))
+    if op == "is null":
+        return ()
+    if op == "is not null":
+        return EVERY_DAY
+    if op == "between" and len(days) == 2:
+        return ((days[0], days[1]),) if days[0] <= days[1] else ()
+    if len(days) != 1:
+        return None
+    d = days[0]
+    if op == "<":
+        return ((date.min, d - _ONE),) if d > date.min else ()
+    if op == "<=":
+        return ((date.min, d),)
+    if op == ">":
+        return ((d + _ONE, date.max),) if d < date.max else ()
+    if op == ">=":
+        return ((d, date.max),)
+    return None
+
+
+def meet_days(a: Days, b: Days) -> Days:
+    """The days both keep."""
+    out = []
+    for first, last in a:
+        for other_first, other_last in b:
+            start, end = max(first, other_first), min(last, other_last)
+            if start <= end:
+                out.append((start, end))
+    return tuple(sorted(out))
+
+
+def buckets_off(
+    kept: Days, grain: str, start: date | None, end: date | None
+) -> tuple[tuple[date, date], ...]:
+    """The runs of a calendar's buckets (each run its first and last bucket) holding no
+    day of `kept`: from bucket `start` to bucket `end`; a calendar of the rows' own
+    buckets (no ends), between the first and the last day kept (no row is before or
+    after them)."""
+    if start is not None and end is not None:
+        low, high = start, shifted_bucket(end, grain, 1) - _ONE
+    elif kept:
+        low, high = kept[0][0], kept[-1][1]
+    else:
+        return ()
+    runs = []
+    for first_day, last_day in _apart(kept):
+        a, b = max(first_day, low), min(last_day, high)
+        if a > b:
+            continue
+        try:
+            first = bucket_start(a, grain)
+            if first < a:
+                first = shifted_bucket(first, grain, 1)
+            last = bucket_start(b, grain)
+            if shifted_bucket(last, grain, 1) - _ONE > b:
+                last = shifted_bucket(last, grain, -1)
+        except OverflowError, ValueError:
+            continue  # a bucket past the calendar's last year: no bucket of the question
+        if first <= last:
+            runs.append((first, last))
+    return tuple(runs)
