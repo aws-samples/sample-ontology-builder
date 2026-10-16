@@ -446,7 +446,9 @@ test('a question asked back is answered from the keyboard with the option reache
   await page.keyboard.press('ArrowDown');
   await expect(options.getByRole('radio', { name: /visited/ })).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect.poll(() => replies).toEqual([{ option: 2, remember: false }]);
+  await expect
+    .poll(() => replies)
+    .toEqual([{ option: 2, remember: false, response_language: 'ko' }]);
 });
 
 test('an answer come in is said once to a screen reader, in a page with one main', async ({
