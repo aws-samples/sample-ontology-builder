@@ -133,3 +133,84 @@ def test_the_direct_catalogs_member_sql_keeps_the_rows_the_plan_keeps():
             "GROUP BY 1 ORDER BY 1"
         )
         assert [tuple(r) for r in _ran(loaded(KNOWN, ROWS), sql)] == answered(_users(op))
+
+
+# A dictionary of no dated partition, its days its time columns' (2026-10-16): what the
+# newest data measured of it is laid over the knowledge as the runner reads it
+# (newest_data._with_newest), its oldest day a placeholder no calendar has.
+UNDATED = table(
+    "meta.code_any",
+    [
+        column("set_id", "string", "code"),
+        column("scope", "string", "code"),
+        column("cd", "string", "code"),
+        column("valid_from", "string", "time"),
+        column("valid_to", "string", "time"),
+    ],
+    role="dimension",
+)
+UNDATED_SET = SET.model_copy(update={"id": "meta.code_any#set_id=G1", "table": UNDATED.id})
+
+
+def _undated(earliest: str | None) -> object:
+    from application.questions.newest_data import _with_newest
+
+    stored = snapshot([USERS, UNDATED], code_sets=[UNDATED_SET])
+    if earliest is None:
+        return stored
+    measured = {UNDATED.id: {"date": "2026-03-31", "earliest_date": earliest}}
+    return _with_newest(stored, measured)
+
+
+def _a_day_by_country(op: str) -> QuerySpec:
+    """The users of a day by country, of the codes not in (in) the set: a day's state."""
+    return QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table="dw.users", column="account_ref", aggregation="count_distinct", label="users"
+            )
+        ],
+        dimensions=[Dimension(table="dw.users", column="country_cd", label="country")],
+        filters=[Condition(table="dw.users", column="country_cd", op=op, code_set=UNDATED_SET.id)],
+        time_sense="day_state",
+        period=Period(start="2026-06-18", end="2026-06-18"),
+    )
+
+
+@pytest.mark.parametrize("earliest", [None, "2026-01-01", "0000-01-01", "00000000", "2026-02-30"])
+def test_a_day_s_state_by_code_not_in_a_set_plans_whatever_day_the_dictionary_begins(earliest):
+    """2026-10-16: the dictionary's oldest day measured as 0000-01-01 crashed the plan
+    (plan.crash, "year must be in 1..9999"): a day no calendar has is a day not known,
+    and the question is answered as with none."""
+    from core.query.settle import by_sense
+
+    known = _undated(earliest)
+    reading = by_sense(known, _a_day_by_country("not in"))
+    assert not reading.refused and reading.read == (0,)
+    compiled = compile_plan(
+        known, reading.spec, today_is=date(2026, 6, 19), sense_read=reading.read
+    )
+    rows = {
+        "meta.code_any": [("G1", "GAME_A", cd, "0001-01-01", "9999-12-31") for cd in ("KR", "JP")],
+        "dw.users": ROWS["dw.users"],
+    }
+    own, _ = answer_rows(compiled, _ran(loaded(known, rows), compiled.sql))
+    # The 18th's users not of KR or JP: TW, US, TH, VN and the one of no code, one each.
+    assert sorted(tuple(r) for r in own if r[0] is not None) == [
+        ("TH", 1),
+        ("TW", 1),
+        ("US", 1),
+        ("VN", 1),
+    ]
+    assert [tuple(r) for r in own if r[0] is None] == [(None, 1)]
+
+
+def test_a_day_s_state_compiled_unread_by_its_sense_is_the_callers_mistake_not_the_shape():
+    """The sense of time is read before the plan (settle.by_sense, the answer path's);
+    compiled without it, the field is one no node took (I1, test_plan_sense): what a
+    stored spec replayed by compile_plan alone shows, not what the question met."""
+    from core.query.plan.errors import PlanBug
+
+    with pytest.raises(PlanBug, match="time_sense"):
+        compile_plan(_undated(None), _a_day_by_country("not in"), today_is=date(2026, 6, 19))

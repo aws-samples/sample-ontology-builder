@@ -13,11 +13,16 @@ _COMPACT_DAY = re.compile(r"^\d{8}$")
 
 def day_of(text: str) -> date | None:
     """A partition value or a measured date as its day: 2026-07-01 (a time after it or
-    not) or 20260701 (or 20260701123000); else None."""
-    if _ISO_DAY.match(text[:10]) and (len(text) == 10 or not text[10:11].isdigit()):
-        return date.fromisoformat(text[:10])
-    if _COMPACT_DAY.match(text[:8]) and (len(text) in (8, 14)):
-        return date(int(text[:4]), int(text[4:6]), int(text[6:8]))
+    not) or 20260701 (or 20260701123000); else None, a day no calendar has too
+    (00000000, 2026-13-01: a dictionary's placeholder, measured as its oldest day, crashed
+    a plan on 2026-10-16)."""
+    try:
+        if _ISO_DAY.match(text[:10]) and (len(text) == 10 or not text[10:11].isdigit()):
+            return date.fromisoformat(text[:10])
+        if _COMPACT_DAY.match(text[:8]) and (len(text) in (8, 14)):
+            return date(int(text[:4]), int(text[4:6]), int(text[6:8]))
+    except ValueError:
+        return None
     return None
 
 
