@@ -46,8 +46,20 @@ def _calendar(ctx: _Lowering, spine: TimeSpine) -> exp.Query:
         f"SELECT {unnested}.d FROM UNNEST(:s) AS {unnested}(d)",
         s=_sequence(spine, _day_literal(spine.start), _day_literal(spine.end)),
     )
-    assert isinstance(days, exp.Query)
-    return days
+    assert isinstance(days, exp.Select)
+    return days.where(_laid(spine, col(unnested, "d"))) if spine.off else days
+
+
+def _laid(spine: TimeSpine, day: exp.Expr) -> exp.Expr:
+    """A bucket of the calendar in none of its runs left off (TimeSpine.off: some)."""
+    laid = all_of(
+        [
+            exp.not_(exp.Between(this=day.copy(), low=_day_literal(a), high=_day_literal(b)))
+            for a, b in spine.off
+        ]
+    )
+    assert laid is not None
+    return laid
 
 
 def _rows_on_calendar(ctx: _Lowering, spine: TimeSpine, rows: _Rel) -> _Rel:
@@ -208,6 +220,10 @@ def _exploded(ctx: _Lowering, spine: TimeSpine, rows: _Rel) -> tuple[_Rel, tuple
         .join(unnest, join_type="CROSS")
         .group_by(*(number(p) for p in range(1, len(spine.groups) + 2)))
     )
+    if spine.off:
+        # A row of no date keeps its own, off the calendar.
+        no_day = exp.Is(this=day.copy(), expression=exp.Null())
+        query = query.where(exp.or_(no_day, _laid(spine, day)))
     columns = (axis, *spine.groups, *figures, HAD, *carried, *first_bucket)
     return _Rel(query, columns), (*carried, *first_bucket)
 

@@ -763,6 +763,9 @@ class TimeSpine(Part):
     # period, or the rows', said (period.spine_from_rows).
     unmeasured: tuple[str, ...] = ()
     back_from_rows: int = 0
+    # The runs of buckets (first, last) no day the question's conditions on its date keep
+    # is in: not laid (정의 표 spine.kept_days).
+    off: tuple[tuple[date, date], ...] = ()
 
     @property
     def taken(self) -> tuple[BoundTable, ...]:
@@ -790,6 +793,8 @@ class TimeSpine(Part):
             _refuse(self, "a calendar has both ends or neither")
         if self.back_from_rows and self.start is not None:
             _refuse(self, "the buckets before the rows are laid only on a calendar of the rows")
+        if any(first > last for first, last in self.off):
+            _refuse(self, "a run of buckets left off begins at or before its last")
 
     @property
     def read_back(self) -> bool:

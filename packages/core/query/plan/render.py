@@ -1039,6 +1039,8 @@ def describe(node: Part) -> dict[str, Any]:
         )
         if node.question_start:
             out["answer_from"] = str(node.question_start)
+        if node.off:
+            out["off"] = [f"{first}~{last}" for first, last in node.off]
     elif isinstance(node, Window):
         out.update(
             figures=[

@@ -164,7 +164,10 @@ ADDING = frozenset({"sum", "count", "count_distinct"})
 # each of their groups (those with rows in the period) has every bucket. A calendar
 # walked because a derived figure reads back (previous, moving_average, change_rate
 # with no other) adds no row before the period. A group only the lookback holds is no
-# answer row (the compiler names it in a note).
+# answer row (the compiler names it in a note). A bucket none of whose days the
+# question's conditions on that date keep is no row (spine.kept_days, 2026-10-16: no row
+# can be of it; a day left out by `!=` was a 0 no row was counted for); a condition on a
+# time, or on a text date compared in another form, keeps every bucket.
 READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # D10 Lookback (§2.3.2): previous, moving_average and change_rate (no other) read calendar
 # buckets before the period in full; a bucket inside the period reads bucket ∩ period.
@@ -3226,6 +3229,7 @@ def aggregated_answer(ctx: Context) -> Answer:
             for w in wider:
                 if w not in calendar and len(dims) == 1 and (w,) not in keys:
                     keys[(w,)] = False
+        calendar = [w for w in calendar if _bucket_kept(data, spec, dims[t_i].dim, w, grain)]
         # Every group of the other dimensions has every bucket (one dimension: none). With
         # other dimensions and no group in the period there is no row (§2.3 rule 1). A
         # bucket is as required as its group: one a figure has rows of in any bucket, or
@@ -3303,6 +3307,42 @@ def _own_time_column(data: Data, dr: DimRead, f: Figure) -> str | None:
     if on is not None and "axis_ignores_period_column" in data.readings:
         return time_columns(data.table(f.table))[0]
     return on
+
+
+def _bucket_kept(data: Data, spec: QuerySpec, dim: Dimension, b: date, grain: str) -> bool:
+    """D9 (spine.kept_days): a day of bucket `b` every condition of the question on the
+    bucketed date holds for, the day written as the column's rows write it."""
+    conditions = [
+        c
+        for c in spec.filters
+        if c.table == dim.table and c.column == dim.column and c.code_set is None
+    ]
+    if not conditions:
+        return True
+    col = data.column(dim.table, dim.column)
+    if col.type.startswith("timestamp"):
+        return True
+    sample = next((str(r[dim.column]) for r in data.rows[dim.table] if r[dim.column]), None)
+    if col.type != "date" and (
+        sample is None or not re.fullmatch(r"\d{4}-\d{2}-\d{2}|\d{8}", sample)
+    ):
+        return True
+
+    def written(d: date) -> Any:
+        if col.type == "date":
+            return d
+        return d.isoformat() if "-" in str(sample) else d.strftime("%Y%m%d")
+
+    d = b
+    while d <= bucket_end(b, grain):
+        literals = [None if c.op in ("is null", "is not null") else c.value for c in conditions]
+        if all(
+            holds(c.op, col, written(d), v, data.readings)
+            for c, v in zip(conditions, literals, strict=True)
+        ):
+            return True
+        d += timedelta(days=1)
+    return False
 
 
 def _bucket_column(dr: DimRead, f: Figure, readings: frozenset = NO_READINGS) -> str | None:

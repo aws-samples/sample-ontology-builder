@@ -29,7 +29,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
-from core.knowledge.days import covered_from
+from core.knowledge.days import covered_from, day_of
 from core.knowledge.labels import a_name
 from core.knowledge.model import TableKnowledge
 from core.knowledge.row_identity import row_identity_of
@@ -78,7 +78,14 @@ from core.query.plan.nodes import (
     own_time_key,
     walk_own,
 )
-from core.query.plan.periods import bucket_start, shifted_bucket
+from core.query.plan.periods import (
+    EVERY_DAY,
+    bucket_start,
+    buckets_off,
+    days_kept,
+    meet_days,
+    shifted_bucket,
+)
 from core.query.plan.single import axis_of, ordered, part
 from core.query.readding import readds_snapshot_days
 from core.query.snapshot_taken import taken_columns
@@ -513,6 +520,7 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
         question_start=question_start,
         unmeasured=unmeasured,
         back_from_rows=before_rows,
+        off=_off_calendar(spec, axes, grain, start, end),
         source=reading | filled,
     )
     rel: Window | TimeSpine | Trim = spine
@@ -539,6 +547,48 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
         *taken_columns(len(spine.taken)),
     )
     return shown, carried
+
+
+def _off_calendar(
+    spec: BoundSpec,
+    axes: set[tuple[str, str]],
+    grain: str,
+    start: date | None,
+    end: date | None,
+) -> tuple[tuple[date, date], ...]:
+    """정의 표 spine.kept_days: the buckets of the calendar no day the question's
+    conditions on its own date keep is in. No row can be of them: laid, they were a 0 a
+    figure never counted (2026-10-16: "the 3 days before and after 5/24" read 5/21~5/27
+    with base_dt != 5/24, and 5/24 was a row of 0). A condition of one figure, or on a
+    date written in a form not said (a time, a text of either form), leaves every bucket."""
+    if len(axes) != 1:
+        return ()
+    kept = EVERY_DAY
+    for _, f in spec.filters:
+        if f.code_set is not None or (f.column.table.id, f.column.name) not in axes:
+            continue
+        days = _days_written(f.column, f.values)
+        found = days_kept(f.op, days) if days is not None else None
+        if found is not None:
+            kept = meet_days(kept, found)
+    return () if kept == EVERY_DAY else buckets_off(kept, grain, start, end)
+
+
+def _days_written(column: BoundColumn, values: tuple[str, ...]) -> list[date] | None:
+    """The days the values of a condition on `column` name, as the column compares them:
+    a DATE's, a text's written in its own form (the rows' text is compared as text);
+    None for another column or value."""
+    kind = column.type.lower()
+    form = "iso_date" if kind.startswith("date") else column.form if column.text else None
+    if form not in ("iso_date", "compact_date"):
+        return None
+    days = []
+    for v in values:
+        found = day_of(v) if len(v) == (10 if form == "iso_date" else 8) else None
+        if found is None:
+            return None
+        days.append(found)
+    return days
 
 
 def _window_figure(d: BoundDerived) -> WindowFigure:
