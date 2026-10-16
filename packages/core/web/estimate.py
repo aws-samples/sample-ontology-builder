@@ -3,11 +3,12 @@ characters each, model calls at one a section (core.documents.prepare's
 MAX_SECTION_CHARS), and the price under each scenario's model and depth per tier.
 
 The prices are core.bedrock's (per million tokens, STRATEGY.md §0's too). The depth of a
-reading is its output tokens per input token: a full reading (tier A, definitions,
-conditions, figures and relations) writes about twice what it reads (STRATEGY.md §5's
-6-8M out for 3.4M in), a summary with its key statements about a third. Every call also
-sends the fixed prompt (system prompt, schema, project knowledge), read from the prompt
-cache after the first call."""
+reading is its output tokens per token of page text. The document reading (read_segment)
+was measured on 90 pages (STRATEGY.md §10): Sonnet 5.5 writes about 3.3 times what it
+reads, Haiku 5.5 about 6.6; a summary with its key statements is assumed a third. Every
+call also sends the fixed prompt (system prompt, tool schema, the ontology), about 6,800
+tokens, and the reading path sends it with no cache point: at the input price unless
+`prompt_cached`."""
 
 from dataclasses import asdict, dataclass, field
 from math import ceil
@@ -28,21 +29,33 @@ MODELS = {
 
 
 def _price(model: str) -> Price:
-    price = price_of(MODELS[model])
-    assert price is not None, model
+    """A model's price: by its short name here, or by its Bedrock id."""
+    price = price_of(MODELS.get(model, model))
+    if price is None:
+        raise ValueError(f"No price for {model}: core.bedrock.PRICES")
     return price
 
 
 @dataclass(frozen=True)
 class Reading:
-    """How a tier's pages are read: by which model and how deep, or by code (None)."""
+    """How a tier's pages are read: by which model (a short name here, or a Bedrock id)
+    and how deep, or by code (None)."""
 
     model: str | None
     output_per_input: float = 0.0
 
 
-FULL = 2.0
+# What the document reading (read_segment) writes per token of page text, by model, as
+# measured (STRATEGY.md §10: tiers A, B and C, 30 pages each): the depth a configured
+# tier is estimated at.
+DEPTH = {"sonnet": 3.3, "haiku": 6.6}
+FULL = DEPTH["sonnet"]
 SUMMARY = 0.33
+
+
+def depth_of(model: str) -> float:
+    """A model's depth, by its short name or its Bedrock id."""
+    return next((d for name, d in DEPTH.items() if name in model), FULL)
 
 
 @dataclass(frozen=True)
@@ -68,9 +81,12 @@ SCENARIOS = (
 
 @dataclass(frozen=True)
 class Assumptions:
-    prompt_tokens_per_call: int = 6000
+    prompt_tokens_per_call: int = 6800
+    # Whether the fixed prompt is read from the prompt cache (the reading path has no
+    # cache point yet: it is not).
+    prompt_cached: bool = False
     concurrency: int = 8
-    seconds_per_call: float = 20.0
+    seconds_per_call: float = 25.0
     fetch_per_second: float = 3.0
 
 
@@ -111,7 +127,8 @@ def cost(pages: list[tuple[str, int]], scenario: Scenario, assume: Assumptions =
         read = tokens(chars)
         written = ceil(read * reading.output_per_input)
         cached = made * assume.prompt_tokens_per_call
-        dollars = (read * price.input + cached * price.read + written * price.output) / 1_000_000
+        prompt = price.read if assume.prompt_cached else price.input
+        dollars = (read * price.input + cached * prompt + written * price.output) / 1_000_000
         out.calls += made
         out.input_tokens += read
         out.prompt_cache_tokens += cached
@@ -119,9 +136,9 @@ def cost(pages: list[tuple[str, int]], scenario: Scenario, assume: Assumptions =
         out.dollars += dollars
         row["calls"] += made
         row["dollars"] += dollars
-    out.dollars = round(out.dollars, 2)
+    out.dollars = round(out.dollars, 4)
     for row in out.by_tier.values():
-        row["dollars"] = round(row["dollars"], 2)
+        row["dollars"] = round(row["dollars"], 4)
     out.hours = round(out.calls * assume.seconds_per_call / assume.concurrency / 3600, 2)
     return out
 
