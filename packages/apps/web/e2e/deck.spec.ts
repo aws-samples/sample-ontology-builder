@@ -49,14 +49,23 @@ test('how the knowledge grew opens the graph on its newest version', async ({ pa
   await expect(page).toHaveURL(/version=12/);
 });
 
+// What waits for a person is the project's independent decisions (knowledge_decisions,
+// f88fba4b): the first three named in their card, the rest a window away.
+const topDecisions = (page: Page) => page.getByRole('region', { name: '우선 결정' });
+
 test('what waits for a person is listed in its card, each opened from there', async ({ page }) => {
+  await showcase(page, id, { review: true });
   await page.goto(`/projects/${id}`);
-  const check = page.getByRole('region', { name: /확인할 것/ });
-  const items = check.getByRole('button');
-  await expect(items.first()).toBeVisible();
-  await tabTo(page, items.first());
+  const top = topDecisions(page);
+  await expect(top.getByRole('listitem')).toHaveCount(3);
+  await expect(top.getByRole('button', { name: '전체 결정 10건 보기' })).toBeVisible();
+  const first = top.getByRole('listitem').first().getByRole('button');
+  await expect(first).toHaveText('Repeat buyer');
+  await tabTo(page, first);
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('dialog', { name: '지식 그래프' })).toBeVisible();
+  const inbox = page.getByRole('dialog', { name: '전체 결정' });
+  await expect(inbox.getByText('독립 결정 1건')).toBeVisible();
+  await expect(inbox.getByRole('heading', { name: 'Repeat buyer' })).toBeVisible();
 });
 
 test('with less motion the backdrop is still', async ({ page }) => {
@@ -141,11 +150,15 @@ test('the change sets waiting open in their own window, each opened there to rea
 }) => {
   await showcase(page, id, { review: true });
   await page.goto(`/projects/${id}`);
-  const item = page
-    .getByRole('region', { name: /확인할 것/ })
-    .getByRole('button', { name: /^검토 대기 제안/ });
+  const item = topDecisions(page).getByRole('button', {
+    name: 'Revenue as the finance team counts it',
+  });
   await tabTo(page, item);
   await page.keyboard.press('Enter');
+  await page
+    .getByRole('dialog', { name: '전체 결정' })
+    .getByRole('button', { name: '변경 내용과 영향 검토' })
+    .click();
   const dialog = page.getByRole('dialog', { name: '검토 대기 제안' });
   await expect(dialog.getByText('Revenue as the finance team counts it')).toBeVisible();
   await expect(dialog.getByText('다른 제안과 겹침')).toHaveCount(4);
@@ -167,16 +180,24 @@ test('analysis proposals have a filtered decision list, explicit choices and con
 }) => {
   await showcase(page, id, { review: true });
   await page.goto(`/projects/${id}`);
-  await page
-    .getByRole('region', { name: /확인할 것/ })
-    .getByRole('button', { name: /^분석이 제안한 변경/ })
+  await topDecisions(page).getByRole('button', { name: '전체 결정 10건 보기' }).click();
+  const inbox = page.getByRole('dialog', { name: '전체 결정' });
+  await expect(inbox.getByText('독립 결정 10건')).toBeVisible();
+  // Whether a fraud mark leaves out the account's other rows changes what is counted: a
+  // decision, opened in the analysis's window.
+  await inbox
+    .getByRole('article')
+    .filter({ has: page.getByRole('heading', { name: 'Reason: 제외할 범위' }) })
+    .getByRole('button', { name: '변경 내용과 영향 검토' })
     .click();
   const dialog = page.getByRole('dialog', { name: '분석이 제안한 변경' });
   await expect(dialog.getByRole('button', { name: /판단 필요.*6/ })).toBeVisible();
-  await dialog.getByRole('combobox', { name: '모든 테이블' }).selectOption('shop.customers');
+  // The one decision about returns: chosen, it stays the one read.
+  await dialog.getByRole('combobox', { name: '모든 테이블' }).selectOption('shop.returns');
   await dialog.getByRole('region', { name: '검토할 결정' }).getByRole('button').first().click();
   const detail = dialog.getByRole('region', { name: '선택한 결정' });
   await expect(detail.locator('li.proposal')).toHaveCount(1);
+  await expect(detail.getByRole('heading', { name: 'Reason', exact: true })).toBeVisible();
   await detail.getByRole('button', { name: '확인', exact: true }).click();
   await expect(dialog.getByRole('button', { name: /선택한 변경.*1/ })).toBeVisible();
   await expect(dialog.getByRole('status')).toContainText('1건 선택');
@@ -214,14 +235,13 @@ test('a window opened while Knoria AI is open does not bring it over the window,
 }) => {
   await showcase(page, id, { review: true });
   await page.goto(`/projects/${id}?conversation=c1`);
-  const check = page.getByRole('region', { name: /확인할 것/ });
   // Opened on the page, from an answer.
   await page.getByRole('button', { name: 'Knoria AI' }).first().click();
   const box = page.getByLabel('Knoria AI에게');
   await expect(box).toBeVisible();
   await box.fill('keep this');
-  await check.getByRole('button', { name: /^검토 대기 제안/ }).click();
-  const dialog = page.getByRole('dialog', { name: '검토 대기 제안' });
+  await topDecisions(page).getByRole('button', { name: 'Repeat buyer' }).click();
+  const dialog = page.getByRole('dialog', { name: '전체 결정' });
   await expect(dialog).toBeVisible();
   // Neither the steward nor its mark over the window, nothing of it to move out of the way.
   await expect(box).toBeHidden();

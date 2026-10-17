@@ -1,6 +1,12 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
-import { showcase, showcaseSnapshot, knowledgePage } from './showcase';
+import {
+  showcase,
+  showcaseSnapshot,
+  knowledgePage,
+  metricDecision,
+  routeDecisions,
+} from './showcase';
 
 // Only synthetic knowledge. The app/API are local; no warehouse or model is invoked.
 const NAME = 'e2e knowledge review';
@@ -52,8 +58,20 @@ test('187 proposals are navigable as decisions, with a single readable detail an
       }),
     ),
   );
+  // Each a changed calculation of a metric in use: 187 decisions, as the API counts them.
+  await routeDecisions(page, projectId, metrics.map(metricDecision));
   await page.goto(`/projects/${projectId}`);
-  await page.getByRole('button', { name: /^분석이 제안한 변경/ }).click();
+  await page
+    .getByRole('region', { name: '우선 결정' })
+    .getByRole('button', { name: '전체 결정 187건 보기' })
+    .click();
+  const inbox = page.getByRole('dialog', { name: '전체 결정' });
+  await expect(inbox.getByText('독립 결정 187건')).toBeVisible();
+  await inbox
+    .getByRole('article')
+    .first()
+    .getByRole('button', { name: '변경 내용과 영향 검토' })
+    .click();
   const dialog = page.getByRole('dialog', { name: '분석이 제안한 변경' });
   await expect(dialog).toBeVisible();
   // One group of all 187, read 25 more at a time (0fc38277: no pages).
