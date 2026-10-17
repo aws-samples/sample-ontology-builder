@@ -24,13 +24,15 @@ def _table() -> dict[str, set[str]]:
 
 
 def _premises() -> dict[str, set[str]]:
-    """relation (M1 …) -> the definitions its tests' docstrings name."""
+    """relation (M1 …) -> the definitions its tests' docstrings name (the list may wrap)."""
     tree = ast.parse(RELATIONS.read_text(encoding="utf-8"))
     found: dict[str, set[str]] = {}
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and (m := re.match(r"test_m(\d+)_", node.name)):
             doc = ast.get_docstring(node) or ""
-            said = re.search(r"Premises \(COMPILER-DESIGN\.md §2\.3 정의 표\): (.+?)\.$", doc, re.M)
+            said = re.search(
+                r"Premises \(COMPILER-DESIGN\.md §2\.3 정의 표\): (.+?)\.$", doc, re.M | re.S
+            )
             assert said, f"{node.name} names no premise"
             names = set(re.findall(r"`([\w.]+)`", said.group(1)))
             found.setdefault(f"M{m.group(1)}", set()).update(names)
