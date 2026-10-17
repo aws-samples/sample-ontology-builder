@@ -28,6 +28,20 @@ for (const width of [1440, 390]) {
             source_description: 'Missing: _; A: collected',
             proposed_no_value_marker: '_',
             proposed_no_value_share: 0.25,
+            value_review_required: true,
+            value_resolutions: [
+              {
+                value: '_',
+                meaning: 'unknown',
+                state: 'unresolved',
+                basis: 'test',
+                rule_id: 'approved-scope',
+                source_conflict: false,
+                claims: [],
+                join_policy: 'raw_equality',
+                row_policy: 'preserve',
+              },
+            ],
           },
         ],
       }));

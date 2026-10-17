@@ -26,6 +26,20 @@ function table(id: string, source_description = 'Missing: _'): TableKnowledge {
         source_description,
         proposed_no_value_marker: '_',
         proposed_no_value_share: 0.2,
+        value_review_required: true,
+        value_resolutions: [
+          {
+            value: '_',
+            meaning: 'unknown',
+            state: 'unresolved',
+            basis: 'test',
+            rule_id: 'approved-scope',
+            source_conflict: source_description === 'Normal: _',
+            claims: [{ meaning: 'unknown', text: source_description, method: 'user' }],
+            join_policy: 'raw_equality',
+            row_policy: 'preserve',
+          },
+        ],
       },
     ],
   } as TableKnowledge;

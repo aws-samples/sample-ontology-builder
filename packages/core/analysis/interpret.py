@@ -26,7 +26,6 @@ from core.analysis.unseen import unseen_values
 from core.bedrock import LONG_OUTPUT_TOKENS
 from core.languages import LANGUAGE_NAMES
 from core.sources.catalog import Table
-from core.sources.value_definitions import defined_code
 from core.untrusted import BLOCK
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -172,12 +171,14 @@ Rules:
 - Write labels and descriptions in Korean. Keep the source's own abbreviations as they are.
 - Do not invent meaning. If a description or the values do not support something,
   leave it out or record it under `unknowns`. Prefer fewer, correct statements.
-- A value a column's profile names as `no_value_marker` is written there instead of
-  NULL (measured, not a guess): it is not one of the column's values or codes.
+- A profile's `unusual_value` is an observed raw value and frequency, not a missing-value
+  decision. Its meaning is unresolved unless separate approved evidence establishes it.
+  Keep it among the observed values and codes. Never infer join exclusions, row exclusions,
+  or substitute identifiers from its frequency or shape.
 - A column whose meaning is "leave these rows out of official figures" (its source
   description or name says the marked rows are not to be counted) gets
   excludes_rows_when = the marking value, even when the sample holds none. It then
-  applies to every figure from the table: do not repeat it as a metric filter. A flag
+  is an execution-policy proposal that needs approval: do not repeat it as a metric filter. A flag
   that only describes or divides the rows is not an exclusion: it is a dimension a
   question may filter on.
 - With excludes_rows_when, say whom the exclusion is about in exclusion_scope, and
@@ -233,8 +234,12 @@ def _value_summary(profile: ColumnProfile, limit: int) -> dict[str, Any]:
         summary["rare_values"] = [v.value for v in profile.rare[:limit]]
     marker = no_value_marker(profile)
     if marker and profile.non_null:
-        summary["no_value_marker"] = marker.value
-        summary["no_value_share"] = round(marker.count / profile.non_null, 3)
+        summary["unusual_value"] = {
+            "value": marker.value,
+            "count": marker.count,
+            "share": round(marker.count / profile.non_null, 3),
+            "meaning_status": "unresolved",
+        }
     return summary
 
 
@@ -255,10 +260,6 @@ def evidence(
             item["partition_key"] = True
         if column.name in profiles:
             item["profile"] = _value_summary(profiles[column.name], 12)
-            measured = item["profile"].get("no_value_marker")
-            if measured is not None and defined_code(column.description, measured):
-                item["profile"].pop("no_value_marker", None)
-                item["profile"].pop("no_value_share", None)
         elif column.name in profile.unreadable_columns:
             item["profile"] = "unreadable"
         columns.append(item)

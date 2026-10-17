@@ -141,6 +141,10 @@ def mapped_joins(snapshot: KnowledgeSnapshot) -> list[JoinKnowledge]:
         child, parent = mapped.get(join.child_table), mapped.get(join.parent_table)
         if child is None or parent is None:
             continue
+        if join.verification and join.verification.project_id != snapshot.project_id:
+            continue
+        if not _verified_mapping(join, child, parent):
+            continue
         if join.aligned_on:
             try:
                 aligned_days(join, child, parent)
@@ -166,6 +170,10 @@ def via_joins(snapshot: KnowledgeSnapshot) -> list[JoinKnowledge]:
             continue
         if join.parent_table not in tables or join.parent_unique is not True:
             continue
+        if join.verification and join.verification.project_id != snapshot.project_id:
+            continue
+        if not _verified_mapping(join, tables[join.child_table], tables[join.parent_table]):
+            continue
         if join.aligned_on:
             try:
                 aligned_days(join, tables[join.child_table], tables[join.parent_table])
@@ -174,6 +182,42 @@ def via_joins(snapshot: KnowledgeSnapshot) -> list[JoinKnowledge]:
                 continue
         kept.append(join)
     return kept
+
+
+def _verified_mapping(join: JoinKnowledge, child: TableKnowledge, parent: TableKnowledge) -> bool:
+    from core.knowledge.row_identity import row_identity_of
+    from core.query.join_contract import VERSION, comparison_supported, signature
+
+    proof = join.verification
+    if proof is None:
+        return True
+    if proof.source_id != child.source_id or proof.source_id != parent.source_id:
+        return False
+    # A global mapping cannot turn a three-day proof into an all-history guarantee.
+    if join.aligned_on or not proof.parent_complete:
+        return False
+    if proof.contract != VERSION or proof.signature != signature(
+        join.pairs, join.parent_conditions
+    ):
+        return False
+    if proof.parent_partition != parent.latest_partition:
+        return False
+    child_types = {c.name: c.type for c in child.columns}
+    parent_types = {c.name: c.type for c in parent.columns}
+    if any(
+        not comparison_supported(child_types.get(c, ""), parent_types.get(p, ""))
+        for c, p in join.pairs
+    ):
+        return False
+    if any(row_identity_of(child, c) or row_identity_of(parent, p) for c, p in join.pairs):
+        return False
+    return all(
+        next((c.type for c in child.columns if c.name == name), None) == kind
+        for name, kind in proof.child_types.items()
+    ) and all(
+        next((c.type for c in parent.columns if c.name == name), None) == kind
+        for name, kind in proof.parent_types.items()
+    )
 
 
 VIA = "$via$"

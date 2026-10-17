@@ -30,7 +30,8 @@ GAMES = ["A", "B", "C"]
 
 def column(name, marker=None, partition=False):
     return ColumnKnowledge(
-        name=name, type="string", role="identifier", proposed_no_value_marker=marker,
+        name=name, type="string", role="identifier", no_value_marker=marker,
+        proposed_no_value_marker=marker,
         partition_key=partition,
     )  # fmt: skip
 
@@ -193,9 +194,10 @@ def test_measured_within_the_budget_and_kept_on_the_table_its_marker_said():
 
     measured, reads = measure_row_identities(known, {SALES.id: profile()}, within, 10**9)
     [table] = measured.tables
-    assert row_identity_of(table, "account_ref") == RowIdentity(
-        column="account_ref", marker="-", instead="alt_ref", groups={"segment": ["B"]}
-    )
+    assert row_identity_of(table, "account_ref") is None
+    assert table.proposed_row_identities == [
+        RowIdentity(column="account_ref", marker="-", instead="alt_ref", groups={"segment": ["B"]})
+    ]
     assert next(c for c in table.columns if c.name == "account_ref").no_value_groups == {
         "segment": ["B"]
     }
@@ -571,10 +573,10 @@ def test_the_same_reads_give_the_same_identity_however_a_run_splits_the_concepts
     done: dict = {}
     on_merged, _ = measure_row_identities(merged, {SALES.id: profile()}, within, 10**9, done)
     on_split, _ = measure_row_identities(fresh, {SALES.id: profile()}, within, 10**9)
-    assert [i.instead for i in on_merged.tables[0].row_identities] == ["alt_ref"]
-    assert on_split.tables[0].row_identities == []
+    assert [i.instead for i in on_merged.tables[0].proposed_row_identities] == ["alt_ref"]
+    assert on_split.tables[0].proposed_row_identities == []
     again, reads = measure_row_identities(merged, {SALES.id: profile()}, within, 10**9, done)
-    assert again.tables[0].row_identities == on_merged.tables[0].row_identities
+    assert again.tables[0].proposed_row_identities == on_merged.tables[0].proposed_row_identities
     assert len([sql for sql in asked if "alt_ref" in sql]) == 1  # the merged query, once
     assert [r.outcome for r in reads] == ["measured"]
 

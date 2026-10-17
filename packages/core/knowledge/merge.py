@@ -328,8 +328,12 @@ def _carried_no_value(column: ColumnKnowledge, old: ColumnKnowledge) -> dict:
     measures waits as a proposal (a person's confirmation, replayed, keeps it)."""
     same_basis = (column.type, column.source_description) == (old.type, old.source_description)
     declined = old.declined_no_value_markers if same_basis else []
-    update: dict = {"declined_no_value_markers": declined}
+    update: dict = {"declined_no_value_markers": declined, "value_decisions": old.value_decisions}
     proposed = column.proposed_no_value_marker
+    decided = {d.value for d in old.value_decisions} if same_basis else set()
+    if proposed in decided:
+        proposed = None
+        update |= {"proposed_no_value_marker": None, "proposed_no_value_share": None}
     if proposed in declined:
         proposed = None
         update |= {"proposed_no_value_marker": None, "proposed_no_value_share": None}
@@ -339,7 +343,7 @@ def _carried_no_value(column: ColumnKnowledge, old: ColumnKnowledge) -> dict:
         and old.no_value_marker not in (None, *declined)
         and not defined_code(column.source_description, old.no_value_marker)
     ):
-        update |= {"proposed_no_value_marker": old.no_value_marker, "proposed_no_value_share": None}
+        update |= {"no_value_marker": old.no_value_marker}
     return update
 
 

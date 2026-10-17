@@ -302,7 +302,7 @@ test("a table's no-value proposals are one line, opened to confirm some and decl
   renderView('tables', { ...snapshot, tables: [marked, country] });
   await user.click(await screen.findByRole('button', { name: '매출내역 · 사건' }));
   const facts = inspector();
-  const summary = within(facts).getByRole('button', { name: /4건/ });
+  const summary = within(facts).getByRole('button', { name: /4개 컬럼/ });
   expect(summary).toHaveAttribute('aria-expanded', 'false');
   expect(within(facts).queryByRole('checkbox')).not.toBeInTheDocument();
   await user.click(summary);

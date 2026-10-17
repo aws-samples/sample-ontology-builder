@@ -90,6 +90,7 @@ def test_whom_the_model_says_an_exclusion_is_about_is_a_proposal_not_the_rule():
     )
     # Unconfirmed: the rule is scoped as before, not as the model said.
     assert column.exclusion_scope is None
+    assert column.excludes_rows_when is None and column.proposed_exclusion == "X"
     table = assembled(**FLAGGED).tables[0]
     assert rule_scope(table, column) == "entity"
     # Named after the analysis that proposed it.

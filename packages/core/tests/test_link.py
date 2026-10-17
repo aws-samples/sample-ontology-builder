@@ -290,12 +290,12 @@ def test_a_composite_that_measured_no_join_does_not_keep_a_code_from_its_group()
         if sql.startswith("SELECT CAST"):
             return QueryResult(["group_id", "code", "label"], rows, 0)
         measured.append(sql)
-        if "concat_ws" in sql:  # the composite: few rows find a parent
+        if " ELSE (" in sql:  # the composite: few rows find a parent
             return QueryResult([], [["20", "12", "2", "1", "2", "1", "2", "0", "1", "0"]], 0)
         return QueryResult([], [["20", "4", "20", "4", "20", "1", "5", "0", "1", "0"]], 0)
 
     rels = discover([dictionary, fact], {}, query).relationships
-    assert any("concat_ws" in sql for sql in measured)  # the case: a composite measured
+    assert any(" ELSE (" in sql for sql in measured)  # the case: a composite measured
     joins = [
         (r.pairs, [c.column for c in r.parent_conditions])
         for r in rels
@@ -532,7 +532,7 @@ def test_a_key_that_repeats_across_games_joins_together_with_the_game():
     def query(sql):
         if sql.startswith("SELECT CAST"):
             return QueryResult([], [], 0)
-        repeats = "1" if "concat_ws" in sql else "2"
+        repeats = "1" if " ELSE (" in sql else "2"
         duplicated = "1" if repeats == "2" else "0"
         return QueryResult(
             [], [["100", "51", "100", "10", "100", repeats, "10", "0", repeats, duplicated]], 0
@@ -1053,12 +1053,12 @@ def test_a_name_every_table_gives_its_own_row_number_is_learned_not_assumed():
     assert not names_agree(named("supplier_customer_seq_x"), seq, own)
 
 
-def test_no_value_is_no_key_repeated_in_a_parent_or_named_by_a_child():
+def test_unknown_markers_participate_in_raw_join_measurement():
     import duckdb
 
     db = duckdb.connect()
     db.execute("CREATE SCHEMA u")
-    # Users with no character yet mark it "_": many rows, and no key of any character.
+    # Repeated symbols remain equality values unless a comparison explicitly excludes them.
     db.execute(
         "CREATE TABLE u.users AS SELECT * FROM (VALUES ('c1'), ('c2'), ('c3'), ('_'), ('_'), "
         "(''), (NULL)) t(best_character)"
@@ -1074,22 +1074,22 @@ def test_no_value_is_no_key_repeated_in_a_parent_or_named_by_a_child():
         evidence=[],
     )
     judged = _measured(db, rel)
-    assert (judged.status, judged.cardinality) == ("join", "1:1")
-    assert judged.measurement.parent_duplicate_keys == 0
-    # The child's "_" names no parent: a row without a key, not a match.
-    assert judged.measurement.child_null_key_rows == 1
-    # A word the parent is known to write for none is no key of either side either.
+    assert (judged.status, judged.cardinality) == ("shared_domain", "N:M")
+    assert judged.measurement.parent_duplicate_keys == 1
+    # The child's "_" matches both parent rows, preventing an N:1 certification.
+    assert judged.measurement.child_null_key_rows == 0
+    # A missing meaning does not itself authorize excluding a word from equality.
     db.execute("INSERT INTO u.users VALUES ('none'), ('none')")
     db.execute("INSERT INTO u.characters VALUES ('none')")
     unknown = _measured(db, rel.model_copy(deep=True))
-    assert unknown.measurement.parent_duplicate_keys == 1
+    assert unknown.measurement.parent_duplicate_keys == 2
     markers = {"u.users": {"best_character": frozenset({"none"})}}
     known = _measured(db, rel.model_copy(deep=True), markers)
-    assert known.measurement.parent_duplicate_keys == 0
-    assert known.measurement.child_null_key_rows == 2
+    assert known.measurement.parent_duplicate_keys == 2
+    assert known.measurement.child_null_key_rows == 0
 
 
-def test_a_word_among_number_keys_is_no_key_whatever_word_it_is():
+def test_shape_guesses_do_not_hide_duplicate_parent_values():
     import duckdb
 
     from core.analysis.profile import Shape
@@ -1104,8 +1104,7 @@ def test_a_word_among_number_keys_is_no_key_whatever_word_it_is():
     parent = table("buyers", [column("buyer_id", ids)], rows=8)
     [rel] = [r for r in offline([parent, child]) if r.parent_table == "db.buyers"]
     assert rel.evidence[0].containment == 1.0
-    # Measured, it names no key on either side: the parent's repeated word is no key
-    # it repeats, and the child's no reference.
+    # Final measurement includes the words that discovery down-ranked by shape.
     db = duckdb.connect()
     db.execute("CREATE SCHEMA db")
     db.execute(
@@ -1129,9 +1128,9 @@ def test_a_word_among_number_keys_is_no_key_whatever_word_it_is():
     ]
     fields = list(Measurement.model_fields)[: len(values)]
     judge(shaped, Measurement(**dict(zip(fields, values, strict=True))))
-    assert shaped.measurement.parent_duplicate_keys == 0
-    assert shaped.measurement.child_null_key_rows == 1
-    assert shaped.status == "join"
+    assert shaped.measurement.parent_duplicate_keys == 1
+    assert shaped.measurement.child_null_key_rows == 0
+    assert shaped.status == "shared_domain"
 
 
 def test_two_tables_own_keys_of_one_name_join_only_when_each_holds_the_others():

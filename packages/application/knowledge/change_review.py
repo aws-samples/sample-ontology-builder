@@ -52,6 +52,9 @@ def _write(change: Change, snapshot: KnowledgeSnapshot) -> tuple[str, dict[str, 
                 data[key] = None
     elif kind in {"column.update", "exclusion.set", "exclusion.reject"}:
         target = f"column:{data.pop('table')}.{data.pop('column')}"
+        if kind == "column.update" and data.get("value_decision"):
+            decision = data.pop("value_decision")
+            data[f"value_decision:{canonical(decision['value'])}"] = decision
         if kind == "exclusion.set":
             data["excludes_rows_when"] = data.pop("value", None)
         if kind == "exclusion.reject":

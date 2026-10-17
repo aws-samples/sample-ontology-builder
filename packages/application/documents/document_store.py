@@ -102,6 +102,10 @@ class DocumentRepository(Protocol):
         status is still `seen` (as the request read it); DocumentBusy otherwise."""
 
     def get(self, project_id: str, document_id: str) -> Document | None: ...
+    def get_many(self, project_id: str, ids: builtins.list[str]) -> builtins.list[Document]:
+        """Read only requested documents, omitting missing or withdrawn records."""
+        ...
+
     def list(self, project_id: str, *, standalone: bool = False) -> builtins.list[Document]:
         """Newest first."""
 
@@ -196,6 +200,9 @@ class InMemoryDocumentRepository:
 
     def get(self, project_id: str, document_id: str) -> Document | None:
         return self._items.get((project_id, document_id))
+
+    def get_many(self, project_id: str, ids: builtins.list[str]) -> builtins.list[Document]:
+        return [document for id in dict.fromkeys(ids) if (document := self.get(project_id, id))]
 
     def list(self, project_id: str, *, standalone: bool = False) -> builtins.list[Document]:
         mine = [

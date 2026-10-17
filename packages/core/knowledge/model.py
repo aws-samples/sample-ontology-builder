@@ -13,12 +13,14 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, 
 from core.analysis.interpret import Aggregation, ColumnRole, Filter, TableRole
 from core.knowledge.identifiers import IdentifierFormat
 from core.knowledge.reference_reviews import ReferenceCase, ReferenceReview
+from core.query.join_contract import JoinVerification
+from core.sources.value_semantics import ValueDecision, ValueObservation, ValueResolution
 
 # Highest knowledge schema this reader understands. Semantic fields raise this floor
 # so a rollback cannot silently reinterpret their meaning.
-SNAPSHOT_SCHEMA = 3
+SNAPSHOT_SCHEMA = 4
 # The reader must reach production before the separate identifier migration writer.
-WRITE_SNAPSHOT_SCHEMA = 3
+WRITE_SNAPSHOT_SCHEMA = 4
 
 
 log = logging.getLogger(__name__)
@@ -121,6 +123,14 @@ class ColumnKnowledge(Persisted):
     proposed_no_value_marker_by: str | None = None
     # Markers a person declined: no later analysis proposes them again.
     declined_no_value_markers: list[str] = []
+    value_observations: list[ValueObservation] = Field(
+        default_factory=list, exclude_if=lambda v: not v
+    )
+    value_decisions: list[ValueDecision] = Field(default_factory=list, exclude_if=lambda v: not v)
+    value_resolutions: list[ValueResolution] = Field(
+        default_factory=list, exclude_if=lambda v: not v
+    )
+    value_review_required: bool = False
     # The groups its marker holds the rows of, measured (knowledge/row_identity.py): grouping
     # column -> its values where the marker is nearly every row's (a group whose rows
     # leave this column empty).
@@ -295,6 +305,9 @@ class TableKnowledge(Persisted):
     # None: not measured (knowledge from before this was, or a table too large to read).
     earliest_date: str | None = None
     columns: list[ColumnKnowledge]
+    proposed_row_identities: list[RowIdentity] = Field(
+        default_factory=list, exclude_if=lambda v: not v
+    )
     # What identifies one row: the grain plus the temporal partition keys. It names the
     # row in RDF, so it must be unique; `key_verified` says it was counted to be.
     key_columns: list[str] = []
@@ -360,6 +373,7 @@ class JoinKnowledge(Persisted):
     parent_conditions: list[tuple[str, str]] = []  # (column, value)
     cardinality: Literal["N:1", "1:1"]
     inner_safe: bool
+    verification: JoinVerification | None = Field(default=None, exclude_if=lambda v: v is None)
     # Share of child rows that found their parent, as measured.
     coverage: float | None = None
     # The parent key repeats nowhere in the whole parent, as measured (None: measured
@@ -632,6 +646,15 @@ class KnowledgeSnapshot(Persisted):
     # Changes people applied (knowledge/edit.py), in order. Each analysis replays them
     # over what it found, so a person's correction outlives the next re-analysis.
     edits: list[dict[str, Any]] = []
+
+    @model_validator(mode="after")
+    def _join_contract_schema(self) -> KnowledgeSnapshot:
+        if any(join.verification is not None for join in self.joins) or any(
+            table.proposed_row_identities or any(column.value_decisions for column in table.columns)
+            for table in self.tables
+        ):
+            self.schema_version = max(4, self.schema_version)
+        return self
 
     def table(self, table_id: str) -> TableKnowledge:
         table_id = self.table_aliases.get(table_id, table_id)

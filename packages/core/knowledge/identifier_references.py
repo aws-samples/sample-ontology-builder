@@ -18,6 +18,7 @@ from core.knowledge.model import (
     SharedAxis,
     TableKnowledge,
 )
+from core.sources.value_semantics import ValueDecision
 
 TABLE_FIELDS = {"table", "child_table", "parent_table", "other_table", "root_table"}
 MEMBER_FIELDS = {
@@ -93,7 +94,9 @@ def remap_references(
                 updates[field] = members.get(MEMBER_FIELDS[field], {}).get(item, item)
             elif field == "metrics" and isinstance(item, tuple):
                 updates[field] = tuple(members.get("metric", {}).get(i, i) for i in item)
-            elif field == "identifiers":
+            elif field == "identifiers" or (
+                field == "members" and isinstance(value, ValueDecision)
+            ):
                 updates[field] = [column(i) for i in item]
             elif field == "column" and isinstance(value, CodeSetAttach | CodeSetDetach):
                 updates[field] = column(item)

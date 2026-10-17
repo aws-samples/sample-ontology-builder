@@ -94,6 +94,7 @@ class BoundJoin:
     # An aligned join's parent day as a column (its type, its form): the parent's
     # partitions read are the child row's days, said on it (정의 표 join.snapshot_day).
     parent_day: BoundColumn | None = field(default=None, compare=False)
+    verified_days: tuple[date, date] | None = None
 
     @property
     def on_newest(self) -> bool:

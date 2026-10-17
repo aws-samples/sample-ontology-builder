@@ -4,7 +4,7 @@ caps, then its crawl and import in the worker (application.documents.web_sources
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from application.documents.web_store import Caps, WebSourceChanged
@@ -97,10 +97,13 @@ def read(
     source_id: str,
     principal: CurrentPrincipal,
     projects: ProjectRepo,
+    details: bool = True,
 ) -> dict[str, Any]:
     """The source, its preview once found, its measurement once read."""
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
-    result: dict[str, Any] = call(service(request).view, project_id, source_id)
+    result: dict[str, Any] = call(
+        lambda: service(request).view(project_id, source_id, details=details)
+    )
     return result
 
 
@@ -176,8 +179,17 @@ def read_summary(
     source_id: str,
     principal: CurrentPrincipal,
     projects: ProjectRepo,
+    paged: bool = False,
+    section: str = Query("", max_length=1000),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(6, ge=1, le=20),
 ) -> dict[str, Any]:
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
+    if paged:
+        result: dict[str, Any] = call(
+            service(request).summary_page, project_id, source_id, section, offset, limit
+        )
+        return result
     return {"markdown": call(service(request).summary, project_id, source_id)}
 
 

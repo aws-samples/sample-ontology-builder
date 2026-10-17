@@ -364,6 +364,11 @@ def publish_version(
 
     `candidate`: written the same way, made from `replaces`, but not made active.
     """
+    if any(join.verification is not None for join in snapshot.joins) or any(
+        table.proposed_row_identities or any(column.value_decisions for column in table.columns)
+        for table in snapshot.tables
+    ):
+        snapshot = snapshot.model_copy(update={"schema_version": max(4, snapshot.schema_version)})
     if snapshot.schema_version > WRITE_SNAPSHOT_SCHEMA:
         raise NewerKnowledge("새 식별자 형식은 읽기만 지원합니다. 이관 쓰기 배포가 필요합니다.")
     revision = knowledge.source_revision(snapshot.project_id)

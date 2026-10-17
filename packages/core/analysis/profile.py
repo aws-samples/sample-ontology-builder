@@ -408,7 +408,7 @@ def out_of_shape(column: ColumnProfile, shape: Shape | None = None) -> list[Valu
 
 
 def no_value_marker(column: ColumnProfile) -> ValueCount | None:
-    """The value the column writes instead of NULL, as its sample measures it, or None.
+    """A repeated unusual value to record as an observation, or None.
 
     Decided from what the value is made of and how the column uses it, never from a
     list of known placeholders. Either:
@@ -423,7 +423,8 @@ def no_value_marker(column: ColumnProfile) -> ValueCount | None:
     Either way it is repeated (NO_VALUE_MIN_ROWS sampled rows). A word in a column of
     words is never one: its counts cannot tell a code from a placeholder. Read among the
     sampled values and the most frequent ones: a placeholder most rows hold may be in no
-    hash-ordered sample. What is found is a proposal, applied once a person confirms it."""
+    hash-ordered sample. This is a candidate meaning, never a confirmed absence or an
+    execution policy. Frequency and shape alone cannot establish what a code means."""
     seen = {v.value: v for v in column.values} | {v.value: v for v in column.frequent}
     blank = [v for v in seen.values() if not _content(v.value)]
     if len(blank) == 1:

@@ -8,7 +8,13 @@ from core.analysis.interpret import ColumnMeaning, InterpretationResult, TableIn
 from core.analysis.link_axes import Axis
 from core.analysis.link_columns import DATE_SHARE, dated_share, no_value
 from core.analysis.link_relationships import Relationship, confirmed
-from core.analysis.profile import ColumnProfile, TableProfile, no_value_marker
+from core.analysis.profile import (
+    ColumnProfile,
+    TableProfile,
+    names_nothing,
+    no_value_marker,
+    out_of_shape,
+)
 from core.knowledge.code_sets import code_sets
 from core.knowledge.labels import a_name, distinct_table_labels
 from core.knowledge.model import (
@@ -71,11 +77,27 @@ def _no_value_proposal(
     confirms (never applied here), with the share of sampled values it takes."""
     found = next((c for c in profile.columns if c.name == column), None) if profile else None
     marker = no_value_marker(found) if found else None
-    if found is None or marker is None or not found.non_null:
+    if found is None or not found.non_null:
         return {}
-    if defined_code(source_description, marker.value):
-        return {}
-    return {
+    unusual = {value.value for value in out_of_shape(found)}
+    seen = {value.value: value for value in [*found.values, *found.frequent]}
+    observation: dict[str, object] = {
+        "value_observations": [
+            {
+                "value": value.value,
+                "count": value.count,
+                "share": round(value.count / found.non_null, 4)
+                if value.count <= found.non_null
+                else None,
+                "sampled": True,
+            }
+            for value in seen.values()
+            if names_nothing(value.value) or value.value in unusual
+        ]
+    }
+    if marker is None or defined_code(source_description, marker.value):
+        return observation
+    return observation | {
         "proposed_no_value_marker": marker.value,
         "proposed_no_value_share": round(marker.count / found.non_null, 4),
     }
@@ -202,6 +224,14 @@ def assemble(
                 parent_conditions=conditions,
                 cardinality="1:1" if rel.cardinality == "1:1" else "N:1",
                 inner_safe=bool(rel.inner_safe),
+                verification=rel.verification.model_copy(
+                    update={
+                        "project_id": project_id,
+                        "source_id": source_id,
+                    }
+                )
+                if rel.verification
+                else None,
                 coverage=round(rel.measurement.child_containment, 4) if rel.measurement else None,
                 parent_unique=(
                     rel.measurement.max_rows_per_parent_key <= 1
@@ -298,7 +328,7 @@ def assemble(
                     synonyms=known.synonyms if known else [],
                     unit=known.unit if known else None,
                     **_no_value_proposal(profile, column.name, column.description),
-                    excludes_rows_when=known.excludes_rows_when if known else None,
+                    proposed_exclusion=known.excludes_rows_when if known else None,
                     **_scope_proposal(known),
                     partition_key=column in source_table.partition_keys,
                     code_domain=code_of.get((table_id, column.name)),

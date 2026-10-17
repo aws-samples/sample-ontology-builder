@@ -2,6 +2,7 @@
 guard checks it; a viewer may not), its preview is the worker's, the sections and caps
 are chosen with a confirmation, and its crawl is started in the worker, never here."""
 
+import json
 from types import SimpleNamespace
 
 from application.projects.access import Role
@@ -183,3 +184,57 @@ def test_a_summary_is_asked_of_an_imported_source_only(app, client, as_user):
         == 409
     )
     assert client.get(f"{root}/{source['id']}/summary", headers=as_user("alice")).status_code == 404
+
+
+def test_summary_pages_and_lightweight_management_do_not_read_unrelated_artifacts(
+    app, client, as_user, monkeypatch
+):
+    project = client.post(
+        "/projects", json={"name": "Paged summary"}, headers=as_user("alice")
+    ).json()["id"]
+    svc = app.state.web_sources
+    svc.check_url = _refuse_private
+    source = svc.create(project, f"{ORIGIN}/docs/", "alice")
+    key = f"projects/{project}/web-sources/{source.id}/summary/summary.md"
+    source = svc.records.put(
+        source.model_copy(update={"phase": "imported", "summary_key": key}), source.version
+    )
+    svc.files.put_json(
+        key.rsplit("/", 1)[0] + "/summary.json",
+        json.dumps(
+            {
+                "site": {
+                    "findings": [
+                        {"text": f"Overview {n}", "links": [f"{ORIGIN}/{n}"]} for n in range(12)
+                    ]
+                },
+                "sections": [
+                    {
+                        "section": "admin",
+                        "pages": 682,
+                        "findings": [{"text": f"Admin {n}", "links": []} for n in range(23)],
+                    }
+                ],
+            }
+        ),
+    )
+    reads = []
+    original = svc.files.get_json
+    monkeypatch.setattr(svc.files, "get_json", lambda path: (reads.append(path), original(path))[1])
+    root = f"/projects/{project}/web-sources/{source.id}"
+    light = client.get(root + "?details=false", headers=as_user("alice"))
+    assert light.status_code == 200 and light.json()["report"] is None and not reads
+    first = client.get(root + "/summary?paged=true", headers=as_user("alice")).json()
+    second = client.get(
+        root + "/summary?paged=true&section=admin&offset=6", headers=as_user("alice")
+    ).json()
+    assert first["total"] == 12 and len(first["items"]) == 6
+    assert second["total"] == 23 and second["items"][0]["text"] == "Admin 6"
+    assert len(reads) == 1
+    assert "findings" not in first["sections"][1]
+    assert (
+        client.get(
+            root + "/summary?paged=true&section=unknown", headers=as_user("alice")
+        ).status_code
+        == 404
+    )

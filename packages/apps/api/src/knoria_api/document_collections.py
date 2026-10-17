@@ -151,7 +151,7 @@ def read(
     import_id: str,
     principal: CurrentPrincipal,
     projects: ProjectRepo,
-    part: Literal["documents", "proposals", "summary", "tables"] = "documents",
+    part: Literal["documents", "proposals", "summary", "tables", "metadata"] = "documents",
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
     query: str = Query("", max_length=200),
@@ -169,6 +169,8 @@ def read(
         "items": [],
         "total": 0,
     }
+    if part == "metadata":
+        return result
     if item.phase in {"uploaded", "preparing", "cancelled"} or (
         item.phase == "failed" and not item.total
     ):
@@ -191,7 +193,7 @@ def read(
             review_token=reviewed["review_token"],
         )
         return result
-    plan = call(svc.manifest, item)
+    plan = call(svc.manifest, item) if part in {"documents", "tables"} else {}
     root = prefix(project_id, head.id, item.id)
     if part == "documents":
         from collections import Counter
@@ -202,17 +204,24 @@ def read(
             for u in plan["units"]
             if u["path"].startswith(start) and "/" in u["path"][len(start) :]
         )
-        docs = {d.id: d for d in svc.documents.list(project_id)}
         units = [
             u
             for u in plan["units"]
             if (not query or query.casefold() in f"{u['path']} {u['title']}".casefold())
             and u["path"].startswith(start)
-            and (
-                not failures
-                or (docs.get(u["document_id"]) and docs[u["document_id"]].status == "failed")
-            )
         ]
+        # Metadata is filtered and paged before reading live document records.
+        # Only the explicit failure filter needs the statuses of all matching units.
+        needed = units if failures else units[offset : offset + limit]
+        docs = {
+            d.id: d for d in svc.documents.get_many(project_id, [u["document_id"] for u in needed])
+        }
+        if failures:
+            units = [
+                u
+                for u in units
+                if (document := docs.get(u["document_id"])) and document.status == "failed"
+            ]
         shown = units[offset : offset + limit]
         places = queue_positions(request, [d for u in shown if (d := docs.get(u["document_id"]))])
         result.update(
@@ -243,7 +252,7 @@ def read(
         tables = [
             {k: t.get(k) for k in ("path", "columns", "rows", "grouping")} for t in plan["tables"]
         ]
-        result.update(items=tables, total=len(tables))
+        result.update(items=tables, tables=tables, total=len(tables))
     elif item.phase == "review":
         data = json.loads(svc.files.get_json(root + f"/{part}.json"))
         if part == "proposals":

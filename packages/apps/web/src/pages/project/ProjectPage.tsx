@@ -11,10 +11,10 @@ import { KnowledgeReviewInbox } from './KnowledgeReviewInbox';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router';
 import { NotFound } from '../../app/RouteError';
-import { LoadError } from '../../components/LoadError';
+import { LoadError, isAbsent } from '../../components/LoadError';
 import { useProjectActivity } from '../../lib/activity';
 import { ApiError } from '../../lib/api';
-import { currentDocuments } from '../documents/DocumentsView';
+import { documentLibrary } from '../../lib/document-library';
 import { ConnectDatabaseDialog } from './ConnectDatabaseDialog';
 import { Conversation } from './Conversation';
 import { CsvUploadDialog } from './CsvUploadDialog';
@@ -73,6 +73,7 @@ export function ProjectPage() {
     knowledge,
     documents,
     collections,
+    webSources,
     passedOn,
     changes,
     recent,
@@ -108,18 +109,18 @@ export function ProjectPage() {
   const hasDocuments =
     agentChat() &&
     (Boolean(documents.data?.length) ||
-      collectionRows.some((c) => c.documents > 0 || c.import.phase !== 'cancelled'));
-  const collectionCount = collectionRows.reduce(
-    (n, c) =>
-      n +
-      (c.import.phase === 'review' || c.import.phase === 'cancelled'
-        ? c.documents
-        : c.import.total || c.documents),
-    0,
-  );
+      collectionRows.some((c) => c.documents > 0 || c.import.phase !== 'cancelled') ||
+      Boolean(webSources.data?.sources?.length));
+  const libraryReady =
+    documents.isSuccess &&
+    [collections, webSources].every(
+      (query) => query.isSuccess || (query.isError && isAbsent(query.error)),
+    );
   const items = summaries(
     sources.data?.sources.length,
-    documents.data ? currentDocuments(documents.data).length + collectionCount : undefined,
+    libraryReady
+      ? documentLibrary(documents.data, collectionRows, webSources.data?.sources ?? []).length
+      : undefined,
     t,
   );
   return (

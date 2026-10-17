@@ -33,6 +33,7 @@ from collections import defaultdict
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 from core.analysis.athena import QueryFailed, QueryResult, retrying
 from core.analysis.link_axes import Axis, shared_axes
@@ -47,6 +48,7 @@ from core.analysis.link_dictionaries import (
 )
 from core.analysis.link_keys import row_numbers
 from core.analysis.link_relationships import (
+    CHILD_MEASURE_ROWS,
     Measurement,
     Relationship,
     _fanout_parts,
@@ -65,6 +67,7 @@ from core.analysis.link_relationships import (
 )
 from core.analysis.link_sketches import Lookups, drop_widespread, fill_sketches, look_up_thin
 from core.analysis.profile import TableProfile, dominant_shape
+from core.query.join_contract import JoinVerification, comparison_supported, signature
 
 log = logging.getLogger(__name__)
 
@@ -203,6 +206,7 @@ def discover(
     regrouped: list[Relationship] = []
     again: list[Relationship] = []
     if measure:
+        profiled = {f"{p.database}.{p.table}": p for p in profiles}
 
         def measure_one(rel: Relationship, values: list[int]) -> None:
             judge(
@@ -220,6 +224,45 @@ def discover(
                     parent_duplicate_keys=values[9],
                 ),
             )
+            child_profile = profiled.get(rel.child_table)
+            parent_profile = profiled.get(rel.parent_table)
+            complete = (
+                child_profile is not None
+                and child_profile.partition_rows == values[0]
+                and values[0] < CHILD_MEASURE_ROWS
+            )
+            rel.verification = JoinVerification(
+                signature=signature(
+                    [(p.child, p.parent) for p in rel.pairs],
+                    [(c.column, c.value) for c in rel.parent_conditions],
+                ),
+                measured_at=datetime.now(UTC),
+                child_scope=filters.get(rel.child_table, ""),
+                parent_scope=filters.get(rel.parent_table, ""),
+                child_sampled=not complete,
+                parent_partition=parent_profile.partition.values
+                if parent_profile is not None and parent_profile.partition
+                else {},
+                child_types={
+                    c.name: c.type
+                    for c in child_profile.columns
+                    if c.name in {p.child for p in rel.pairs}
+                }
+                if child_profile
+                else {},
+                parent_types={
+                    c.name: c.type
+                    for c in parent_profile.columns
+                    if c.name
+                    in {p.parent for p in rel.pairs} | {p.column for p in rel.parent_conditions}
+                }
+                if parent_profile
+                else {},
+            )
+            if not complete:
+                rel.inner_safe = False
+                if rel.cardinality == "1:1":
+                    rel.cardinality = "N:1"
 
         # Asked again after a wait while the source's engine turns it away (transient).
         ask = retrying(reading("fanout"))
@@ -252,6 +295,21 @@ def discover(
             - one relationship alone: its own query, failing with its own error."""
             by_parent: dict[str, list[Relationship]] = defaultdict(list)
             for rel in rels:
+                child_profile = profiled.get(rel.child_table)
+                parent_profile = profiled.get(rel.parent_table)
+                child_types = (
+                    {c.name: c.type for c in child_profile.columns} if child_profile else {}
+                )
+                types = {c.name: c.type for c in parent_profile.columns} if parent_profile else {}
+                if any(
+                    not comparison_supported(child_types.get(p.child, ""), types.get(p.parent, ""))
+                    for p in rel.pairs
+                ):
+                    rel.status = "failed"
+                    rel.error = "키 타입 변환의 비교 규칙을 명시적으로 확인해야 합니다."
+                    continue
+                for condition in rel.parent_conditions:
+                    condition.data_type = types.get(condition.column, "string")
                 where = (filters.get(rel.child_table, ""), filters.get(rel.parent_table, ""))
                 by_parent[
                     _fanout_parts(rel, *where, markers, shapes, defined_values=defined_values)[2]
@@ -296,7 +354,6 @@ def discover(
         measure_all(relationships)
         # A key into a dictionary that repeats across its groups: measured again within
         # the group it belongs to.
-        profiled = {f"{p.database}.{p.table}": p for p in profiles}
         for rel in relationships:
             m = rel.measurement
             if (

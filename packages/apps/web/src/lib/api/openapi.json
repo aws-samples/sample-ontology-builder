@@ -9044,7 +9044,8 @@
         "documents",
         "proposals",
         "summary",
-        "tables"
+        "tables",
+        "metadata"
        ],
        "type": "string",
        "default": "documents",
@@ -9804,6 +9805,16 @@
        "type": "string",
        "title": "Source Id"
       }
+     },
+     {
+      "name": "details",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": true,
+       "title": "Details"
+      }
      }
     ],
     "responses": {
@@ -10046,6 +10057,50 @@
       "schema": {
        "type": "string",
        "title": "Source Id"
+      }
+     },
+     {
+      "name": "paged",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Paged"
+      }
+     },
+     {
+      "name": "section",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 1000,
+       "default": "",
+       "title": "Section"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 0,
+       "title": "Offset"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 20,
+       "minimum": 1,
+       "default": 6,
+       "title": "Limit"
       }
      }
     ],
@@ -13511,6 +13566,32 @@
       "title": "Declined No Value Markers",
       "default": []
      },
+     "value_observations": {
+      "items": {
+       "$ref": "#/components/schemas/ValueObservation"
+      },
+      "type": "array",
+      "title": "Value Observations"
+     },
+     "value_decisions": {
+      "items": {
+       "$ref": "#/components/schemas/ValueDecision"
+      },
+      "type": "array",
+      "title": "Value Decisions"
+     },
+     "value_resolutions": {
+      "items": {
+       "$ref": "#/components/schemas/ValueResolution"
+      },
+      "type": "array",
+      "title": "Value Resolutions"
+     },
+     "value_review_required": {
+      "type": "boolean",
+      "title": "Value Review Required",
+      "default": false
+     },
      "no_value_groups": {
       "additionalProperties": {
        "items": {
@@ -13835,6 +13916,16 @@
        }
       ],
       "title": "Declined No Value Marker"
+     },
+     "value_decision": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ValueDecision"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "no_value_basis": {
       "anyOf": [
@@ -19457,6 +19548,16 @@
       "type": "boolean",
       "title": "Inner Safe"
      },
+     "verification": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/JoinVerification"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "coverage": {
       "anyOf": [
        {
@@ -19542,6 +19643,88 @@
      "join"
     ],
     "title": "JoinRemove"
+   },
+   "JoinVerification": {
+    "properties": {
+     "project_id": {
+      "type": "string",
+      "title": "Project Id",
+      "default": ""
+     },
+     "source_id": {
+      "type": "string",
+      "title": "Source Id",
+      "default": ""
+     },
+     "contract": {
+      "type": "string",
+      "title": "Contract",
+      "default": "raw-equality-v1"
+     },
+     "signature": {
+      "type": "string",
+      "title": "Signature"
+     },
+     "measured_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Measured At"
+     },
+     "child_scope": {
+      "type": "string",
+      "title": "Child Scope",
+      "default": ""
+     },
+     "parent_scope": {
+      "type": "string",
+      "title": "Parent Scope",
+      "default": ""
+     },
+     "child_sampled": {
+      "type": "boolean",
+      "title": "Child Sampled",
+      "default": true
+     },
+     "parent_complete": {
+      "type": "boolean",
+      "title": "Parent Complete",
+      "default": true
+     },
+     "parent_partition": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Parent Partition"
+     },
+     "child_types": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Child Types"
+     },
+     "parent_types": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Parent Types"
+     },
+     "aligned_days": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Aligned Days"
+     }
+    },
+    "type": "object",
+    "required": [
+     "signature",
+     "measured_at"
+    ],
+    "title": "JoinVerification"
    },
    "JsonImport": {
     "properties": {
@@ -26789,6 +26972,13 @@
       "type": "array",
       "title": "Columns"
      },
+     "proposed_row_identities": {
+      "items": {
+       "$ref": "#/components/schemas/RowIdentity"
+      },
+      "type": "array",
+      "title": "Proposed Row Identities"
+     },
      "key_columns": {
       "items": {
        "type": "string"
@@ -28512,6 +28702,40 @@
     ],
     "title": "ValidationError"
    },
+   "ValueClaim": {
+    "properties": {
+     "meaning": {
+      "type": "string",
+      "enum": [
+       "unknown",
+       "valid_code",
+       "missing",
+       "not_collected",
+       "not_applicable"
+      ],
+      "title": "Meaning",
+      "default": "unknown"
+     },
+     "text": {
+      "type": "string",
+      "title": "Text"
+     },
+     "method": {
+      "type": "string",
+      "enum": [
+       "source_parser",
+       "user"
+      ],
+      "title": "Method",
+      "default": "source_parser"
+     }
+    },
+    "type": "object",
+    "required": [
+     "text"
+    ],
+    "title": "ValueClaim"
+   },
    "ValueCount": {
     "properties": {
      "value": {
@@ -28529,6 +28753,59 @@
      "count"
     ],
     "title": "ValueCount"
+   },
+   "ValueDecision": {
+    "properties": {
+     "project_id": {
+      "type": "string",
+      "title": "Project Id"
+     },
+     "value": {
+      "type": "string",
+      "title": "Value"
+     },
+     "meaning": {
+      "type": "string",
+      "enum": [
+       "unknown",
+       "valid_code",
+       "missing",
+       "not_collected",
+       "not_applicable"
+      ],
+      "title": "Meaning"
+     },
+     "basis": {
+      "type": "string",
+      "title": "Basis"
+     },
+     "rule_id": {
+      "type": "string",
+      "title": "Rule Id",
+      "default": ""
+     },
+     "members": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Members"
+     },
+     "evidence": {
+      "type": "string",
+      "title": "Evidence",
+      "default": ""
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "project_id",
+     "value",
+     "meaning",
+     "basis"
+    ],
+    "title": "ValueDecision"
    },
    "ValueDynamics": {
     "properties": {
@@ -28566,6 +28843,135 @@
     ],
     "title": "ValueDynamics",
     "description": "What holding one value of a code column of a daily snapshot is, measured over its\nnewest consecutive days (knowledge/dynamics.py): of the entities holding it on a day,\nthe share that held it the day before. `sticky`: a state held on (a churned user stays\nchurned; Wilson's lower bound at least STICKY); `transition`: a day's change (a return,\nheld the one day; the upper bound at most TRANSITION); `mixed` between; `unknown`:\ntoo few days, or none holding it."
+   },
+   "ValueObservation": {
+    "properties": {
+     "value": {
+      "type": "string",
+      "title": "Value"
+     },
+     "count": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Count"
+     },
+     "share": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Share"
+     },
+     "sampled": {
+      "type": "boolean",
+      "title": "Sampled",
+      "default": true
+     }
+    },
+    "type": "object",
+    "required": [
+     "value"
+    ],
+    "title": "ValueObservation"
+   },
+   "ValueResolution": {
+    "properties": {
+     "value": {
+      "type": "string",
+      "title": "Value"
+     },
+     "meaning": {
+      "type": "string",
+      "enum": [
+       "unknown",
+       "valid_code",
+       "missing",
+       "not_collected",
+       "not_applicable"
+      ],
+      "title": "Meaning",
+      "default": "unknown"
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "unresolved",
+       "confirmed",
+       "conflict"
+      ],
+      "title": "State",
+      "default": "unresolved"
+     },
+     "claims": {
+      "items": {
+       "$ref": "#/components/schemas/ValueClaim"
+      },
+      "type": "array",
+      "title": "Claims"
+     },
+     "rule_id": {
+      "type": "string",
+      "title": "Rule Id",
+      "default": ""
+     },
+     "basis": {
+      "type": "string",
+      "title": "Basis",
+      "default": ""
+     },
+     "source_conflict": {
+      "type": "boolean",
+      "title": "Source Conflict",
+      "default": false
+     },
+     "extraction_failed": {
+      "type": "boolean",
+      "title": "Extraction Failed",
+      "default": false
+     },
+     "join_policy": {
+      "type": "string",
+      "const": "raw_equality",
+      "title": "Join Policy",
+      "default": "raw_equality"
+     },
+     "row_policy": {
+      "type": "string",
+      "enum": [
+       "preserve",
+       "exclude_rows",
+       "exclude_entity"
+      ],
+      "title": "Row Policy",
+      "default": "preserve"
+     },
+     "substitute_identifier": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Substitute Identifier"
+     }
+    },
+    "type": "object",
+    "required": [
+     "value"
+    ],
+    "title": "ValueResolution"
    },
    "VerifiedList": {
     "properties": {

@@ -47,6 +47,13 @@ export type WebPreview = {
   };
 };
 export type WebView = { source: WebSource; preview: WebPreview | null; report: unknown };
+export type WebSummaryPage = {
+  sections: { id: string; name: string; pages?: number; total: number }[];
+  section: string;
+  offset: number;
+  total: number;
+  items: { text: string; links: string[] }[];
+};
 
 export const DEFAULT_CAPS: WebCaps = { pages: 5000, tokens: 5_000_000, usd: 30 };
 
@@ -61,7 +68,8 @@ const post = <T>(path: string, body: unknown) =>
 export const webApi = {
   list: (p: string) => request<{ sources: WebSource[] }>(root(p)),
   create: (p: string, start_url: string) => post<{ source: WebSource }>(root(p), { start_url }),
-  read: (p: string, id: string) => request<WebView>(`${root(p)}/${encodeURIComponent(id)}`),
+  read: (p: string, id: string, signal?: AbortSignal) =>
+    request<WebView>(`${root(p)}/${encodeURIComponent(id)}?details=false`, { signal }),
   start: (p: string, source: WebSource, sections: string[], caps: WebCaps) =>
     post<{ source: WebSource }>(`${root(p)}/${encodeURIComponent(source.id)}/start`, {
       version: source.version,
@@ -79,6 +87,16 @@ export const webApi = {
     }),
   summary: (p: string, id: string) =>
     request<{ markdown: string }>(`${root(p)}/${encodeURIComponent(id)}/summary`),
+  summaryPage: (p: string, id: string, section: string, offset: number, signal?: AbortSignal) =>
+    request<WebSummaryPage>(
+      `${root(p)}/${encodeURIComponent(id)}/summary?${new URLSearchParams({
+        paged: 'true',
+        section,
+        offset: String(offset),
+        limit: '6',
+      })}`,
+      { signal },
+    ),
   raiseCaps: (p: string, source: WebSource, caps: WebCaps) =>
     post<{ source: WebSource }>(`${root(p)}/${encodeURIComponent(source.id)}/caps`, {
       version: source.version,

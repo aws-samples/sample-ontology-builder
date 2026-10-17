@@ -140,9 +140,15 @@ export const collectionApi = {
       `${imported(p, id)}/uploads`,
       { offset },
     ),
-  read: (p: string, id: string, options: Record<string, string | number | boolean> = {}) =>
+  read: (
+    p: string,
+    id: string,
+    options: Record<string, string | number | boolean> = {},
+    signal?: AbortSignal,
+  ) =>
     request<CollectionView>(
       `${imported(p, id)}?${new URLSearchParams(Object.entries(options).map(([k, v]) => [k, String(v)]))}`,
+      { signal },
     ),
   prepare: (p: string, item: CollectionImport) =>
     post<CollectionImport>(`${imported(p, item.id)}/prepare`, { version: item.version }),

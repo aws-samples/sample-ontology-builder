@@ -5,7 +5,6 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { LoadError, isAbsent } from '../../components/LoadError';
-import { ModelMarkdown } from '../../components/ModelMarkdown';
 import { collectionKeys } from '../../lib/document-collections';
 import {
   DEFAULT_CAPS,
@@ -16,8 +15,11 @@ import {
   type WebCaps,
   type WebPreview,
   type WebSource,
+  type WebView,
 } from '../../lib/web-sources';
 import './web-sources.css';
+import { DocumentLoading } from './DocumentLoading';
+import { WebSummary } from './WebSummary';
 
 /**
  * Web sites added as document sources: a start URL, its preview (sections with their
@@ -82,16 +84,18 @@ export function WebSources({ projectId, canEdit }: { projectId: string; canEdit:
   );
 }
 
-function WebSourceSteps({
+export function WebSourceSteps({
   projectId,
   sourceId,
   canEdit,
   onCreated,
+  onReview,
 }: {
   projectId: string;
   sourceId?: string;
   canEdit: boolean;
   onCreated: (id: string) => void;
+  onReview?: () => void;
 }) {
   const { t } = useTranslation('documents');
   const cache = useQueryClient();
@@ -103,9 +107,17 @@ function WebSourceSteps({
       onCreated(source.id);
     },
   });
-  const view = useQuery({
+  const view = useQuery<WebView>({
     queryKey: webKeys.one(projectId, sourceId ?? ''),
-    queryFn: () => webApi.read(projectId, sourceId!),
+    queryFn: ({ signal }) => webApi.read(projectId, sourceId!, signal),
+    placeholderData: () => {
+      const source = cache
+        .getQueryData<{ sources: WebSource[] }>(webKeys.all(projectId))
+        ?.sources.find((item) => item.id === sourceId);
+      return source && ['imported', 'summarizing'].includes(source.phase)
+        ? { source, preview: null, report: null }
+        : undefined;
+    },
     enabled: !!sourceId,
     refetchInterval: (q) => (webWorking(q.state.data?.source) ? 2000 : false),
   });
@@ -134,26 +146,35 @@ function WebSourceSteps({
   }
   if (view.isError) return <LoadError error={view.error} onRetry={() => void view.refetch()} />;
   const source = view.data?.source;
-  if (!source) return <LoaderCircle className="spin" size={18} />;
+  if (!source) return <DocumentLoading label={t('list.loading')} />;
   const refresh = () => {
     void cache.invalidateQueries({ queryKey: webKeys.one(projectId, source.id) });
     void cache.invalidateQueries({ queryKey: webKeys.all(projectId) });
     void cache.invalidateQueries({ queryKey: collectionKeys.all(projectId) });
   };
+  const imported = source.phase === 'imported' || source.phase === 'summarizing';
   return (
-    <div className="web-source-steps">
-      <p className="web-source-url">{source.start_url}</p>
-      <p role="status">
-        {webWorking(source) && <LoaderCircle className="spin" size={14} />}
-        {t(`web.phase.${source.phase}`)}
-        {source.phase === 'crawling' &&
-          ` · ${t('web.progress', { fetched: source.fetched, known: source.known })}`}
-      </p>
+    <div className={`web-source-steps${imported ? ' web-source-imported' : ''}`}>
+      {!imported && <p className="web-source-url">{source.start_url}</p>}
+      {!imported && (
+        <p role="status">
+          {webWorking(source) && <LoaderCircle className="spin" size={14} />}
+          {t(`web.phase.${source.phase}`)}
+          {source.phase === 'crawling' &&
+            ` · ${t('web.progress', { fetched: source.fetched, known: source.known })}`}
+        </p>
+      )}
       {source.phase === 'failed' && source.error && (
         <p className="form-error">{t('web.failed', { error: source.error })}</p>
       )}
-      {source.phase === 'imported' && (
-        <Imported projectId={projectId} source={source} canEdit={canEdit} onDone={refresh} />
+      {imported && (
+        <Imported
+          projectId={projectId}
+          source={source}
+          canEdit={canEdit}
+          onDone={refresh}
+          onReview={onReview}
+        />
       )}
       {source.phase === 'over_cap' && (
         <RaiseCaps projectId={projectId} source={source} canEdit={canEdit} onDone={refresh} />
@@ -176,61 +197,70 @@ function Imported({
   source,
   canEdit,
   onDone,
+  onReview,
 }: {
   projectId: string;
   source: WebSource;
   canEdit: boolean;
   onDone: () => void;
+  onReview?: () => void;
 }) {
   const { t } = useTranslation('documents');
   const summarize = useMutation({
     mutationFn: () => webApi.askSummary(projectId, source),
     onSuccess: onDone,
   });
-  const [reading, setReading] = useState(false);
-  const written = useQuery({
-    queryKey: [...webKeys.one(projectId, source.id), 'summary', source.summary_key],
-    queryFn: () => webApi.summary(projectId, source.id),
-    enabled: reading && !!source.summary_key,
-  });
   const again = useMutation({
     mutationFn: () => webApi.refresh(projectId, source),
     onSuccess: onDone,
   });
   return (
-    <div>
-      <p>{t('web.imported')}</p>
-      {source.refresh && (
-        <p className="field-hint">
-          {t('web.refreshed', { unchanged: source.unchanged, fresh: source.new_pages })}
-        </p>
-      )}
+    <div className="web-imported">
+      <header className="web-imported-header">
+        <div>
+          <h2>{t('web.summary')}</h2>
+          <p>{t('web.summaryHint')}</p>
+        </div>
+        {onReview && <Button onClick={onReview}>{t('library.review')}</Button>}
+        {canEdit && (
+          <div className="edit-actions">
+            <Button
+              variant="secondary"
+              disabled={again.isPending || source.phase === 'summarizing'}
+              onClick={() => again.mutate()}
+            >
+              {t('web.refresh')}
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={summarize.isPending || source.phase === 'summarizing'}
+              onClick={() => summarize.mutate()}
+            >
+              {source.phase === 'summarizing' ? t('web.phase.summarizing') : t('web.summarize')}
+            </Button>
+          </div>
+        )}
+        {source.refresh && (
+          <details className="web-import-info">
+            <summary>{t('web.importInfo')}</summary>
+            <p>{t('web.refreshed', { unchanged: source.unchanged, fresh: source.new_pages })}</p>
+          </details>
+        )}
+      </header>
       {source.error && <p className="form-error">{t('web.failed', { error: source.error })}</p>}
       {canEdit && (
         <>
           {again.isError && <LoadError error={again.error} />}
           {summarize.isError && <LoadError error={summarize.error} />}
-          <div className="edit-actions">
-            <Button variant="secondary" disabled={again.isPending} onClick={() => again.mutate()}>
-              {t('web.refresh')}
-            </Button>
-            <Button
-              variant="secondary"
-              disabled={summarize.isPending}
-              onClick={() => summarize.mutate()}
-            >
-              {t('web.summarize')}
-            </Button>
-          </div>
         </>
       )}
-      {!!source.summary_key && (
-        <details className="web-summary" onToggle={(event) => setReading(event.currentTarget.open)}>
-          <summary>{t('web.summary')}</summary>
-          {written.isError && <LoadError error={written.error} />}
-          {written.data && <ModelMarkdown text={written.data.markdown} />}
-        </details>
-      )}
+      {!!source.summary_key && <WebSummary projectId={projectId} source={source} />}
+      {!source.summary_key &&
+        (source.phase === 'summarizing' ? (
+          <DocumentLoading label={t('web.phase.summarizing')} />
+        ) : (
+          <div className="web-summary-empty">{t('web.summaryNotWritten')}</div>
+        ))}
     </div>
   );
 }

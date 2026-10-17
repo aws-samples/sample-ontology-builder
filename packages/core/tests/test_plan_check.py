@@ -3,7 +3,7 @@ the plan that breaks it; and every refusal code, made once."""
 
 import sys
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
@@ -12,6 +12,7 @@ from sqlglot import exp
 from core.knowledge.model import Filter as MetricFilter
 from core.query import refusals as refusal_table
 from core.query.firewall import Refused, guard_sql, source_columns
+from core.query.join_contract import JoinVerification
 from core.query.plan import compile_plan
 from core.query.plan.bound import Additivity
 from core.query.plan.check import (
@@ -1039,7 +1040,21 @@ def plan_refusals() -> set[str]:
     orders = "dw.orders"
     spec = lambda **f: QuerySpec(answerable=True, **f)  # noqa: E731
     condition = lambda op, value, col="amt": Condition(table=orders, column=col, op=op, value=value)  # noqa: E731
+    moved_join = SHOP.model_copy(deep=True)
+    moved_join.joins[0].verification = JoinVerification(
+        signature="outdated-comparison",
+        measured_at=datetime.now(UTC),
+    )
     return {
+        _refusal(
+            spec(
+                measures=[amount()],
+                dimensions=[
+                    Dimension(table="dw.users", column="guild_id", label="Guild"),
+                ],
+            ),
+            moved_join,
+        ),
         _refusal(QuerySpec(answerable=False, reason="모름")),
         # A time bucket beside its own column's raw value, read along (§2.3, oracle 5319).
         _refusal(

@@ -4,17 +4,17 @@ import type ko from '../ko/review';
 export default {
   batch: {
     interpretation: 'Analysis interpretation',
-    conflictShort: 'Conflicts with source definition',
+    conflictShort: 'Source meaning needs review',
     sameScopeShort: 'Matches current behavior',
     open: 'Review missing-value groups · {{groups}} groups / {{count}} columns',
     title: 'Missing-value markers — review by evidence',
     group: 'Evidence group',
     columns: '{{count}} columns',
-    note: 'Items share the same source, column meaning and source description. Check the evidence and each table; leave exceptions unselected.',
+    note: 'Groups follow an approved convention and its explicit scope. Review each column’s source evidence and select only the columns to include.',
     source: 'Source column description',
     noSource: 'No source description: this column is reviewed separately.',
     conflict:
-      'The source defines this marker as a code. It cannot be confirmed as missing. Reject the conflicting proposal or correct the source definition first.',
+      'The source assigns another meaning or its missing-value meaning is unresolved. Review the source evidence first. Rejecting a proposal does not confirm a valid code.',
     selectGroup: 'Select this group',
     clear: 'Clear selection',
     selected: '{{count}} selected',

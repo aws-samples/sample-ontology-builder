@@ -3,6 +3,7 @@ application.documents.document_store."""
 
 import builtins
 import contextlib
+import time
 from collections.abc import Iterator
 from typing import IO, Any
 
@@ -28,7 +29,8 @@ class DynamoDocumentRepository:
     """PK PROJECT#{project}, SK DOCUMENT#{id}; `extracted` is a counter beside the record."""
 
     def __init__(self, table_name: str) -> None:
-        self._table = boto3.resource("dynamodb").Table(table_name)
+        self._dynamo = boto3.resource("dynamodb")
+        self._table = self._dynamo.Table(table_name)
 
     def _key(self, project_id: str, document_id: str) -> dict[str, str]:
         prefix = "COLLECTION_DOCUMENT" if document_id.startswith("bundle-document-") else "DOCUMENT"
@@ -218,6 +220,30 @@ class DynamoDocumentRepository:
             Key=self._key(project_id, document_id), ConsistentRead=True
         ).get("Item")
         return self._read(item) if item and not item.get("withdrawn") else None
+
+    def get_many(self, project_id: str, ids: builtins.list[str]) -> builtins.list[Document]:
+        ids = list(dict.fromkeys(ids))
+        found: dict[str, Document] = {}
+        for start in range(0, len(ids), 100):
+            pending = {
+                self._table.name: {
+                    "Keys": [self._key(project_id, id) for id in ids[start : start + 100]],
+                    "ConsistentRead": True,
+                }
+            }
+            for attempt in range(8):
+                page = self._dynamo.batch_get_item(RequestItems=pending)
+                for item in page.get("Responses", {}).get(self._table.name, []):
+                    if not item.get("withdrawn"):
+                        document = self._read(item)
+                        found[document.id] = document
+                pending = page.get("UnprocessedKeys") or {}
+                if not pending:
+                    break
+                time.sleep(0.01 * 2**attempt)
+            if pending:
+                raise TimeoutError("Document page could not be read completely")
+        return [found[id] for id in ids if id in found]
 
     def list(self, project_id: str, *, standalone: bool = False) -> builtins.list[Document]:
         found = self._listed(project_id, "DOCUMENT#")

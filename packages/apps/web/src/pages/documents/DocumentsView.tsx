@@ -6,6 +6,8 @@ import {
   FileImage,
   FileText,
   FileVideo,
+  FolderOpen,
+  Globe,
   Plus,
   Presentation,
   Search,
@@ -24,14 +26,16 @@ import {
 } from '../../lib/documents';
 import { usePendingChanges } from '../source/usePendingReview';
 import { DocumentDetail } from './DocumentDetail';
-import { DocumentCollections } from './DocumentCollections';
-import { DocumentUploadDialog } from './DocumentUploadDialog';
+import { DocumentLoading } from './DocumentLoading';
+import { AddDocumentDialog, LibraryDocumentDialog } from './DocumentLibraryDialogs';
+import { useCollections, useWebSources } from './useDocumentLibrary';
+import { documentLibrary, type LibraryEntry } from '../../lib/document-library';
 import './documents.css';
 import { jobError } from '../../lib/jobs';
 import { keys } from '../../lib/query-keys';
 import { useRealtimeQuery } from '../../lib/useRealtime';
 import { liveInterval } from '../../lib/realtime';
-import { LoadError } from '../../components/LoadError';
+import { LoadError, isAbsent } from '../../components/LoadError';
 
 // Distinct uploads remain distinct even when their file names match.
 export const PAGE_SIZE = 20;
@@ -172,6 +176,8 @@ export function DocumentsView({
 }) {
   const { t } = useTranslation('documents');
   const documents = useDocuments(projectId);
+  const collections = useCollections(projectId);
+  const sites = useWebSources(projectId);
   const pending = usePendingChanges(projectId);
   // What each document proposed that no one has decided yet, counted by change.
   const proposals = (id: string) =>
@@ -181,20 +187,42 @@ export function DocumentsView({
   const [opened, setOpened] = useState<string | null>(initial);
   useEffect(() => onOpenedChange?.(opened !== null), [opened, onOpenedChange]);
   const [adding, setAdding] = useState(false);
+  const [openedRoot, setOpenedRoot] = useState<Exclude<LibraryEntry, { kind: 'file' }>>();
+  const [rootTab, setRootTab] = useState<'documents' | 'proposals'>('documents');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const [purpose, setPurpose] = useState<'all' | 'general' | 'connection'>('all');
   const words = search.trim().toLocaleLowerCase(locale());
-  const all = currentDocuments(documents.data ?? []);
+  const all = documentLibrary(
+    currentDocuments(documents.data ?? []),
+    collections.data?.collections ?? [],
+    sites.data?.sources ?? [],
+  );
   const groups = all.filter(
-    (doc) =>
-      (purpose === 'all' || doc.connection_material === (purpose === 'connection')) &&
-      [doc.name, ...(doc.connections ?? []).map((c) => c.source_name)]
+    (entry) =>
+      (purpose === 'all' ||
+        (entry.kind === 'file' ? entry.document.connection_material : false) ===
+          (purpose === 'connection')) &&
+      [
+        entry.name,
+        ...(entry.kind === 'file'
+          ? (entry.document.connections ?? []).map((c) => c.source_name)
+          : []),
+        ...(entry.kind === 'web' ? [entry.web.start_url] : []),
+      ]
         .join(' ')
         .toLocaleLowerCase(locale())
         .includes(words),
   );
-  const openedRecord = all.find((doc) => doc.id === opened);
+  const openedRecord = documents.data?.find((doc) => doc.id === opened);
+  const root =
+    (openedRoot &&
+      all.find((entry) => entry.kind === openedRoot.kind && entry.id === openedRoot.id)) ||
+    openedRoot;
+  const loading = documents.isPending || collections.isPending || sites.isPending;
+  const errors = [documents, collections, sites].filter(
+    (query) => query.isError && !isAbsent(query.error),
+  );
   const pages = Math.max(1, Math.ceil(groups.length / PAGE_SIZE));
   const at = Math.min(page, pages - 1);
   const shown = groups.slice(at * PAGE_SIZE, (at + 1) * PAGE_SIZE);
@@ -202,7 +230,6 @@ export function DocumentsView({
   return (
     <div className={`documents-stage${opened ? ' open' : ''}`}>
       <div className="documents-view">
-        <DocumentCollections key={projectId} projectId={projectId} canEdit={canEdit} />
         <div className="documents-toolbar">
           <label className="map-search">
             <Search size={15} aria-hidden="true" />
@@ -217,7 +244,9 @@ export function DocumentsView({
               }}
             />
           </label>
-          <span className="documents-count">{t('list.count', { count: groups.length })}</span>
+          {!loading && !errors.length && (
+            <span className="documents-count">{t('list.count', { count: groups.length })}</span>
+          )}
           {canEdit && (
             <Button onClick={() => setAdding(true)}>
               <Plus size={16} aria-hidden="true" />
@@ -240,28 +269,82 @@ export function DocumentsView({
             </button>
           ))}
         </div>
-        {documents.isPending ? (
-          <p className="page-status">{t('list.loading')}</p>
-        ) : documents.isError ? (
-          <LoadError error={documents.error} onRetry={() => void documents.refetch()} />
-        ) : all.length === 0 ? (
-          <p className="sources-empty-copy">{t('list.empty')}</p>
-        ) : groups.length === 0 ? (
-          <p className="sources-empty-copy">{t('list.noMatch')}</p>
-        ) : (
-          <ul className="document-list">
-            {shown.map((current) => (
-              <li key={current.id}>
-                <DocumentRow
-                  doc={current}
-                  onOpen={setOpened}
-                  proposals={proposals(current.id)}
-                  current={opened === current.id}
-                />
-              </li>
-            ))}
-          </ul>
-        )}
+        <div className="document-library-scroll">
+          {loading ? (
+            <DocumentLoading label={t('list.loading')} />
+          ) : errors.length ? (
+            errors.map((query, index) => (
+              <LoadError key={index} error={query.error} onRetry={() => void query.refetch()} />
+            ))
+          ) : all.length === 0 ? (
+            <p className="sources-empty-copy">{t('list.empty')}</p>
+          ) : groups.length === 0 ? (
+            <p className="sources-empty-copy">{t('list.noMatch')}</p>
+          ) : (
+            <ul className="document-list">
+              {shown.map((current) => (
+                <li key={current.id}>
+                  {current.kind === 'file' ? (
+                    <DocumentRow
+                      doc={current.document}
+                      onOpen={setOpened}
+                      proposals={proposals(current.id)}
+                      current={opened === current.id}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      className="document-row"
+                      onClick={() => {
+                        setRootTab('documents');
+                        setOpenedRoot(current);
+                      }}
+                    >
+                      {current.kind === 'web' ? (
+                        <Globe aria-hidden="true" />
+                      ) : (
+                        <FolderOpen aria-hidden="true" />
+                      )}
+                      <span className="document-row-name">
+                        <strong title={current.name}>{current.name}</strong>
+                        <small>
+                          {t(`library.${current.kind}`)}
+                          {current.collection &&
+                            ` · ${t(current.kind === 'web' ? 'library.pages' : 'library.files', {
+                              count:
+                                current.collection.documents || current.collection.import.total,
+                            })}`}
+                        </small>
+                      </span>
+                      <span className="document-row-state">
+                        <span className="document-status">
+                          {current.collection
+                            ? t(`collection.phase.${current.collection.import.phase}`)
+                            : current.kind === 'web'
+                              ? t(`web.phase.${current.web.phase}`)
+                              : ''}
+                        </span>
+                        <ChevronRight size={16} aria-hidden="true" />
+                      </span>
+                    </button>
+                  )}
+                  {current.kind !== 'file' && current.collection?.import.phase === 'review' && (
+                    <Button
+                      className="library-review-entry"
+                      variant="secondary"
+                      onClick={() => {
+                        setRootTab('proposals');
+                        setOpenedRoot(current);
+                      }}
+                    >
+                      {t('library.review')}
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
         {pages > 1 && (
           <nav className="documents-pager" aria-label={t('list.pages')}>
             <button
@@ -290,7 +373,17 @@ export function DocumentsView({
           </nav>
         )}
       </div>
-      <DocumentUploadDialog projectId={projectId} open={adding} onClose={() => setAdding(false)} />
+      {adding && <AddDocumentDialog projectId={projectId} onClose={() => setAdding(false)} />}
+      {root && root.kind !== 'file' && (
+        <LibraryDocumentDialog
+          key={root.id}
+          projectId={projectId}
+          entry={root}
+          initialTab={rootTab}
+          canEdit={canEdit}
+          onClose={() => setOpenedRoot(undefined)}
+        />
+      )}
       {opened && (
         <section className="documents-detail-panel" aria-label={t('list.panel')}>
           <DocumentDetail
