@@ -22,30 +22,14 @@
   버전의 결과를 문맥에 섞지 않는다. 공통 기준의 명시적 수동 검토는 관측 모드에서도 가능하며,
   기존 선택형 AutomationPolicy의 설정·검증 경계는 그대로 유지한다.
 
-## 기존 프로젝트 전환
+## 테스트 자료 재등록
 
-기존 스냅샷, 원본 분석 파일, case/candidate/decision ID와 사용자 결정을 덮어쓰지 않는다.
-단순 출처 등록 대기는 별도 분류 레코드로 표시한다. 분석 내역을 켜면 원래 항목을 계속 볼 수 있다.
-분명한 ‘공통 기준으로 채택하지 않음’은 출처 주장을 삭제하지 않는다. 불분명한 옛 거절은
-문서/원천 단위 차단으로 보존하며, 재분석으로 우회하지 않는다.
+현재는 테스트 환경이므로 기존 자료를 삭제한 뒤 다시 추가·분석하는 방식으로 적용한다.
+별도 전환 스크립트나 기존 자료 일괄 재분류 작업은 제공하지 않는다.
+API·분석 worker·answerer·MCP를 갱신한 뒤 새로 분석한 자료부터 자동 지식 게시 경로를 사용한다.
 
-기존 자료 전환은 배포 작업과 구분해서 실행한다. 기본값은 읽기 전용 계획이다.
-운영 설정/인증은 기존 `knoria_ops.py live-env` 또는 배포 환경을 사용한다.
-
-```sh
-mise exec -- uv run python scripts/source_knowledge_transition.py \
-  --project PROJECT_ID --limit 30 --out plan.json
-
-mise exec -- uv run python scripts/source_knowledge_transition.py \
-  --project PROJECT_ID --limit 30 --execute --out transition.json
-
-mise exec -- uv run python scripts/source_knowledge_transition.py \
-  --project PROJECT_ID --limit 30 --execute --resume transition.json --out transition-next.json
-```
-
-사례 분류를 먼저 끝내고 문서 색인을 진행한다. 보고서의 다음 위치와 완료 여부를 확인한다.
-복원에 실패한 원문은 성공한 것으로 집계하지 않는다. 활성 공통 버전이 동시에 바뀌면 다시
-그 버전을 기준으로 비교한다. 기존 v6의 연결 5개·지표 6개 검토는 이 기능으로 해결된 것이 아니다.
+정상적인 재분석에서 기존 결정·근거·버전을 보호하는 로직은 유지한다. 분명한 ‘공통 기준으로
+채택하지 않음’은 출처 주장을 삭제하지 않으며, 범위가 불분명한 거절을 재분석으로 우회하지 않는다.
 
 ## 측정 자료
 

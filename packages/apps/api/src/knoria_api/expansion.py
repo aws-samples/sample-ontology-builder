@@ -100,7 +100,7 @@ def cases(
     require_whole_data(projects, project_id, principal.sub)
     from concurrent.futures import ThreadPoolExecutor
 
-    from application.knowledge.registration_transition import classification
+    from application.knowledge.registration_review import classification
     from knoria_api.knowledge_evidence import service as evidence_service
 
     source_review = ExpansionEvidence(registry(request), evidence_service(request))
@@ -286,7 +286,7 @@ def prepare(
         rejection_scope=body.rejection_scope,
     )
     if body.action == "reject" and body.rejection_scope is None:
-        from application.knowledge.registration_transition import inspect_case
+        from application.knowledge.registration_review import inspect_case
 
         info = inspect_case(
             registry(request), project_id, registry(request).review(project_id, case_id)

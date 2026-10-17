@@ -279,38 +279,7 @@ def test_partial_collection_is_usable_and_cancelled_replacement_restores_previou
     assert restored["indexed"]["documents"] == 1
 
 
-def test_old_registration_is_reclassified_without_fabricating_approval_or_erasing_case_history(
-    store,
-):
-    from application.knowledge.registration_transition import classification, transition_cases
-    from core.knowledge.edit import ConceptAdd
-
-    doc, analysis, segments = data()
-    store.documents.put_new(doc)
-    registry = ExpansionRegistry(store.records, InMemoryArtifactStore())
-    candidate = registry.observe(
-        "p",
-        ConceptAdd(name="product", label="Product", source="document:doc"),
-        source_kind="document",
-        source_id="doc",
-        content_version="1",
-        locator="concept",
-        extractor="old",
-        run_id="old",
-        knowledge_version=0,
-        references=[],
-    )
-    before = registry.records.get("p", "CASE#" + candidate.case_id)
-    transition_cases(registry, "p", execute=True, source_store=store)
-    after = registry.records.get("p", "CASE#" + candidate.case_id)
-    assert before == after
-    assert classification(registry, "p", registry.review("p", candidate.case_id)) == "source"
-    assert registry.records.page("p", "DECISION#")[0] == []
-    store.publish(doc, analysis, segments)
-    assert store.page("p")["has_usable_knowledge"]
-
-
-def test_legacy_rejection_cannot_be_bypassed_by_reanalysis_before_transition(store):
+def test_legacy_rejection_cannot_be_bypassed_by_reanalysis(store):
     from core.knowledge.edit import ConceptAdd
 
     doc, analysis, segments = data()
