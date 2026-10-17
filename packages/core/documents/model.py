@@ -62,6 +62,8 @@ class DocumentSource(BaseModel):
     metadata: dict[str, str] = {}
     referenced_media: bool = False
     inputs: list[str] = []
+    # Server-owned source lineage, collected once when preparing an import.
+    previous_document_ids: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     # How the document is read, when the server that wrote its file said so: a web
     # page's tier (core.web.tiers; C and D by code, A and B each by its tier's model).
     # Never taken from a file's own metadata: a folder's names mean nothing by themselves.

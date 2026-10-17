@@ -55,10 +55,16 @@ def describe(document: dict[str, Any]) -> dict[str, Any]:
             "uploaded_at",
             "concepts",
             "source",
+            "claims_withheld",
         )
     } | {
         "summary": str(document.get("summary", ""))[:3000],
         "source_revision": revision(document),
+        "publication_revision": (
+            version_revision(document, document["analysis_version"])
+            if document.get("analysis_version") is not None
+            else None
+        ),
         "failed_batches": len(document.get("failed_batches") or {}),
         "original_family": source_family(str(document.get("sha256") or "")),
     }
@@ -101,7 +107,9 @@ def location(part: dict[str, Any]) -> dict[str, Any]:
 
 
 async def listed(api: Api, project_id: str, query: str, offset: int, limit: int) -> dict[str, Any]:
-    documents = (await api.get(project_path(project_id) + "/documents"))["documents"]
+    documents = (await api.get(project_path(project_id) + "/documents", {"purpose": "answer"}))[
+        "documents"
+    ]
     words = query.strip().casefold()
     matching = [
         doc
@@ -156,12 +164,15 @@ async def evidence(
         raise ToolError("This document is being reanalyzed. Read its evidence after it finishes.")
     if analysis_version is None and index >= int(document.get("segments") or 0):
         raise ToolError("This document segment does not exist.")
+    selected_version = (
+        analysis_version if analysis_version is not None else document.get("analysis_version")
+    )
     page = await api.get(
         path + "/segments",
         {
             "start": index,
             "limit": 1,
-            **({"version": analysis_version} if analysis_version is not None else {}),
+            **({"version": selected_version} if selected_version is not None else {}),
         },
     )
     parts = page.get("segments") or []
@@ -248,6 +259,8 @@ async def semantic_search(
             raise ToolError("A document changed during search; restart the search.")
         stamp = version_revision(doc, version)
         hit["source_revision"] = stamp
+        hit["publication_revision"] = stamp
+        hit["claims_withheld"] = bool(doc.get("claims_withheld"))
         hit["source"] = doc.get("source")
         hit["original_family"] = describe(doc)["original_family"]
         hit["uri"] = version_uri(project_id, id, version, stamp, hit["evidence"]["segment"])
@@ -323,7 +336,9 @@ async def search(
     if document_id:
         documents = [await readable(api, doc_path(project_id, document_id))]
     else:
-        documents = (await api.get(project_path(project_id) + "/documents"))["documents"]
+        documents = (await api.get(project_path(project_id) + "/documents", {"purpose": "answer"}))[
+            "documents"
+        ]
     documents = sorted(documents, key=lambda doc: doc["id"])
     identity = hashlib.sha256(
         json.dumps(
@@ -364,6 +379,11 @@ async def search(
             {
                 "start": index,
                 "limit": min(SEGMENT_BATCH, SCAN_SEGMENTS - scanned),
+                **(
+                    {"version": doc["analysis_version"]}
+                    if doc.get("analysis_version") is not None
+                    else {}
+                ),
             },
         )
         parts = page.get("segments") or []
@@ -390,6 +410,7 @@ async def search(
                         "document_id": doc["id"],
                         "analysis_version": doc.get("analysis_version"),
                         "document_name": doc["name"],
+                        "claims_withheld": bool(doc.get("claims_withheld")),
                         "document_status": doc.get("status"),
                         "location": location(part),
                         "quote": text[begin:end],
@@ -398,6 +419,11 @@ async def search(
                         "match_start": match.start(),
                         "match_end": match.end(),
                         "source_revision": stamp,
+                        "publication_revision": (
+                            version_revision(doc, doc["analysis_version"])
+                            if doc.get("analysis_version") is not None
+                            else None
+                        ),
                         "uri": uri(project_id, doc["id"], stamp, part["index"]),
                         "read_with": {
                             "project_id": project_id,

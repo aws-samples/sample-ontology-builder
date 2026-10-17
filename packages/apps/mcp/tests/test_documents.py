@@ -228,3 +228,78 @@ def test_semantic_search_stays_with_the_api_project_and_whole_data_permissions(a
         run(api_app, lambda api: semantic_search(api, "alpha", "refund", None, 5, ""), user)
     assert refused.value.status == (404 if user == "bob" else 403)
     assert memory.queries == []
+
+
+def test_reanalysis_reads_published_body_in_search_and_followup_evidence(api_app):
+    from core.documents.model import DocumentPublication
+
+    doc = api_app.state.documents.get("alpha", "policy")
+    files = api_app.state.document_files
+    text = {1: "Annual license costs 10 USD.", 2: "Annual license costs 900 USD."}
+    for version, content in text.items():
+        save_segment(
+            files, "alpha", doc.id, Segment(index=0, kind="section", text=content), version
+        )
+        files.put_json(
+            outline_key("alpha", doc.id, version),
+            Outline(
+                document_id=doc.id, items=[OutlineItem(index=0, kind="section", title="Price")]
+            ).model_dump_json(),
+        )
+        save_analysis(
+            files,
+            DocumentAnalysis(
+                project_id="alpha",
+                document_id=doc.id,
+                version=version,
+                content_version=version,
+                created_at=datetime.now(UTC),
+                model="test",
+                prompt_version="test",
+            ),
+        )
+    api_app.state.documents.put(
+        doc.model_copy(
+            update={
+                "status": "processing",
+                "content_version": 2,
+                "processing_version": 2,
+                "previous_publication": DocumentPublication(
+                    analysis_version=1,
+                    content_version=1,
+                    segments=1,
+                    sha256=doc.sha256,
+                    file_version=doc.file_version,
+                ),
+            }
+        )
+    )
+    found = run(api_app, lambda api: search(api, "alpha", "Annual license", doc.id, 10, ""))
+    [hit] = found["matches"]
+    assert hit["analysis_version"] == 1
+    assert hit["quote"] == text[1]
+    for stamp in ("", hit["source_revision"]):
+        result = run(
+            api_app, lambda api, stamp=stamp: evidence(api, "alpha", doc.id, 0, 0, 1000, stamp)
+        )
+        assert result["text"] == text[1]
+        assert result["document"]["analysis_version"] == 1
+        assert result["uri"] == hit["uri"]
+
+
+def test_answer_list_withholds_rejected_extraction_but_preserves_original_evidence(api_app):
+    doc = api_app.state.documents.get("alpha", "policy")
+    doc = doc.model_copy(
+        update={"summary": "REJECTED_SUMMARY", "concepts": {"REJECTED_CONCEPT": 1}}
+    )
+    api_app.state.documents.put(doc)
+    api_app.state.source_knowledge.block(doc, "old-case", "source.legacy_rejection_scope_unknown")
+    result = run(api_app, lambda api: listed(api, "alpha", "", 0, 20))
+    described = next(d for d in result["documents"] if d["id"] == doc.id)
+    assert described["summary"] == ""
+    assert described["concepts"] == {}
+    assert described["claims_withheld"]
+    assert run(api_app, lambda api: listed(api, "alpha", "REJECTED", 0, 20))["total"] == 0
+    result = run(api_app, lambda api: evidence(api, "alpha", doc.id, 0, 0, 1000, ""))
+    assert result["text"]
+    assert result["document"]["claims_withheld"]

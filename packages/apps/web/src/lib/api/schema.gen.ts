@@ -5923,6 +5923,8 @@ export interface components {
              * @default []
              */
             inputs: string[];
+            /** Previous Document Ids */
+            previous_document_ids?: string[];
             /**
              * Reading
              * @default
@@ -16950,6 +16952,7 @@ export interface operations {
         parameters: {
             query?: {
                 standalone?: boolean;
+                purpose?: "inspect" | "answer";
             };
             header?: never;
             path: {

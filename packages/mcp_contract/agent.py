@@ -208,6 +208,8 @@ class ModelTools:
                             isinstance(version, int) or isinstance(revision, str)
                         ):
                             found[id] = {
+                                "claims_withheld": bool(value.get("claims_withheld")),
+                                "publication_revision": value.get("publication_revision"),
                                 **(
                                     {"analysis_version": version}
                                     if isinstance(version, int)
@@ -231,8 +233,9 @@ class ModelTools:
                                 )
                                 else "document",
                             }
-                        for item in value.values():
-                            scan(item)
+                        for key, item in value.items():
+                            if key != "read_with":
+                                scan(item)
                     elif isinstance(value, list):
                         for item in value:
                             scan(item)

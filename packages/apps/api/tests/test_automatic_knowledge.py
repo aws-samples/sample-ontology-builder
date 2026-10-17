@@ -130,3 +130,140 @@ def test_priority_decisions_do_not_hide_independent_risks_and_deferral_is_shared
     )
     other = snapshot("another", exclusions=100)
     assert snapshot_decisions(other)[0]["basis"] != snapshot_decisions(known)[0]["basis"]
+
+
+def test_exclusion_scope_change_tracks_the_actual_sql_and_decision_basis():
+    from core.knowledge.edit import apply_changes
+    from core.query.plan import compile_plan
+    from core.tests.test_exclusion_scope_row import ANALYSED, COUNT, ROW
+
+    known = ANALYSED.model_copy(deep=True)
+    column = known.table("dw.users").columns[1]
+    column.proposed_exclusion_scope = "row"
+    assert compile_plan(known, COUNT).sql != compile_plan(apply_changes(known, [ROW]), COUNT).sql
+    [decision] = snapshot_decisions(known)
+    assert decision["id"] == "exclusion_scope:dw.users.test_yn"
+    column.proposed_exclusion_scope = "entity"
+    assert snapshot_decisions(known) == []
+    column.excludes_rows_when = None
+    column.proposed_exclusion = "Y"
+    entity_basis = snapshot_decisions(known)[0]["basis"]
+    column.proposed_exclusion_scope = "row"
+    assert snapshot_decisions(known)[0]["basis"] != entity_basis
+
+
+def test_rejected_metric_does_not_resurface_as_a_registry_decision(app):
+    from application.knowledge.expansion_intake import ExpansionIntake
+    from core.knowledge.edit import ProposalReject, apply_changes
+    from core.knowledge.model import MetricKnowledge
+    from knoria_api.knowledge_decisions import all_decisions
+
+    known = snapshot("p")
+    known.metrics = [
+        MetricKnowledge(
+            id="db.users.revenue",
+            table="db.users",
+            name="revenue",
+            label="Revenue",
+            aggregation="sum",
+            target_column="amount",
+            time_column=None,
+        )
+    ]
+    known = _scoped(app, known)
+    known.metrics[0].proposed = known.metrics[0].model_copy(update={"aggregation": "avg"})
+    publish_version(
+        app.state.artifacts,
+        app.state.knowledge,
+        known,
+        origin="test",
+        applied="approved",
+        replaces=None,
+    )
+    intake = ExpansionIntake(
+        app.state.expansion_registry,
+        mode="review",
+        identifiers=app.state.identifiers,
+        knowledge=app.state.knowledge,
+    )
+    intake.analysis(known, "first", "source")
+    assert len(all_decisions(app.state, "p")[0]) == 1
+    rejected = apply_changes(known, [ProposalReject(metric=known.metrics[0].id)])
+    rejected.version = 2
+    publish_version(
+        app.state.artifacts,
+        app.state.knowledge,
+        rejected,
+        origin="reject",
+        applied="approved",
+        replaces=1,
+    )
+    assert all_decisions(app.state, "p")[0] == []
+    known.version = 3
+    assert intake.analysis(known, "repeat", "source") == []
+    assert all_decisions(app.state, "p")[0] == []
+    # A genuinely different computation remains reviewable.
+    known.metrics[0].proposed.aggregation = "count"
+    assert intake.analysis(known, "different", "source")
+    assert len(all_decisions(app.state, "p")[0]) == 1
+
+
+def test_metric_wording_changes_do_not_create_calculation_decisions(app):
+    from application.knowledge.expansion_intake import ExpansionIntake
+    from core.knowledge.model import MetricKnowledge
+    from knoria_api.knowledge_decisions import all_decisions
+
+    known = snapshot("p")
+    known.metrics = [
+        MetricKnowledge(
+            id="db.users.revenue",
+            table="db.users",
+            name="revenue",
+            label="Revenue",
+            aggregation="sum",
+            target_column="amount",
+            time_column=None,
+        )
+    ]
+    known = _scoped(app, known)
+    publish_version(
+        app.state.artifacts,
+        app.state.knowledge,
+        known,
+        origin="test",
+        applied="approved",
+        replaces=None,
+    )
+    updated = known.model_copy(deep=True)
+    updated.version = 2
+    updated.metrics[0].label = "Total revenue"
+    updated.metrics[0].description = "Amount collected"
+    updated.metrics[0].synonyms = ["Receipts"]
+    intake = ExpansionIntake(
+        app.state.expansion_registry,
+        mode="review",
+        identifiers=app.state.identifiers,
+        knowledge=app.state.knowledge,
+    )
+    assert intake.analysis(updated, "wording", "source") == []
+    assert all_decisions(app.state, "p")[0] == []
+
+
+def _scoped(app, known):
+    from core.knowledge.identifier_references import remap_references
+    from core.knowledge.identifiers import FIRST_VERSION_SCOPED
+
+    known = remap_references(
+        known,
+        {
+            t.id: app.state.identifiers.table(known.project_id, t.source_id, t.database, t.name).id
+            for t in known.tables
+        },
+    )
+    return known.model_copy(
+        update={
+            "identifier_format": "scoped-v1",
+            "schema_version": 3,
+            "identifier_manifest": FIRST_VERSION_SCOPED,
+        }
+    )

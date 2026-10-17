@@ -8640,6 +8640,20 @@
        "default": false,
        "title": "Standalone"
       }
+     },
+     {
+      "name": "purpose",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "inspect",
+        "answer"
+       ],
+       "type": "string",
+       "default": "inspect",
+       "title": "Purpose"
+      }
      }
     ],
     "responses": {
@@ -17368,6 +17382,13 @@
       "type": "array",
       "title": "Inputs",
       "default": []
+     },
+     "previous_document_ids": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Previous Document Ids"
      },
      "reading": {
       "type": "string",

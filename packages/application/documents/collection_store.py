@@ -138,7 +138,10 @@ class VisibleDocuments:
                 document.analysis_version is not None
                 and head.pending_import == document.source.import_id
                 and (item := self.collections.get_import(project_id, head.pending_import))
-                and item.phase in {"analyzing", "review"}
+                and (
+                    item.phase in {"analyzing", "review"}
+                    or (item.phase == "failed" and not head.active_import)
+                )
             )
             if not active and not pending:
                 return None
@@ -161,7 +164,10 @@ class VisibleDocuments:
             for head in heads
             if head.pending_import
             and (item := self.collections.get_import(project_id, head.pending_import))
-            and item.phase in {"analyzing", "review"}
+            and (
+                item.phase in {"analyzing", "review"}
+                or (item.phase == "failed" and not head.active_import)
+            )
         }
         chosen = {}
         for document in self.documents.list(project_id, standalone=standalone):

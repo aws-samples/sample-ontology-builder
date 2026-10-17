@@ -1281,10 +1281,9 @@ def test_document_chat_answers_before_any_database_or_knowledge_version(
     events = run(app, routing, project, received["turn"]["id"])
     assert events[-1]["type"] == "done"
     turn = app.state.agent_service.get(project, received["turn"]["id"], "alice")
-    assert turn.status == "completed"
+    assert turn.status == ("failed" if changed_source else "completed")
     assert [call.name for call in turn.calls] == [
         "search_documents",
-        *(["get_document_knowledge"] if changed_source else []),
     ]
     assert text in json.dumps(routing.requests[1]["messages"])
     assert turn.knowledge_version is None
@@ -1292,7 +1291,9 @@ def test_document_chat_answers_before_any_database_or_knowledge_version(
     if changed_source:
         context = json.dumps(routing.requests[-1]["messages"])
         assert "NEW_VERSION_MUST_NOT_ENTER_CONTEXT" not in context
-        assert "source.revision_changed" in context
+        assert turn.text == ""
+        assert "바뀌었습니다" in turn.error
+        assert len(routing.requests) == 2
 
 
 def test_collection_tables_are_available_to_chat_and_calculate_from_original_rows(
@@ -1394,3 +1395,79 @@ def test_interface_language_is_pinned_per_turn_and_cannot_change_on_idempotent_r
         },
     )
     assert invalid.status_code == 422
+
+
+@pytest.mark.parametrize("action", ["delete", "block", "reanalyze"])
+@pytest.mark.parametrize("streaming", [False, True])
+def test_source_withdrawal_during_final_model_response_prevents_answer_publication(
+    app, client, as_user, action, streaming
+):
+    from datetime import UTC, datetime
+
+    from core.documents.model import Document
+
+    project = client.post(
+        "/projects", json={"name": "Source withdrawal"}, headers=as_user("alice")
+    ).json()["id"]
+    app.state.document_chat = True
+    document = Document(
+        id="withdrawn-source",
+        project_id=project,
+        name="price.md",
+        media_type="text/markdown",
+        uploaded_by="alice",
+        uploaded_at=datetime.now(UTC),
+        status="analyzed",
+        analysis_version=1,
+        segments=1,
+        summary="License costs 10 USD.",
+    )
+    app.state.documents.put(document)
+
+    class Removing(Model):
+        async def complete(self, *args):
+            if len(self.requests) == 1:
+                if action == "delete":
+                    response = client.delete(
+                        f"/projects/{project}/documents/{document.id}", headers=as_user("alice")
+                    )
+                    assert response.status_code == 204
+                elif action == "block":
+                    app.state.source_knowledge.block(document, "rejected", "extraction withdrawn")
+                else:
+                    app.state.documents.put(
+                        document.model_copy(
+                            update={
+                                "status": "processing",
+                                "content_version": 2,
+                                "started_at": datetime.now(UTC),
+                                "previous_publication": document.publication(),
+                            }
+                        )
+                    )
+            return await super().complete(*args)
+
+    class StreamingRemoving(Removing):
+        async def stream(self, model_id, messages, tools, output_tokens, text):
+            reply = await self.complete(model_id, messages, tools, output_tokens)
+            for block in reply.content:
+                if "text" in block:
+                    await text(block["text"])
+            return reply
+
+    routing = (StreamingRemoving if streaming else Removing)(
+        tool("list_documents", {}), ModelReply([{"text": "License costs 10 USD."}])
+    )
+    received = create(client, as_user, project, question="What is the price?")
+    events = run(app, routing, project, received["turn"]["id"])
+    turn = app.state.agent_service.get(project, received["turn"]["id"], "alice")
+    assert document.id in turn.source_revisions
+    if action == "reanalyze":
+        assert turn.status == "completed"
+        assert turn.text == "License costs 10 USD."
+        return
+    assert turn.status == "failed"
+    assert turn.text == turn.draft == ""
+    assert "자료" in turn.error
+    assert events[-1]["type"] == "done"
+    assert "License costs 10 USD." not in json.dumps(events)

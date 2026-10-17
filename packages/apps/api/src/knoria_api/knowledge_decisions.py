@@ -7,9 +7,11 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from application.knowledge.expansion_basis import metric_decision_needed
 from application.knowledge.expansion_store import Row
 from application.knowledge.knowledge_store import KnowledgeVersion, load_snapshot
 from application.projects.access import Role, require_whole_data
+from core.knowledge.edit import MetricAdd
 from core.knowledge.proposal_identity import fingerprint
 from core.knowledge.registration import snapshot_decisions
 from knoria_api.auth import CurrentPrincipal
@@ -25,7 +27,8 @@ def all_decisions(
     state: Any, project_id: str
 ) -> tuple[list[dict[str, Any]], KnowledgeVersion | None]:
     active: KnowledgeVersion | None = state.knowledge.active(project_id)
-    items = snapshot_decisions(load_snapshot(state.artifacts, active)) if active else []
+    snapshot = load_snapshot(state.artifacts, active) if active else None
+    items = snapshot_decisions(snapshot) if snapshot else []
     represented = {item["id"] for item in items}
     after = ""
     while True:
@@ -41,6 +44,25 @@ def all_decisions(
                 return None
             if set(need["affected"]) & represented:
                 return None
+            if snapshot is not None and case.kind == "metric.add":
+                cursor = ""
+                needed = False
+                while True:
+                    candidates, following = state.expansion_registry.candidates(
+                        project_id, case_id, cursor
+                    )
+                    for candidate in candidates:
+                        if candidate.status != "open":
+                            continue
+                        change = MetricAdd.model_validate_json(
+                            state.artifacts.get_json(candidate.payload_key)
+                        )
+                        needed |= metric_decision_needed(change, snapshot)
+                    if needed or following is None:
+                        break
+                    cursor = following
+                if not needed:
+                    return None
             return {
                 "id": case_id,
                 "title": need["question"],

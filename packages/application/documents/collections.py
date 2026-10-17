@@ -140,7 +140,7 @@ class Collections:
                     update={"phase": "failed", "error": "자료 처리 제한 시간을 넘었습니다."}
                 )
             try:
-                return self.records.put_import(
+                failed = self.records.put_import(
                     found.model_copy(
                         update={
                             "phase": "failed",
@@ -152,6 +152,9 @@ class Collections:
                     ),
                     found.version,
                 )
+                if self.source_knowledge is not None:
+                    self.source_knowledge.reconcile_collection(project, found.collection_id)
+                return failed
             except CollectionChanged:
                 return self.imported(project, id)
         return found
@@ -369,9 +372,15 @@ class Collections:
                 u["path"]: u
                 for u in self.manifest(self.imported(item.project_id, head.active_import))["units"]
             }
-        active = {
-            d.id: d for d in self.documents.list(item.project_id) if d.id in set(head.document_ids)
-        }
+        documents = self.documents.list(item.project_id)
+        active_ids = set(head.document_ids)
+        active = {d.id: d for d in documents if d.id in active_ids}
+        lineage = {}
+        for document in documents:
+            if document.source and document.source.collection_id == head.id:
+                lineage.setdefault(document.source.path, set()).update(
+                    [document.id, *document.source.previous_document_ids]
+                )
         previous = {path: unit for path, unit in previous.items() if unit["document_id"] in active}
         for document in active.values():
             if document.source:
@@ -406,6 +415,7 @@ class Collections:
                     metadata=unit.metadata,
                     referenced_media=unit.referenced_media,
                     inputs=[unit.path],
+                    previous_document_ids=sorted(lineage.get(unit.path, set()) - {id}),
                     reading=reading_of(item, unit.metadata),
                 )
                 document = Document(
@@ -425,6 +435,20 @@ class Collections:
                 self.documents.put_new(
                     document.model_copy(update={"file_version": kept.version if kept else None})
                 )
+            elif old.source:
+                updated = old.model_copy(
+                    update={
+                        "source": old.source.model_copy(
+                            update={
+                                "previous_document_ids": sorted(
+                                    lineage.get(unit.path, set()) - {id}
+                                )
+                            }
+                        )
+                    }
+                )
+                if self.documents.put_if_current(updated) and self.source_knowledge is not None:
+                    self.source_knowledge._legacy_rejection(updated)
             return {
                 "path": unit.path,
                 "document_id": id,
@@ -634,6 +658,7 @@ class Collections:
     def finish(self, event: dict) -> dict:
         head, item = self._current(event)
         if item.phase == "review" and head.active_import == item.id:
+            self._restore_graphs(head)
             return {"done": True, "documents": len(head.document_ids)}
         if item.phase != "analyzing":
             raise CollectionChanged("Import analysis has ended")
@@ -706,6 +731,7 @@ class Collections:
             head.version,
         )
         self.records.put_import(item.model_copy(update={"phase": "review"}), item.version)
+        self._restore_graphs(head)
         if self.changes:
             for change in self.changes.pending(item.project_id):
                 if (
@@ -733,6 +759,34 @@ class Collections:
                         self.changes.release(item.project_id, change.id, claim)
         self.retire(head)
         return {"done": True, "documents": len(accepted)}
+
+    def _restore_graphs(self, head) -> None:
+        if self.source_knowledge is None:
+            return
+        from application.documents.source_knowledge import PREFIX, unit
+
+        # Reused retired documents have vectors restored without model analysis.
+        # Repair only missing manifests; normal completion does no content reads.
+        manifests = {}
+        cursor = ""
+        while True:
+            rows, following = self.source_knowledge.records.page(
+                head.project_id, PREFIX, 100, cursor
+            )
+            manifests.update(
+                (row.key, row.data) for row in rows if row.data.get("collection_id") == head.id
+            )
+            if following is None:
+                break
+            cursor = following
+        for document in self.documents.get_many(head.project_id, head.document_ids):
+            manifest = manifests.get(PREFIX + unit(document))
+            if (
+                manifest is None
+                or manifest["document_id"] != document.id
+                or manifest["analysis_version"] != document.analysis_version
+            ):
+                self.source_knowledge.reindex(document)
 
     def retire(self, head: Collection) -> int:
         """Deletes the vectors of every document of the collection it no longer has: a
@@ -797,6 +851,8 @@ class Collections:
             item.version,
         )
         self._unqueue(item)
+        if self.source_knowledge is not None:
+            self.source_knowledge.reconcile_collection(item.project_id, item.collection_id)
         return {"failed": True}
 
     def _unqueue(self, item: CollectionImport) -> None:

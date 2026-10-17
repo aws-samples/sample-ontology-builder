@@ -238,8 +238,10 @@ class AgentLoop:
         model: AgentModel,
         tools: AgentTools,
         changed: Callable[[AgentTurn], Awaitable[None]] | None = None,
+        validate_sources: Callable[[AgentTurn], Awaitable[None]] | None = None,
     ) -> None:
         self.service, self.model, self.tools, self.changed = service, model, tools, changed
+        self.validate_sources = validate_sources
 
     async def checkpoint(self, turn: AgentTurn) -> None:
         await asyncio.to_thread(self.service.save, turn)
@@ -295,6 +297,8 @@ class AgentLoop:
         active = await asyncio.to_thread(self.service.knowledge.active, turn.project_id)
         if (active.version if active else None) != turn.knowledge_version:
             raise Refused(409, "지식 버전이 바뀌었습니다. 새 질문에서 다시 확인해 주세요.")
+        if self.validate_sources:
+            await self.validate_sources(turn)
 
     async def run(self, turn: AgentTurn) -> None:
         try:
@@ -393,6 +397,7 @@ class AgentLoop:
                     turn.reply_applied = True
                     call.result = None
                     await self.checkpoint(turn)
+                await self.check(turn)
                 if turn.messages[-1]["role"] == "assistant" and not await self._tools(turn):
                     break
                 await self.check(turn)
@@ -459,6 +464,7 @@ class AgentLoop:
                         call.question_id = turn.question_id_for(call.id)
                     turn.calls.append(call)
                 await self.checkpoint(turn)
+            await self.check(turn)
             turn.status = "completed"
         except StopTurn:
             turn.status, turn.text = "cancelled", ""
@@ -476,6 +482,7 @@ class AgentLoop:
             turn.status, turn.error = "failed", "에이전트 실행을 완료하지 못했습니다."
         finally:
             if turn.status in {"failed", "cancelled"}:
+                turn.text = ""
                 await asyncio.to_thread(self.service.cancel_children, turn)
             if turn.status in {"completed", "failed", "cancelled"}:
                 turn.draft = ""
