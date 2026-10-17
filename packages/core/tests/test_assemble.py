@@ -238,3 +238,66 @@ def test_the_model_reads_a_few_valued_columns_rare_values_beside_its_frequent_on
     assert (summary["frequent_values"], summary["rare_values"]) == (["0"], ["1"])
     assert "rare_values" not in _value_summary(column("other", ["a"]), 20)
     assert profiled_values({"new_user_flag": flag}, "new_user_flag") == {"0", "1"}
+
+
+def test_a_wide_source_is_assembled_measuring_each_column_once(monkeypatch):
+    """A publish assembles the knowledge again every round, before any read: its cost is
+    the round's fixed cost. 231 tables with long sampled value lists (a customer's JSON
+    source, 2026-10-17) took 15 minutes of each round while each value of a column measured
+    the column's no-value marker again; once a column, it is linear in the values."""
+    from datetime import UTC, datetime
+
+    from core.analysis.interpret import InterpretationResult, TableInterpretation
+    from core.knowledge import assemble as assembling
+    from core.sources.catalog import Catalog, Column, Table
+
+    values = 200
+    tables, profiles, interpretations = [], {}, {}
+    for t in range(231):
+        names = ["id", "name", "kind", *(f"field_{c}" for c in range(9))]
+        profile = TableProfile(
+            database="db",
+            table=f"t{t}",
+            status="profiled",
+            columns=[
+                column(n, [f"{n}-{i}" if n != "kind" else f"k{i % 7}" for i in range(values)])
+                for n in names
+            ],
+        )
+        profiles[f"db.t{t}"] = profile
+        tables.append(
+            Table(
+                database="db", name=f"t{t}", columns=[Column(name=n, type="string") for n in names]
+            )
+        )
+        interpretations[f"db.t{t}"] = InterpretationResult(
+            database="db",
+            table=f"t{t}",
+            status="interpreted",
+            interpretation=TableInterpretation(
+                description="d",
+                role="dimension",
+                grain="g",
+                grain_columns=["id"],
+                concepts=[],
+                columns=[],
+            ),
+        )
+    measured = []
+    real = assembling.no_value_marker
+    monkeypatch.setattr(assembling, "no_value_marker", lambda c: measured.append(c.name) or real(c))
+    knowledge = assembling.assemble(
+        project_id="p",
+        version=1,
+        source_id="s",
+        run_id="r",
+        catalog=Catalog(captured_at=datetime.now(UTC), databases=["db"], tables=tables),
+        profiles=profiles,
+        relationships=[],
+        interpretations=interpretations,
+    )
+    assert len(knowledge.tables) == 231
+    columns = sum(len(p.columns) for p in profiles.values())
+    # Each column's marker: for its proposal, and once for each key it may name: never
+    # once a sampled value (that was 200 times a column here).
+    assert len(measured) <= 3 * columns
