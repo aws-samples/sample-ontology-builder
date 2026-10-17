@@ -1,5 +1,11 @@
 import { expect, test } from '@playwright/test';
-import { showcase, showcaseChanges } from './showcase';
+import {
+  changeDecision,
+  routeDecisions,
+  showcase,
+  showcaseChanges,
+  showcaseReviewDecisions,
+} from './showcase';
 
 const NAME = 'e2e pending review layout';
 let id = '';
@@ -7,18 +13,16 @@ test.beforeEach(async ({ page, request }) => {
   const made = await request.post('/api/projects', { data: { name: NAME, description: '' } });
   id = (await made.json()).id;
   await showcase(page, id, { review: true });
+  const changes = Array.from({ length: 40 }, (_, index) => ({
+    ...showcaseChanges[0],
+    id: `cs-${index}`,
+    title: `Document term ${index + 1}`,
+    evidence_by_change: { '0': ['document:doc-1#analysis-1/segment-1'] },
+  }));
   await page.route(`**/api/projects/${id}/knowledge/changes?**`, (route) =>
-    route.fulfill({
-      json: {
-        changes: Array.from({ length: 40 }, (_, index) => ({
-          ...showcaseChanges[0],
-          id: `cs-${index}`,
-          title: `Document term ${index + 1}`,
-          evidence_by_change: { '0': ['document:doc-1#analysis-1/segment-1'] },
-        })),
-      },
-    }),
+    route.fulfill({ json: { changes } }),
   );
+  await routeDecisions(page, id, [...changes.map(changeDecision), ...showcaseReviewDecisions]);
   await page.route(`**/api/projects/${id}/documents/doc-1**`, (route) => {
     const url = new URL(route.request().url());
     const location = { kind: 'section', page: null, start_s: null, end_s: null };
@@ -77,8 +81,12 @@ for (const width of [1440, 390]) {
     await page.goto(`/projects/${id}`);
     if (width <= 1100) await page.locator('.deck-fold').click();
     await page
-      .locator('.deck-check-list')
-      .getByRole('button', { name: /^검토 대기 제안/ })
+      .getByRole('region', { name: '우선 결정' })
+      .getByRole('button', { name: 'Document term 1', exact: true })
+      .click();
+    await page
+      .getByRole('dialog', { name: '전체 결정' })
+      .getByRole('button', { name: '변경 내용과 영향 검토' })
       .click();
     const dialog = page.getByRole('dialog', { name: '검토 대기 제안', exact: true });
     await expect(dialog.getByRole('combobox', { name: '모든 변경' })).toBeVisible();

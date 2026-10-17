@@ -1,5 +1,11 @@
 import { expect, test } from '@playwright/test';
-import { showcase, showcaseSnapshot, knowledgePage } from './showcase';
+import {
+  showcase,
+  showcaseSnapshot,
+  knowledgePage,
+  metricDecision,
+  routeDecisions,
+} from './showcase';
 
 for (const width of [1440, 390]) {
   test(`source evidence groups keep exceptions and scroll within the review at ${width}px`, async ({
@@ -45,6 +51,27 @@ for (const width of [1440, 390]) {
           },
         ],
       }));
+      // The 30 `_` markers are observations, a decision to no one (f88fba4b). What opens the
+      // analysis's window is a real one: visitors counted by a different column.
+      const metrics = showcaseSnapshot.metrics.map((m) =>
+        m.id === 'shop.sessions:visitors'
+          ? { ...m, proposed: { ...m, proposed: null, target_column: 'id', aggregation: 'count' } }
+          : m,
+      );
+      await routeDecisions(page, id, [
+        metricDecision({ id: 'shop.sessions:visitors', label: 'Visitors', table: 'shop.sessions' }),
+      ]);
+      const openReview = async () => {
+        if (width < 640) await page.locator('.deck-fold').click();
+        await page
+          .getByRole('region', { name: '우선 결정' })
+          .getByRole('button', { name: 'Visitors: 계산 기준' })
+          .click();
+        await page
+          .getByRole('dialog', { name: '전체 결정' })
+          .getByRole('button', { name: '변경 내용과 영향 검토' })
+          .click();
+      };
       await page.route(`**/api/projects/${id}/knowledge/pages`, (route) =>
         route.fulfill(
           knowledgePage({
@@ -60,6 +87,7 @@ for (const width of [1440, 390]) {
                 version,
                 project_id: id,
                 tables: [...showcaseSnapshot.tables, ...examples],
+                metrics,
               },
             },
           }),
@@ -67,8 +95,7 @@ for (const width of [1440, 390]) {
       );
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`/projects/${id}`);
-      if (width < 640) await page.getByRole('button', { name: /^지식 개념/ }).click();
-      await page.getByRole('button', { name: /^분석이 제안한 변경/ }).click();
+      await openReview();
       await page.getByRole('button', { name: /값 없음 표기 묶음 검토/ }).click();
       const dialog = page.getByRole('dialog', { name: '값 없음 표기 — 근거별 검토' });
       await expect(dialog.getByRole('checkbox')).toHaveCount(30);
@@ -101,8 +128,7 @@ for (const width of [1440, 390]) {
       version = 13;
       for (const table of examples) table.columns[0].source_description = 'Missing: _; A: received';
       await page.reload();
-      if (width < 640) await page.getByRole('button', { name: /^지식 개념/ }).click();
-      await page.getByRole('button', { name: /^분석이 제안한 변경/ }).click();
+      await openReview();
       await page.getByRole('button', { name: /값 없음 표기 묶음 검토/ }).click();
       await expect(dialog.getByRole('checkbox')).toHaveCount(30);
       await expect(dialog.locator('input[type="checkbox"]:disabled')).toHaveCount(0);

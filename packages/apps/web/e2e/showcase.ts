@@ -608,6 +608,116 @@ const impact = {
 };
 
 /**
+ * One independent decision as GET /knowledge/decisions lists it
+ * (knoria_api.knowledge_decisions): what the home's top three and the decision inbox show.
+ */
+export type ShowcaseDecision = {
+  id: string;
+  title: string;
+  reason: string;
+  members: string[];
+  kind: 'proposals' | 'pending' | 'registry';
+  priority: number;
+};
+
+/** A waiting change set is a decision of its own (knowledge_decisions.all_decisions). */
+export const changeDecision = (change: { id: string; title: string }): ShowcaseDecision => ({
+  id: `change:${change.id}`,
+  title: change.title,
+  reason: '프로젝트 기준에 반영하기 위해 준비한 변경입니다.',
+  members: [],
+  kind: 'pending',
+  priority: 2,
+});
+
+/** A metric whose proposed calculation differs from the one in use (snapshot_decisions). */
+export const metricDecision = (metric: {
+  id: string;
+  label: string;
+  table: string;
+}): ShowcaseDecision => ({
+  id: `metric:${metric.id}`,
+  title: `${metric.label}: 계산 기준`,
+  reason: '기존 지표와 제안된 계산 정의가 다릅니다.',
+  members: [metric.table],
+  kind: 'proposals',
+  priority: 2,
+});
+
+/**
+ * What core.knowledge.registration.snapshot_decisions finds in showcaseReviewSnapshot:
+ * the two exclusions, the exclusion scope and the two changed metrics. The `UNKNOWN`
+ * marker seen in shop.customers.region is an observation and asks no one.
+ */
+export const showcaseReviewDecisions: ShowcaseDecision[] = [
+  {
+    id: 'exclusion:shop.orders.channel',
+    title: 'Channel: 집계에서 제외할 값',
+    reason: '값의 관측과 행 제외는 다릅니다. 제외하면 계산 대상이 바뀝니다.',
+    members: ['shop.orders.channel'],
+    kind: 'proposals',
+    priority: 2,
+  },
+  {
+    id: 'exclusion:shop.sessions.device',
+    title: 'Device: 집계에서 제외할 값',
+    reason: '값의 관측과 행 제외는 다릅니다. 제외하면 계산 대상이 바뀝니다.',
+    members: ['shop.sessions.device'],
+    kind: 'proposals',
+    priority: 2,
+  },
+  {
+    id: 'exclusion_scope:shop.returns.reason',
+    title: 'Reason: 제외할 범위',
+    reason: '현재 행만 제외할지 연결된 개체의 자료도 제외할지에 따라 계산이 달라집니다.',
+    members: ['shop.returns.reason'],
+    kind: 'proposals',
+    priority: 2,
+  },
+  metricDecision({ id: 'shop.orders:revenue', label: 'Revenue', table: 'shop.orders' }),
+  metricDecision({ id: 'shop.sessions:visitors', label: 'Visitors', table: 'shop.sessions' }),
+];
+
+/**
+ * The project's decisions answered as the API answers them: in (priority, id) order,
+ * three to the home unless asked for more, one when a target is named, and no team
+ * state stored. A later call replaces an earlier one's answer.
+ */
+export async function routeDecisions(page: Page, projectId: string, given: ShowcaseDecision[]) {
+  const items = [...given]
+    .sort((a, b) => a.priority - b.priority || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map((item) => ({
+      ...item,
+      impact: 'unknown',
+      basis: '0'.repeat(64),
+      state: 'open',
+      assignee: '',
+      state_revision: 0,
+      defer_reason: '',
+    }));
+  await page.route(`**/api/projects/${projectId}/knowledge/decisions**`, (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/states')) return route.fulfill({ json: { states: {} } });
+    if (!url.pathname.endsWith('/decisions')) return route.fallback();
+    const offset = Number(url.searchParams.get('offset') ?? 0);
+    const limit = Number(url.searchParams.get('limit') ?? 3);
+    const target = url.searchParams.get('target') ?? '';
+    const listed = target ? items.filter((item) => item.id === target) : items;
+    return route.fulfill({
+      json: {
+        items: listed.slice(offset, offset + limit),
+        total: listed.length,
+        all_total: items.length,
+        deferred: 0,
+        next: offset + limit < listed.length ? offset + limit : null,
+        budget_exceeded: listed.length > 5,
+        canonical_version: 12,
+      },
+    });
+  });
+}
+
+/**
  * Agent chat switched on as a deployment switches it: config.json's `agentChat` and the
  * API's question options both come from KNORIA_AGENT_CHAT, and the page follows the
  * API's per-project answer. The API under test runs with it off, so both are answered.
@@ -699,5 +809,10 @@ export async function showcase(page: Page, projectId: string, { review = false }
   );
   await page.route(at('/fallthroughs**'), (r) =>
     r.fulfill(json(review ? showcasePassedOn : { asked: 0, passed_on: 0, groups: [] })),
+  );
+  await routeDecisions(
+    page,
+    projectId,
+    review ? [...showcaseChanges.map(changeDecision), ...showcaseReviewDecisions] : [],
   );
 }
