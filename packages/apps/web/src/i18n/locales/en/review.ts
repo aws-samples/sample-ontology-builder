@@ -227,7 +227,13 @@ export default {
     wording:
       'The calculation stays the same; the explanation changes. Check how questions may be interpreted.',
   },
-  status: { waiting: 'Needs a decision', selected: 'Selected', deferred: 'Deferred', all: 'All' },
+  status: {
+    waiting: 'Needs a decision',
+    selected: 'Selected',
+    deferred: 'Deferred',
+    observed: 'Observation',
+    all: 'All',
+  },
   list: 'Decisions to review',
   detail: 'Selected decision',
   select: 'Review {{title}}',

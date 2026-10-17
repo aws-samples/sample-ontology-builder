@@ -132,8 +132,19 @@ export function ProposalWorkspace({
       ? stored.state === 'deferred'
       : deferred[d.id] === decisionFingerprint(d);
   };
-  const stateOf = (d: ReviewDecision): Exclude<Filter, 'all'> =>
-    answered(d) ? 'selected' : isDeferred(d) ? 'deferred' : 'waiting';
+  // What asks a person is what the server counts as a decision (snapshot_decisions, each
+  // under its aliases in /decisions/states): a no-value marker no use depends on is an
+  // observation, kept and readable under 전체 but not one more 판단 필요. Until the
+  // server answers, or where it cannot, every proposal is taken to ask.
+  const asked = team.data?.states ? new Set(Object.keys(team.data.states)) : null;
+  const stateOf = (d: ReviewDecision): Exclude<Filter, 'all'> | 'observed' =>
+    answered(d)
+      ? 'selected'
+      : isDeferred(d)
+        ? 'deferred'
+        : asked && !asked.has(d.id)
+          ? 'observed'
+          : 'waiting';
   const visible = decisions.filter(
     (d) =>
       (!kind || d.kinds.includes(kind)) &&
