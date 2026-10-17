@@ -6,6 +6,7 @@ import { KnowledgeMark } from '../../components/KnowledgeMark';
 import { ToEndButton, useStickToBottom } from '../../components/StickToBottom';
 import type { AnalysisRun } from '../../lib/analyses';
 import { answerTables } from '../../lib/answer-basis';
+import { agentChat } from '../../lib/agentChat';
 import { useDraft } from '../../lib/draft';
 import { useModelChoice } from '../../lib/model-choice';
 import { keys } from '../../lib/query-keys';
@@ -77,12 +78,17 @@ export function Conversation({
   const openSteward = useSteward();
   // The models a question may be answered with, and whether one may be stopped: the API's.
   const options = useQuery({
-    queryKey: keys.questionOptions(projectId),
+    queryKey: [
+      ...keys.questionOptions(projectId),
+      documentReady,
+      knowledge.data?.snapshot.tables.length === 0,
+    ],
     queryFn: () => questionsApi.options(projectId),
     enabled,
     staleTime: Infinity,
   });
   const [model, chooseModel] = useModelChoice(options.data);
+  const useAgent = options.data?.agent_chat ?? agentChat();
   const {
     conversations,
     questions,
@@ -101,7 +107,7 @@ export function Conversation({
     turns,
     resume,
     connections,
-  } = useQuestionLifecycle({ projectId, enabled, current, setCurrent, model, setText });
+  } = useQuestionLifecycle({ projectId, enabled, current, setCurrent, model, setText, useAgent });
   const last = thread.at(-1);
   const exchanges = useMemo(() => exchangesOf(thread, turns), [thread, turns]);
   const answered = thread.filter((q) => q.status === 'answered' && q.answer);
@@ -127,7 +133,11 @@ export function Conversation({
   ]);
   // Resolve the remembered model before the first send, including quick Enter or a
   // suggestion click while MCP is still loading the available models.
-  const ready = enabled && (knowledge.isSuccess || documentReady) && !options.isPending;
+  const ready =
+    enabled &&
+    ((knowledge.isSuccess && (!hasDocuments || Boolean(knowledge.data?.snapshot.tables.length))) ||
+      (useAgent && (knowledge.isSuccess || documentReady))) &&
+    !options.isPending;
   // No source yet, or no knowledge applied from them yet.
   const starting = !hasDocuments && (!enabled || (knowledge.isError && isAbsent(knowledge.error)));
   // One question at a time: the next waits for this one's answer.

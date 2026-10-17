@@ -231,6 +231,7 @@ export default {
     loading: 'Loading knowledge summary',
     deck: {
       concepts: 'Concepts',
+      relations: 'Relationships',
       metrics: 'Checked metrics',
       terms: 'Learned terms',
     },

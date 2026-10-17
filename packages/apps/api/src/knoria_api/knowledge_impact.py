@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from application.knowledge.change_review import ReviewConflict, conflicting_writes
 from application.knowledge.change_store import ChangeRepository
+from application.knowledge.identifier_manifest import first_snapshot
 from application.knowledge.knowledge_store import load_snapshot, prepare_snapshot
 from application.projects.access import require_whole_data
 from application.questions.question_runner import QuestionRunner
@@ -151,9 +152,9 @@ def impact(
     require_whole_data(projects, project_id, principal.sub)
     source_revision = knowledge.source_revision(project_id)
     version = knowledge.active(project_id)
-    if version is None:
-        raise HTTPException(409, "아직 적용된 지식이 없습니다.")
-    before = load_snapshot(artifacts, version)
+    before = (
+        load_snapshot(artifacts, version) if version is not None else first_snapshot(project_id)
+    )
     waiting = sorted(
         (pending_set(changes, project_id, i) for i in dict.fromkeys(body.applies)),
         key=lambda c: (c.created_at, c.id),

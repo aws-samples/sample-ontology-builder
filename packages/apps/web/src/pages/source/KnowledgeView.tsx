@@ -3,6 +3,10 @@ import { Box, FlaskConical, History, Map as MapIcon, Search, X } from 'lucide-re
 import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isAbsent, LoadError } from '../../components/LoadError';
+import { Button } from '../../components/Button';
+import { Dialog } from '../../components/Dialog';
+import { KnowledgeReviewInbox } from '../project/KnowledgeReviewInbox';
+import { PendingReview } from '../project/PendingReview';
 import i18n, { locale } from '../../i18n';
 import { conceptGraph } from '../../lib/concept-graph';
 import {
@@ -227,9 +231,18 @@ export function KnowledgeView({
   }
   if (knowledge.isError || !scope) {
     if (!past && running) return <KnowledgeLoading running={running} />;
+    if (!past && mode === 'graph')
+      return (
+        <InitialKnowledge
+          projectId={projectId}
+          canEdit={canEdit}
+          hasPending={Boolean(pending.data?.length)}
+          loading={pending.isPending}
+        />
+      );
     return <p className="sources-empty-copy">{t('view.empty')}</p>;
   }
-  if (!scope.tables.length) {
+  if (mode === 'tables' && !scope.tables.length) {
     if (!past && running) return <KnowledgeLoading running={running} />;
     return <p className="sources-empty-copy">{t('view.noTables')}</p>;
   }
@@ -309,6 +322,7 @@ export function KnowledgeView({
       <div className="knowledge-summary">
         {CHIPS[mode].map((list) => {
           const count = listCount(list, scope);
+          if (!scope.tables.length && (list === 'tables' || list === 'metrics')) return null;
           if ((list === 'proposals' || list === 'reviews') && !count) return null;
           return (
             <button
@@ -324,6 +338,11 @@ export function KnowledgeView({
             </button>
           );
         })}
+        {!scope.tables.length && (
+          <span className="summary-chip">
+            {t('lists.relations')} <strong>{scope.snapshot.relation_types?.length ?? 0}</strong>
+          </span>
+        )}
         <label className="map-search">
           <Search size={15} aria-hidden="true" />
           <input
@@ -543,5 +562,48 @@ export function KnowledgeView({
     <DraftProvider projectId={projectId} canApply={canEdit}>
       {body}
     </DraftProvider>
+  );
+}
+
+function InitialKnowledge({
+  projectId,
+  canEdit,
+  hasPending,
+  loading,
+}: {
+  projectId: string;
+  canEdit: boolean;
+  hasPending: boolean;
+  loading: boolean;
+}) {
+  const { t } = useTranslation('concepts');
+  const [review, setReview] = useState(false);
+  return (
+    <section className="knowledge-bootstrap">
+      <MapIcon size={32} aria-hidden="true" />
+      <h2>{t('view.documentStart')}</h2>
+      <p>{t('view.documentStartHint')}</p>
+      <Button disabled={loading} onClick={() => setReview(true)}>
+        {t('view.reviewKnowledge')}
+      </Button>
+      {hasPending ? (
+        <PendingReview
+          projectId={projectId}
+          snapshot={undefined}
+          canApply={canEdit}
+          open={review}
+          onClose={() => setReview(false)}
+        />
+      ) : (
+        <Dialog
+          open={review}
+          title={t('view.reviewKnowledge')}
+          onClose={() => setReview(false)}
+          className="knowledge-review-dialog"
+        >
+          <KnowledgeReviewInbox projectId={projectId} canEdit={canEdit} />
+        </Dialog>
+      )}
+    </section>
   );
 }

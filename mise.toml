@@ -47,7 +47,7 @@ run = 'eval "$(uv run python scripts/knoria_ops.py live-env)" && env -u AWS_BEAR
 
 [tasks.dev-live]
 description = "Run the web app with a local API and steward over the deployed data"
-depends = ["frontend", "backend-live", "steward-live"]
+depends = ["frontend", "backend-live", "steward-live", "answerer-live"]
 
 [tasks.test]
 description = "Run all tests: the Python tests in their three parts, then the web and infra tests; each Python part's results are kept (docs/local/test-runs, gitignored), so a test that fails once is named"

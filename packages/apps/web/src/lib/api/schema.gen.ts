@@ -8622,6 +8622,11 @@ export interface components {
              * @default Asia/Seoul
              */
             time_zone: string;
+            /**
+             * Agent Chat
+             * @default false
+             */
+            agent_chat: boolean;
         };
         /**
          * QuestionProgress

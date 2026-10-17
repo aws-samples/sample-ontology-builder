@@ -11101,7 +11101,7 @@
      },
      "base_version": {
       "type": "integer",
-      "minimum": 1.0,
+      "minimum": 0.0,
       "title": "Base Version"
      },
      "impact_token": {
@@ -11162,7 +11162,7 @@
      },
      "base_version": {
       "type": "integer",
-      "minimum": 1.0,
+      "minimum": 0.0,
       "title": "Base Version"
      },
      "impact_token": {
@@ -12650,7 +12650,7 @@
      },
      "base_version": {
       "type": "integer",
-      "minimum": 1.0,
+      "minimum": 0.0,
       "title": "Base Version"
      },
      "impact_token": {
@@ -23096,6 +23096,11 @@
       "type": "string",
       "title": "Time Zone",
       "default": "Asia/Seoul"
+     },
+     "agent_chat": {
+      "type": "boolean",
+      "title": "Agent Chat",
+      "default": false
      }
     },
     "type": "object",

@@ -356,6 +356,80 @@ def test_a_document_is_analyzed_into_assertions_with_their_words(app, client, pr
     assert any(c["changes"][0]["kind"] == "term.add" for c in proposals)
 
 
+def test_documents_build_first_knowledge_without_a_database_then_keep_it_when_a_database_arrives(
+    documents_app, client, as_user
+):
+    app = documents_app
+    project = client.post(
+        "/projects", json={"name": "Documents first"}, headers=as_user("alice")
+    ).json()["id"]
+    document = upload(app, client, project, as_user)
+    completed = client.post(
+        f"/projects/{project}/documents/{document}/complete", headers=as_user("alice")
+    )
+    assert completed.status_code == 200 and completed.json()["analysis_version"] == 1
+    root = f"/projects/{project}/knowledge"
+    assert app.state.knowledge.active(project) is None
+    evidence = client.get(root + "/evidence", headers=as_user("alice"))
+    assert evidence.status_code == 200 and evidence.json()["definitions"] == []
+    pending = client.get(root + "/changes?status=pending", headers=as_user("alice")).json()[
+        "changes"
+    ]
+    relation = next(
+        item
+        for item in pending
+        if any(change["kind"] == "relation_type.add" for change in item["changes"])
+    )
+    impact = client.post(
+        root + "/impact", json={"applies": [relation["id"]], "run": False}, headers=as_user("alice")
+    )
+    assert impact.status_code == 200, impact.text
+    assert impact.json()["base_version"] == 0
+    applied = client.post(
+        root + f"/changes/{relation['id']}/apply",
+        headers=as_user("alice"),
+        json={
+            "base_version": 0,
+            "impact_token": impact.json()["impact_token"],
+            "acknowledge_unverified": True,
+        },
+    )
+    assert applied.status_code == 200, applied.text
+    known = client.get(root + "/pages", headers=as_user("alice")).json()["data"]["snapshot"]
+    assert known["version"] == 1 and known["tables"] == []
+    assert {c["name"] for c in known["concepts"]} >= {"game", "team"}
+    assert any(r["name"] == "operates" for r in known["relation_types"])
+    options = client.get(f"/projects/{project}/chat/question-options", headers=as_user("alice"))
+    assert options.json()["agent_chat"] is True
+    added = client.post(
+        f"/projects/{project}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    )
+    assert added.status_code == 201, added.text
+    from application.knowledge.knowledge_store import load_snapshot
+
+    latest = app.state.knowledge.latest(project)
+    after = load_snapshot(app.state.artifacts, latest).model_dump(mode="json")
+    assert after["tables"]
+    assert {c["name"] for c in after["concepts"]} >= {"game", "team"}
+    assert any(r["name"] == "operates" for r in after["relation_types"])
+    if latest.status == "candidate":
+        promoted = client.post(
+            root + f"/versions/{latest.version}/promote",
+            json={"reason": "Reviewed the database mappings alongside the document concepts"},
+            headers=as_user("alice"),
+        )
+        assert promoted.status_code == 200, promoted.text
+    assert app.state.knowledge.active(project).tables > 0
+    assert (
+        client.get(f"/projects/{project}/chat/question-options", headers=as_user("alice")).json()[
+            "agent_chat"
+        ]
+        is True
+    )
+
+
 def test_approved_kinds_are_recognized_when_analyzed_again(app, client, project_id, as_user):
     document_id = upload(app, client, project_id, as_user)
     base = f"/projects/{project_id}/documents/{document_id}"

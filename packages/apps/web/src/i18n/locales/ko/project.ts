@@ -220,6 +220,7 @@ export default {
     loading: '지식 요약을 불러오는 중',
     deck: {
       concepts: '개념',
+      relations: '관계',
       metrics: '검증된 지표',
       terms: '배운 용어',
     },

@@ -43,6 +43,7 @@ export function useQuestionLifecycle({
   setCurrent,
   model,
   setText,
+  useAgent = agentChat(),
 }: {
   projectId: string;
   enabled: boolean;
@@ -50,6 +51,7 @@ export function useQuestionLifecycle({
   setCurrent: (id: string | null) => void;
   model: string | undefined;
   setText: Dispatch<SetStateAction<string>>;
+  useAgent?: boolean;
 }) {
   const queryClient = useQueryClient();
   const [connections, setConnections] = useState<Record<string, AgentConnection>>({});
@@ -60,7 +62,7 @@ export function useQuestionLifecycle({
     '',
     enabled &&
       current !== null &&
-      agentChat() &&
+      useAgent &&
       !Object.values(connections).some((state) => ['live', 'connecting'].includes(state)),
   );
   const conversations = useQuery({
@@ -83,7 +85,7 @@ export function useQuestionLifecycle({
       return { turns: mergeTurns(read.turns, kept?.turns ?? []) };
     },
     // Read only where agent chat is on: off, the screen asks what it asked before.
-    enabled: enabled && current !== null && agentChat(),
+    enabled: enabled && current !== null && useAgent,
     refetchInterval: (q) => {
       const running = Boolean(
         q.state.data?.turns?.some(
@@ -194,7 +196,7 @@ export function useQuestionLifecycle({
   };
   const ask = useMutation({
     mutationFn: (question: string) =>
-      agentChat()
+      useAgent
         ? askAgent({ projectId, question, conversationId: current, modelId: model }, following)
         : answersStream()
           ? askStreamed({ projectId, question, conversationId: current, modelId: model }, following)
@@ -220,7 +222,7 @@ export function useQuestionLifecycle({
   });
   const reply = useMutation({
     mutationFn: ({ id, answer }: { id: string; answer: ClarifyReply }) =>
-      agentChat()
+      useAgent
         ? askAgent(
             {
               projectId,

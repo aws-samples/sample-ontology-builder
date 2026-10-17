@@ -1176,6 +1176,74 @@ def test_agent_chat_finds_a_document_by_meaning_through_its_semantic_search(
     assert query["$and"][0] == {"project_id": connected}
 
 
+def test_document_chat_answers_before_any_database_or_knowledge_version(app, client, as_user):
+    from datetime import UTC, datetime
+
+    from application.documents.document_store import save_segment
+    from application.documents.document_vectors import InMemoryDocumentVectors
+    from core.documents.model import Document, DocumentAnalysis, Segment
+
+    project = client.post(
+        "/projects", json={"name": "Document questions"}, headers=as_user("alice")
+    ).json()["id"]
+    app.state.agent_chat = False
+    app.state.document_chat = True
+    assert app.state.knowledge.active(project) is None
+    assert (
+        client.get(f"/projects/{project}/chat/question-options", headers=as_user("alice")).json()[
+            "agent_chat"
+        ]
+        is False
+    )
+    document = Document(
+        id="document-only",
+        project_id=project,
+        name="policy.md",
+        media_type="text/markdown",
+        uploaded_by="alice",
+        uploaded_at=datetime.now(UTC),
+        status="analyzed",
+        analysis_version=1,
+        content_version=1,
+        processing_version=1,
+        segments=1,
+    )
+    text = "A license can precede enrollment."
+    segment = Segment(index=0, kind="section", text=text)
+    save_segment(app.state.document_files, project, document.id, segment, 1)
+    analysis = DocumentAnalysis(
+        project_id=project,
+        document_id=document.id,
+        version=1,
+        created_at=datetime.now(UTC),
+        model="test",
+        prompt_version="test",
+        content_version=1,
+    )
+    memory = InMemoryDocumentVectors(2)
+    search = app.state.document_search
+    search.dimensions, search.vectors = 2, memory.index()
+    search.embed = lambda *_: [1.0, 0.0]
+    marker = search.index(document, analysis, [segment])
+    app.state.documents.put(
+        document.model_copy(update={"search_indexed": True, "search_index": marker})
+    )
+    options = client.get(f"/projects/{project}/chat/question-options", headers=as_user("alice"))
+    assert options.json()["agent_chat"] is True
+    routing = Model(
+        tool("search_documents", {"query": "license before enrollment", "mode": "semantic"}),
+        ModelReply([{"text": "A license can precede enrollment."}]),
+    )
+    received = create(client, as_user, project, question="Can a license come first?")
+    events = run(app, routing, project, received["turn"]["id"])
+    assert events[-1]["type"] == "done"
+    turn = app.state.agent_service.get(project, received["turn"]["id"], "alice")
+    assert turn.status == "completed"
+    assert [call.name for call in turn.calls] == ["search_documents"]
+    assert text in json.dumps(routing.requests[1]["messages"])
+    assert turn.knowledge_version is None
+
+
 def test_collection_tables_are_available_to_chat_and_calculate_from_original_rows(
     app, client, as_user, connected, enabled, source_queries
 ):

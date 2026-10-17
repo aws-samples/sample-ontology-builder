@@ -299,6 +299,7 @@ export type QuestionOptions = {
   default_model: string;
   stop: boolean;
   time_zone?: string;
+  agent_chat?: boolean;
 };
 
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;

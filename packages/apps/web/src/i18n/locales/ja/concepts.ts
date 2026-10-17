@@ -3,6 +3,7 @@ import type ko from '../ko/concepts';
 
 export default {
   lists: {
+    relations: '関係',
     concepts: '概念',
     tables: 'テーブル',
     joins: '確認済みの結合',
@@ -30,6 +31,10 @@ export default {
     buildingNote: 'データから概念と関係を探しています。分析が完了するとグラフが表示されます。',
     empty: '分析が終わってナレッジが反映されると、ここにマップが表示されます。',
     noTables: 'このソースのテーブルはまだナレッジに反映されていません。',
+    documentStart: '文書とウェブサイトから知識を作成',
+    documentStartHint:
+      '資料から抽出した概念と関係を確認すると、知識グラフが作られます。分析済みの資料にはすぐ質問でき、後からDBのテーブルを同じ概念に対応付けられます。',
+    reviewKnowledge: '抽出した知識を確認',
     searchGraph: '概念・テーブル・カラムを検索',
     searchMap: 'テーブル・カラムを検索',
     findGraph: '概念・テーブル・カラムを探す (例: ユーザー, guid)',
@@ -128,6 +133,8 @@ export default {
     tabMetrics: '指標',
     tabTables: 'テーブル',
     appears: '{{count}}個のテーブルに現れます。',
+    documentOnly:
+      '資料から定義された概念です。後からDBを接続し、テーブルをこの概念に対応付けられます。',
     records: 'そのうち{{count}}個のテーブルでは1行が{{label}}1件です。',
     noRecords: '1行が{{label}}1件のテーブルはなく、他のテーブルが指しているだけです。',
     isolated: '他の概念とのつながりはまだありません。',
@@ -174,6 +181,7 @@ export default {
     hint: '{{concept}}: {{tables}}個のテーブルの{{columns}}個のカラムが指しています。カラムをクリックすると意味を、テーブル名をクリックするとそのテーブルのカラムと接続を表示します。',
   },
   conceptMap: {
+    documentHint: '概念を選択すると、定義と関係を確認できます。',
     laying: 'ナレッジグラフを描いています',
     label: 'ナレッジグラフ: 概念とその関係',
     hintSelected:

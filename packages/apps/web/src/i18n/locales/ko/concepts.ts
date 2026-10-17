@@ -1,5 +1,6 @@
 export default {
   lists: {
+    relations: '관계',
     concepts: '개념',
     tables: '테이블',
     joins: '확인된 조인',
@@ -27,6 +28,10 @@ export default {
     buildingNote: '데이터에서 개념과 관계를 찾고 있습니다. 분석이 끝나면 그래프가 나타납니다.',
     empty: '분석이 끝나 지식이 적용되면 여기에 지도가 나타납니다.',
     noTables: '이 소스의 테이블은 아직 지식에 적용되지 않았습니다.',
+    documentStart: '문서와 웹사이트로 지식을 시작하세요',
+    documentStartHint:
+      '분석에서 찾은 개념과 관계를 검토하면 지식 그래프가 만들어집니다. 분석된 자료에는 바로 질문할 수 있고, 나중에 DB를 연결해 같은 개념에 데이터를 매핑할 수 있습니다.',
+    reviewKnowledge: '검토할 지식 보기',
     searchGraph: '개념·테이블·컬럼 검색',
     searchMap: '테이블·컬럼 검색',
     findGraph: '개념·테이블·컬럼 찾기 (예: 유저, guid)',
@@ -124,6 +129,8 @@ export default {
     tabMetrics: '지표',
     tabTables: '테이블',
     appears: '테이블 {{count}}개에 나옵니다.',
+    documentOnly:
+      '자료에서 정의한 개념입니다. DB를 연결하면 이 개념에 테이블을 매핑할 수 있습니다.',
     records: ' 그중 {{count}}개 테이블은 한 행이 {{label}} 하나입니다.',
     noRecords: ' 한 행이 {{label}} 하나인 테이블은 없고, 다른 테이블이 가리키기만 합니다.',
     isolated: ' 다른 개념과 이어진 관계는 아직 없습니다.',
@@ -170,6 +177,7 @@ export default {
     hint: '{{concept}}: 테이블 {{tables}}개의 컬럼 {{columns}}개가 가리킵니다. 컬럼을 누르면 뜻을, 테이블 이름을 누르면 그 테이블의 컬럼과 연결을 봅니다.',
   },
   conceptMap: {
+    documentHint: '개념을 선택하면 정의와 연결된 관계를 볼 수 있습니다.',
     laying: '지식 그래프를 그리는 중',
     label: '지식 그래프: 개념과 그 관계',
     hintSelected:

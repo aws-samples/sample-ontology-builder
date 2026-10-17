@@ -14,7 +14,7 @@ class EvaluationReceipt(BaseModel):
 
 
 class ApplyReading(EvaluationReceipt):
-    base_version: int = Field(ge=1)
+    base_version: int = Field(ge=0)
     impact_token: str = Field(min_length=1, max_length=128)
 
 

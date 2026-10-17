@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { BookOpen } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
   type ConceptGraph,
@@ -166,6 +167,8 @@ export function ConceptMap({
       return;
     }
     const kind = node.kind === 'concept' ? 'concept' : 'table';
+    if (node.kind === 'concept' && !info.get(node.ref)?.tables.length)
+      return onFocus({ kind: 'concept', id: node.ref });
     if (selected === node.id) onDrill({ kind, id: node.ref });
     else onFocus({ kind, id: node.ref });
   };
@@ -176,7 +179,13 @@ export function ConceptMap({
       label={t('conceptMap.label')}
       whole
       defs={<ArrowMarker id="concept-arrow" />}
-      hint={selected ? t('conceptMap.hintSelected') : t('conceptMap.hint')}
+      hint={
+        !tables.length
+          ? t('conceptMap.documentHint')
+          : selected
+            ? t('conceptMap.hintSelected')
+            : t('conceptMap.hint')
+      }
       onBackground={onBackground}
     >
       {layout.edges.map((edge, index) => (
@@ -269,9 +278,13 @@ export function ConceptMap({
                   return table ? laneOf(table) : 'snapshot';
                 })}
               />
-              <text y={5} textAnchor="middle" className="graph-concept-count">
-                {c.tables.length}
-              </text>
+              {c.tables.length ? (
+                <text y={5} textAnchor="middle" className="graph-concept-count">
+                  {c.tables.length}
+                </text>
+              ) : (
+                <BookOpen x={-7} y={-7} width={14} height={14} aria-hidden="true" />
+              )}
               <text y={node.r + 17} textAnchor="middle" className="graph-concept-label">
                 {shownLabel(c.concept, c.concept.name)}
               </text>

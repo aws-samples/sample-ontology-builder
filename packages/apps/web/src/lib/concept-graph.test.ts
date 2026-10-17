@@ -65,6 +65,34 @@ const concept = (name: string, bindings: ReturnType<typeof binding>[]) => ({
   problems: [],
 });
 
+test('approved concepts without table bindings remain visible in the project graph', () => {
+  const graph = conceptGraph(
+    {
+      project_id: 'p',
+      version: 1,
+      created_at: '',
+      tables: [],
+      joins: [],
+      code_domains: [],
+      metrics: [],
+      concepts: [concept('customer', []), concept('product', [])],
+      relation_types: [
+        {
+          name: 'buys',
+          label: 'Buys',
+          description: '',
+          domain: 'customer',
+          range: 'product',
+          source: 'document:d',
+        },
+      ],
+    } as KnowledgeSnapshot,
+    [],
+  );
+  expect(graph.concepts.map((item) => item.concept.name)).toEqual(['customer', 'product']);
+  expect(graph.links).toHaveLength(1);
+});
+
 const relation = (
   subject: string,
   object: string,

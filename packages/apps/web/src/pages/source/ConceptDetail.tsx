@@ -44,6 +44,7 @@ export function ConceptDetail({
   const tabsId = useId();
   const openSteward = useSteward();
   const { concept } = info;
+  const shownTab = info.tables.length ? tab : 'overview';
   const identityScopes = [...new Set(info.bindings.map((b) => b.identity_scope).filter(Boolean))];
   const label = (name: string) =>
     shownLabel(graph.concepts.find((c) => c.concept.name === name)?.concept ?? {}, name);
@@ -80,10 +81,13 @@ export function ConceptDetail({
           />
         </div>
         <p className="inspector-lead">
-          {t('concept.appears', { count: info.tables.length })}
-          {info.records.length > 0
-            ? t('concept.records', { count: info.records.length, label: shownLabel(concept) })
-            : t('concept.noRecords', { label: shownLabel(concept) })}
+          {info.tables.length
+            ? t('concept.appears', { count: info.tables.length })
+            : t('concept.documentOnly')}
+          {info.tables.length > 0 &&
+            (info.records.length > 0
+              ? t('concept.records', { count: info.records.length, label: shownLabel(concept) })
+              : t('concept.noRecords', { label: shownLabel(concept) }))}
           {info.isolated && t('concept.isolated')}
         </p>
         <button
@@ -110,7 +114,7 @@ export function ConceptDetail({
                 </small>
               ))}
           </div>
-        ) : (
+        ) : info.bindings.length > 0 ? (
           <p className="concept-key">
             <span>{t('concept.key', { count: concept.key_size, label: shownLabel(concept) })}</span>
             <code>
@@ -120,7 +124,7 @@ export function ConceptDetail({
                 .join('/')}
             </code>
           </p>
-        )}
+        ) : null}
         {shown(concept).synonyms.length > 0 && (
           <p className="chips" aria-label={t('concept.synonyms')}>
             {shown(concept).synonyms.map((s) => (
@@ -128,7 +132,7 @@ export function ConceptDetail({
             ))}
           </p>
         )}
-        {!drilled && (
+        {!drilled && info.tables.length > 0 && (
           <button
             type="button"
             className="inspector-drill"
@@ -144,8 +148,10 @@ export function ConceptDetail({
         className="inspector-tabs"
         label={t('concept.tabs')}
         idBase={tabsId}
-        tabs={tabs.map((item) => item.tab)}
-        value={tab}
+        tabs={tabs
+          .filter((item) => info.tables.length || item.tab === 'overview')
+          .map((item) => item.tab)}
+        value={shownTab}
         onChange={open}
         render={(key) => {
           const item = tabs.find((each) => each.tab === key)!;
@@ -161,10 +167,10 @@ export function ConceptDetail({
       <div
         role="tabpanel"
         className="inspector-panel"
-        id={panelId(tabsId, tab)}
-        aria-labelledby={tabId(tabsId, tab)}
+        id={panelId(tabsId, shownTab)}
+        aria-labelledby={tabId(tabsId, shownTab)}
       >
-        {tab === 'overview' && (
+        {shownTab === 'overview' && (
           <>
             {[
               { title: t('concept.outgoing'), list: outgoing, other: 'to' as const },
@@ -262,7 +268,7 @@ export function ConceptDetail({
           </>
         )}
 
-        {tab === 'metrics' &&
+        {shownTab === 'metrics' &&
           (info.metrics.length ? (
             <ul className="item-list">
               {info.metrics.map((metric) => {
@@ -296,7 +302,7 @@ export function ConceptDetail({
             <p className="inspector-note">{t('concept.noMetrics')}</p>
           ))}
 
-        {tab === 'tables' && (
+        {shownTab === 'tables' && (
           <>
             <div className="item-list-tools">
               <ConceptBindButton concept={concept} tables={[...tables.values()]} />

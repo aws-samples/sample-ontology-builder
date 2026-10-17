@@ -17,6 +17,7 @@ def attach(app: FastAPI, settings: Settings) -> None:
         else InMemoryTurnRepository()
     )
     app.state.agent_chat = settings.agent_chat
+    app.state.document_chat = settings.document_chat
     app.state.agent_service = AgentService(
         observed(turns, "agent_turn", local(app)),
         app.state.projects,

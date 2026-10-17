@@ -85,6 +85,9 @@ class Settings(BaseSettings):
     stop_questions: bool = False
     # Opt-in only after paired accuracy/latency/cost evaluation of the same references.
     agent_chat: bool = False
+    # Document/website knowledge can answer without SQL tables. Projects with only
+    # databases keep the existing agent rollout switch.
+    document_chat: bool = True
     # Who writes the QuerySpec from a question (core.query.engines).
     spec_engine: str = DEFAULT_ENGINE
     # Whether a question asking independent computations is answered as its parts

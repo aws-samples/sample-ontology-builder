@@ -259,12 +259,20 @@ export function KnowledgePanel({
                   <span />
                 </span>
               </span>
-            ) : snapshot?.tables.length ? (
+            ) : snapshot &&
+              ((graph?.concepts.length ?? 0) > 0 ||
+                snapshot.tables.length > 0 ||
+                (snapshot.terms?.length ?? 0) > 0) ? (
               <>
                 <TracedGraphGlance snapshot={snapshot} recent={lit} />
                 <span className="deck-figures">
                   <Figure value={graph?.concepts.length ?? 0} label={t('panel.deck.concepts')} />
-                  <Figure value={metrics.length} label={t('panel.deck.metrics')} />
+                  <Figure
+                    value={snapshot.tables.length ? metrics.length : (graph?.links.length ?? 0)}
+                    label={t(
+                      snapshot.tables.length ? 'panel.deck.metrics' : 'panel.deck.relations',
+                    )}
+                  />
                   <Figure value={snapshot.terms?.length ?? 0} label={t('panel.deck.terms')} />
                 </span>
               </>
