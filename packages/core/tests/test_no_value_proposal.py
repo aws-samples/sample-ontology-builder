@@ -106,6 +106,10 @@ def test_the_analysis_proposes_the_marker_with_its_share_and_does_not_apply_it()
         "Normal: _; missing: _",  # source conflict, not permission to infer absence
         "유형 (로그없음:NO_LOG / 정상:_)",
         "유형 ((로그없음:NO_LOG / 정상:_))",
+        "User's status (normal: _ / missing: '-')",
+        "Users' status (normal: _ / missing: '-')",
+        "Owner's user's status (normal: _ / missing: '-')",
+        "Cafe\u0301's status (normal: _ / missing: '-')",
     ],
 )
 def test_explicit_source_codes_are_kept_and_not_proposed(description):
@@ -254,11 +258,12 @@ def test_old_alias_edits_are_bound_before_the_source_is_replaced():
     assert column_of(changed).proposed_no_value_marker == "_"
 
 
-@pytest.mark.parametrize("value", ["(none)", "a=b", "a,b", "a / b"])
-def test_definition_containers_do_not_change_quoted_code_literals(value):
+@pytest.mark.parametrize("quote", ["'", '"'])
+@pytest.mark.parametrize("value", ["(none)", "a=b", "a,b", "a / b", "can't (active)", "user's a,b"])
+def test_definition_containers_do_not_change_quoted_code_literals(value, quote):
     from core.sources.value_definitions import defined_code, definitions
 
-    description = f'Type (normal: "{value}" / missing: "-")'
+    description = f"Type (normal: {quote}{value}{quote} / missing: '-')"
     assert definitions(description, value) == ("normal",)
     assert defined_code(description, value)
 

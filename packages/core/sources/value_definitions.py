@@ -7,6 +7,7 @@ for a no-value proposal. Neither kind is automatically applied as a query rule.
 """
 
 import re
+import unicodedata
 from collections.abc import Iterator
 
 _SEPARATORS = re.compile(r"[,;\n|]|\s+/\s+")
@@ -39,14 +40,28 @@ def _bare(value: str) -> str:
     return value.strip().strip("`'\"").strip()
 
 
+def _word(char: str) -> bool:
+    return char == "_" or char.isalnum() or unicodedata.category(char).startswith("M")
+
+
 def _syntax(text: str) -> Iterator[tuple[int, str]]:
     """Structural characters outside quoted literals (including quoted parentheses)."""
     i = 0
     while i < len(text):
         char = text[i]
-        if char in "`'\"":
+        # A possessive/contraction is prose, not the start of a code literal.
+        apostrophe = char == "'" and i > 0 and _word(text[i - 1])
+        if char in "`'\"" and not apostrophe:
             end = text.find(char, i + 1)
-            while end >= 0 and text[end - 1] == "\\":
+            while end >= 0 and (
+                text[end - 1] == "\\"
+                or (
+                    char == "'"
+                    and end + 1 < len(text)
+                    and _word(text[end - 1])
+                    and _word(text[end + 1])
+                )
+            ):
                 end = text.find(char, end + 1)
             if end >= 0:
                 i = end + 1
