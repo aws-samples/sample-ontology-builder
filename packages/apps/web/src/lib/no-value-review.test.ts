@@ -46,6 +46,10 @@ test('explicit assignments override shape, but prose and code substrings do not'
     '正常：_',
     '유형 (로그없음:NO_LOG / 정상:_)',
     '유형 ((로그없음:NO_LOG / 정상:_))',
+    "User's status (normal: _ / missing: '-')",
+    "Users' status (normal: _ / missing: '-')",
+    "Owner's user's status (normal: _ / missing: '-')",
+    "Cafe\u0301's status (normal: _ / missing: '-')",
   ]) {
     expect(sourceDefinesCode(text, '_')).toBe(true);
   }
@@ -62,6 +66,14 @@ test('explicit assignments override shape, but prose and code substrings do not'
   expect(sourceDefinesCode('Codes (normal: "(none)" / missing: "-")', '(none)')).toBe(true);
   expect(sourceDefinesCode('Codes ("a=b": normal / "-": missing)', 'a=b')).toBe(true);
   expect(sourceDefinesCode('Codes (normal: "a,b" / "-": missing)', 'a,b')).toBe(true);
+  for (const quote of ["'", '"']) {
+    for (const value of ['(none)', 'a=b', 'a,b', 'a / b', "can't (active)", "user's a,b"]) {
+      expect(
+        sourceDefinesCode(`Type (normal: ${quote}${value}${quote} / missing: '-')`, value),
+      ).toBe(true);
+    }
+  }
+  expect(sourceDefinesCode("User's status (missing: _ / normal: 'A')", '_')).toBe(false);
   expect(proposalFingerprint(proposal('a'))).not.toBe(
     proposalFingerprint(proposal('a', 'Normal: _')),
   );
