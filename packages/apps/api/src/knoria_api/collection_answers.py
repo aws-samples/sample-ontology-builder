@@ -10,6 +10,51 @@ from application.documents.collection_store import answer_metadata
 from application.documents.document_store import load_analysis
 
 
+def member_units(state: Any, head: Any, item: Any, plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """Use published/retained membership, including kept missing files and failed replacements."""
+    allowed = {*head.document_ids, *head.retained_document_ids}
+    if (
+        item.id == head.pending_import
+        and item.id != head.active_import
+        and (
+            item.phase in {"analyzing", "review"}
+            or (item.phase == "failed" and not head.active_import)
+        )
+    ):
+        allowed.update(head.pending_ids())
+        if not head.pending_document_ids:  # Imports written before explicit pending membership.
+            allowed.update(unit["document_id"] for unit in plan["units"])
+    groups: dict[str, dict[str, Any]] = {}
+    represented = set()
+    for unit in [*plan["units"], *plan.get("missing", [])]:
+        ids = {unit["document_id"], unit.get("previous_id", "")} & allowed
+        if not ids:
+            continue
+        group = groups.setdefault(
+            unit["path"],
+            {
+                "path": unit["path"],
+                "title": unit.get("title", ""),
+                "document_ids": set(),
+            },
+        )
+        group["document_ids"].update(ids)
+        represented.update(ids)
+    # Older manifests may not describe every retained member. Read only those descriptors.
+    for doc in state.document_reads.get_many(item.project_id, sorted(allowed - represented)):
+        if doc.source and doc.source.collection_id == head.id:
+            group = groups.setdefault(
+                doc.source.path,
+                {
+                    "path": doc.source.path,
+                    "title": doc.source.title,
+                    "document_ids": set(),
+                },
+            )
+            group["document_ids"].add(doc.id)
+    return sorted(groups.values(), key=lambda unit: unit["path"])
+
+
 def reference(head: Any, item: Any) -> dict[str, str]:
     if item.id not in {head.active_import, head.pending_import} or item.phase == "cancelled":
         raise HTTPException(409, "현재 사용할 수 없는 자료 묶음입니다.")
@@ -50,22 +95,24 @@ def read(
         }
     units = [
         unit
-        for unit in plan["units"]
+        for unit in member_units(state, head, item, plan)
         if not query or query.casefold() in f"{unit['path']} {unit['title']}".casefold()
     ]
     selected = units[offset : offset + limit]
     documents = {
         doc.id: answer_metadata(doc, state.source_knowledge)
         for doc in state.document_reads.get_many(
-            item.project_id, [u["document_id"] for u in selected]
+            item.project_id, [id for u in selected for id in sorted(u["document_ids"])]
         )
     }
-    sources = [describe(doc.model_dump(mode="json")) for doc in documents.values()]
 
     def entry(unit: dict[str, Any]) -> dict[str, Any] | None:
-        document = documents.get(unit["document_id"])
-        if document is None:
+        available = [documents[id] for id in unit["document_ids"] if id in documents]
+        if not available:
             return None
+        document = max(
+            available, key=lambda doc: (doc.analysis_version is not None, doc.uploaded_at)
+        )
         described = describe(document.model_dump(mode="json"))
         result = {"path": unit["path"], "document_id": document.id, "document": described}
         if part == "documents":
@@ -95,7 +142,7 @@ def read(
         "collection": {"id": head.id, "name": head.name},
         "import": {"id": item.id, "phase": item.phase},
         "collection_source": source,
-        "source_documents": sources,
+        "source_documents": [result["document"] for result in items],
         "items": items,
         "total": len(units),
         "next_offset": offset + limit if offset + limit < len(units) else None,

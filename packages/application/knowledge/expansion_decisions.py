@@ -20,6 +20,7 @@ from application.knowledge.expansion_models import (
 )
 from application.knowledge.expansion_registry import ExpansionRegistry, body
 from application.knowledge.expansion_store import ExpansionConflict
+from application.knowledge.registration_review import candidate_view, reopen_basis
 from core.knowledge.edit import (
     Change,
     ConceptAdd,
@@ -115,7 +116,10 @@ class ExpansionDecisions:
         if previous:
             if previous.data["request_digest"] != request_digest:
                 raise ExpansionConflict("This retry identity already has another decision")
-            return self.decision(project, previous.data["id"])
+            decision = self.decision(project, previous.data["id"])
+            if decision.action == "adopt" and decision.state != "applied":
+                self.check_basis(project, decision, snapshot)
+            return decision
         case_key = "CASE#" + case_id
         case_row = self.registry.records.get(project, case_key)
         if case_row is None:
@@ -150,7 +154,9 @@ class ExpansionDecisions:
                 raise ValueError("Select a real support revision before publication")
             if candidate.semantic_revision != choice.semantic_revision:
                 raise ExpansionConflict("The selected definition changed")
-            if action == "adopt" and candidate.status == "rejected":
+            if action == "adopt" and candidate_view(
+                self.registry, project, candidate, canonical
+            ).status in {"rejected", "separate"}:
                 raise ExpansionConflict("Reopen the exclusion before adopting this definition")
             definition = TypeAdapter(Change).validate_json(
                 self.registry.artifacts.get_json(candidate.payload_key),
@@ -316,6 +322,19 @@ class ExpansionDecisions:
             history_key: {"id": decision_id},
             operation_key: {"id": decision_id, "request_digest": request_digest},
         }
+        if action == "reopen":
+            reopen_key = "REOPEN_BASIS#" + decision_id
+            expected[reopen_key] = None
+            puts[reopen_key] = {
+                candidate.id: reopen_basis(
+                    MetricAdd.model_validate_json(
+                        self.registry.artifacts.get_json(candidate.payload_key)
+                    ),
+                    canonical,
+                )
+                for candidate, _ in candidates
+                if candidate.kind == "metric.add"
+            }
         if action == "adopt":
             updated_case = case.model_copy(
                 update={
@@ -377,12 +396,20 @@ class ExpansionDecisions:
     def check_basis(
         self, project: str, decision: DecisionRecord, snapshot: KnowledgeSnapshot
     ) -> None:
+        canonical = canonical_snapshot(snapshot, self.identifiers)
+        if decision.action == "adopt":
+            for choice in decision.selected:
+                candidate = self.registry.candidate(project, choice.id)
+                if candidate_view(self.registry, project, candidate, canonical).status in {
+                    "rejected",
+                    "separate",
+                }:
+                    raise ExpansionConflict("Reopen the exclusion before adopting this definition")
         stored = self.registry.records.get(project, "PREMISES#" + decision.id)
         if stored is None:
             if snapshot.version != decision.base_version:
                 raise ExpansionConflict("The prepared knowledge version changed; prepare again")
             return
-        canonical = canonical_snapshot(snapshot, self.identifiers)
         for choice in decision.selected:
             candidate = self.registry.candidate(project, choice.id)
             change = TypeAdapter(Change).validate_json(

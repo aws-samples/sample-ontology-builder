@@ -254,3 +254,105 @@ def test_direct_collection_table_read_is_fenced_when_import_is_cancelled(app, cl
     turn = app.state.agent_service.get(p, receipt["turn"]["id"], "alice")
     assert turn.collection_revisions == {head.id: imported.id}
     assert turn.status == "failed" and turn.text == ""
+
+
+@pytest.mark.parametrize("remove", [False, True])
+def test_collection_answers_include_retained_members_and_keep_source_protection(
+    app, client, as_user, remove
+):
+    import asyncio
+
+    from knoria_api.auth import Principal
+    from knoria_api.mcp_bridge import project_client
+
+    p = project(app, client, as_user)
+    svc = app.state.document_collections
+
+    def upload(values, collection_id="", removals=()):
+        head, item, _ = svc.create(
+            p,
+            "Documents",
+            "alice",
+            collection_id,
+            [(path, len(text)) for path, text in values.items()],
+        )
+        listing = json.loads(svc.files.get_json(prefix(p, head.id, item.id) + "/listing.json"))
+        for row in listing["files"]:
+            svc.files.write(row["key"], values[row["path"]], "application/octet-stream")
+        svc.uploaded(p, item.id, item.version)
+        svc.prepare({"project_id": p, "import_id": item.id})
+        item = svc.imported(p, item.id)
+        for unit in svc.manifest(item)["units"]:
+            doc = svc.documents.get(p, unit["document_id"])
+            if doc.analysis_version:
+                continue
+            text = values[unit["path"]].decode()
+            doc = doc.model_copy(
+                update={
+                    "status": "analyzed",
+                    "analysis_version": 1,
+                    "content_version": 1,
+                    "segments": 1,
+                    "summary": text,
+                }
+            )
+            svc.documents.put(doc)
+            save_analysis(
+                svc.files,
+                DocumentAnalysis(
+                    project_id=p,
+                    document_id=doc.id,
+                    version=1,
+                    content_version=1,
+                    created_at=datetime.now(UTC),
+                    model="test",
+                    prompt_version="test",
+                    summary=text,
+                ),
+            )
+            save_segment(svc.files, p, doc.id, Segment(index=0, kind="section", text=text), 1)
+        item = svc.confirm(p, item.id, item.version, list(removals))
+        for unit in svc.manifest(item)["units"]:
+            svc.record_document(
+                {
+                    "project_id": p,
+                    "import_id": item.id,
+                    "token": item.run_token,
+                    "attempt": item.attempt,
+                    "document_id": unit["document_id"],
+                }
+            )
+        svc.finish({"project_id": p, "import_id": item.id, "token": item.run_token})
+        return head, item
+
+    head, _ = upload({"one.md": b"First source", "two.md": b"Second retained source"})
+    _, second = upload({"one.md": b"First source"}, head.id, ["two.md"] if remove else [])
+
+    async def read():
+        async with project_client(app, Principal("alice", "alice"), p) as mcp:
+            for part in ("documents", "summary"):
+                result = await mcp.call("get_document_collection", import_id=second.id, part=part)
+                assert result["total"] == (1 if remove else 2)
+                assert {entry["path"] for entry in result["items"]} == (
+                    {"one.md"} if remove else {"one.md", "two.md"}
+                )
+                assert len(result["source_documents"]) == result["total"]
+            if not remove:
+                page = await mcp.call(
+                    "get_document_collection",
+                    import_id=second.id,
+                    part="summary",
+                    offset=1,
+                    limit=1,
+                )
+                assert page["items"][0]["path"] == "two.md" and len(page["source_documents"]) == 1
+                doc = svc.documents.get(p, page["items"][0]["document_id"])
+                app.state.source_knowledge.block(doc, "rejected", "withdrawn extraction")
+                blocked = await mcp.call(
+                    "get_document_collection", import_id=second.id, part="summary", query="two"
+                )
+                assert blocked["total"] == 1
+                assert "Second retained source" not in json.dumps(blocked)
+                assert blocked["source_documents"][0]["claims_withheld"]
+
+    asyncio.run(read())
