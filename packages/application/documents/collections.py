@@ -204,6 +204,20 @@ class Collections:
                 current = self.imported(project, head.pending_import)
                 if current.phase in {"uploaded", "preparing", "ready", "analyzing"}:
                     raise CollectionChanged("Finish or cancel the current import first")
+            if not head.active_import:
+                from application.documents.collection_store import VisibleDocuments
+
+                head = head.model_copy(
+                    update={
+                        "retained_document_ids": [
+                            d.id
+                            for d in VisibleDocuments(self.documents, self.records).list(project)
+                            if d.source
+                            and d.source.collection_id == head.id
+                            and d.analysis_version is not None
+                        ]
+                    }
+                )
         else:
             head = self.records.put(
                 Collection(
@@ -232,7 +246,10 @@ class Collections:
         }
         self.files.put_json(root + "/listing.json", json.dumps(listed, ensure_ascii=False))
         item = self.records.put_import(item.model_copy(update={"total": len(picked.files)}), None)
-        head = self.records.put(head.model_copy(update={"pending_import": item.id}), head.version)
+        head = self.records.put(
+            head.model_copy(update={"pending_import": item.id, "pending_document_ids": []}),
+            head.version,
+        )
         return head, item, {"uploads": len(picked.files), "skipped": picked.skipped}
 
     def import_files(
@@ -373,7 +390,7 @@ class Collections:
                 for u in self.manifest(self.imported(item.project_id, head.active_import))["units"]
             }
         documents = self.documents.list(item.project_id)
-        active_ids = set(head.document_ids)
+        active_ids = {*head.document_ids, *head.retained_document_ids}
         active = {d.id: d for d in documents if d.id in active_ids}
         lineage = {}
         for document in documents:
@@ -516,7 +533,7 @@ class Collections:
     # Analysis.
 
     def confirm(self, project, id, version, removals) -> CollectionImport:
-        _, item = self._current({"project_id": project, "import_id": id})
+        head, item = self._current({"project_id": project, "import_id": id})
         if (
             item.version != version
             or item.phase not in {"ready", "review"}
@@ -535,6 +552,16 @@ class Collections:
             + ".json"
         )
         self.files.put_json(selection_key, selected)
+        self.records.put(
+            head.model_copy(
+                update={
+                    "pending_document_ids": [
+                        u["document_id"].removeprefix("bundle-document-") for u in plan["units"]
+                    ]
+                }
+            ),
+            head.version,
+        )
         return self.records.put_import(
             item.model_copy(
                 update={
@@ -573,6 +600,10 @@ class Collections:
         # excluded it): its turn indexes it again, without reading it again.
         done = [d for d in found.values() if d and d.status == "analyzed"]
         searchable = {d.id for d in done if d.search_index != RETIRED}
+        if self.source_knowledge is not None:
+            for document in done:
+                if document.id in searchable:
+                    self.source_knowledge.ensure_publication(document)
         reindex = [d for d in done if d.id not in searchable]
         fresh = [d for d in found.values() if d and d.status not in {"analyzed", "processing"}]
         waiting = [d for d in found.values() if d and d.status == "processing"]
@@ -639,6 +670,8 @@ class Collections:
                 return {"recorded": True, "finish": False}
             doc = self.documents.get(item.project_id, event["document_id"])
             complete = bool(doc and doc.status == "analyzed")
+            if complete and self.source_knowledge is not None:
+                self.source_knowledge.ensure_publication(doc)
             try:
                 saved = self.records.put_import(
                     item.model_copy(
@@ -726,6 +759,7 @@ class Collections:
                     "active_import": item.id,
                     "published_token": item.run_token,
                     "document_ids": sorted(set(accepted)),
+                    "retained_document_ids": [],
                 }
             ),
             head.version,

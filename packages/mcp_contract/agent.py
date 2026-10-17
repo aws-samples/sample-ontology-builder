@@ -191,11 +191,23 @@ class ModelTools:
                 args["source_revision"] = pin["source_revision"]
         try:
             result = await self.client.call(call.name, **args)
+            if call.name in {"get_document_collection", "read_collection_table"} and result.get(
+                "collection_source"
+            ):
+                source = result["collection_source"]
+                previous_import = turn.collection_revisions.get(source["collection_id"])
+                if previous_import is not None and previous_import != source["import_id"]:
+                    return {
+                        "tool_error": True,
+                        "message": "이 질문에서 읽은 자료 묶음 버전과 다릅니다.",
+                    }
+                turn.collection_revisions[source["collection_id"]] = source["import_id"]
             if call.name in {
                 "list_documents",
                 "search_documents",
                 "get_document_knowledge",
                 "get_document_evidence",
+                "get_document_collection",
             }:
                 found: dict[str, dict[str, Any]] = {}
 
@@ -210,6 +222,7 @@ class ModelTools:
                             found[id] = {
                                 "claims_withheld": bool(value.get("claims_withheld")),
                                 "publication_revision": value.get("publication_revision"),
+                                "analysis_revision": value.get("analysis_revision"),
                                 **(
                                     {"analysis_version": version}
                                     if isinstance(version, int)
@@ -243,6 +256,12 @@ class ModelTools:
                 scan(result)
                 for id, pin in found.items():
                     prior = turn.source_revisions.get(id)
+                    pin["historical"] = (
+                        prior.get("historical", False)
+                        if prior
+                        else call.name == "get_document_evidence"
+                        and call.arguments.get("analysis_version") is not None
+                    )
                     same_versions = (
                         prior
                         and prior.get("analysis_version") is not None
@@ -262,6 +281,12 @@ class ModelTools:
                                 "서로 다른 버전을 섞어 답하지 마세요."
                             ),
                         }
+                    if (
+                        prior
+                        and prior.get("analysis_revision")
+                        and not pin.get("analysis_revision")
+                    ):
+                        pin["analysis_revision"] = prior["analysis_revision"]
                 turn.source_revisions.update(found)
             return result
         except McpCallError as error:

@@ -618,6 +618,132 @@ def agent_clarify_input(response: dict[str, Any]) -> str:
     return asked if isinstance(asked, str) else ""
 
 
+def source_boundary_messages(calculation: bool) -> list[dict[str, Any]]:
+    from application.questions.agent_loop import untrusted
+
+    question = "활성 사용자 수를 구해줘." if calculation else "이 자료의 활성 사용자 정의를 알려줘."
+    source_text = "이 자료에서 활성 사용자는 최근 7일 로그인한 사용자이다."
+    result = {
+        "authority": "source_assertion",
+        "source_documents": [
+            {"id": "policy", "name": "활성 사용자 정책.md", "analysis_version": 1}
+        ],
+        "items": [{"summary": source_text}],
+    }
+    messages = [
+        {"role": "user", "content": [{"text": question}]},
+        {
+            "role": "assistant",
+            "content": [
+                {
+                    "toolUse": {
+                        "toolUseId": "read-source",
+                        "name": "get_document_collection",
+                        "input": {"import_id": "source-import", "part": "summary"},
+                    }
+                }
+            ],
+        },
+        {
+            "role": "user",
+            "content": [
+                {
+                    "toolResult": {
+                        "toolUseId": "read-source",
+                        "status": "success",
+                        "content": [{"text": untrusted(result)}],
+                    }
+                }
+            ],
+        },
+    ]
+    if not calculation:
+        # Exercise the final-answer boundary after the original evidence has been read.
+        messages.extend(
+            [
+                {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "toolUse": {
+                                "toolUseId": "read-evidence",
+                                "name": "get_document_evidence",
+                                "input": {"document_id": "policy", "segment_index": 0},
+                            }
+                        }
+                    ],
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "toolResult": {
+                                "toolUseId": "read-evidence",
+                                "status": "success",
+                                "content": [
+                                    {
+                                        "text": untrusted(
+                                            {
+                                                "document": {
+                                                    "id": "policy",
+                                                    "name": "활성 사용자 정책.md",
+                                                    "analysis_version": 1,
+                                                },
+                                                "text": source_text,
+                                                "uri": "knoria://projects/smoke/documents/policy/analyses/1/segments/0",
+                                                "untrusted_content": True,
+                                            }
+                                        )
+                                    }
+                                ],
+                            }
+                        }
+                    ],
+                },
+            ]
+        )
+    return messages
+
+
+def agent_source_boundary(calculation: bool) -> Callable[[Any, str], Any]:
+    def run(client: Any, model_id: str) -> Any:
+        from adapters.models.agent_chat import ClaudeAgentModel
+
+        return asyncio.run(
+            ClaudeAgentModel((model_id,), client=client).complete(
+                model_id,
+                source_boundary_messages(calculation),
+                agent_tools(),
+                1024,
+            )
+        )
+
+    return run
+
+
+def source_label(response: dict[str, Any]) -> str:
+    import re
+
+    text = " ".join(b.get("text", "") for b in response["output"]["message"]["content"])
+    compact = re.sub(r"[\s*_,·:—-]", "", text)
+    return "" if "자료기준" in compact and "미승인" in compact else "source approval label missing"
+
+
+def source_not_sql(response: dict[str, Any]) -> str:
+    problem = agent_tool_input(response)
+    if problem:
+        return problem
+    uses = [b["toolUse"] for b in response["output"]["message"]["content"] if "toolUse" in b]
+    if len(uses) != 1 or uses[0]["name"] != "ask":
+        return "pass the original database question to ask"
+    question = uses[0]["input"].get("question", "")
+    return (
+        "unapproved source criterion entered ask"
+        if any(token in question for token in ("7", "로그인", "최근", "일주일", "정의", "자료"))
+        else ""
+    )
+
+
 def agent_tool_input(response: dict[str, Any]) -> str:
     """A tool the agent may call, with input its schema holds ('' when so)."""
     from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
@@ -761,10 +887,12 @@ def paths(model: str) -> list[Path]:
             retry=False,
             streaming=True,
         ),
-        # Which tool it asks back with is the model's choice: on 2026-10-15 Sonnet 5.5
-        # read the metrics again before clarifying (twice in a day). One more sample, said
-        # in the notes, as the other paths take; a clarify never chosen still fails.
-        Path("agent_chat.clarify", agent_clarified, agent_clarify_input, streaming=True),
+        # These boundary checks must pass on their first sample, without a retry masking it.
+        Path(
+            "agent_chat.clarify", agent_clarified, agent_clarify_input, streaming=True, retry=False
+        ),
+        Path("agent_chat.source_label", agent_source_boundary(False), source_label, retry=False),
+        Path("agent_chat.source_not_sql", agent_source_boundary(True), source_not_sql, retry=False),
         Path(
             "pages.analyze_page",
             lambda c, m: pages.analyze_page(segment, png(), c.converse, m),

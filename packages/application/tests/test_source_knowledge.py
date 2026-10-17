@@ -309,3 +309,45 @@ def test_legacy_rejection_cannot_be_bypassed_by_reanalysis(store):
     assert store.page("p")["nodes"] == []
     assert store.blocked(doc)
     assert registry.candidate("p", candidate.id).status == "rejected"
+
+
+def test_graph_cursor_survives_other_publications_and_meta_contention(store, monkeypatch):
+    from application.documents import source_knowledge
+
+    doc, analysis, segments = data(classes=100)
+    store.documents.put_new(doc)
+    store.publish(doc, analysis, segments)
+    first = store.page("p")
+    assert first["next"]
+    delays = []
+    monkeypatch.setattr(source_knowledge.time, "sleep", delays.append)
+    original = store.records.transact
+    attempts = 0
+
+    def contended(project, expected, puts, deletes=None):
+        nonlocal attempts
+        attempts += 1
+        if attempts <= 3:
+            raise ExpansionConflict("another writer updated the counter")
+        return original(project, expected, puts, deletes)
+
+    monkeypatch.setattr(store.records, "transact", contended)
+    other = data("other")
+    store.documents.put_new(other[0])
+    store.publish(*other)
+    assert len(delays) == 3 and all(0 < delay <= 0.25 for delay in delays)
+    following = store.page("p", first["next"])
+    assert following["source_revisions"][0]["document_id"] == doc.id
+    assert not {n["id"] for n in first["nodes"]} & {n["id"] for n in following["nodes"]}
+
+
+def test_cursor_rejects_changed_selected_publication_but_not_counter_updates(store):
+    doc, analysis, segments = data(classes=100)
+    store.documents.put_new(doc)
+    store.publish(doc, analysis, segments)
+    first = store.page("p")
+    doc.analysis_version = analysis.version = 2
+    store.documents.put(doc)
+    store.publish(doc, analysis, segments)
+    with pytest.raises(ExpansionConflict, match="publication changed"):
+        store.page("p", first["next"])

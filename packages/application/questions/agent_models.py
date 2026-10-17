@@ -144,6 +144,7 @@ class AgentTurn(BaseModel):
     source_revisions: dict[str, dict[str, Any]] = Field(
         default_factory=dict, exclude_if=lambda value: not value
     )
+    collection_revisions: dict[str, str] = Field(default_factory=dict, exclude_if=lambda v: not v)
     status: TurnStatus = "queued"
     finished_at: datetime | None = None
     cancel_requested: bool = False

@@ -372,3 +372,62 @@ def test_failed_proposal_replacement_keeps_the_previous_pending_set(world, monke
     with pytest.raises(OSError):
         pipeline._propose(document, proposed_analysis("14 days", "30 days"), None)
     assert pipeline.changes.get("p", old).status == "pending"
+
+
+def test_source_graph_retry_completes_observation_vector_retirement_and_notification(
+    world, monkeypatch
+):
+    from application.documents.collection_store import InMemoryCollectionRepository
+    from application.documents.source_knowledge import SourceKnowledgeStore
+    from application.knowledge.expansion_intake import ExpansionIntake
+    from application.knowledge.expansion_registry import ExpansionRegistry
+    from application.knowledge.expansion_store import ExpansionConflict, InMemoryExpansionRepository
+
+    pipeline, document = world
+    records = InMemoryExpansionRepository()
+    source = SourceKnowledgeStore(
+        records,
+        pipeline.files,
+        pipeline.documents,
+        InMemoryCollectionRepository(),
+        pipeline.knowledge,
+    )
+    pipeline.source_knowledge = source
+    pipeline.expansion = ExpansionIntake(
+        ExpansionRegistry(records, pipeline.artifacts), mode="review"
+    )
+    vectors = {0, 1}
+    notified = []
+    pipeline.retire_index = lambda document, version: vectors.difference_update(
+        {v for v in vectors if v < version}
+    )
+    pipeline.on_ready = lambda *args: notified.append(args)
+    prepared_event = begin(pipeline, enqueue(pipeline, document))
+    prepared = pipeline.prepare(prepared_event)
+    batches = pipeline.batches({**prepared_event, **prepared})["batches"]
+    results = [
+        pipeline.extract({**prepared_event, "version": prepared["version"], **b}) for b in batches
+    ]
+    event = {**prepared_event, "version": prepared["version"], "batches": results}
+    original = source.publish
+    attempts = 0
+
+    def fail_once(*args):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise ExpansionConflict("source counter contention")
+        return original(*args)
+
+    monkeypatch.setattr(source, "publish", fail_once)
+    with pytest.raises(ExpansionConflict):
+        pipeline.publish(event)
+    assert pipeline.documents.get("p", "doc").status == "analyzed"
+    assert not records.page("p", "OBSERVATION#")[0]
+    assert vectors == {0, 1} and not notified
+    assert pipeline.publish(event)["already_published"]
+    assert len(records.page("p", "OBSERVATION#")[0]) == 1
+    assert vectors == {1} and notified == [("p", "doc")]
+    pipeline.publish(event)
+    assert len(records.page("p", "OBSERVATION#")[0]) == 1
+    assert vectors == {1}

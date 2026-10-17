@@ -186,6 +186,7 @@ class AgentService:
             turn.source_revisions = {
                 document: dict(revision) for document, revision in parent.source_revisions.items()
             }
+            turn.collection_revisions = dict(parent.collection_revisions)
             self.taught(turn, parent)
         turn = self.turns.create(turn)
         if (

@@ -22,6 +22,24 @@ class Collection(BaseModel):
     published_token: str = ""
     pending_import: str = ""
     document_ids: list[str] = Field(default_factory=list)
+    # Bundle document keys omit their constant prefix to keep two 5,000-file
+    # memberships under DynamoDB's per-item limit.
+    pending_document_ids: list[str] = Field(default_factory=list)
+    retained_document_ids: list[str] = Field(default_factory=list)
+
+    def pending_ids(self) -> set[str]:
+        return {
+            "bundle-document-" + key
+            if len(key) == 28 and all(c in "0123456789abcdef" for c in key)
+            else key
+            for key in self.pending_document_ids
+        }
+
+    def contains_pending(self, document_id: str) -> bool:
+        return (
+            document_id.removeprefix("bundle-document-") in self.pending_document_ids
+            or document_id in self.pending_document_ids
+        )
 
 
 class CollectionImport(BaseModel):
@@ -127,16 +145,30 @@ class VisibleDocuments:
 
     def get(self, project_id: str, document_id: str):
         document = self.documents.get(project_id, document_id)
+        return self.present(document)
+
+    def get_many(self, project_id: str, ids: builtins.list[str]) -> builtins.list[Document]:
+        return [
+            shown
+            for document in self.documents.get_many(project_id, ids)
+            if (shown := self.present(document)) is not None
+        ]
+
+    def present(self, document):
         if document is None:
             return None
+        project_id = document.project_id
         if document.source:
             head = self.collections.get(project_id, document.source.collection_id)
             if head is None:
                 return None
-            active = document.id in head.document_ids
+            active = document.id in {*head.document_ids, *head.retained_document_ids}
             pending = (
                 document.analysis_version is not None
-                and head.pending_import == document.source.import_id
+                and (
+                    head.contains_pending(document.id)
+                    or head.pending_import == document.source.import_id
+                )
                 and (item := self.collections.get_import(project_id, head.pending_import))
                 and (
                     item.phase in {"analyzing", "review"}
@@ -158,7 +190,7 @@ class VisibleDocuments:
 
     def list(self, project_id: str, *, standalone: bool = False) -> builtins.list[Document]:
         heads = self.collections.list(project_id)
-        active = {id for head in heads for id in head.document_ids}
+        active = {id for head in heads for id in [*head.document_ids, *head.retained_document_ids]}
         pending = {
             head.pending_import
             for head in heads
@@ -169,13 +201,19 @@ class VisibleDocuments:
                 or (item.phase == "failed" and not head.active_import)
             )
         }
+        pending_ids = {
+            id for head in heads if head.pending_import in pending for id in head.pending_ids()
+        }
         chosen = {}
         for document in self.documents.list(project_id, standalone=standalone):
             source = document.source
             if (
                 source
                 and document.id not in active
-                and not (source.import_id in pending and document.analysis_version is not None)
+                and not (
+                    (document.id in pending_ids or source.import_id in pending)
+                    and document.analysis_version is not None
+                )
             ):
                 continue
             publication = document.previous_publication
@@ -198,3 +236,9 @@ class VisibleDocuments:
             ):
                 chosen[key] = document
         return list(chosen.values())
+
+
+def answer_metadata(document: Document, source_knowledge: Any) -> Document:
+    if source_knowledge.blocked(document):
+        return document.model_copy(update={"claims_withheld": True, "summary": "", "concepts": {}})
+    return document

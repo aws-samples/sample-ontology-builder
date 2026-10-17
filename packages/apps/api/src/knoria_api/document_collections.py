@@ -89,7 +89,9 @@ def list_collections(
     return {
         "collections": [
             {
-                **head.model_dump(exclude={"document_ids"}),
+                **head.model_dump(
+                    exclude={"document_ids", "pending_document_ids", "retained_document_ids"}
+                ),
                 "documents": len(head.document_ids),
                 "import": svc.imported(
                     project_id, head.pending_import or head.active_import
@@ -121,7 +123,9 @@ def create(
         [(f.path, f.size) for f in body.files],
     )
     return {
-        "collection": head.model_dump(exclude={"document_ids"}),
+        "collection": head.model_dump(
+            exclude={"document_ids", "pending_document_ids", "retained_document_ids"}
+        ),
         "import": item.model_dump(exclude={"finished_ids"}),
         **listed,
     }
@@ -159,13 +163,20 @@ def read(
     directory: str = Query("", max_length=1000),
     include_resolved: bool = False,
     review: Literal["definitions", "decisions"] = "definitions",
+    purpose: Literal["inspect", "answer"] = "inspect",
 ) -> dict[str, Any]:
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
     svc = service(request)
     item = call(svc.imported, project_id, import_id)
     head = call(svc.head, project_id, item.collection_id)
+    if purpose == "answer":
+        from knoria_api.collection_answers import read as answer_read
+
+        return answer_read(request.app.state, item, head, part, offset, limit, query)
     result: dict[str, Any] = {
-        "collection": head.model_dump(exclude={"document_ids"}),
+        "collection": head.model_dump(
+            exclude={"document_ids", "pending_document_ids", "retained_document_ids"}
+        ),
         "import": item.model_dump(exclude={"finished_ids"}),
         "items": [],
         "total": 0,
@@ -397,8 +408,15 @@ def records(
     group_by: str = "",
     aggregate: Literal["rows", "count", "average", "sum", "min", "max"] = "rows",
     value_column: str = "",
+    purpose: Literal["inspect", "answer"] = "inspect",
 ) -> dict[str, Any]:
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
+    source = None
+    if purpose == "answer":
+        from knoria_api.collection_answers import reference
+
+        item = call(service(request).imported, project_id, import_id)
+        source = reference(call(service(request).head, project_id, item.collection_id), item)
     result: dict[str, Any] = call(
         service(request).table,
         project_id,
@@ -410,7 +428,7 @@ def records(
         aggregate,
         value_column,
     )
-    return result
+    return {**result, "collection_source": source} if source else result
 
 
 @router.get("/imports/{import_id}/file")

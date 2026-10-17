@@ -27,6 +27,7 @@ from application.documents.document_store import (
     DocumentFiles,
     DocumentRepository,
     document_prefix,
+    load_analysis,
     load_segment,
     original_key,
     outline_key,
@@ -907,6 +908,8 @@ class DocumentPipeline:
         if document.status == "analyzed" and document.analysis_version == version:
             if self.source_knowledge is not None:
                 self.source_knowledge.reindex(document)
+            analysis = load_analysis(self.files, document.project_id, document.id, version)
+            self._after_publish(document, analysis)
             return {"version": version, "already_published": True}
         self._save(document.model_copy(update={"stage": "resolve"}))
         parts = [
@@ -1109,13 +1112,24 @@ class DocumentPipeline:
         )
         if self.source_knowledge is not None:
             self.source_knowledge.publish(self._document(event), analysis, segments)
+        self._after_publish(self._document(event), analysis)
+        return {
+            "version": version,
+            "entities": len(analysis.entities),
+            "relations": len(analysis.relations),
+            "statements": len(analysis.statements),
+            "change": changes[0] if changes else None,
+            "changes": changes,
+        }
+
+    def _after_publish(self, document: Document, analysis: DocumentAnalysis) -> None:
         if self.expansion is not None:
             from application.knowledge.expansion_intake import observe_document
 
             observe_document(self.expansion, document, analysis)
         if self.retire_index:
             try:
-                self.retire_index(self._document(event), version)
+                self.retire_index(document, analysis.version)
             except Exception:
                 # Searches filter by the published version, so the earlier ones' vectors
                 # are never read; the next publish or the document's deletion removes them.
@@ -1126,14 +1140,6 @@ class DocumentPipeline:
             except Exception:
                 # The context workflow can retry; a published document stays published.
                 log.exception("document context preparation could not be notified")
-        return {
-            "version": version,
-            "entities": len(analysis.entities),
-            "relations": len(analysis.relations),
-            "statements": len(analysis.statements),
-            "change": changes[0] if changes else None,
-            "changes": changes,
-        }
 
     def _publish_compatibility_content(self, document: Document) -> None:
         """Old readers can read the latest result; new readers pin its immutable version."""

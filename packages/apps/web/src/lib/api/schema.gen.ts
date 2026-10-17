@@ -17475,6 +17475,7 @@ export interface operations {
                 directory?: string;
                 include_resolved?: boolean;
                 review?: "definitions" | "decisions";
+                purpose?: "inspect" | "answer";
             };
             header?: never;
             path: {
@@ -17702,6 +17703,7 @@ export interface operations {
                 group_by?: string;
                 aggregate?: "rows" | "count" | "average" | "sum" | "min" | "max";
                 value_column?: string;
+                purpose?: "inspect" | "answer";
             };
             header?: never;
             path: {

@@ -301,11 +301,10 @@ def list_documents(
         )
     )
     if purpose == "answer":
+        from application.documents.collection_store import answer_metadata
+
         shown = [
-            document.model_copy(update={"claims_withheld": True, "summary": "", "concepts": {}})
-            if request.app.state.source_knowledge.blocked(document)
-            else document
-            for document in shown
+            answer_metadata(document, request.app.state.source_knowledge) for document in shown
         ]
     places = queue_positions(request, shown)
     return DocumentList(
@@ -377,8 +376,10 @@ def get_document(
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
     reader = request.app.state.document_reads if purpose == "answer" else documents
     document = document_or_404(reader, project_id, document_id)
-    if purpose == "answer" and request.app.state.source_knowledge.blocked(document):
-        return document.model_copy(update={"claims_withheld": True, "summary": "", "concepts": {}})
+    if purpose == "answer":
+        from application.documents.collection_store import answer_metadata
+
+        return answer_metadata(document, request.app.state.source_knowledge)
     return document
 
 
