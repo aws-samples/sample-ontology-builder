@@ -43,6 +43,7 @@ _MEASUREMENTS = {
     "MetricKnowledge": {"proposed", "proposed_by", "unverified", "problems"},
     "ConceptBinding": {"coverage"},
     "ConceptRelation": {"coverage"},
+    "JoinVerification": {"measured_at"},
 }
 
 

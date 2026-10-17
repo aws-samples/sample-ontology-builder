@@ -8,6 +8,8 @@ import { TableDetail } from './TableDetail';
 import { sideKnowledge, knowledgePage } from '../../test-knowledge';
 import type { AnalysisRun } from '../../lib/analyses';
 import { keys } from '../../lib/query-keys';
+import { DraftProvider } from './DraftContext';
+import { draftKey } from './knowledge-draft';
 
 function column(name: string, label: string, role: ColumnKnowledge['role']): ColumnKnowledge {
   return {
@@ -212,7 +214,11 @@ test('approved document concepts and relations render with no database tables', 
   expect(await screen.findByText(/자료에서 정의한 개념/)).toBeVisible();
 });
 
-function renderView(mode: 'graph' | 'tables' = 'tables', shown: KnowledgeSnapshot = snapshot) {
+function renderView(
+  mode: 'graph' | 'tables' = 'tables',
+  shown: KnowledgeSnapshot = snapshot,
+  withDraft = false,
+) {
   vi.stubGlobal(
     'fetch',
     vi.fn(
@@ -228,10 +234,54 @@ function renderView(mode: 'graph' | 'tables' = 'tables', shown: KnowledgeSnapsho
   );
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <KnowledgeView projectId="p1" mode={mode} />
+      {withDraft ? (
+        <DraftProvider projectId="p1" canApply>
+          <KnowledgeView projectId="p1" mode={mode} />
+        </DraftProvider>
+      ) : (
+        <KnowledgeView projectId="p1" mode={mode} />
+      )}
     </QueryClientProvider>,
   );
 }
+
+test('a document concept can add its first manual mapping after database tables arrive', async () => {
+  const user = userEvent.setup();
+  renderView(
+    'graph',
+    {
+      ...snapshot,
+      concepts: [
+        {
+          name: 'team',
+          label: '운영팀',
+          synonyms: [],
+          identifiers: [],
+          bindings: [],
+          source: 'document:d',
+          key_size: 0,
+          problems: [],
+        },
+      ],
+    },
+    true,
+  );
+  await user.click(await screen.findByRole('button', { name: '개념 운영팀' }));
+  await user.click(within(inspector()).getByRole('tab', { name: /테이블/ }));
+  await user.click(screen.getByRole('button', { name: '식별 컬럼 잇기' }));
+  const dialog = screen.getByRole('dialog', { name: '운영팀 · 식별 컬럼 잇기' });
+  await user.selectOptions(within(dialog).getByRole('combobox'), 'dw.sales');
+  await user.click(within(dialog).getAllByRole('checkbox')[0]);
+  await user.click(within(dialog).getByRole('button', { name: '변경에 담기' }));
+  const draft = JSON.parse(localStorage.getItem(draftKey('p1'))!);
+  expect(draft.changes).toContainEqual({
+    kind: 'concept.bind',
+    concept: 'team',
+    table: 'dw.sales',
+    columns: [snapshot.tables.find((table) => table.id === 'dw.sales')!.columns[0].name],
+  });
+  localStorage.removeItem(draftKey('p1'));
+});
 
 const inspector = () => screen.getByRole('complementary', { name: '선택한 항목' });
 

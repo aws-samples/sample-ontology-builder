@@ -816,7 +816,19 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                     column=change.column, marker=change.marker, instead=change.instead
                 )
                 kept.append(said)
-            return _with_table(snapshot, table.model_copy(update={"row_identities": kept}))
+            proposals = table.proposed_row_identities
+            if isinstance(change, RowIdentityAdd):
+                proposals = [
+                    r
+                    for r in proposals
+                    if (r.column, r.marker, r.instead) != (said.column, said.marker, said.instead)
+                ]
+            return _with_table(
+                snapshot,
+                table.model_copy(
+                    update={"row_identities": kept, "proposed_row_identities": proposals}
+                ),
+            )
         case DefinitionDecide() | DefinitionUndecide():
             pairs = list(snapshot.definition_pairs)
             at = next((i for i, p in enumerate(pairs) if p.metrics == tuple(change.metrics)), None)

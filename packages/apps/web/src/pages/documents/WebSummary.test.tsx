@@ -62,3 +62,46 @@ test('a long summary shows six findings at a time, with searchable sections and 
   expect(await screen.findByText('Finding 1.')).toBeVisible();
   expect(read).toHaveBeenCalledTimes(3);
 });
+
+test('a replaced summary resets a deleted section and its page before requesting the new version', async () => {
+  const user = userEvent.setup();
+  let replaced = false;
+  const read = vi
+    .spyOn(webApi, 'summaryPage')
+    .mockImplementation(async (_p, _id, section, offset) => {
+      if (replaced && section) throw new Error('Section no longer exists');
+      return {
+        sections: [
+          { id: '', name: '', total: 1 },
+          ...(!replaced ? [{ id: 'old', name: 'Old section', total: 8, pages: 8 }] : []),
+        ],
+        section,
+        offset,
+        total: section ? 8 : 1,
+        items: [
+          {
+            text: replaced ? 'New overview.' : `Original ${section || 'overview'} ${offset}.`,
+            links: [],
+          },
+        ],
+      };
+    });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = (key: string) => (
+    <QueryClientProvider client={client}>
+      <WebSummary projectId="p" source={{ id: 'w', version: 1, summary_key: key } as WebSource} />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(view('first'));
+  await user.click(await screen.findByRole('button', { name: /Old section/ }));
+  await screen.findByText('Original old 0.');
+  await user.click(screen.getByRole('button', { name: '다음 쪽' }));
+  await screen.findByText('Original old 6.');
+  replaced = true;
+  read.mockClear();
+  rerender(view('replacement'));
+  expect(await screen.findByText('New overview.')).toBeVisible();
+  expect(screen.getByRole('button', { name: '전체 개요' })).toBeVisible();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(read.mock.calls.map((args) => [args[2], args[3]])).toEqual([['', 0]]);
+});

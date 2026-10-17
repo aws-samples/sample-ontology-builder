@@ -44,7 +44,7 @@ export function ConceptDetail({
   const tabsId = useId();
   const openSteward = useSteward();
   const { concept } = info;
-  const shownTab = info.tables.length ? tab : 'overview';
+  const shownTab = info.tables.length || (tab === 'tables' && tables.size > 0) ? tab : 'overview';
   const identityScopes = [...new Set(info.bindings.map((b) => b.identity_scope).filter(Boolean))];
   const label = (name: string) =>
     shownLabel(graph.concepts.find((c) => c.concept.name === name)?.concept ?? {}, name);
@@ -149,7 +149,12 @@ export function ConceptDetail({
         label={t('concept.tabs')}
         idBase={tabsId}
         tabs={tabs
-          .filter((item) => info.tables.length || item.tab === 'overview')
+          .filter(
+            (item) =>
+              info.tables.length ||
+              item.tab === 'overview' ||
+              (item.tab === 'tables' && tables.size > 0),
+          )
           .map((item) => item.tab)}
         value={shownTab}
         onChange={open}

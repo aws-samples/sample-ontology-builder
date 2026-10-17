@@ -2,8 +2,16 @@ from datetime import UTC, datetime
 
 import pytest
 
-from core.knowledge.edit import ColumnUpdate, EditError, RowIdentityAdd, recorded
-from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.knowledge.edit import (
+    ColumnUpdate,
+    EditError,
+    ExclusionSet,
+    RowIdentityAdd,
+    recorded,
+    replay,
+)
+from core.knowledge.merge import replace_source
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, RowIdentity, TableKnowledge
 from core.knowledge.value_semantics import annotated, column_basis
 from core.query.firewall import DataScope, visible
 from core.query.plan import compile_plan
@@ -190,3 +198,56 @@ def test_different_values_can_be_reviewed_together_without_masking_real_conflict
     assert conflicting_writes(known, [first, second]) == []
     opposite = decision(known, value="_", meaning="missing", rule="opposite")
     assert conflicting_writes(known, [first, opposite])
+
+
+@pytest.mark.parametrize("policy", ["identifier", "none"])
+def test_changed_source_requires_review_when_a_conflicting_execution_policy_survives(policy):
+    old = snapshot()
+    old.table("d.a").columns.append(ColumnKnowledge(name="backup", type="string"))
+    changes = [ColumnUpdate(table="d.a", column="code", no_value_marker="_")]
+    if policy == "identifier":
+        changes.append(RowIdentityAdd(table="d.a", column="code", marker="_", instead="backup"))
+    saved = recorded(old, changes)
+    fresh = snapshot()
+    fresh.tables = [t for t in fresh.tables if t.source_id == "s"]
+    fresh.table("d.a").columns.append(ColumnKnowledge(name="backup", type="string"))
+    fresh.table("d.a").columns[0].source_description = "Normal: _"
+    fresh.table("d.a").columns[0].proposed_no_value_marker = None
+    changed, skipped = replay(replace_source(saved, fresh, "s"))
+    column = annotated(changed).table("d.a").columns[0]
+    assert skipped
+    resolution = next(r for r in column.value_resolutions if r.value == "_")
+    assert resolution.state == "conflict"
+    assert column.value_review_required is (policy != "none")
+    if policy == "identifier":
+        assert resolution.substitute_identifier == "backup"
+
+
+def test_an_existing_row_exclusion_with_stale_meaning_evidence_still_requires_review():
+    known = snapshot()
+    saved = recorded(
+        known,
+        [
+            ColumnUpdate(table="d.a", column="code", no_value_marker="_"),
+            ExclusionSet(table="d.a", column="code", value="_", scope="row"),
+        ],
+    )
+    saved.table("d.a").columns[0].source_description = "Normal: _"
+    column = annotated(saved).table("d.a").columns[0]
+    assert column.value_resolutions[0].row_policy != "preserve"
+    assert column.value_review_required
+
+
+def test_approving_an_identity_removes_only_the_accepted_proposal():
+    known = snapshot()
+    target = known.table("d.a")
+    target.columns.append(ColumnKnowledge(name="backup", type="string"))
+    accepted = RowIdentity(column="code", marker="_", instead="backup", groups={"segment": ["B"]})
+    other = RowIdentity(column="code", marker="NA", instead="backup")
+    target.proposed_row_identities = [accepted]
+    change = RowIdentityAdd(table=target.id, column="code", marker="_", instead="backup")
+    saved = recorded(known, [change])
+    assert not saved.table(target.id).proposed_row_identities
+    assert not annotated(saved).table(target.id).columns[0].value_review_required
+    target.proposed_row_identities.append(other)
+    assert recorded(known, [change]).table(target.id).proposed_row_identities == [other]

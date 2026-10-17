@@ -1009,7 +1009,7 @@
   border-bottom: 1px solid var(--line);
 }
 .library-review-entry {
-  margin: 6px 0 12px auto;
+  margin: 0 18px 16px auto;
   display: flex;
   font-size: 12px;
 }

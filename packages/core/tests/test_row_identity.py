@@ -205,6 +205,14 @@ def test_measured_within_the_budget_and_kept_on_the_table_its_marker_said():
     # Its estimate kept beside what it scanned: one table, one SQL (scan_floor's sample).
     assert reads[0].estimate is not None and reads[0].estimate.table == SALES.id
 
+    approved = known.model_copy(deep=True)
+    approved.tables[0].row_identities = [
+        RowIdentity(column="account_ref", marker="-", instead="alt_ref")
+    ]
+    refreshed, _ = measure_row_identities(approved, {SALES.id: profile()}, within, 10**9)
+    assert not refreshed.tables[0].proposed_row_identities
+    assert refreshed.tables[0].row_identities == approved.tables[0].row_identities
+
     def stopped(cap):
         def query(sql):
             raise ScanStopped("past its cap", 70)
