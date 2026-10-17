@@ -607,6 +607,21 @@ const impact = {
   safe: true,
 };
 
+/**
+ * Agent chat switched on as a deployment switches it: config.json's `agentChat` and the
+ * API's question options both come from KNORIA_AGENT_CHAT, and the page follows the
+ * API's per-project answer. The API under test runs with it off, so both are answered.
+ */
+export async function agentChatOn(page: Page, projectId: string) {
+  await page.route('**/config.json', (route) =>
+    route.fulfill({ json: { auth: 'dev', agentChat: true, answererRuntimeArn: 'test-runtime' } }),
+  );
+  await page.route(`**/api/projects/${projectId}/chat/question-options`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), agent_chat: true } });
+  });
+}
+
 /** Every read of one project answered from the made-up shop, so its page draws in full. */
 /**
  * A route's answer of the knowledge as /knowledge/pages gives one that fits in a page

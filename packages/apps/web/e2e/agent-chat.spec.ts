@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { showcase, showcaseQuestions } from './showcase';
+import { agentChatOn, showcase, showcaseQuestions } from './showcase';
 
 test('an agent turn shows its tool history and its markdown, with no starters and no data-query POST', async ({
   page,
@@ -8,15 +8,7 @@ test('an agent turn shows its tool history and its markdown, with no starters an
   const { id } = await created.json();
   try {
     await showcase(page, id);
-    await page.route('**/config.json', (route) =>
-      route.fulfill({
-        json: {
-          auth: 'dev',
-          agentChat: true,
-          answererRuntimeArn: 'test-runtime',
-        },
-      }),
-    );
+    await agentChatOn(page, id);
     const question = {
       id: 'agent-turn-1',
       conversation_id: 'agent-conversation',
