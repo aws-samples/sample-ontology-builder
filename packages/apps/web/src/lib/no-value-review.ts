@@ -13,9 +13,17 @@ function syntax(text: string): [number, string][] {
   const found: [number, string][] = [];
   for (let i = 0; i < text.length; i++) {
     const char = text[i];
-    if ('`\'"'.includes(char)) {
+    const apostrophe = char === "'" && /[\p{L}\p{M}\p{N}_]$/u.test(text.slice(0, i));
+    if ('`\'"'.includes(char) && !apostrophe) {
       let end = text.indexOf(char, i + 1);
-      while (end >= 0 && text[end - 1] === '\\') end = text.indexOf(char, end + 1);
+      while (
+        end >= 0 &&
+        (text[end - 1] === '\\' ||
+          (char === "'" &&
+            /[\p{L}\p{M}\p{N}_]$/u.test(text.slice(0, end)) &&
+            /^[\p{L}\p{M}\p{N}_]/u.test(text.slice(end + 1))))
+      )
+        end = text.indexOf(char, end + 1);
       if (end >= 0) {
         i = end;
         continue;
