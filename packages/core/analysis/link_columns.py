@@ -28,16 +28,28 @@ SKETCH_TARGET = 256
 # markers a person confirmed or an analysis proposed (ColumnKnowledge.no_value_marker,
 # proposed_no_value_marker). A word ("NA" is a code: North America) is one only so.
 Markers = dict[str, dict[str, frozenset[str]]]
+# Source-defined codes or values explicitly retained by a reviewer, scoped per column.
+DefinedValues = dict[str, dict[str, frozenset[str]]]
 
 
-def _keeps(value: str, marked: frozenset[str], shape: Shape | None) -> bool:
-    return not no_value(value, marked) and (shape is None or shape.fits(value))
+def _keeps(
+    value: str,
+    marked: frozenset[str],
+    shape: Shape | None,
+    defined: frozenset[str] = frozenset(),
+) -> bool:
+    return not no_value(value, marked, defined) and (
+        value in defined or shape is None or shape.fits(value)
+    )
 
 
-def no_value(value: str | None, marked: frozenset[str] = frozenset()) -> bool:
-    """Whether a column's value stands for none: NULL, a value that names nothing, or
-    one of the column's known markers."""
-    return value is None or names_nothing(value) or value in marked
+def no_value(
+    value: str | None,
+    marked: frozenset[str] = frozenset(),
+    defined: frozenset[str] = frozenset(),
+) -> bool:
+    """NULL always stands for none. Explicit code values override marker/shape guesses."""
+    return value is None or (value not in defined and (names_nothing(value) or value in marked))
 
 
 _KEY_TYPES = ("string", "varchar", "char", "int", "bigint", "smallint", "tinyint")
@@ -60,13 +72,12 @@ class Column:
     marked: frozenset[str] = frozenset()
     # What its values look like (profile.dominant_shape); a value out of it is no key.
     shape: Shape | None = None
+    defined: frozenset[str] = frozenset()
 
     def keeps(self, value: str | None) -> TypeGuard[str]:
         """Whether `value` is a value of the column's domain, one to compare: not no
         value, and of the column's shape where it has one."""
-        return not no_value(value, self.marked) and (
-            self.shape is None or value is None or self.shape.fits(value)
-        )
+        return value is not None and _keeps(value, self.marked, self.shape, self.defined)
 
     @property
     def table_id(self) -> str:
@@ -125,7 +136,9 @@ def sketch_shift(estimated: int) -> int:
 
 
 def candidate_columns(
-    profiles: Iterable[TableProfile], markers: Markers | None = None
+    profiles: Iterable[TableProfile],
+    markers: Markers | None = None,
+    defined_values: DefinedValues | None = None,
 ) -> list[Column]:
     columns = []
     for table in profiles:
@@ -137,6 +150,11 @@ def candidate_columns(
                 continue
             complete = profile.values_complete
             marked = known.get(profile.name, frozenset())
+            defined = (
+                (defined_values or {})
+                .get(f"{table.database}.{table.table}", {})
+                .get(profile.name, frozenset())
+            )
             shape = dominant_shape(profile)
             columns.append(
                 Column(
@@ -147,13 +165,16 @@ def candidate_columns(
                     sample_rows=table.sample_rows,
                     table_rows=table.partition_rows,
                     complete=complete,
-                    values={v.value for v in profile.values if _keeps(v.value, marked, shape)}
+                    values={
+                        v.value for v in profile.values if _keeps(v.value, marked, shape, defined)
+                    }
                     if complete
                     else set(),
                     shift=0 if complete else sketch_shift(estimated_distinct(profile, table)),
                     distinct=profile.distinct if complete else estimated_distinct(profile, table),
                     marked=marked,
                     shape=shape,
+                    defined=defined,
                 )
             )
     return columns

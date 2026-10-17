@@ -12,6 +12,7 @@ for (const width of [1440, 390]) {
     try {
       await showcase(page, id);
       const base = showcaseSnapshot.tables[0];
+      let version = 12;
       const examples = Array.from({ length: 30 }, (_, n) => ({
         ...base,
         id: `shop.sample_${n}`,
@@ -35,13 +36,14 @@ for (const width of [1440, 390]) {
           knowledgePage({
             json: {
               version: {
-                version: 12,
+                version,
                 status: 'active',
                 applied: 'approved',
                 created_at: '2026-10-09T00:00:00Z',
               },
               snapshot: {
                 ...showcaseSnapshot,
+                version,
                 project_id: id,
                 tables: [...showcaseSnapshot.tables, ...examples],
               },
@@ -80,6 +82,21 @@ for (const width of [1440, 390]) {
       await page.keyboard.press('Escape');
       await expect(dialog).not.toBeVisible();
       await expect(page.getByRole('dialog', { name: '분석이 제안한 변경' })).toBeVisible();
+      // A stored draft outlives the page, but its old evidence no longer locks the
+      // group when a later version changes the source definition.
+      version = 13;
+      for (const table of examples) table.columns[0].source_description = 'Missing: _; A: received';
+      await page.reload();
+      if (width < 640) await page.getByRole('button', { name: /^지식 개념/ }).click();
+      await page.getByRole('button', { name: /^분석이 제안한 변경/ }).click();
+      await page.getByRole('button', { name: /값 없음 표기 묶음 검토/ }).click();
+      await expect(dialog.getByRole('checkbox')).toHaveCount(30);
+      await expect(dialog.locator('input[type="checkbox"]:disabled')).toHaveCount(0);
+      await dialog.getByRole('button', { name: '이 묶음 선택' }).click();
+      await expect(dialog.getByText('30개 선택', { exact: true })).toBeVisible();
+      await page.screenshot({
+        path: `../../../docs/local/review-values/review-again-${width}.png`,
+      });
     } finally {
       expect((await request.delete(`/api/projects/${id}`, { data: { confirm: name } })).ok()).toBe(
         true,

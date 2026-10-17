@@ -48,6 +48,44 @@ def test_an_editor_applies_an_edit_as_a_new_version(client, project_id, as_user)
     assert table(knowledge, "sales_txn")["label"] == "공통 매출"
 
 
+@pytest.mark.parametrize("field", ["no_value_marker", "declined_no_value_marker"])
+def test_alias_column_review_and_apply_record_the_current_table(client, project_id, as_user, field):
+    current_id = table(active(client, project_id, as_user), "sales_txn")["id"]
+    changes = [
+        {
+            "kind": "column.update",
+            "table": "game_dw.sales_txn",
+            "column": "guid",
+            field: "~",
+        }
+    ]
+    prefix = f"/projects/{project_id}/knowledge"
+    preview = client.post(
+        prefix + "/impact",
+        json={
+            "changes": changes,
+            "run": False,
+        },
+        headers=as_user("alice"),
+    )
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    result = client.post(
+        prefix + "/changes",
+        json={
+            "changes": changes,
+            "apply": True,
+            "base_version": body["base_version"],
+            "impact_token": body["impact_token"],
+        },
+        headers=as_user("alice"),
+    )
+    assert result.status_code == 201, result.text
+    edit = active(client, project_id, as_user)["snapshot"]["edits"][-1]
+    assert edit["table"] == current_id
+    assert edit["no_value_basis"]
+
+
 def test_a_viewer_proposes_and_an_editor_applies(client, project_id, as_user):
     applied_now = client.post(
         f"/projects/{project_id}/knowledge/changes",

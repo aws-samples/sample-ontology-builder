@@ -275,7 +275,7 @@ def test_a_reanalysis_links_with_the_no_value_markers_the_knowledge_knows(
     monkeypatch.setattr(
         analysis,
         "discover",
-        lambda *a, **k: seen.append(k.get("markers")) or found(*a, **k),
+        lambda *a, **k: seen.append((k.get("markers"), k.get("defined_values"))) or found(*a, **k),
     )
     project = source["project_id"]
     table = f"{CONFIG['databases'][0]}.sales_txn"
@@ -309,7 +309,38 @@ def test_a_reanalysis_links_with_the_no_value_markers_the_knowledge_knows(
 
         monkeypatch.setattr(analysis, "load_catalog", redefined)
     client.post(f"/projects/{project}/sources/{source['id']}/analyses", headers=as_user("alice"))
-    assert seen[-1] == ({} if changed_source else {table: {"guid": frozenset({"~"})}})
+    assert seen[-1][0] == ({} if changed_source else {table: {"guid": frozenset({"~"})}})
+    if changed_source:
+        assert "~" in seen[-1][1][table]["guid"]
+
+
+def test_first_analysis_has_source_code_exceptions_without_existing_knowledge(app, project_id):
+    from datetime import UTC, datetime
+
+    from core.sources.catalog import Catalog, Column, Table
+
+    catalog = Catalog(
+        captured_at=datetime.now(UTC),
+        databases=["d"],
+        tables=[
+            Table(
+                database="d",
+                name="t",
+                columns=[
+                    Column(
+                        name="status", type="string", description="Type (No log:NO_LOG / Normal:_)"
+                    ),
+                    Column(name="unrelated", type="string"),
+                ],
+            )
+        ],
+    )
+    markers, defined = app.state.analysis_starter._pipeline._link_values(
+        project_id, "new-source", catalog
+    )
+    assert markers == {}
+    assert "_" in defined["d.t"]["status"]
+    assert "unrelated" not in defined["d.t"]
 
 
 def test_the_movement_queries_have_a_cap_of_their_own_a_share_of_the_budget(

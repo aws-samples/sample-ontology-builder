@@ -104,6 +104,8 @@ def test_the_analysis_proposes_the_marker_with_its_share_and_does_not_apply_it()
         "`_` = Normal | NO_LOG = No log",
         "正常\uff1a_ / ログなし\uff1aNO_LOG",
         "Normal: _; missing: _",  # source conflict, not permission to infer absence
+        "유형 (로그없음:NO_LOG / 정상:_)",
+        "유형 ((로그없음:NO_LOG / 정상:_))",
     ],
 )
 def test_explicit_source_codes_are_kept_and_not_proposed(description):
@@ -116,7 +118,15 @@ def test_explicit_source_codes_are_kept_and_not_proposed(description):
 
 
 @pytest.mark.parametrize(
-    "description", ["Missing: _", "_ = 해당 없음", "Normal: A_B", "a_code has an underscore"]
+    "description",
+    [
+        "Missing: _",
+        "_ = 해당 없음",
+        "Normal: A_B",
+        "a_code has an underscore",
+        "유형 (값 없음:_ / A:정상)",
+        "유형 (A:정상 / 값 없음:_)",
+    ],
 )
 def test_absence_definition_or_unrelated_text_still_requires_review(description):
     column = column_of(assembled({"_": 25, "A_B": 75}, description))
@@ -195,6 +205,62 @@ def test_legacy_decisions_are_bound_before_reanalysis_changes_the_definition():
     )
     assert any("no_value.basis_changed" in problem for problem in skipped)
     assert column_of(changed).proposed_no_value_marker == "_"
+
+
+@pytest.mark.parametrize("accept", [False, True])
+def test_alias_preview_record_and_replay_use_the_same_column_and_basis(accept):
+    snapshot = assembled({"_": 25, "A1": 75})
+    snapshot = snapshot.model_copy(
+        update={
+            "tables": [snapshot.tables[0].model_copy(update={"id": "table-current"})],
+            "table_aliases": {"d.t": "table-current"},
+        }
+    )
+    change = ColumnUpdate(
+        table="d.t",
+        column="c",
+        **({"no_value_marker": "_"} if accept else {"declined_no_value_marker": "_"}),
+    )
+    preview = apply_changes(snapshot, [change])
+    applied = recorded(snapshot, [change])
+    assert applied.tables == preview.tables
+    assert applied.edits[-1]["table"] == "table-current"
+    assert applied.edits[-1]["no_value_basis"]
+    replayed, skipped = replay(applied)
+    assert not skipped
+    assert replayed.tables == applied.tables
+
+
+def test_old_alias_edits_are_bound_before_the_source_is_replaced():
+    old = recorded(
+        assembled({"_": 25, "A1": 75}),
+        [ColumnUpdate(table="d.t", column="c", declined_no_value_marker="_")],
+    )
+    old.edits[0].pop("no_value_basis")
+    old = old.model_copy(
+        update={
+            "tables": [old.tables[0].model_copy(update={"id": "table-current"})],
+            "table_aliases": {"d.t": "table-current"},
+        }
+    )
+    fresh = assembled({"_": 25, "A1": 75}, "New definition")
+    fresh = fresh.model_copy(
+        update={
+            "tables": [fresh.tables[0].model_copy(update={"id": "table-current"})],
+        }
+    )
+    changed, skipped = replay(replace_source(old, fresh, "s"))
+    assert any("no_value.basis_changed" in message for message in skipped)
+    assert column_of(changed).proposed_no_value_marker == "_"
+
+
+@pytest.mark.parametrize("value", ["(none)", "a=b", "a,b", "a / b"])
+def test_definition_containers_do_not_change_quoted_code_literals(value):
+    from core.sources.value_definitions import defined_code, definitions
+
+    description = f'Type (normal: "{value}" / missing: "-")'
+    assert definitions(description, value) == ("normal",)
+    assert defined_code(description, value)
 
 
 def test_a_person_confirms_the_marker_or_declines_it_and_neither_is_asked_again():
