@@ -251,7 +251,12 @@ def measure_row_identities(
         columns = [
             c.model_copy(update={"no_value_groups": groups.get(c.name, {})}) for c in table.columns
         ]
-        identities = [i.model_copy(update={"marker": markers[i.column]}) for i in found]
+        approved = {(i.column, i.marker, i.instead) for i in table.row_identities}
+        identities = [
+            i.model_copy(update={"marker": markers[i.column]})
+            for i in found
+            if (i.column, markers[i.column], i.instead) not in approved
+        ]
         tables.append(
             table.model_copy(update={"columns": columns, "proposed_row_identities": identities})
         )

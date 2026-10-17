@@ -75,7 +75,12 @@ def db_metadata(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             and not rules.own
             and not rules.inherited
             and not apart
-            and not (join.verification and join.verification.child_sampled)
+            # The rows relation includes historical partitions too. Complete coverage
+            # of a filtered partition says nothing about those other child rows.
+            and not (
+                join.verification
+                and (join.verification.child_sampled or join.verification.child_scope.strip())
+            )
         ):
             foreign.setdefault(child.id, []).append(
                 {

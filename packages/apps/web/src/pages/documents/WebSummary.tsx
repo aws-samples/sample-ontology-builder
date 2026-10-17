@@ -10,6 +10,16 @@ import { DocumentLoading } from './DocumentLoading';
 const PAGE_SIZE = 6;
 
 export function WebSummary({ projectId, source }: { projectId: string; source: WebSource }) {
+  return (
+    <SummaryReader
+      key={`${projectId}:${source.id}:${source.summary_key}:${source.version}`}
+      projectId={projectId}
+      source={source}
+    />
+  );
+}
+
+function SummaryReader({ projectId, source }: { projectId: string; source: WebSource }) {
   const { t } = useTranslation('documents');
   const cache = useQueryClient();
   const [selected, setSelected] = useState('');

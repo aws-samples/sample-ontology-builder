@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from rdflib import Namespace
@@ -17,6 +17,7 @@ from core.knowledge.model import (
 from core.knowledge.publication import requires_review
 from core.knowledge.rdf import KN, mapping_graph, ontology_graph
 from core.knowledge.references import validate_references
+from core.query.join_contract import JoinVerification, signature
 from core.query.linking import Bm25, documents, index_for
 
 
@@ -113,6 +114,32 @@ def test_measurement_refresh_is_automatic_but_meaning_and_unknown_fields_wait():
         changed = measured.model_copy(update={"tables": [table.model_copy(update={field: value})]})
         assert requires_review(before, changed)
     assert requires_review(before, before.model_copy(update={"future_rule": True}))
+
+
+def test_join_measurement_time_can_refresh_but_its_execution_guarantees_need_review():
+    from test_query_semantics import SHOP
+
+    before = SHOP.model_copy(deep=True)
+    relationship = before.joins[0]
+    relationship.verification = JoinVerification(
+        signature=signature(relationship.pairs, relationship.parent_conditions),
+        measured_at=datetime.now(UTC),
+        child_sampled=False,
+    )
+    refreshed = before.model_copy(deep=True)
+    refreshed.joins[0].verification.measured_at += timedelta(seconds=1)
+    assert not requires_review(before, refreshed)
+    for field, value in [
+        ("child_scope", " WHERE day = '2026-10-17'"),
+        ("parent_scope", " WHERE code_group = 'country'"),
+        ("child_sampled", True),
+        ("child_types", {"id": "bigint"}),
+        ("signature", "changed-comparison"),
+        ("aligned_days", ["2026-10-17"]),
+    ]:
+        changed = refreshed.model_copy(deep=True)
+        setattr(changed.joins[0].verification, field, value)
+        assert requires_review(before, changed), field
 
 
 def test_bm25_cache_separates_project_version_and_visible_content():

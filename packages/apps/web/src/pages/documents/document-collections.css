@@ -157,7 +157,7 @@
   grid-column: 2;
   grid-row: 1;
   align-self: start;
-  flex-direction: column;
+  flex-direction: row;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;

@@ -203,6 +203,42 @@ for (const viewport of [
           });
         },
       );
+      const cases = Array.from({ length: 30 }, (_, index) => ({
+        id: `case-${index}`,
+        target: index === 0 ? 'Zeno Manage 등록' : `문서에서 발견한 개념 ${index}`,
+        question: index === 0 ? 'Zeno Manage 등록에 어떤 정의를 사용할까요?' : `개념 ${index} 검토`,
+        state: 'open',
+        revision: 1,
+        candidates: 2,
+      }));
+      const caseReads: string[] = [];
+      await page.route(`**/api/projects/${id}/knowledge/review/cases?*`, (route) =>
+        route.fulfill({ json: { items: cases, next: null } }),
+      );
+      await page.route(`**/api/projects/${id}/knowledge/review/cases/case-*`, (route) => {
+        const url = new URL(route.request().url());
+        if (url.pathname.endsWith('/history'))
+          return route.fulfill({ json: { items: [], next: null } });
+        caseReads.push(url.pathname);
+        return route.fulfill({
+          json: {
+            case: cases[0],
+            candidates: [
+              {
+                id: 'candidate-1',
+                label: '기기 등록',
+                status: 'open',
+                semantic_revision: 1,
+                support_revision: 1,
+                supports: 3,
+                contradictions: 0,
+                value: { description: '기기를 조직에 등록하고 관리 정책을 적용하는 과정입니다.' },
+              },
+            ],
+            next: null,
+          },
+        });
+      });
       await page.goto(`/projects/${id}?open=documents`);
       const library = page.getByRole('dialog', { name: '문서', exact: true });
       const loading = library.getByRole('status').filter({ hasText: '문서를 불러오는 중' });
@@ -223,6 +259,14 @@ for (const viewport of [
       expect(await library.boundingBox()).toEqual(listBounds);
       await expect(library.getByRole('button', { name: /Notes.md/ })).toBeVisible();
       await expect(library.getByRole('button', { name: /Team folder/ })).toBeVisible();
+      const reviewButton = library
+        .getByRole('button', { name: '검토할 지식 보기', exact: true })
+        .first();
+      const reviewBounds = (await reviewButton.boundingBox())!;
+      const rowBounds = (await reviewButton.locator('..').boundingBox())!;
+      expect(
+        rowBounds.x + rowBounds.width - reviewBounds.x - reviewBounds.width,
+      ).toBeGreaterThanOrEqual(16);
       await library.getByRole('button', { name: /Website documentation/ }).click();
       const detail = page.getByRole('dialog', { name: collection.name, exact: true });
       const detailLoading = detail.getByRole('status');
@@ -248,6 +292,14 @@ for (const viewport of [
       expect(await detail.boundingBox()).toEqual(before);
       expect(before.y + before.height).toBeLessThanOrEqual(viewport.height);
       expect(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      if (viewport.width > 700) {
+        const actions = await detail.locator('.collection-actions > button').all();
+        expect(actions).toHaveLength(2);
+        const left = (await actions[0].boundingBox())!;
+        const right = (await actions[1].boundingBox())!;
+        expect(Math.abs(left.y - right.y)).toBeLessThan(2);
+        expect(right.x).toBeGreaterThan(left.x + left.width);
+      }
       await detail.getByRole('button', { name: '웹사이트 관리' }).click();
       await expect(detail.getByText('Overview finding 1.')).toBeVisible();
       await expect(detail.locator('.web-summary-findings > li')).toHaveCount(6);
@@ -300,6 +352,19 @@ for (const viewport of [
       await detail.locator(':scope > .dialog-close').click();
       await library.getByRole('button', { name: '검토할 지식 보기', exact: true }).first().click();
       await expect(detail.locator('.knowledge-review-inbox')).toBeVisible();
+      const reviewCases = detail.getByRole('list', { name: '검토 항목' });
+      await expect(reviewCases.locator('li')).toHaveCount(30);
+      expect(caseReads).toHaveLength(0);
+      expect(await reviewCases.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+      await reviewCases.getByRole('button', { name: /Zeno Manage 등록/ }).click();
+      await expect(
+        detail.getByText('기기를 조직에 등록하고 관리 정책을 적용하는 과정입니다.'),
+      ).toBeVisible();
+      expect(caseReads).toHaveLength(1);
+      expect(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await detail.screenshot({
+        path: `../../../docs/local/ui-review/review-inbox-${viewport.width}.png`,
+      });
       await detail.getByRole('button', { name: '웹사이트 관리' }).click();
       await expect(
         detail.getByRole('button', { name: '검토할 지식 보기', exact: true }),

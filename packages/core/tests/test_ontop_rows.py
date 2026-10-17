@@ -6,6 +6,7 @@ the compiler's answer: three readings, none of them Ontop's or the code's own.
 """
 
 import json
+from datetime import UTC, datetime
 
 import pytest
 import sqlglot
@@ -17,6 +18,7 @@ from core.knowledge.model import MetricKnowledge
 from core.knowledge.ontop import db_metadata
 from core.knowledge.ontop_rows import ExpandError, expand, key_columns
 from core.knowledge.rdf import column_property, join_property, mapping_graph, table_class
+from core.query.join_contract import JoinVerification, signature
 from core.query.spec import Measure, QuerySpec
 
 DAY = "2026-07-29"
@@ -195,6 +197,27 @@ def test_a_foreign_key_is_declared_only_into_a_parent_whose_view_leaves_no_row_o
     relations = {r["name"][1]: r for r in db_metadata(SNAPSHOT)["relations"]}
     targets = {f["to"]["relation"][1] for f in relations['"dw__sales"']["foreignKeys"]}
     assert targets == {'"meta__country"'}
+
+
+@pytest.mark.parametrize(
+    ("scope", "sampled", "has_foreign_key"),
+    [("", False, True), ("", True, False), (" WHERE \"base_dt\" = '2026-07-29'", False, False)],
+)
+def test_foreign_key_coverage_must_cover_the_whole_child_relation(scope, sampled, has_foreign_key):
+    known = SNAPSHOT.model_copy(deep=True)
+    relationship = next(j for j in known.joins if j.parent_table == COUNTRY.id)
+    relationship.verification = JoinVerification(
+        project_id=known.project_id,
+        source_id=SALES.source_id,
+        signature=signature(relationship.pairs, relationship.parent_conditions),
+        measured_at=datetime.now(UTC),
+        child_scope=scope,
+        child_sampled=sampled,
+        child_types={"country_cd": "string"},
+        parent_types={"country_cd": "string"},
+    )
+    sales = next(r for r in db_metadata(known)["relations"] if r["name"][1] == '"dw__sales"')
+    assert bool(sales["foreignKeys"]) is has_foreign_key
 
 
 def test_the_views_key_columns_are_named_apart_from_the_tables_own():

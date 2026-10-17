@@ -92,7 +92,13 @@ def annotated(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
             # Ask only for a policy already in force that contradicts its source, or a
             # concrete proposed substitution whose result depends on this value.
             required = any(
-                r.state == "conflict" and r.value in decisions for r in resolutions
+                r.state == "conflict"
+                and (
+                    r.value in decisions
+                    or r.row_policy != "preserve"
+                    or r.substitute_identifier is not None
+                )
+                for r in resolutions
             ) or any(i.column == column.name for i in table.proposed_row_identities)
             columns.append(
                 column.model_copy(

@@ -31,6 +31,9 @@ export default {
       'This confirms the existing default exclusion scope. It does not introduce a new exclusion behavior; review the combined impact when applying other changes.',
   },
   registry: {
+    caseList: 'Review items',
+    selectCase: 'Select an item to review',
+    selectCaseHint: 'Compare definitions and source evidence, then decide what to apply.',
     reconcile: 'Compare with current knowledge',
     reconciled: 'Confirmed {{count}} definitions already in the knowledge.',
     observeNote:
