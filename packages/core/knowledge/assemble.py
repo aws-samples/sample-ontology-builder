@@ -155,7 +155,10 @@ def label_column(
     for column in dictionary.columns:
         if column.name in condition_columns or column.name == code_column:
             continue
-        values = [v.value for v in column.values if not no_value(v.value, _measured(column))]
+        # Measured once a column: each value asking again was quadratic in the values (2026-10-17:
+        # a source's 231 tables took 15 minutes of each publish round, before any read).
+        marker = _measured(column)
+        values = [v.value for v in column.values if not no_value(v.value, marker)]
         if not values or all(v.lstrip("-").replace(".", "").isdigit() for v in values):
             continue
         if dated_share(column) >= DATE_SHARE:
