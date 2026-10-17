@@ -194,6 +194,26 @@ def test_term_selection_publishes_only_its_definition_scope_and_normalized_synon
     assert {r["table"] for r in term["refers"]} == set(scoped(project, expected))
 
 
+def test_a_term_list_over_the_former_300_is_saved_whole(app, client, as_user, project):
+    """A person's term list replaces the draft's: one of 821 terms saved as sent, past the
+    300 the review once took (a customer's three specs gave 821)."""
+    from knoria_api.source_context import MAX_REVIEW_TERMS
+
+    _, path, view, a, _ = term_review(app, client, as_user, project)
+    many = [
+        {**view["terms"][0], "term": f"Term {i}", "meaning": f"Meaning {i}", "collections": [a]}
+        for i in range(821)
+    ]
+    saved = call(client, as_user, "patch", path, version=view["draft"]["version"], terms=many)
+    assert [t["term"] for t in saved["terms"]] == [t["term"] for t in many]
+    over = client.patch(
+        path,
+        json={"version": saved["draft"]["version"], "terms": many * 3},
+        headers=as_user("alice"),
+    )
+    assert len(many * 3) > MAX_REVIEW_TERMS and over.status_code == 422
+
+
 def test_synonym_supplement_overflow_preserves_readable_draft_and_allows_correction(
     app, client, as_user, project, monkeypatch
 ):

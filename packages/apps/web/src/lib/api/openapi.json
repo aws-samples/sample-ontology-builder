@@ -25518,7 +25518,7 @@
          "$ref": "#/components/schemas/TermChoice"
         },
         "type": "array",
-        "maxItems": 300
+        "maxItems": 2000
        },
        {
         "type": "null"
