@@ -6,8 +6,6 @@ exists, a sum is over numbers, a filter value fits its column) so an edit that
 could not run is refused before it becomes a version.
 """
 
-import hashlib
-import json
 import re
 from collections import defaultdict
 from typing import Annotated, Literal
@@ -36,7 +34,7 @@ from core.knowledge.model import (
     TextForm,
 )
 from core.knowledge.sql import LiteralError, typed
-from core.sources.value_definitions import defined_code
+from core.sources.value_semantics import ValueDecision, ValueObservation, resolve_value
 
 _NUMERIC = re.compile(r"^(tinyint|smallint|int|integer|bigint|float|real|double|decimal)")
 
@@ -64,6 +62,7 @@ class ColumnUpdate(BaseModel):
     # proposal or the marker in force, which no later analysis proposes again.
     no_value_marker: str | None = None
     declined_no_value_marker: str | None = None
+    value_decision: ValueDecision | None = None
     # The source/column evidence reviewed. Recorded decisions bind this on the server;
     # replay refuses the decision when the evidence changed.
     no_value_basis: str | None = Field(
@@ -419,10 +418,24 @@ def check_metric(metric: MetricKnowledge, table: TableKnowledge) -> None:
                 raise EditError(f"조건 {f.column}: {error}") from error
 
 
-def _no_value_decision(column: ColumnKnowledge, change: ColumnUpdate) -> dict:
+def _no_value_decision(
+    project_id: str, table: TableKnowledge, column: ColumnKnowledge, change: ColumnUpdate
+) -> dict:
     """What a person's decision on the column's "no value" marker changes: confirmed, it
     is in force and the proposal is settled; declined, neither it nor its proposal is."""
     update: dict = {}
+    basis = no_value_basis(table, column)
+    if column.proposed_no_value_marker is not None and all(
+        observation.value != column.proposed_no_value_marker
+        for observation in column.value_observations
+    ):
+        update["value_observations"] = [
+            *column.value_observations,
+            ValueObservation(
+                value=column.proposed_no_value_marker, share=column.proposed_no_value_share
+            ),
+        ]
+    decisions = list(column.value_decisions)
     declined = column.declined_no_value_markers
     proposal = {
         "proposed_no_value_marker": None,
@@ -430,10 +443,10 @@ def _no_value_decision(column: ColumnKnowledge, change: ColumnUpdate) -> dict:
         "proposed_no_value_marker_by": None,
     }
     if (marker := change.no_value_marker) is not None:
-        if defined_code(column.source_description, marker):
+        if resolve_value(marker, column.source_description).source_conflict:
             raise EditError(
                 f"[no_value.source_conflict] {column.name}: {marker!r}는 원천 설명에 "
-                "코드값으로 정의되어 있습니다. 원천 정의를 먼저 확인하세요."
+                "별도의 의미가 제시되어 있습니다. 결측으로 확인하기 전에 원천 근거를 검토하세요."
             )
         try:
             typed(column.type, marker)
@@ -441,7 +454,18 @@ def _no_value_decision(column: ColumnKnowledge, change: ColumnUpdate) -> dict:
             raise EditError(f"값 없음 표시: {error}") from error
         declined = [v for v in declined if v != marker]
         update |= {"no_value_marker": marker, **proposal}
+        decisions = [d for d in decisions if d.value != marker] + [
+            ValueDecision(
+                project_id=project_id,
+                value=marker,
+                meaning="missing",
+                basis=basis,
+                members=[f"{table.id}.{column.name}"],
+                evidence=column.source_description,
+            )
+        ]
     if (value := change.declined_no_value_marker) is not None:
+        decisions = [d for d in decisions if d.value != value or d.meaning == "valid_code"]
         # Older writers removed the candidate from observations before approval.
         # Restore only a value the old proposal actually measured (not an arbitrary
         # rejection supplied by a caller, nor an unmeasured replayed proposal).
@@ -460,6 +484,26 @@ def _no_value_decision(column: ColumnKnowledge, change: ColumnUpdate) -> dict:
             update |= proposal
     if declined != column.declined_no_value_markers:
         update["declined_no_value_markers"] = declined
+    if (decision := change.value_decision) is not None:
+        if decision.basis != basis:
+            raise EditError("[value.basis_changed] 원천 정의나 적용 범위가 바뀌었습니다.")
+        if decision.value in {change.no_value_marker, change.declined_no_value_marker}:
+            raise EditError("의미 결정과 이전 방식의 표시값 결정은 따로 요청하세요.")
+        if f"{table.id}.{column.name}" not in decision.members:
+            raise EditError("[value.scope] 검토한 컬럼 집합에 대상 컬럼이 없습니다.")
+        resolution = resolve_value(decision.value, column.source_description, decision)
+        if resolution.state == "conflict":
+            raise EditError("[value.source_conflict] 원천 근거와 의미 결정이 충돌합니다.")
+        decisions = [d for d in decisions if d.value != decision.value] + [decision]
+        if decision.value == column.proposed_no_value_marker:
+            update |= proposal
+        if decision.value == column.no_value_marker and decision.meaning in {
+            "valid_code",
+            "unknown",
+        }:
+            update["no_value_marker"] = None
+    if decisions != column.value_decisions:
+        update["value_decisions"] = decisions
     return update
 
 
@@ -550,6 +594,38 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                 if v is not None
             }
             column = _column(snapshot, change.table, change.column)
+            if change.value_decision is not None:
+                decision = change.value_decision
+                if decision.project_id != snapshot.project_id:
+                    raise EditError("[value.scope] 다른 프로젝트의 의미 결정을 적용할 수 없습니다.")
+                if decision.rule_id:
+                    for known_table in snapshot.tables:
+                        for known_column in known_table.columns:
+                            for known in known_column.value_decisions:
+                                if known.rule_id != decision.rule_id:
+                                    continue
+                                if (
+                                    set(known.members) != set(decision.members)
+                                    or known.meaning != decision.meaning
+                                    or known_table.source_id
+                                    != _table(snapshot, change.table).source_id
+                                ):
+                                    raise EditError(
+                                        "[value.scope] 규약 범위 확장은 별도 승인이 필요합니다."
+                                    )
+                for member in change.value_decision.members:
+                    try:
+                        target, name = member.rsplit(".", 1)
+                        member_table = _table(snapshot, target)
+                        member_column = _column(snapshot, target, name)
+                    except (ValueError, EditError) as error:
+                        raise EditError(
+                            "[value.scope] 적용 대상 컬럼을 확인할 수 없습니다."
+                        ) from error
+                    if member_table.source_id != _table(snapshot, change.table).source_id:
+                        raise EditError("[value.scope] 규약은 승인한 소스 범위를 넘을 수 없습니다.")
+                    if member_column.type != column.type:
+                        raise EditError("[value.scope] 타입이 다른 컬럼은 별도로 검토하세요.")
             if change.no_value_basis is not None and change.no_value_basis != no_value_basis(
                 _table(snapshot, change.table), column
             ):
@@ -557,10 +633,19 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                     f"[no_value.basis_changed] {column.name}: 원천 정의나 컬럼 구조가 "
                     "달라졌습니다. 값 없음 판단을 다시 검토하세요."
                 )
-            update |= _no_value_decision(column, change)
+            update |= _no_value_decision(
+                snapshot.project_id, _table(snapshot, change.table), column, change
+            )
             updated = _with_column(snapshot, change.table, change.column, **update)
             if change.declined_no_value_marker is not None:
                 table = _table(updated, change.table)
+                approved_identities = {
+                    (entry.get("column"), entry.get("marker"), entry.get("instead"))
+                    for entry in snapshot.edits
+                    if entry.get("kind") == "row_identity.add"
+                    and snapshot.table_aliases.get(entry.get("table", ""), entry.get("table"))
+                    == table.id
+                }
                 # A measured fallback based on a rejected marker cannot keep changing
                 # counting identity after that marker was rejected.
                 updated = _with_table(
@@ -572,6 +657,8 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                                 for identity in table.row_identities
                                 if (identity.column, identity.marker)
                                 != (change.column, change.declined_no_value_marker)
+                                or (identity.column, identity.marker, identity.instead)
+                                in approved_identities
                             ]
                         }
                     ),
@@ -970,7 +1057,9 @@ def _as_decided(snapshot: KnowledgeSnapshot, change: Change) -> Change:
     # Preview and apply resolve aliases; bind and record the very same target.
     change = current_change(snapshot, change)
     if isinstance(change, ColumnUpdate) and (
-        change.no_value_marker is not None or change.declined_no_value_marker is not None
+        change.no_value_marker is not None
+        or change.declined_no_value_marker is not None
+        or change.value_decision is not None
     ):
         return change.model_copy(
             update={
@@ -1001,19 +1090,9 @@ def _as_decided(snapshot: KnowledgeSnapshot, change: Change) -> Change:
 
 def no_value_basis(table: TableKnowledge, column: ColumnKnowledge) -> str:
     """Stable across samples, labels and translations; scoped to physical source."""
-    return hashlib.sha256(
-        json.dumps(
-            [
-                table.source_id,
-                table.database,
-                table.name,
-                column.name,
-                column.type,
-                column.source_description,
-            ],
-            ensure_ascii=False,
-        ).encode()
-    ).hexdigest()
+    from core.knowledge.value_semantics import column_basis
+
+    return column_basis(table, column)
 
 
 def computation(metric: MetricKnowledge) -> MetricComputation:

@@ -739,7 +739,12 @@ def _inherited(graph: _EntityGraph, table: TableKnowledge) -> tuple[Inherited, .
         marking = tuple(tables[t] for t, _ in entity if entity_rules(tables[t]))
         if not marking:
             return None
-        read = [tables[j.parent_table] for j in (*chain, *partners)]
+        read = [
+            tables[id]
+            for id in dict.fromkeys(
+                side for j in (*chain, *partners) for side in (j.child_table, j.parent_table)
+            )
+        ]
         return Inherited(
             chain[0],
             tables[chain[-1].parent_table],
@@ -805,9 +810,9 @@ def _joined(
     join: JoinKnowledge, child_table: TableKnowledge, parent: TableKnowledge, child: str, inner: str
 ) -> list:
     """What joins the parent row `inner` to the child row `child`."""
-    on: list[exp.Expression] = [
-        exp.EQ(this=col(inner, p), expression=col(child, c)) for c, p in join.pairs
-    ]
+    from core.query.join_contract import equalities
+
+    on = equalities([(p, c) for c, p in join.pairs], inner, child)
     on += [
         exp.EQ(this=col(inner, c), expression=typed(column_type(parent, c), v))
         for c, v in join.parent_conditions

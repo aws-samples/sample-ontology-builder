@@ -10,7 +10,7 @@ import {
   Plus,
   Search,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
@@ -26,6 +26,7 @@ import {
   type BundleUnit,
   type BundleTable,
   type CollectionImport,
+  type CollectionView,
   type DocumentCollection,
   type SkippedFile,
 } from '../../lib/document-collections';
@@ -36,6 +37,7 @@ import { keys } from '../../lib/query-keys';
 import { liveInterval } from '../../lib/realtime';
 import { useRealtimeQuery } from '../../lib/useRealtime';
 import { DocumentDetail } from './DocumentDetail';
+import { DocumentLoading } from './DocumentLoading';
 import { WebSources } from './WebSources';
 import { RejectionMemory } from '../source/RejectionMemory';
 import './document-collections.css';
@@ -172,7 +174,7 @@ export function DocumentCollections({
   );
 }
 
-function CollectionUpload({
+export function CollectionUpload({
   projectId,
   open,
   target,
@@ -324,29 +326,42 @@ function SkippedFiles({ files }: { files: SkippedFile[] }) {
   );
 }
 
-function CollectionContents({
+export type CollectionTab = 'documents' | 'summary' | 'search' | 'proposals' | 'tables';
+
+export function CollectionContents({
   projectId,
   importId,
   canEdit,
   onImport,
+  initialTab = 'documents',
 }: {
   projectId: string;
   importId: string;
   canEdit: boolean;
   onImport: (id: string) => void;
+  initialTab?: CollectionTab;
 }) {
   const { t } = useTranslation('documents');
   const cache = useQueryClient();
   const [offset, setOffset] = useState(0),
     [query, setQuery] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setQuery(searchInput);
+      setOffset(0);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
   const [failures, setFailures] = useState(false),
     [removals, setRemovals] = useState<string[]>([]);
   const [documentId, setDocumentId] = useState('');
   const [directory, setDirectory] = useState('');
-  const [tab, setTab] = useState<'documents' | 'summary' | 'search' | 'proposals' | 'tables'>(
-    'documents',
-  );
-  const key = [...collectionKeys.imported(projectId, importId), offset, query, failures, directory];
+  const [tab, setTab] = useState<CollectionTab>(initialTab);
+  const part = tab === 'documents' ? 'documents' : tab === 'tables' ? 'tables' : 'metadata';
+  const options: Record<string, string | number | boolean> =
+    part === 'documents' ? { part, offset, query, failures, directory } : { part };
+  const key = [...collectionKeys.imported(projectId, importId), options];
   const live = useRealtimeQuery(
     projectId,
     'document_collection',
@@ -355,10 +370,11 @@ function CollectionContents({
     true,
     false,
   );
-  const read = useQuery({
+  const read = useQuery<CollectionView>({
     queryKey: key,
     placeholderData: (previous) => previous,
-    queryFn: () => collectionApi.read(projectId, importId, { offset, query, failures, directory }),
+    queryFn: ({ signal }) => collectionApi.read(projectId, importId, options, signal),
+    staleTime: 60_000,
     refetchInterval: (q) =>
       liveInterval(
         live,
@@ -378,7 +394,7 @@ function CollectionContents({
     onSettled: refresh,
   });
   if (read.isError) return <LoadError error={read.error} onRetry={() => void read.refetch()} />;
-  if (!read.data) return <p role="status">{t('list.loading')}</p>;
+  if (!read.data) return <DocumentLoading label={t('list.loading')} />;
   const view = read.data,
     item = view.import;
   const notices = (
@@ -477,6 +493,9 @@ function CollectionContents({
         )}
         {canEdit && (
           <div className="collection-actions">
+            {item.phase === 'review' && tab !== 'proposals' && (
+              <Button onClick={() => setTab('proposals')}>{t('library.review')}</Button>
+            )}
             {['ready', 'review'].includes(item.phase) && (
               <Button
                 disabled={action.isPending || (item.phase === 'review' && !item.failed)}
@@ -526,7 +545,6 @@ function CollectionContents({
             ))}
           </div>
           <div className="collection-view" data-tab={tab}>
-            {tab !== 'documents' && <div className="collection-notices">{notices}</div>}
             {tab === 'documents' && (
               <>
                 <div className="collection-filters">
@@ -536,10 +554,9 @@ function CollectionContents({
                       type="search"
                       aria-label={t('collection.find')}
                       placeholder={t('collection.find')}
-                      value={query}
+                      value={searchInput}
                       onChange={(event) => {
-                        setQuery(event.target.value);
-                        setOffset(0);
+                        setSearchInput(event.target.value);
                       }}
                     />
                   </label>
@@ -645,12 +662,16 @@ function CollectionContents({
               ) : (
                 <p>{t('collection.afterAnalysis')}</p>
               ))}
-            {tab === 'tables' && (
-              <CollectionTables
-                projectId={projectId}
-                importId={importId}
-                tables={view.tables ?? []}
-              />
+            {tab === 'tables' && read.isPlaceholderData ? (
+              <DocumentLoading label={t('list.loading')} />
+            ) : (
+              tab === 'tables' && (
+                <CollectionTables
+                  projectId={projectId}
+                  importId={importId}
+                  tables={view.tables ?? []}
+                />
+              )
             )}
           </div>
         </>
@@ -876,8 +897,9 @@ function CollectionProposals({
   if (list.data?.review_registry)
     return <KnowledgeReviewInbox projectId={projectId} canEdit={canEdit} />;
   if (list.isError) return <LoadError error={list.error} onRetry={() => void list.refetch()} />;
+  if (list.isPending) return <DocumentLoading label={t('list.loading')} />;
   return (
-    <div>
+    <div className="collection-proposal-panel">
       <p>{t('collection.reviewHint')}</p>
       <label>
         <input
@@ -1143,7 +1165,11 @@ function CollectionSearch({
       collectionApi.search(projectId, collectionId, query.trim(), cursor),
   });
   return (
-    <div>
+    <div className="collection-search-panel">
+      <header className="collection-panel-heading">
+        <h3>{t('collection.tabs.search')}</h3>
+        <p>{t('collection.searchHint')}</p>
+      </header>
       <form
         className="collection-filters"
         onSubmit={(event) => {
@@ -1166,13 +1192,23 @@ function CollectionSearch({
       </form>
       {!ready && <p>{t('collection.afterAnalysis')}</p>}
       {search.isError && <LoadError error={search.error} />}
-      <ul className="collection-units">
+      {search.isPending && <DocumentLoading label={t('collection.searching')} />}
+      {!search.data && !search.isPending && ready && (
+        <div className="collection-empty-state">
+          <Search size={28} aria-hidden="true" />
+          <p>{t('collection.semanticSearch')}</p>
+        </div>
+      )}
+      {search.data && !search.data.matches.length && (
+        <p className="collection-empty">{t('collection.noMatches')}</p>
+      )}
+      <ul className="collection-units collection-scroll-list">
         {search.data?.matches.map((match, index) => (
           <li className="collection-document-row" key={`${match.document_id}-${index}`}>
             <button onClick={() => onOpen(match.document_id)}>
               <span className="collection-file-copy">
                 <strong>{match.source?.path || match.name}</strong>
-                <small>{match.evidence.quote}</small>
+                <small className="collection-file-description">{match.evidence.quote}</small>
               </span>
             </button>
           </li>
@@ -1210,10 +1246,15 @@ function CollectionTables({
     queryKey: [...collectionKeys.imported(projectId, importId), 'records', path, group, offset],
     queryFn: () => collectionApi.records(projectId, importId, path, offset, group),
     enabled: !!path,
+    staleTime: 5 * 60_000,
   });
-  if (!tables.length) return <p>{t('collection.noTables')}</p>;
+  if (!tables.length) return <p className="collection-empty">{t('collection.noTables')}</p>;
   return (
-    <div>
+    <div className="collection-table-panel">
+      <header className="collection-panel-heading">
+        <h3>{t('collection.tabs.tables')}</h3>
+        <p>{t('collection.tableHint')}</p>
+      </header>
       <div className="collection-filters">
         <select
           aria-label={t('collection.table')}
@@ -1252,26 +1293,32 @@ function CollectionTables({
         </p>
       )}
       {rows.isError && <LoadError error={rows.error} onRetry={() => void rows.refetch()} />}
-      <div className="collection-table">
-        <table>
-          <thead>
-            <tr>
-              {rows.data?.columns.map((column) => (
-                <th key={column}>{column}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.data?.rows.map((row, index) => (
-              <tr key={index}>
+      {rows.isPending ? (
+        <DocumentLoading label={t('list.loading')} />
+      ) : (
+        <div className="collection-table">
+          <table>
+            <thead>
+              <tr>
                 {rows.data?.columns.map((column) => (
-                  <td key={column}>{String(row[column] ?? '')}</td>
+                  <th key={column}>{column}</th>
                 ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {rows.data?.rows.map((row, index) => (
+                <tr key={index}>
+                  {rows.data?.columns.map((column) => (
+                    <td key={column} title={String(row[column] ?? '')}>
+                      {String(row[column] ?? '')}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       <Pager offset={offset} total={rows.data?.total ?? 0} onChange={setOffset} />
     </div>
   );
@@ -1291,18 +1338,22 @@ function CollectionSummary({
   const summary = useQuery({
     queryKey: [...collectionKeys.imported(projectId, importId), 'summary', offset],
     queryFn: () => collectionApi.summary(projectId, importId, offset),
+    staleTime: 5 * 60_000,
   });
   if (summary.isError)
     return <LoadError error={summary.error} onRetry={() => void summary.refetch()} />;
-  if (!summary.data) return <p role="status">{t('list.loading')}</p>;
+  if (!summary.data) return <DocumentLoading label={t('list.loading')} />;
   return (
-    <section>
-      <p>
-        {t('collection.overviewCounts', {
-          count: summary.data.summary.documents,
-          conflicts: summary.data.summary.conflicts,
-        })}
-      </p>
+    <section className="collection-summary-panel">
+      <header className="collection-panel-heading">
+        <h3>{t('collection.tabs.summary')}</h3>
+        <p>
+          {t('collection.overviewCounts', {
+            count: summary.data.summary.documents,
+            conflicts: summary.data.summary.conflicts,
+          })}
+        </p>
+      </header>
       <div className="collection-types">
         {Object.entries(summary.data.summary.types ?? {}).map(([name, count]) => (
           <span key={name}>
@@ -1310,13 +1361,13 @@ function CollectionSummary({
           </span>
         ))}
       </div>
-      <ul className="collection-units">
+      <ul className="collection-units collection-scroll-list">
         {summary.data.items.map((item) => (
           <li className="collection-document-row" key={item.document_id}>
             <button onClick={() => onOpen(item.document_id)}>
               <span className="collection-file-copy">
                 <strong>{item.title}</strong>
-                <small>{item.summary}</small>
+                <small className="collection-file-description">{item.summary}</small>
               </span>
             </button>
           </li>

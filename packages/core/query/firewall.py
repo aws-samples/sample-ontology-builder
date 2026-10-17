@@ -570,7 +570,21 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
         denied = scope.denied_in(table.id)
         columns = [
             c.model_copy(
-                update={"code_domain": c.code_domain if c.code_domain in domain_ids else None}
+                update={
+                    "code_domain": c.code_domain if c.code_domain in domain_ids else None,
+                    "value_decisions": [
+                        decision.model_copy(
+                            update={
+                                "members": [
+                                    member
+                                    for member in decision.members
+                                    if "." in member and ok(*member.rsplit(".", 1))
+                                ]
+                            }
+                        )
+                        for decision in c.value_decisions
+                    ],
+                }
             )
             for c in table.columns
             if c.name not in denied
@@ -580,6 +594,11 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
             table.model_copy(
                 update={
                     "columns": columns,
+                    "proposed_row_identities": [
+                        identity
+                        for identity in table.proposed_row_identities
+                        if ok(table.id, identity.column, identity.instead, *identity.groups)
+                    ],
                     "grain_columns": [c for c in table.grain_columns if c not in denied],
                     "key_columns": table.key_columns if keyed else [],
                     "key_verified": table.key_verified and keyed,

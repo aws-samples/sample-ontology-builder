@@ -82,7 +82,9 @@ export function TableDetail({
   const waiting =
     metrics.filter((m) => m.proposed).length +
     table.columns.filter((c) => c.proposed_exclusion).length +
-    table.columns.filter((c) => c.proposed_no_value_marker != null).length +
+    table.columns.filter(
+      (c) => c.proposed_no_value_marker != null && c.value_review_required !== false,
+    ).length +
     table.columns.filter(scopeWaits).length;
   const tabs: { tab: TableTab; title: string; count?: number; attention?: boolean }[] = [
     { tab: 'overview', title: t('table.tab.overview'), attention: waiting > 0 },
@@ -190,7 +192,9 @@ function Overview({ table }: { table: TableKnowledge }) {
   const { t } = useTranslation('sources');
   const exclusions = table.columns.filter((c) => Boolean(c.excludes_rows_when));
   const proposals = table.columns.filter((c) => Boolean(c.proposed_exclusion));
-  const noValue = table.columns.filter((c) => c.proposed_no_value_marker != null);
+  const noValue = table.columns.filter(
+    (c) => c.value_observations?.length || c.proposed_no_value_marker != null,
+  );
   const newest = table.temporal_partition_keys
     .map((k) => table.latest_partition[k])
     .filter(Boolean);
@@ -352,6 +356,33 @@ function Overview({ table }: { table: TableKnowledge }) {
         </div>
       )}
       {noValue.length > 0 && <NoValueProposals table={table} columns={noValue} />}
+      {!!table.proposed_row_identities?.length && (
+        <div className="fact-attention">
+          <dt>{t('table.identityReview')}</dt>
+          <dd>
+            <span className="inspector-note">{t('table.identityReviewHint')}</span>
+            {table.proposed_row_identities.map((identity) => (
+              <span className="proposal-actions" key={`${identity.column}:${identity.marker}`}>
+                <span>
+                  <code>{identity.column}</code> = {JSON.stringify(identity.marker)} →{' '}
+                  <code>{identity.instead}</code>
+                </span>
+                <DraftButton
+                  change={{
+                    kind: 'row_identity.add',
+                    table: table.id,
+                    column: identity.column,
+                    marker: identity.marker,
+                    instead: identity.instead,
+                  }}
+                >
+                  {t('table.identityApprove')}
+                </DraftButton>
+              </span>
+            ))}
+          </dd>
+        </div>
+      )}
     </dl>
   );
 }
@@ -819,17 +850,43 @@ function NoValueProposals({
   const draft = useDraft();
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(() => new Set(columns.map((c) => c.name)));
-  const marker = (c: ColumnKnowledge) => c.proposed_no_value_marker ?? '';
+  const marker = (c: ColumnKnowledge) =>
+    c.proposed_no_value_marker ?? c.value_observations?.[0]?.value ?? '';
+  const share = (c: ColumnKnowledge) =>
+    c.proposed_no_value_share ?? c.value_observations?.find((o) => o.value === marker(c))?.share;
   const queued = (c: ColumnKnowledge) =>
     draft?.changes.some(
       (x) =>
         x.kind === 'column.update' &&
         x.table === table.id &&
         x.column === c.name &&
-        ('no_value_marker' in x || 'declined_no_value_marker' in x),
+        ('no_value_marker' in x || 'declined_no_value_marker' in x || 'value_decision' in x),
     ) ?? false;
   const choosable = columns.filter((c) => !queued(c));
   const chosen = choosable.filter((c) => picked.has(c.name));
+  const keepAsCode = () => {
+    const rule = crypto.randomUUID();
+    for (const c of chosen) {
+      const resolved = c.value_resolutions?.find((r) => r.value === marker(c));
+      if (!resolved) continue;
+      draft?.add({
+        kind: 'column.update',
+        table: table.id,
+        column: c.name,
+        value_decision: {
+          project_id: draft?.projectId ?? '',
+          value: marker(c),
+          meaning: 'valid_code',
+          basis: resolved.basis,
+          rule_id: `${rule}:${c.type}`,
+          members: chosen
+            .filter((item) => item.type === c.type)
+            .map((item) => `${table.id}.${item.name}`),
+          evidence: c.source_description ?? '',
+        },
+      });
+    }
+  };
   const decide = (accept: boolean) => {
     for (const c of chosen) {
       draft?.add({
@@ -848,7 +905,13 @@ function NoValueProposals({
       return next;
     });
   return (
-    <div className="fact-attention">
+    <div
+      className={
+        columns.some((c) => c.value_review_required !== false)
+          ? 'fact-attention'
+          : 'fact-observation'
+      }
+    >
       <dt>{t('table.noValueProposals')}</dt>
       <dd>
         <button
@@ -877,9 +940,14 @@ function NoValueProposals({
                       />
                       <span className="novalue-column">{shownLabel(c, c.name)}</span>
                       <code>&quot;{marker(c)}&quot;</code>
-                      {typeof c.proposed_no_value_share === 'number' && (
-                        <small>{percent(c.proposed_no_value_share)}</small>
+                      {c.value_resolutions?.find((r) => r.value === marker(c)) && (
+                        <small>
+                          {t(
+                            `table.valueState.${c.value_resolutions.find((r) => r.value === marker(c))!.state}`,
+                          )}
+                        </small>
                       )}
+                      {typeof share(c) === 'number' && <small>{percent(share(c) ?? 0)}</small>}
                       {done && <small className="novalue-queued">{t('table.noValueQueued')}</small>}
                     </label>
                   </li>
@@ -888,6 +956,14 @@ function NoValueProposals({
             </ul>
             {draft && choosable.length > 0 && (
               <div className="novalue-actions">
+                <button
+                  type="button"
+                  className="draft-button"
+                  disabled={!chosen.length || chosen.some((c) => !c.value_resolutions?.length)}
+                  onClick={keepAsCode}
+                >
+                  {t('table.keepAsCode', { count: chosen.length })}
+                </button>
                 <button
                   type="button"
                   className="draft-button accept"

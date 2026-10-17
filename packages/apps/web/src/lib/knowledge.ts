@@ -95,6 +95,28 @@ export type ColumnKnowledge = {
   proposed_no_value_marker?: string | null;
   proposed_no_value_share?: number | null;
   proposed_no_value_marker_by?: string | null;
+  value_review_required?: boolean;
+  value_observations?: {
+    value: string;
+    count?: number | null;
+    share?: number | null;
+    sampled: boolean;
+  }[];
+  value_resolutions?: {
+    value: string;
+    meaning: 'unknown' | 'valid_code' | 'missing' | 'not_collected' | 'not_applicable';
+    state: 'unresolved' | 'confirmed' | 'conflict';
+    basis: string;
+    rule_id: string;
+    source_conflict: boolean;
+    claims?: {
+      meaning: 'unknown' | 'valid_code' | 'missing' | 'not_collected' | 'not_applicable';
+      text: string;
+      method: 'source_parser' | 'user';
+    }[];
+    join_policy: 'raw_equality';
+    row_policy: 'preserve' | 'exclude_rows' | 'exclude_entity';
+  }[];
 };
 
 export type TableKnowledge = {
@@ -116,6 +138,12 @@ export type TableKnowledge = {
   key_columns: string[];
   unique_sets?: string[][];
   key_verified: boolean;
+  proposed_row_identities?: {
+    column: string;
+    marker: string;
+    instead: string;
+    groups: Record<string, string[]>;
+  }[];
 };
 
 export type JoinKnowledge = {
@@ -297,11 +325,21 @@ export type VersionDecision = {
 };
 
 export type Change =
+  | { kind: 'row_identity.add'; table: string; column: string; marker: string; instead: string }
   | { kind: 'table.update'; table: string; label?: string; description?: string }
   | {
       kind: 'column.update';
       table: string;
       column: string;
+      value_decision?: {
+        project_id: string;
+        value: string;
+        meaning: 'unknown' | 'valid_code' | 'missing' | 'not_collected' | 'not_applicable';
+        basis: string;
+        rule_id?: string;
+        members: string[];
+        evidence?: string;
+      };
       label?: string;
       description?: string;
       synonyms?: string[];
@@ -521,11 +559,16 @@ function changeKey(change: Change): string {
     case 'metric.add':
       return `metric:${change.table}.${change.name}`;
     case 'column.update':
+      if (change.value_decision)
+        return `value:${change.table}.${change.column}:${change.value_decision.value}`;
+      return `column:${change.table}.${change.column}`;
     case 'exclusion.set':
     case 'exclusion.reject':
       return `column:${change.table}.${change.column}`;
     case 'table.update':
       return `table:${change.table}`;
+    case 'row_identity.add':
+      return `identity:${change.table}.${change.column}`;
     case 'join.remove':
       return `join:${change.join}`;
     case 'concept.merge':
@@ -739,6 +782,8 @@ export function describeChange(change: Change, snapshot: KnowledgeSnapshot): str
   const concept = (name: string) => snapshot.concepts?.find((c) => c.name === name)?.label ?? name;
   const none = t('knowledge:change.none');
   switch (change.kind) {
+    case 'row_identity.add':
+      return `${table(change.table)}.${change.column}: ${JSON.stringify(change.marker)} → ${change.instead}`;
     case 'table.update':
       return `${table(change.table)}: ${[
         change.label && t('knowledge:change.nameTo', { label: change.label }),
@@ -754,6 +799,8 @@ export function describeChange(change: Change, snapshot: KnowledgeSnapshot): str
           t('knowledge:change.synonyms', { list: change.synonyms.join(', ') || none }),
         change.no_value_marker !== undefined &&
           t('knowledge:change.noValueSet', { value: change.no_value_marker }),
+        change.value_decision !== undefined &&
+          `${JSON.stringify(change.value_decision.value)} → ${t(`sources:table.valueMeaning.${change.value_decision.meaning}`)}`,
         change.declined_no_value_marker !== undefined &&
           t('knowledge:change.noValueDeclined', { value: change.declined_no_value_marker }),
       ]
@@ -1034,7 +1081,7 @@ export function proposalsOf(
     ),
     ...tables.flatMap((table) =>
       table.columns
-        .filter((c) => c.proposed_no_value_marker != null)
+        .filter((c) => c.proposed_no_value_marker != null && c.value_review_required !== false)
         .map((column) => ({ kind: 'no_value' as const, table, column })),
     ),
     ...tables.flatMap((table) =>
@@ -1144,6 +1191,9 @@ const sameChange = (a: Change, b: Change) => JSON.stringify(a) === JSON.stringif
 
 /** Choices about one definition replace each other in the draft. */
 export function decisionKey(change: Change): string | null {
+  if (change.kind === 'row_identity.add') return `identity:${change.table}.${change.column}`;
+  if (change.kind === 'column.update' && change.value_decision)
+    return `meaning:${change.table}.${change.column}:${change.value_decision.value}`;
   if ('metric' in change && change.kind !== 'definition.decide') return `metric:${change.metric}`;
   if (change.kind === 'definition.decide')
     return `definition:${[...change.metrics].sort().join('|')}`;
@@ -1191,6 +1241,7 @@ export function proposalFingerprint(proposal: Proposal): string {
             p.column.proposed_exclusion_scope,
             p.column.proposed_no_value_marker,
             p.column.proposed_no_value_share,
+            p.column.value_resolutions,
           ],
   ]);
 }
@@ -1224,8 +1275,11 @@ export function changeFamily(change: Change): ChangeFamily {
     return 'metric';
   if (
     change.kind.startsWith('exclusion.') ||
+    change.kind === 'row_identity.add' ||
     (change.kind === 'column.update' &&
-      (change.no_value_marker !== undefined || change.declined_no_value_marker !== undefined))
+      (change.no_value_marker !== undefined ||
+        change.declined_no_value_marker !== undefined ||
+        change.value_decision !== undefined))
   )
     return 'rule';
   return 'shape';

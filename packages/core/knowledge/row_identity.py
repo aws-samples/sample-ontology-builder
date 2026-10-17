@@ -8,7 +8,7 @@ beside it. Counted by the first alone, that group's subjects are one.
 
 Measured on the table's newest partition, one query a table that reads it once (grouping
 sets: a select per grouping column would read it again for each): for each column holding
-a marker (confirmed, else proposed) and each grouping column (2..GROUPS_MAX profiled
+a marker whose meaning was confirmed and each grouping column (2..GROUPS_MAX profiled
 values, whatever its role), the share of each group's rows that hold the marker, and among those,
 the share where each other identifier of the same concept (the interpretation's concept
 identifiers) holds a value. The marker holds a group when the Wilson lower bound of its
@@ -16,7 +16,8 @@ share is at least HELD (ColumnKnowledge.no_value_groups); an RowIdentity is the 
 column with another identifier, not one of few values, filled on those rows at HELD as
 well, by a grouping whose held groups hold HELD of the marker's rows, in a column the
 marker leaves filled elsewhere (read_row_identities). It reads the marker,
-never a group's value: a group keyed so later is read alike.
+never a group's value. Results are proposed substitutions; only a separate user decision
+may make them executable.
 
 What a marker is stays decided by what it is made of (the profile's rule): measured on one
 warehouse, 148 codes a grouping correlates with (a store within a platform) were dominant
@@ -52,15 +53,20 @@ def _text(value: str) -> str:
 
 
 def marked(table: TableKnowledge) -> dict[str, str]:
-    """Column -> its no-value marker: confirmed, else proposed."""
+    """Only approved meanings may be used to investigate a substitute identifier."""
     found = {}
+    from core.knowledge.value_semantics import column_basis
+
     for c in table.columns:
-        marker = c.no_value_marker or c.proposed_no_value_marker
+        marker = c.no_value_marker
         if (
             marker is not None
             and not c.partition_key
             and not defined_code(c.source_description, marker)
             and marker not in c.declined_no_value_markers
+            and not any(
+                d.value == marker and d.basis != column_basis(table, c) for d in c.value_decisions
+            )
         ):
             found[c.name] = marker
     return found
@@ -246,7 +252,9 @@ def measure_row_identities(
             c.model_copy(update={"no_value_groups": groups.get(c.name, {})}) for c in table.columns
         ]
         identities = [i.model_copy(update={"marker": markers[i.column]}) for i in found]
-        tables.append(table.model_copy(update={"columns": columns, "row_identities": identities}))
+        tables.append(
+            table.model_copy(update={"columns": columns, "proposed_row_identities": identities})
+        )
     return snapshot.model_copy(update={"tables": tables}), reads
 
 

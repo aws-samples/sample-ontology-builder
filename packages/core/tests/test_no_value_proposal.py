@@ -307,7 +307,7 @@ def test_a_declined_marker_is_not_proposed_again_but_another_one_is():
     assert other.proposed_no_value_marker == "-"
 
 
-def test_a_marker_in_force_the_analysis_no_longer_measures_waits_as_a_proposal():
+def test_a_confirmed_meaning_is_retained_while_its_evidence_is_unchanged():
     table = TableKnowledge(
         id="d.t",
         source_id="s",
@@ -317,7 +317,7 @@ def test_a_marker_in_force_the_analysis_no_longer_measures_waits_as_a_proposal()
     )
     published = assembled({"A1": 1}).model_copy(update={"tables": [table]})
     column = column_of(replace_source(published, assembled({"A1": 70, "B2": 30}), "s"))
-    assert (column.no_value_marker, column.proposed_no_value_marker) == (None, "?")
+    assert (column.no_value_marker, column.proposed_no_value_marker) == ("?", None)
 
 
 def test_a_marker_that_does_not_fit_the_column_type_is_refused():
@@ -333,7 +333,7 @@ def test_a_marker_that_does_not_fit_the_column_type_is_refused():
         apply_changes(snapshot, [ColumnUpdate(table="d.t", column="c", no_value_marker="_")])
 
 
-def test_the_interpreting_model_is_told_the_measured_marker_not_asked_to_guess_one():
+def test_the_model_receives_an_observation_not_a_confirmed_missing_meaning():
     from core.analysis.interpret import ColumnMeaning, evidence
     from core.sources.catalog import Column, Table
 
@@ -352,7 +352,12 @@ def test_the_interpreting_model_is_told_the_measured_marker_not_asked_to_guess_o
         columns=[Column(name="c", type="string"), Column(name="f", type="string")],
     )
     said = {c["name"]: c["profile"] for c in evidence(table, profile, [], {})["columns"]}
-    assert (said["c"]["no_value_marker"], said["c"]["no_value_share"]) == ("_", 0.25)
+    assert said["c"]["unusual_value"] == {
+        "value": "_",
+        "count": 25,
+        "share": 0.25,
+        "meaning_status": "unresolved",
+    }
     assert "no_value_marker" not in said["f"]
     assert "no_value_marker" not in ColumnMeaning.model_json_schema()["properties"]
     # Source codes must not be sent to the model as an already established absence.
@@ -367,6 +372,8 @@ def test_source_defined_and_declined_codes_are_not_used_for_row_identity_measure
 
     snapshot = assembled({"_": 25, "A1": 75})
     column = column_of(snapshot)
+    assert marked(snapshot.tables[0]) == {}
+    column.no_value_marker = "_"
     assert marked(snapshot.tables[0]) == {"c": "_"}
     column.source_description = "Normal: _"
     assert marked(snapshot.tables[0]) == {}

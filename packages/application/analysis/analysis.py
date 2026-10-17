@@ -410,7 +410,7 @@ class Pipeline:
             relationships_key(run),
             json.dumps(
                 {
-                    "relationships": [r.model_dump() for r in result.relationships],
+                    "relationships": [r.model_dump(mode="json") for r in result.relationships],
                     "shared_axes": [a.model_dump() for a in result.shared_axes],
                     "widespread_values": result.widespread_values,
                     "errors": result.errors,
@@ -465,7 +465,7 @@ class Pipeline:
                     continue
                 known = frozenset(
                     v
-                    for v in (column.no_value_marker, column.proposed_no_value_marker)
+                    for v in (column.no_value_marker,)
                     if v is not None
                     and not defined_code(column.source_description, v)
                     and v not in column.declined_no_value_markers

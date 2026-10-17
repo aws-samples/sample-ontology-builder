@@ -507,13 +507,14 @@ test('documents are added from a dialog, and a long list pages and filters by na
   expect(screen.getByText('21–25 / 25')).toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: /report-/ })).toHaveLength(5);
 
-  await user.type(screen.getByRole('searchbox', { name: '문서 이름으로 찾기' }), 'report-0');
+  await user.type(screen.getByRole('searchbox', { name: '파일·폴더·웹사이트 찾기' }), 'report-0');
   expect(screen.getAllByRole('button', { name: /report-0/ })).toHaveLength(10);
   expect(screen.queryByRole('navigation', { name: '문서 쪽' })).toBeNull();
 
   // No drop zone in the list: adding opens its own dialog.
   expect(screen.queryByText('문서를 끌어 놓거나 골라서 올리세요')).toBeNull();
   await user.click(screen.getByRole('button', { name: '문서 추가' }));
+  await user.click(screen.getByRole('button', { name: /파일\s*PDF/ }));
   const dialog = screen.getByRole('dialog', { name: '문서 추가' });
   expect(within(dialog).getByText('문서를 끌어 놓거나 골라서 올리세요')).toBeInTheDocument();
   expect(within(dialog).getByLabelText('올릴 문서')).toBeInTheDocument();

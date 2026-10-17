@@ -25,8 +25,7 @@ DATE_SHARE = 0.9
 SKETCH_TARGET = 256
 
 # "No value" markers known beyond what a value is made of: table id -> column -> the
-# markers a person confirmed or an analysis proposed (ColumnKnowledge.no_value_marker,
-# proposed_no_value_marker). A word ("NA" is a code: North America) is one only so.
+# markers a person confirmed. These affect candidate discovery only.
 Markers = dict[str, dict[str, frozenset[str]]]
 # Source-defined codes or values explicitly retained by a reviewer, scoped per column.
 DefinedValues = dict[str, dict[str, frozenset[str]]]

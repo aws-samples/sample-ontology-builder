@@ -146,7 +146,15 @@ def time_for(reads):
 
 
 def linked(pipeline, run):
-    return json.loads(pipeline.artifacts.get_json(relationships_key(run)))
+    result = json.loads(pipeline.artifacts.get_json(relationships_key(run)))
+    # Independent runs have different verification times, with the same measured
+    # comparison, scope, cardinality and billing.
+    for relation in result["relationships"]:
+        proof = relation.get("verification")
+        if proof:
+            assert proof["measured_at"]
+            proof.pop("measured_at")
+    return result
 
 
 def test_an_uninterrupted_link_is_one_round_and_keeps_no_reads(lake):

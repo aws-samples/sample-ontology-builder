@@ -182,10 +182,9 @@ def test_a_day_of_events_naming_a_huge_issuers_id_is_joined_to_it(text_keys):
     ids=["symbols", "words", "words on an eighth of the rows", "a word and another symbol"],
 )
 @pytest.mark.parametrize("letters", [False, True], ids=["numbers", "letters and numbers"])
-def test_keys_written_as_no_value_are_joined_as_if_they_were_empty(written, letters):
-    # A placeholder written instead of a key, whatever it is (a symbol, or a word among
-    # numbers or among ids like K1234), known to no one: the joins found are the ones of
-    # the keys alone.
+def test_unknown_markers_remain_raw_values_in_final_measurement(written, letters):
+    # Discovery may down-rank unusual symbols or words. Final measurement must
+    # retain their raw equality behavior, separately from their unknown meaning.
     from core.analysis.link import discover
 
     def joins(placeholders):
@@ -221,11 +220,13 @@ def test_keys_written_as_no_value_are_joined_as_if_they_were_empty(written, lett
         )
 
     found = joins(written)
-    # As the same rows holding no key at all (NULL): measured alike, rows without a key
-    # counted as such.
-    assert found == joins([(t, c, None, every) for t, c, _, every in written])
-    # And judged as the keys alone are.
-    assert [f[:5] for f in found] == [f[:5] for f in joins([])]
+    # Discovery may ignore these shapes, but final measurement distinguishes them
+    # from SQL NULL. Meaning never silently changes the executed comparison.
+    nulls = {row[:3]: row for row in joins([(t, c, None, every) for t, c, _, every in written])}
+    compared = [(row, nulls[row[:3]]) for row in found if row[:3] in nulls and row[6] is not None]
+    assert compared
+    assert all(raw[6] <= empty[6] for raw, empty in compared)
+    assert any(raw[6] < empty[6] for raw, empty in compared)
 
 
 def test_the_link_stage_logs_what_it_worked_on_and_how_long_each_stage_took(caplog):

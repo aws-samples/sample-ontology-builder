@@ -24,9 +24,13 @@ _MEASUREMENTS = {
         "scan_floor_samples",
         "scan_floor_proposal",
         "unverified",
+        "proposed_row_identities",
     },
     "ColumnKnowledge": {
         "excluded_rows",
+        "value_observations",
+        "value_resolutions",
+        "value_review_required",
         "proposed_no_value_marker",
         "proposed_no_value_share",
         "proposed_no_value_marker_by",

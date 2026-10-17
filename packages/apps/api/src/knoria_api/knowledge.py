@@ -31,6 +31,7 @@ from application.projects.access import Role, require, require_whole_data
 from core.knowledge.forms import counts
 from core.knowledge.impact import Reached, reached
 from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.value_semantics import annotated
 from core.query.firewall import EVERYTHING, DataScope, visible
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.projects import Repository as ProjectRepo
@@ -70,7 +71,7 @@ def _as_seen(version: KnowledgeVersion, seen: KnowledgeSnapshot) -> KnowledgeVer
 def _seen(
     artifacts: ArtifactStore, version: KnowledgeVersion, scope: DataScope
 ) -> tuple[KnowledgeVersion, KnowledgeSnapshot]:
-    seen = visible(load_snapshot(artifacts, version), scope)
+    seen = annotated(visible(load_snapshot(artifacts, version), scope))
     return (version if scope == EVERYTHING else _as_seen(version, seen)), seen
 
 

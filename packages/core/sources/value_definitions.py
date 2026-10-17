@@ -2,8 +2,9 @@
 
 Only delimited ``meaning: value`` / ``value = meaning`` entries are read. Prose,
 substrings of another code, and a model's generated description are not definitions.
-Unknown meanings count as defined codes; only explicit absence labels remain eligible
-for a no-value proposal. Neither kind is automatically applied as a query rule.
+Unclassified assignments are retained conservatively during candidate discovery.
+This parser never confirms a normal code or an execution rule; value_semantics
+separates these extracted claims from scoped approvals.
 """
 
 import re

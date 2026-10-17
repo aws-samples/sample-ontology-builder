@@ -53,6 +53,14 @@ def test_bundle_records_are_separate_from_legacy_document_enumeration_and_condit
     )
     assert {d.id for d in documents.list("p")} == {"single", "bundle-document-123"}
     assert [d.id for d in documents.list("p", standalone=True)] == ["single"]
+    assert [
+        d.id
+        for d in documents.get_many("p", ["single", "bundle-document-123", "missing", "single"])
+    ] == [
+        "single",
+        "bundle-document-123",
+    ]
+    assert documents.get_many("other-project", ["single", "bundle-document-123"]) == []
     legacy = (
         boto3.resource("dynamodb")
         .Table("collections")

@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from core.analysis.athena import QueryFailed, QueryResult
 from core.analysis.link_relationships import Pair, Relationship, _and, key_sql
 from core.analysis.profile import TableProfile, ident, literal
+from core.query.join_contract import null_key
 
 # Days a date-aligned join is checked over, newest first, and how close its day-by-day
 # match must stay to the match on the newest day alone.
@@ -59,16 +60,22 @@ def alignment_sql(
         key_sql([p.parent for p in rel.pairs]),
     )
     where_parent = _and(f" WHERE {ident(parent[0])} IN ({listed})", rel.parent_conditions)
+    parent_nulls = null_key([p.parent for p in rel.pairs]).sql(dialect="trino")
+    child_nulls = null_key([p.child for p in rel.pairs]).sql(dialect="trino")
+    where_parent += f" AND NOT ({parent_nulls})"
     return (
-        f"WITH c AS (SELECT {child_key} AS k, CAST({ident(child[0])} AS VARCHAR) AS d, "
+        f"WITH c AS (SELECT CASE WHEN {child_nulls} THEN NULL ELSE {child_key} END AS k, "
+        f"CAST({ident(child[0])} AS VARCHAR) AS d, "
         f"count(*) AS f FROM {ident(child_db)}.{ident(child_table)} "
         f"WHERE {ident(child[0])} IN ({listed}) GROUP BY 1, 2), "
         f"p AS (SELECT {parent_key} AS k, CAST({ident(parent[0])} AS VARCHAR) AS d, "
-        f"count(*) AS f FROM {ident(parent_db)}.{ident(parent_table)}{where_parent} GROUP BY 1, 2) "
+        f"count(*) AS f FROM {ident(parent_db)}.{ident(parent_table)}{where_parent} "
+        "GROUP BY 1, 2), "
+        "pg AS (SELECT *, max(f) OVER () AS widest FROM p) "
         "SELECT coalesce(sum(c.f), 0), "
         "coalesce(sum(CASE WHEN p.k IS NOT NULL THEN c.f END), 0), "
-        "coalesce(max(p.f), 0), count(DISTINCT c.d) "
-        "FROM c LEFT JOIN p ON c.k = p.k AND c.d = p.d"
+        "coalesce(max(p.widest), 0), count(DISTINCT c.d) "
+        "FROM c LEFT JOIN pg AS p ON c.k = p.k AND c.d = p.d"
     )
 
 
@@ -107,3 +114,5 @@ def align(
     if seen >= 2 and most <= 1 and coverage >= rel.measurement.child_containment - ALIGN_TOLERANCE:
         rel.aligned_on = Pair(child=child[0], parent=parent[0])
         rel.aligned_coverage = round(coverage, 4)
+        if rel.verification:
+            rel.verification.aligned_days = days

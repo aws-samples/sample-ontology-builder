@@ -21,6 +21,7 @@ from core.query.plan.bound import (
     OwnRule,
     ParentRule,
 )
+from core.query.plan.errors import ResolveError
 from core.query.plan.lower_values import (
     _UNIT_SECONDS,
     _moment,
@@ -106,9 +107,9 @@ def _join_on(q: _Query, join: BoundJoin, child: str, parent: str) -> list[exp.Ex
     """The parent row of a child row: by the join's key, on the child row's own day when the
     join is aligned by day (정의 표 join.snapshot_day: the parent's partitions read are the
     child's days too, so that they prune; the same rows), else on the parent's newest."""
-    on: list[exp.Expr] = [
-        exp.EQ(this=col(child, c), expression=col(parent, p)) for c, p in join.pairs
-    ]
+    from core.query.join_contract import equalities
+
+    on = equalities(join.pairs, child, parent)
     on += [
         exp.EQ(this=col(parent, c), expression=typed(kind, v))
         for c, v, kind in join.parent_conditions
@@ -122,6 +123,10 @@ def _join_on(q: _Query, join: BoundJoin, child: str, parent: str) -> list[exp.Ex
             )
         )
         days = q.days.get(child)
+        if join.verified_days and (
+            days is None or days.start < join.verified_days[0] or days.end > join.verified_days[1]
+        ):
+            raise ResolveError("join.unverified_scope", join=join.id)
         if days is not None and days.column == day_child and join.parent_day is not None:
             # Equal days: a parent row of another day meets no child row read.
             on.append(in_period(join.parent_day, col(parent, day_parent), days.start, days.end))

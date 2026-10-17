@@ -24,7 +24,6 @@ from sqlglot import exp
 
 from core.analysis.athena import QueryFailed, QueryResult
 from core.analysis.interpret import TIME_COLUMN_PROBLEM
-from core.analysis.link_relationships import key_sql
 from core.analysis.unseen import unseen_values
 from core.knowledge.concepts import uniqueness_candidates
 from core.knowledge.edit import EditError, check_denominator, check_metric
@@ -175,10 +174,21 @@ MAX_KEY_TRIES = 5
 
 
 def _unique(table: TableKnowledge, key: list[str], query: Callable[[str], QueryResult]) -> bool:
+    from core.knowledge.ontop_rows import _key_value
+
     where = all_of(newest_partition(table))
-    counting = exp.select("count(*)", f"count(DISTINCT {key_sql(key)})").from_(
-        table_ref(table.database, table.name)
+    # IRI keys have their own explicit normalization; joins compare raw values.
+    # Preserve the conservative single-column NULL check and compare composite IRI
+    # parts as a tuple so separators inside a value cannot create collisions.
+    parts = [_key_value(exp.column(name, quoted=True)) for name in key]
+    key_expression = (
+        exp.cast(exp.column(key[0], quoted=True), "VARCHAR")
+        if len(key) == 1
+        else exp.Tuple(expressions=parts)
     )
+    counting = exp.select(
+        "count(*)", f"count(DISTINCT {key_expression.sql(dialect='trino')})"
+    ).from_(table_ref(table.database, table.name))
     sql = render(counting.where(where) if where is not None else counting)
     try:
         rows, distinct = (int(v or 0) for v in query(sql).rows[0])

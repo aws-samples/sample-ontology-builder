@@ -173,7 +173,7 @@ class Overdue:
         self,
         repository: Any,
         settle: Callable[[Any, datetime], Any],
-        reads: tuple[str, ...] = ("get", "list", "in_conversation"),
+        reads: tuple[str, ...] = ("get", "get_many", "list", "in_conversation"),
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         keep: bool = False,
     ) -> None:

@@ -12,7 +12,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date
 
-from core.knowledge.days import earliest_day, newest_day
+from core.knowledge.days import day_of, earliest_day, newest_day
 from core.knowledge.labels import a_name
 from core.knowledge.model import (
     ColumnKnowledge,
@@ -28,6 +28,9 @@ from core.knowledge.sql import (
     entity_rules,
     row_rules,
 )
+from core.query.join_contract import VERSION as JOIN_CONTRACT
+from core.query.join_contract import comparison_supported
+from core.query.join_contract import signature as join_signature
 from core.query.plan.bound import (
     BoundCodeSet,
     BoundColumn,
@@ -128,13 +131,44 @@ def _bound_join(
     join: JoinKnowledge,
     beaten: Iterable[str] = (),
     parent: TableKnowledge | None = None,
+    child: TableKnowledge | None = None,
 ) -> BoundJoin:
     parent_table = parent or snapshot.table(join.parent_table)
+    child_table = child or snapshot.table(join.child_table)
+    verification = join.verification
+    verified_days = None
+    if verification is not None:
+        child_types = {c.name: c.type for c in child_table.columns}
+        parent_types = {c.name: c.type for c in parent_table.columns}
+        if (
+            verification.contract != JOIN_CONTRACT
+            or verification.project_id != snapshot.project_id
+            or verification.source_id != parent_table.source_id
+            or verification.source_id != child_table.source_id
+            or verification.signature != join_signature(join.pairs, join.parent_conditions)
+            or not verification.parent_complete
+            or any(
+                not comparison_supported(child_types.get(c, ""), parent_types.get(p, ""))
+                for c, p in join.pairs
+            )
+            or any(child_types.get(c) != kind for c, kind in verification.child_types.items())
+            or any(parent_types.get(c) != kind for c, kind in verification.parent_types.items())
+            or (
+                not join.aligned_on
+                and verification.parent_partition != parent_table.latest_partition
+            )
+        ):
+            raise ResolveError("join.unverified_scope", join=join.id)
+        if join.aligned_on:
+            days = [day_of(value) for value in verification.aligned_days]
+            if not days or any(day is None for day in days):
+                raise ResolveError("join.unverified_scope", join=join.id)
+            known_days = [day for day in days if day is not None]
+            verified_days = (min(known_days), max(known_days))
     types = {c.name: c.type for c in parent_table.columns}
     parent_day = None
     if join.aligned_on:
         # Two days not written alike meet no row: refused with a code, never unjoined.
-        child_table = next((t for t in snapshot.tables if t.id == join.child_table), None)
         try:
             if child_table is None:
                 raise JoinDayMismatch(join, None, None)
@@ -162,6 +196,7 @@ def _bound_join(
             beaten=tuple(beaten),
         ),
         parent_day=parent_day,
+        verified_days=verified_days,
     )
 
 
@@ -358,6 +393,7 @@ class _Reached:
     join: JoinKnowledge
     parent: TableKnowledge
     hidden: bool
+    child: TableKnowledge | None = None
     rules: list[BoundRule] = field(default_factory=list)
     further: dict[tuple[str, bool], _Reached] = field(default_factory=dict)
 
@@ -375,7 +411,13 @@ def _inherited_rules(
         level, reached = roots, None
         for j in one.joins:
             reached = level.setdefault(
-                (j.id, one.hidden), _Reached(j, one.table(j.parent_table), one.hidden)
+                (j.id, one.hidden),
+                _Reached(
+                    j,
+                    one.table(j.parent_table),
+                    one.hidden,
+                    next((t for t in (*one.read, *snapshot.tables) if t.id == j.child_table), None),
+                ),
             )
             level = reached.further
         assert reached is not None
@@ -390,7 +432,7 @@ def _inherited_rules(
             for p in reached.rules
         )
         return ParentRule(
-            _bound_join(snapshot, reached.join, parent=reached.parent),
+            _bound_join(snapshot, reached.join, parent=reached.parent, child=reached.child),
             (*rules, *(rule(r) for r in further.values())),
             hidden=reached.hidden,
             partner=partner,
@@ -419,7 +461,7 @@ def _entity(
     )
     partners = tuple(
         ParentRule(
-            _bound_join(snapshot, j, parent=inherited.table(j.parent_table)),
+            _bound_join(snapshot, j, parent=inherited.table(j.parent_table), child=table),
             _entity(snapshot, inherited, inherited.table(j.parent_table)),
             hidden=hidden,
             partner=True,

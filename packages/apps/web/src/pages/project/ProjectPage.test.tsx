@@ -557,9 +557,7 @@ test('the directory leads to each source kind and back', async () => {
   const dialog = screen.getByRole('dialog', { name: '소스' });
   await userEvent.click(within(dialog).getByRole('button', { name: '문서 보기' }));
   expect(
-    await within(screen.getByRole('dialog', { name: '문서' })).findByText(
-      /아직 올린 문서가 없습니다/,
-    ),
+    await within(screen.getByRole('dialog', { name: '문서' })).findByText(/아직 문서가 없습니다/),
   ).toBeInTheDocument();
 
   await userEvent.click(screen.getByRole('button', { name: '소스 목록' }));
@@ -834,5 +832,5 @@ test('an analyzed collection enables document chat without a database or an appl
     screen.queryByRole('heading', { name: '먼저 데이터를 이어 주세요' }),
   ).not.toBeInTheDocument();
   const sources = screen.getByRole('button', { name: '소스 보기' });
-  expect(sources).toHaveTextContent('100');
+  expect(sources).toHaveTextContent('문서1');
 });

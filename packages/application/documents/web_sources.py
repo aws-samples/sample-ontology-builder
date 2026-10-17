@@ -28,6 +28,7 @@ from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from functools import lru_cache
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -155,6 +156,7 @@ class WebSources:
         language_of: Callable[[str], str] = lambda project: "ko",
     ) -> None:
         self.records, self.files, self.collections = records, files, collections
+        self._summary_data = lru_cache(maxsize=16)(self._read_summary_data)
         self.fetcher_for, self.check_url = fetcher_for, check_url
         self.tier_models = tier_models or {"A": "sonnet", "B": "sonnet", "C": None, "D": None}
         self.rules, self.tiers = rules, tiers
@@ -178,11 +180,14 @@ class WebSources:
     def _put(self, value: WebSource, **update: Any) -> WebSource:
         return self.records.put(value.model_copy(update=update), value.version)
 
-    def view(self, project: str, id: str) -> dict[str, Any]:
+    def view(self, project: str, id: str, *, details: bool = True) -> dict[str, Any]:
         """The record, its preview (once found) and its measurement (once read)."""
         found = self.get(project, id)
         said: dict[str, Any] = {"source": found.model_dump(mode="json")}
         for name in ("preview", "report"):
+            if not details and (name == "report" or found.phase not in {"previewed", "failed"}):
+                said[name] = None
+                continue
             try:
                 said[name] = json.loads(
                     self.files.get_json(f"{source_prefix(project, id)}/{name}.json")
@@ -585,6 +590,39 @@ class WebSources:
         if not found.summary_key:
             raise LookupError("No summary yet")
         return self.files.read(found.summary_key).decode()
+
+    def _read_summary_data(self, project: str, id: str, version: int, key: str) -> dict[str, Any]:
+        # Older summaries already contain structured findings. Keep a bounded, versioned
+        # read cache so paging never downloads or parses the full markdown again.
+        return json.loads(self.files.get_json(key.rsplit("/", 1)[0] + "/summary.json"))
+
+    def summary_page(
+        self, project: str, id: str, section: str = "", offset: int = 0, limit: int = 6
+    ) -> dict[str, Any]:
+        found = self.get(project, id)
+        if not found.summary_key:
+            raise LookupError("No summary yet")
+        data = self._summary_data(project, id, found.version, found.summary_key)
+        sections = [
+            {
+                "id": s["section"],
+                "name": s["section"],
+                "pages": s["pages"],
+                "total": len(s["findings"]),
+            }
+            for s in data["sections"]
+        ]
+        selected = next((s for s in data["sections"] if s["section"] == section), None)
+        if section and selected is None:
+            raise LookupError("No summary section")
+        findings = selected["findings"] if selected is not None else data["site"]["findings"]
+        return {
+            "sections": [{"id": "", "name": "", "total": len(data["site"]["findings"])}, *sections],
+            "section": section,
+            "offset": offset,
+            "total": len(findings),
+            "items": findings[offset : offset + limit],
+        }
 
     def fail(self, event: dict[str, Any]) -> None:
         found = self.records.get(event["project_id"], event["web_source_id"])

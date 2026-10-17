@@ -131,6 +131,7 @@ test('an imported source is listed with its refresh', async () => {
     .mockResolvedValue({ source: { ...imported, phase: 'crawling' } });
   show([imported]);
   await userEvent.click(await screen.findByRole('button', { name: /docs\.example\.com/ }));
+  await userEvent.click(await screen.findByText('수집 정보'));
   expect(await screen.findByText(/같은 페이지 3개/)).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: '바뀐 페이지만 다시 가져오기' }));
   expect(again).toHaveBeenCalledWith('p', imported);
@@ -142,11 +143,16 @@ test('an imported source writes its summary and shows it once written', async ()
   const ask = vi
     .spyOn(webApi, 'askSummary')
     .mockResolvedValue({ source: { ...imported, phase: 'summarizing' } });
-  vi.spyOn(webApi, 'summary').mockResolvedValue({ markdown: '# docs.example.com\n\n- A finding' });
+  vi.spyOn(webApi, 'summaryPage').mockResolvedValue({
+    sections: [{ id: '', name: '', total: 1 }],
+    section: '',
+    offset: 0,
+    total: 1,
+    items: [{ text: 'A finding', links: [] }],
+  });
   show([imported]);
   await userEvent.click(await screen.findByRole('button', { name: /docs\.example\.com/ }));
   await userEvent.click(await screen.findByRole('button', { name: '사이트 요약 만들기' }));
   expect(ask).toHaveBeenCalledWith('p', imported);
-  await userEvent.click(screen.getByText('사이트 요약'));
   expect(await screen.findByText('A finding')).toBeVisible();
 });

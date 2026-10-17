@@ -20,7 +20,8 @@ from core.analysis.link_keys import (
     row_numbers,
 )
 from core.analysis.link_sketches import MIN_SHARED, Lookups, compare
-from core.analysis.profile import NAMES_NOTHING_PATTERN, Shape, ident, literal
+from core.analysis.profile import Shape, ident
+from core.query.join_contract import JoinVerification, key, null_key
 
 MIN_CONTAINMENT = 0.5
 MAX_COMPOSITE = 3
@@ -75,6 +76,7 @@ class Measurement(BaseModel):
 class Condition(BaseModel):
     column: str
     value: str
+    data_type: str = "string"
 
 
 class Relationship(BaseModel):
@@ -88,6 +90,7 @@ class Relationship(BaseModel):
     cardinality: Literal["N:1", "1:1", "N:M", "unknown"] = "unknown"
     inner_safe: bool | None = None
     measurement: Measurement | None = None
+    verification: JoinVerification | None = None
     # Both sides are daily (partitioned by date) and the parent holds one row per key a
     # day: a child row joins the parent row of its own day, not the newest one.
     aligned_on: Pair | None = None
@@ -442,14 +445,16 @@ def best_per_child(candidates: list[Candidate]) -> list[Relationship]:
 
 
 def key_sql(columns: list[str]) -> str:
-    if len(columns) == 1:
-        return f"CAST({ident(columns[0])} AS VARCHAR)"
-    parts = ", ".join(f"COALESCE(CAST({ident(c)} AS VARCHAR), '')" for c in columns)
-    return f"concat_ws(chr(31), {parts})"
+    return key(columns).sql(dialect="trino")
 
 
 def _and(where: str, conditions: list[Condition]) -> str:
-    clauses = [f"{ident(c.column)} = {literal(c.value)}" for c in conditions]
+    from core.knowledge.sql import typed
+
+    clauses = [
+        f"{ident(c.column)} = {typed(c.data_type, c.value).sql(dialect='trino')}"
+        for c in conditions
+    ]
     if not clauses:
         return where
     joined = " AND ".join(clauses)
@@ -462,29 +467,13 @@ def _no_key(
     shapes: list[Shape | None],
     defined: list[frozenset[str]] | None = None,
 ) -> str:
-    """A row naming no key: a part NULL, one that names nothing (empty, or a placeholder
-    such as "_", by profile.names_nothing: the same rule, in the query), one out of its
-    column's shape (profile.Shape.fits, in the query), or one of the pair's known
-    markers. A pair's two columns hold one domain: a marker of either is one of both."""
-    parts = []
-    for c, marks, shape, codes in zip(
-        columns, marked, shapes, defined or [frozenset() for _ in columns], strict=True
-    ):
-        text = f"CAST({ident(c)} AS VARCHAR)"
-        part = f"{ident(c)} IS NULL OR regexp_like({text}, {literal(NAMES_NOTHING_PATTERN)})"
-        if marks:
-            part += f" OR {text} IN ({', '.join(literal(v) for v in sorted(marks))})"
-        if shape is not None:
-            fits = " AND ".join(f"regexp_like({text}, {literal(p)})" for p in shape.patterns())
-            part += f" OR NOT ({fits})"
-        if codes:
-            # Keep a defined code even when it is punctuation, out of shape, or a
-            # marker on the opposite side. The actual equality join can match it,
-            # so its duplicate parent rows must participate in the fan-out check.
-            kept = ", ".join(literal(v) for v in sorted(codes))
-            part = f"{ident(c)} IS NULL OR ({text} NOT IN ({kept}) AND ({part}))"
-        parts.append(part)
-    return " OR ".join(parts)
+    """Only SQL NULL prevents raw equality from matching.
+
+    Marker, shape and source-meaning guesses are discovery inputs, never exclusions
+    in the final cardinality proof. Even an approved missing meaning does not itself
+    authorize excluding that value from a join.
+    """
+    return null_key(columns).sql(dialect="trino")
 
 
 def _fanout_parts(
@@ -521,8 +510,7 @@ def _fanout_parts(
     parent_shapes = [shaped.get(f"{rel.parent_table}.{c}") for c in parent_cols]
     nulls = _no_key(child_cols, marked, child_shapes, codes)
     selected = ", ".join(ident(c) for c in child_cols)
-    # A parent's rows without a key (the users with no character, "_") are no key of it,
-    # however many; a child's are rows naming none.
+    # SQL NULL cannot match. Every other raw value participates, including symbols.
     keyed = f"NOT ({_no_key(parent_cols, marked, parent_shapes, codes)})"
     where_parent = f"{where_parent} AND {keyed}" if where_parent else f" WHERE {keyed}"
     # The child side only estimates how much of it matches, so a bounded read will do;

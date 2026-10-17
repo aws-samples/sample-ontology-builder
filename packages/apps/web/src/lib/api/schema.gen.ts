@@ -4245,6 +4245,17 @@ export interface components {
              * @default []
              */
             declined_no_value_markers: string[];
+            /** Value Observations */
+            value_observations?: components["schemas"]["ValueObservation"][];
+            /** Value Decisions */
+            value_decisions?: components["schemas"]["ValueDecision"][];
+            /** Value Resolutions */
+            value_resolutions?: components["schemas"]["ValueResolution"][];
+            /**
+             * Value Review Required
+             * @default false
+             */
+            value_review_required: boolean;
             /**
              * No Value Groups
              * @default {}
@@ -4358,6 +4369,7 @@ export interface components {
             no_value_marker?: string | null;
             /** Declined No Value Marker */
             declined_no_value_marker?: string | null;
+            value_decision?: components["schemas"]["ValueDecision"] | null;
             /** No Value Basis */
             no_value_basis?: string | null;
             /** Lifecycle */
@@ -7036,6 +7048,7 @@ export interface components {
             cardinality: "N:1" | "1:1";
             /** Inner Safe */
             inner_safe: boolean;
+            verification?: components["schemas"]["JoinVerification"] | null;
             /** Coverage */
             coverage?: number | null;
             /** Parent Unique */
@@ -7057,6 +7070,65 @@ export interface components {
             kind: "join.remove";
             /** Join */
             join: string;
+        };
+        /** JoinVerification */
+        JoinVerification: {
+            /**
+             * Project Id
+             * @default
+             */
+            project_id: string;
+            /**
+             * Source Id
+             * @default
+             */
+            source_id: string;
+            /**
+             * Contract
+             * @default raw-equality-v1
+             */
+            contract: string;
+            /** Signature */
+            signature: string;
+            /**
+             * Measured At
+             * Format: date-time
+             */
+            measured_at: string;
+            /**
+             * Child Scope
+             * @default
+             */
+            child_scope: string;
+            /**
+             * Parent Scope
+             * @default
+             */
+            parent_scope: string;
+            /**
+             * Child Sampled
+             * @default true
+             */
+            child_sampled: boolean;
+            /**
+             * Parent Complete
+             * @default true
+             */
+            parent_complete: boolean;
+            /** Parent Partition */
+            parent_partition?: {
+                [key: string]: string;
+            };
+            /** Child Types */
+            child_types?: {
+                [key: string]: string;
+            };
+            /** Parent Types */
+            parent_types?: {
+                [key: string]: string;
+            };
+            /** Aligned Days */
+            aligned_days?: string[];
         };
         /** JsonImport */
         JsonImport: {
@@ -10301,6 +10373,8 @@ export interface components {
             earliest_date?: string | null;
             /** Columns */
             columns: components["schemas"]["ColumnKnowledge"][];
+            /** Proposed Row Identities */
+            proposed_row_identities?: components["schemas"]["RowIdentity"][];
             /**
              * Key Columns
              * @default []
@@ -11137,12 +11211,55 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /** ValueClaim */
+        ValueClaim: {
+            /**
+             * Meaning
+             * @default unknown
+             * @enum {string}
+             */
+            meaning: "unknown" | "valid_code" | "missing" | "not_collected" | "not_applicable";
+            /** Text */
+            text: string;
+            /**
+             * Method
+             * @default source_parser
+             * @enum {string}
+             */
+            method: "source_parser" | "user";
+        };
         /** ValueCount */
         ValueCount: {
             /** Value */
             value: string;
             /** Count */
             count: number;
+        };
+        /** ValueDecision */
+        ValueDecision: {
+            /** Project Id */
+            project_id: string;
+            /** Value */
+            value: string;
+            /**
+             * Meaning
+             * @enum {string}
+             */
+            meaning: "unknown" | "valid_code" | "missing" | "not_collected" | "not_applicable";
+            /** Basis */
+            basis: string;
+            /**
+             * Rule Id
+             * @default
+             */
+            rule_id: string;
+            /** Members */
+            members?: string[];
+            /**
+             * Evidence
+             * @default
+             */
+            evidence: string;
         };
         /**
          * ValueDynamics
@@ -11166,6 +11283,73 @@ export interface components {
              * @default 0
              */
             pairs: number;
+        };
+        /** ValueObservation */
+        ValueObservation: {
+            /** Value */
+            value: string;
+            /** Count */
+            count?: number | null;
+            /** Share */
+            share?: number | null;
+            /**
+             * Sampled
+             * @default true
+             */
+            sampled: boolean;
+        };
+        /** ValueResolution */
+        ValueResolution: {
+            /** Value */
+            value: string;
+            /**
+             * Meaning
+             * @default unknown
+             * @enum {string}
+             */
+            meaning: "unknown" | "valid_code" | "missing" | "not_collected" | "not_applicable";
+            /**
+             * State
+             * @default unresolved
+             * @enum {string}
+             */
+            state: "unresolved" | "confirmed" | "conflict";
+            /** Claims */
+            claims?: components["schemas"]["ValueClaim"][];
+            /**
+             * Rule Id
+             * @default
+             */
+            rule_id: string;
+            /**
+             * Basis
+             * @default
+             */
+            basis: string;
+            /**
+             * Source Conflict
+             * @default false
+             */
+            source_conflict: boolean;
+            /**
+             * Extraction Failed
+             * @default false
+             */
+            extraction_failed: boolean;
+            /**
+             * Join Policy
+             * @default raw_equality
+             * @constant
+             */
+            join_policy: "raw_equality";
+            /**
+             * Row Policy
+             * @default preserve
+             * @enum {string}
+             */
+            row_policy: "preserve" | "exclude_rows" | "exclude_entity";
+            /** Substitute Identifier */
+            substitute_identifier?: string | null;
         };
         /** VerifiedList */
         VerifiedList: {
@@ -16832,7 +17016,7 @@ export interface operations {
     read_projects__project_id__document_collections_imports__import_id__get: {
         parameters: {
             query?: {
-                part?: "documents" | "proposals" | "summary" | "tables";
+                part?: "documents" | "proposals" | "summary" | "tables" | "metadata";
                 offset?: number;
                 limit?: number;
                 query?: string;
@@ -17206,7 +17390,9 @@ export interface operations {
     };
     read_projects__project_id__web_sources__source_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                details?: boolean;
+            };
             header?: never;
             path: {
                 project_id: string;
@@ -17316,7 +17502,12 @@ export interface operations {
     };
     read_summary_projects__project_id__web_sources__source_id__summary_get: {
         parameters: {
-            query?: never;
+            query?: {
+                paged?: boolean;
+                section?: string;
+                offset?: number;
+                limit?: number;
+            };
             header?: never;
             path: {
                 project_id: string;

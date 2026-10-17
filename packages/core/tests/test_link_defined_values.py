@@ -113,7 +113,7 @@ def test_a_declared_code_on_either_side_prevents_false_one_to_one(side, composit
     rel = relation(composite=composite)
     old = measured([int(v) for v in query(fanout_sql(rel, "", "")).rows[0]])
     judge(rel, old)
-    assert rel.status == "join" and rel.cardinality == "1:1"  # the reproduced bug
+    assert rel.status == "shared_domain" and rel.cardinality == "N:M"
     codes = {side: {"code": defined_values("Type (No log:NO_LOG / Normal:_)")}}
     # Even a contradictory missing marker/shape on the opposite end cannot make
     # real duplicate matches disappear from the actual equality-join measurement.
@@ -141,13 +141,12 @@ def test_single_and_batch_measurements_both_include_the_duplicate_code():
     db.close()
 
 
-def test_a_batch_cannot_silently_reuse_a_different_parents_value_policy():
-    with pytest.raises(ValueError, match="same parent key"):
-        batch_fanout_sql(
-            [relation("c"), relation("c2")],
-            {},
-            defined_values={"s.c": {"code": frozenset({"_"})}},
-        )
+def test_discovery_claims_do_not_change_the_final_parent_comparison():
+    assert batch_fanout_sql([relation("c"), relation("c2")], {}) == batch_fanout_sql(
+        [relation("c"), relation("c2")],
+        {},
+        defined_values={"s.c": {"code": frozenset({"_"})}},
+    )
 
 
 def test_discovery_carries_source_exceptions_into_measuring_and_batch_grouping():

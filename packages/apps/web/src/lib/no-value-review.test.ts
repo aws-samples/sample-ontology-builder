@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { KnowledgeSnapshot, Proposal } from './knowledge';
 import { proposalFingerprint } from './knowledge';
-import { noValueGroups, sourceDefinesCode, unchangedScope } from './no-value-review';
+import { noValueGroups, sourceConflict, unchangedScope } from './no-value-review';
 import { decisionsOf } from './review-decisions';
 
 const proposal = (table: string, source_description = 'Missing: _', source = 's'): Proposal =>
@@ -21,62 +21,57 @@ const proposal = (table: string, source_description = 'Missing: _', source = 's'
   }) as Proposal;
 const snapshot = { metrics: [] } as unknown as KnowledgeSnapshot;
 
-test('same marker does not group different meanings, sources or absent evidence', () => {
-  const decisions = decisionsOf(
-    [
-      proposal('a'),
-      proposal('b'),
-      proposal('c', 'Normal: _'),
-      proposal('d', 'Missing: _', 'other-source'),
-      proposal('e', ''),
-      proposal('f', ''),
-    ],
-    snapshot,
-  );
-  const groups = noValueGroups(decisions);
-  expect(groups).toHaveLength(5);
-  expect(groups.find((g) => g.items.length === 2)?.items.map((d) => d.table)).toEqual(['a', 'b']);
-  expect(decisions[0].table).toBe('c'); // conflict is first
+test('only an approved rule groups columns, never matching source prose alone', () => {
+  const a = proposal('a');
+  const b = proposal('b');
+  const c = proposal('c', 'Normal: _');
+  if (a.kind !== 'no_value' || b.kind !== 'no_value' || c.kind !== 'no_value')
+    throw new Error('fixture');
+  const resolution = {
+    value: '_',
+    meaning: 'missing' as const,
+    state: 'confirmed' as const,
+    rule_id: 'approved',
+    basis: 'basis',
+    source_conflict: false,
+    claims: [],
+    join_policy: 'raw_equality' as const,
+    row_policy: 'preserve' as const,
+  };
+  a.column.value_resolutions = [resolution];
+  b.column.value_resolutions = [resolution];
+  c.column.value_resolutions = [
+    { ...resolution, rule_id: '', state: 'conflict', source_conflict: true },
+  ];
+  const decisions = decisionsOf([a, b, c, proposal('d'), proposal('e')], snapshot);
+  expect(noValueGroups(decisions)).toHaveLength(4);
+  expect(
+    noValueGroups(decisions)
+      .find((g) => g.items.length === 2)
+      ?.items.map((d) => d.table),
+  ).toEqual(['a', 'b']);
+  expect(decisions[0].table).toBe('c');
 });
 
-test('explicit assignments override shape, but prose and code substrings do not', () => {
-  for (const text of [
-    '유형 (정상:_ / 로그 미발생:NO_LOG)',
-    '`_` = Normal',
-    '正常：_',
-    '유형 (로그없음:NO_LOG / 정상:_)',
-    '유형 ((로그없음:NO_LOG / 정상:_))',
-    "User's status (normal: _ / missing: '-')",
-    "Users' status (normal: _ / missing: '-')",
-    "Owner's user's status (normal: _ / missing: '-')",
-    "Cafe\u0301's status (normal: _ / missing: '-')",
-  ]) {
-    expect(sourceDefinesCode(text, '_')).toBe(true);
-  }
-  for (const text of [
-    'Missing: _',
-    '_ = 해당 없음',
-    'Normal: A_B',
-    'some_code contains _',
-    '유형 (값 없음:_ / A:정상)',
-    '유형 (A:정상 / 값 없음:_)',
-  ]) {
-    expect(sourceDefinesCode(text, '_')).toBe(false);
-  }
-  expect(sourceDefinesCode('Codes (normal: "(none)" / missing: "-")', '(none)')).toBe(true);
-  expect(sourceDefinesCode('Codes ("a=b": normal / "-": missing)', 'a=b')).toBe(true);
-  expect(sourceDefinesCode('Codes (normal: "a,b" / "-": missing)', 'a,b')).toBe(true);
-  for (const quote of ["'", '"']) {
-    for (const value of ['(none)', 'a=b', 'a,b', 'a / b', "can't (active)", "user's a,b"]) {
-      expect(
-        sourceDefinesCode(`Type (normal: ${quote}${value}${quote} / missing: '-')`, value),
-      ).toBe(true);
-    }
-  }
-  expect(sourceDefinesCode("User's status (missing: _ / normal: 'A')", '_')).toBe(false);
-  expect(proposalFingerprint(proposal('a'))).not.toBe(
-    proposalFingerprint(proposal('a', 'Normal: _')),
-  );
+test('the browser displays server conflict state without interpreting descriptions', () => {
+  const p = proposal('a', 'Normal: _');
+  expect(sourceConflict(p)).toBe(false);
+  if (p.kind !== 'no_value') throw new Error('fixture');
+  p.column.value_resolutions = [
+    {
+      value: '_',
+      meaning: 'unknown',
+      state: 'unresolved',
+      basis: '',
+      rule_id: '',
+      source_conflict: true,
+      claims: [],
+      join_policy: 'raw_equality',
+      row_policy: 'preserve',
+    },
+  ];
+  expect(sourceConflict(p)).toBe(true);
+  expect(proposalFingerprint(p)).not.toBe(proposalFingerprint(proposal('a', 'Changed source')));
 });
 
 test('scope confirmation is separated from a scope change, including keys', () => {

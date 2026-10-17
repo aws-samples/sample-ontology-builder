@@ -70,7 +70,13 @@ def db_metadata(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         # Nor where the child reads who its rows are (who_columns): the join meets on
         # that, and its coverage was counted on the raw values.
         apart = any(read_as(child, c) != c for c, _ in join.pairs)
-        if (join.coverage or 0) >= 1.0 and not rules.own and not rules.inherited and not apart:
+        if (
+            (join.coverage or 0) >= 1.0
+            and not rules.own
+            and not rules.inherited
+            and not apart
+            and not (join.verification and join.verification.child_sampled)
+        ):
             foreign.setdefault(child.id, []).append(
                 {
                     "name": join.id,
