@@ -60,12 +60,13 @@ export function KnowledgeReviewInbox({
   const { t } = useTranslation('review');
   const [after, setAfter] = useState('');
   const [showResolved, setShowResolved] = useState(false);
+  const [showObservations, setShowObservations] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const list = useQuery({
-    queryKey: ['knowledge-review', projectId, after, showResolved],
+    queryKey: ['knowledge-review', projectId, after, showResolved, showObservations],
     queryFn: () =>
       request<{ items: ReviewCase[]; next: string | null }>(
-        `${base(projectId)}/cases?after=${encodeURIComponent(after)}&include_resolved=${showResolved}`,
+        `${base(projectId)}/cases?after=${encodeURIComponent(after)}&include_resolved=${showResolved}&include_observations=${showObservations}`,
       ),
   });
   return (
@@ -89,6 +90,17 @@ export function KnowledgeReviewInbox({
           }}
         />
         {t('registry.showResolved')}
+      </label>
+      <label className="knowledge-review-filter">
+        <input
+          type="checkbox"
+          checked={showObservations}
+          onChange={(event) => {
+            setShowObservations(event.target.checked);
+            setAfter('');
+          }}
+        />
+        {t('registry.showObservations')}
       </label>
       <div className="knowledge-review-workspace">
         <div className="knowledge-review-list-panel">
@@ -184,6 +196,7 @@ function ReviewCasePanel({
         body: JSON.stringify({
           revision: chosenRevision ?? item.data!.case.revision,
           action,
+          ...(action === 'reject' ? { rejection_scope: 'project' } : {}),
           reason,
           operation_id: operation,
           selected: candidates.map((candidate) => ({

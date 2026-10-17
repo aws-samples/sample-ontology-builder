@@ -4,7 +4,7 @@ import logging
 import uuid
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
-from typing import Annotated, Any, Protocol
+from typing import Annotated, Any, Literal, Protocol
 
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -356,14 +356,20 @@ def search_document_meanings(
 
 @router.get("/{document_id}")
 def get_document(
+    request: Request,
     project_id: str,
     document_id: str,
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     documents: Documents,
+    purpose: Literal["inspect", "answer"] = "inspect",
 ) -> Document:
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
-    return document_or_404(documents, project_id, document_id)
+    reader = request.app.state.document_reads if purpose == "answer" else documents
+    document = document_or_404(reader, project_id, document_id)
+    if purpose == "answer" and request.app.state.source_knowledge.blocked(document):
+        return document.model_copy(update={"claims_withheld": True, "summary": "", "concepts": {}})
+    return document
 
 
 @router.get("/{document_id}/file")
@@ -489,6 +495,7 @@ def get_page_image(
 
 @router.get("/{document_id}/analysis")
 def get_analysis(
+    request: Request,
     project_id: str,
     document_id: str,
     principal: CurrentPrincipal,
@@ -496,9 +503,16 @@ def get_analysis(
     documents: Documents,
     files: Files,
     version: int | None = None,
+    purpose: Literal["inspect", "answer"] = "inspect",
 ) -> DocumentAnalysis:
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
     document = document_or_404(documents, project_id, document_id)
+    if purpose == "answer":
+        document_or_404(request.app.state.document_reads, project_id, document_id)
+        if request.app.state.source_knowledge.blocked(document):
+            raise HTTPException(
+                409, "과거 추출의 거절 범위를 확인해야 합니다. 원문은 계속 조회할 수 있습니다."
+            )
     wanted = version or document.analysis_version
     if version is not None and (
         document.analysis_version is None or version > document.analysis_version
@@ -545,6 +559,7 @@ def delete_document(
         ) from busy
     # Before its files: each version's ledger of its vectors is among them.
     request.app.state.document_search.forget(document)
+    request.app.state.source_knowledge.remove(document)
     files.delete_prefix(document_prefix(project_id, document_id))
     if request.app.state.document_graph_loader:
         request.app.state.document_graph_loader(project_id, document_id, None)

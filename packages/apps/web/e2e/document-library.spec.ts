@@ -286,7 +286,7 @@ for (const viewport of [
       await expect(library.getByRole('button', { name: /Notes.md/ })).toBeVisible();
       await expect(library.getByRole('button', { name: /Team folder/ })).toBeVisible();
       const reviewButton = library
-        .getByRole('button', { name: '검토할 지식 보기', exact: true })
+        .getByRole('button', { name: '분석 지식 보기', exact: true })
         .first();
       const reviewBounds = (await reviewButton.boundingBox())!;
       const rowBounds = (await reviewButton.locator('..').boundingBox())!;
@@ -381,7 +381,9 @@ for (const viewport of [
       expect((await detail.locator('.collection-pager').boundingBox())!.y).toBe(pagerTop);
       expect(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
       await detail.locator(':scope > .dialog-close').click();
-      await library.getByRole('button', { name: '검토할 지식 보기', exact: true }).first().click();
+      await library.getByRole('button', { name: '분석 지식 보기', exact: true }).first().click();
+      await expect(detail.locator('.source-knowledge-view')).toBeVisible();
+      await detail.getByRole('button', { name: '판단할 사항', exact: true }).click();
       await expect(detail.locator('.knowledge-review-inbox')).toBeVisible();
       const reviewCases = detail.getByRole('list', { name: '검토 항목' });
       await expect(reviewCases.locator('li')).toHaveCount(30);
@@ -439,10 +441,10 @@ for (const viewport of [
       await expect(detail).toBeVisible();
       await detail.getByRole('button', { name: '웹사이트 관리' }).click();
       await expect(
-        detail.getByRole('button', { name: '검토할 지식 보기', exact: true }),
+        detail.getByRole('button', { name: '분석 지식 보기', exact: true }),
       ).toBeVisible();
-      await detail.getByRole('button', { name: '검토할 지식 보기', exact: true }).click();
-      await expect(detail.locator('.knowledge-review-inbox')).toBeVisible();
+      await detail.getByRole('button', { name: '분석 지식 보기', exact: true }).click();
+      await expect(detail.locator('.source-knowledge-view')).toBeVisible();
       await detail.locator(':scope > .dialog-close').click();
       await library.getByRole('button', { name: '문서 추가', exact: true }).click();
       const add = page.getByRole('dialog', { name: '문서 추가', exact: true });

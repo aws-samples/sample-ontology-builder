@@ -3,7 +3,7 @@ import pytest
 from adapters.models.document_pipeline import document_client
 from adapters.warehouse.analysis import source_query
 from application.documents.document_pipeline import DocumentPipeline, InlineDocumentStarter
-from application.documents.document_store import original_key
+from application.documents.document_store import load_analysis, original_key
 from application.projects.access import Role
 from core.documents.model import PageAnalysis
 
@@ -84,10 +84,23 @@ def documents_app(app, reading_fake):
         page_fn=lambda segment, image: PageAnalysis(summary=f"{segment.index}쪽 요약"),
         query_factory=source_query,
         model_client=document_client,
+        source_knowledge=app.state.source_knowledge,
+        expansion=app.state.expansion_intake,
     )
     pipeline.read_text = reading_fake(pipeline)
     app.state.document_starter = InlineDocumentStarter(pipeline)
     return app
+
+
+def request_project_definitions(app, project_id, document_id):
+    """Explicitly request common definitions; extraction alone no longer asks for approval."""
+    document = app.state.documents.get(project_id, document_id)
+    analysis = load_analysis(
+        app.state.document_files, project_id, document_id, document.analysis_version
+    )
+    return app.state.document_starter._pipeline._propose(
+        document, analysis, app.state.question_runner.snapshot(project_id)
+    )
 
 
 @pytest.fixture
@@ -140,6 +153,8 @@ def test_a_document_with_a_different_existing_definition_keeps_it_for_review(
         f"/projects/{project_id}/documents/{document_id}/complete", headers=as_user("alice")
     )
     assert response.status_code == 200
+    assert not app.state.knowledge_changes.pending(project_id)
+    request_project_definitions(app, project_id, document_id)
     waiting = app.state.knowledge_changes.pending(project_id)
     proposed = next(
         s
@@ -249,6 +264,12 @@ def test_all_definitions_survive_and_competing_choices_cannot_be_applied_togethe
     assert len(analysis["overview"]["findings"]) == 2
     assert analysis["overview"]["issues"]
     assert all(finding["text"] != invented for finding in analysis["overview"]["findings"])
+    assert not app.state.knowledge_changes.pending(project_id)
+    graph = client.get(
+        f"/projects/{project_id}/knowledge/source-graph", headers=as_user("alice")
+    ).json()
+    assert len([node for node in graph["nodes"] if node["label"] == "AU"]) == 2
+    request_project_definitions(app, project_id, document)
     waiting = [
         c
         for c in app.state.knowledge_changes.pending(project_id)
@@ -339,21 +360,14 @@ def test_a_document_is_analyzed_into_assertions_with_their_words(app, client, pr
     text = segments["segments"][0]["text"]
     assert text[mention["start"] : mention["end"]] == "아스트라리 나이트메어를"
     assert analysis["relations"][0]["proposed_predicate"] is True
-
-    proposals = [
-        c
-        for c in client.get(
-            f"/projects/{project_id}/knowledge/changes", headers=as_user("alice")
-        ).json()["changes"]
-        if c["origin"] == f"document:{document_id}"
-    ]
-    relation = next(
-        c for c in proposals if any(edit["kind"] == "relation_type.add" for edit in c["changes"])
-    )
-    kinds = [c["kind"] for c in relation["changes"]]
-    assert kinds.count("concept.add") >= 1 and "relation_type.add" in kinds
-    assert "term.add" not in kinds
-    assert any(c["changes"][0]["kind"] == "term.add" for c in proposals)
+    assert not app.state.knowledge_changes.pending(project_id)
+    graph = client.get(
+        f"/projects/{project_id}/knowledge/source-graph", headers=as_user("vera")
+    ).json()
+    assert graph["has_usable_knowledge"]
+    assert any(edge["predicate"] == "operates" for edge in graph["edges"])
+    assert all(node["basis"] == "source" for node in graph["nodes"])
+    assert any(node["kind"] == "statement" and node["label"] == "NPU" for node in graph["nodes"])
 
 
 def test_documents_build_first_knowledge_without_a_database_then_keep_it_when_a_database_arrives(
@@ -372,33 +386,17 @@ def test_documents_build_first_knowledge_without_a_database_then_keep_it_when_a_
     assert app.state.knowledge.active(project) is None
     evidence = client.get(root + "/evidence", headers=as_user("alice"))
     assert evidence.status_code == 200 and evidence.json()["definitions"] == []
-    pending = client.get(root + "/changes?status=pending", headers=as_user("alice")).json()[
-        "changes"
-    ]
-    relation = next(
-        item
-        for item in pending
-        if any(change["kind"] == "relation_type.add" for change in item["changes"])
+    assert (
+        client.get(root + "/changes?status=pending", headers=as_user("alice")).json()["changes"]
+        == []
     )
-    impact = client.post(
-        root + "/impact", json={"applies": [relation["id"]], "run": False}, headers=as_user("alice")
-    )
-    assert impact.status_code == 200, impact.text
-    assert impact.json()["base_version"] == 0
-    applied = client.post(
-        root + f"/changes/{relation['id']}/apply",
-        headers=as_user("alice"),
-        json={
-            "base_version": 0,
-            "impact_token": impact.json()["impact_token"],
-            "acknowledge_unverified": True,
-        },
-    )
-    assert applied.status_code == 200, applied.text
-    known = client.get(root + "/pages", headers=as_user("alice")).json()["data"]["snapshot"]
-    assert known["version"] == 1 and known["tables"] == []
-    assert {c["name"] for c in known["concepts"]} >= {"game", "team"}
-    assert any(r["name"] == "operates" for r in known["relation_types"])
+    graph = client.get(root + "/source-graph", headers=as_user("alice"))
+    assert graph.status_code == 200, graph.text
+    first = graph.json()
+    assert first["canonical_version"] is None and first["has_usable_knowledge"]
+    assert {node["concept"] for node in first["nodes"]} >= {"game", "team"}
+    assert any(edge["predicate"] == "operates" for edge in first["edges"])
+    assert client.get(root + "/decisions", headers=as_user("alice")).json()["total"] == 0
     options = client.get(f"/projects/{project}/chat/question-options", headers=as_user("alice"))
     assert options.json()["agent_chat"] is True
     added = client.post(
@@ -407,21 +405,53 @@ def test_documents_build_first_knowledge_without_a_database_then_keep_it_when_a_
         headers=as_user("alice"),
     )
     assert added.status_code == 201, added.text
+    assert app.state.knowledge.active(project).tables > 0
+    after = client.get(root + "/source-graph", headers=as_user("alice")).json()
+    assert after["canonical_version"] is not None
+    assert {node["id"] for node in after["nodes"]} == {node["id"] for node in first["nodes"]}
+    assert after["source_revisions"] == first["source_revisions"]
     from application.knowledge.knowledge_store import load_snapshot
 
-    latest = app.state.knowledge.latest(project)
-    after = load_snapshot(app.state.artifacts, latest).model_dump(mode="json")
-    assert after["tables"]
-    assert {c["name"] for c in after["concepts"]} >= {"game", "team"}
-    assert any(r["name"] == "operates" for r in after["relation_types"])
-    if latest.status == "candidate":
-        promoted = client.post(
-            root + f"/versions/{latest.version}/promote",
-            json={"reason": "Reviewed the database mappings alongside the document concepts"},
-            headers=as_user("alice"),
-        )
-        assert promoted.status_code == 200, promoted.text
-    assert app.state.knowledge.active(project).tables > 0
+    known = load_snapshot(app.state.artifacts, app.state.knowledge.active(project))
+    table = next(table for table in known.tables if table.columns)
+    concept = next(node for node in after["nodes"] if node["kind"] == "concept")
+    body = {
+        "document_id": document,
+        "analysis_version": 1,
+        "page": concept["page"],
+        "node": concept["id"],
+        "concept": "document_concept",
+        "new_concept": True,
+        "table": table.id,
+        "columns": [table.columns[0].name],
+        "base_version": known.version,
+    }
+    prepared = client.post(root + "/source-graph/mapping", json=body, headers=as_user("alice"))
+    assert prepared.status_code == 200, prepared.text
+    assert prepared.json()["status"] == "pending"
+    assert prepared.json()["evidence_by_change"]
+    assert app.state.knowledge.active(project).version == known.version
+    assert (
+        client.post(root + "/source-graph/mapping", json=body, headers=as_user("alice")).json()[
+            "id"
+        ]
+        == prepared.json()["id"]
+    )
+    applied = client.post(
+        root + f"/changes/{prepared.json()['id']}/apply", headers=as_user("alice")
+    )
+    assert applied.status_code == 200, applied.text
+    mapped = client.get(
+        root + "/source-graph/evidence",
+        params={
+            "document_id": document,
+            "version": 1,
+            "page": concept["page"],
+            "node": concept["id"],
+        },
+        headers=as_user("alice"),
+    ).json()
+    assert mapped["mapping"]["concept"] == "document_concept"
     assert (
         client.get(f"/projects/{project}/chat/question-options", headers=as_user("alice")).json()[
             "agent_chat"
@@ -434,6 +464,7 @@ def test_approved_kinds_are_recognized_when_analyzed_again(app, client, project_
     document_id = upload(app, client, project_id, as_user)
     base = f"/projects/{project_id}/documents/{document_id}"
     client.post(f"{base}/complete", headers=as_user("alice"))
+    request_project_definitions(app, project_id, document_id)
     proposals = [
         c
         for c in client.get(
@@ -486,9 +517,27 @@ def test_a_deleted_document_takes_its_files_with_it(app, client, project_id, as_
     document_id = upload(app, client, project_id, as_user)
     base = f"/projects/{project_id}/documents/{document_id}"
     client.post(f"{base}/complete", headers=as_user("alice"))
+    graph_path = f"/projects/{project_id}/knowledge/source-graph"
+    before = client.get(graph_path, headers=as_user("alice")).json()
+    assert before["nodes"]
+    node = before["nodes"][0]
     assert client.delete(base, headers=as_user("alice")).status_code == 204
     assert client.get(base, headers=as_user("alice")).status_code == 404
     assert not any(document_id in key for key in app.state.document_files.items)
+    assert client.get(graph_path, headers=as_user("alice")).json()["nodes"] == []
+    assert (
+        client.get(
+            graph_path + "/evidence",
+            params={
+                "document_id": document_id,
+                "version": 1,
+                "page": 0,
+                "node": node["id"],
+            },
+            headers=as_user("alice"),
+        ).status_code
+        == 404
+    )
 
 
 def test_a_scanned_page_gets_its_words_read_and_its_lines_placed(app, client, project_id, as_user):
@@ -531,6 +580,21 @@ def test_a_member_kept_to_part_of_the_data_reads_no_documents(app, client, proje
     assert client.get(base, headers=as_user("vera")).status_code == 200
     app.state.projects.set_scope(project_id, "vera", DataScope(tables=frozenset({"dw.sales"})))
     assert client.get(base, headers=as_user("vera")).status_code == 403
+    graph = f"/projects/{project_id}/knowledge/source-graph"
+    assert client.get(graph, headers=as_user("vera")).status_code == 403
+    assert (
+        client.get(
+            graph + "/evidence",
+            params={
+                "document_id": "any",
+                "version": 1,
+                "page": 0,
+                "node": "any",
+            },
+            headers=as_user("vera"),
+        ).status_code
+        == 403
+    )
 
 
 def test_a_document_too_large_to_analyze_is_refused_and_not_kept(app, client, project_id, as_user):

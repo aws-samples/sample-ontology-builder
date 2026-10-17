@@ -21,6 +21,8 @@ import { FileUploadDialog } from './FileUploadDialog';
 import { fileUploadsEnabled } from '../../lib/sources';
 import { FallthroughDialog } from './FallthroughDialog';
 import { KnowledgePanel, summaries } from './KnowledgePanel';
+import { useSourceKnowledge } from '../../lib/source-knowledge';
+import { DecisionInbox } from './DecisionInbox';
 import { OverlapReview } from './OverlapReview';
 import { PendingReview } from './PendingReview';
 import { ProposalReview } from './ProposalReview';
@@ -42,10 +44,12 @@ export function ProjectPage() {
   const { t: reviewText } = useTranslation('review');
   const { projectId = '' } = useParams();
   const [registryOpen, setRegistryOpen] = useState(false);
+  const [decisionTarget, setDecisionTarget] = useState<string | null>(null);
+  const [proposalTarget, setProposalTarget] = useState<string>();
   const registrySettings = useQuery({
     queryKey: ['knowledge-review-settings', projectId],
     queryFn: () =>
-      request<{ enabled: boolean; mode: string }>(
+      request<{ enabled: boolean; mode: string; manual_review?: boolean }>(
         `/projects/${projectId}/knowledge/review/settings`,
       ),
     retry: false,
@@ -83,6 +87,26 @@ export function ProjectPage() {
     panelLoading,
     failed,
   } = useProjectReads(projectId);
+  const sourceKnowledge = useSourceKnowledge(projectId, project.isSuccess);
+  const decisions = useQuery({
+    queryKey: ['knowledge-decisions', projectId],
+    queryFn: () =>
+      request<{
+        items: {
+          id: string;
+          title: string;
+          reason: string;
+          members: string[];
+          kind: string;
+          impact: string;
+        }[];
+        total: number;
+        budget_exceeded: boolean;
+      }>(`/projects/${projectId}/knowledge/decisions`),
+    enabled: project.isSuccess,
+    retry: false,
+    refetchInterval: 15000,
+  });
   // The conversation's way to ask, for what asks from the sources window.
   const askHere = useRef<((question: string) => void) | null>(null);
   const activity = useProjectActivity(
@@ -105,6 +129,7 @@ export function ProjectPage() {
     Boolean(documents.data?.some((doc) => doc.analysis_version != null)) ||
     collectionRows.some((c) => c.documents > 0);
   const hasDocuments =
+    Boolean(sourceKnowledge.isSuccess && sourceKnowledge.data.indexed?.documents) ||
     Boolean(documents.data?.length) ||
     collectionRows.some((c) => c.documents > 0 || c.import.phase !== 'cancelled') ||
     Boolean(webSources.data?.sources?.length);
@@ -149,6 +174,9 @@ export function ProjectPage() {
         <div className="glass-workspace" data-arriving={arriving || undefined}>
           <div className="arrival-part" inert={arriving}>
             <KnowledgePanel
+              sourceKnowledge={sourceKnowledge.isSuccess ? sourceKnowledge.data : undefined}
+              decisions={decisions.data?.items ? decisions.data : undefined}
+              onOpenDecision={(_kind, id) => setDecisionTarget(id)}
               loading={panelLoading}
               snapshot={knowledge.data?.snapshot}
               changes={changes.data?.changes ?? []}
@@ -170,7 +198,10 @@ export function ProjectPage() {
             onTrace={setAnswerTrace}
             projectId={projectId}
             enabled={(sources.data?.sources.length ?? 0) > 0 || hasDocuments}
-            documentReady={documentsReady}
+            documentReady={
+              documentsReady ||
+              Boolean(sourceKnowledge.isSuccess && sourceKnowledge.data.has_usable_knowledge)
+            }
             hasDocuments={hasDocuments}
             sourceCount={sources.data?.sources.length ?? 0}
             sourcesKnown={sources.isSuccess}
@@ -233,8 +264,14 @@ export function ProjectPage() {
           <Dialog open onClose={() => setRegistryOpen(false)} title={reviewText('registry.title')}>
             <KnowledgeReviewInbox
               projectId={projectId}
-              canEdit={canImprove && registrySettings.data?.mode === 'review'}
-              observe={registrySettings.data?.mode === 'observe'}
+              canEdit={
+                canImprove &&
+                (registrySettings.data?.manual_review === true ||
+                  registrySettings.data?.mode === 'review')
+              }
+              observe={
+                registrySettings.data?.mode === 'observe' && !registrySettings.data.manual_review
+              }
             />
           </Dialog>
         )}
@@ -245,6 +282,7 @@ export function ProjectPage() {
           onClose={() => setReviewing(null)}
         />
         <ProposalReview
+          initialDecision={proposalTarget}
           projectId={projectId}
           snapshot={knowledge.data?.snapshot}
           canApply={canImprove}
@@ -252,6 +290,22 @@ export function ProjectPage() {
           onClose={() => setReviewing(null)}
           onOpenKnowledge={(at) => openKnowledge(at)}
         />
+        {decisionTarget !== null && (
+          <DecisionInbox
+            projectId={projectId}
+            target={decisionTarget}
+            canEdit={canImprove}
+            onClose={() => setDecisionTarget(null)}
+            onOpen={(kind, id) => {
+              if (kind === 'pending') setReviewing('pending');
+              else if (kind === 'registry') setRegistryOpen(true);
+              else {
+                setProposalTarget(id);
+                setReviewing('proposals');
+              }
+            }}
+          />
+        )}
         <FallthroughDialog
           projectId={projectId}
           open={passedOnOpen}

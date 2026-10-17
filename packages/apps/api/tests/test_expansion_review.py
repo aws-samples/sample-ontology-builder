@@ -405,7 +405,7 @@ def test_failed_apply_releases_own_lease_for_retry(
     assert retry.status_code == 200, retry.text
 
 
-def test_observation_mode_cannot_publish_registry_decisions(
+def test_explicit_review_can_publish_without_enabling_automatic_policy(
     expansion_world, app, client, as_user, monkeypatch
 ):
     world, observe = expansion_world
@@ -430,13 +430,14 @@ def test_observation_mode_cannot_publish_registry_decisions(
         "connection_settings",
         app.state.connection_settings.model_copy(update={"knowledge_review_mode": "observe"}),
     )
-    refused = client.post(
+    applied = client.post(
         base + f"/decisions/{decision['id']}/apply",
         headers=as_user("alice"),
         json={key: reading[key] for key in ("base_version", "impact_token")},
     )
-    assert refused.status_code == 409, refused.text
-    assert world.state.knowledge.pointer(world.project) == 1
+    assert applied.status_code == 200, applied.text
+    assert world.state.knowledge.pointer(world.project) == 2
+    assert app.state.connection_settings.knowledge_review_mode == "observe"
 
 
 def prepare_review(world, candidate, client, as_user):

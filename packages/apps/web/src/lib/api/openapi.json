@@ -4973,6 +4973,470 @@
     }
    }
   },
+  "/projects/{project_id}/knowledge/source-graph/mapping": {
+   "post": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Mapping",
+    "operationId": "mapping_projects__project_id__knowledge_source_graph_mapping_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Mapping"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Mapping Projects  Project Id  Knowledge Source Graph Mapping Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/source-graph": {
+   "get": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Graph",
+    "operationId": "graph_projects__project_id__knowledge_source_graph_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 2500,
+       "default": "",
+       "title": "Cursor"
+      }
+     },
+     {
+      "name": "document_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 200,
+       "default": "",
+       "title": "Document Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Graph Projects  Project Id  Knowledge Source Graph Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/source-graph/evidence": {
+   "get": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Evidence",
+    "operationId": "evidence_projects__project_id__knowledge_source_graph_evidence_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "document_id",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "maxLength": 200,
+       "title": "Document Id"
+      }
+     },
+     {
+      "name": "version",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "title": "Version"
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "title": "Page"
+      }
+     },
+     {
+      "name": "node",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "maxLength": 500,
+       "title": "Node"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Evidence Projects  Project Id  Knowledge Source Graph Evidence Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/source-graph/neighbors": {
+   "get": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Neighbors",
+    "operationId": "neighbors_projects__project_id__knowledge_source_graph_neighbors_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "document_id",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "maxLength": 200,
+       "title": "Document Id"
+      }
+     },
+     {
+      "name": "version",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "title": "Version"
+      }
+     },
+     {
+      "name": "node",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "maxLength": 500,
+       "title": "Node"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Neighbors Projects  Project Id  Knowledge Source Graph Neighbors Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/decisions": {
+   "get": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Decisions",
+    "operationId": "decisions_projects__project_id__knowledge_decisions_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 0,
+       "title": "Offset"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100,
+       "minimum": 1,
+       "default": 3,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "include_deferred",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Include Deferred"
+      }
+     },
+     {
+      "name": "target",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 250,
+       "default": "",
+       "title": "Target"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Decisions Projects  Project Id  Knowledge Decisions Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/decisions/states": {
+   "get": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Decision States",
+    "operationId": "decision_states_projects__project_id__knowledge_decisions_states_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Decision States Projects  Project Id  Knowledge Decisions States Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/decisions/state": {
+   "put": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Decision State",
+    "operationId": "decision_state_projects__project_id__knowledge_decisions_state_put",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DecisionState"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Decision State Projects  Project Id  Knowledge Decisions State Put"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/knowledge/review/settings": {
    "get": {
     "tags": [
@@ -5064,6 +5528,16 @@
        "type": "boolean",
        "default": false,
        "title": "Include Resolved"
+      }
+     },
+     {
+      "name": "include_observations",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Include Observations"
       }
      }
     ],
@@ -8424,6 +8898,20 @@
        "type": "string",
        "title": "Document Id"
       }
+     },
+     {
+      "name": "purpose",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "inspect",
+        "answer"
+       ],
+       "type": "string",
+       "default": "inspect",
+       "title": "Purpose"
+      }
      }
     ],
     "responses": {
@@ -8822,6 +9310,20 @@
        ],
        "title": "Version"
       }
+     },
+     {
+      "name": "purpose",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "inspect",
+        "answer"
+       ],
+       "type": "string",
+       "default": "inspect",
+       "title": "Purpose"
+      }
      }
     ],
     "responses": {
@@ -9115,6 +9617,20 @@
        "type": "boolean",
        "default": false,
        "title": "Include Resolved"
+      }
+     },
+     {
+      "name": "review",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "definitions",
+        "decisions"
+       ],
+       "type": "string",
+       "default": "definitions",
+       "title": "Review"
       }
      }
     ],
@@ -15447,6 +15963,55 @@
     ],
     "title": "DecisionRecord"
    },
+   "DecisionState": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "maxLength": 250,
+      "title": "Id"
+     },
+     "basis": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 64,
+      "title": "Basis"
+     },
+     "revision": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Revision"
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "open",
+       "deferred"
+      ],
+      "title": "State"
+     },
+     "reason": {
+      "type": "string",
+      "maxLength": 2000,
+      "minLength": 1,
+      "title": "Reason"
+     },
+     "assignee": {
+      "type": "string",
+      "maxLength": 200,
+      "title": "Assignee",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "basis",
+     "revision",
+     "state",
+     "reason"
+    ],
+    "title": "DecisionState"
+   },
    "DefinitionDay": {
     "properties": {
      "day": {
@@ -16123,6 +16688,11 @@
         "type": "null"
        }
       ]
+     },
+     "claims_withheld": {
+      "type": "boolean",
+      "title": "Claims Withheld",
+      "default": false
      }
     },
     "type": "object",
@@ -16624,6 +17194,22 @@
         "type": "null"
        }
       ]
+     },
+     "file_version": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "File Version"
+     },
+     "sha256": {
+      "type": "string",
+      "title": "Sha256",
+      "default": ""
      }
     },
     "type": "object",
@@ -20569,6 +21155,11 @@
        }
       ]
      },
+     "claims_withheld": {
+      "type": "boolean",
+      "title": "Claims Withheld",
+      "default": false
+     },
      "connection_material": {
       "type": "boolean",
       "title": "Connection Material",
@@ -20603,6 +21194,71 @@
      "uploaded_at"
     ],
     "title": "ListedDocument"
+   },
+   "Mapping": {
+    "properties": {
+     "document_id": {
+      "type": "string",
+      "maxLength": 200,
+      "title": "Document Id"
+     },
+     "analysis_version": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Analysis Version"
+     },
+     "page": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Page"
+     },
+     "node": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Node"
+     },
+     "concept": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{1,62}$",
+      "title": "Concept"
+     },
+     "new_concept": {
+      "type": "boolean",
+      "title": "New Concept",
+      "default": false
+     },
+     "table": {
+      "type": "string",
+      "maxLength": 300,
+      "title": "Table"
+     },
+     "columns": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 16,
+      "minItems": 1,
+      "title": "Columns"
+     },
+     "base_version": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Base Version"
+     }
+    },
+    "type": "object",
+    "required": [
+     "document_id",
+     "analysis_version",
+     "page",
+     "node",
+     "concept",
+     "table",
+     "columns",
+     "base_version"
+    ],
+    "title": "Mapping"
    },
    "MaterialInput": {
     "properties": {
@@ -22467,6 +23123,18 @@
       "maxLength": 100,
       "minLength": 1,
       "title": "Operation Id"
+     },
+     "rejection_scope": {
+      "anyOf": [
+       {
+        "type": "string",
+        "const": "project"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rejection Scope"
      }
     },
     "type": "object",

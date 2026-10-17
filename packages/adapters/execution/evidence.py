@@ -1,6 +1,8 @@
 """What the documents say about an answer, asked of the graph reader Lambda: the Evidence
 of application.questions.evidence."""
 
+from collections.abc import Callable
+
 from adapters.execution import lambdas
 from application.documents.document_store import DocumentRepository
 from application.questions.evidence import Evidence
@@ -10,18 +12,26 @@ from core.documents.evidence import (
     document_graph_name,
     read_evidence,
 )
+from core.documents.model import Document
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.spec import QuerySpec
 
 
-def graph_evidence(function_name: str, documents: DocumentRepository) -> Evidence:
+def graph_evidence(
+    function_name: str,
+    documents: DocumentRepository,
+    claims: Callable[[str, list[Document]], list[Document]] | None = None,
+) -> Evidence:
     def read(
         project_id: str, snapshot: KnowledgeSnapshot, spec: QuerySpec
     ) -> list[DocumentEvidence]:
         entities, words = asked_about(snapshot, spec)
+        available = documents.list(project_id)
+        if claims:
+            available = claims(project_id, available)
         graphs = [
             document_graph_name(project_id, d.id, d.analysis_version)
-            for d in documents.list(project_id)
+            for d in available
             if d.analysis_version is not None
         ]
         if not graphs or not (entities or words):

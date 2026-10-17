@@ -19,7 +19,7 @@ from core.query.answer import Answer
 from core.query.spec import Clarification, Option
 from core.response_language import ResponseLanguage
 
-PROMPT_VERSION = "agent-chat-5"
+PROMPT_VERSION = "agent-chat-6"
 TurnStatus = Literal["queued", "running", "waiting", "completed", "cancelled", "failed"]
 CallStatus = Literal["planned", "waiting", "running", "completed", "failed"]
 ENDED = frozenset({"completed", "cancelled", "failed"})
@@ -141,6 +141,9 @@ class AgentTurn(BaseModel):
     deadline: datetime
     scope: AnsweredScope
     knowledge_version: int | None = None
+    source_revisions: dict[str, dict[str, Any]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
     status: TurnStatus = "queued"
     finished_at: datetime | None = None
     cancel_requested: bool = False

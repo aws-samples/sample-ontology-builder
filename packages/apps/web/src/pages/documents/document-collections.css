@@ -208,6 +208,12 @@
   overflow: hidden;
   padding: 0;
 }
+.collection-view[data-tab='knowledge'] {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
 .collection-filters {
   display: flex;
   align-items: center;

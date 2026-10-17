@@ -2,7 +2,26 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/review';
 
 export default {
+  worklist: {
+    title: 'All decisions',
+    count: '{{count}} independent decisions',
+    budget:
+      'Several important decisions remain. Unaffected sources and questions are still usable.',
+    unknown: 'The effect on results has not been measured yet.',
+    measured: 'Results were compared on the same basis.',
+    scope: 'View {{count}} affected members',
+    assignee: 'Assignee',
+    open: 'Needs a decision',
+    deferred: 'Deferred for the team',
+    review: 'Review changes and impact',
+    manage: 'Manage deferral and assignee',
+    reason: 'Reason',
+    defer: 'Save as deferred',
+    reopen: 'Reopen for review',
+  },
   batch: {
+    explicitScope:
+      'Choose the explicit scope for one convention. Unselected columns are not included.',
     interpretation: 'Analysis interpretation',
     conflictShort: 'Source meaning needs review',
     sameScopeShort: 'Matches current behavior',
@@ -31,6 +50,7 @@ export default {
       'This confirms the existing default exclusion scope. It does not introduce a new exclusion behavior; review the combined impact when applying other changes.',
   },
   registry: {
+    showObservations: 'Include source registration history',
     caseList: 'Review items',
     selectCase: 'Select an item to review',
     selectCaseHint: 'Compare definitions and source evidence, then decide what to apply.',
@@ -106,7 +126,7 @@ export default {
     missingDependency: 'Propose the required concept definition first.',
     reason: 'Decision reason',
     adopt: 'Review selected definition',
-    reject: 'Exclude under these premises',
+    reject: 'Do not adopt as a project definition',
     separate: 'Keep separate',
     defer: 'Defer',
     reopen: 'Review again',

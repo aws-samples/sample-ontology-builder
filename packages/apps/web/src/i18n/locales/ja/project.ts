@@ -220,6 +220,12 @@ export default {
     apisCaption: '登録された呼び出し契約',
   },
   panel: {
+    sourceCounts: '資料の知識 {{nodes}}件 · 関係 {{edges}}件',
+    sourceUnits: '分析単位',
+    priorityDecisions: '優先する判断',
+    allDecisions: 'すべての判断 {{count}}件を見る',
+    decisionBudget: '他の資料と質問は引き続き利用できます。',
+    sourceNodes: '資料に基づく知識',
     loading: 'ナレッジの概要を読み込み中',
     deck: {
       concepts: '概念',

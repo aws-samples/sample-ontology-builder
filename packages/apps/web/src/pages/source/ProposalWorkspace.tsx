@@ -31,6 +31,9 @@ import { sourceConflict, unchangedScope } from '../../lib/no-value-review';
 import { useSteward } from '../project/StewardDock';
 import { EvaluationButton } from '../evaluation/EvaluationDialog';
 import './proposal-workspace.css';
+import { useQuery } from '@tanstack/react-query';
+import { request } from '../../lib/api';
+import { DecisionInbox } from '../project/DecisionInbox';
 
 type Filter = 'waiting' | 'selected' | 'deferred' | 'all';
 const PAGE = 25;
@@ -53,12 +56,14 @@ export function ProposalWorkspace({
   onFocus,
   sourceId,
   tableIds,
+  initialDecision,
 }: {
   projectId: string;
   snapshot: KnowledgeSnapshot;
   onFocus: Go;
   sourceId?: string;
   tableIds?: string[];
+  initialDecision?: string;
 }) {
   const { t } = useTranslation('review');
   const draft = useDraft();
@@ -77,7 +82,17 @@ export function ProposalWorkspace({
   const [kind, setKind] = useState<DecisionKind | ''>('');
   const [table, setTable] = useState('');
   const [filter, setFilter] = useState<Filter>('waiting');
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | null>(initialDecision ?? null);
+  const [teamDecision, setTeamDecision] = useState<string | null>(null);
+  const team = useQuery({
+    queryKey: ['knowledge-decision-states', projectId, snapshot.version],
+    queryFn: () =>
+      request<{ states: Record<string, { state: string; revision: number }> }>(
+        `/projects/${projectId}/knowledge/decisions/states`,
+      ),
+    retry: false,
+    refetchInterval: 15000,
+  });
   const [inspecting, setInspecting] = useState<Focus | null>(null);
   const [limits, setLimits] = useState<Partial<Record<DecisionKind, number>>>({});
   const [collapsed, setCollapsed] = useState<Partial<Record<DecisionKind, boolean>>>({});
@@ -111,7 +126,12 @@ export function ProposalWorkspace({
     if (fingerprint && fingerprint !== decisionFingerprint(d)) return null;
     return proposalAnswer(d.proposal, draft?.changes ?? []);
   };
-  const isDeferred = (d: ReviewDecision) => deferred[d.id] === decisionFingerprint(d);
+  const isDeferred = (d: ReviewDecision) => {
+    const stored = team.data?.states?.[d.id];
+    return stored?.revision
+      ? stored.state === 'deferred'
+      : deferred[d.id] === decisionFingerprint(d);
+  };
   const stateOf = (d: ReviewDecision): Exclude<Filter, 'all'> =>
     answered(d) ? 'selected' : isDeferred(d) ? 'deferred' : 'waiting';
   const visible = decisions.filter(
@@ -165,13 +185,19 @@ export function ProposalWorkspace({
     requestAnimationFrame(() => detailRef.current?.querySelector<HTMLElement>('h3')?.focus());
   };
   const defer = (decision: ReviewDecision) => {
-    undo(decision);
-    setDeferred((kept) => ({ ...kept, [decision.id]: decisionFingerprint(decision) }));
-    setChosen(null);
-    setReading(false);
+    setTeamDecision(decision.id);
   };
   return (
     <div className="proposal-workspace" data-reading={reading || undefined}>
+      {teamDecision !== null && (
+        <DecisionInbox
+          projectId={projectId}
+          target={teamDecision}
+          canEdit={Boolean(draft?.canApply)}
+          onClose={() => setTeamDecision(null)}
+          onOpen={() => setTeamDecision(null)}
+        />
+      )}
       <p className="review-intro">{t('note')}</p>
       <NoValueBatchReview decisions={decisions} snapshot={snapshot} />
       <div className="decision-filters">
@@ -354,7 +380,9 @@ export function ProposalWorkspace({
                     <button
                       type="button"
                       onClick={() => {
-                        if (isDeferred(selected))
+                        if (team.data?.states?.[selected.id]?.revision)
+                          setTeamDecision(selected.id);
+                        else if (isDeferred(selected))
                           setDeferred((kept) => {
                             const next = { ...kept };
                             delete next[selected.id];

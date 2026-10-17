@@ -21,6 +21,5 @@ def project_agent_enabled(app: FastAPI, project: str, user: str) -> bool:
         return True
     documents = getattr(state, "document_reads", None) or getattr(state, "documents", None)
     return documents is not None and any(
-        document.analysis_version is not None
-        for document in documents.list(project, standalone=True)
+        document.analysis_version is not None for document in documents.list(project)
     )

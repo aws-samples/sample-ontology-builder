@@ -1176,12 +1176,21 @@ def test_agent_chat_finds_a_document_by_meaning_through_its_semantic_search(
     assert query["$and"][0] == {"project_id": connected}
 
 
-def test_document_chat_answers_before_any_database_or_knowledge_version(app, client, as_user):
+@pytest.mark.parametrize("changed_source", [False, True])
+def test_document_chat_answers_before_any_database_or_knowledge_version(
+    app, client, as_user, changed_source
+):
     from datetime import UTC, datetime
 
-    from application.documents.document_store import save_segment
+    from application.documents.document_store import save_analysis, save_segment
     from application.documents.document_vectors import InMemoryDocumentVectors
-    from core.documents.model import Document, DocumentAnalysis, Segment
+    from core.documents.model import (
+        Document,
+        DocumentAnalysis,
+        DocumentStatement,
+        Evidence,
+        Segment,
+    )
 
     project = client.post(
         "/projects", json={"name": "Document questions"}, headers=as_user("alice")
@@ -1230,18 +1239,60 @@ def test_document_chat_answers_before_any_database_or_knowledge_version(app, cli
     )
     options = client.get(f"/projects/{project}/chat/question-options", headers=as_user("alice"))
     assert options.json()["agent_chat"] is True
-    routing = Model(
-        tool("search_documents", {"query": "license before enrollment", "mode": "semantic"}),
-        ModelReply([{"text": "A license can precede enrollment."}]),
-    )
+
+    class Reading(Model):
+        async def complete(self, *args):
+            if changed_source and len(self.requests) == 1:
+                updated = app.state.documents.get(project, document.id).model_copy(
+                    update={
+                        "analysis_version": 2,
+                        "processing_version": 2,
+                        "content_version": 2,
+                    }
+                )
+                app.state.documents.put(updated)
+                quote = "NEW_VERSION_MUST_NOT_ENTER_CONTEXT"
+                save_analysis(
+                    app.state.document_files,
+                    analysis.model_copy(
+                        update={
+                            "version": 2,
+                            "content_version": 2,
+                            "statements": [
+                                DocumentStatement(
+                                    id="new",
+                                    kind="fact",
+                                    text=quote,
+                                    evidence=Evidence(
+                                        segment=0, quote=quote, start=0, end=len(quote)
+                                    ),
+                                )
+                            ],
+                        }
+                    ),
+                )
+            return await super().complete(*args)
+
+    steps = [tool("search_documents", {"query": "license before enrollment", "mode": "semantic"})]
+    if changed_source:
+        steps.append(tool("get_document_knowledge", {"document_id": document.id}, "call-2"))
+    routing = Reading(*steps, ModelReply([{"text": "A license can precede enrollment."}]))
     received = create(client, as_user, project, question="Can a license come first?")
     events = run(app, routing, project, received["turn"]["id"])
     assert events[-1]["type"] == "done"
     turn = app.state.agent_service.get(project, received["turn"]["id"], "alice")
     assert turn.status == "completed"
-    assert [call.name for call in turn.calls] == ["search_documents"]
+    assert [call.name for call in turn.calls] == [
+        "search_documents",
+        *(["get_document_knowledge"] if changed_source else []),
+    ]
     assert text in json.dumps(routing.requests[1]["messages"])
     assert turn.knowledge_version is None
+    assert turn.source_revisions[document.id]["analysis_version"] == 1
+    if changed_source:
+        context = json.dumps(routing.requests[-1]["messages"])
+        assert "NEW_VERSION_MUST_NOT_ENTER_CONTEXT" not in context
+        assert "source.revision_changed" in context
 
 
 def test_collection_tables_are_available_to_chat_and_calculate_from_original_rows(

@@ -66,7 +66,7 @@ def settings(
 ) -> dict[str, Any]:
     require_whole_data(projects, project_id, principal.sub)
     mode = request.app.state.connection_settings.knowledge_review_mode
-    return {"mode": mode, "enabled": mode != "legacy"}
+    return {"mode": mode, "enabled": True, "manual_review": True}
 
 
 def registry(request: Request) -> ExpansionRegistry:
@@ -75,8 +75,9 @@ def registry(request: Request) -> ExpansionRegistry:
 
 
 def require_review_mode(request: Request) -> None:
+    """Optional automation keeps its existing rollout gate; manual review does not."""
     if request.app.state.connection_settings.knowledge_review_mode != "review":
-        raise HTTPException(409, "병행 등록 중입니다. 변경 반영은 기존 검토 화면을 사용하세요.")
+        raise HTTPException(409, "자동화는 지식 검토 모드에서 설정할 수 있습니다.")
 
 
 def current(request: Request, project: str) -> KnowledgeSnapshot:
@@ -94,8 +95,12 @@ def cases(
     after: str = "",
     limit: int = Query(30, ge=1, le=100),
     include_resolved: bool = False,
+    include_observations: bool = False,
 ) -> dict[str, Any]:
     require_whole_data(projects, project_id, principal.sub)
+    from concurrent.futures import ThreadPoolExecutor
+
+    from application.knowledge.registration_transition import classification
     from knoria_api.knowledge_evidence import service as evidence_service
 
     source_review = ExpansionEvidence(registry(request), evidence_service(request))
@@ -104,6 +109,19 @@ def cases(
     # Bound cold reads even when most historical cases are resolved.
     for _ in range(5):
         page, following = registry(request).cases(project_id, following, limit - len(found))
+        if not include_observations:
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                dispositions = list(
+                    pool.map(
+                        lambda item: classification(registry(request), project_id, item),
+                        page,
+                    )
+                )
+            page = [
+                item
+                for item, disposition in zip(page, dispositions, strict=True)
+                if disposition == "decision"
+            ]
         page = [source_review.view(project_id, item) for item in page]
         found.extend(
             item for item in page if include_resolved or item.state in {"open", "prepared"}
@@ -240,6 +258,7 @@ class Prepare(BaseModel):
     action: Literal["adopt", "reject", "separate", "defer", "reopen"]
     reason: str = Field(min_length=1, max_length=4000)
     operation_id: str = Field(min_length=1, max_length=100)
+    rejection_scope: Literal["project"] | None = None
 
 
 @router.post("/cases/{case_id}/decisions")
@@ -253,7 +272,7 @@ def prepare(
 ) -> DecisionRecord:
     require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
     decisions: ExpansionDecisions = request.app.state.expansion_decisions
-    return decisions.prepare(
+    decision = decisions.prepare(
         project_id,
         case_id,
         body.revision,
@@ -264,7 +283,19 @@ def prepare(
         body.operation_id,
         current(request, project_id),
         request.app.state.knowledge.source_revision(project_id),
+        rejection_scope=body.rejection_scope,
     )
+    if body.action == "reject" and body.rejection_scope is None:
+        from application.knowledge.registration_transition import inspect_case
+
+        info = inspect_case(
+            registry(request), project_id, registry(request).review(project_id, case_id)
+        )
+        for document_id in info["blocked_sources"]:
+            document = request.app.state.documents.get(project_id, document_id)
+            if document is not None:
+                request.app.state.source_knowledge.block(document, case_id, info["reason"])
+    return decision
 
 
 @router.get("/decisions/{decision_id}/impact")
@@ -315,7 +346,6 @@ def apply(
     projects: ProjectRepo,
 ) -> DecisionRecord:
     require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
-    require_review_mode(request)
     decision: DecisionRecord = request.app.state.expansion_decisions.decision(
         project_id, decision_id
     )

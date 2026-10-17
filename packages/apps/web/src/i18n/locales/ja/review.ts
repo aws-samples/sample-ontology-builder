@@ -2,7 +2,24 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/review';
 
 export default {
+  worklist: {
+    title: 'すべての判断',
+    count: '独立した判断 {{count}}件',
+    budget: '重要な判断が複数あります。影響のない資料と質問は引き続き利用できます。',
+    unknown: '結果への影響はまだ測定していません。',
+    measured: '同じ条件で結果を比較しました。',
+    scope: '適用対象 {{count}}件を見る',
+    assignee: '担当者',
+    open: '判断が必要',
+    deferred: 'チームで保留中',
+    review: '変更内容と影響を確認',
+    manage: '保留・担当者を管理',
+    reason: '判断の理由',
+    defer: '保留として保存',
+    reopen: '再確認として保存',
+  },
   batch: {
+    explicitScope: '同じ規約を適用する対象を選んでください。未選択のカラムは含みません。',
     interpretation: '分析による解釈',
     conflictShort: '原文の意味を確認',
     sameScopeShort: '現在の動作と同じ',
@@ -30,6 +47,7 @@ export default {
       '現在の既定の除外範囲と同じ内容の確認です。新しい除外動作ではありません。他の変更と合わせて適用する場合は全体の影響を確認してください。',
   },
   registry: {
+    showObservations: '資料登録の履歴も表示',
     caseList: '確認項目',
     selectCase: '確認する項目を選択してください',
     selectCaseHint: '定義と原文の根拠を比較し、適用する内容を決められます。',
@@ -104,7 +122,7 @@ export default {
     missingDependency: '必要な概念の定義を先に提案してください。',
     reason: '判断の理由',
     adopt: '選択した定義を確認',
-    reject: '同じ前提では除外',
+    reject: 'プロジェクトの共通定義に採用しない',
     separate: '別として保持',
     defer: '保留',
     reopen: '再確認',

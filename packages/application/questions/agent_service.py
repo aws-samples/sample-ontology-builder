@@ -183,6 +183,9 @@ class AgentService:
             calendar_day=calendar_day,
         )
         if parent is not None and continuation_of:
+            turn.source_revisions = {
+                document: dict(revision) for document, revision in parent.source_revisions.items()
+            }
             self.taught(turn, parent)
         turn = self.turns.create(turn)
         if (

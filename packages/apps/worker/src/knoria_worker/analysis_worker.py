@@ -282,6 +282,7 @@ def _collections() -> Collections:
             else ""
         ),
         expansion=_expansion(),
+        source_knowledge=_source_knowledge(),
         queue=_queue(),
         drop_vectors=_document_search().forget,
         spend=DynamoImportSpend(settings.table_name),
@@ -340,6 +341,20 @@ def _queue_done(event: dict[str, Any]) -> dict[str, Any]:
 
 
 @cache
+def _source_knowledge():
+    from application.documents.source_knowledge import SourceKnowledgeStore
+
+    settings = get_settings()
+    return SourceKnowledgeStore(
+        DynamoExpansionRepository(settings.table_name),
+        S3DocumentFiles(settings.document_bucket),
+        DynamoDocumentRepository(settings.table_name),
+        DynamoCollectionRepository(settings.table_name),
+        DynamoKnowledgeRepository(settings.table_name),
+    )
+
+
+@cache
 def _documents() -> DocumentPipeline:
     settings = get_settings()
     return DocumentPipeline(
@@ -348,6 +363,7 @@ def _documents() -> DocumentPipeline:
         artifacts=S3ArtifactStore(settings.artifact_bucket),
         knowledge=DynamoKnowledgeRepository(settings.table_name),
         expansion=_expansion(),
+        source_knowledge=_source_knowledge(),
         changes=DynamoChangeRepository(settings.table_name),
         model_id=settings.llm_model_id,
         tier_models=settings.document_tier_models,

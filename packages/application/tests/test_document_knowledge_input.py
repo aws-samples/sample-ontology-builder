@@ -124,9 +124,9 @@ def test_admission_basis_survives_queue_wait_batches_and_publication(
     resolved_on = []
     resolve = pipeline_module.resolve
 
-    def resolving(parts, snapshot, *args):
+    def resolving(parts, snapshot, *args, **kwargs):
         resolved_on.append(snapshot.version if snapshot else None)
-        return resolve(parts, snapshot, *args)
+        return resolve(parts, snapshot, *args, **kwargs)
 
     monkeypatch.setattr(pipeline_module, "resolve", resolving)
     proposed_on = []
@@ -147,7 +147,7 @@ def test_admission_basis_survives_queue_wait_batches_and_publication(
         for ctx in contexts
     )
     assert resolved_on == [expected]
-    assert proposed_on == [4]
+    assert proposed_on == []
     receipt = json.loads(pipeline.files.get_json(input_key("p", "doc", prepared["version"])))
     assert receipt["knowledge_version"] == expected
     assert receipt["analysis_version"] == analysis.version

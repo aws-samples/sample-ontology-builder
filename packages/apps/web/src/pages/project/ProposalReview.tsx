@@ -13,6 +13,7 @@ export function ProposalReview({
   onClose,
   onOpenKnowledge,
   sourceId,
+  initialDecision,
 }: {
   projectId: string;
   snapshot: KnowledgeSnapshot | undefined;
@@ -21,6 +22,7 @@ export function ProposalReview({
   onClose: () => void;
   onOpenKnowledge: (at: View) => void;
   sourceId?: string;
+  initialDecision?: string;
 }) {
   const { t } = useTranslation('project');
   return (
@@ -36,6 +38,7 @@ export function ProposalReview({
             projectId={projectId}
             snapshot={snapshot}
             sourceId={sourceId}
+            initialDecision={initialDecision}
             onFocus={(focus) => {
               onClose();
               onOpenKnowledge({ focus, drill: null });

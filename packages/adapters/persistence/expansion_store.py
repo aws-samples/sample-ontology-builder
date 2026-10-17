@@ -10,10 +10,13 @@ from botocore.exceptions import ClientError
 from adapters.persistence.source_epoch import conflicted
 from application.knowledge.expansion_store import ExpansionConflict, Row, validate_transaction
 
-RUNS_AS = {"DynamoExpansionRepository": ("api", "worker")}
+RUNS_AS = {
+    "DynamoExpansionRepository": ("api", "worker"),
+    "DynamoExpansionReader": ("api", "worker"),
+}
 
 
-class DynamoExpansionRepository:
+class DynamoExpansionReader:
     def __init__(self, table_name: str) -> None:
         self._table = boto3.resource("dynamodb").Table(table_name)
 
@@ -52,6 +55,17 @@ class DynamoExpansionRepository:
             cursor[len("EXPANSION#") :] if cursor else None
         )
 
+    def transact(
+        self,
+        project: str,
+        expected: dict[str, int | None],
+        puts: dict[str, dict[str, Any]],
+        deletes: set[str] | None = None,
+    ) -> None:
+        raise PermissionError("Source knowledge reader cannot write")
+
+
+class DynamoExpansionRepository(DynamoExpansionReader):
     def transact(
         self,
         project: str,

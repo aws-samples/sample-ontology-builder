@@ -39,6 +39,8 @@ import { DocumentDetail } from './DocumentDetail';
 import { DocumentLoading } from './DocumentLoading';
 import { RejectionMemory } from '../source/RejectionMemory';
 import './document-collections.css';
+import { SourceKnowledgeView } from '../source/SourceKnowledgeView';
+import { CanonicalKnowledgeView } from '../source/KnowledgeView';
 
 const working = (item?: CollectionImport) =>
   !!item && ['preparing', 'analyzing'].includes(item.phase);
@@ -195,7 +197,8 @@ function SkippedFiles({ files }: { files: SkippedFile[] }) {
   );
 }
 
-export type CollectionTab = 'documents' | 'summary' | 'search' | 'proposals' | 'tables';
+export type CollectionTab =
+  'documents' | 'knowledge' | 'summary' | 'search' | 'proposals' | 'tables';
 
 export function CollectionContents({
   projectId,
@@ -227,6 +230,7 @@ export function CollectionContents({
   const [documentId, setDocumentId] = useState('');
   const [directory, setDirectory] = useState('');
   const [tab, setTab] = useState<CollectionTab>(initialTab);
+  const [canonicalOpen, setCanonicalOpen] = useState(false);
   const part = tab === 'documents' ? 'documents' : tab === 'tables' ? 'tables' : 'metadata';
   const options: Record<string, string | number | boolean> =
     part === 'documents' ? { part, offset, query, failures, directory } : { part };
@@ -362,8 +366,8 @@ export function CollectionContents({
         )}
         {canEdit && (
           <div className="collection-actions">
-            {item.phase === 'review' && tab !== 'proposals' && (
-              <Button onClick={() => setTab('proposals')}>{t('library.review')}</Button>
+            {(item.phase === 'review' || item.completed > 0) && tab !== 'knowledge' && (
+              <Button onClick={() => setTab('knowledge')}>{t('library.review')}</Button>
             )}
             {['ready', 'review'].includes(item.phase) && (
               <Button
@@ -402,18 +406,38 @@ export function CollectionContents({
       ) : (
         <>
           <div className="collection-tabs" role="group" aria-label={t('collection.views')}>
-            {(['documents', 'summary', 'search', 'proposals', 'tables'] as const).map((kind) => (
-              <button
-                key={kind}
-                type="button"
-                aria-pressed={tab === kind}
-                onClick={() => setTab(kind)}
-              >
-                {t(`collection.tabs.${kind}`)}
-              </button>
-            ))}
+            {(['documents', 'knowledge', 'summary', 'search', 'proposals', 'tables'] as const).map(
+              (kind) => (
+                <button
+                  key={kind}
+                  type="button"
+                  aria-pressed={tab === kind}
+                  onClick={() => setTab(kind)}
+                >
+                  {t(`collection.tabs.${kind}`)}
+                </button>
+              ),
+            )}
           </div>
           <div className="collection-view" data-tab={tab}>
+            {tab === 'knowledge' && (
+              <SourceKnowledgeView
+                projectId={projectId}
+                canEdit={canEdit}
+                onDocument={setDocumentId}
+                onCanonical={() => setCanonicalOpen(true)}
+              />
+            )}
+            <Dialog
+              open={canonicalOpen}
+              onClose={() => setCanonicalOpen(false)}
+              title={t('collection.tabs.knowledge')}
+              className="knowledge-review-dialog"
+            >
+              {canonicalOpen && (
+                <CanonicalKnowledgeView projectId={projectId} mode="graph" canEdit={canEdit} />
+              )}
+            </Dialog>
             {tab === 'documents' && (
               <>
                 <div className="collection-filters">

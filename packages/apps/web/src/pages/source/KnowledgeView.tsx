@@ -53,6 +53,8 @@ import { EvidenceReview } from './EvidenceReview';
 import { RejectionMemory } from './RejectionMemory';
 import type { AnalysisRun } from '../../lib/analyses';
 import { useRealtimeQuery } from '../../lib/useRealtime';
+import { useSourceKnowledge } from '../../lib/source-knowledge';
+import { SourceKnowledgeView } from './SourceKnowledgeView';
 
 // three.js comes only with the model, when it is asked for.
 const KnowledgeDiorama = lazy(() => import('./KnowledgeDiorama'));
@@ -119,7 +121,24 @@ function describe(view: View, now: View, scope: KnowledgeScope, mode: KnowledgeM
  * A click opens something on the right; a second click drills the picture into it.
  * Each step is kept, so going back retraces them.
  */
-export function KnowledgeView({
+export function KnowledgeView(props: Parameters<typeof CanonicalKnowledgeView>[0]) {
+  const [canonical, setCanonical] = useState(false);
+  const enabled = props.mode === 'graph' && !props.initialVersion && !props.sourceId;
+  const sources = useSourceKnowledge(props.projectId, enabled);
+  if (enabled && !canonical && sources.isSuccess && sources.data.indexed?.documents > 0) {
+    return (
+      <SourceKnowledgeView
+        projectId={props.projectId}
+        onCanonical={() => setCanonical(true)}
+        onDocument={props.onOpenDocument}
+        canEdit={props.canEdit}
+      />
+    );
+  }
+  return <CanonicalKnowledgeView {...props} />;
+}
+
+export function CanonicalKnowledgeView({
   projectId,
   sourceId,
   mode = 'tables',

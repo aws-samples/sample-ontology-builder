@@ -188,7 +188,7 @@ export function DocumentsView({
   useEffect(() => onOpenedChange?.(opened !== null), [opened, onOpenedChange]);
   const [adding, setAdding] = useState(false);
   const [openedRoot, setOpenedRoot] = useState<Exclude<LibraryEntry, { kind: 'file' }>>();
-  const [rootTab, setRootTab] = useState<'documents' | 'proposals'>('documents');
+  const [rootTab, setRootTab] = useState<'documents' | 'proposals' | 'knowledge'>('documents');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const [purpose, setPurpose] = useState<'all' | 'general' | 'connection'>('all');
@@ -333,7 +333,7 @@ export function DocumentsView({
                       className="library-review-entry"
                       variant="secondary"
                       onClick={() => {
-                        setRootTab('proposals');
+                        setRootTab('knowledge');
                         setOpenedRoot(current);
                       }}
                     >

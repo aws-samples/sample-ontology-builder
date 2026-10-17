@@ -115,3 +115,11 @@ mise exec -- uv run python scripts/value_semantics_revalidate.py \
 
 사용되지 않는 `DocumentCollections`, `WebSources` 진입 컴포넌트는 제거했다.
 공유하는 상세·업로드·웹 수집 단계와 CSS는 유지하고 테스트를 문서 추가·상세 경로로 옮겼다.
+
+## 자동 지식 게시 후속 정책
+
+후속 자동 지식 전략에서는 문서·웹의 완료된 분석 단위를 출처 그래프로 바로 게시한다.
+‘분석 지식 보기’는 그래프를 열고, ‘판단할 사항’은 실제 결정만 읽는다. 기존 정의 목록 API는
+이미 열어 둔 구버전 검토의 호환성을 위해 남긴다. 수동 공통 기준 검토에는 모드 전환을
+요구하지 않으며, 별도의 제한 자동화 설정은 기존 검증과 활성화 조건을 유지한다.
+자세한 구조와 이전 절차는 `automatic-knowledge-implementation.md`를 따른다.
