@@ -7,7 +7,8 @@ Names follow conventions only some warehouses keep (`country_iso2_cd` joins
    not dates, more than one value;
 2. a value that names nothing (profile.names_nothing: no letter or digit, short), one
    out of the column's shape (profile.dominant_shape: a word among numbers), or a
-   column's own "no value" marker as known, is no value of it and never compared;
+   column's own "no value" marker as known, is not compared unless the source or a
+   reviewer explicitly defines it as a code;
    values held by many columns (`0`, `1`, `Y`) are dropped from comparison;
 3. every relationship needs a parent: a side whose values are unique in its
    table. The child's values must be contained in the parent's;
@@ -35,7 +36,7 @@ from dataclasses import dataclass, field
 
 from core.analysis.athena import QueryFailed, QueryResult, retrying
 from core.analysis.link_axes import Axis, shared_axes
-from core.analysis.link_columns import Markers, candidate_columns
+from core.analysis.link_columns import DefinedValues, Markers, candidate_columns
 from core.analysis.link_dates import align
 from core.analysis.link_dictionaries import (
     dictionary_sql,
@@ -99,10 +100,11 @@ def discover(
     *,
     measure: bool = True,
     markers: Markers | None = None,
+    defined_values: DefinedValues | None = None,
     provided: Sequence[Relationship] = (),
 ) -> LinkResult:
-    """`markers`: each column's "no value" markers the knowledge in force knows (confirmed
-    or proposed), beside the values that name nothing."""
+    """`markers`: known missing markers. `defined_values`: scoped source/reviewer code
+    exceptions, used by candidates, dictionary groups and every fan-out measurement."""
     scanned: dict[str, int] = defaultdict(int)
     lock = threading.Lock()
     # Each stage's time, and what it worked on: what the stage costs as the tables grow.
@@ -128,7 +130,7 @@ def discover(
 
         return run_query
 
-    columns = candidate_columns(profiles, markers)
+    columns = candidate_columns(profiles, markers, defined_values)
     shapes = {
         f"{p.database}.{p.table}.{c.name}": dominant_shape(c) for p in profiles for c in p.columns
     }
@@ -169,7 +171,14 @@ def discover(
                 continue
             dictionary_rows[f"{dictionary.database}.{dictionary.table}"] = rows
             relationships += scoped_candidates(
-                columns, dictionary, rows, joined, markers, ambiguous_domains, held
+                columns,
+                dictionary,
+                rows,
+                joined,
+                markers,
+                ambiguous_domains,
+                held,
+                defined_values=defined_values,
             )
     lap("dictionary", dictionaries=len(dictionary_rows), relationships=len(relationships))
     # An importer can prove that a field refers to its parent record even when the
@@ -222,6 +231,7 @@ def discover(
                 filters.get(rel.parent_table, ""),
                 markers,
                 shapes,
+                defined_values=defined_values,
             )
             try:
                 values = [int(v or 0) for v in ask(sql).rows[0]]
@@ -243,7 +253,9 @@ def discover(
             by_parent: dict[str, list[Relationship]] = defaultdict(list)
             for rel in rels:
                 where = (filters.get(rel.child_table, ""), filters.get(rel.parent_table, ""))
-                by_parent[_fanout_parts(rel, *where, markers, shapes)[2]].append(rel)
+                by_parent[
+                    _fanout_parts(rel, *where, markers, shapes, defined_values=defined_values)[2]
+                ].append(rel)
             batches = [
                 group[start : start + FANOUT_BATCH]
                 for group in by_parent.values()
@@ -259,7 +271,9 @@ def discover(
                 if len(batch) == 1:
                     run(batch[0])
                     return
-                sql = batch_fanout_sql(batch, filters, markers, shapes)
+                sql = batch_fanout_sql(
+                    batch, filters, markers, shapes, defined_values=defined_values
+                )
                 if len(sql.encode()) > QUERY_BYTES:
                     halves(batch)
                     return
@@ -298,6 +312,7 @@ def discover(
                     dictionary_rows[rel.parent_table],
                     columns,
                     markers,
+                    defined_values=defined_values,
                 )
                 if group is not None:
                     rel.parent_conditions = [group]
@@ -328,6 +343,7 @@ def discover(
                     markers,
                     ambiguous_domains,
                     held,
+                    defined_values=defined_values,
                 )
                 if (f"{r.child_table}.{r.pairs[0].child}", table_id) in failed
                 and {c.column for c in r.parent_conditions} <= split

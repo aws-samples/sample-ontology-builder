@@ -965,6 +965,10 @@ def recorded(snapshot: KnowledgeSnapshot, changes: list[Change]) -> KnowledgeSna
 
 
 def _as_decided(snapshot: KnowledgeSnapshot, change: Change) -> Change:
+    from core.knowledge.identifier_references import current_change
+
+    # Preview and apply resolve aliases; bind and record the very same target.
+    change = current_change(snapshot, change)
     if isinstance(change, ColumnUpdate) and (
         change.no_value_marker is not None or change.declined_no_value_marker is not None
     ):

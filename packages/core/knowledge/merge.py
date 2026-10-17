@@ -348,7 +348,8 @@ def _bound_no_value_edits(snapshot: KnowledgeSnapshot) -> list[dict]:
     columns = {(t.id, c.name): (t, c) for t in snapshot.tables for c in t.columns}
     edits = []
     for raw in snapshot.edits:
-        pair = columns.get((raw.get("table"), raw.get("column")))
+        table = raw.get("table")
+        pair = columns.get((snapshot.table_aliases.get(table, table), raw.get("column")))
         if (
             raw.get("kind") == "column.update"
             and pair

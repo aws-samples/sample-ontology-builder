@@ -8,7 +8,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 
-from core.analysis.link_columns import Column, Markers, _key_like, no_value
+from core.analysis.link_columns import Column, DefinedValues, Markers, _key_like, no_value
 from core.analysis.link_dates import _day, date_key
 from core.analysis.link_relationships import (
     PARTIAL_CONTAINMENT,
@@ -127,6 +127,8 @@ def group_of(
     rows: list[list[str | None]],
     columns: list[Column],
     markers: Markers | None = None,
+    *,
+    defined_values: DefinedValues | None = None,
 ) -> Condition | None:
     """The group of a dictionary a key into it belongs to, when the key repeats across
     its groups (a country code of two games' lists) but not within one: a column fixed
@@ -138,6 +140,7 @@ def group_of(
         return None
     parents = [position[p.parent] for p in rel.pairs]
     marked = (markers or {}).get(f"{dictionary.database}.{dictionary.table}", {})
+    defined = (defined_values or {}).get(f"{dictionary.database}.{dictionary.table}", {})
     by_name = {str(c): c for c in columns}
     child_ids = [f"{rel.child_table}.{p.child}" for p in rel.pairs]
     if any(c not in by_name or not by_name[c].values for c in child_ids):
@@ -156,7 +159,9 @@ def group_of(
         for row in rows:
             held_value = row[i]
             if held_value is not None and not no_value(
-                held_value, marked.get(column.name, frozenset())
+                held_value,
+                marked.get(column.name, frozenset()),
+                defined.get(column.name, frozenset()),
             ):
                 groups[held_value].append(row)
         for value, members in groups.items():
@@ -198,6 +203,8 @@ def scoped_candidates(
     markers: Markers | None = None,
     ambiguous: list[str] | None = None,
     held: dict[str, set[str]] | None = None,
+    *,
+    defined_values: DefinedValues | None = None,
 ) -> list[Relationship]:
     """Child domains that are the codes of one group of a dictionary table.
 
@@ -225,6 +232,7 @@ def scoped_candidates(
     table_id = f"{dictionary.database}.{dictionary.table}"
     known = (markers or {}).get(table_id, {})
     marked = [known.get(name, frozenset()) for name in names]
+    defined = [(defined_values or {}).get(table_id, {}).get(name, frozenset()) for name in names]
     position = {name: i for i, name in enumerate(names)}
     single = [
         (i,)
@@ -255,7 +263,9 @@ def scoped_candidates(
     for at, row in enumerate(rows):
         for scope in scopes:
             scope_values = tuple(
-                v for i in scope if (v := row[i]) is not None and not no_value(v, marked[i])
+                v
+                for i in scope
+                if (v := row[i]) is not None and not no_value(v, marked[i], defined[i])
             )
             if len(scope_values) != len(scope):
                 continue

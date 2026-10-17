@@ -78,3 +78,24 @@ test('source conflicts can only be rejected and changed evidence invalidates sel
   for (const check of screen.getAllByRole('checkbox')) expect(check).not.toBeChecked();
   expect(screen.getByRole('button', { name: '선택한 0개 결측으로 확인' })).toBeDisabled();
 });
+
+test('a queued decision with old evidence can be selected and reviewed again', async () => {
+  const view = render(<App tables={[table('A')]} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: /값 없음 표기 묶음 검토/ }));
+  await user.click(screen.getByRole('button', { name: '이 묶음 선택' }));
+  await user.click(screen.getByRole('button', { name: '선택한 1개 결측으로 확인' }));
+  expect(screen.getByRole('checkbox')).toBeDisabled();
+  const changed = table('A');
+  changed.columns[0].proposed_no_value_share = 0.8;
+  view.rerender(<App tables={[changed]} />);
+  expect(screen.getByRole('checkbox')).toBeEnabled();
+  expect(screen.getByRole('checkbox')).not.toBeChecked();
+  expect(screen.queryByText('초안에 담음')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '이 묶음 선택' }));
+  await user.click(screen.getByRole('button', { name: '선택한 1개 제안 거절' }));
+  expect(JSON.parse(screen.getByLabelText('draft').textContent!)).toEqual([
+    { kind: 'column.update', table: 'A', column: 'status', declined_no_value_marker: '_' },
+  ]);
+  expect(screen.getByRole('checkbox')).toBeDisabled();
+});

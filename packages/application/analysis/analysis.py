@@ -65,7 +65,7 @@ from core.analysis.interpret import (
 from core.analysis.lag import measure_lags
 from core.analysis.link import discover
 from core.analysis.link_axes import Axis
-from core.analysis.link_columns import Markers
+from core.analysis.link_columns import DefinedValues, Markers
 from core.analysis.link_relationships import Relationship
 from core.analysis.profile import ScanMeter, TableProfile, partition_filter
 from core.knowledge.assemble import assemble, label_notes
@@ -94,6 +94,7 @@ from core.source_context.model import ContextError, Revision
 from core.source_context.project import apply_context, enrich_catalog
 from core.sources.catalog import Catalog, Table
 from core.sources.value_definitions import defined_code
+from core.sources.value_definitions import defined_values as source_values
 from core.stopping import Stopped
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -386,12 +387,14 @@ class Pipeline:
         )
         try:
             with report.phase("link"):
+                markers, defined_values = self._link_values(run.project_id, run.source_id, catalog)
                 result = discover(
                     profiles,
                     filters,
                     # Every link query reads all its rows (a sketch, a lookup): a cut one fails.
                     report.query(every_row(reads.factory(self.query_factory)(source, consume))),
-                    markers=self._markers(run.project_id, run.source_id, catalog),
+                    markers=markers,
+                    defined_values=defined_values,
                     provided=structural_links(source, self.artifacts, profiles),
                 )
         except RoundPaused:
@@ -431,12 +434,18 @@ class Pipeline:
             counts[rel.status] = counts.get(rel.status, 0) + 1
         return {"relationships": counts, "continue": False, "round": round_}
 
-    def _markers(self, project_id: str, source_id: str, catalog: Catalog) -> Markers:
-        """Each column's "no value" markers the knowledge in force knows for the source:
-        the one a person confirmed and the one an analysis proposed."""
+    def _link_values(
+        self, project_id: str, source_id: str, catalog: Catalog
+    ) -> tuple[Markers, DefinedValues]:
+        """Missing markers and positive code exceptions, always in the source's scope."""
+        defined: DefinedValues = {}
+        for table in catalog.tables:
+            for column in [*table.columns, *table.partition_keys]:
+                if values := source_values(column.description):
+                    defined.setdefault(f"{table.database}.{table.name}", {})[column.name] = values
         active = self.knowledge.active(project_id)
         if active is None:
-            return {}
+            return {}, defined
         snapshot = load_snapshot(self.artifacts, active)
         captured = {
             (table.database, table.name, column.name): column
@@ -465,7 +474,12 @@ class Pipeline:
                     # By physical name, as the link stage looks them up: a scoped table's
                     # id is not its name.
                     markers.setdefault(f"{table.database}.{table.name}", {})[column.name] = known
-        return markers
+                if column.declined_no_value_markers:
+                    kept = defined.setdefault(f"{table.database}.{table.name}", {})
+                    kept[column.name] = kept.get(column.name, frozenset()) | frozenset(
+                        column.declined_no_value_markers
+                    )
+        return markers, defined
 
     def interpret(self, event: dict[str, Any]) -> dict[str, Any]:
         """Explain one table with the model, grounded in its profile and measured joins."""

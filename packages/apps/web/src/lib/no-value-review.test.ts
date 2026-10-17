@@ -40,12 +40,28 @@ test('same marker does not group different meanings, sources or absent evidence'
 });
 
 test('explicit assignments override shape, but prose and code substrings do not', () => {
-  for (const text of ['유형 (정상:_ / 로그 미발생:NO_LOG)', '`_` = Normal', '正常：_']) {
+  for (const text of [
+    '유형 (정상:_ / 로그 미발생:NO_LOG)',
+    '`_` = Normal',
+    '正常：_',
+    '유형 (로그없음:NO_LOG / 정상:_)',
+    '유형 ((로그없음:NO_LOG / 정상:_))',
+  ]) {
     expect(sourceDefinesCode(text, '_')).toBe(true);
   }
-  for (const text of ['Missing: _', '_ = 해당 없음', 'Normal: A_B', 'some_code contains _']) {
+  for (const text of [
+    'Missing: _',
+    '_ = 해당 없음',
+    'Normal: A_B',
+    'some_code contains _',
+    '유형 (값 없음:_ / A:정상)',
+    '유형 (A:정상 / 값 없음:_)',
+  ]) {
     expect(sourceDefinesCode(text, '_')).toBe(false);
   }
+  expect(sourceDefinesCode('Codes (normal: "(none)" / missing: "-")', '(none)')).toBe(true);
+  expect(sourceDefinesCode('Codes ("a=b": normal / "-": missing)', 'a=b')).toBe(true);
+  expect(sourceDefinesCode('Codes (normal: "a,b" / "-": missing)', 'a,b')).toBe(true);
   expect(proposalFingerprint(proposal('a'))).not.toBe(
     proposalFingerprint(proposal('a', 'Normal: _')),
   );

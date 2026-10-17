@@ -10,7 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from core.analysis.link_columns import Column, Markers
+from core.analysis.link_columns import Column, DefinedValues, Markers
 from core.analysis.link_keys import (
     _dense,
     _named_after,
@@ -456,13 +456,20 @@ def _and(where: str, conditions: list[Condition]) -> str:
     return f"{where} AND {joined}" if where else f" WHERE {joined}"
 
 
-def _no_key(columns: list[str], marked: list[frozenset[str]], shapes: list[Shape | None]) -> str:
+def _no_key(
+    columns: list[str],
+    marked: list[frozenset[str]],
+    shapes: list[Shape | None],
+    defined: list[frozenset[str]] | None = None,
+) -> str:
     """A row naming no key: a part NULL, one that names nothing (empty, or a placeholder
     such as "_", by profile.names_nothing: the same rule, in the query), one out of its
     column's shape (profile.Shape.fits, in the query), or one of the pair's known
     markers. A pair's two columns hold one domain: a marker of either is one of both."""
     parts = []
-    for c, marks, shape in zip(columns, marked, shapes, strict=True):
+    for c, marks, shape, codes in zip(
+        columns, marked, shapes, defined or [frozenset() for _ in columns], strict=True
+    ):
         text = f"CAST({ident(c)} AS VARCHAR)"
         part = f"{ident(c)} IS NULL OR regexp_like({text}, {literal(NAMES_NOTHING_PATTERN)})"
         if marks:
@@ -470,6 +477,12 @@ def _no_key(columns: list[str], marked: list[frozenset[str]], shapes: list[Shape
         if shape is not None:
             fits = " AND ".join(f"regexp_like({text}, {literal(p)})" for p in shape.patterns())
             part += f" OR NOT ({fits})"
+        if codes:
+            # Keep a defined code even when it is punctuation, out of shape, or a
+            # marker on the opposite side. The actual equality join can match it,
+            # so its duplicate parent rows must participate in the fan-out check.
+            kept = ", ".join(literal(v) for v in sorted(codes))
+            part = f"{ident(c)} IS NULL OR ({text} NOT IN ({kept}) AND ({part}))"
         parts.append(part)
     return " OR ".join(parts)
 
@@ -481,6 +494,8 @@ def _fanout_parts(
     markers: Markers | None = None,
     shapes: dict[str, Shape | None] | None = None,
     rows: str = "cs",
+    *,
+    defined_values: DefinedValues | None = None,
 ) -> tuple[str, str, str]:
     """A pair's measurement in its parts: the child's rows read, their keys counted
     (from the rows read, named `rows`), and the parent's keys counted."""
@@ -495,14 +510,20 @@ def _fanout_parts(
         | known.get(rel.parent_table, {}).get(p.parent, frozenset())
         for p in rel.pairs
     ]
+    defined = defined_values or {}
+    codes = [
+        defined.get(rel.child_table, {}).get(p.child, frozenset())
+        | defined.get(rel.parent_table, {}).get(p.parent, frozenset())
+        for p in rel.pairs
+    ]
     shaped = shapes or {}
     child_shapes = [shaped.get(f"{rel.child_table}.{c}") for c in child_cols]
     parent_shapes = [shaped.get(f"{rel.parent_table}.{c}") for c in parent_cols]
-    nulls = _no_key(child_cols, marked, child_shapes)
+    nulls = _no_key(child_cols, marked, child_shapes, codes)
     selected = ", ".join(ident(c) for c in child_cols)
     # A parent's rows without a key (the users with no character, "_") are no key of it,
     # however many; a child's are rows naming none.
-    keyed = f"NOT ({_no_key(parent_cols, marked, parent_shapes)})"
+    keyed = f"NOT ({_no_key(parent_cols, marked, parent_shapes, codes)})"
     where_parent = f"{where_parent} AND {keyed}" if where_parent else f" WHERE {keyed}"
     # The child side only estimates how much of it matches, so a bounded read will do;
     # the parent side is read whole, because a key must be unique across all of it.
@@ -522,9 +543,13 @@ def fanout_sql(
     where_parent: str,
     markers: Markers | None = None,
     shapes: dict[str, Shape | None] | None = None,
+    *,
+    defined_values: DefinedValues | None = None,
 ) -> str:
     """`shapes`: each column's shape ("table.column"), where it has one."""
-    child, keys, parent = _fanout_parts(rel, where_child, where_parent, markers, shapes)
+    child, keys, parent = _fanout_parts(
+        rel, where_child, where_parent, markers, shapes, defined_values=defined_values
+    )
     return (
         f"WITH cs AS ({child}), c AS ({keys}), p AS ({parent}) "
         "SELECT coalesce(sum(c.f), 0), coalesce(sum(p.f), 0), "
@@ -545,6 +570,8 @@ def batch_fanout_sql(
     filters: dict[str, str],
     markers: Markers | None = None,
     shapes: dict[str, Shape | None] | None = None,
+    *,
+    defined_values: DefinedValues | None = None,
 ) -> str:
     """The measurements of relationships to one parent key (fanout_sql's each), the
     parent read once: Trino plans a CTE where it is referenced, so every relation here
@@ -552,14 +579,18 @@ def batch_fanout_sql(
     one (`whole` = 1) with the parent's (batch_measurements reads them)."""
     reads, stacked, parent = [], [], ""
     for n, rel in enumerate(rels):
-        child, keys, parent = _fanout_parts(
+        child, keys, parent_read = _fanout_parts(
             rel,
             filters.get(rel.child_table, ""),
             filters.get(rel.parent_table, ""),
             markers,
             shapes,
             rows=f"cs{n}",
+            defined_values=defined_values,
         )
+        if parent and parent != parent_read:
+            raise ValueError("A fan-out batch must use the same parent key and value policy.")
+        parent = parent_read
         reads.append(f"cs{n} AS ({child}), c{n} AS ({keys})")
         stacked.append(f"SELECT {n} AS n, k, f, nulls FROM c{n}")
     return (

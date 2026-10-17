@@ -7,6 +7,7 @@ import { Select } from '../../components/Select';
 import { percent } from '../../lib/format';
 import {
   proposalAnswer,
+  decisionKey,
   proposalChoices,
   proposalFingerprint,
   type KnowledgeSnapshot,
@@ -33,7 +34,14 @@ export function NoValueBatchReview({
   const groups = noValueGroups(decisions);
   if (!groups.length) return null;
   const group = groups.find((g) => g.key === groupKey) ?? groups[0];
-  const queued = (d: ReviewDecision) => Boolean(proposalAnswer(d.proposal, draft?.changes ?? []));
+  const queued = (d: ReviewDecision) => {
+    const key = decisionKey(proposalChoices(d.proposal).accept);
+    return Boolean(
+      key &&
+      draft?.fingerprints?.[key] === proposalFingerprint(d.proposal) &&
+      proposalAnswer(d.proposal, draft?.changes ?? []),
+    );
+  };
   const chosen = group.items.filter(
     (d) => !queued(d) && picked[d.id] === proposalFingerprint(d.proposal),
   );
