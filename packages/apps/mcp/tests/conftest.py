@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
 import pytest
+from mcp_contract import server as mcp_server
 
 from application.documents.document_store import save_analysis, save_segment
 from application.projects.access import Role
@@ -11,6 +12,15 @@ from core.query.firewall import DataScope
 from knoria_api.app import create_app
 from knoria_api.auth import Principal, Unauthenticated
 from knoria_mcp.auth import AuthConfig
+
+
+@pytest.fixture(autouse=True)
+def _no_tool_time_limit(monkeypatch):
+    """A tool's time limit (mcp_contract.server.TOOL_SECONDS) is the wall clock's, not a
+    test's: an in-memory call that takes 50 ms here reached the 20 s limit once on a
+    stalled CI runner (2026-10-16, test_remote's narrowing test, get_question). No test
+    here but the limit's own (test_server.py) is of the time a tool takes."""
+    monkeypatch.setattr(mcp_server, "TOOL_SECONDS", None)
 
 
 class HeaderAuthenticator:
