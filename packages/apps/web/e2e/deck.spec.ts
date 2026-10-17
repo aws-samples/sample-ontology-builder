@@ -194,7 +194,10 @@ test('analysis proposals have a filtered decision list, explicit choices and con
     .getByRole('button', { name: '변경 내용과 영향 검토' })
     .click();
   const dialog = page.getByRole('dialog', { name: '분석이 제안한 변경' });
-  await expect(dialog.getByRole('button', { name: /판단 필요.*6/ })).toBeVisible();
+  // The five the API counts as decisions (showcaseReviewDecisions' proposals): the region's
+  // UNKNOWN marker is an observation, listed under 전체, not one more to decide.
+  await expect(dialog.getByRole('button', { name: /판단 필요.*5/ })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /전체.*6/ })).toBeVisible();
   // The one decision about returns: chosen, it stays the one read.
   await dialog.getByRole('combobox', { name: '모든 테이블' }).selectOption('shop.returns');
   await dialog.getByRole('region', { name: '검토할 결정' }).getByRole('button').first().click();

@@ -697,7 +697,15 @@ export async function routeDecisions(page: Page, projectId: string, given: Showc
     }));
   await page.route(`**/api/projects/${projectId}/knowledge/decisions**`, (route) => {
     const url = new URL(route.request().url());
-    if (url.pathname.endsWith('/states')) return route.fulfill({ json: { states: {} } });
+    // Every decision under each of its names, none with a team state stored.
+    if (url.pathname.endsWith('/states'))
+      return route.fulfill({
+        json: {
+          states: Object.fromEntries(
+            items.map((item) => [item.id, { state: 'open', revision: 0 }]),
+          ),
+        },
+      });
     if (!url.pathname.endsWith('/decisions')) return route.fallback();
     const offset = Number(url.searchParams.get('offset') ?? 0);
     const limit = Number(url.searchParams.get('limit') ?? 3);

@@ -378,3 +378,32 @@ test('review groups count all matching items and choices advance without applyin
   await userEvent.click(screen.getByRole('button', { name: '포함·제외 범위 29' }));
   expect(screen.queryByRole('button', { name: 'flag_29 검토' })).not.toBeInTheDocument();
 });
+
+test('what needs a decision is what the server counts as one; an observed marker waits under 전체', async () => {
+  serve([]);
+  const shown = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, init) =>
+    String(url).endsWith('/knowledge/decisions/states')
+      ? // snapshot_decisions: the exclusion asks; region's NONE marker, used by nothing, does not.
+        Response.json({
+          states: { 'exclusion:shop.orders.channel': { state: 'open', revision: 0 } },
+        })
+      : shown(url, init),
+  );
+  inClient(
+    <ProposalReview
+      projectId="p1"
+      snapshot={snapshot}
+      canApply
+      open
+      onClose={() => {}}
+      onOpenKnowledge={() => {}}
+    />,
+  );
+  const dialog = await screen.findByRole('dialog', { name: '분석이 제안한 변경' });
+  expect(await within(dialog).findByRole('button', { name: /판단 필요\s*1/ })).toBeVisible();
+  expect(within(dialog).queryByRole('button', { name: 'region 검토' })).not.toBeInTheDocument();
+  await userEvent.click(within(dialog).getByRole('button', { name: /전체\s*2/ }));
+  const region = within(dialog).getByRole('button', { name: 'region 검토' });
+  expect(region).toHaveTextContent('관측');
+});
