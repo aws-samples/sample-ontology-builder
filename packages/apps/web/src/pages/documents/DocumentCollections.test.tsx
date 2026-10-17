@@ -13,7 +13,7 @@ import {
   type BundleProposal,
 } from '../../lib/document-collections';
 import { waitUntil } from '../../test-wait';
-import { DocumentCollections } from './DocumentCollections';
+import { AddDocumentDialog, LibraryDocumentDialog } from './DocumentLibraryDialogs';
 
 const item = {
   id: 'i',
@@ -55,7 +55,12 @@ function show() {
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <DocumentCollections projectId="p" canEdit />
+      <LibraryDocumentDialog
+        projectId="p"
+        entry={{ kind: 'folder', id: collection.id, name: collection.name, collection }}
+        canEdit
+        onClose={() => {}}
+      />
     </QueryClientProvider>,
   );
 }
@@ -65,7 +70,6 @@ test('preview never starts analysis automatically, and missing files are kept un
     .spyOn(collectionApi, 'analyze')
     .mockResolvedValue({ ...item, phase: 'analyzing' });
   show();
-  await userEvent.click(await screen.findByRole('button', { name: /Guides/ }));
   expect(await screen.findByRole('button', { name: '확인하고 분석 시작' })).toBeVisible();
   expect(analyze).not.toHaveBeenCalled();
   await userEvent.click(screen.getByText('이번 묶음에 없는 자료 1개'));
@@ -79,7 +83,6 @@ test('reviewed exclusions are passed separately from the source files', async ()
     .spyOn(collectionApi, 'analyze')
     .mockResolvedValue({ ...item, phase: 'analyzing' });
   show();
-  await userEvent.click(await screen.findByRole('button', { name: /Guides/ }));
   await userEvent.click(await screen.findByText('이번 묶음에 없는 자료 1개'));
   await userEvent.click(screen.getByRole('checkbox', { name: 'old.md' }));
   await userEvent.click(screen.getByRole('button', { name: '확인하고 분석 시작' }));
@@ -145,10 +148,10 @@ test('each file of a folder is uploaded to its own link, then the import is prep
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <DocumentCollections projectId="p" canEdit />
+      <AddDocumentDialog projectId="p" onClose={() => {}} />
     </QueryClientProvider>,
   );
-  await userEvent.click(await screen.findByRole('button', { name: '폴더 추가' }));
+  await userEvent.click(await screen.findByRole('button', { name: /^폴더/ }));
   expect(screen.queryByText(/ZIP/)).not.toBeInTheDocument();
   await userEvent.upload(screen.getByLabelText('폴더 선택'), [
     picked('docs/a/overview.md'),
@@ -202,7 +205,6 @@ test('conflicting proposals show the paths they come from before any review subm
     collection: { ...collection, active_import: 'i' },
     import: { ...item, phase: 'review' },
   });
-  await userEvent.click(await screen.findByRole('button', { name: /Guides/ }));
   await userEvent.click(await screen.findByRole('button', { name: '지식 제안' }));
   expect(await screen.findByText('old/profile.md')).toBeVisible();
   expect(screen.getByText('new/profile.md')).toBeVisible();
@@ -264,7 +266,6 @@ test('a relation includes its visible prerequisites and removing it removes auto
     collection: { ...collection, active_import: 'i' },
     import: { ...item, phase: 'review' },
   });
-  await userEvent.click(await screen.findByRole('button', { name: /Guides/ }));
   await userEvent.click(await screen.findByRole('button', { name: '지식 제안' }));
   const relationship = await screen.findByRole('checkbox', { name: /고용 관계/ });
   await userEvent.click(relationship);
@@ -317,7 +318,6 @@ async function showSharedRelations(
     collection: { ...collection, active_import: 'i' },
     import: { ...item, phase: 'review' },
   });
-  await userEvent.click(await screen.findByRole('button', { name: /Guides/ }));
   await userEvent.click(await screen.findByRole('button', { name: '지식 제안' }));
   await screen.findByRole('checkbox', { name: /관계 A/ });
   return propose;
@@ -385,9 +385,13 @@ test('an import stopped at its model cost cap says so in the reader language', a
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <DocumentCollections projectId="p" canEdit />
+      <LibraryDocumentDialog
+        projectId="p"
+        entry={{ kind: 'folder', id: collection.id, name: collection.name, collection }}
+        canEdit
+        onClose={() => {}}
+      />
     </QueryClientProvider>,
   );
-  await userEvent.click(await screen.findByRole('button', { name: /Guides/ }));
   expect(await screen.findByText(/모델 비용이 상한에 닿아/)).toBeVisible();
 });

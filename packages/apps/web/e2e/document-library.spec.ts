@@ -293,6 +293,11 @@ for (const viewport of [
       expect(
         rowBounds.x + rowBounds.width - reviewBounds.x - reviewBounds.width,
       ).toBeGreaterThanOrEqual(16);
+      await library.getByRole('button', { name: /Website documentation/ }).hover();
+      const rowButton = (await library
+        .getByRole('button', { name: /Website documentation/ })
+        .boundingBox())!;
+      expect(reviewBounds.y - rowButton.y - rowButton.height).toBeGreaterThanOrEqual(10);
       await library.getByRole('button', { name: /Website documentation/ }).click();
       const detail = page.getByRole('dialog', { name: collection.name, exact: true });
       const detailLoading = detail.getByRole('status');

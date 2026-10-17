@@ -10,7 +10,7 @@ import { agentChat } from '../../lib/agentChat';
 import { useDraft } from '../../lib/draft';
 import { useModelChoice } from '../../lib/model-choice';
 import { keys } from '../../lib/query-keys';
-import { questionsApi, type Question } from '../../lib/questions';
+import { questionsApi, type ClarifyReply, type Question } from '../../lib/questions';
 import type { AnswerTrace } from '../source/knowledge-search';
 import { useKnowledge } from '../source/KnowledgeView';
 import { AnswerDesk } from './AnswerDesk';
@@ -86,9 +86,13 @@ export function Conversation({
     queryFn: () => questionsApi.options(projectId),
     enabled,
     staleTime: Infinity,
+    retry: false,
   });
   const [model, chooseModel] = useModelChoice(options.data);
-  const useAgent = options.data?.agent_chat ?? agentChat();
+  // Only a successful old API response may use the compatibility setting.
+  // An unavailable routing decision must never fall back to a guessed route.
+  const routeReady = options.isSuccess;
+  const useAgent = routeReady && (options.data.agent_chat ?? agentChat());
   const {
     conversations,
     questions,
@@ -137,7 +141,7 @@ export function Conversation({
     enabled &&
     ((knowledge.isSuccess && (!hasDocuments || Boolean(knowledge.data?.snapshot.tables.length))) ||
       (useAgent && (knowledge.isSuccess || documentReady))) &&
-    !options.isPending;
+    routeReady;
   // No source yet, or no knowledge applied from them yet.
   const starting = !hasDocuments && (!enabled || (knowledge.isError && isAbsent(knowledge.error)));
   // One question at a time: the next waits for this one's answer.
@@ -151,16 +155,36 @@ export function Conversation({
   };
   // What a card does, through one stable object: a card is drawn again only when its own
   // question changes, not on every keystroke in the box or every poll of another answer.
-  const latest = useRef({ trace, openDesk, send, onOpenKnowledge, resume });
+  const replyWhenReady = (id: string, answer: ClarifyReply) => {
+    if (routeReady) reply.mutate({ id, answer });
+  };
+  const resumeWhenReady = (id: string) => {
+    if (routeReady) resume(id);
+  };
+  const latest = useRef({
+    trace,
+    openDesk,
+    send,
+    onOpenKnowledge,
+    resume: resumeWhenReady,
+    reply: replyWhenReady,
+  });
   useLayoutEffect(() => {
-    latest.current = { trace, openDesk, send, onOpenKnowledge, resume };
+    latest.current = {
+      trace,
+      openDesk,
+      send,
+      onOpenKnowledge,
+      resume: resumeWhenReady,
+      reply: replyWhenReady,
+    };
   });
   const act = useMemo<SlotActions>(
     () => ({
       trace: (question) => latest.current.trace(question),
       untrace: () => onTrace(null),
       openDesk: (id) => latest.current.openDesk(id),
-      reply: (id, answer) => reply.mutate({ id, answer }),
+      reply: (id, answer) => latest.current.reply(id, answer),
       remember: (id, index) => remember.mutate({ id, index }),
       compare: (id) => compare.mutate(id),
       verify: (id) => verify.mutate(id),
@@ -299,6 +323,9 @@ export function Conversation({
           {told}
         </p>
         <div className="question-compose-area" data-conversation={Boolean(current) || undefined}>
+          {options.isError && (
+            <LoadError error={options.error} onRetry={() => void options.refetch()} compact />
+          )}
           <QuestionComposer
             arriving={arriving}
             ready={ready}

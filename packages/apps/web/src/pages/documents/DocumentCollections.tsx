@@ -7,14 +7,13 @@ import {
   FileText,
   FolderOpen,
   LoaderCircle,
-  Plus,
   Search,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
-import { LoadError, isAbsent } from '../../components/LoadError';
+import { LoadError } from '../../components/LoadError';
 import {
   MAX_FILES,
   collectionApi,
@@ -38,141 +37,11 @@ import { liveInterval } from '../../lib/realtime';
 import { useRealtimeQuery } from '../../lib/useRealtime';
 import { DocumentDetail } from './DocumentDetail';
 import { DocumentLoading } from './DocumentLoading';
-import { WebSources } from './WebSources';
 import { RejectionMemory } from '../source/RejectionMemory';
 import './document-collections.css';
 
 const working = (item?: CollectionImport) =>
   !!item && ['preparing', 'analyzing'].includes(item.phase);
-
-export function DocumentCollections({
-  projectId,
-  canEdit,
-}: {
-  projectId: string;
-  canEdit: boolean;
-}) {
-  const { t } = useTranslation('documents');
-  const cache = useQueryClient();
-  const [adding, setAdding] = useState(false);
-  const showPrepared = useRef(false);
-  const [target, setTarget] = useState<DocumentCollection>();
-  const [opened, setOpened] = useState<{ id: string; name: string }>();
-  const live = useRealtimeQuery(
-    projectId,
-    'document_collection',
-    collectionKeys.all(projectId),
-    '',
-    true,
-    false,
-  );
-  const list = useQuery({
-    queryKey: collectionKeys.all(projectId),
-    queryFn: () => collectionApi.list(projectId),
-    refetchInterval: (q) =>
-      liveInterval(
-        live,
-        q.state.data?.collections?.some((c) => working(c.import)) ?? false,
-        q.state.data?.collections?.some((c) => working(c.import)) ? 3000 : false,
-      ),
-  });
-  if (list.isError && isAbsent(list.error)) return null;
-  return (
-    <section className="document-collections" aria-label={t('collection.title')}>
-      <header>
-        <strong>{t('collection.title')}</strong>
-        {canEdit && (
-          <Button
-            variant="secondary"
-            onClick={() => {
-              setTarget(undefined);
-              showPrepared.current = true;
-              setAdding(true);
-            }}
-          >
-            <Plus size={14} />
-            {t('collection.add')}
-          </Button>
-        )}
-      </header>
-      <WebSources projectId={projectId} canEdit={canEdit} />
-      {list.isError && <LoadError error={list.error} onRetry={() => void list.refetch()} compact />}
-      {!list.data?.collections?.length && <p className="field-hint">{t('collection.intro')}</p>}
-      <ul>
-        {list.data?.collections?.map((c) => (
-          <li key={c.id}>
-            <button
-              type="button"
-              className="collection-row"
-              onClick={() =>
-                setOpened({
-                  id:
-                    c.import.phase === 'cancelled' && c.active_import
-                      ? c.active_import
-                      : c.pending_import || c.active_import,
-                  name: c.name,
-                })
-              }
-            >
-              <FolderOpen size={18} />
-              <span>
-                <strong>{c.name}</strong>
-                <small>
-                  {t(`collection.phase.${c.import.phase}`)} · {c.import.completed}/{c.import.total}
-                </small>
-              </span>
-            </button>
-            {canEdit &&
-              !['uploaded', 'preparing', 'ready', 'analyzing'].includes(c.import.phase) && (
-                <button
-                  type="button"
-                  className="collection-update"
-                  onClick={() => {
-                    setTarget(c);
-                    showPrepared.current = true;
-                    setAdding(true);
-                  }}
-                >
-                  {t('collection.update')}
-                </button>
-              )}
-          </li>
-        ))}
-      </ul>
-      <CollectionUpload
-        key={target?.id ?? 'new'}
-        projectId={projectId}
-        open={adding}
-        target={target}
-        onClose={() => {
-          showPrepared.current = false;
-          setAdding(false);
-        }}
-        onPrepared={(item, name) => {
-          setAdding(false);
-          if (showPrepared.current) setOpened({ id: item.id, name });
-          void cache.invalidateQueries({ queryKey: collectionKeys.all(projectId) });
-        }}
-      />
-      <Dialog
-        open={!!opened}
-        title={opened?.name ?? t('collection.title')}
-        onClose={() => setOpened(undefined)}
-        className="collection-dialog"
-      >
-        {opened && (
-          <CollectionContents
-            key={opened.id}
-            projectId={projectId}
-            importId={opened.id}
-            onImport={(id) => setOpened({ id, name: opened.name })}
-            canEdit={canEdit}
-          />
-        )}
-      </Dialog>
-    </section>
-  );
-}
 
 export function CollectionUpload({
   projectId,

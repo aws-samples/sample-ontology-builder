@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { webApi, type WebPreview, type WebSource } from '../../lib/web-sources';
-import { WebSources } from './WebSources';
+import { AddDocumentDialog, LibraryDocumentDialog } from './DocumentLibraryDialogs';
 
 const source = {
   id: 'w',
@@ -64,7 +64,16 @@ function show(sources: WebSource[] = []) {
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <WebSources projectId="p" canEdit />
+      {sources[0] ? (
+        <LibraryDocumentDialog
+          projectId="p"
+          entry={{ kind: 'web', id: sources[0].id, name: sources[0].start_url, web: sources[0] }}
+          canEdit
+          onClose={() => {}}
+        />
+      ) : (
+        <AddDocumentDialog projectId="p" onClose={() => {}} />
+      )}
     </QueryClientProvider>,
   );
 }
@@ -76,7 +85,7 @@ test('a site is found, its sections chosen with caps, and started only once conf
     .spyOn(webApi, 'start')
     .mockResolvedValue({ source: { ...source, phase: 'crawling' } });
   show();
-  await userEvent.click(await screen.findByRole('button', { name: '웹 사이트 추가' }));
+  await userEvent.click(await screen.findByRole('button', { name: /^웹사이트/ }));
   await userEvent.type(screen.getByLabelText('시작 URL'), 'https://docs.example.com/');
   await userEvent.click(screen.getByRole('button', { name: '페이지 찾기' }));
   expect(create).toHaveBeenCalledWith('p', 'https://docs.example.com/');
@@ -109,7 +118,6 @@ test('a source read past its caps says by how much and is imported only with lar
     .spyOn(webApi, 'raiseCaps')
     .mockResolvedValue({ source: { ...over, phase: 'crawling' } });
   show([over]);
-  await userEvent.click(await screen.findByRole('button', { name: /docs\.example\.com/ }));
   expect(await screen.findByText(/측정 \$82\.60/)).toBeVisible();
   await userEvent.clear(screen.getByLabelText('금액(USD)'));
   await userEvent.type(screen.getByLabelText('금액(USD)'), '90');
@@ -130,7 +138,6 @@ test('an imported source is listed with its refresh', async () => {
     .spyOn(webApi, 'refresh')
     .mockResolvedValue({ source: { ...imported, phase: 'crawling' } });
   show([imported]);
-  await userEvent.click(await screen.findByRole('button', { name: /docs\.example\.com/ }));
   await userEvent.click(await screen.findByText('수집 정보'));
   expect(await screen.findByText(/같은 페이지 3개/)).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: '바뀐 페이지만 다시 가져오기' }));
@@ -151,7 +158,6 @@ test('an imported source writes its summary and shows it once written', async ()
     items: [{ text: 'A finding', links: [] }],
   });
   show([imported]);
-  await userEvent.click(await screen.findByRole('button', { name: /docs\.example\.com/ }));
   await userEvent.click(await screen.findByRole('button', { name: '사이트 요약 만들기' }));
   expect(ask).toHaveBeenCalledWith('p', imported);
   expect(await screen.findByText('A finding')).toBeVisible();
