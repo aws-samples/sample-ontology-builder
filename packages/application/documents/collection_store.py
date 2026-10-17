@@ -81,6 +81,30 @@ class CollectionImport(BaseModel):
     stopped: str = Field(default="", exclude_if=lambda value: not value)
 
 
+def selected_publications(head: Collection, imported: CollectionImport | None) -> set[str]:
+    """Completed current selections outrank their older objects' creation times."""
+    if (
+        imported is not None
+        and imported.id == head.pending_import
+        and imported.id != head.active_import
+        and (
+            imported.phase in {"analyzing", "review"}
+            or (imported.phase == "failed" and not head.active_import)
+        )
+    ):
+        return head.pending_ids()
+    return set(head.document_ids)
+
+
+def publication_order(document: Document, selected: set[str]) -> tuple[bool, bool, datetime, str]:
+    return (
+        document.analysis_version is not None,
+        document.id in selected,
+        document.uploaded_at,
+        document.id,
+    )
+
+
 class CollectionChanged(Exception):
     pass
 
@@ -188,14 +212,28 @@ class VisibleDocuments:
             )
         return document
 
-    def list(self, project_id: str, *, standalone: bool = False) -> builtins.list[Document]:
-        heads = self.collections.list(project_id)
+    def list(
+        self, project_id: str, *, standalone: bool = False, collection_id: str = ""
+    ) -> builtins.list[Document]:
+        if collection_id:
+            head = self.collections.get(project_id, collection_id)
+            heads = [head] if head else []
+        else:
+            heads = self.collections.list(project_id)
+        imports = {
+            head.pending_import: self.collections.get_import(project_id, head.pending_import)
+            for head in heads
+            if head.pending_import
+        }
+        selected = {
+            head.id: selected_publications(head, imports.get(head.pending_import)) for head in heads
+        }
         active = {id for head in heads for id in [*head.document_ids, *head.retained_document_ids]}
         pending = {
             head.pending_import
             for head in heads
             if head.pending_import
-            and (item := self.collections.get_import(project_id, head.pending_import))
+            and (item := imports[head.pending_import])
             and (
                 item.phase in {"analyzing", "review"}
                 or (item.phase == "failed" and not head.active_import)
@@ -207,6 +245,8 @@ class VisibleDocuments:
         chosen = {}
         for document in self.documents.list(project_id, standalone=standalone):
             source = document.source
+            if collection_id and (source is None or source.collection_id != collection_id):
+                continue
             if (
                 source
                 and document.id not in active
@@ -230,9 +270,9 @@ class VisibleDocuments:
             previous = chosen.get(key)
             # A completed replacement page supersedes its previous page; incomplete
             # replacements never mask a readable publication.
-            if previous is None or (
-                document.analysis_version is not None
-                and document.uploaded_at > previous.uploaded_at
+            preferred = selected.get(source.collection_id, set()) if source else set()
+            if previous is None or publication_order(document, preferred) > publication_order(
+                previous, preferred
             ):
                 chosen[key] = document
         return list(chosen.values())

@@ -66,12 +66,21 @@ export function useKnowledge(projectId: string) {
   useRealtimeQuery(projectId, 'knowledge', keys.knowledge.all(projectId), '', true, false);
   return useQuery({
     queryKey: keys.knowledge.active(projectId),
-    queryFn: () => knowledgeApi.active(projectId),
+    queryFn: async () => {
+      try {
+        return await knowledgeApi.active(projectId);
+      } catch (error) {
+        // No publication yet is a loaded empty state, not a failed request that
+        // switches back to first-load placeholders whenever it is invalidated.
+        if (isAbsent(error)) return null;
+        throw error;
+      }
+    },
     retry: false,
     // The whole snapshot, and what is drawn from it (the concept graph, its layout): read
     // again when a change or a finished run invalidates it, not each time the tab is
     // looked at again after a short while.
-    staleTime: 5 * 60_000,
+    staleTime: (query) => (query.state.data === null ? 15_000 : 5 * 60_000),
   });
 }
 
@@ -248,7 +257,7 @@ export function CanonicalKnowledgeView({
   if (knowledge.isError && !isAbsent(knowledge.error)) {
     return <LoadError error={knowledge.error} onRetry={() => void knowledge.refetch()} />;
   }
-  if (knowledge.isError || !scope) {
+  if (knowledge.isError || !scope || !knowledge.data) {
     if (!past && running) return <KnowledgeLoading running={running} />;
     if (!past && mode === 'graph')
       return (

@@ -6,13 +6,7 @@ import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import type { KnowledgeLanguage } from '../../lib/knowledge';
 import { projectsApi, type Project } from '../../lib/projects';
-import {
-  choiceOf,
-  LanguageFields,
-  languagesOf,
-  ProjectFields,
-  type LanguageChoice,
-} from './CreateProjectDialog';
+import { LanguageFields, ProjectFields } from './CreateProjectDialog';
 import { keys } from '../../lib/query-keys';
 
 /** A project's name and description, changed. */
@@ -22,10 +16,9 @@ export function EditProjectDialog({ project, onClose }: { project: Project; onCl
   const queryClient = useQueryClient();
   const [name, setName] = useState(project.name);
   const [description, setDescription] = useState(project.description);
-  const languages = project.knowledge_languages ?? ['ko'];
-  const [choice, setChoice] = useState<LanguageChoice | null>(choiceOf(languages));
+  const languages = (project.knowledge_languages ?? ['ko']) as KnowledgeLanguage[];
+  const [chosen, setChosen] = useState<KnowledgeLanguage[]>(languages);
   const base = languages[0] ?? 'ko';
-  const chosen = choice ? languagesOf(choice, base) : languages;
   const save = useMutation({
     mutationFn: () =>
       projectsApi.rename(project.id, {
@@ -62,8 +55,9 @@ export function EditProjectDialog({ project, onClose }: { project: Project; onCl
           onDescription={setDescription}
         />
         <LanguageFields
-          choice={choice}
-          onChoice={setChoice}
+          languages={chosen}
+          onLanguages={setChosen}
+          base={base}
           note={t('create.baseLocked', {
             language: tk(`languages.${base as KnowledgeLanguage}`),
           })}
@@ -77,7 +71,10 @@ export function EditProjectDialog({ project, onClose }: { project: Project; onCl
           <Button variant="ghost" onClick={onClose}>
             {t('create.cancel')}
           </Button>
-          <Button type="submit" disabled={!name.trim() || unchanged || save.isPending}>
+          <Button
+            type="submit"
+            disabled={!name.trim() || !chosen.length || unchanged || save.isPending}
+          >
             {save.isPending ? t('edit.saving') : t('edit.submit')}
           </Button>
         </div>

@@ -31,10 +31,19 @@ def candidate_view(registry, project, candidate: Candidate, snapshot) -> Candida
     ):
         return candidate
     change = MetricAdd.model_validate_json(registry.artifacts.get_json(candidate.payload_key))
-    if candidate.decision_id:
-        receipt = registry.records.get(project, "REOPEN_BASIS#" + candidate.decision_id)
+    decision_id = candidate.decision_id
+    seen = set()
+    while decision_id and decision_id not in seen:
+        seen.add(decision_id)
+        receipt = registry.records.get(project, "REOPEN_BASIS#" + decision_id)
         if receipt and receipt.data.get(candidate.id) == reopen_basis(change, snapshot):
             return candidate
+        # Compatibility with deferrals written before workflow and meaning pointers
+        # were separated. Never cross a rejection/adoption or renew an expired basis.
+        decision = registry.records.get(project, "DECISION#" + decision_id)
+        if decision is None or decision.data["action"] != "defer":
+            break
+        decision_id = decision.data.get("replaces", "")
     if metric_decision_needed(change, snapshot):
         return candidate
     current = next(m for m in snapshot.metrics if (m.table, m.name) == (change.table, change.name))

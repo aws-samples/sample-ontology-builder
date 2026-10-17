@@ -6,7 +6,11 @@ from typing import Any
 from fastapi import HTTPException
 from mcp_contract.documents import describe
 
-from application.documents.collection_store import answer_metadata
+from application.documents.collection_store import (
+    answer_metadata,
+    publication_order,
+    selected_publications,
+)
 from application.documents.document_store import load_analysis
 
 
@@ -99,6 +103,13 @@ def read(
         if not query or query.casefold() in f"{unit['path']} {unit['title']}".casefold()
     ]
     selected = units[offset : offset + limit]
+    preferred = selected_publications(head, item)
+    if (
+        not head.pending_document_ids
+        and item.id == head.pending_import
+        and item.id != head.active_import
+    ):
+        preferred.update(unit["document_id"] for unit in plan["units"])
     documents = {
         doc.id: answer_metadata(doc, state.source_knowledge)
         for doc in state.document_reads.get_many(
@@ -110,9 +121,7 @@ def read(
         available = [documents[id] for id in unit["document_ids"] if id in documents]
         if not available:
             return None
-        document = max(
-            available, key=lambda doc: (doc.analysis_version is not None, doc.uploaded_at)
-        )
+        document = max(available, key=lambda doc: publication_order(doc, preferred))
         described = describe(document.model_dump(mode="json"))
         result = {"path": unit["path"], "document_id": document.id, "document": described}
         if part == "documents":

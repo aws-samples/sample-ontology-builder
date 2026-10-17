@@ -1290,17 +1290,18 @@ class Collections:
         return self.files.view_url(found["key"], 3600, found.get("version"))
 
     def searchable(self, project: str, collection_id: str) -> list[Document]:
+        from application.documents.collection_store import VisibleDocuments
+
         head = self.head(project, collection_id)
-        ids = set(head.document_ids)
         if head.pending_import:
-            item = self.imported(project, head.pending_import)
-            if item.phase in {"analyzing", "review"}:
-                ids.update(u["document_id"] for u in self.manifest(item)["units"])
-        by_path = {}
-        for doc in sorted(self.documents.list(project), key=lambda d: d.uploaded_at):
-            if doc.id in ids and doc.status == "analyzed" and doc.source:
-                by_path[doc.source.path] = doc
-        return list(by_path.values())
+            self.imported(project, head.pending_import)
+        return [
+            doc
+            for doc in VisibleDocuments(self.documents, self.records).list(
+                project, collection_id=collection_id
+            )
+            if doc.status == "analyzed"
+        ]
 
 
 def _sha256(body) -> str:

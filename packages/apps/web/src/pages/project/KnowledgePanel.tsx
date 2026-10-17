@@ -7,6 +7,7 @@ import {
   Database,
   FileText,
   GitBranch,
+  LoaderCircle,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { TFunction } from 'i18next';
@@ -281,12 +282,8 @@ export function KnowledgePanel({
               </span>
             ) : loading ? (
               <span className="deck-loading" role="status">
+                <LoaderCircle className="spin" size={14} aria-hidden="true" />
                 {t('panel.loading')}
-                <span className="deck-placeholder" aria-hidden="true">
-                  <span />
-                  <span />
-                  <span />
-                </span>
               </span>
             ) : snapshot &&
               ((graph?.concepts.length ?? 0) > 0 ||

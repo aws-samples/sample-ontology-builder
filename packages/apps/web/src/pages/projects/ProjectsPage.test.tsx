@@ -217,9 +217,10 @@ test('a new project is in every language unless one is chosen', async () => {
   );
   await userEvent.click(await screen.findByRole('button', { name: '첫 프로젝트 만들기' }));
   const dialog = screen.getByRole('dialog', { name: '새 프로젝트' });
-  const languages = within(dialog).getByLabelText('지식 언어');
-  expect(languages).toHaveValue('all');
-  await userEvent.selectOptions(languages, 'en');
+  const languages = within(dialog).getByRole('group', { name: '지식 언어' });
+  expect(within(languages).getByRole('checkbox', { name: /전부/ })).toBeChecked();
+  await userEvent.click(within(languages).getByRole('checkbox', { name: '한국어' }));
+  await userEvent.click(within(languages).getByRole('checkbox', { name: '일본어' }));
   await userEvent.type(within(dialog).getByLabelText(/이름/), '게임 매출');
   await userEvent.click(within(dialog).getByRole('button', { name: '만들기' }));
   expect(await screen.findByText('opened')).toBeInTheDocument();

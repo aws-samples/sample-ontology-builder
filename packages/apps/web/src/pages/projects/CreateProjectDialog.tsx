@@ -19,62 +19,75 @@ const NEXT: { key: 'connect' | 'documents' | 'ask'; icon: LucideIcon }[] = [
   { key: 'ask', icon: MessageSquareText },
 ];
 
-/** The choices of a project's knowledge languages: every language, or one alone. */
-export type LanguageChoice = 'all' | KnowledgeLanguage;
-const CHOICES: { value: LanguageChoice; key: string }[] = [
-  { value: 'all', key: 'create.languageAll' },
-  { value: 'ko', key: 'create.languageKo' },
-  { value: 'en', key: 'create.languageEn' },
-  { value: 'ja', key: 'create.languageJa' },
-];
-
-/** The choice a project's languages are; none when they are some other set. */
-export function choiceOf(languages: string[]): LanguageChoice | null {
-  if (languages.length === KNOWLEDGE_LANGUAGES.length) return 'all';
-  return languages.length === 1 ? (languages[0] as KnowledgeLanguage) : null;
+/** Keep the project's existing base first when it remains selected. */
+function orderedLanguages(languages: KnowledgeLanguage[], base: KnowledgeLanguage) {
+  return [base, ...KNOWLEDGE_LANGUAGES.filter((language) => language !== base)].filter((language) =>
+    languages.includes(language),
+  );
 }
 
-/**
- * The languages a choice makes, its base first: every language keeps `base` first (the
- * one the analysis writes in, Korean for a new project); one alone is that one.
- */
-export function languagesOf(choice: LanguageChoice, base: string = 'ko'): KnowledgeLanguage[] {
-  if (choice !== 'all') return [choice];
-  const first = KNOWLEDGE_LANGUAGES.find((l) => l === base) ?? 'ko';
-  return [first, ...KNOWLEDGE_LANGUAGES.filter((l) => l !== first)];
-}
-
-/** The project's knowledge languages: the analysis writes in the first, the rest are translations. */
 export function LanguageFields({
-  choice,
-  onChoice,
+  languages,
+  onLanguages,
+  base = 'ko',
   note,
 }: {
-  choice: LanguageChoice | null;
-  onChoice: (choice: LanguageChoice) => void;
+  languages: KnowledgeLanguage[];
+  onLanguages: (languages: KnowledgeLanguage[]) => void;
+  base?: KnowledgeLanguage;
   note?: string;
 }) {
   const { t } = useTranslation('projects');
-  const id = useId();
+  const hint = useId();
+  const all = KNOWLEDGE_LANGUAGES.every((language) => languages.includes(language));
+  const labels = {
+    ko: 'create.languageKo',
+    en: 'create.languageEn',
+    ja: 'create.languageJa',
+  } as const;
   return (
-    <div className="field">
-      <label className="create-project-label" htmlFor={id}>
-        {t('create.languages')}
+    <fieldset className="project-language-fields" aria-describedby={hint}>
+      <legend className="create-project-label">{t('create.languages')}</legend>
+      <label className="project-language-all">
+        <input
+          type="checkbox"
+          checked={all}
+          ref={(element) => {
+            if (element) element.indeterminate = !all && languages.length > 0;
+          }}
+          onChange={(event) =>
+            onLanguages(
+              event.target.checked ? orderedLanguages([...KNOWLEDGE_LANGUAGES], base) : [],
+            )
+          }
+        />
+        {t('create.languageAll')}
       </label>
-      <select
-        id={id}
-        value={choice ?? ''}
-        onChange={(event) => onChoice(event.target.value as LanguageChoice)}
-      >
-        {choice === null && <option value="" disabled />}
-        {CHOICES.map(({ value, key }) => (
-          <option key={value} value={value}>
-            {t(key as 'create.languageAll')}
-          </option>
+      <div className="project-language-options">
+        {KNOWLEDGE_LANGUAGES.map((language) => (
+          <label key={language}>
+            <input
+              type="checkbox"
+              checked={languages.includes(language)}
+              onChange={(event) =>
+                onLanguages(
+                  orderedLanguages(
+                    event.target.checked
+                      ? [...languages, language]
+                      : languages.filter((value) => value !== language),
+                    base,
+                  ),
+                )
+              }
+            />
+            {t(labels[language])}
+          </label>
         ))}
-      </select>
-      <span className="field-hint">{note ?? t('create.languagesHint')}</span>
-    </div>
+      </div>
+      <span id={hint} className="field-hint">
+        {!languages.length ? t('create.languageRequired') : (note ?? t('create.languagesHint'))}
+      </span>
+    </fieldset>
   );
 }
 
@@ -136,7 +149,7 @@ export function CreateProjectDialog({ open, onClose }: { open: boolean; onClose:
   const navigate = useNavigate();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [choice, setChoice] = useState<LanguageChoice>('all');
+  const [languages, setLanguages] = useState<KnowledgeLanguage[]>([...KNOWLEDGE_LANGUAGES]);
   const create = useMutation({
     mutationFn: projectsApi.create,
     onSuccess: async (project) => {
@@ -149,17 +162,18 @@ export function CreateProjectDialog({ open, onClose }: { open: boolean; onClose:
   function close() {
     setName('');
     setDescription('');
-    setChoice('all');
+    setLanguages([...KNOWLEDGE_LANGUAGES]);
     create.reset();
     onClose();
   }
 
   function submit(event: FormEvent) {
     event.preventDefault();
+    if (!languages.length) return;
     create.mutate({
       name: name.trim(),
       description: description.trim(),
-      knowledge_languages: languagesOf(choice),
+      knowledge_languages: languages,
     });
   }
 
@@ -178,7 +192,7 @@ export function CreateProjectDialog({ open, onClose }: { open: boolean; onClose:
           onName={setName}
           onDescription={setDescription}
         />
-        <LanguageFields choice={choice} onChoice={setChoice} />
+        <LanguageFields languages={languages} onLanguages={setLanguages} />
         <section className="create-project-next" aria-label={t('create.nextTitle')}>
           <h3>{t('create.nextTitle')}</h3>
           <ol>
@@ -202,7 +216,7 @@ export function CreateProjectDialog({ open, onClose }: { open: boolean; onClose:
           <Button variant="ghost" onClick={close}>
             {t('create.cancel')}
           </Button>
-          <Button type="submit" disabled={!name.trim() || create.isPending}>
+          <Button type="submit" disabled={!name.trim() || !languages.length || create.isPending}>
             {create.isPending ? t('create.creating') : t('create.submit')}
           </Button>
         </div>
