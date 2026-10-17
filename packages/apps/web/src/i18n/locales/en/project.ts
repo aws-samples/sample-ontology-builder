@@ -233,6 +233,8 @@ export default {
     priorityDecisions: 'Priority decisions',
     allDecisions: 'View all {{count}} decisions',
     decisionBudget: 'Other sources and questions remain available.',
+    otherChecks: 'Also worth a look',
+    decisionsLoading: 'Loading decisions',
     sourceNodes: 'Source knowledge',
     loading: 'Loading knowledge summary',
     deck: {

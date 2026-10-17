@@ -52,6 +52,9 @@ test('how the knowledge grew opens the graph on its newest version', async ({ pa
 // What waits for a person is the project's independent decisions (knowledge_decisions,
 // f88fba4b): the first three named in their card, the rest a window away.
 const topDecisions = (page: Page) => page.getByRole('region', { name: '우선 결정' });
+// What is worth a look and asks no one to choose: apart from the decisions, each row its own
+// count, none added to theirs.
+const otherChecks = (page: Page) => page.getByRole('region', { name: '그 밖에 확인할 것' });
 
 test('what waits for a person is listed in its card, each opened from there', async ({ page }) => {
   await showcase(page, id, { review: true });
@@ -211,9 +214,8 @@ test('what the QuerySpec passed on opens as where the questions went and what it
 }) => {
   await showcase(page, id, { review: true });
   await page.goto(`/projects/${id}`);
-  const item = page
-    .getByRole('region', { name: /확인할 것/ })
-    .getByRole('button', { name: /^QuerySpec이 못 한 질문/ });
+  // Not a decision: worth a look, under the decisions with its own count.
+  const item = otherChecks(page).getByRole('button', { name: /^QuerySpec이 못 한 질문/ });
   await tabTo(page, item);
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'QuerySpec이 못 한 질문' });
@@ -267,8 +269,7 @@ test('waiting proposals that speak of the same thing are laid side by side, and 
     return r.fulfill({ json: {} });
   });
   await page.goto(`/projects/${id}`);
-  await page
-    .getByRole('region', { name: /확인할 것/ })
+  await otherChecks(page)
     .getByRole('button', { name: /^겹치는 검토 대기 제안/ })
     .click();
   const dialog = page.getByRole('dialog', { name: '겹치는 검토 대기 제안' });

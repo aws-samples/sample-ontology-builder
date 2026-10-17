@@ -100,6 +100,7 @@ export function KnowledgePanel({
   sourceKnowledge,
   decisions,
   onOpenDecision,
+  decisionsLoading = false,
   loading = false,
   snapshot,
   changes,
@@ -129,6 +130,8 @@ export function KnowledgePanel({
     budget_exceeded: boolean;
   };
   onOpenDecision?: (kind: string, id: string) => void;
+  /** The decisions are on their way: neither the list nor the fallback beneath is drawn. */
+  decisionsLoading?: boolean;
   loading?: boolean;
   snapshot: KnowledgeSnapshot | undefined;
   changes: ChangeSet[];
@@ -186,28 +189,33 @@ export function KnowledgePanel({
       count: recent.filter((r) => r.kind === kind && r.how === 'added').length,
     }))
     .filter((g) => g.count > 0);
-  const checks = [
-    ...(repeated > 0
-      ? [
-          {
-            label: t('panel.repeated'),
-            count: repeated,
-            open: onOpenOverlaps,
-          },
-        ]
-      : []),
-    ...(passedOn > 0 && onOpenPassedOn
-      ? [{ label: t('panel.passedOn'), count: passedOn, open: onOpenPassedOn }]
-      : []),
+  const repeatedRow = { label: t('panel.repeated'), count: repeated, open: onOpenOverlaps };
+  const passedOnRow = onOpenPassedOn
+    ? [{ label: t('panel.passedOn'), count: passedOn, open: onOpenPassedOn }]
+    : [];
+  const doubtedRow = {
+    label: t('panel.doubtedConcepts'),
+    count: doubted,
+    open: () => onOpenKnowledge({ focus: { kind: 'list', list: 'reviews' }, drill: null }),
+  };
+  // Worth a look, and not a decision (docs/automatic-knowledge-and-review-strategy.md §5–6):
+  // waiting proposals that say the same thing, questions the QuerySpec passed on, concepts
+  // in doubt. Each says its own count; none adds to the decisions'.
+  const others = [repeatedRow, ...passedOnRow, doubtedRow].filter((c) => c.count > 0);
+  // What waits, said by kind, as before the decisions: drawn only when their read failed.
+  const byKind = [
+    repeatedRow,
+    ...passedOnRow,
     // Each reviewed where it can be reviewed best: its own window, not a list in the graph.
     { label: t('panel.pendingChanges'), count: pending, open: onOpenPending },
     { label: t('panel.changedMetrics'), count: proposals, open: onOpenProposals },
-    {
-      label: t('panel.doubtedConcepts'),
-      count: doubted,
-      open: () => onOpenKnowledge({ focus: { kind: 'list', list: 'reviews' }, drill: null }),
-    },
+    doubtedRow,
   ].filter((c) => c.count > 0);
+  const decisionsFailed = !decisions && !decisionsLoading;
+  const checks = decisionsFailed ? byKind : [];
+  // While the decisions come, their place is held where a change waits that may ask one
+  // (a set waiting, a proposal); a project with none is not given a card to take away.
+  const holdDecisions = decisionsLoading && !decisions && pending + proposals > 0;
   const metrics = snapshot?.metrics.filter((m) => m.status === 'valid') ?? [];
   const latest = [...versions].sort((x, y) => y.version - x.version);
   // These counts have different units (questions, change sets, columns, concepts).
@@ -380,7 +388,44 @@ export function KnowledgePanel({
             {decisions.budget_exceeded && <p className="field-hint">{t('panel.decisionBudget')}</p>}
           </section>
         )}
-        {!decisions && checks.length > 0 && (
+        {holdDecisions && (
+          // Held in the decisions' place while they come, so nothing else is drawn there
+          // first and the card does not change its size when they arrive.
+          <section
+            className="glass deck-check"
+            aria-label={t('panel.priorityDecisions')}
+            aria-busy="true"
+          >
+            <h2 className="deck-card-head">
+              <strong>{t('panel.priorityDecisions')}</strong>
+            </h2>
+            <span className="deck-loading deck-check-loading" role="status">
+              <LoaderCircle className="spin" size={14} aria-hidden="true" />
+              {t('panel.decisionsLoading')}
+            </span>
+          </section>
+        )}
+        {!decisionsFailed && others.length > 0 && (
+          // Apart from the decisions, and smaller: what is worth a look but asks no one to
+          // choose, each opened in its own window.
+          <section className="glass deck-check deck-others" aria-label={t('panel.otherChecks')}>
+            <h2 className="deck-card-head">
+              <span>{t('panel.otherChecks')}</span>
+            </h2>
+            <ul className="deck-check-list">
+              {others.map((c) => (
+                <li key={c.label}>
+                  <button type="button" onClick={c.open}>
+                    <span title={c.label}>{c.label}</span>
+                    <strong>{c.count.toLocaleString(locale())}</strong>
+                    <ChevronRight size={14} aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {decisionsFailed && checks.length > 0 && (
           // What waits for a person, each thing named in the card and opened from it
           // directly: there is nothing to choose between them but the thing itself.
           <section className="glass deck-check" aria-labelledby="deck-check-title">
