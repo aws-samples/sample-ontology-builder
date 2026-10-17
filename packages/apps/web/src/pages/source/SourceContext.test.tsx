@@ -356,3 +356,43 @@ test('a draft whose preparation failed opens to its documents, the failed one na
   expect(screen.getAllByRole('button', { name: '자료 준비 다시 시도' })).toHaveLength(1);
   expect(screen.queryByRole('tab')).not.toBeInTheDocument();
 });
+
+test('a review of 821 terms renders, and dropping the conflicting ones saves the rest whole', async () => {
+  // A customer's specs: field names and code values two materials define differently.
+  const conflicting = Array.from({ length: 231 }, (_, i) => ({
+    ...term,
+    term: `field_${i}`,
+    meaning: `정의 ${i}\n\n다른 자료의 정의: 다른 정의 ${i}`,
+    collections: [],
+    requirement: 'definition' as const,
+  }));
+  const settled = Array.from({ length: 590 }, (_, i) => ({
+    ...term,
+    term: `term_${i}`,
+    meaning: `정의 ${i}`,
+    requirement: 'definition' as const,
+  }));
+  const view: ContextReview = {
+    ...structuredClone(initial),
+    terms: [...conflicting, ...settled],
+    term_definitions: Object.fromEntries(
+      conflicting.map((t, i) => [t.term, [`정의 ${i}`, `다른 정의 ${i}`]]),
+    ),
+  };
+  vi.spyOn(contextApi, 'get').mockResolvedValue(view);
+  const save = vi.spyOn(contextApi, 'review').mockResolvedValue(view);
+  wrap(<SourceContextReviewDialog projectId="p" draftId="context" onClose={() => {}} />);
+  await screen.findByRole('region', { name: '검토 요약' });
+  const began = performance.now();
+  await userEvent.click(screen.getByRole('tab', { name: /업무 용어/ }));
+  const removes = await screen.findAllByRole('button', { name: '용어 제외' });
+  expect(removes).toHaveLength(231);
+  // Every row is on the page: 821 rows open in well under the test's timeout.
+  expect(performance.now() - began).toBeLessThan(10_000);
+  fireEvent.click(removes[0]);
+  await userEvent.click(screen.getByRole('button', { name: '업무 용어 저장' }));
+  await waitFor(() => expect(save).toHaveBeenCalled());
+  const sent = save.mock.calls[0][2].terms!;
+  expect(sent).toHaveLength(820); // more than the 300 the API once took
+  expect(sent.some((t) => t.term === 'field_0')).toBe(false);
+}, 30_000);

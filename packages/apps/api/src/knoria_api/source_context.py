@@ -35,6 +35,9 @@ from knoria_api.projects import Repository as ProjectRepo
 router = APIRouter(prefix="/projects/{project_id}", tags=["source-context"])
 
 
+MAX_REVIEW_TERMS = 2000
+
+
 class Input(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -55,7 +58,10 @@ class ReuseContext(Input):
 
 class ReviewInput(VersionInput):
     choices: list[CollectionChoice] | None = Field(default=None, max_length=2000)
-    terms: list[TermChoice] | None = Field(default=None, max_length=300)
+    # The person's whole term list replaces the draft's (the review body is in S3, not the
+    # draft's item). A customer's three specs gave 821 terms (2026-10-17): 300 refused
+    # every save of them, the person's dropping of conflicting ones included.
+    terms: list[TermChoice] | None = Field(default=None, max_length=MAX_REVIEW_TERMS)
     accepted: list[str] | None = Field(default=None, max_length=30000)
     # Selecting all exact matches is explicit and applies to this one reviewed version.
     accept_exact: bool = False
