@@ -32,6 +32,12 @@ import { useProjectReads } from './useProjectReads';
 import { useProjectWindows } from './useProjectWindows';
 import './project.css';
 
+function retainedData<T>({ data, error }: { data: T | undefined; error: Error | null }) {
+  // Keep settled content during a transient background failure, but never retain
+  // data after the server says it is absent or the reader may no longer see it.
+  return error instanceof ApiError && [401, 403, 404].includes(error.status) ? undefined : data;
+}
+
 /**
  * The project page: the knowledge panel beside the conversation, the sources window and
  * the dialogs over them, and the steward dock around it all. What it reads, and when it
@@ -124,24 +130,27 @@ export function ProjectPage() {
     );
   }
 
-  const collectionRows = collections.data?.collections ?? [];
+  const documentData = retainedData(documents);
+  const collectionData = retainedData(collections);
+  const webData = retainedData(webSources);
+  const sourcePage = retainedData(sourceKnowledge);
+  const collectionRows = collectionData?.collections ?? [];
   const documentsReady =
-    Boolean(documents.data?.some((doc) => doc.analysis_version != null)) ||
+    Boolean(documentData?.some((doc) => doc.analysis_version != null)) ||
     collectionRows.some((c) => c.documents > 0);
   const hasDocuments =
-    Boolean(sourceKnowledge.isSuccess && sourceKnowledge.data.indexed?.documents) ||
-    Boolean(documents.data?.length) ||
+    Boolean(sourcePage?.indexed?.documents) ||
+    Boolean(documentData?.length) ||
     collectionRows.some((c) => c.documents > 0 || c.import.phase !== 'cancelled') ||
-    Boolean(webSources.data?.sources?.length);
+    Boolean(webData?.sources?.length);
   const libraryReady =
-    documents.isSuccess &&
-    [collections, webSources].every(
-      (query) => query.isSuccess || (query.isError && isAbsent(query.error)),
-    );
+    documentData !== undefined &&
+    (collectionData !== undefined || isAbsent(collections.error)) &&
+    (webData !== undefined || isAbsent(webSources.error));
   const items = summaries(
     sources.data?.sources.length,
     libraryReady
-      ? documentLibrary(documents.data, collectionRows, webSources.data?.sources ?? []).length
+      ? documentLibrary(documentData, collectionRows, webData?.sources ?? []).length
       : undefined,
     t,
   );
@@ -174,11 +183,11 @@ export function ProjectPage() {
         <div className="glass-workspace" data-arriving={arriving || undefined}>
           <div className="arrival-part" inert={arriving}>
             <KnowledgePanel
-              sourceKnowledge={sourceKnowledge.isSuccess ? sourceKnowledge.data : undefined}
+              sourceKnowledge={sourcePage}
               decisions={decisions.data?.items ? decisions.data : undefined}
               onOpenDecision={(_kind, id) => setDecisionTarget(id)}
               loading={panelLoading}
-              snapshot={knowledge.data?.snapshot}
+              snapshot={retainedData(knowledge)?.snapshot}
               changes={changes.data?.changes ?? []}
               versions={versions.data?.versions ?? []}
               sources={items}
@@ -198,10 +207,7 @@ export function ProjectPage() {
             onTrace={setAnswerTrace}
             projectId={projectId}
             enabled={(sources.data?.sources.length ?? 0) > 0 || hasDocuments}
-            documentReady={
-              documentsReady ||
-              Boolean(sourceKnowledge.isSuccess && sourceKnowledge.data.has_usable_knowledge)
-            }
+            documentReady={documentsReady || Boolean(sourcePage?.has_usable_knowledge)}
             hasDocuments={hasDocuments}
             sourceCount={sources.data?.sources.length ?? 0}
             sourcesKnown={sources.isSuccess}

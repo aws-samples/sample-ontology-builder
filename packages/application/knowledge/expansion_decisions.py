@@ -365,6 +365,10 @@ class ExpansionDecisions:
                 }
             )
             for candidate, _ in candidates:
+                if action == "defer":
+                    # Workflow history belongs to the case/decision journal. Keep the
+                    # candidate's last meaning decision (including its reopen receipt).
+                    continue
                 status = {"reject": "rejected", "separate": "separate", "reopen": "open"}.get(
                     action, candidate.status
                 )

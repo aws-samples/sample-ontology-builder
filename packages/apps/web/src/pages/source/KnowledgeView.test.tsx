@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
 import type { ColumnKnowledge, KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
-import { KnowledgeView } from './KnowledgeView';
+import { KnowledgeView, useKnowledge } from './KnowledgeView';
 import { TableDetail } from './TableDetail';
 import { sideKnowledge, knowledgePage } from '../../test-knowledge';
 import type { AnalysisRun } from '../../lib/analyses';
@@ -806,4 +806,48 @@ test('a metric left invalid by a check the engine turned away says it in the rea
       '사용 안 함: 일시 오류(엔진 부하)로 확인하지 못함: TOO_MANY_REQUESTS',
     ),
   ).toBeInTheDocument();
+});
+
+test('known empty knowledge stays empty during background invalidation and can later fill', async () => {
+  let ready = false;
+  let unblock: (() => void) | undefined;
+  let reads = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => {
+      reads++;
+      if (reads > 1)
+        await new Promise<void>((resolve) => {
+          unblock = resolve;
+        });
+      return ready
+        ? knowledgePage({ version: { version: 4 }, snapshot })
+        : Response.json({ detail: 'No knowledge yet' }, { status: 404 });
+    }),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  function CardState() {
+    const read = useKnowledge('empty-state');
+    return (
+      <output data-testid="card-state" data-loading={read.isPending}>
+        {read.data === null ? 'empty' : read.data ? 'ready' : 'unsettled'}
+      </output>
+    );
+  }
+  render(
+    <QueryClientProvider client={client}>
+      <CardState />
+    </QueryClientProvider>,
+  );
+  const state = screen.getByTestId('card-state');
+  await waitFor(() => expect(state).toHaveTextContent('empty'));
+  act(() => {
+    void client.invalidateQueries({ queryKey: keys.knowledge.active('empty-state') });
+  });
+  await waitFor(() => expect(reads).toBe(2));
+  expect(state).toHaveAttribute('data-loading', 'false');
+  expect(state).toHaveTextContent('empty');
+  ready = true;
+  await act(async () => unblock?.());
+  await waitFor(() => expect(state).toHaveTextContent('ready'));
 });

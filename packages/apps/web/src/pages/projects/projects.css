@@ -1,7 +1,7 @@
 .projects-page {
-  max-width: 1280px;
+  width: 100%;
   margin-inline: auto;
-  padding: clamp(24px, 4vw, 48px);
+  padding: clamp(24px, 4vw, 64px);
 }
 
 .page-heading {
@@ -757,4 +757,29 @@
   color: var(--ink);
   font-size: 13px;
   line-height: 1.7;
+}
+
+.project-language-fields {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.project-language-fields legend {
+  margin-bottom: 10px;
+}
+.project-language-fields label,
+.project-language-options {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.project-language-options {
+  flex-wrap: wrap;
+  gap: 12px 24px;
+}
+.project-language-fields input {
+  accent-color: var(--brand);
 }

@@ -202,3 +202,63 @@ def test_reopen_receipt_does_not_override_a_later_identical_rejection(app, clien
     refused, _ = decide(client, root, case, headers, "adopt", "reuse-old-reopen")
     assert refused.status_code == 409
     assert app.state.knowledge.active(project).version == 3
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("selected,old_pointer", [(False, False), (True, False), (True, True)])
+def test_deferral_preserves_reopen_and_can_still_publish(
+    app, client, as_user, legacy, selected, old_pointer
+):
+    project, known, root, case, headers = world(app, client, as_user, legacy)
+    reject(app, known)
+    reopened, _ = decide(client, root, case, headers, "reopen", "reopen-before-deferral")
+    assert reopened.status_code == 200
+    registry = app.state.expansion_registry
+    [candidate] = registry.candidates(project, case)[0]
+    for number in range(2):
+        deferred, _ = decide(client, root, case, headers, "defer", f"postpone-{number}", selected)
+        assert deferred.status_code == 200
+        if not old_pointer:
+            assert registry.candidate(project, candidate.id).decision_id == reopened.json()["id"]
+        elif number == 0:
+            # A saved record from the earlier writer overwrote the meaning pointer.
+            row = registry.records.get(project, "CANDIDATE#" + candidate.id)
+            registry.records.transact(
+                project,
+                {row.key: row.revision},
+                {
+                    row.key: {**row.data, "decision_id": deferred.json()["id"]},
+                },
+            )
+        shown = client.get(root + f"/review/cases/{case}", headers=headers).json()
+        assert (shown["case"]["state"], shown["candidates"][0]["status"]) == ("deferred", "open")
+        counts = client.get(root + "/decisions?include_deferred=true", headers=headers).json()
+        assert (counts["total"], counts["all_total"], counts["deferred"]) == (1, 1, 1)
+    prepared, _ = decide(client, root, case, headers, "adopt", "adopt-after-deferral")
+    assert prepared.status_code == 200, prepared.text
+    path = root + f"/review/decisions/{prepared.json()['id']}"
+    impact = client.get(path + "/impact", headers=headers)
+    assert impact.status_code == 200, impact.text
+    applied = client.post(
+        path + "/apply",
+        headers=headers,
+        json={key: impact.json()[key] for key in ("base_version", "impact_token")},
+    )
+    assert applied.status_code == 200, applied.text
+    assert (
+        load_snapshot(app.state.artifacts, app.state.knowledge.active(project))
+        .metrics[0]
+        .aggregation
+        == "avg"
+    )
+
+
+def test_deferral_does_not_extend_reopen_past_a_new_rejection(app, client, as_user):
+    _, known, root, case, headers = world(app, client, as_user)
+    reject(app, known)
+    assert decide(client, root, case, headers, "reopen", "reopen")[0].status_code == 200
+    assert decide(client, root, case, headers, "defer", "defer", True)[0].status_code == 200
+    reject(app, known)
+    assert decide(client, root, case, headers, "adopt", "adopt-stale")[0].status_code == 409
+    counts = client.get(root + "/decisions?include_deferred=true", headers=headers).json()
+    assert counts["all_total"] == 0

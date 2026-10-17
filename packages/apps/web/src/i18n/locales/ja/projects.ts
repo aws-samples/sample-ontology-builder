@@ -29,6 +29,7 @@ export default {
     languages: 'ナレッジの言語',
     languagesHint:
       '分析が名前・説明・別名を書く言語です。意味は一度だけ分析し、他の言語は同じナレッジの翻訳として持ちます。画面の言語は各自で選びます。',
+    languageRequired: '言語を1つ以上選択してください。',
     languageAll: 'すべて (韓国語・英語・日本語)',
     languageKo: '韓国語',
     languageEn: '英語',

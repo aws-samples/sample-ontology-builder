@@ -26,6 +26,7 @@ export default {
     languages: '지식 언어',
     languagesHint:
       '분석이 이름·설명·동의어를 쓰는 언어입니다. 의미는 한 번만 분석하고, 다른 언어는 같은 지식의 번역으로 둡니다. 화면 언어는 각자 정합니다.',
+    languageRequired: '언어를 하나 이상 선택하세요.',
     languageAll: '전부 (한국어·영어·일본어)',
     languageKo: '한국어',
     languageEn: '영어',

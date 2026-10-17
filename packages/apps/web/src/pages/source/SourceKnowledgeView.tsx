@@ -52,7 +52,7 @@ export function SourceKnowledgeView({
       ]
     : [];
   const projectNodes = (
-    canonical.isSuccess && !read.isError ? (canonical.data.snapshot.concepts ?? []) : []
+    canonical.isSuccess && !read.isError ? (canonical.data?.snapshot.concepts ?? []) : []
   )
     .slice(0, 24)
     .map((concept) => ({

@@ -6,6 +6,7 @@ import random
 import time
 from typing import Any
 
+from application.documents.collection_store import selected_publications
 from application.documents.document_store import document_prefix, load_analysis, load_segment
 from application.knowledge.expansion_store import ExpansionConflict, ExpansionRepository
 from core.documents.model import Document, DocumentAnalysis, Segment
@@ -513,9 +514,24 @@ class SourceKnowledgeStore:
         )
         documents = {doc.id: doc for doc in self.documents.get_many(project, ids)}
         result_nodes, result_edges, source_revisions = [], [], []
+        selections: dict[str, set[str]] = {}
         next_after, next_page = following, 0
         for entry in entries:
             candidates = [entry.data, entry.data.get("previous")]
+            collection_id = entry.data.get("collection_id", "")
+            if collection_id and (head := heads.get(collection_id)):
+                if collection_id not in selections:
+                    imported = (
+                        self.collections.get_import(project, head.pending_import)
+                        if head.pending_import
+                        else None
+                    )
+                    selections[collection_id] = selected_publications(head, imported)
+                preferred = selections[collection_id]
+                candidates.sort(
+                    key=lambda value: bool(value and value["document_id"] in preferred),
+                    reverse=True,
+                )
             data = next(
                 (
                     value

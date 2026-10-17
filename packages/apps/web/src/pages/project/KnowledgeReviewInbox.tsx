@@ -79,29 +79,31 @@ export function KnowledgeReviewInbox({
       <div className="knowledge-review-toolbar">
         <EvidenceReview projectId={projectId} canEdit={canEdit} />
         {canEdit && <KnowledgeReviewTools projectId={projectId} />}
+        <div className="knowledge-review-filters">
+          <label className="knowledge-review-filter">
+            <input
+              type="checkbox"
+              checked={showResolved}
+              onChange={(event) => {
+                setShowResolved(event.target.checked);
+                setAfter('');
+              }}
+            />
+            {t('registry.showResolved')}
+          </label>
+          <label className="knowledge-review-filter">
+            <input
+              type="checkbox"
+              checked={showObservations}
+              onChange={(event) => {
+                setShowObservations(event.target.checked);
+                setAfter('');
+              }}
+            />
+            {t('registry.showObservations')}
+          </label>
+        </div>
       </div>
-      <label className="knowledge-review-filter">
-        <input
-          type="checkbox"
-          checked={showResolved}
-          onChange={(event) => {
-            setShowResolved(event.target.checked);
-            setAfter('');
-          }}
-        />
-        {t('registry.showResolved')}
-      </label>
-      <label className="knowledge-review-filter">
-        <input
-          type="checkbox"
-          checked={showObservations}
-          onChange={(event) => {
-            setShowObservations(event.target.checked);
-            setAfter('');
-          }}
-        />
-        {t('registry.showObservations')}
-      </label>
       <div className="knowledge-review-workspace">
         <div className="knowledge-review-list-panel">
           {list.isPending && <DocumentLoading label={t('registry.loading')} />}

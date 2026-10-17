@@ -317,3 +317,16 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+.knowledge-review-toolbar > .knowledge-review-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  margin-inline-start: auto;
+}
+
+.knowledge-review-filters .knowledge-review-filter {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}

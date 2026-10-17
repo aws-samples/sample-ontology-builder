@@ -29,6 +29,7 @@ export default {
     languages: 'Knowledge languages',
     languagesHint:
       'The languages the analysis writes names, descriptions and synonyms in. The meaning is analysed once; the other languages are translations of the same knowledge. Each person picks their own screen language.',
+    languageRequired: 'Select at least one language.',
     languageAll: 'All (Korean, English, Japanese)',
     languageKo: 'Korean',
     languageEn: 'English',
