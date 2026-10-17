@@ -38,6 +38,9 @@ class Upload(BaseModel):
     json_source_version: str = ""
     json_source_etag: str = ""
     json_owner: str = ""
+    # Its preparation's input bound, when not JsonLimits' default (0): set by an operator's
+    # attach alone (file_attach.OPERATOR_LIMITS), never by a browser's upload.
+    json_input_bytes: int = 0
 
 
 class ObjectVersion(BaseModel):

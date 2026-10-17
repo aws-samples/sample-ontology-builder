@@ -978,6 +978,37 @@ def _source_probe_inventory(event: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _file_attach(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (knoria_ops file-import attach): one collection of the copies bucket's
+    files composed in order into one upload of the project (application.projects.
+    file_attach), its input bound the operator's; prepared and imported as any upload then.
+    Names and sizes said, no record read."""
+    from adapters.warehouse.file_attach import S3Composer
+    from application.projects.file_attach import (
+        OPERATOR_LIMITS,
+        AttachRequest,
+        ComposeFailed,
+        attach,
+    )
+
+    settings = get_settings()
+    request = AttachRequest.model_validate({"name": event["name"], "pieces": event["pieces"]})
+    if any(p.bucket != settings.copies_bucket for p in request.pieces):
+        return {"failed": "a collection is composed from the copies bucket alone"}
+    try:
+        upload = attach(
+            DynamoUploadRepository(settings.table_name),
+            S3Composer(settings.datalake_bucket),
+            event["project_id"],
+            request,
+            event["created_by"],
+            OPERATOR_LIMITS,
+        )
+    except ComposeFailed as error:
+        return {"failed": str(error)[:1000]}
+    return {"upload_id": upload.id, "key": upload.key, "size": upload.size}
+
+
 def _copy_manifest(event: dict[str, Any]) -> dict[str, Any]:
     """Operators only (knoria_ops warehouse-copy): every object a source's tables hold, as
     the engine reads them, listed with the customer's session and written as the import's
@@ -1255,6 +1286,7 @@ ACTIONS = {
     "csv_finalize": lambda: _csv_import().finalize,
     "csv_fail": lambda: _csv_import().fail,
     "json_prepare": lambda: _json_preparation().run,
+    "file_attach": lambda: _file_attach,
     "context_prepare": lambda: _context_prepare,
     "context_apply": lambda: _context_apply,
     "context_fail": lambda: _context_fail,

@@ -1,6 +1,5 @@
 """CSV sources: upload files, preview them as tables, import, add and remove tables."""
 
-import logging
 import re
 import uuid
 from datetime import UTC, datetime
@@ -9,10 +8,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, StringConstraints
 
-from application.analysis.deadlines import START_FAILED, failed_import
 from application.projects.access import Role, require
 from application.projects.csv_import import CsvImportStarter, CsvUploadRepository, glue_database_for
 from application.projects.csv_warehouse import PREVIEW_BYTES, CsvWarehouse, Upload
+from application.projects.file_sources import TableChoice, csv_tables, start_import, upload_of
 from application.projects.source_store import (
     CaptureSummary,
     CsvConfig,
@@ -34,8 +33,6 @@ UPLOAD_URL_TTL_S = 3600
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 FileName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
-
-log = logging.getLogger(__name__)
 
 
 class UploadRequest(BaseModel):
@@ -134,13 +131,6 @@ def create_uploads(
     return UploadTickets(uploads=tickets)
 
 
-def _upload_or_404(uploads: CsvUploadRepository, project_id: str, upload_id: str) -> Upload:
-    upload = uploads.get(project_id, upload_id)
-    if upload is None:
-        raise HTTPException(404, "업로드를 찾을 수 없습니다.")
-    return upload
-
-
 @router.post("/csv-uploads/{upload_id}/preview")
 def preview_upload(
     request: Request,
@@ -152,7 +142,7 @@ def preview_upload(
     warehouse: Warehouse,
 ) -> PreviewResponse:
     require(projects, project_id, principal.sub, Role.EDITOR)
-    upload = _upload_or_404(uploads, project_id, upload_id)
+    upload = upload_of(uploads, project_id, upload_id)
     size = warehouse.size_of(upload.key)
     if not size:
         raise HTTPException(409, "파일이 아직 업로드되지 않았습니다.")
@@ -186,29 +176,9 @@ def preview_upload(
 def _tables(
     uploads: CsvUploadRepository, project_id: str, inputs: list[TableInput], taken: set[str]
 ) -> list[CsvTable]:
-    tables: list[CsvTable] = []
-    for item in inputs:
-        upload = _upload_or_404(uploads, project_id, item.upload_id)
-        if upload.json_status:
-            raise HTTPException(409, "JSON 파일에는 확인한 변환 계획이 필요합니다.")
-        if not upload.encoding:
-            raise HTTPException(409, f"{upload.file_name}: 미리보기를 먼저 확인해 주세요.")
-        name = item.spec.table_name
-        if name in taken:
-            raise HTTPException(409, f"테이블 이름 {name}이(가) 이미 있습니다.")
-        taken.add(name)
-        tables.append(
-            CsvTable(
-                table_name=name,
-                upload_id=upload.id,
-                file_name=upload.file_name,
-                spec=item.spec,
-                encoding=upload.encoding,
-                delimiter=upload.delimiter,
-                status="importing",
-            )
-        )
-    return tables
+    return csv_tables(
+        uploads, project_id, [TableChoice.model_validate(i.model_dump()) for i in inputs], taken
+    )
 
 
 @router.post("/csv-sources", status_code=201)
@@ -257,30 +227,7 @@ def create_csv_source(
         updated_at=now,
         created_by=principal.username,
     )
-    return _start(sources, starter, source, new=True)
-
-
-def _start(
-    sources: SourceRepository, starter: CsvImportStarter, source: Source, *, new: bool = False
-) -> Source:
-    """`source`, importing, stored and its import started; failed when it cannot start,
-    not left importing (every change to it would wait)."""
-    if new:
-        from application.projects.source_store import SourceExists
-
-        try:
-            sources.put_new(source)
-        except SourceExists:
-            return source_or_404(sources, source.project_id, source.id)
-    else:
-        sources.put(source)
-    try:
-        starter.start(source)
-    except Exception:
-        log.exception("csv import failed to start")
-        sources.put(failed_import(source, START_FAILED))
-        raise
-    return sources.get(source.project_id, source.id) or source
+    return start_import(sources, starter, source, new=True)
 
 
 def _csv_source(
@@ -320,7 +267,7 @@ def add_tables(
     )
     if isinstance(updated.config, FileConfig):
         updated.config = updated.config.model_copy(update={"import_id": uuid.uuid4().hex})
-    return _start(sources, starter, updated)
+    return start_import(sources, starter, updated)
 
 
 @router.post("/sources/{source_id}/csv-tables/retry", status_code=202)
@@ -356,7 +303,7 @@ def retry_tables(
     )
     if isinstance(updated.config, FileConfig):
         updated.config = updated.config.model_copy(update={"import_id": uuid.uuid4().hex})
-    return _start(sources, starter, updated)
+    return start_import(sources, starter, updated)
 
 
 @router.delete("/sources/{source_id}/csv-tables/{table_name}")

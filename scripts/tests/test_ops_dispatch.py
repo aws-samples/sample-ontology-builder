@@ -41,6 +41,7 @@ RUNS = {
     "discard": ("versions", "decide_version"),
     "inventory": ("copying", "inventory"),
     "warehouse-copy": ("copying", "copy_step"),
+    "file-import": ("files", "file_import"),
     "live-env": ("stack", "live_env"),
     "cost": ("stack", "question_cost"),
     "csp-reports": ("stack", "csp_reports"),
