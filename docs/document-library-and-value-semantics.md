@@ -122,4 +122,4 @@ mise exec -- uv run python scripts/value_semantics_revalidate.py \
 ‘분석 지식 보기’는 그래프를 열고, ‘판단할 사항’은 실제 결정만 읽는다. 기존 정의 목록 API는
 이미 열어 둔 구버전 검토의 호환성을 위해 남긴다. 수동 공통 기준 검토에는 모드 전환을
 요구하지 않으며, 별도의 제한 자동화 설정은 기존 검증과 활성화 조건을 유지한다.
-자세한 구조와 이전 절차는 `automatic-knowledge-implementation.md`를 따른다.
+자세한 구조와 테스트 자료 재등록 방식은 `automatic-knowledge-implementation.md`를 따른다.
