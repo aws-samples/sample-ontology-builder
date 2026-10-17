@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import './ui.css';
 
@@ -23,6 +23,7 @@ export function Dialog({
 }) {
   const { t } = useTranslation();
   const ref = useRef<HTMLDialogElement>(null);
+  const leaving = useRef(false);
 
   useEffect(() => {
     const dialog = ref.current;
@@ -30,6 +31,21 @@ export function Dialog({
     if (open && !dialog.open) dialog.showModal();
     if (!open && dialog.open) dialog.close();
   }, [open]);
+  // A dialog drawn only while it is open is closed by taking it out of the page, and a
+  // modal removed open gives the focus to <body>. Closed first, before React removes it,
+  // the platform gives the focus back to what had it when it opened, as an `open` of
+  // false does (a window that opens the next one and closes itself leaves that one's
+  // closing the same place to go back to). A layout effect's cleanup runs while the
+  // dialog is still in the page; its `close` event, a task later, is no one's to answer.
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    leaving.current = false;
+    return () => {
+      if (!dialog?.open) return;
+      leaving.current = true;
+      dialog.close();
+    };
+  }, []);
 
   return (
     <dialog
@@ -42,7 +58,8 @@ export function Dialog({
       // later: one that finds the dialog open is an old closing's, the dialog opened again
       // since (closed, then the gear's Enter at once), and would close it as it opens.
       onClose={(event) => {
-        if (event.target === event.currentTarget && !event.currentTarget.open) onClose();
+        if (event.target === event.currentTarget && !event.currentTarget.open && !leaving.current)
+          onClose();
       }}
     >
       <header className="dialog-header">

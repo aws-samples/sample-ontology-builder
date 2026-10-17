@@ -76,3 +76,71 @@ test('a close event that arrives after the dialog was opened again leaves it ope
     HTMLDialogElement.prototype.close = close;
   }
 });
+
+test('a window drawn only while open, opening the next and closing itself, leaves that one the way back', async () => {
+  // As the browser does: showModal keeps what had the focus, close gives it back. A modal
+  // taken out of the page while open gives back nothing (the focus falls to <body>).
+  const showModal = HTMLDialogElement.prototype.showModal;
+  const close = HTMLDialogElement.prototype.close;
+  const before = new WeakMap<HTMLDialogElement, Element | null>();
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+    before.set(this, document.activeElement);
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+    this.open = false;
+    (before.get(this) as HTMLElement | null)?.focus();
+    this.dispatchEvent(new Event('close'));
+  };
+  const closed = vi.fn();
+  function Chain() {
+    const [first, setFirst] = useState(false);
+    const [next, setNext] = useState(false);
+    return (
+      <>
+        <button type="button" onClick={() => setFirst(true)}>
+          결정 보기
+        </button>
+        {first && (
+          <Dialog
+            open
+            title="전체 결정"
+            onClose={() => {
+              closed();
+              setFirst(false);
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setFirst(false);
+                setNext(true);
+              }}
+            >
+              검토
+            </button>
+          </Dialog>
+        )}
+        <Dialog open={next} title="검토 대기 제안" onClose={() => setNext(false)}>
+          <p>안</p>
+        </Dialog>
+      </>
+    );
+  }
+  try {
+    render(<Chain />);
+    const opener = screen.getByRole('button', { name: '결정 보기' });
+    opener.focus();
+    await userEvent.click(opener);
+    await userEvent.click(screen.getByRole('button', { name: '검토' }));
+    // Its own closing, as it left the page, is not answered as a person's closing.
+    expect(closed).not.toHaveBeenCalled();
+    const next = screen.getByRole('dialog', { name: '검토 대기 제안' });
+    expect(next).toHaveProperty('open', true);
+    act(() => next.close());
+    expect(opener).toHaveFocus();
+  } finally {
+    HTMLDialogElement.prototype.showModal = showModal;
+    HTMLDialogElement.prototype.close = close;
+  }
+});
