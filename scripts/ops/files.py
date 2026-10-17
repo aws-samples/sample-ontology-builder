@@ -136,6 +136,9 @@ def attach(args: argparse.Namespace, settings: Any) -> int:
             started = datetime.now(UTC)
             begin_preparation(uploads, preparer, upload, upload.size)
             kept["prepare_started"] = started.isoformat()
+            with lock:
+                state[name] = kept
+                _save(args.state, state)
         waited = 0
         while waited < WATCH_SECONDS:
             upload = uploads.get(args.project_id, kept["upload_id"])
@@ -153,7 +156,7 @@ def attach(args: argparse.Namespace, settings: Any) -> int:
                 ).total_seconds()
             )
         if "prepare_started" in kept:
-            kept |= _report(kept["prepare_started"])
+            kept |= _report(settings.json_function_name, kept["prepare_started"])
         if upload.json_status == "ready":
             manifest = manifest_of(artifacts, upload)
             kept |= {"records": manifest.records, "bytes_read": manifest.bytes_read,
@@ -174,17 +177,16 @@ def attach(args: argparse.Namespace, settings: Any) -> int:
     return 0 if all(results) else 1
 
 
-def _report(since: str) -> dict[str, Any]:
+def _report(function: str, since: str) -> dict[str, Any]:
     """The JSON worker's Lambda REPORT line logged since `since` (its last): duration and
     peak memory, the measures a preparation's size is judged by. One at a time, it is that
     preparation's; found none, nothing."""
     import re
 
-    from knoria_ops import deployed_log_group
-
     time.sleep(10)  # the line lands after the invocation ends
+    logging = boto3.client("lambda").get_function_configuration(FunctionName=function)
     events = boto3.client("logs").filter_log_events(
-        logGroupName=deployed_log_group("JsonPrepareWorkerLogs"),
+        logGroupName=logging["LoggingConfig"]["LogGroup"],
         startTime=int(datetime.fromisoformat(since).timestamp() * 1000) - 5000,
         filterPattern='"REPORT RequestId"',
     )["events"]
