@@ -32,6 +32,17 @@ export function NoValueBatchReview({
   const [groupKey, setGroupKey] = useState('');
   const [picked, setPicked] = useState<Record<string, string>>({});
   const groups = noValueGroups(decisions);
+  const groupCount = groups.length;
+  const count = groups.reduce((sum, group) => sum + group.items.length, 0);
+  const custom = new Map<string, (typeof groups)[number]>();
+  for (const group of groups)
+    for (const item of group.items) {
+      const key = `explicit-scope:${item.proposal.table.source_id}`;
+      const scope = custom.get(key) ?? { key, source: t('batch.explicitScope'), items: [] };
+      scope.items.push(item);
+      custom.set(key, scope);
+    }
+  groups.push(...[...custom.values()].filter((group) => group.items.length > 1));
   if (!groups.length) return null;
   const group = groups.find((g) => g.key === groupKey) ?? groups[0];
   const queued = (d: ReviewDecision) => {
@@ -46,13 +57,53 @@ export function NoValueBatchReview({
     (d) => !queued(d) && picked[d.id] === proposalFingerprint(d.proposal),
   );
   const conflict = chosen.some((d) => sourceConflict(d.proposal));
-  const count = groups.reduce((sum, g) => sum + g.items.length, 0);
   const decide = (accept: boolean) => {
     if (!draft || !chosen.length || (accept && conflict)) return;
     draft.begin(snapshot.version);
+    const rule = crypto.randomUUID();
     for (const decision of chosen) {
+      const { table, column } = decision.proposal;
+      const value = column.proposed_no_value_marker;
+      if (
+        !accept &&
+        draft.changes.some(
+          (change) =>
+            change.kind === 'column.update' &&
+            change.table === table.id &&
+            change.column === column.name &&
+            change.value_decision?.value === value &&
+            change.value_decision.meaning === 'missing',
+        )
+      ) {
+        draft.removeDecision(`meaning:${table.id}.${column.name}:${value}`);
+      }
       const choices = proposalChoices(decision.proposal);
       draft.add(accept ? choices.accept : choices.reject, proposalFingerprint(decision.proposal));
+      if (accept) {
+        const resolution = column.value_resolutions?.find((item) => item.value === value);
+        if (value != null && resolution)
+          draft.add({
+            kind: 'column.update',
+            table: table.id,
+            column: column.name,
+            value_decision: {
+              project_id: snapshot.project_id,
+              value,
+              meaning: 'missing',
+              basis: resolution.basis,
+              rule_id: resolution.rule_id || `${rule}:${column.type}:${value}`,
+              members: chosen
+                .filter(
+                  (item) =>
+                    item.proposal.table.source_id === table.source_id &&
+                    item.proposal.column.type === column.type &&
+                    item.proposal.column.proposed_no_value_marker === value,
+                )
+                .map((item) => `${item.proposal.table.id}.${item.proposal.column.name}`),
+              evidence: column.source_description || group.source,
+            },
+          });
+      }
     }
     setPicked({});
   };
@@ -60,7 +111,7 @@ export function NoValueBatchReview({
     <>
       <Button variant="secondary" className="no-value-batch-open" onClick={() => setOpen(true)}>
         <Layers3 size={14} aria-hidden="true" />
-        {t('batch.open', { groups: groups.length, count })}
+        {t('batch.open', { groups: groupCount, count })}
       </Button>
       <Dialog
         open={open}

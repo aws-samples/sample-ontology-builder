@@ -8,10 +8,9 @@ instance of the ontology, deterministically:
   holds for that concept, or a code's name in its code list (a product's name is the
   name of its product code). It gets the database instance's IRI.
 - term: a term of the project names it, and the term points at that value.
-- document: nothing matched. The instance is named by its concept and normalized
-  name, so the same thing named the same way in two documents is one instance; any
-  other sameness (a person's judgement, an alias) is a merge for review, never a
-  silent guess.
+- document: nothing matched. The publishing pipeline supplies the document ID, so
+  the normalized name identifies an instance only within that document. The optional
+  legacy name helper is retained for old readers, never for new global name merging.
 
 Two or more matches are not guessed between: they are candidates, left unlinked.
 """
@@ -42,8 +41,12 @@ def normalized(text: str) -> str:
     return re.sub(r"[\s\-_·.,()\[\]'\"]+", "", text)
 
 
-def document_entity_iri(project_id: str, concept: str, name: str) -> str:
-    return f"urn:knoria:{project_id}:named/{quote(concept, safe='-_')}/{quote(normalized(name))}"
+def document_entity_iri(project_id: str, concept: str, name: str, document_id: str = "") -> str:
+    scope = f"document/{quote(document_id, safe='-_')}/" if document_id else ""
+    return (
+        f"urn:knoria:{project_id}:{scope}named/"
+        f"{quote(concept, safe='-_')}/{quote(normalized(name))}"
+    )
 
 
 def _names(entity: DocumentEntity) -> set[str]:
@@ -150,7 +153,7 @@ def instance_names(snapshot: KnowledgeSnapshot) -> dict[str, dict[str, set[tuple
     return found
 
 
-def link(entity: DocumentEntity, project_id: str, names) -> EntityLink:
+def link(entity: DocumentEntity, project_id: str, names, document_id: str = "") -> EntityLink:
     known = names.get(entity.concept, {})
     said = [*words(entity), *(a.value for a in entity.attributes)]
     found: dict[str, str] = {}
@@ -174,9 +177,9 @@ def link(entity: DocumentEntity, project_id: str, names) -> EntityLink:
         )
     candidates = list(matches)
     return EntityLink(
-        iri=document_entity_iri(project_id, entity.concept, entity.name),
+        iri=document_entity_iri(project_id, entity.concept, entity.name, document_id),
         by="document",
-        reason="데이터베이스·용어에서 같은 개체를 찾지 못해 이 개념의 같은 이름으로 식별"
+        reason="확인된 매핑이 없어 이 문서 안에서 식별"
         if not candidates
         else f"후보가 {len(candidates)}개라 고르지 않음",
         candidates=candidates,
@@ -188,6 +191,8 @@ def resolve(
     snapshot: KnowledgeSnapshot | None,
     project_id: str,
     run: Callable[[Lookup], QueryResult] | None = None,
+    *,
+    document_id: str = "",
 ) -> Validated:
     """`run` answers a lookup in the database; without it only the knowledge is used."""
     merged = merge_within(parts)
@@ -210,7 +215,8 @@ def resolve(
     return merged.model_copy(
         update={
             "entities": [
-                e.model_copy(update={"link": link(e, project_id, names)}) for e in merged.entities
+                e.model_copy(update={"link": link(e, project_id, names, document_id)})
+                for e in merged.entities
             ],
             "rejected": [*merged.rejected, *problems],
         }

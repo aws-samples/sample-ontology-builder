@@ -125,10 +125,70 @@ class VisibleDocuments:
     def __getattr__(self, name: str) -> Any:
         return getattr(self.documents, name)
 
+    def get(self, project_id: str, document_id: str):
+        document = self.documents.get(project_id, document_id)
+        if document is None:
+            return None
+        if document.source:
+            head = self.collections.get(project_id, document.source.collection_id)
+            if head is None:
+                return None
+            active = document.id in head.document_ids
+            pending = (
+                document.analysis_version is not None
+                and head.pending_import == document.source.import_id
+                and (item := self.collections.get_import(project_id, head.pending_import))
+                and item.phase in {"analyzing", "review"}
+            )
+            if not active and not pending:
+                return None
+        if document.previous_publication:
+            return document.model_copy(
+                update={
+                    **document.previous_publication.model_dump(),
+                    "sha256": document.previous_publication.sha256,
+                    "file_version": document.previous_publication.file_version,
+                    "status": "analyzed",
+                }
+            )
+        return document
+
     def list(self, project_id: str, *, standalone: bool = False) -> builtins.list[Document]:
-        active = {id for head in self.collections.list(project_id) for id in head.document_ids}
-        return [
-            d
-            for d in self.documents.list(project_id, standalone=standalone)
-            if not d.source or d.id in active
-        ]
+        heads = self.collections.list(project_id)
+        active = {id for head in heads for id in head.document_ids}
+        pending = {
+            head.pending_import
+            for head in heads
+            if head.pending_import
+            and (item := self.collections.get_import(project_id, head.pending_import))
+            and item.phase in {"analyzing", "review"}
+        }
+        chosen = {}
+        for document in self.documents.list(project_id, standalone=standalone):
+            source = document.source
+            if (
+                source
+                and document.id not in active
+                and not (source.import_id in pending and document.analysis_version is not None)
+            ):
+                continue
+            publication = document.previous_publication
+            if publication:
+                document = document.model_copy(
+                    update={
+                        **publication.model_dump(),
+                        "sha256": publication.sha256,
+                        "file_version": publication.file_version,
+                        "status": "analyzed",
+                    }
+                )
+            key = (source.collection_id, source.path) if source else ("", document.id)
+            previous = chosen.get(key)
+            # A completed replacement page supersedes its previous page; incomplete
+            # replacements never mask a readable publication.
+            if previous is None or (
+                document.analysis_version is not None
+                and document.uploaded_at > previous.uploaded_at
+            ):
+                chosen[key] = document
+        return list(chosen.values())

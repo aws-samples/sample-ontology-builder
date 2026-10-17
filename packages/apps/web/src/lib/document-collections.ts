@@ -169,7 +169,7 @@ export const collectionApi = {
     }),
   proposals: (p: string, id: string, offset: number, includeResolved = false) =>
     request<ProposalPage>(
-      `${imported(p, id)}?part=proposals&offset=${offset}&include_resolved=${includeResolved}`,
+      `${imported(p, id)}?part=proposals&review=decisions&offset=${offset}&include_resolved=${includeResolved}`,
     ),
   proposalSources: (
     p: string,

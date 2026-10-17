@@ -30,6 +30,7 @@ import { useSpecular } from '../../components/Glass';
 import { TracedGraphGlance } from './GraphGlance';
 import { GrowthStrands } from './GrowthStrands';
 import './deck.css';
+import type { SourceGraphPage } from '../../lib/source-knowledge';
 
 /** The kinds of source: where the knowledge comes from. */
 export type SourceKind = 'databases' | 'documents' | 'apis';
@@ -95,6 +96,9 @@ export function displayValue(value: SourceSummary['value']) {
  * it grew.
  */
 export function KnowledgePanel({
+  sourceKnowledge,
+  decisions,
+  onOpenDecision,
   loading = false,
   snapshot,
   changes,
@@ -110,6 +114,20 @@ export function KnowledgePanel({
   onOpenProposals,
   onOpenOverlaps,
 }: {
+  sourceKnowledge?: SourceGraphPage;
+  decisions?: {
+    items: {
+      id: string;
+      title: string;
+      reason: string;
+      members: string[];
+      kind: string;
+      impact: string;
+    }[];
+    total: number;
+    budget_exceeded: boolean;
+  };
+  onOpenDecision?: (kind: string, id: string) => void;
   loading?: boolean;
   snapshot: KnowledgeSnapshot | undefined;
   changes: ChangeSet[];
@@ -193,7 +211,7 @@ export function KnowledgePanel({
   const latest = [...versions].sort((x, y) => y.version - x.version);
   // These counts have different units (questions, change sets, columns, concepts).
   // Show categories rather than presenting their sum as independent problems.
-  const toCheck = checks.length;
+  const toCheck = decisions?.total ?? checks.length;
 
   return (
     <aside
@@ -213,11 +231,16 @@ export function KnowledgePanel({
         <GitBranch size={16} aria-hidden="true" />
         <strong>{t('panel.knowledge')}</strong>
         <span>
-          {t('panel.counts', {
-            concepts: graph?.concepts.length ?? 0,
-            metrics: metrics.length,
-            terms: snapshot?.terms?.length ?? 0,
-          })}
+          {sourceKnowledge?.indexed?.nodes
+            ? t('panel.sourceCounts', {
+                nodes: sourceKnowledge.indexed.nodes,
+                edges: sourceKnowledge.indexed.edges,
+              })
+            : t('panel.counts', {
+                concepts: graph?.concepts.length ?? 0,
+                metrics: metrics.length,
+                terms: snapshot?.terms?.length ?? 0,
+              })}
         </span>
         {toCheck > 0 && (
           <span className="deck-count" data-tone="warning">
@@ -233,8 +256,8 @@ export function KnowledgePanel({
           className="glass glass-card drill-card"
           data-refract=""
           aria-label={t('panel.openGraph')}
-          disabled={loading}
-          aria-busy={loading}
+          disabled={loading && !sourceKnowledge?.has_usable_knowledge}
+          aria-busy={loading && !sourceKnowledge?.has_usable_knowledge}
           aria-describedby="deck-knowledge-gist"
           onPointerMove={specular}
           onClick={() => onOpenKnowledge()}
@@ -250,7 +273,13 @@ export function KnowledgePanel({
               </span>
               <ArrowUpRight size={16} aria-hidden="true" />
             </span>
-            {loading ? (
+            {sourceKnowledge?.has_usable_knowledge && sourceKnowledge.indexed.nodes > 0 ? (
+              <span className="deck-figures">
+                <Figure value={sourceKnowledge.indexed.nodes} label={t('panel.sourceNodes')} />
+                <Figure value={sourceKnowledge.indexed.edges} label={t('panel.deck.relations')} />
+                <Figure value={sourceKnowledge.indexed.documents} label={t('panel.sourceUnits')} />
+              </span>
+            ) : loading ? (
               <span className="deck-loading" role="status">
                 {t('panel.loading')}
                 <span className="deck-placeholder" aria-hidden="true">
@@ -329,7 +358,32 @@ export function KnowledgePanel({
           </span>
         </button>
 
-        {checks.length > 0 && (
+        {decisions && decisions.total > 0 && (
+          <section className="glass deck-check" aria-label={t('panel.priorityDecisions')}>
+            <h2 className="deck-card-head">
+              <strong>{t('panel.priorityDecisions')}</strong>
+            </h2>
+            <ul className="deck-check-list">
+              {decisions.items.slice(0, 3).map((decision) => (
+                <li key={decision.id}>
+                  <button type="button" onClick={() => onOpenDecision?.('all', decision.id)}>
+                    <span title={decision.reason}>{decision.title}</span>
+                    <ChevronRight size={14} aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              className="knowledge-version-changes"
+              onClick={() => onOpenDecision?.('all', '')}
+            >
+              {t('panel.allDecisions', { count: decisions.total })}
+            </button>
+            {decisions.budget_exceeded && <p className="field-hint">{t('panel.decisionBudget')}</p>}
+          </section>
+        )}
+        {!decisions && checks.length > 0 && (
           // What waits for a person, each thing named in the card and opened from it
           // directly: there is nothing to choose between them but the thing itself.
           <section className="glass deck-check" aria-labelledby="deck-check-title">

@@ -358,7 +358,8 @@ def build_server(api: Api, *, wait_s: float = ANSWER_WAIT_S, **options: Any) -> 
         limit: Limit = 10,
     ) -> dict[str, Any]:
         """Read document-derived definitions/rules/facts, entities or relations with their evidence.
-        These are source assertions; pending class/relation proposals are labeled separately."""
+        These are source assertions, usable without adopting a project-wide definition.
+        A known relation type does not certify the truth of each individual assertion."""
         return await documents.knowledge(api, project_id, document_id, kind, offset, limit)
 
     @server.tool(annotations=READ)

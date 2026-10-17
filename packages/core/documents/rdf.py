@@ -2,9 +2,9 @@
 
 Entities are the ontology's instances (the database's IRI when resolved to one),
 typed by their concept. Each mention, relation and statement points at the segment
-and the words it rests on. A relation of a type still waiting for review is written
-too, its assertion marked `proposed`: the ontology declares the property only once it
-is approved, so the graph need not be rebuilt when it is.
+and the words it rests on. Unknown concepts and relation types use document-scoped IRIs.
+The compatibility status records whether a relation type is known, not whether the
+individual assertion has been verified; source assertions remain usable independently.
 """
 
 from urllib.parse import quote
@@ -56,9 +56,23 @@ def document_graph(
 
     iri = {}
     for entity in analysis.entities:
-        node = URIRef(entity.link.iri) if entity.link.iri else URIRef(f"{doc}/entity/{entity.id}")
+        # Legacy "document" links used names across documents. Only explicit
+        # key/code/term resolution is a mapping beyond this source's boundary.
+        node = (
+            URIRef(entity.link.iri)
+            if entity.link.iri
+            and entity.link.by in {"key", "code", "term"}
+            and not entity.link.model_read
+            and entity.link.iri.startswith(f"urn:knoria:{project}:")
+            else URIRef(f"{doc}/entity/{entity.id}")
+        )
         iri[entity.id] = node
-        g.add((node, RDF.type, concept_iri(project, entity.concept)))
+        concept = (
+            URIRef(f"{doc}/concept/{quote(entity.concept, safe='-_')}")
+            if entity.proposed_concept
+            else concept_iri(project, entity.concept)
+        )
+        g.add((node, RDF.type, concept))
         g.add((node, RDFS.label, Literal(entity.name)))
         for alias in entity.aliases:
             g.add((node, SKOS.altLabel, Literal(alias)))
@@ -79,7 +93,11 @@ def document_graph(
             g.add((at, KN.inDocument, doc))
             evidence(at, attribute.evidence)
     for relation in analysis.relations:
-        predicate = relation_type_property(project, relation.predicate)
+        predicate = (
+            URIRef(f"{doc}/relation/{quote(relation.predicate, safe='-_')}")
+            if relation.proposed_predicate
+            else relation_type_property(project, relation.predicate)
+        )
         subject, target = iri[relation.subject], iri[relation.object]
         g.add((subject, predicate, target))
         claim = URIRef(f"{doc}/assertion/{relation.id}")
@@ -90,6 +108,8 @@ def document_graph(
         g.add((claim, KN.inDocument, doc))
         status = "approved" if relation.predicate in approved else "proposed"
         g.add((claim, KN.status, Literal(status)))
+        g.add((claim, KN.evidenceKind, Literal("source")))
+        g.add((claim, KN.relationTypeKnown, Literal(relation.predicate in approved)))
         evidence(claim, relation.evidence)
     for statement in analysis.statements:
         node = URIRef(f"{doc}/statement/{statement.id}")

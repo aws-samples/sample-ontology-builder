@@ -41,6 +41,22 @@ def _reads(app: FastAPI, settings: Settings, records: Any) -> None:
     state.document_search.documents = state.document_reads
     # A collection's search is one query of the vector index, filtered to the collection.
     state.document_search.collection_documents = state.document_collections.searchable
+    from adapters.persistence.expansion_store import DynamoExpansionReader
+    from application.documents.source_knowledge import SourceKnowledgeStore
+
+    if not hasattr(state, "expansion_records"):
+        state.expansion_records = DynamoExpansionReader(settings.table_name)
+    state.source_knowledge = SourceKnowledgeStore(
+        state.expansion_records,
+        state.document_files,
+        state.documents,
+        state.document_collection_records,
+        state.knowledge,
+    )
+    state.document_collections.source_knowledge = state.source_knowledge
+    starter = getattr(state, "document_starter", None)
+    if starter is not None and hasattr(starter, "_pipeline"):
+        starter._pipeline.source_knowledge = state.source_knowledge
 
 
 def attach_readonly(app: FastAPI, settings: Settings) -> None:

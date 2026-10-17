@@ -122,6 +122,32 @@ def test_multiple_raw_values_and_rejection_have_distinct_meanings():
     assert values[" A "].meaning == "not_collected"
     assert all(v.row_policy == "preserve" for v in values.values())
     assert annotated(saved).table("d.b").columns[0].value_resolutions[0].state == "unresolved"
+
+
+def test_one_explicit_missing_convention_reuses_only_its_members_without_changing_sql():
+    known = snapshot()
+    members = ["d.a.code", "d.b.code"]
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="d.a", aggregation="count_distinct", column="code", label="Codes"),
+        ],
+    )
+    before = compile_plan(known, spec).sql
+    saved = recorded(
+        known,
+        [
+            decision(known, "d.a", meaning="missing", members=members),
+            decision(known, "d.b", meaning="missing", members=members),
+        ],
+    )
+    assert compile_plan(saved, spec).sql == before
+    assert saved.table("d.a").columns[0].no_value_marker == "_"
+    assert saved.table("d.b").columns[0].value_decisions[0].rule_id == "r"
+    assert saved.table("d.other").columns[0].no_value_marker is None
+    from core.knowledge.registration import snapshot_decisions
+
+    assert snapshot_decisions(saved) == []
     hidden = visible(saved, DataScope(tables=["d.a"]))
     assert hidden.table("d.a").columns[0].value_decisions[0].members == ["d.a.code"]
 

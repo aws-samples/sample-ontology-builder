@@ -84,6 +84,7 @@ class ExpansionDecisions:
         source_revision: int,
         *,
         support_only: bool = False,
+        rejection_scope: str | None = None,
     ) -> DecisionRecord:
         if not reason.strip() or not operation_id.strip():
             raise ValueError("A decision requires a reason and a retry identity")
@@ -106,6 +107,7 @@ class ExpansionDecisions:
                 reason.strip(),
                 by,
                 support_only,
+                *([rejection_scope] if rejection_scope else []),
             ]
         )
         operation_key = "OPERATION#" + fingerprint([by, operation_id])
@@ -358,6 +360,13 @@ class ExpansionDecisions:
                     )
                 )
         puts[case_key] = body(updated_case)
+        if action == "reject" and rejection_scope == "project":
+            scope_key = "REJECTION_SCOPE#" + decision_id
+            expected[scope_key] = None
+            puts[scope_key] = {
+                "scope": "project",
+                "candidates": [candidate.id for candidate, _ in candidates],
+            }
         epoch_key = "SEMANTIC#" + case.id
         epoch = self.registry.records.get(project, epoch_key)
         expected[epoch_key] = epoch.revision if epoch else None

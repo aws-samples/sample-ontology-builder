@@ -1,5 +1,24 @@
 export default {
+  worklist: {
+    title: '전체 결정',
+    count: '독립 결정 {{count}}건',
+    budget:
+      '중요한 결정이 여러 건 있습니다. 영향을 받지 않는 자료와 질문은 계속 사용할 수 있습니다.',
+    unknown: '결과에 미치는 영향은 아직 측정하지 않았습니다.',
+    measured: '같은 기준으로 결과 영향을 확인했습니다.',
+    scope: '적용 대상 {{count}}개 보기',
+    assignee: '담당자',
+    open: '검토 필요',
+    deferred: '팀에서 보류 중',
+    review: '변경 내용과 영향 검토',
+    manage: '보류·담당자 관리',
+    reason: '판단 이유',
+    defer: '팀에 보류로 저장',
+    reopen: '다시 검토로 저장',
+  },
   batch: {
+    explicitScope:
+      '같은 규약을 적용할 대상을 직접 선택하세요. 선택하지 않은 컬럼은 포함하지 않습니다.',
     interpretation: '분석이 해석한 의미',
     conflictShort: '원천 의미 확인 필요',
     sameScopeShort: '현재 동작과 같음',
@@ -27,6 +46,7 @@ export default {
       '현재 기본 동작과 같은 제외 범위의 확인입니다. 새 제외 동작으로 보지 않으며, 다른 변경과 함께 적용할 때는 전체 영향을 확인합니다.',
   },
   registry: {
+    showObservations: '자료 등록 내역도 보기',
     caseList: '검토 항목',
     selectCase: '검토할 항목을 선택하세요',
     selectCaseHint: '정의와 원문 근거를 비교하고, 적용할 내용을 결정할 수 있습니다.',
@@ -101,7 +121,7 @@ export default {
     missingDependency: '필요한 개념의 정의를 먼저 제안해 주세요.',
     reason: '판단 이유',
     adopt: '선택한 정의 검토',
-    reject: '같은 전제에서 제외',
+    reject: '프로젝트 공통 기준으로 채택하지 않음',
     separate: '별개로 유지',
     defer: '보류',
     reopen: '다시 검토',

@@ -281,8 +281,9 @@ def test_the_documents_graph_types_instances_and_keeps_the_words():
     g = document_graph(document, analysis, approved=set())
     game = URIRef("urn:knoria:p:entity/game/PC_ASTRARI")
     assert (game, RDF.type, URIRef("urn:knoria:p:concept/game")) in g
-    operates = URIRef("urn:knoria:p:relation-type/operates")
+    operates = URIRef("urn:knoria:p:document/d1/relation/operates")
     assert any(g.triples((None, operates, game)))
+    assert not any(g.triples((None, URIRef("urn:knoria:p:relation-type/operates"), game)))
     quotes = {str(o) for o in g.objects(None, URIRef("urn:knoria:vocab#quote"))}
     assert "아스트라리 나이트메어(ASR)" in quotes
 

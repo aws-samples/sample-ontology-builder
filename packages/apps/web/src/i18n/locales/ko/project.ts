@@ -217,6 +217,12 @@ export default {
     apisCaption: '등록된 호출 계약',
   },
   panel: {
+    sourceCounts: '자료 근거 지식 {{nodes}}개 · 관계 {{edges}}개',
+    sourceUnits: '분석 단위',
+    priorityDecisions: '우선 결정',
+    allDecisions: '전체 결정 {{count}}건 보기',
+    decisionBudget: '다른 자료와 질문은 계속 사용할 수 있습니다.',
+    sourceNodes: '자료 근거 지식',
     loading: '지식 요약을 불러오는 중',
     deck: {
       concepts: '개념',

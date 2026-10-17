@@ -495,6 +495,11 @@ def _no_value_decision(
         if resolution.state == "conflict":
             raise EditError("[value.source_conflict] 원천 근거와 의미 결정이 충돌합니다.")
         decisions = [d for d in decisions if d.value != decision.value] + [decision]
+        if decision.meaning == "missing":
+            # Confirmation of meaning is reusable; this flag is not a row/SQL policy.
+            update["no_value_marker"] = decision.value
+            declined = [value for value in declined if value != decision.value]
+            update["declined_no_value_markers"] = declined
         if decision.value == column.proposed_no_value_marker:
             update |= proposal
         if decision.value == column.no_value_marker and decision.meaning in {

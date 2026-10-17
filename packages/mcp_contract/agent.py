@@ -175,8 +175,92 @@ class ModelTools:
             return await self._wait_question(turn, call)
         if call.name in {"list_metrics", "get_metric", "describe_knowledge", "get_source_context"}:
             args["version"] = turn.knowledge_version
+        if call.name == "get_document_evidence":
+            pin = turn.source_revisions.get(args.get("document_id", ""))
+            if pin and pin.get("analysis_version") is not None:
+                if args.get("analysis_version") not in (None, pin["analysis_version"]):
+                    return {"tool_error": True, "message": "이 질문에서 읽은 자료 버전과 다릅니다."}
+                args["analysis_version"] = pin["analysis_version"]
+                # Unversioned list/literal stamps and analysis-resource stamps use
+                # different encodings. The immutable analysis version is the pin.
+                if pin.get("revision_kind") == "document":
+                    args["source_revision"] = ""
+                elif pin.get("source_revision"):
+                    args["source_revision"] = pin["source_revision"]
+            elif pin and pin.get("source_revision"):
+                args["source_revision"] = pin["source_revision"]
         try:
-            return await self.client.call(call.name, **args)
+            result = await self.client.call(call.name, **args)
+            if call.name in {
+                "list_documents",
+                "search_documents",
+                "get_document_knowledge",
+                "get_document_evidence",
+            }:
+                found: dict[str, dict[str, Any]] = {}
+
+                def scan(value: Any) -> None:
+                    if isinstance(value, dict):
+                        id = value.get("document_id", value.get("id"))
+                        version = value.get("analysis_version")
+                        revision = value.get("source_revision")
+                        if isinstance(id, str) and (
+                            isinstance(version, int) or isinstance(revision, str)
+                        ):
+                            found[id] = {
+                                **(
+                                    {"analysis_version": version}
+                                    if isinstance(version, int)
+                                    else {}
+                                ),
+                                **(
+                                    {"source_revision": revision}
+                                    if isinstance(revision, str)
+                                    else {}
+                                ),
+                                "revision_kind": "analysis"
+                                if (
+                                    (
+                                        call.name == "search_documents"
+                                        and args.get("mode") == "semantic"
+                                    )
+                                    or (
+                                        call.name == "get_document_evidence"
+                                        and args.get("analysis_version")
+                                    )
+                                )
+                                else "document",
+                            }
+                        for item in value.values():
+                            scan(item)
+                    elif isinstance(value, list):
+                        for item in value:
+                            scan(item)
+
+                scan(result)
+                for id, pin in found.items():
+                    prior = turn.source_revisions.get(id)
+                    same_versions = (
+                        prior
+                        and prior.get("analysis_version") is not None
+                        and pin.get("analysis_version") is not None
+                    )
+                    changed = prior and (
+                        prior["analysis_version"] != pin["analysis_version"]
+                        if same_versions
+                        else prior.get("source_revision") != pin.get("source_revision")
+                    )
+                    if changed:
+                        return {
+                            "tool_error": True,
+                            "code": "source.revision_changed",
+                            "message": (
+                                "질문 중 자료 버전이 바뀌었습니다. "
+                                "서로 다른 버전을 섞어 답하지 마세요."
+                            ),
+                        }
+                turn.source_revisions.update(found)
+            return result
         except McpCallError as error:
             return {"tool_error": True, "status_code": error.status, "message": error.detail}
 

@@ -158,6 +158,7 @@ def read(
     failures: bool = False,
     directory: str = Query("", max_length=1000),
     include_resolved: bool = False,
+    review: Literal["definitions", "decisions"] = "definitions",
 ) -> dict[str, Any]:
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
     svc = service(request)
@@ -176,6 +177,8 @@ def read(
     ):
         return result
     if part == "proposals" and item.phase == "review":
+        if review == "decisions":
+            return {**result, "review_registry": True}
         if getattr(svc, "expansion", None) is not None and svc.expansion.mode == "review":
             return {**result, "review_registry": True}
         reviewed = call(svc.review, project_id, import_id)

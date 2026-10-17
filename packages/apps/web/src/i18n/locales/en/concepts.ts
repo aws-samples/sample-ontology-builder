@@ -2,6 +2,39 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/concepts';
 
 export default {
+  sourceGraph: {
+    coverage: 'Evidence in {{read}} / {{total}} segments · {{failed}} failed batches',
+    expand: 'Expand connected knowledge',
+    bind: 'Connect database identity columns',
+    bindHint:
+      'The source knowledge is preserved. Choose a concept and columns to prepare a change for impact review.',
+    concept: 'Project concept',
+    newConcept: 'Add the source concept as a project definition',
+    conceptId: 'Concept ID',
+    mappingPrepared: 'The change is prepared. Review its impact in All decisions before applying.',
+    prepareMapping: 'Prepare mapping change',
+    projectBasis: 'Project definition',
+    title: 'Knowledge graph',
+    intro: 'Explore concepts and relationships from your sources, with their original evidence.',
+    canonical: 'Project definitions v{{version}} · Edit',
+    available: '{{documents}} sources · {{nodes}} items · {{edges}} relationships',
+    noApproval: 'Available without prior approval',
+    search: 'Find in the knowledge shown',
+    empty: 'No knowledge to show in this range. Source search is still available.',
+    sourceClaim: 'Source evidence',
+    analysisVersion: 'Analysis v{{version}}',
+    mapping: 'Verified mapping',
+    context: 'Source context',
+    evidence: 'Original evidence',
+    segment: 'Segment {{number}}',
+    openDocument: 'Open source',
+    relationships: 'Relationships',
+    select: 'Select an item to see its source and evidence.',
+    pageHint:
+      'Completed sources appear as they become available. Different accounts retain their own sources.',
+    first: 'First',
+    next: 'Next knowledge',
+  },
   lists: {
     relations: 'Relationships',
     concepts: 'Concepts',

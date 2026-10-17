@@ -228,6 +228,12 @@ export default {
     apisCaption: 'Registered call contracts',
   },
   panel: {
+    sourceCounts: '{{nodes}} source knowledge items · {{edges}} relationships',
+    sourceUnits: 'Analyzed units',
+    priorityDecisions: 'Priority decisions',
+    allDecisions: 'View all {{count}} decisions',
+    decisionBudget: 'Other sources and questions remain available.',
+    sourceNodes: 'Source knowledge',
     loading: 'Loading knowledge summary',
     deck: {
       concepts: 'Concepts',

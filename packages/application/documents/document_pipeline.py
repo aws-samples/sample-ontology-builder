@@ -1,9 +1,9 @@
 """Analyze a document into the ontology: prepare, extract (in parallel), publish.
 
 Run by Step Functions (prepare, a map over batches, publish), or inline for local runs
-and tests. What is within the ontology is published at once, in the document's own
-graph; new concepts, relation types and the document's definitions wait for review.
-Competing definitions are separately selectable change sets.
+and tests. Grounded source concepts, relations and definitions are published in the
+document's own versioned graph without creating approval work. Adopting a project-wide
+definition is a separate explicit change; competing source accounts remain separate.
 """
 
 import contextlib
@@ -249,6 +249,7 @@ class DocumentPipeline:
     material_purpose: Callable[[str, str], str] = lambda _project, _document: ""
     on_ready: Callable[[str, str], None] | None = None
     expansion: Any = None
+    source_knowledge: Any = None
     summary_invoke: OverviewInvoke | None = None
     render_office: Callable[[Document, int], OfficeRender] | None = None
     # Puts the version's search vectors; what the record is to say of their index.
@@ -904,6 +905,8 @@ class DocumentPipeline:
         document = self._document(event)
         version = event["version"]
         if document.status == "analyzed" and document.analysis_version == version:
+            if self.source_knowledge is not None:
+                self.source_knowledge.reindex(document)
             return {"version": version, "already_published": True}
         self._save(document.model_copy(update={"stage": "resolve"}))
         parts = [
@@ -952,7 +955,9 @@ class DocumentPipeline:
         from core.documents.collection_knowledge import scoped_parts
 
         parts = scoped_parts(parts, document)
-        resolved = resolve(parts, snapshot, document.project_id, self._lookup(snapshot))
+        resolved = resolve(
+            parts, snapshot, document.project_id, self._lookup(snapshot), document_id=document.id
+        )
         segments = [
             load_segment(
                 self.files, document.project_id, document.id, index, document.content_version
@@ -1079,17 +1084,9 @@ class DocumentPipeline:
             self.graph_loader(
                 document.project_id, document.id, graph_key(document, version), version
             )
-        if self.expansion is not None:
-            from application.knowledge.expansion_intake import observe_document
-
-            observe_document(self.expansion, document, analysis)
-        changes = (
-            []
-            if document.source
-            or self.material_purpose(document.project_id, document.id)
-            or (self.expansion is not None and self.expansion.mode == "review")
-            else self._propose(document, analysis, self._snapshot(document.project_id))
-        )
+        # Grounded source knowledge is available without becoming a project-wide
+        # definition. New names do not create mandatory approval work.
+        changes = []
         # All pieces and their combined material are published before this run is removed.
         self.files.delete_prefix(_work_prefix(document, version))
         self._save(
@@ -1110,6 +1107,12 @@ class DocumentPipeline:
                 }
             )
         )
+        if self.source_knowledge is not None:
+            self.source_knowledge.publish(self._document(event), analysis, segments)
+        if self.expansion is not None:
+            from application.knowledge.expansion_intake import observe_document
+
+            observe_document(self.expansion, document, analysis)
         if self.retire_index:
             try:
                 self.retire_index(self._document(event), version)

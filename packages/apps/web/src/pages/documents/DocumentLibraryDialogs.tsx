@@ -149,7 +149,7 @@ export function LibraryDocumentDialog({
               canEdit={canEdit}
               onCreated={() => {}}
               onReview={() => {
-                setContentsTab('proposals');
+                setContentsTab('knowledge');
                 setSettings(false);
               }}
             />

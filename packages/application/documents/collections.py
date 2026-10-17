@@ -108,12 +108,14 @@ class Collections:
         expansion=None,
         # What each import's documents have cost on the model (DocumentPipeline adds).
         spend: ImportSpend | None = None,
+        source_knowledge=None,
     ):
         self.records, self.documents, self.files = records, documents, files
         self.knowledge, self.artifacts, self.changes = knowledge, artifacts, changes
         self.analysis_profile = analysis_profile
         self.queue, self.drop_vectors = queue, drop_vectors
         self.expansion = expansion
+        self.source_knowledge = source_knowledge
         self.spend = spend
 
     def head(self, project, id) -> Collection:
@@ -755,6 +757,8 @@ class Collections:
 
         def one(document: Document) -> bool:
             try:
+                if self.source_knowledge is not None:
+                    self.source_knowledge.remove(document)
                 drop(document)
                 current = self.documents.get(document.project_id, document.id)
                 if current is not None and current.status != "processing":
@@ -828,6 +832,8 @@ class Collections:
         )
         if item.phase == "analyzing":
             self._unqueue(item)
+        if self.source_knowledge is not None:
+            self.source_knowledge.reconcile_collection(project, item.collection_id)
         return cancelled
 
     def over_budget(self, job: QueueJob) -> str | None:

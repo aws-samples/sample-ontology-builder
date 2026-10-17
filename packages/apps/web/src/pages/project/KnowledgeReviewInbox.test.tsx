@@ -198,7 +198,9 @@ test('excludes selected prerequisites when rejecting the root alternative', asyn
   expect(screen.getByRole('button', { name: '선택한 정의 검토' })).toBeDisabled();
   await userEvent.click(await screen.findByRole('radio', { name: 'A human being' }));
   expect(screen.getByRole('button', { name: '선택한 정의 검토' })).toBeEnabled();
-  await userEvent.click(screen.getByRole('button', { name: '같은 전제에서 제외' }));
+  await userEvent.click(
+    screen.getByRole('button', { name: '프로젝트 공통 기준으로 채택하지 않음' }),
+  );
   await waitUntil(() => sent.length === 1);
   expect(sent[0].selected).toEqual([
     { id: 'r', semantic_revision: 1, support_revision: 3, case_revision: 1 },
@@ -213,7 +215,9 @@ test('blocks stale choices when another alternative arrives', async () => {
   change();
   await client.invalidateQueries({ queryKey: ['knowledge-review-case'] });
   expect(await screen.findByText(/검토한 뒤 정의나 반례가 바뀌었습니다/)).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: '같은 전제에서 제외' })).toBeDisabled();
+  expect(
+    screen.getByRole('button', { name: '프로젝트 공통 기준으로 채택하지 않음' }),
+  ).toBeDisabled();
 });
 
 test('viewers cannot select or prepare a definition', async () => {
@@ -228,7 +232,9 @@ test('own rejection clears selection so it can be selected again for reopening',
   await userEvent.click(await screen.findByRole('button', { name: /Employment definition/ }));
   await userEvent.click(await screen.findByRole('radio', { name: /Person works/ }));
   await userEvent.type(screen.getByLabelText('판단 이유'), '검토 결과 제외');
-  await userEvent.click(screen.getByRole('button', { name: '같은 전제에서 제외' }));
+  await userEvent.click(
+    screen.getByRole('button', { name: '프로젝트 공통 기준으로 채택하지 않음' }),
+  );
   await waitUntil(() => sent.length === 1);
   const radio = screen.getByRole('radio', { name: /Person works/ });
   expect(radio).not.toBeChecked();

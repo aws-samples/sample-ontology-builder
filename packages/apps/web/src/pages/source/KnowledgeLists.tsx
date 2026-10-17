@@ -59,7 +59,6 @@ export function conceptsToReview(scope: KnowledgeScope) {
         info,
         reasons: [
           ...info.concept.problems,
-          ...(info.isolated ? [i18n.t('knowledge:lists.notConnected')] : []),
           ...(misaligned ? [i18n.t('knowledge:lists.misaligned', { count: misaligned })] : []),
         ],
       };

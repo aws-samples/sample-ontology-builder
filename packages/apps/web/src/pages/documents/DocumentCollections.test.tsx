@@ -205,7 +205,7 @@ test('conflicting proposals show the paths they come from before any review subm
     collection: { ...collection, active_import: 'i' },
     import: { ...item, phase: 'review' },
   });
-  await userEvent.click(await screen.findByRole('button', { name: '지식 제안' }));
+  await userEvent.click(await screen.findByRole('button', { name: '판단할 사항' }));
   expect(await screen.findByText('old/profile.md')).toBeVisible();
   expect(screen.getByText('new/profile.md')).toBeVisible();
   expect(propose).not.toHaveBeenCalled();
@@ -266,7 +266,7 @@ test('a relation includes its visible prerequisites and removing it removes auto
     collection: { ...collection, active_import: 'i' },
     import: { ...item, phase: 'review' },
   });
-  await userEvent.click(await screen.findByRole('button', { name: '지식 제안' }));
+  await userEvent.click(await screen.findByRole('button', { name: '판단할 사항' }));
   const relationship = await screen.findByRole('checkbox', { name: /고용 관계/ });
   await userEvent.click(relationship);
   expect(screen.getByLabelText('Person의 정의 선택')).toHaveValue('person');
@@ -318,7 +318,7 @@ async function showSharedRelations(
     collection: { ...collection, active_import: 'i' },
     import: { ...item, phase: 'review' },
   });
-  await userEvent.click(await screen.findByRole('button', { name: '지식 제안' }));
+  await userEvent.click(await screen.findByRole('button', { name: '판단할 사항' }));
   await screen.findByRole('checkbox', { name: /관계 A/ });
   return propose;
 }

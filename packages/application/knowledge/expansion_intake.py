@@ -1,20 +1,19 @@
 """The same observation registry for documents, source analysis, conversations and assets."""
 
-import json
 import logging
 from collections import OrderedDict
 from functools import wraps
 from threading import RLock
 
-from application.documents.proposal_review import change_for
 from application.knowledge.expansion_basis import matches_current, review_basis
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.identifier_store import IdentifierRepository
 from application.knowledge.knowledge_store import KnowledgeRepository, load_snapshot
-from core.documents.collection_knowledge import proposal_groups
+from core.documents.model import Document, DocumentAnalysis
 from core.knowledge.edit import ConceptAdd, MetricAdd, MetricDefinition, RelationTypeAdd, TermAdd
 from core.knowledge.identifier_references import remap_references
 from core.knowledge.proposal_identity import fingerprint, source_family
+from core.knowledge.registration import DecisionNeed, classify
 
 log = logging.getLogger(__name__)
 
@@ -137,135 +136,53 @@ class ExpansionIntake:
             )
         return candidate
 
-    def document(self, document, analysis):
-        project = document.project_id
-        version = document.file_version or document.sha256 or f"analysis:{analysis.version}"
-        extractor = f"{analysis.model}:{analysis.prompt_version}"
-        run = f"document:{document.id}:analysis:{analysis.version}"
-        origin = f"document:{document.id}"
-        context = {
-            "source_kind": "document",
-            "source_id": document.id,
-            "content_version": version,
-            "extractor": extractor,
-            "run_id": run,
-            "knowledge_version": analysis.knowledge_version or 0,
-            "original_family": source_family(document.sha256),
-        }
-        current = self._current_snapshot(project)
-        basis_version = current.version if current else 0
-        receipt_key = f"DOCUMENT_REGISTERED#{document.id}#{analysis.version}"
-        digest = fingerprint(
-            [
-                context,
-                document.uploaded_by,
-                analysis.created_at.isoformat(),
-                analysis.model_dump(
-                    mode="json",
-                    include={
-                        "statements",
-                        "class_proposals",
-                        "relation_proposals",
-                        "entities",
-                    },
-                ),
-            ]
+    def document(self, document: Document, analysis: DocumentAnalysis) -> list[str]:
+        """One immutable publication observation, not one review case per noun.
+
+        The source-graph publisher validates and indexes individual evidence. The
+        registry retains the publication receipt without duplicating every claim in
+        a second approval queue or making O(claims) remote transactions.
+        """
+        evidence = [
+            *(e for entity in analysis.entities for e in entity.mentions),
+            *(relation.evidence for relation in analysis.relations),
+            *(statement.evidence for statement in analysis.statements),
+            *(e for proposal in analysis.class_proposals for e in proposal.evidence),
+            *(e for proposal in analysis.relation_proposals for e in proposal.evidence),
+        ]
+        references = sorted(
+            {
+                f"document:{document.id}#analysis-{analysis.version}/segment-{entry.segment}"
+                for entry in evidence
+            }
         )
-        receipt = self.registry.records.get(project, receipt_key)
-        if receipt:
-            if receipt.data["digest"] != digest:
-                raise ValueError("The registered analysis version has different content")
-            if receipt.data["knowledge_version"] == basis_version:
-                return json.loads(self.registry.artifacts.get_json(receipt.data["candidates"]))
-        candidate_ids = []
-        for field in ("statements", "class_proposals", "relation_proposals"):
-            for index, item in enumerate(getattr(analysis, field)):
-                single = analysis.model_copy(
-                    update={
-                        "statements": [],
-                        "class_proposals": [],
-                        "relation_proposals": [],
-                        field: [item],
-                    }
-                )
-                locator = f"{field}:{getattr(item, 'id', index)}"
-                groups = proposal_groups([(document, single)])
-                if not groups:
-                    evidence = getattr(item, "citations", []) or [getattr(item, "evidence", None)]
-                    refs = [
-                        f"document:{document.id}#analysis-{analysis.version}/segment-{entry.segment}"
-                        for entry in evidence
-                        if entry is not None
-                    ]
-                    self.registry.observe_raw(
-                        project,
-                        **context,
-                        locator=locator,
-                        kind=getattr(item, "kind", field),
-                        target=getattr(item, "term", ""),
-                        payload=item.model_dump(mode="json"),
-                        references=refs,
-                        created_at=analysis.created_at,
-                    )
-                    continue
-                for group in groups:
-                    for option in group["alternatives"]:
-                        change, _ = change_for(
-                            group["kind"],
-                            option["value"],
-                            None,
-                            origin,
-                            document.uploaded_by,
-                            analysis.created_at,
-                            option["evidence"],
-                        )
-                        if change is not None:
-                            canonical = self._canonical(project, analysis.knowledge_version, change)
-                            candidate = self.registry.observe(
-                                project,
-                                canonical,
-                                **context,
-                                locator=f"{locator}:{group['id']}:{option['id']}",
-                                references=option["evidence"],
-                                original=item.model_dump(mode="json"),
-                                review_basis=review_basis(canonical, current)
-                                if current is not None
-                                else None,
-                            )
-                            candidate_ids.append(self._registered(candidate, canonical, current).id)
-        for entity in analysis.entities:
-            self.registry.observe_raw(
-                project,
-                **context,
-                locator=f"entity:{entity.id}",
-                kind="entity",
-                target=entity.concept,
-                payload=entity.model_dump(mode="json"),
-                references=[
-                    f"document:{document.id}#analysis-{analysis.version}/segment-{mention.segment}"
-                    for mention in entity.mentions
-                ],
-                created_at=analysis.created_at,
-            )
-        result = list(dict.fromkeys(candidate_ids))
-        pointer = self.registry.artifact(project, result)
-        try:
-            self.registry.records.transact(
-                project,
-                {receipt_key: receipt.revision if receipt else None},
-                {
-                    receipt_key: {
-                        "digest": digest,
-                        "knowledge_version": basis_version,
-                        "candidates": pointer,
-                    }
-                },
-            )
-        except Exception:
-            recorded = self.registry.records.get(project, receipt_key)
-            if recorded is None or recorded.data["digest"] != digest:
-                raise
-        return result
+        fields = {"entities", "relations", "statements", "class_proposals", "relation_proposals"}
+        self.registry.observe_raw(
+            document.project_id,
+            source_kind="document",
+            source_id=document.id,
+            content_version=document.file_version
+            or document.sha256
+            or f"analysis:{analysis.version}",
+            extractor=f"{analysis.model}:{analysis.prompt_version}:source-knowledge-v1",
+            run_id=f"document:{document.id}:analysis:{analysis.version}",
+            knowledge_version=analysis.knowledge_version or 0,
+            original_family=source_family(document.sha256),
+            scope={"document_id": document.id},
+            locator="published-source-knowledge",
+            kind="source_knowledge",
+            target=document.id,
+            references=references,
+            payload={
+                "classification": classify(grounded=bool(references)).model_dump(),
+                "analysis_version": analysis.version,
+                "content_version": analysis.content_version,
+                "counts": {field: len(getattr(analysis, field)) for field in sorted(fields)},
+                "analysis_digest": fingerprint(analysis.model_dump(mode="json", include=fields)),
+            },
+            created_at=analysis.created_at,
+        )
+        return []
 
     @observing
     def analysis(self, snapshot, run_id, source_id):
@@ -332,6 +249,57 @@ class ExpansionIntake:
             )
         registered = []
         for locator, change, scope in changes:
+            existing = (
+                next(
+                    (
+                        metric
+                        for metric in current.metrics
+                        if isinstance(change, MetricAdd)
+                        and (metric.table, metric.name) == (change.table, change.name)
+                    ),
+                    None,
+                )
+                if current is not None
+                else None
+            )
+            need = (
+                DecisionNeed(
+                    question=f"{existing.label or existing.name}: 계산 기준을 바꿀까요?",
+                    reason="사용 중인 지표의 계산 정의가 새 분석 결과와 다릅니다.",
+                    alternatives=["현재 계산 기준 유지", "새 정의의 영향을 확인한 뒤 적용"],
+                    affected=[f"metric:{existing.id}"],
+                    members=[existing.table],
+                    impact="unknown",
+                )
+                if existing is not None and not matches_current(change, current)
+                else None
+            )
+            registration = classify(
+                grounded=True,
+                observed=True,
+                executable=isinstance(change, MetricAdd),
+                need=need,
+            )
+            if registration.disposition != "decision":
+                self.registry.observe_raw(
+                    snapshot.project_id,
+                    source_kind="analysis",
+                    source_id=source_id,
+                    content_version=str(snapshot.version),
+                    locator=locator,
+                    extractor="structured-analysis:registration-v1",
+                    run_id=run_id,
+                    knowledge_version=snapshot.version,
+                    scope=scope,
+                    kind="structure" if isinstance(change, ConceptAdd) else "metric",
+                    target=change.name,
+                    references=[],
+                    payload={
+                        "classification": registration.model_dump(),
+                        "change": change.model_dump(mode="json"),
+                    },
+                )
+                continue
             candidate = self.registry.observe(
                 snapshot.project_id,
                 change,
@@ -346,6 +314,26 @@ class ExpansionIntake:
                 original=change.model_dump(mode="json"),
                 review_basis=review_basis(change, current) if current is not None else None,
             )
+            key = "DECISION_CONTEXT#" + candidate.case_id
+            previous = self.registry.records.get(snapshot.project_id, key)
+            context = {
+                **registration.model_dump(mode="json"),
+                "decision_key": fingerprint(
+                    [
+                        snapshot.project_id,
+                        locator,
+                        scope,
+                        need.model_dump(mode="json"),
+                        review_basis(change, current),
+                    ]
+                ),
+            }
+            if previous is None or previous.data != context:
+                self.registry.records.transact(
+                    snapshot.project_id,
+                    {key: previous.revision if previous else None},
+                    {key: context},
+                )
             registered.append(self._registered(candidate, change, current).id)
         return registered
 

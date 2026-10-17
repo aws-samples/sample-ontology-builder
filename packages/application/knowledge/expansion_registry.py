@@ -321,6 +321,15 @@ class ExpansionRegistry:
                 puts[member_key] = {"id": candidate_id}
             if grouped is None:
                 puts[case_key] = {"id": case_id}
+            if source_kind != "document":
+                policy_key = "REGISTRATION_CLASS#" + case_id
+                policy = self.records.get(project, policy_key)
+                expected[policy_key] = policy.revision if policy else None
+                puts[policy_key] = {
+                    "disposition": "decision",
+                    "reason": "decision.explicit_request",
+                    "policy": "source-knowledge-v1",
+                }
             if changed_meaning:
                 epoch_key = "SEMANTIC#" + case_id
                 epoch = self.records.get(project, epoch_key)

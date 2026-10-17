@@ -7,7 +7,7 @@ from application.knowledge.expansion_store import InMemoryExpansionRepository
 from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
 
 
-def test_document_replay_keeps_one_candidate_and_all_statement_sources():
+def test_document_replay_keeps_one_publication_observation_without_creating_approval_work():
     now = datetime(2026, 10, 1, tzinfo=UTC)
     document = Document(
         id="doc",
@@ -41,16 +41,19 @@ def test_document_replay_keeps_one_candidate_and_all_statement_sources():
     registry = ExpansionRegistry(InMemoryExpansionRepository(), InMemoryArtifactStore())
     intake = ExpansionIntake(registry)
     first = intake.document(document, analysis)
-    assert len(first) == 1
-    assert intake.document(document, analysis) == first
-    candidate = registry.candidate("project", first[0])
-    assert candidate.supports == 300
-    assert candidate.semantic_revision == 1
-    cases, _ = registry.cases("project")
-    assert len(cases) == 1
-    supports, cursor = registry.supports("project", first[0], limit=100, at=150)
-    rest, end = registry.supports("project", first[0], cursor, limit=100, at=150)
-    assert len(supports) + len(rest) == 150 and end is None
+    assert first == []
+    assert intake.document(document, analysis) == []
+    assert registry.cases("project")[0] == []
+    assert registry.records.page("project", "CANDIDATE#")[0] == []
+    observations, following = registry.records.page("project", "OBSERVATION#")
+    assert len(observations) == 1 and following is None
+    import json
+
+    payload = json.loads(
+        registry.artifacts.get_json(observations[0].data["observation"]["payload_key"])
+    )
+    assert payload["counts"]["statements"] == 300
+    assert payload["classification"]["disposition"] == "source"
 
 
 def test_conversation_table_references_use_registry_ids_before_migration():

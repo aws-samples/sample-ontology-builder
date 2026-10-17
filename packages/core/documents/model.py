@@ -44,6 +44,8 @@ class DocumentPublication(BaseModel):
     segments: int = 0
     summary: str = ""
     quality: DocumentQuality | None = None
+    file_version: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    sha256: str = Field(default="", exclude_if=lambda value: not value)
 
 
 class DocumentSource(BaseModel):
@@ -130,6 +132,7 @@ class Document(BaseModel):
     # indexed only in the shard files an earlier release searched, until they are loaded.
     search_index: str = ""
     source: DocumentSource | None = None
+    claims_withheld: bool = Field(default=False, exclude_if=lambda value: not value)
 
     def publication(self) -> DocumentPublication | None:
         if self.analysis_version is None:
@@ -140,6 +143,8 @@ class Document(BaseModel):
             segments=self.segments,
             summary=self.summary,
             quality=self.quality.model_copy(deep=True) if self.quality else None,
+            file_version=self.file_version,
+            sha256=self.sha256,
         )
 
 

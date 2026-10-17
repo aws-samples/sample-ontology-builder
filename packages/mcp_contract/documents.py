@@ -21,6 +21,11 @@ def doc_path(project_id: str, document_id: str) -> str:
     return project_path(project_id) + f"/documents/{segment(document_id)}"
 
 
+async def readable(api: Api, path: str) -> dict[str, Any]:
+    # Inspection/history may retain an excluded page. Current answers may not.
+    return await api.get(path, {"purpose": "answer"})
+
+
 def revision(document: dict[str, Any]) -> str:
     fields = (
         "id",
@@ -36,6 +41,8 @@ def revision(document: dict[str, Any]) -> str:
 
 
 def describe(document: dict[str, Any]) -> dict[str, Any]:
+    from core.knowledge.proposal_identity import source_family
+
     return {
         key: document.get(key)
         for key in (
@@ -53,6 +60,7 @@ def describe(document: dict[str, Any]) -> dict[str, Any]:
         "summary": str(document.get("summary", ""))[:3000],
         "source_revision": revision(document),
         "failed_batches": len(document.get("failed_batches") or {}),
+        "original_family": source_family(str(document.get("sha256") or "")),
     }
 
 
@@ -129,7 +137,7 @@ async def evidence(
     analysis_version: int | None = None,
 ) -> dict[str, Any]:
     path = doc_path(project_id, document_id)
-    document = await api.get(path)
+    document = await readable(api, path)
     analysis = (
         await api.get(path + "/analysis", {"version": analysis_version})
         if analysis_version is not None
@@ -166,7 +174,7 @@ async def evidence(
     if start > len(text):
         raise ToolError("The requested text offset is outside this segment.")
     end = min(len(text), start + characters)
-    current = await api.get(path)
+    current = await readable(api, path)
     current_stamp = (
         version_revision(current, analysis_version)
         if analysis_version is not None
@@ -179,7 +187,9 @@ async def evidence(
         described.update(
             {
                 "analysis_version": analysis_version,
-                "summary": analysis.get("summary", "")[:3000],
+                "summary": ""
+                if document.get("claims_withheld")
+                else analysis.get("summary", "")[:3000],
                 "segments": page["total"],
                 "source_revision": stamp,
                 "current_document_status": document.get("status"),
@@ -231,13 +241,15 @@ async def semantic_search(
     for hit in result.get("matches", []):
         id = hit["document_id"]
         if id not in documents:
-            documents[id] = await api.get(doc_path(project_id, id))
+            documents[id] = await readable(api, doc_path(project_id, id))
         doc = documents[id]
         version = hit["analysis_version"]
         if doc.get("analysis_version") != version or doc.get("status") != "analyzed":
             raise ToolError("A document changed during search; restart the search.")
         stamp = version_revision(doc, version)
         hit["source_revision"] = stamp
+        hit["source"] = doc.get("source")
+        hit["original_family"] = describe(doc)["original_family"]
         hit["uri"] = version_uri(project_id, id, version, stamp, hit["evidence"]["segment"])
     return bounded({**result, "query": query, "untrusted_content": True})
 
@@ -246,11 +258,13 @@ async def knowledge(
     api: Api, project_id: str, document_id: str, kind: str, offset: int, limit: int
 ) -> dict[str, Any]:
     path = doc_path(project_id, document_id)
-    doc = await api.get(path)
+    doc = await readable(api, path)
     if doc.get("analysis_version") is None or doc.get("status") != "analyzed":
         raise ToolError("This document has no completed analysis to read.")
-    analysis = await api.get(path + "/analysis", {"version": doc["analysis_version"]})
-    if revision(await api.get(path)) != revision(doc):
+    analysis = await api.get(
+        path + "/analysis", {"version": doc["analysis_version"], "purpose": "answer"}
+    )
+    if revision(await readable(api, path)) != revision(doc):
         raise ToolError("The document changed while its analysis was read. Try again.")
     values = analysis.get(kind) or []
     return bounded(
@@ -307,7 +321,7 @@ async def search(
     if not query.strip():
         raise ToolError("Use a short keyword or phrase for source-text search.")
     if document_id:
-        documents = [await api.get(doc_path(project_id, document_id))]
+        documents = [await readable(api, doc_path(project_id, document_id))]
     else:
         documents = (await api.get(project_path(project_id) + "/documents"))["documents"]
     documents = sorted(documents, key=lambda doc: doc["id"])
@@ -374,6 +388,7 @@ async def search(
                 page_hits.append(
                     {
                         "document_id": doc["id"],
+                        "analysis_version": doc.get("analysis_version"),
                         "document_name": doc["name"],
                         "document_status": doc.get("status"),
                         "location": location(part),
@@ -396,7 +411,7 @@ async def search(
                 )
             if len(hits) + len(page_hits) >= limit:
                 break
-        if revision(await api.get(path)) != revision(doc):
+        if revision(await readable(api, path)) != revision(doc):
             raise ToolError("The document changed during the search. Restart it.")
         hits.extend(page_hits)
         if index == total:

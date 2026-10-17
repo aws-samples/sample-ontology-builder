@@ -57,7 +57,12 @@ function Content({ snapshot }: { snapshot: KnowledgeSnapshot }) {
   );
 }
 function App({ tables }: { tables: TableKnowledge[] }) {
-  const snapshot = { version: 6, tables, metrics: [] } as unknown as KnowledgeSnapshot;
+  const snapshot = {
+    project_id: 'p',
+    version: 6,
+    tables,
+    metrics: [],
+  } as unknown as KnowledgeSnapshot;
   return (
     <DraftProvider projectId="p" canApply>
       <Content snapshot={snapshot} />
@@ -77,6 +82,20 @@ test('group selection can exclude a column, and only queues selected decisions',
   await user.click(within(dialog).getByRole('button', { name: '선택한 1개 결측으로 확인' }));
   expect(JSON.parse(screen.getByLabelText('draft').textContent!)).toEqual([
     { kind: 'column.update', table: 'A', column: 'status', no_value_marker: '_' },
+    {
+      kind: 'column.update',
+      table: 'A',
+      column: 'status',
+      value_decision: {
+        project_id: 'p',
+        value: '_',
+        meaning: 'missing',
+        basis: 'test',
+        rule_id: 'approved-scope',
+        members: ['A.status'],
+        evidence: 'Missing: _',
+      },
+    },
   ]);
   expect(JSON.parse(localStorage.getItem('knoria:draft:p')!).base).toBe(6);
 });
@@ -91,6 +110,26 @@ test('source conflicts can only be rejected and changed evidence invalidates sel
   view.rerender(<App tables={[table('A', 'Missing: _'), table('B', 'Missing: _')]} />);
   for (const check of screen.getAllByRole('checkbox')) expect(check).not.toBeChecked();
   expect(screen.getByRole('button', { name: '선택한 0개 결측으로 확인' })).toBeDisabled();
+});
+
+test('an explicitly selected cross-table scope stores one reusable convention', async () => {
+  const a = table('A'),
+    b = table('B');
+  a.columns[0].value_resolutions![0].rule_id = '';
+  b.columns[0].value_resolutions![0].rule_id = '';
+  render(<App tables={[a, b]} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: /값 없음 표기 묶음 검토/ }));
+  await user.selectOptions(screen.getByRole('combobox'), 'explicit-scope:s');
+  await user.click(screen.getByRole('button', { name: '이 묶음 선택' }));
+  await user.click(screen.getByRole('button', { name: '선택한 2개 결측으로 확인' }));
+  const changes = JSON.parse(screen.getByLabelText('draft').textContent!);
+  const conventions = changes.filter(
+    (change: { value_decision?: unknown }) => change.value_decision,
+  );
+  expect(conventions).toHaveLength(2);
+  expect(conventions[0].value_decision.rule_id).toBe(conventions[1].value_decision.rule_id);
+  expect(conventions[0].value_decision.members).toEqual(['A.status', 'B.status']);
 });
 
 test('a queued decision with old evidence can be selected and reviewed again', async () => {
