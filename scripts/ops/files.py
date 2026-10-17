@@ -240,7 +240,9 @@ def source(args: argparse.Namespace, settings: Any) -> int:
         assert upload is not None
         choices += as_previewed(upload, manifest_of(artifacts, upload))
     tables, _ = file_tables(uploads, artifacts, args.project_id, choices, set())
-    stored = len(json.dumps([t.model_dump(mode="json") for t in tables]).encode())
+    stored = len(
+        json.dumps([t.model_dump(mode="json") for t in tables], separators=(",", ":")).encode()
+    )
     print(f"files {len(ready)}/{MAX_FILE_INPUTS}, tables {len(tables)}/{MAX_FILE_TABLES}, "
           f"stored tables ~{stored}/{MAX_SOURCE_BYTES} bytes")  # fmt: skip
     if args.check:
