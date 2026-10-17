@@ -367,6 +367,13 @@
   color: var(--muted);
 }
 
+/* Held about as tall as the decisions card it waits for (three rows and the way to the
+   rest), so their coming does not push the cards beneath. */
+.deck-check[aria-busy='true'] {
+  align-content: start;
+  min-height: 11.75rem;
+}
+
 .deck-check-loading {
   padding: 0 6px;
 }
