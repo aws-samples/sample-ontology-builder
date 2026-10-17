@@ -225,6 +225,8 @@ export default {
     priorityDecisions: '優先する判断',
     allDecisions: 'すべての判断 {{count}}件を見る',
     decisionBudget: '他の資料と質問は引き続き利用できます。',
+    otherChecks: 'その他の確認事項',
+    decisionsLoading: '判断を読み込み中',
     sourceNodes: '資料に基づく知識',
     loading: 'ナレッジの概要を読み込み中',
     deck: {

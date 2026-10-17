@@ -186,6 +186,7 @@ export function ProjectPage() {
               sourceKnowledge={sourcePage}
               decisions={decisions.data?.items ? decisions.data : undefined}
               onOpenDecision={(_kind, id) => setDecisionTarget(id)}
+              decisionsLoading={decisions.isPending}
               loading={panelLoading}
               snapshot={retainedData(knowledge)?.snapshot}
               changes={changes.data?.changes ?? []}

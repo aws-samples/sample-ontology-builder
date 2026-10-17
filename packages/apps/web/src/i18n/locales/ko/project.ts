@@ -222,6 +222,8 @@ export default {
     priorityDecisions: '우선 결정',
     allDecisions: '전체 결정 {{count}}건 보기',
     decisionBudget: '다른 자료와 질문은 계속 사용할 수 있습니다.',
+    otherChecks: '그 밖에 확인할 것',
+    decisionsLoading: '결정을 불러오는 중',
     sourceNodes: '자료 근거 지식',
     loading: '지식 요약을 불러오는 중',
     deck: {
