@@ -186,6 +186,7 @@ let questionOptions = {
   ],
   default_model: DEFAULT_MODEL,
   stop: false,
+  agent_chat: undefined as boolean | undefined,
 };
 // A question sent waits here before the API takes it, when set.
 let holdAsk: Promise<void> | null = null;
@@ -201,7 +202,7 @@ afterEach(() => {
   replies.length = 0;
   asks.length = 0;
   cancels.length = 0;
-  questionOptions = { ...questionOptions, stop: false };
+  questionOptions = { ...questionOptions, stop: false, agent_chat: undefined };
   localStorage.removeItem('knoria-question-model');
   holdAsk = null;
   holdSources = null;
@@ -833,4 +834,24 @@ test('an analyzed collection enables document chat without a database or an appl
   ).not.toBeInTheDocument();
   const sources = screen.getByRole('button', { name: '소스 보기' });
   expect(sources).toHaveTextContent('문서1');
+});
+
+test('server document capability enables questions when the global client agent flag is off', async () => {
+  setAgentChat(undefined, false);
+  questionOptions = { ...questionOptions, agent_chat: true };
+  collectionItems = [
+    {
+      id: 'c',
+      name: 'Website',
+      documents: 4,
+      active_import: 'i',
+      pending_import: '',
+      import: { id: 'i', phase: 'review', total: 4, completed: 4, failed: 0 },
+    },
+  ];
+  renderPage([]);
+  await waitUntil(() => expect(screen.getByLabelText('질문', { exact: true })).toBeEnabled());
+  expect(
+    screen.queryByRole('heading', { name: '먼저 데이터를 이어 주세요' }),
+  ).not.toBeInTheDocument();
 });

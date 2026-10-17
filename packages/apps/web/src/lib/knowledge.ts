@@ -296,6 +296,23 @@ export type KnowledgeSnapshot = {
   definition_pairs?: DefinitionPair[];
 };
 
+/** An editing basis, not an applied knowledge version. The first approval publishes v1. */
+export function initialKnowledge(projectId: string): KnowledgeSnapshot {
+  return {
+    project_id: projectId,
+    version: 0,
+    created_at: '1970-01-01T00:00:00Z',
+    tables: [],
+    joins: [],
+    code_domains: [],
+    metrics: [],
+    concepts: [],
+    relation_types: [],
+    concept_relations: [],
+    terms: [],
+  };
+}
+
 export type KnowledgeVersion = {
   version: number;
   created_at: string;

@@ -71,6 +71,7 @@ export function conceptGraph(
   documents: DocumentSource[] = [],
 ): ConceptGraph {
   const scope = new Set(tables.map((t) => t.id));
+  const withoutDatabase = snapshot.tables.length === 0 && tables.length === 0;
   const links = new Map<string, ConceptLink>();
   const link = (from: string, to: string) => {
     const key = `${from}>${to}`;
@@ -149,6 +150,7 @@ export function conceptGraph(
   // A concept documents brought in has no tables; it is there as long as they speak of it.
   const shown = concepts.filter(
     (c) =>
+      withoutDatabase ||
       c.tables.length ||
       c.documents.length ||
       c.concept.source?.startsWith('document:') ||

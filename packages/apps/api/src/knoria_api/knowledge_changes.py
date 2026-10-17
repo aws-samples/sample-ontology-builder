@@ -33,6 +33,7 @@ from application.knowledge.change_store import (
     new_change_set,
 )
 from application.knowledge.evidence_review import EvidenceReview, EvidenceUnavailable
+from application.knowledge.identifier_manifest import first_snapshot
 from application.knowledge.knowledge_store import (
     KnowledgeRepository,
     load_snapshot,
@@ -99,7 +100,7 @@ def _active(
 ) -> KnowledgeSnapshot:
     version = knowledge.active(project_id)
     if version is None:
-        raise HTTPException(409, "아직 적용된 지식이 없습니다.")
+        return first_snapshot(project_id)
     return load_snapshot(artifacts, version)
 
 
@@ -209,17 +210,18 @@ def apply_sets(
         update={"version": next_version(knowledge, snapshot.project_id), "created_at": now}
     )
     basis = knowledge.get(snapshot.project_id, snapshot.version)
-    assert basis is not None
     version = publish_version(
         artifacts,
         knowledge,
         edited,
         origin=",".join(f"change:{c.id}" for c in sets),
         applied="approved",
-        replaces=snapshot.version,
+        replaces=snapshot.version if basis is not None else None,
         evidence=(
             evidence.apply(
-                evidence_review.ledger(basis, snapshot),
+                evidence_review.ledger(basis, snapshot)
+                if basis is not None
+                else evidence.carry(None, snapshot),
                 snapshot,
                 sets,
                 user,

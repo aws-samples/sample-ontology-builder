@@ -11,6 +11,7 @@ import {
   describeChange,
   describeMetric,
   overlapping,
+  initialKnowledge,
   type Change,
   type ChangeFamily,
   type KnowledgeSnapshot,
@@ -56,8 +57,12 @@ export function PendingReview({
       onClose={onClose}
       className="knowledge-review-dialog pending-review-dialog"
     >
-      {open && snapshot && (
-        <PendingBody projectId={projectId} snapshot={snapshot} canApply={canApply} />
+      {open && (
+        <PendingBody
+          projectId={projectId}
+          snapshot={snapshot ?? initialKnowledge(projectId)}
+          canApply={canApply}
+        />
       )}
     </Dialog>
   );

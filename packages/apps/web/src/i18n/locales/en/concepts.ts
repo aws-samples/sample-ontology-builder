@@ -3,6 +3,7 @@ import type ko from '../ko/concepts';
 
 export default {
   lists: {
+    relations: 'Relationships',
     concepts: 'Concepts',
     tables: 'Tables',
     joins: 'Confirmed joins',
@@ -37,6 +38,10 @@ export default {
       'Finding concepts and relationships in your data. The graph appears when analysis finishes.',
     empty: 'The map appears here once an analysis finishes and its knowledge is applied.',
     noTables: 'This source’s tables are not in the knowledge yet.',
+    documentStart: 'Start knowledge with documents and websites',
+    documentStartHint:
+      'Review the concepts and relationships found in your materials to build a knowledge graph. You can ask about analyzed materials now and map database tables to the same concepts later.',
+    reviewKnowledge: 'Review extracted knowledge',
     searchGraph: 'Search concepts, tables and columns',
     searchMap: 'Search tables and columns',
     findGraph: 'Find concepts, tables, columns (e.g. user, guid)',
@@ -147,6 +152,8 @@ export default {
     tabMetrics: 'Metrics',
     tabTables: 'Tables',
     appears: 'Appears in {{count}} tables.',
+    documentOnly:
+      'A concept defined by your materials. Connect a database later to map its tables to this concept.',
     appears_one: 'Appears in 1 table.',
     records: ' In {{count}} of them, one row is one {{label}}.',
     records_one: ' In 1 of them, one row is one {{label}}.',
@@ -198,6 +205,7 @@ export default {
     hint: '{{concept}}: {{columns}} columns in {{tables}} tables point to it. Click a column to see its meaning, or a table name to see its columns and links.',
   },
   conceptMap: {
+    documentHint: 'Select a concept to read its definition and relationships.',
     laying: 'Drawing the knowledge graph',
     label: 'Knowledge graph: concepts and their relations',
     hintSelected:

@@ -165,6 +165,53 @@ const snapshot: KnowledgeSnapshot = {
 
 afterEach(() => vi.unstubAllGlobals());
 
+test('approved document concepts and relations render with no database tables', async () => {
+  renderView('graph', {
+    ...snapshot,
+    tables: [],
+    joins: [],
+    metrics: [],
+    terms: [],
+    concepts: [
+      {
+        name: 'team',
+        label: '운영팀',
+        synonyms: [],
+        identifiers: [],
+        bindings: [],
+        source: 'document:d',
+        key_size: 0,
+        problems: [],
+      },
+      {
+        name: 'game',
+        label: '게임',
+        synonyms: [],
+        identifiers: [],
+        bindings: [],
+        source: 'collection:i',
+        key_size: 0,
+        problems: [],
+      },
+    ],
+    relation_types: [
+      {
+        name: 'operates',
+        label: '운영한다',
+        description: '',
+        domain: 'team',
+        range: 'game',
+        source: 'document:d',
+      },
+    ],
+  } as KnowledgeSnapshot);
+  expect(await screen.findByRole('button', { name: '개념 운영팀' })).toBeVisible();
+  expect(screen.getByRole('button', { name: '개념 게임' })).toBeVisible();
+  expect(screen.queryByText(/테이블은 아직 지식에 적용/)).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '개념 운영팀' }));
+  expect(await screen.findByText(/자료에서 정의한 개념/)).toBeVisible();
+});
+
 function renderView(mode: 'graph' | 'tables' = 'tables', shown: KnowledgeSnapshot = snapshot) {
   vi.stubGlobal(
     'fetch',

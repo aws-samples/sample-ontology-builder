@@ -58,7 +58,17 @@ def review_evidence(
     needs_review: bool = True,
 ) -> EvidenceReport:
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
-    current = active(knowledge, project_id)
+    current = knowledge.active(project_id)
+    if current is None:
+        return EvidenceReport(
+            version=0,
+            source_revision=knowledge.source_revision(project_id),
+            complete=True,
+            definitions=[],
+            total=0,
+            next=None,
+            needs_review=0,
+        )
     report = service(request).report(current)
     if (version is not None and version != current.version) or (
         revision is not None and revision != report.source_revision

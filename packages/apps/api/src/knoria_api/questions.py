@@ -275,6 +275,7 @@ class QuestionOptions(BaseModel):
     default_model: str
     stop: bool
     time_zone: str = LOCAL_ZONE.key
+    agent_chat: bool = False
 
 
 @router.get("/question-options")
@@ -286,10 +287,13 @@ def question_options(
     runner: Runner,
 ) -> QuestionOptions:
     require(projects, project_id, principal.sub, Role.VIEWER)
+    from knoria_api.chat_capabilities import project_agent_enabled
+
     return QuestionOptions(
         models=described(runner.choices),
         default_model=runner.model_id,
         stop=request.app.state.stop_questions,
+        agent_chat=project_agent_enabled(request.app, project_id, principal.sub),
     )
 
 

@@ -223,6 +223,7 @@ export default {
     loading: 'ナレッジの概要を読み込み中',
     deck: {
       concepts: '概念',
+      relations: '関係',
       metrics: '検証済みの指標',
       terms: '学んだ用語',
     },

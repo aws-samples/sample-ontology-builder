@@ -65,6 +65,58 @@ def test_a_published_metric_survives_an_analysis_that_forgot_it():
     assert merged.metrics[0].proposed is None
 
 
+def test_database_bindings_extend_a_document_concept_without_replacing_its_definition():
+    from application.knowledge.knowledge_store import prepare_snapshot
+    from core.knowledge.model import Concept, RelationType
+
+    document = snapshot(1).model_copy(
+        update={
+            "tables": [],
+            "concepts": [
+                Concept(
+                    name="customer",
+                    label="고객",
+                    description="문서에서 정한 고객",
+                    source="document:d",
+                ),
+                Concept(name="product", label="상품", source="document:d"),
+            ],
+            "relation_types": [
+                RelationType(
+                    name="buys",
+                    label="구매한다",
+                    domain="customer",
+                    range="product",
+                    source="document:d",
+                )
+            ],
+        }
+    )
+    customers = TableKnowledge(
+        id="db.customers",
+        source_id="s1",
+        database="db",
+        name="customers",
+        key_columns=["customer_id"],
+        key_verified=True,
+        columns=[ColumnKnowledge(name="customer_id", type="string", role="identifier")],
+    )
+    database = snapshot(2).model_copy(
+        update={
+            "tables": [customers],
+            "concepts": [
+                Concept(name="customer", label="DB 고객", identifiers=["db.customers.customer_id"])
+            ],
+        }
+    )
+    joined = prepare_snapshot(replace_source(document, database, "s1"), document)
+    customer = next(c for c in joined.concepts if c.name == "customer")
+    assert customer.label == "고객" and customer.source == "document:d"
+    assert customer.identifiers == ["db.customers.customer_id"]
+    assert any(binding.table == "db.customers" for binding in customer.bindings)
+    assert joined.relation_types == document.relation_types
+
+
 def test_an_invalid_published_metric_is_simply_replaced():
     broken = revenue(status="invalid", problems=["plan failed"])
     merged = replace_source(snapshot(1, broken), snapshot(2, revenue()), "s1")

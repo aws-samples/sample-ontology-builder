@@ -61,7 +61,10 @@ def create_turn(
     questions: Questions,
     runner: Runner,
 ) -> TurnResponse:
-    if not request.app.state.agent_chat:
+    from knoria_api.chat_capabilities import project_agent_enabled
+
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    if not project_agent_enabled(request.app, project_id, principal.sub):
         raise HTTPException(409, "에이전트 챗봇은 아직 기본 경로로 켜지지 않았습니다.")
     turn = agent.create(project_id, principal.sub, body)
     return get_turn(project_id, turn.id, principal, agent, projects, questions, runner)

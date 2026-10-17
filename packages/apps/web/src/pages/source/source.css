@@ -5,6 +5,32 @@
   gap: 12px 18px;
 }
 
+.knowledge-bootstrap {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  min-height: 360px;
+  padding: 40px 24px;
+  text-align: center;
+}
+.knowledge-bootstrap > svg {
+  color: var(--link);
+}
+.knowledge-bootstrap h2 {
+  margin: 0;
+  font-size: 22px;
+}
+.knowledge-bootstrap > p {
+  max-width: 540px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.9;
+}
+
 .source-header .source-meta {
   flex: 1;
   margin: 0;

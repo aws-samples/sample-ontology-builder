@@ -1,6 +1,5 @@
 import { ClipboardCheck } from 'lucide-react';
 import { HeaderPortal } from '../../app/HeaderSlot';
-import { agentChat } from '../../lib/agentChat';
 import { setAnswerTrace } from '../../lib/answer-trace';
 import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -103,14 +102,12 @@ export function ProjectPage() {
 
   const collectionRows = collections.data?.collections ?? [];
   const documentsReady =
-    agentChat() &&
-    (Boolean(documents.data?.some((doc) => doc.analysis_version != null)) ||
-      collectionRows.some((c) => c.documents > 0 || c.import.completed > 0));
+    Boolean(documents.data?.some((doc) => doc.analysis_version != null)) ||
+    collectionRows.some((c) => c.documents > 0);
   const hasDocuments =
-    agentChat() &&
-    (Boolean(documents.data?.length) ||
-      collectionRows.some((c) => c.documents > 0 || c.import.phase !== 'cancelled') ||
-      Boolean(webSources.data?.sources?.length));
+    Boolean(documents.data?.length) ||
+    collectionRows.some((c) => c.documents > 0 || c.import.phase !== 'cancelled') ||
+    Boolean(webSources.data?.sources?.length);
   const libraryReady =
     documents.isSuccess &&
     [collections, webSources].every(

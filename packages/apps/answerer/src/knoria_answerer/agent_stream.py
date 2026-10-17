@@ -140,19 +140,20 @@ def launch(services: AgentServices, turn: AgentTurn) -> None:
 async def stream(
     services: AgentServices, user: str, project: str, turn_id: str
 ) -> AsyncIterator[dict[str, Any]]:
-    if not services.base.api.state.agent_chat:
-        # Off (KNORIA_AGENT_CHAT=0): no turn is run, resumed or sent to a model here.
-        yield {
-            "type": "error",
-            "code": "agent.off",
-            "status": 409,
-            "message": "에이전트 챗봇은 아직 기본 경로로 켜지지 않았습니다.",
-        }
-        return
+    from knoria_api.chat_capabilities import project_agent_enabled
+
     updates: asyncio.Queue[TurnView] | None = None
     observers = AsyncExitStack()
     try:
         turn = await asyncio.to_thread(services.agent.get, project, turn_id, user)
+        if not await asyncio.to_thread(project_agent_enabled, services.base.api, project, user):
+            yield {
+                "type": "error",
+                "code": "agent.off",
+                "status": 409,
+                "message": "이 프로젝트에서 사용할 수 있는 질문 경로가 없습니다.",
+            }
+            return
         updates = asyncio.Queue(maxsize=32)
         _OBSERVERS.setdefault((project, turn_id), set()).add(updates)
         api = services.base.api

@@ -40,8 +40,17 @@ async def history(conversation_id: str, client: Chat) -> QuestionList:
 
 
 @router.get("/question-options")
-async def options(client: Chat) -> QuestionOptions:
-    return QuestionOptions.model_validate(await client.data("question_options"))
+async def options(
+    project_id: str, request: Request, principal: CurrentPrincipal, client: Chat
+) -> QuestionOptions:
+    from knoria_api.chat_capabilities import project_agent_enabled
+
+    result = QuestionOptions.model_validate(await client.data("question_options"))
+    return result.model_copy(
+        update={
+            "agent_chat": project_agent_enabled(request.app, project_id, principal.sub),
+        }
+    )
 
 
 @router.get("/questions/{question_id}")
