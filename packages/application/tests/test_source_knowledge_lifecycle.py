@@ -191,3 +191,128 @@ def test_failed_first_import_keeps_completed_pages_until_explicit_cancellation()
     service.cancel("p", first.id, service.imported("p", first.id).version)
     assert graph_documents(store) == []
     assert reader.get("p", job.document_id) is None
+
+
+def lifecycle_snapshot(s, store):
+    from application.documents.collection_store import VisibleDocuments
+
+    reader = VisibleDocuments(s.documents, s.records)
+    return {"graph": graph_documents(store), "visible": [d.id for d in reader.list("p")]}
+
+
+def failed_initial_then_retry():
+    s, store, _ = setup()
+    queue = s.queue
+    held = f.Held()
+    s.queue = held
+    head, first = f.prepared(s, {"a.md": "A complete", "b.md": "B waiting"})
+    first = s.confirm("p", first.id, first.version, [])
+    event = {"project_id": "p", "import_id": first.id, "token": first.run_token}
+    s.enqueue(event)
+    a_job = next(j for j in held.jobs if s.documents.get("p", j.document_id).source.path == "a.md")
+    queue._turn(a_job)
+    s.fail({**event, "error": "Workflow failed after A complete"})
+    before = lifecycle_snapshot(s, store)
+    _, second = f.prepared(
+        s, {"a.md": "A complete", "b.md": "B waiting", "c.md": "C waiting"}, head.id
+    )
+    after_prepared = lifecycle_snapshot(s, store)
+    second = s.confirm("p", second.id, second.version, [])
+    held.jobs = []
+    s.enqueue({"project_id": "p", "import_id": second.id, "token": second.run_token})
+    after_enqueued = lifecycle_snapshot(s, store)
+    b_job = next(j for j in held.jobs if s.documents.get("p", j.document_id).source.path == "b.md")
+    error = ""
+    try:
+        queue._turn(b_job)
+    except Exception as exc:
+        error = f"{type(exc).__name__}: {exc}"
+    after_b = lifecycle_snapshot(s, store)
+    s.fail(
+        {
+            "project_id": "p",
+            "import_id": second.id,
+            "token": second.run_token,
+            "error": "retry failed before C completed",
+        }
+    )
+    after_retry_failure = lifecycle_snapshot(s, store)
+    return {
+        "case": "retry after failed first import",
+        "a_id": a_job.document_id,
+        "b_id": b_job.document_id,
+        "before_retry": before,
+        "after_prepared": after_prepared,
+        "after_enqueued": after_enqueued,
+        "b_complete_error": error,
+        "after_b_complete": after_b,
+        "after_retry_failure": after_retry_failure,
+    }
+
+
+def retired_page_readded_partial():
+    s, store, _ = setup()
+    head, first = f.prepared(s, {"a.md": "A complete", "b.md": "B complete"})
+    f.analyzed(s, first)
+    b = next(d for d in s.visible("p") if d.source.path == "b.md")
+    _, second = f.prepared(s, {"a.md": "A complete"}, head.id)
+    f.analyzed(s, second, removals=["b.md"])
+    queue = s.queue
+    held = f.Held()
+    s.queue = held
+    _, third = f.prepared(
+        s, {"a.md": "A complete", "b.md": "B complete", "c.md": "C waiting"}, head.id
+    )
+    third = s.confirm("p", third.id, third.version, [])
+    event = {"project_id": "p", "import_id": third.id, "token": third.run_token}
+    s.enqueue(event)
+    before_reindex = lifecycle_snapshot(s, store)
+    b_job = next(j for j in held.jobs if j.document_id == b.id)
+    queue._turn(b_job)
+    after_reindex = lifecycle_snapshot(s, store)
+    return {
+        "case": "readd identical retired B while C waits",
+        "b_id": b.id,
+        "job_kind": b_job.kind,
+        "search_index": s.documents.get("p", b.id).search_index,
+        "phase": s.imported("p", third.id).phase,
+        "before_reindex": before_reindex,
+        "after_reindex": after_reindex,
+    }
+
+
+def test_failed_initial_import_remains_usable_through_another_failed_attempt():
+    result = failed_initial_then_retry()
+    for stage in ("before_retry", "after_prepared", "after_enqueued"):
+        assert result["a_id"] in result[stage]["graph"]
+        assert result["a_id"] in result[stage]["visible"]
+    assert result["b_complete_error"] == ""
+    for stage in ("after_b_complete", "after_retry_failure"):
+        assert set(result[stage]["graph"]) == {result["a_id"], result["b_id"]}
+        assert set(result[stage]["visible"]) == {result["a_id"], result["b_id"]}
+
+
+def test_retired_page_is_restored_before_remaining_pages_finish():
+    result = retired_page_readded_partial()
+    assert result["phase"] == "analyzing"
+    assert result["b_id"] in result["after_reindex"]["graph"]
+    assert result["b_id"] in result["after_reindex"]["visible"]
+
+
+def test_two_maximum_size_memberships_fit_one_collection_record():
+    from datetime import UTC, datetime
+
+    from application.documents.collection_store import Collection
+
+    head = Collection(
+        id="c",
+        project_id="p",
+        name="Files",
+        created_by="u",
+        created_at=datetime.now(UTC),
+        document_ids=["bundle-document-" + f"{i:028x}" for i in range(5000)],
+        pending_document_ids=[f"{i + 5000:028x}" for i in range(5000)],
+    )
+    assert len(head.model_dump_json().encode()) < 400_000
+    assert head.contains_pending("bundle-document-" + f"{7000:028x}")
+    assert len(head.pending_ids()) == 5000

@@ -100,9 +100,11 @@ def cases(
     require_whole_data(projects, project_id, principal.sub)
     from concurrent.futures import ThreadPoolExecutor
 
-    from application.knowledge.registration_review import classification
+    from application.knowledge.expansion_basis import canonical_snapshot
+    from application.knowledge.registration_review import case_view, classification
     from knoria_api.knowledge_evidence import service as evidence_service
 
+    normalized = canonical_snapshot(current(request, project_id), request.app.state.identifiers)
     source_review = ExpansionEvidence(registry(request), evidence_service(request))
     found: list[ReviewCase] = []
     following = after
@@ -122,7 +124,12 @@ def cases(
                 for item, disposition in zip(page, dispositions, strict=True)
                 if disposition == "decision"
             ]
-        page = [source_review.view(project_id, item) for item in page]
+        page = [
+            case_view(
+                registry(request), project_id, source_review.view(project_id, item), normalized
+            )
+            for item in page
+        ]
         found.extend(
             item for item in page if include_resolved or item.state in {"open", "prepared"}
         )
@@ -183,6 +190,12 @@ def detail(
         raise HTTPException(409, "검토 목록을 읽는 동안 대안이 바뀌었습니다.")
     candidates, following = service.candidates(project_id, case_id, after, limit)
     snapshot = current(request, project_id)
+    from application.knowledge.expansion_basis import canonical_snapshot
+    from application.knowledge.registration_review import candidate_view, case_view
+
+    normalized = canonical_snapshot(snapshot, request.app.state.identifiers)
+    case = case_view(service, project_id, case, normalized)
+    candidates = [candidate_view(service, project_id, c, normalized) for c in candidates]
     if service.review(project_id, case_id).revision != case.revision:
         raise HTTPException(409, "검토 목록을 읽는 동안 대안이 바뀌었습니다.")
     return {

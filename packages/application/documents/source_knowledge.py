@@ -2,6 +2,8 @@
 
 import base64
 import json
+import random
+import time
 from typing import Any
 
 from application.documents.document_store import document_prefix, load_analysis, load_segment
@@ -12,6 +14,10 @@ from core.knowledge.proposal_identity import fingerprint
 
 PREFIX = "SOURCE_GRAPH#"
 PAGE_SIZE = 40
+
+
+def backoff(attempt: int) -> None:
+    time.sleep(random.uniform(0.002, min(0.25, 0.005 * (2 ** min(attempt, 6)))))
 
 
 def usable_claim_documents(
@@ -79,14 +85,14 @@ class SourceKnowledgeStore:
         )
         if head is None:
             return False
-        if document.id in head.document_ids:
+        if document.id in {*head.document_ids, *head.retained_document_ids}:
             return True
-        if head.pending_import != source.import_id:
+        if not head.contains_pending(document.id) and head.pending_import != source.import_id:
             return False
         imported = (
-            imports.get(source.import_id)
+            imports.get(head.pending_import)
             if imports is not None
-            else self.collections.get_import(document.project_id, source.import_id)
+            else self.collections.get_import(document.project_id, head.pending_import)
         )
         return imported is not None and (
             imported.phase in {"analyzing", "review"}
@@ -176,7 +182,7 @@ class SourceKnowledgeStore:
             "collection_id": document.source.collection_id if document.source else "",
         }
         key = PREFIX + unit(document)
-        for _ in range(12):
+        for attempt in range(12):
             current = self.documents.get(document.project_id, document.id)
             publication = published(current) if current else None
             if (
@@ -227,6 +233,7 @@ class SourceKnowledgeStore:
                 )
                 return entry
             except ExpansionConflict:
+                backoff(attempt)
                 continue
         raise ExpansionConflict("Source graph changed while publishing")
 
@@ -303,9 +310,21 @@ class SourceKnowledgeStore:
         ]
         return self.publish(document, analysis, segments)
 
+    def ensure_publication(self, document: Document) -> None:
+        publication = published(document)
+        if publication is None:
+            return
+        row = self.records.get(document.project_id, PREFIX + unit(document))
+        if (
+            row is None
+            or row.data["document_id"] != document.id
+            or row.data["analysis_version"] != publication.analysis_version
+        ):
+            self.reindex(document)
+
     def remove(self, document):
         key = PREFIX + unit(document)
-        for _ in range(12):
+        for attempt in range(12):
             old = self.records.get(document.project_id, key)
             if old is None or old.data["document_id"] != document.id:
                 return
@@ -326,6 +345,7 @@ class SourceKnowledgeStore:
                 )
                 return
             except ExpansionConflict:
+                backoff(attempt)
                 continue
         raise ExpansionConflict("Source graph changed while withdrawing")
 
@@ -337,7 +357,7 @@ class SourceKnowledgeStore:
             for listed in rows:
                 if listed.data.get("collection_id") != collection:
                     continue
-                for _ in range(12):
+                for attempt in range(12):
                     row = self.records.get(project, listed.key)
                     if row is None:
                         break
@@ -369,6 +389,7 @@ class SourceKnowledgeStore:
                         )
                         break
                     except ExpansionConflict:
+                        backoff(attempt)
                         continue
                 else:
                     raise ExpansionConflict(
@@ -381,7 +402,7 @@ class SourceKnowledgeStore:
     def block(self, document, case_id, reason):
         key = "SOURCE_BLOCK#" + document.id
         unit_key = "SOURCE_UNIT_BLOCK#" + unit(document)
-        for _ in range(12):
+        for attempt in range(12):
             old = self.records.get(document.project_id, key)
             unit_block = self.records.get(document.project_id, unit_key)
             meta = self.records.get(document.project_id, "SOURCE_GRAPH_META")
@@ -421,6 +442,7 @@ class SourceKnowledgeStore:
                 )
                 return
             except ExpansionConflict:
+                backoff(attempt)
                 continue
         raise ExpansionConflict("Source rejection changed while transitioning")
 
@@ -431,8 +453,6 @@ class SourceKnowledgeStore:
             fingerprint(
                 [
                     project,
-                    meta.revision if meta else 0,
-                    self.knowledge.source_revision(project),
                     active.version if active else None,
                 ]
             ),
@@ -443,6 +463,9 @@ class SourceKnowledgeStore:
     def page(self, project: str, cursor: str = "", document_id: str = "") -> dict[str, Any]:
         revision, active, meta = self.revision(project)
         after, page_number = "", 0
+        expected_publication = ""
+        selected_unit = ""
+        selected_version = None
         if cursor:
             try:
                 if len(cursor) > 2500:
@@ -455,6 +478,11 @@ class SourceKnowledgeStore:
                 ):
                     raise ExpansionConflict("Source graph changed; read its first page again")
                 after, page_number = saved["after"], saved["page"]
+                expected_publication = saved.get("publication", "")
+                selected_unit = saved.get("unit", "")
+                selected_version = saved.get("unit_version")
+                if selected_unit and not selected_unit.startswith(PREFIX):
+                    raise ValueError
                 if not isinstance(page_number, int) or page_number < 0:
                     raise ValueError
             except ExpansionConflict:
@@ -463,7 +491,15 @@ class SourceKnowledgeStore:
                 raise ValueError("Invalid graph cursor") from error
         heads = {head.id: head for head in self.collections.list(project)}
         # Bounded scans allow deletion/withdrawal without reading every document.
-        entries, following = self.records.page(project, PREFIX, 12, after)
+        if selected_unit and page_number:
+            selected = self.records.get(project, selected_unit)
+            if selected:
+                entries, following = [selected], selected_unit
+            else:
+                entries, following = self.records.page(project, PREFIX, 12, selected_unit)
+                page_number = 0
+        else:
+            entries, following = self.records.page(project, PREFIX, 12, after)
         ids = list(
             dict.fromkeys(
                 id
@@ -497,6 +533,13 @@ class SourceKnowledgeStore:
                 after = entry.key
                 page_number = 0
                 continue
+            if page_number and (
+                (expected_publication and expected_publication != data["fingerprint"])
+                or (selected_version is not None and selected_version != data["analysis_version"])
+            ):
+                raise ExpansionConflict(
+                    "This source publication changed; read its first page again"
+                )
             if page_number >= len(data["pages"]):
                 raise ValueError("Invalid source graph page")
             content = json.loads(self.files.get_json(data["pages"][page_number]))
@@ -514,6 +557,13 @@ class SourceKnowledgeStore:
                     "coverage",
                 )
             }
+            current = self.documents.get(project, data["document_id"])
+            if (
+                not self.visible(current)
+                or self.blocked(current)
+                or published(current).analysis_version != data["analysis_version"]
+            ):
+                raise ExpansionConflict("This source became unavailable while reading")
             source_revisions.append(source)
             for node in content["nodes"]:
                 result_nodes.append(
@@ -554,6 +604,11 @@ class SourceKnowledgeStore:
                         "revision": revision,
                         "after": next_after,
                         "page": next_page,
+                        "publication": source_revisions[-1]["fingerprint"] if next_page else "",
+                        "unit": entry.key if next_page else "",
+                        "unit_version": source_revisions[-1]["analysis_version"]
+                        if next_page
+                        else None,
                     }
                 ).encode()
             ).decode()

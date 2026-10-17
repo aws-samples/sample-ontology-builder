@@ -28,14 +28,12 @@ def metric_decision_needed(change: Change, snapshot: KnowledgeSnapshot) -> bool:
         (m for m in snapshot.metrics if (m.table, m.name) == (change.table, change.name)),
         None,
     )
+    if existing is None:
+        return True  # An unmatched identifier is not proof that a decision is unnecessary.
     proposed = MetricComputation.model_validate(
         change.definition.model_dump(include=set(MetricComputation.model_fields))
     )
-    return (
-        existing is not None
-        and proposed != computation(existing)
-        and proposed not in existing.declined
-    )
+    return proposed != computation(existing) and proposed not in existing.declined
 
 
 def matches_current(change: Change, snapshot: KnowledgeSnapshot) -> bool:

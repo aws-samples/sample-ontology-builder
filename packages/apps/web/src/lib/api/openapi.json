@@ -9646,6 +9646,20 @@
        "default": "definitions",
        "title": "Review"
       }
+     },
+     {
+      "name": "purpose",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "inspect",
+        "answer"
+       ],
+       "type": "string",
+       "default": "inspect",
+       "title": "Purpose"
+      }
      }
     ],
     "responses": {
@@ -10119,6 +10133,20 @@
        "type": "string",
        "default": "",
        "title": "Value Column"
+      }
+     },
+     {
+      "name": "purpose",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "inspect",
+        "answer"
+       ],
+       "type": "string",
+       "default": "inspect",
+       "title": "Purpose"
       }
      }
     ],

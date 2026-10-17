@@ -275,7 +275,13 @@ def build_server(api: Api, *, wait_s: float = ANSWER_WAIT_S, **options: Any) -> 
         return bounded(
             await api.get(
                 project_path(project_id) + f"/document-collections/imports/{segment(import_id)}",
-                {"part": part, "offset": offset, "limit": limit, "query": query},
+                {
+                    "part": part,
+                    "offset": offset,
+                    "limit": limit,
+                    "query": query,
+                    "purpose": "answer",
+                },
             )
         )
 
@@ -308,6 +314,7 @@ def build_server(api: Api, *, wait_s: float = ANSWER_WAIT_S, **options: Any) -> 
                     "group_by": group_by,
                     "aggregate": aggregate,
                     "value_column": value_column,
+                    "purpose": "answer",
                 },
             )
         )

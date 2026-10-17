@@ -7,11 +7,11 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from application.knowledge.expansion_basis import metric_decision_needed
+from application.knowledge.expansion_basis import canonical_snapshot
 from application.knowledge.expansion_store import Row
 from application.knowledge.knowledge_store import KnowledgeVersion, load_snapshot
+from application.knowledge.registration_review import case_view
 from application.projects.access import Role, require_whole_data
-from core.knowledge.edit import MetricAdd
 from core.knowledge.proposal_identity import fingerprint
 from core.knowledge.registration import snapshot_decisions
 from knoria_api.auth import CurrentPrincipal
@@ -29,7 +29,12 @@ def all_decisions(
     active: KnowledgeVersion | None = state.knowledge.active(project_id)
     snapshot = load_snapshot(state.artifacts, active) if active else None
     items = snapshot_decisions(snapshot) if snapshot else []
+    normalized = (
+        canonical_snapshot(snapshot, getattr(state, "identifiers", None)) if snapshot else None
+    )
     represented = {item["id"] for item in items}
+    if normalized:
+        represented.update(item["id"] for item in snapshot_decisions(normalized))
     after = ""
     while True:
         contexts, after_next = state.expansion_records.page(
@@ -38,31 +43,17 @@ def all_decisions(
 
         def resolve(row: Row) -> dict[str, Any] | None:
             case_id = row.key.removeprefix("DECISION_CONTEXT#")
-            case = state.expansion_registry.review(project_id, case_id)
+            case = case_view(
+                state.expansion_registry,
+                project_id,
+                state.expansion_registry.review(project_id, case_id),
+                normalized,
+            )
             need = row.data.get("need") or {}
             if case.state not in {"open", "prepared", "deferred"} or not need:
                 return None
             if set(need["affected"]) & represented:
                 return None
-            if snapshot is not None and case.kind == "metric.add":
-                cursor = ""
-                needed = False
-                while True:
-                    candidates, following = state.expansion_registry.candidates(
-                        project_id, case_id, cursor
-                    )
-                    for candidate in candidates:
-                        if candidate.status != "open":
-                            continue
-                        change = MetricAdd.model_validate_json(
-                            state.artifacts.get_json(candidate.payload_key)
-                        )
-                        needed |= metric_decision_needed(change, snapshot)
-                    if needed or following is None:
-                        break
-                    cursor = following
-                if not needed:
-                    return None
             return {
                 "id": case_id,
                 "title": need["question"],
