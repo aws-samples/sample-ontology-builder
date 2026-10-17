@@ -136,7 +136,7 @@ const seriousIn = async (page: Page, selector: string) =>
     .filter((v) => v.impact === 'serious' || v.impact === 'critical')
     .map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
 
-test('the change sets waiting open in their own window, where pointing at one lights where it lands', async ({
+test('the change sets waiting open in their own window, each opened there to read', async ({
   page,
 }) => {
   await showcase(page, id, { review: true });
@@ -149,14 +149,13 @@ test('the change sets waiting open in their own window, where pointing at one li
   const dialog = page.getByRole('dialog', { name: '검토 대기 제안' });
   await expect(dialog.getByText('Revenue as the finance team counts it')).toBeVisible();
   await expect(dialog.getByText('다른 제안과 겹침')).toHaveCount(4);
-  const glance = dialog.locator('.graph-glance');
-  // Pointed at, a set lights only the tables it reaches.
+  // A set is read in the window's own detail; the review has no graph of the knowledge
+  // around it since 4e6d1958 (pending-review-layout.spec.ts holds it to none).
   await dialog
     .getByRole('region', { name: '검토할 결정' })
     .getByRole('button', { name: /^Repeat buyer/ })
-    .hover();
-  await expect(glance).toHaveAttribute('data-traced', /.+/);
-  await expect(dialog.getByText(/관련 테이블 .*선택한 지식의 주변/)).toBeVisible();
+    .click();
+  await expect(dialog.locator('.decision-detail h3')).toHaveText(/^Repeat buyer/);
   expect(await seriousIn(page, '.knowledge-review-dialog')).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
@@ -275,7 +274,9 @@ test("a source's tables are explored and asked from, the question going to the c
   await page.getByRole('tab', { name: '테이블', exact: true }).click();
   const orders = page.getByRole('region', { name: 'Orders', exact: true });
   await expect(orders.getByText('4,812,330')).toBeVisible();
-  const ask = orders.getByRole('region', { name: '이 테이블로 물어보기' });
+  // The question is put together in a window of its own (4e6d1958), opened from the table.
+  await orders.getByRole('button', { name: '이 테이블로 물어보기' }).click();
+  const ask = page.getByRole('dialog', { name: '이 테이블로 물어보기' });
   await ask.getByRole('button', { name: 'Channel', exact: true }).click();
   await ask.getByRole('button', { name: '지난달', exact: true }).click();
   await expect(ask.getByLabel('물어볼 질문')).toHaveValue('지난달 Channel별 Revenue');

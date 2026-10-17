@@ -219,7 +219,8 @@ def _keyed(rows, keys: int, column: int) -> dict:
 def test_m3_adding_a_figure_changes_no_other(data):
     """M3: a figure's values do not move when another figure is asked beside it.
 
-    Premises (COMPILER-DESIGN.md §2.3 정의 표): `fig.own`, `time.own`, `empty.zero`.
+    Premises (COMPILER-DESIGN.md §2.3 정의 표): `fig.own`, `time.own`, `empty.zero`,
+    `spine.kept_days`.
     """
     c = DrawChooser(data.draw)
     w = world(c)

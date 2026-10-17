@@ -3,6 +3,7 @@ import json
 import anyio
 import httpx
 import pytest
+from mcp_contract import server as mcp_server
 from mcp_contract.api import KnoriaApi
 from mcp_contract.data import encoded, page
 from mcp_contract.server import build_server
@@ -182,3 +183,19 @@ def test_an_answer_withheld_from_its_asker_comes_back_as_the_question_and_why():
     assert found["message"] == ""
     assert found["withheld"] == "access.narrowed"
     assert not {"rows", "sql", "evidence", "notes", "knowledge_added"} & found.keys()
+
+
+def test_a_tool_whose_api_does_not_answer_ends_at_its_time_limit(monkeypatch):
+    """The limit is the one test of time here (conftest leaves the others none): the API
+    never answers, and the tool says it reached its limit instead of waiting on."""
+
+    class Silent:
+        async def get(self, path, params=None):
+            await anyio.sleep_forever()
+
+        async def post(self, path, body):
+            await anyio.sleep_forever()
+
+    monkeypatch.setattr(mcp_server, "TOOL_SECONDS", 0.05)
+    with pytest.raises(Exception, match="reached its time limit"):
+        call(build_server(Silent(), wait_s=0), "get_question", project_id="p1", question_id="q1")
