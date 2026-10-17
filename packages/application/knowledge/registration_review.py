@@ -6,17 +6,35 @@ from application.knowledge.expansion_basis import metric_decision_needed
 from application.knowledge.expansion_models import Candidate, ReviewCase
 from application.knowledge.expansion_registry import ExpansionRegistry
 from core.knowledge.edit import MetricAdd, computation
+from core.knowledge.proposal_identity import fingerprint
+
+
+def reopen_basis(change, snapshot) -> str:
+    current = next(
+        (m for m in snapshot.metrics if (m.table, m.name) == (change.table, change.name)), None
+    )
+    return fingerprint(
+        [
+            snapshot.project_id,
+            snapshot.version,
+            current.model_dump(mode="json") if current else None,
+            change.model_dump(mode="json"),
+        ]
+    )
 
 
 def candidate_view(registry, project, candidate: Candidate, snapshot) -> Candidate:
     if (
         snapshot is None
         or candidate.kind != "metric.add"
-        or candidate.status != "open"
-        or candidate.decision_id
+        or candidate.status not in {"open", "adopted"}
     ):
         return candidate
     change = MetricAdd.model_validate_json(registry.artifacts.get_json(candidate.payload_key))
+    if candidate.decision_id:
+        receipt = registry.records.get(project, "REOPEN_BASIS#" + candidate.decision_id)
+        if receipt and receipt.data.get(candidate.id) == reopen_basis(change, snapshot):
+            return candidate
     if metric_decision_needed(change, snapshot):
         return candidate
     current = next(m for m in snapshot.metrics if (m.table, m.name) == (change.table, change.name))
@@ -35,10 +53,25 @@ def case_view(registry, project, case: ReviewCase, snapshot) -> ReviewCase:
     if (
         snapshot is None
         or case.kind != "metric.add"
-        or case.state not in {"open", "deferred"}
-        or case.current_decision
+        or case.state not in {"open", "deferred", "prepared"}
     ):
         return case
+    if case.current_decision:
+        decision = registry.records.get(project, "DECISION#" + case.current_decision)
+        if (
+            decision is None
+            or (
+                decision.data["action"] not in {"defer", "reopen"}
+                and not (
+                    decision.data["action"] == "adopt" and decision.data["state"] == "prepared"
+                )
+            )
+            or (
+                decision.data["action"] in {"reopen", "defer"}
+                and registry.records.get(project, "SOURCE_REVIEW#" + case.id)
+            )
+        ):
+            return case
     cursor = ""
     while True:
         candidates, following = registry.candidates(project, case.id, cursor)

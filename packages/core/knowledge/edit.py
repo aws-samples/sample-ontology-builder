@@ -730,6 +730,14 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                     "time_semantics": None,
                 }
             edited = metric.model_copy(update=fields)
+            if computation(edited) != computation(metric):
+                edited = edited.model_copy(
+                    update={
+                        "declined": [
+                            value for value in metric.declined if value != computation(edited)
+                        ]
+                    }
+                )
             check_metric(edited, _table(snapshot, metric.table))
             existing_missing = (
                 metric.divide_by is not None

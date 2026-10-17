@@ -113,3 +113,80 @@ def test_repeated_document_reservation_cannot_reset_an_existing_analysis(monkeyp
     repo.put(doc.model_copy(update={"status": "processing", "started_at": datetime.now(UTC)}))
     assert not repo.put_new(doc)
     assert repo.get("p", doc.id).status == "processing"
+
+
+@mock_aws
+def test_large_membership_is_paged_and_partial_or_conflicting_writes_keep_previous_head(
+    monkeypatch,
+):
+    import json
+
+    from application.documents.collection_serialization import HEAD_BYTES, PART_BYTES
+
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
+    boto3.client("dynamodb").create_table(
+        TableName="large-collections",
+        BillingMode="PAY_PER_REQUEST",
+        AttributeDefinitions=[{"AttributeName": k, "AttributeType": "S"} for k in ("PK", "SK")],
+        KeySchema=[
+            {"AttributeName": "PK", "KeyType": "HASH"},
+            {"AttributeName": "SK", "KeyType": "RANGE"},
+        ],
+    )
+    repo = DynamoCollectionRepository("large-collections")
+    head = Collection(
+        id="c",
+        project_id="p",
+        name="Repeated failed imports",
+        created_by="u",
+        created_at=datetime.now(UTC),
+        retained_document_ids=[f"bundle-document-{i:028x}" for i in range(9000)],
+    )
+    assert len(head.model_dump_json().encode()) > 400 * 1024
+    saved = repo.put(head, None)
+    rows = repo.table.query(KeyConditionExpression=Key("PK").eq("PROJECT#p"))["Items"]
+    physical = next(r for r in rows if r["SK"] == "DOC_COLLECTION#c")
+    assert len(physical["body"].encode()) < HEAD_BYTES
+    # A pre-pagination reader must reject the format instead of seeing empty membership.
+    with pytest.raises(ValueError):
+        Collection.model_validate_json(physical["body"])
+    parts = [r for r in rows if r["SK"].startswith("DOC_COLLECTION_PART#")]
+    assert len(parts) >= 10
+    assert all(len(r["body"].encode()) <= PART_BYTES for r in parts)
+    reader = DynamoCollectionReader("large-collections")
+    assert reader.get("p", "c") == saved
+    assert reader.list("p") == [saved]
+    assert reader.get("other", "c") is None
+    with pytest.raises(CollectionChanged):
+        repo.put(
+            head.model_copy(update={"retained_document_ids": head.retained_document_ids[1:]}), None
+        )
+    assert reader.get("p", "c") == saved
+    original_put = repo.table.put_item
+    calls = 0
+
+    def interrupted(**kwargs):
+        nonlocal calls
+        if kwargs["Item"]["SK"].startswith("DOC_COLLECTION_PART#"):
+            calls += 1
+            if calls == 2:
+                raise RuntimeError("storage interrupted before all pages were written")
+        return original_put(**kwargs)
+
+    monkeypatch.setattr(repo.table, "put_item", interrupted)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        repo.put(
+            saved.model_copy(
+                update={
+                    "retained_document_ids": [
+                        f"bundle-document-{i:028x}" for i in range(9000, 18000)
+                    ]
+                }
+            ),
+            saved.version,
+        )
+    assert DynamoCollectionReader("large-collections").get("p", "c") == saved
+    root = json.loads(physical["body"])["_parts"]["retained_document_ids"]["root"]
+    repo.table.delete_item(Key={"PK": "PROJECT#p", "SK": "DOC_COLLECTION_PART#" + root})
+    with pytest.raises(CollectionChanged, match="unavailable"):
+        DynamoCollectionReader("large-collections").get("p", "c")

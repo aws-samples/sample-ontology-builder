@@ -1,6 +1,8 @@
 """Additive collection records with separate readers and conditional writers."""
 
 import builtins
+from collections import OrderedDict
+from threading import RLock
 from typing import Any, cast
 
 import boto3
@@ -8,6 +10,7 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from adapters.persistence.source_epoch import advance, conflicted
+from application.documents.collection_serialization import pack, unpack
 from application.documents.collection_store import Collection, CollectionChanged, CollectionImport
 
 RUNS_AS = {
@@ -21,12 +24,34 @@ class DynamoCollectionReader:
 
     def __init__(self, table_name: str) -> None:
         self.table = boto3.resource("dynamodb").Table(table_name)
+        self._pages: OrderedDict[tuple[str, str], str] = OrderedDict()
+        self._page_lock = RLock()
+
+    def _page(self, project: str, key: str) -> str:
+        cache_key = (project, key)
+        with self._page_lock:
+            if cache_key in self._pages:
+                self._pages.move_to_end(cache_key)
+                return self._pages[cache_key]
+        item = self.table.get_item(
+            Key={"PK": f"PROJECT#{project}", "SK": "DOC_COLLECTION_PART#" + key},
+            ConsistentRead=True,
+        ).get("Item")
+        if item is None:
+            raise CollectionChanged("Collection membership page is unavailable")
+        body = str(item["body"])
+        with self._page_lock:
+            self._pages[cache_key] = body
+            self._pages.move_to_end(cache_key)
+            while len(self._pages) > 128:
+                self._pages.popitem(last=False)
+        return body
 
     def _body(self, project: str, id: str, prefix: str) -> str | None:
         item = self.table.get_item(
             Key={"PK": f"PROJECT#{project}", "SK": f"{prefix}#{id}"}, ConsistentRead=True
         ).get("Item")
-        return str(item["body"]) if item else None
+        return unpack(str(item["body"]), lambda key: self._page(project, key)) if item else None
 
     def get(self, project: str, id: str) -> Collection | None:
         body = self._body(project, id, "DOC_COLLECTION")
@@ -51,7 +76,12 @@ class DynamoCollectionReader:
         values: builtins.list[Collection] = []
         while True:
             page = self.table.query(**args)
-            values.extend(Collection.model_validate_json(item["body"]) for item in page["Items"])
+            values.extend(
+                Collection.model_validate_json(
+                    unpack(str(item["body"]), lambda key: self._page(project, key))
+                )
+                for item in page["Items"]
+            )
             if "LastEvaluatedKey" not in page:
                 return values
             args["ExclusiveStartKey"] = page["LastEvaluatedKey"]
@@ -64,11 +94,27 @@ class DynamoCollectionRepository(DynamoCollectionReader):
         self, value: T, expected: int | None, prefix: str
     ) -> T:
         saved = value.model_copy(update={"version": (expected or 0) + 1})
+        body, pages = pack(saved.model_dump(mode="json"))
+        # Immutable parts are complete before CAS exposes the new root. A failed CAS
+        # leaves unreachable parts, reclaimed by the existing project partition purge.
+        for key, content in pages.items():
+            try:
+                self.table.put_item(
+                    Item={
+                        "PK": f"PROJECT#{value.project_id}",
+                        "SK": "DOC_COLLECTION_PART#" + key,
+                        "body": content,
+                    },
+                    ConditionExpression="attribute_not_exists(SK)",
+                )
+            except ClientError as error:
+                if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                    raise
         args: dict[str, Any] = {
             "Item": {
                 "PK": f"PROJECT#{value.project_id}",
                 "SK": f"{prefix}#{value.id}",
-                "body": saved.model_dump_json(),
+                "body": body,
                 "revision": saved.version,
             }
         }
