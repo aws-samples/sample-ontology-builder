@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { showcase } from './showcase';
+import { agentChatOn, showcase } from './showcase';
 
 type Channel = {
   agentEvent: (event: unknown) => void;
@@ -13,11 +13,7 @@ async function conversation(page: Page) {
   });
   const { id } = await created.json();
   await showcase(page, id);
-  await page.route('**/config.json', (route) =>
-    route.fulfill({
-      json: { auth: 'dev', agentChat: true, answererRuntimeArn: 'test-runtime' },
-    }),
-  );
+  await agentChatOn(page, id);
   const root = {
     id: 'turn-original',
     conversation_id: 'agent-conversation',
@@ -141,15 +137,24 @@ async function conversation(page: Page) {
     await emit({ type: 'answer', question_id: root.id, question: final, answer: final.answer });
     await emit({ type: 'done', question_id: root.id });
   };
-  await page.goto(`/projects/${id}`);
+  const clean = () =>
+    page.request.delete(`/api/projects/${id}`, { data: { confirm: 'Agent conversation' } });
   const box = page.getByLabel('질문', { exact: true });
-  await expect(box).toBeEnabled();
-  await box.fill(root.question);
-  await box.press('Enter');
-  await expect
-    .poll(() => page.evaluate(() => (window as unknown as Channel).agentConnections))
-    .toBe(1);
-  await emit({ type: 'agent_turn', turn });
+  // A test's own finally runs only once this returns: a failed opening removes the project
+  // here, or it stays behind for the specs that expect no projects at all.
+  try {
+    await page.goto(`/projects/${id}`);
+    await expect(box).toBeEnabled();
+    await box.fill(root.question);
+    await box.press('Enter');
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as Channel).agentConnections))
+      .toBe(1);
+    await emit({ type: 'agent_turn', turn });
+  } catch (error) {
+    await clean();
+    throw error;
+  }
   return {
     id,
     root,
@@ -163,8 +168,7 @@ async function conversation(page: Page) {
     setQuestions: (next: unknown[]) => {
       questions = next;
     },
-    clean: () =>
-      page.request.delete(`/api/projects/${id}`, { data: { confirm: 'Agent conversation' } }),
+    clean,
   };
 }
 

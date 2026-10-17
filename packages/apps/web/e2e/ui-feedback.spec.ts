@@ -109,7 +109,7 @@ test('a column of no values seen says why its value is written by hand', async (
 test('nine no-value proposals of a table are one line, opened to decide', async ({ page }) => {
   const detail = await tableDetail(page, 'Orders');
   if (shots) await detail.screenshot({ path: `${shots}/2-no-value.png` });
-  const summary = detail.getByRole('button', { name: /9건/ });
+  const summary = detail.getByRole('button', { name: /9개 컬럼에서 반복 값 관측/ });
   await expect(detail.getByRole('button', { name: /값 없음 표시 확인/ })).toHaveCount(0);
   await summary.click();
   const boxes = detail.getByRole('checkbox');
