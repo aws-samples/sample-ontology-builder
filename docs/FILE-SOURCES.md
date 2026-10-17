@@ -48,3 +48,12 @@ JSON은 업로드 뒤 worker에서 전체 구조를 조사한다. 화면에는 �
 새 파일 소스를 만들거나 기존 CSV 소스를 전환한 뒤에는 `file_upload`를 읽지 못하는 릴리스로 되돌리지 않는다. 활성화 플래그를 끄는 것만으로 저장된 소스 형식이 바뀌지는 않는다. rollback 검사는 항상 기존 CSV 저장본을 읽고, writer가 켜진 검사에서는 JSON manifest를 가진 파일 소스도 저장·읽는다.
 
 JSON 파일 소스는 다른 Glue 소스와의 통합 조회 기능을 추가하지 않는다. 같은 파일 소스 안의 CSV/JSON 테이블은 기존 공통 분석·질의 경로를 사용한다.
+
+## 운영자 첨부 (`knoria_ops file-import`)
+
+이미 우리 계정의 copies 버킷에 있는 파일 묶음(컬렉션)을 프로젝트의 파일 소스로 만든다. 브라우저 업로드와 같은 준비·가져오기 경로를 쓴다.
+
+- `attach`: worker의 운영자 전용 `file_attach` 동작이 컬렉션의 원본 객체들을 순서대로 이어 `uploads/<project>/<upload_id>/<name>.jsonl` 하나로 만든다. 큰 조각은 S3 서버 측 UploadPartCopy로 잇고, 작은 조각과 각 조각의 앞뒤 바이트는 메모리를 거쳐 5 MiB 이상의 파트로 보낸다. gzip 조각은 압축을 풀어 잇는다(gzip과 평문을 한 객체에 섞지 않는다). 각 조각은 줄바꿈으로 끝나고, 조각 맨 앞의 UTF-8 BOM은 버린다. JSON 배열 파일은 다른 파일과 잇지 않는다. 그 뒤 미리보기와 같은 `begin_preparation`으로 JSON worker에서 준비한다.
+- `source`: 준비된 업로드의 모든 테이블을 미리보기가 제안한 명세 그대로 하나의 파일 소스로 만들고 가져오기와 첫 분석을 시작한다(`application.projects.file_sources`, API와 같은 함수).
+- 입력 한도: 두 번의 전달분을 합친 컬렉션은 1 GiB를 넘을 수 있어 운영자 첨부만 입력 한도를 1.5 GiB로 올린다(`file_attach.OPERATOR_LIMITS`, 업로드 레코드의 `json_input_bytes`). 정규화 출력 2 GiB, 행·레코드·테이블·컬럼 한도는 그대로이고 브라우저 업로드의 1 GiB는 바뀌지 않는다.
+- worker 역할에는 FileImport 시작과 JSON worker 호출 권한이 없다. 두 단계는 운영자 프로필로 같은 application 함수를 실행한다.

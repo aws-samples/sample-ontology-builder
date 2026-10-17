@@ -88,3 +88,4 @@ s3 AbortMultipartUpload | s3:AbortMultipartUpload | worker
 s3 CompleteMultipartUpload | s3:PutObject | worker
 s3 CreateMultipartUpload | s3:PutObject | worker
 s3 UploadPart | s3:PutObject | worker
+s3 UploadPartCopy | s3:GetObject s3:PutObject | worker

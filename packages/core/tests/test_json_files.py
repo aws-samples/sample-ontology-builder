@@ -388,3 +388,45 @@ def test_a_long_json_path_is_cut_in_the_source_name():
 )
 def test_json_is_told_from_csv_by_parsing_its_first_bytes(first, expected):
     assert parses_as_json(first) is expected
+
+
+def test_two_deliveries_of_one_collection_spelled_canonical_relaxed_or_plain_meet_in_one_type():
+    """A collection joined from two exports (one canonical Extended JSON, one relaxed or
+    plain): each field one column of one type, its wrappers read where they are exactly a
+    wrapper (one `$` key), an object that merely has such a key kept as an object."""
+    first = [
+        {
+            "_id": {"$oid": "0123456789ABCDEF01234567"},
+            "at": {"$date": {"$numberLong": "1700000000123"}},
+            "count": {"$numberInt": "7"},
+            "ratio": {"$numberDouble": "0.5"},
+            "meta": {"$date": "kept", "by": "a"},
+        }
+    ]
+    second = [
+        {
+            "_id": "0123456789abcdef01234568",
+            "at": {"$date": "2023-11-14T22:13:20.456Z"},
+            "count": {"$numberLong": "8"},
+            "ratio": 1.25,
+            "meta": {"$date": "kept", "by": "b"},
+        }
+    ]
+    joined = b"".join(json.dumps(r).encode() + b"\n" for r in first + second)
+    manifest, tables = prepare(joined, "things.jsonl")
+    [table] = manifest.tables
+    types = {c.name: c.type for c in table.spec.columns}
+    assert types == {
+        "_record_id": "string",
+        "id": "string",
+        "at": "timestamp",
+        "count": "bigint",
+        "ratio": "double",
+        "meta_date": "string",
+        "meta_by": "string",
+    }
+    rows = tables["things"]
+    assert [r["at"] for r in rows] == ["2023-11-14 22:13:20.123", "2023-11-14 22:13:20.456"]
+    assert [r["id"] for r in rows] == ["0123456789abcdef01234567", "0123456789abcdef01234568"]
+    assert [r["count"] for r in rows] == ["7", "8"]
+    assert [r["meta_date"] for r in rows] == ["kept", "kept"]

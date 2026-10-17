@@ -9,7 +9,7 @@ import tempfile
 import uuid
 from collections.abc import Callable
 from contextlib import ExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, BinaryIO, Protocol
 
@@ -36,6 +36,27 @@ def queued(upload: Upload) -> Upload:
             "json_error": "",
         }
     )
+
+
+def begin_preparation(
+    uploads: CsvUploadRepository, preparer: JsonPreparer, upload: Upload, size: int
+) -> None:
+    """An upload's preparation queued, claimed once and started: the preview's path (a
+    second request while it is queued, preparing or ready claims nothing) and an
+    operator's attach. A start that failed is said on the upload, not raised."""
+    pending = queued(upload.model_copy(update={"size": size}))
+    if uploads.claim_json(pending):
+        try:
+            preparer.start(upload.project_id, upload.id, pending.json_token)
+        except Exception:
+            uploads.finish_json(
+                pending.model_copy(
+                    update={
+                        "json_status": "failed",
+                        "json_error": "JSON 파일 준비를 시작하지 못했습니다.",
+                    }
+                )
+            )
 
 
 def expired(upload: Upload, now: datetime) -> bool:
@@ -68,9 +89,15 @@ class JsonPreparation:
         prefix = f"json-prepared/{project}/{upload_id}/{token}/"
         manifest_key = f"projects/{project}/file-imports/{upload_id}/{token}.json"
         kept = False
+        # An operator's attach alone stores a bound of its own (file_attach.OPERATOR_LIMITS).
+        limits = (
+            replace(self.limits, bytes=upload.json_input_bytes)
+            if upload.json_input_bytes
+            else self.limits
+        )
         try:
             version = self.warehouse.object_version(upload.key)
-            if version.size > self.limits.bytes:
+            if version.size > limits.bytes:
                 raise JsonFormatError("파일 크기가 상한을 넘었습니다.")
             files: dict[str, BinaryIO] = {}
             # Anonymous temporary files are reclaimed even if Lambda kills the process.
@@ -88,7 +115,7 @@ class JsonPreparation:
                         upload.file_name,
                         upload.id,
                         write,
-                        limits=self.limits,
+                        limits=limits,
                     )
                 if not self.project_open(project):
                     return {"status": "skipped"}

@@ -348,13 +348,13 @@ def test_a_document_analysis_that_cannot_start_is_failed_not_left_processing():
 
 def test_a_csv_import_that_cannot_start_is_failed_with_the_tables_it_was_importing():
     from application.analysis.deadlines import START_FAILED
-    from knoria_api.csv_sources import _start
+    from application.projects.file_sources import start_import
 
     sources = InMemorySourceRepository()
     importing = csv_source("importing", timedelta(0), [table("sales", "importing")])
 
     with pytest.raises(RuntimeError):
-        _start(sources, Refused(), importing)
+        start_import(sources, Refused(), importing)
 
     stored = sources.get("p", "source-1")
     assert (stored.status, stored.last_error) == ("failed", START_FAILED)

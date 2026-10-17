@@ -39,6 +39,10 @@
     uv run python scripts/knoria_ops.py delete-leftovers --from <dry-run .txt|.json> [--confirm]
     uv run python scripts/knoria_ops.py inventory <project_id> <source_id> --out <tables.json>
     uv run python scripts/knoria_ops.py warehouse-copy <step> <import_id> [...]
+    uv run python scripts/knoria_ops.py file-import attach <project_id> --plan <plan.json>
+        --state <state.json> [--only <name> ...] [--parallel 2] [--retry]
+    uv run python scripts/knoria_ops.py file-import source <project_id> --state <state.json>
+        --name "<source>" [--check] [--by <who>]
     uv run python scripts/knoria_ops.py web-probe <start_url> --out docs/local/web-probe/<host>/
         [--sections a,b] [--max-pages N] [--preview-only]   # no AWS, no model call
 
@@ -91,6 +95,7 @@ from ops import (
     analysis,
     copying,
     evaluation,
+    files,
     knowledge,
     leftovers,
     questions,
@@ -115,7 +120,18 @@ if TYPE_CHECKING:
     from application.settings import Settings
 
 # Each group's commands, added to the parser in this order.
-GROUPS = (analysis, questions, evaluation, knowledge, leftovers, versions, copying, stack, web)
+GROUPS = (
+    analysis,
+    questions,
+    evaluation,
+    knowledge,
+    leftovers,
+    versions,
+    copying,
+    files,
+    stack,
+    web,
+)
 
 
 def deployed_function(prefix: str) -> str:

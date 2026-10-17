@@ -7,18 +7,28 @@ from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from application.analysis.deadlines import failed_import
 from application.projects.access import Role, require, require_whole_data
-from application.projects.csv_import import PREPARED_GONE, glue_database_for, prepared_gone
 from application.projects.csv_warehouse import PREVIEW_BYTES, Upload
-from application.projects.json_import import JsonPreparer, expired, manifest_of, queued
+from application.projects.file_sources import (
+    JsonSelection,
+    TableChoice,
+    add_file_tables,
+    create_file_source,
+    upload_of,
+)
+from application.projects.json_import import (
+    JsonPreparer,
+    begin_preparation,
+    expired,
+    manifest_of,
+)
 from application.projects.json_links import annotated_catalog
 from application.projects.source_store import (
     CaptureSummary,
     CsvConfig,
-    CsvTable,
     FileConfig,
     Source,
     SourceChanged,
@@ -27,8 +37,7 @@ from application.projects.source_store import (
 )
 from core.source_context.model import UploadOrigin, digest
 from core.sources.csv_files import CsvTableSpec
-from core.sources.json_files import JsonImport, JsonManifest, is_json
-from core.sources.json_sql import validate_spec
+from core.sources.json_files import is_json
 from knoria_api import csv_sources as csv
 from knoria_api import source_context
 from knoria_api.auth import CurrentPrincipal
@@ -36,14 +45,6 @@ from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Artifacts, Sources
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["files"])
-MAX_FILE_INPUTS = 128
-MAX_SOURCE_BYTES = 350_000
-
-
-class JsonSelection(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    table_key: str = Field(pattern=r"^t_[0-9a-f]{24}$")
-    revision: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class FileTableInput(csv.TableInput):
@@ -163,7 +164,7 @@ def prepare_upload(
 ) -> FilePreview:
     enabled(request)
     require(projects, project_id, principal.sub, Role.EDITOR)
-    upload = csv._upload_or_404(uploads, project_id, upload_id)
+    upload = upload_of(uploads, project_id, upload_id)
     if upload.json_status in {"queued", "preparing", "ready"}:
         return _json_preview(upload, artifacts)
     size = warehouse.size_of(upload.key)
@@ -190,20 +191,8 @@ def prepare_upload(
     preparer: JsonPreparer | None = request.app.state.json_preparer
     if preparer is None:
         raise HTTPException(503, "JSON 파일 준비 작업이 설정되지 않았습니다.")
-    pending = queued(upload.model_copy(update={"size": size}))
-    if uploads.claim_json(pending):
-        try:
-            preparer.start(project_id, upload_id, pending.json_token)
-        except Exception:
-            uploads.finish_json(
-                pending.model_copy(
-                    update={
-                        "json_status": "failed",
-                        "json_error": "JSON 파일 준비를 시작하지 못했습니다.",
-                    }
-                )
-            )
-    return _json_preview(csv._upload_or_404(uploads, project_id, upload_id), artifacts)
+    begin_preparation(uploads, preparer, upload, size)
+    return _json_preview(upload_of(uploads, project_id, upload_id), artifacts)
 
 
 @router.get("/file-uploads/{upload_id}/preview")
@@ -216,7 +205,7 @@ def read_preview(
     artifacts: Artifacts,
 ) -> FilePreview:
     require(projects, project_id, principal.sub, Role.EDITOR)
-    upload = csv._upload_or_404(uploads, project_id, upload_id)
+    upload = upload_of(uploads, project_id, upload_id)
     if not upload.json_status:
         raise HTTPException(409, "파일 미리보기를 먼저 요청하세요.")
     if expired(upload, datetime.now(UTC)):
@@ -228,125 +217,12 @@ def read_preview(
                 }
             )
         )
-        upload = csv._upload_or_404(uploads, project_id, upload_id)
+        upload = upload_of(uploads, project_id, upload_id)
     return _json_preview(upload, artifacts)
 
 
-def _tables(
-    uploads: csv.Uploads,
-    artifacts: Artifacts,
-    project: str,
-    inputs: list[FileTableInput],
-    taken: set[str],
-) -> tuple[list[CsvTable], list[Upload]]:
-    tables = []
-    json_uploads: dict[str, Upload] = {}
-    manifests: dict[str, JsonManifest] = {}
-    revisions: dict[str, str] = {}
-    selected: dict[str, set[str]] = {}
-    all_uploads = {item.upload_id for item in inputs}
-    if len(all_uploads) > MAX_FILE_INPUTS:
-        raise HTTPException(422, f"한 번에 파일 {MAX_FILE_INPUTS}개까지 가져올 수 있습니다.")
-    for item in inputs:
-        if item.json_input is None:
-            tables += csv._tables(
-                uploads, project, [csv.TableInput(upload_id=item.upload_id, spec=item.spec)], taken
-            )
-            continue
-        if item.upload_id not in json_uploads:
-            found = csv._upload_or_404(uploads, project, item.upload_id)
-            if found.json_status != "ready":
-                raise HTTPException(409, "JSON 파일 준비가 끝나지 않았습니다.")
-            if prepared_gone(found, datetime.now(UTC)):
-                raise HTTPException(409, PREPARED_GONE)
-            json_uploads[found.id] = found
-            manifests[found.id] = manifest_of(artifacts, found)
-            revisions[found.id] = manifests[found.id].revision()
-        upload = json_uploads[item.upload_id]
-        manifest = manifests[upload.id]
-        if revisions[upload.id] != item.json_input.revision:
-            raise HTTPException(409, "JSON 미리보기가 변경되었습니다. 다시 확인해 주세요.")
-        prepared = next((t for t in manifest.tables if t.key == item.json_input.table_key), None)
-        if prepared is None:
-            raise HTTPException(422, "미리보기에 없는 JSON 테이블입니다.")
-        try:
-            validate_spec(prepared, item.spec)
-        except ValueError as error:
-            raise HTTPException(422, str(error)) from error
-        if item.spec.table_name in taken:
-            raise HTTPException(409, "테이블 이름이 겹칩니다.")
-        taken.add(item.spec.table_name)
-        keys = selected.setdefault(upload.id, set())
-        if prepared.key in keys:
-            raise HTTPException(422, "같은 JSON 테이블을 두 번 선택했습니다.")
-        keys.add(prepared.key)
-        json_uploads[upload.id] = upload
-        tables.append(
-            CsvTable(
-                table_name=item.spec.table_name,
-                upload_id=upload.id,
-                file_name=upload.file_name,
-                # The immutable manifest retains original paths. Avoid repeating long
-                # JSON paths in the source's DynamoDB item for every output column.
-                spec=item.spec.model_copy(
-                    update={
-                        "columns": [
-                            c.model_copy(update={"source_name": ""}) for c in item.spec.columns
-                        ],
-                    }
-                ),
-                encoding="utf-8",
-                delimiter="",
-                status="importing",
-                json_input=JsonImport(
-                    table_key=prepared.key,
-                    revision=revisions[upload.id],
-                    manifest_key=upload.json_manifest_key,
-                    prepared_prefix=upload.json_prefix,
-                ),
-            )
-        )
-    for upload_id, keys in selected.items():
-        manifest = manifests[upload_id]
-        if keys != {t.key for t in manifest.tables}:
-            raise HTTPException(422, "JSON 파일의 하위 테이블을 함께 가져와야 합니다.")
-    return tables, list(json_uploads.values())
-
-
-def _start(
-    sources: Sources,
-    starter: csv.ImportStarter,
-    uploads: csv.Uploads,
-    source: Source,
-    json_uploads: list[Upload],
-    *,
-    new: bool = False,
-) -> Source:
-    if len(source.model_dump_json().encode()) > MAX_SOURCE_BYTES:
-        raise HTTPException(
-            413, "파일 소스의 테이블 명세가 저장 상한을 넘었습니다. 더 작은 묶음으로 가져오세요."
-        )
-    acquired: list[Upload] = []
-    try:
-        for upload in json_uploads:
-            if not uploads.own_json(upload, source.id):
-                raise HTTPException(
-                    409, "이 JSON 업로드는 다른 소스에서 사용 중입니다. 새로 업로드하세요."
-                )
-            if not upload.json_owner:
-                acquired.append(upload)
-        return csv._start(sources, starter, source, new=new)
-    except Exception:
-        # A created source owns its originals even when starting its import failed.
-        stored = sources.get(source.project_id, source.id)
-        for upload in acquired:
-            if (
-                stored is None
-                or not isinstance(stored.config, CsvConfig)
-                or not any(t.upload_id == upload.id for t in stored.config.tables)
-            ):
-                uploads.release_json(upload, source.id)
-        raise
+def _choices(inputs: list[FileTableInput]) -> list[TableChoice]:
+    return [TableChoice.model_validate(item.model_dump()) for item in inputs]
 
 
 @router.post("/file-sources", status_code=201)
@@ -378,25 +254,17 @@ def create_source(
                 request.app.state.source_context.capture_ready(existing)
             return existing
         source_id = draft.source_id
-    tables, json_uploads = _tables(uploads, artifacts, project_id, body.tables, set())
-    now = datetime.now(UTC)
-    source = Source(
-        id=source_id,
+    return create_file_source(
+        sources,
+        starter,
+        uploads,
+        artifacts,
         project_id=project_id,
-        kind="file_upload",
+        source_id=source_id,
         name=body.name,
-        config=FileConfig(
-            format_version=1,
-            glue_database=glue_database_for(source_id),
-            tables=tables,
-            import_id=uuid.uuid4().hex,
-        ),
-        status="importing",
-        created_at=now,
-        updated_at=now,
+        choices=_choices(body.tables),
         created_by=principal.username,
     )
-    return _start(sources, starter, uploads, source, json_uploads, new=True)
 
 
 @router.post("/sources/{source_id}/file-tables", status_code=202)
@@ -415,28 +283,9 @@ def add_tables(
     enabled(request)
     require(projects, project_id, principal.sub, Role.EDITOR)
     source, config = csv._csv_source(sources, project_id, source_id)
-    if source.status == "importing":
-        raise HTTPException(409, "파일을 가져오는 중입니다. 완료 후 다시 시도하세요.")
-    if {item.upload_id for item in body.tables} & {table.upload_id for table in config.tables}:
-        raise HTTPException(409, "이 소스에 이미 등록한 파일입니다.")
-    tables, json_uploads = _tables(
-        uploads, artifacts, project_id, body.tables, {t.table_name for t in config.tables}
+    return add_file_tables(
+        sources, starter, uploads, artifacts, source, config, _choices(body.tables)
     )
-    source = source.model_copy(
-        update={
-            "kind": "file_upload",
-            "status": "importing",
-            "updated_at": datetime.now(UTC),
-            "config": FileConfig(
-                format_version=1,
-                glue_database=config.glue_database,
-                tables=[*config.tables, *tables],
-                revision=config.revision if isinstance(config, FileConfig) else 0,
-                import_id=uuid.uuid4().hex,
-            ),
-        }
-    )
-    return _start(sources, starter, uploads, source, json_uploads)
 
 
 @router.post("/sources/{source_id}/file-tables/retry", status_code=202)

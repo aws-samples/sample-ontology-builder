@@ -490,3 +490,53 @@ def test_a_csv_whose_header_begins_with_a_bracket_is_previewed_as_csv(
     )
     assert found["format"] == "csv" and found["status"] == "ready"
     assert create(client, project_id, as_user, found).status_code == 201
+
+
+def test_a_browser_upload_keeps_its_bound_while_an_operator_attach_carries_its_own(
+    app, client, warehouse, project_id, as_user
+):
+    """The operator's raised input bound (file_attach.OPERATOR_LIMITS) is the attached
+    upload's alone: a person's upload is refused past the default, here made small."""
+    from application.projects.csv_warehouse import Upload
+    from application.projects.file_sources import as_previewed, create_file_source
+    from application.projects.json_import import begin_preparation, manifest_of
+    from core.sources.json_files import JSON_LIMITS, JsonLimits
+
+    preparer = app.state.json_preparer
+    assert preparer.limits == JSON_LIMITS and JSON_LIMITS.bytes == 1024**3
+    preparer.limits = JsonLimits(bytes=40)
+    content = b'{"id": "one", "note": "past forty bytes of input"}\n'
+    found = upload(client, warehouse, project_id, as_user, "people.jsonl", content)
+    assert (found["status"], found["error"]) == ("failed", "파일 크기가 상한을 넘었습니다.")
+    stored = app.state.csv_uploads.get(project_id, found["upload_id"])
+    assert stored.json_input_bytes == 0  # a browser's upload never says a bound
+
+    attached = Upload(
+        id="upload-attached",
+        project_id=project_id,
+        file_name="people_all.jsonl",
+        key=f"uploads/{project_id}/upload-attached/people_all.jsonl",
+        created_by="owner",
+        created_at=datetime.now(UTC),
+        size=len(content),
+        json_input_bytes=1000,
+    )
+    warehouse.objects[attached.key] = content
+    app.state.csv_uploads.put(attached)
+    begin_preparation(app.state.csv_uploads, preparer, attached, len(content))
+    ready = app.state.csv_uploads.get(project_id, attached.id)
+    assert ready.json_status == "ready"
+    # Made a source by the API's path, as the operator's file-import source makes it.
+    made = create_file_source(
+        app.state.sources,
+        app.state.csv_import_starter,
+        app.state.csv_uploads,
+        app.state.artifacts,
+        project_id=project_id,
+        source_id="source-attached",
+        name="attached",
+        choices=as_previewed(ready, manifest_of(app.state.artifacts, ready)),
+        created_by="operator",
+    )
+    assert made.kind == "file_upload"
+    assert [t.table_name for t in made.config.tables] == ["people_all"]
