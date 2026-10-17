@@ -90,56 +90,49 @@ export function KnowledgeReviewInbox({
         />
         {t('registry.showResolved')}
       </label>
-      {list.isPending && <DocumentLoading label={t('registry.loading')} />}
-      {list.isError && <p role="alert">{t('registry.failed')}</p>}
-      {list.data?.items.length === 0 && <p>{t('registry.empty')}</p>}
-      {list.data && (!!list.data.items.length || !!list.data.next || !!after) && (
-        <div className="knowledge-review-workspace">
-          <div className="knowledge-review-list-panel">
-            <ul className="knowledge-review-cases" aria-label={t('registry.caseList')}>
-              {list.data.items.map((item) => (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    aria-current={selected === item.id ? 'true' : undefined}
-                    onClick={() => setSelected(item.id)}
-                  >
-                    <strong>{item.target || item.question}</strong>
-                    <span className="knowledge-review-case-meta">
-                      <span>{t('registry.alternatives', { count: item.candidates })}</span>
-                      <span data-state={item.state}>{t(`registry.state.${item.state}`)}</span>
-                    </span>
-                    <ChevronRight size={16} aria-hidden="true" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <nav className="knowledge-review-pagination" aria-label={t('registry.caseList')}>
-              <Button disabled={!after} onClick={() => setAfter('')}>
-                {t('registry.first')}
-              </Button>
-              <Button disabled={!list.data.next} onClick={() => setAfter(list.data?.next ?? '')}>
-                {t('registry.next')}
-              </Button>
-            </nav>
-          </div>
-          <div className="knowledge-review-detail">
-            {selected ? (
-              <ReviewCasePanel
-                key={selected}
-                projectId={projectId}
-                id={selected}
-                canEdit={canEdit}
-              />
-            ) : (
-              <div className="knowledge-review-empty">
-                <h3>{t('registry.selectCase')}</h3>
-                <p>{t('registry.selectCaseHint')}</p>
-              </div>
-            )}
-          </div>
+      <div className="knowledge-review-workspace">
+        <div className="knowledge-review-list-panel">
+          {list.isPending && <DocumentLoading label={t('registry.loading')} />}
+          {list.isError && <p role="alert">{t('registry.failed')}</p>}
+          {list.data?.items.length === 0 && <p>{t('registry.empty')}</p>}
+          <ul className="knowledge-review-cases" aria-label={t('registry.caseList')}>
+            {list.data?.items.map((item) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  aria-current={selected === item.id ? 'true' : undefined}
+                  onClick={() => setSelected(item.id)}
+                >
+                  <strong>{item.target || item.question}</strong>
+                  <span className="knowledge-review-case-meta">
+                    <span>{t('registry.alternatives', { count: item.candidates })}</span>
+                    <span data-state={item.state}>{t(`registry.state.${item.state}`)}</span>
+                  </span>
+                  <ChevronRight size={16} aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+          <nav className="knowledge-review-pagination" aria-label={t('registry.caseList')}>
+            <Button disabled={!after} onClick={() => setAfter('')}>
+              {t('registry.first')}
+            </Button>
+            <Button disabled={!list.data?.next} onClick={() => setAfter(list.data?.next ?? '')}>
+              {t('registry.next')}
+            </Button>
+          </nav>
         </div>
-      )}
+        <div className="knowledge-review-detail">
+          {selected ? (
+            <ReviewCasePanel key={selected} projectId={projectId} id={selected} canEdit={canEdit} />
+          ) : (
+            <div className="knowledge-review-empty">
+              <h3>{t('registry.selectCase')}</h3>
+              <p>{t('registry.selectCaseHint')}</p>
+            </div>
+          )}
+        </div>
+      </div>
     </section>
   );
 }

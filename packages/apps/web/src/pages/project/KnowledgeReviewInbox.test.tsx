@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
 import { KnowledgeReviewInbox } from './KnowledgeReviewInbox';
@@ -9,6 +9,97 @@ vi.mock('../source/EvidenceReview', () => ({ EvidenceReview: () => null }));
 vi.mock('../documents/DocumentDetail', () => ({ DocumentDetail: () => null }));
 vi.mock('./KnowledgeReviewTools', () => ({ KnowledgeReviewTools: () => null }));
 afterEach(() => vi.unstubAllGlobals());
+
+test.each(
+  (['page', 'filter'] as const).flatMap((action) =>
+    (['different', 'empty', 'error'] as const).map((result) => ({ action, result })),
+  ),
+)(
+  'keeps the selected review through $action loading and a $result list',
+  async ({ action, result }) => {
+    const item = {
+      id: 'root',
+      question: 'Employment definition',
+      target: 'Employment',
+      revision: 1,
+      state: 'open',
+      candidates: 1,
+    };
+    const candidate = {
+      id: 'candidate',
+      label: 'Employment',
+      status: 'open',
+      semantic_revision: 1,
+      support_revision: 1,
+      supports: 1,
+      contradictions: 0,
+      case_revision: 1,
+      value: { description: 'Person works for organization' },
+    };
+    let finish: ((response: Response) => void) | undefined;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (raw: string) => {
+        const url = new URL(raw, 'http://localhost');
+        if (url.pathname.endsWith('/cases')) {
+          if (
+            url.searchParams.get('after') ||
+            url.searchParams.get('include_resolved') === 'true'
+          ) {
+            return new Promise<Response>((resolve) => {
+              finish = resolve;
+            });
+          }
+          return Response.json({ items: [item], next: 'second-page' });
+        }
+        if (url.pathname.endsWith('/cases/root')) {
+          return Response.json({ case: item, candidates: [candidate], next: null });
+        }
+        return Response.json({ items: [], next: null });
+      }),
+    );
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <KnowledgeReviewInbox projectId="p" canEdit />
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /Employment/ }));
+    await user.click(await screen.findByRole('radio', { name: candidate.value.description }));
+    const reason = screen.getByLabelText('판단 이유');
+    await user.type(reason, '원천 정의와 담당자 확인 후 선택');
+    if (action === 'page') {
+      await user.click(
+        within(screen.getByRole('navigation', { name: '검토 항목' })).getByRole('button', {
+          name: '다음 판단',
+        }),
+      );
+    } else {
+      await user.click(screen.getByLabelText('처리한 판단도 보기'));
+    }
+    await waitFor(() => expect(finish).toBeDefined());
+    const unchanged = () => {
+      expect(screen.getByLabelText('판단 이유')).toBe(reason);
+      expect(reason).toHaveValue('원천 정의와 담당자 확인 후 선택');
+      expect(screen.getByRole('radio', { name: candidate.value.description })).toBeChecked();
+    };
+    unchanged();
+    finish!(
+      result === 'error'
+        ? Response.json({ detail: 'List failed' }, { status: 500 })
+        : Response.json({
+            items: result === 'empty' ? [] : [{ ...item, id: 'other', target: 'Other' }],
+            next: null,
+          }),
+    );
+    if (result === 'error') await screen.findByRole('alert');
+    else if (result === 'different') await screen.findByRole('button', { name: /Other/ });
+    else await screen.findByText('새로 판단할 항목이 없습니다.');
+    unchanged();
+  },
+);
 
 function setup(canEdit = true) {
   const sent: { selected: { id: string; support_revision: number; case_revision: number }[] }[] =

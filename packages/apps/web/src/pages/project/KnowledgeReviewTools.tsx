@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { ApiError, request } from '../../lib/api';
+import { Dialog } from '../../components/Dialog';
+import './knowledge-review-tools.css';
 
 type Label = { left: string; right: string; expected: string; reason: string };
 type Context = {
@@ -144,10 +146,17 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
     exportAsset.error ??
     importAsset.error;
   return (
-    <div>
-      <Button onClick={() => setOpen(!open)}>{t('registry.tools')}</Button>
-      {open && (
-        <section aria-label={t('registry.tools')}>
+    <>
+      <Button aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        {t('registry.tools')}
+      </Button>
+      <Dialog
+        open={open}
+        title={t('registry.tools')}
+        onClose={() => setOpen(false)}
+        className="knowledge-review-tools-dialog"
+      >
+        <section className="knowledge-review-tools-body" aria-label={t('registry.tools')}>
           {denied ? (
             <p>{t('registry.ownerOnly')}</p>
           ) : (
@@ -314,7 +323,7 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
             </>
           )}
         </section>
-      )}
-    </div>
+      </Dialog>
+    </>
   );
 }

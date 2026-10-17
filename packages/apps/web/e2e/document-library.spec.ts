@@ -212,6 +212,32 @@ for (const viewport of [
         candidates: 2,
       }));
       const caseReads: string[] = [];
+      let toolsReads = 0;
+      let automationPreviewed = false;
+      await page.route(`**/api/projects/${id}/knowledge/review/tools-context?*`, (route) => {
+        toolsReads += 1;
+        return route.fulfill({
+          json: {
+            definitions: {
+              concepts: Array.from({ length: 20 }, (_, index) => ({
+                name: `concept-${index}`,
+                label: `검토한 개념 ${index + 1}`,
+              })),
+            },
+            labels: [],
+            next: null,
+          },
+        });
+      });
+      await page.route(`**/api/projects/${id}/knowledge/review/automation`, (route) =>
+        route.fulfill({
+          json: { revision: 1, policy: { enabled: true, evaluation_key: 'reviewed' } },
+        }),
+      );
+      await page.route(`**/api/projects/${id}/knowledge/review/automation/run`, (route) => {
+        automationPreviewed = route.request().postDataJSON().dry_run === true;
+        return route.fulfill({ json: { applied: 0, items: [] } });
+      });
       await page.route(`**/api/projects/${id}/knowledge/review/cases?*`, (route) =>
         route.fulfill({ json: { items: cases, next: null } }),
       );
@@ -365,6 +391,47 @@ for (const viewport of [
       await detail.screenshot({
         path: `../../../docs/local/ui-review/review-inbox-${viewport.width}.png`,
       });
+      await detail.getByLabel('판단 이유').fill('작성 중인 판단을 유지합니다.');
+      const workspaceBefore = (await detail.locator('.knowledge-review-workspace').boundingBox())!;
+      expect(toolsReads).toBe(0);
+      await detail.getByRole('button', { name: '평가·자동화·에셋' }).click();
+      const tools = page.getByRole('dialog', { name: '평가·자동화·에셋', exact: true });
+      await expect(tools.getByText('검토한 개념 20', { exact: true })).toBeAttached();
+      const dialogBounds = (await tools.boundingBox())!;
+      expect(Math.abs(dialogBounds.x + dialogBounds.width / 2 - viewport.width / 2)).toBeLessThan(
+        2,
+      );
+      expect(Math.abs(dialogBounds.y + dialogBounds.height / 2 - viewport.height / 2)).toBeLessThan(
+        2,
+      );
+      const toolBody = tools.locator('.knowledge-review-tools-body');
+      const toolBounds = (await toolBody.boundingBox())!;
+      expect(await toolBody.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+      if (viewport.width > 700) {
+        expect((await detail.locator('.knowledge-review-workspace').boundingBox())!.height).toBe(
+          workspaceBefore.height,
+        );
+      }
+      // Wheel over the actual scroll area; do not rely on Playwright scrolling a button into view.
+      await page.mouse.move(
+        toolBounds.x + toolBounds.width / 2,
+        toolBounds.y + toolBounds.height / 2,
+      );
+      for (let scroll = 0; scroll < 4; scroll++) await page.mouse.wheel(0, 1500);
+      const preview = tools.getByRole('button', { name: '대상 수 확인', exact: true });
+      await expect(preview).toBeInViewport({ ratio: 1 });
+      await expect(tools.getByRole('button', { name: '검증된 근거 보강 실행' })).toBeInViewport({
+        ratio: 1,
+      });
+      await preview.click();
+      await expect.poll(() => automationPreviewed).toBe(true);
+      await tools.screenshot({
+        path: `../../../docs/local/ui-review/review-tools-${viewport.width}.png`,
+      });
+      await page.keyboard.press('Escape');
+      await expect(tools).not.toBeVisible();
+      await expect(detail.getByLabel('판단 이유')).toHaveValue('작성 중인 판단을 유지합니다.');
+      await expect(detail).toBeVisible();
       await detail.getByRole('button', { name: '웹사이트 관리' }).click();
       await expect(
         detail.getByRole('button', { name: '검토할 지식 보기', exact: true }),

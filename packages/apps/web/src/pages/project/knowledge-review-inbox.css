@@ -44,7 +44,7 @@
   gap: 10px;
 }
 
-.knowledge-review-toolbar > * {
+.knowledge-review-toolbar > :not(.dialog) {
   flex: 0 1 auto;
   margin: 0;
 }
