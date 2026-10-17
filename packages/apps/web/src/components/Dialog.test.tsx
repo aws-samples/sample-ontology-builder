@@ -135,8 +135,8 @@ test('a window drawn only while open, opening the next and closing itself, leave
     await userEvent.click(screen.getByRole('button', { name: '검토' }));
     // Its own closing, as it left the page, is not answered as a person's closing.
     expect(closed).not.toHaveBeenCalled();
-    const next = screen.getByRole('dialog', { name: '검토 대기 제안' });
-    expect(next).toHaveProperty('open', true);
+    const next = screen.getByRole<HTMLDialogElement>('dialog', { name: '검토 대기 제안' });
+    expect(next.open).toBe(true);
     act(() => next.close());
     expect(opener).toHaveFocus();
   } finally {
