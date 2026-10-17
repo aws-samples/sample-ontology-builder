@@ -96,6 +96,8 @@ function renderPage(
       }
       if (url.endsWith('/question-options')) {
         if (holdOptions) await holdOptions;
+        if (optionsFail)
+          return Response.json({ detail: 'Question options unavailable' }, { status: 503 });
         return Response.json(questionOptions);
       }
       if (url.endsWith('/cancel') && init?.method === 'POST') {
@@ -193,6 +195,7 @@ let holdAsk: Promise<void> | null = null;
 // The sources' read waits here, when set.
 let holdSources: Promise<void> | null = null;
 let holdOptions: Promise<void> | null = null;
+let optionsFail = false;
 // When set, what the page reads on the side fails or never answers.
 let failing = false;
 let collectionItems: unknown[] = [];
@@ -207,6 +210,7 @@ afterEach(() => {
   holdAsk = null;
   holdSources = null;
   holdOptions = null;
+  optionsFail = false;
   failing = false;
   collectionItems = [];
   setAgentChat(undefined, false);
@@ -787,6 +791,26 @@ test('the first question waits for model options and uses the remembered choice'
     ]),
   );
 });
+
+test.each([true, false])(
+  'an options failure never chooses the client route (%s), and retry follows the API',
+  async (clientFlag) => {
+    setAgentChat(undefined, clientFlag);
+    optionsFail = true;
+    renderPage([source]);
+    const box = await screen.findByLabelText('질문');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Question options unavailable');
+    expect(box).toBeDisabled();
+    expect(asks).toEqual([]);
+    optionsFail = false;
+    questionOptions = { ...questionOptions, agent_chat: false };
+    await userEvent.click(within(alert).getByRole('button', { name: '다시 시도' }));
+    await waitUntil(() => expect(box).toBeEnabled());
+    await userEvent.type(box, '7월 매출{Enter}');
+    await waitUntil(() => expect(asks).toHaveLength(1));
+  },
+);
 
 test('while a question runs the send button stops it, and its card says it stopped', async () => {
   questionOptions = { ...questionOptions, stop: true };

@@ -1006,7 +1006,22 @@ class Collections:
         groups = normalize_groups(raw)
         origin = f"collection:{head.id}:{id}"
         scope = proposal_review.scope_of(origin)
-        documents = {d.id: d for d in self.documents.list(project)}
+        # Modern proposal files already hold their immutable source fingerprints.
+        # Only old entries missing those fields need live document metadata.
+        missing_sources = list(
+            dict.fromkeys(
+                source["document_id"]
+                for group in groups
+                for option in group["alternatives"]
+                for source in option["sources"]
+                if "original_family" not in source or "fingerprint" not in source
+            )
+        )
+        documents = (
+            {d.id: d for d in self.documents.get_many(project, missing_sources)}
+            if missing_sources
+            else {}
+        )
         concepts = {c.name for c in snapshot.concepts} if snapshot else set()
         concept_groups = {g["name"]: g for g in groups if g["kind"] == "concept"}
         for group in groups:
@@ -1095,7 +1110,30 @@ class Collections:
 
         def public(value):
             if isinstance(value, dict):
-                return {k: public(v) for k, v in value.items() if not k.startswith("_")}
+                return {
+                    k: (
+                        [
+                            {
+                                "group_id": dependency["group_id"],
+                                "name": dependency["name"],
+                                # Each prerequisite also appears as a top-level group.
+                                # Do not copy its full source/evidence lists per relation.
+                                "alternatives": [
+                                    {
+                                        field: public(option[field])
+                                        for field in ("id", "value", "state")
+                                    }
+                                    for option in dependency["alternatives"]
+                                ],
+                            }
+                            for dependency in v
+                        ]
+                        if k == "requires"
+                        else public(v)
+                    )
+                    for k, v in value.items()
+                    if not k.startswith("_")
+                }
             if isinstance(value, list):
                 return [public(v) for v in value]
             return value

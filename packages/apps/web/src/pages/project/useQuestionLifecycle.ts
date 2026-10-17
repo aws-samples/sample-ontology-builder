@@ -18,7 +18,6 @@ import {
 } from '../../lib/questions';
 import { threadOf } from './question-thread';
 import {
-  agentChat,
   agentTurns,
   askAgent,
   resumeAgent,
@@ -43,7 +42,7 @@ export function useQuestionLifecycle({
   setCurrent,
   model,
   setText,
-  useAgent = agentChat(),
+  useAgent,
 }: {
   projectId: string;
   enabled: boolean;
@@ -51,7 +50,7 @@ export function useQuestionLifecycle({
   setCurrent: (id: string | null) => void;
   model: string | undefined;
   setText: Dispatch<SetStateAction<string>>;
-  useAgent?: boolean;
+  useAgent: boolean;
 }) {
   const queryClient = useQueryClient();
   const [connections, setConnections] = useState<Record<string, AgentConnection>>({});

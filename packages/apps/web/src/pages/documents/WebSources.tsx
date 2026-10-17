@@ -1,10 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Globe, LoaderCircle } from 'lucide-react';
+import { LoaderCircle } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
-import { Dialog } from '../../components/Dialog';
-import { LoadError, isAbsent } from '../../components/LoadError';
+import { LoadError } from '../../components/LoadError';
 import { collectionKeys } from '../../lib/document-collections';
 import {
   DEFAULT_CAPS,
@@ -20,69 +19,6 @@ import {
 import './web-sources.css';
 import { DocumentLoading } from './DocumentLoading';
 import { WebSummary } from './WebSummary';
-
-/**
- * Web sites added as document sources: a start URL, its preview (sections with their
- * pages and last changes, the estimate), the sections chosen with caps, then its crawl in
- * the worker. Once imported it is a collection of the list below, its progress the
- * collection's own.
- */
-export function WebSources({ projectId, canEdit }: { projectId: string; canEdit: boolean }) {
-  const { t } = useTranslation('documents');
-  const [opened, setOpened] = useState<string | 'new'>();
-  const list = useQuery({
-    queryKey: webKeys.all(projectId),
-    queryFn: () => webApi.list(projectId),
-    refetchInterval: (q) => (q.state.data?.sources?.some(webWorking) ? 3000 : false),
-  });
-  if (list.isError && isAbsent(list.error)) return null;
-  const shown = list.data?.sources ?? [];
-  return (
-    <div className="web-sources">
-      {canEdit && (
-        <Button variant="secondary" onClick={() => setOpened('new')}>
-          <Globe size={14} />
-          {t('web.add')}
-        </Button>
-      )}
-      {!!shown.length && (
-        <ul aria-label={t('web.title')}>
-          {shown.map((s) => (
-            <li key={s.id}>
-              <button type="button" className="collection-row" onClick={() => setOpened(s.id)}>
-                <Globe size={18} />
-                <span>
-                  <strong>{s.start_url}</strong>
-                  <small>
-                    {t(`web.phase.${s.phase}`)}
-                    {s.phase === 'crawling' &&
-                      ` · ${t('web.progress', { fetched: s.fetched, known: s.known })}`}
-                  </small>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <Dialog
-        open={!!opened}
-        title={t('web.title')}
-        onClose={() => setOpened(undefined)}
-        className="web-source-dialog"
-      >
-        {opened && (
-          <WebSourceSteps
-            key={opened}
-            projectId={projectId}
-            sourceId={opened === 'new' ? undefined : opened}
-            canEdit={canEdit}
-            onCreated={setOpened}
-          />
-        )}
-      </Dialog>
-    </div>
-  );
-}
 
 export function WebSourceSteps({
   projectId,

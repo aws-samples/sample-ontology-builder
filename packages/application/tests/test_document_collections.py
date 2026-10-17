@@ -441,6 +441,47 @@ def review_options(service, item):
     return review, {group["name"]: group for group in review["items"]}
 
 
+def test_review_fetches_only_missing_source_metadata_and_keeps_prerequisite_evidence_in_token(
+    service, monkeypatch
+):
+    item, _ = relation_review(service)
+    key = prefix("p", item.collection_id, item.id) + "/proposals.json"
+    raw = json.loads(service.files.get_json(key))
+    document_id = raw[0]["alternatives"][0]["sources"][0]["document_id"]
+    reads = []
+    get_many = service.documents.get_many
+
+    def read(project, ids):
+        reads.append(ids)
+        return get_many(project, ids)
+
+    def no_listing(*args, **kwargs):
+        pytest.fail("Review must not enumerate unrelated project documents")
+
+    monkeypatch.setattr(service.documents, "get_many", read)
+    monkeypatch.setattr(service.documents, "list", no_listing)
+    first = service.review("p", item.id)
+    assert reads == [[document_id]]
+    for group in raw:
+        for option in group["alternatives"]:
+            for source in option["sources"]:
+                source["original_family"] = "known-family"
+    service.files.put_json(key, json.dumps(raw))
+    reads.clear()
+    current = service.review("p", item.id)
+    assert reads == []
+    relation = next(g for g in current["items"] if g["kind"] == "relation")
+    dependency = relation["alternatives"][0]["requires"][0]["alternatives"][0]
+    assert set(dependency) == {"id", "value", "state"}
+    # A dependency's complete evidence still affects the token, even when it is
+    # displayed in its own group rather than copied into each relation.
+    raw[0]["alternatives"][0]["evidence"] = ["new prerequisite evidence"]
+    service.files.put_json(key, json.dumps(raw))
+    changed = service.review("p", item.id)
+    assert current["review_token"] != changed["review_token"]
+    assert first["counts"] == current["counts"] == changed["counts"]
+
+
 def send_review(service, item, selected):
     review = service.review("p", item.id)
     return service.propose(
