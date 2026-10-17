@@ -72,7 +72,7 @@ export function NoValueBatchReview({
             change.table === table.id &&
             change.column === column.name &&
             change.value_decision?.value === value &&
-            change.value_decision.meaning === 'missing',
+            change.value_decision?.meaning === 'missing',
         )
       ) {
         draft.removeDecision(`meaning:${table.id}.${column.name}:${value}`);

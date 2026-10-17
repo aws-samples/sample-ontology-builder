@@ -50,6 +50,7 @@ def snapshot_decisions(snapshot: KnowledgeSnapshot) -> list[dict[str, Any]]:
     """Only proposals that change a computation; grouping needs an explicit convention."""
     from core.knowledge.edit import computation
     from core.knowledge.proposal_identity import fingerprint
+    from core.knowledge.sql import rule_scope
     from core.knowledge.value_semantics import annotated
 
     snapshot = annotated(snapshot)
@@ -102,6 +103,26 @@ def snapshot_decisions(snapshot: KnowledgeSnapshot) -> list[dict[str, Any]]:
                         column.source_description,
                         column.excludes_rows_when,
                         column.proposed_exclusion,
+                        rule_scope(table, column),
+                        column.proposed_exclusion_scope,
+                    ],
+                )
+            if (
+                column.excludes_rows_when is not None
+                and column.proposed_exclusion_scope is not None
+                and column.proposed_exclusion_scope != rule_scope(table, column)
+            ):
+                add(
+                    "exclusion_scope:" + member,
+                    f"{column.label or column.name}: 제외할 범위",
+                    "현재 행만 제외할지 연결된 개체의 자료도 제외할지에 따라 계산이 달라집니다.",
+                    [member],
+                    "proposals",
+                    premise=[
+                        column.type,
+                        column.excludes_rows_when,
+                        rule_scope(table, column),
+                        column.proposed_exclusion_scope,
                     ],
                 )
             if column.value_review_required and any(

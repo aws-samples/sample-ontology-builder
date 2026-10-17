@@ -66,7 +66,7 @@ class SourceKnowledgeStore:
             document.project_id, "SOURCE_BLOCK#" + document.id
         ) or self.records.get(document.project_id, "SOURCE_UNIT_BLOCK#" + unit(document))
 
-    def visible(self, document, heads=None):
+    def visible(self, document, heads=None, imports=None):
         if document is None or published(document) is None:
             return False
         if not document.source:
@@ -83,8 +83,15 @@ class SourceKnowledgeStore:
             return True
         if head.pending_import != source.import_id:
             return False
-        imported = self.collections.get_import(document.project_id, source.import_id)
-        return imported is not None and imported.phase in {"analyzing", "review"}
+        imported = (
+            imports.get(source.import_id)
+            if imports is not None
+            else self.collections.get_import(document.project_id, source.import_id)
+        )
+        return imported is not None and (
+            imported.phase in {"analyzing", "review"}
+            or (imported.phase == "failed" and not head.active_import)
+        )
 
     def publish(
         self, document: Document, analysis: DocumentAnalysis, segments: list[Segment]
@@ -103,7 +110,11 @@ class SourceKnowledgeStore:
             )
         current = self.documents.get(document.project_id, document.id)
         publication = published(current) if current else None
-        if publication is None or publication.analysis_version != analysis.version:
+        if (
+            publication is None
+            or publication.analysis_version != analysis.version
+            or not self.visible(current)
+        ):
             raise ExpansionConflict("Only the complete current document may be indexed")
         existing = self.records.get(document.project_id, PREFIX + unit(document))
         if (
@@ -168,7 +179,11 @@ class SourceKnowledgeStore:
         for _ in range(12):
             current = self.documents.get(document.project_id, document.id)
             publication = published(current) if current else None
-            if publication is None or publication.analysis_version != analysis.version:
+            if (
+                publication is None
+                or publication.analysis_version != analysis.version
+                or not self.visible(current)
+            ):
                 raise ExpansionConflict("Only the complete current document may be indexed")
             old = self.records.get(document.project_id, key)
             meta = self.records.get(document.project_id, "SOURCE_GRAPH_META")
@@ -179,15 +194,22 @@ class SourceKnowledgeStore:
             ):
                 return old.data
             # Retain one previous unit pointer while a replacement import is pending.
-            previous = old.data if old and old.data["document_id"] != document.id else None
+            previous = None
+            if old:
+                for candidate in (old.data, old.data.get("previous")):
+                    if (
+                        candidate
+                        and candidate["document_id"] != document.id
+                        and self.visible(
+                            self.documents.get(document.project_id, candidate["document_id"])
+                        )
+                    ):
+                        previous = candidate
+                        break
             updated = {
                 **entry,
                 "previous": (
-                    {k: v for k, v in previous.items() if k != "previous"}
-                    if previous
-                    else old.data.get("previous")
-                    if old
-                    else None
+                    {k: v for k, v in previous.items() if k != "previous"} if previous else None
                 ),
             }
             totals = dict(meta.data if meta else {"documents": 0, "nodes": 0, "edges": 0})
@@ -211,9 +233,19 @@ class SourceKnowledgeStore:
     def _legacy_rejection(self, document):
         if self.blocked(document):
             return
-        # A re-analysis can happen before the operator backfills an old project.
-        # Do not let it bypass a historical rejection that has not been classified.
-        prefix = "SOURCE#" + fingerprint(["document", document.id]) + "#"
+        # Content changes create a new document ID; rejection belongs to the source
+        # path, not to the bytes of a single reading. Inspect that lineage as well.
+        if document.source:
+            for previous_id in document.source.previous_document_ids:
+                self._legacy_document_rejection(document, previous_id)
+                if self.blocked(document):
+                    return
+        self._legacy_document_rejection(document, document.id)
+
+    def _legacy_document_rejection(self, document, document_id):
+        # Historical rejections may predate unit-scoped blocks. Reanalysis cannot
+        # bypass them merely because their rejection scope has not been classified.
+        prefix = "SOURCE#" + fingerprint(["document", document_id]) + "#"
         after = ""
         seen = set()
         while True:

@@ -277,6 +277,7 @@ def list_documents(
     projects: ProjectRepo,
     documents: Documents,
     standalone: bool = False,
+    purpose: Literal["inspect", "answer"] = "inspect",
 ) -> DocumentList:
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
     context: ContextService | None = getattr(request.app.state, "source_context", None)
@@ -294,9 +295,18 @@ def list_documents(
                 )
     shown = (
         documents.list(project_id, standalone=True)
-        if standalone
-        else getattr(request.app.state, "document_reads", documents).list(project_id)
+        if standalone and purpose == "inspect"
+        else getattr(request.app.state, "document_reads", documents).list(
+            project_id, standalone=standalone
+        )
     )
+    if purpose == "answer":
+        shown = [
+            document.model_copy(update={"claims_withheld": True, "summary": "", "concepts": {}})
+            if request.app.state.source_knowledge.blocked(document)
+            else document
+            for document in shown
+        ]
     places = queue_positions(request, shown)
     return DocumentList(
         documents=[

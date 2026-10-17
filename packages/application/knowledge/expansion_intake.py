@@ -5,7 +5,11 @@ from collections import OrderedDict
 from functools import wraps
 from threading import RLock
 
-from application.knowledge.expansion_basis import matches_current, review_basis
+from application.knowledge.expansion_basis import (
+    matches_current,
+    metric_decision_needed,
+    review_basis,
+)
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.identifier_store import IdentifierRepository
 from application.knowledge.knowledge_store import KnowledgeRepository, load_snapshot
@@ -271,7 +275,7 @@ class ExpansionIntake:
                     members=[existing.table],
                     impact="unknown",
                 )
-                if existing is not None and not matches_current(change, current)
+                if existing is not None and metric_decision_needed(change, current)
                 else None
             )
             registration = classify(

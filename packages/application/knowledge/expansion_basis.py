@@ -17,6 +17,27 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import definition, fingerprint
 
 
+def metric_decision_needed(change: Change, snapshot: KnowledgeSnapshot) -> bool:
+    """Labels and already settled computations do not create another calculation choice."""
+    from core.knowledge.edit import computation
+    from core.knowledge.model import MetricComputation
+
+    if not isinstance(change, MetricAdd):
+        return False
+    existing = next(
+        (m for m in snapshot.metrics if (m.table, m.name) == (change.table, change.name)),
+        None,
+    )
+    proposed = MetricComputation.model_validate(
+        change.definition.model_dump(include=set(MetricComputation.model_fields))
+    )
+    return (
+        existing is not None
+        and proposed != computation(existing)
+        and proposed not in existing.declined
+    )
+
+
 def matches_current(change: Change, snapshot: KnowledgeSnapshot) -> bool:
     if isinstance(change, MetricAdd):
         existing = next(

@@ -3,12 +3,14 @@
 import asyncio
 import logging
 from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
 
 from mcp_contract.agent import ModelTools
+from mcp_contract.documents import revision, version_revision
 
 from application.observing import polling_watch
 from application.questions.agent_loop import AgentLoop, AgentModel, untrusted
@@ -26,6 +28,61 @@ from knoria_api.realtime import Runtime
 _RUNNING: dict[str, asyncio.Task[None]] = {}
 _OBSERVERS: dict[tuple[str, str], set[asyncio.Queue[TurnView]]] = {}
 log = logging.getLogger(__name__)
+
+
+def validate_sources(state: Any, turn: AgentTurn) -> None:
+    """The host rechecks evidence at model, stream and final publication boundaries."""
+    if not turn.source_revisions:
+        return
+    documents = {
+        document.id: document
+        for document in state.documents.get_many(turn.project_id, list(turn.source_revisions))
+    }
+    store = state.source_knowledge
+    heads = {
+        collection: store.collections.get(turn.project_id, collection)
+        for collection in {doc.source.collection_id for doc in documents.values() if doc.source}
+    }
+    imports = {
+        import_id: store.collections.get_import(turn.project_id, import_id)
+        for import_id in {doc.source.import_id for doc in documents.values() if doc.source}
+    }
+
+    def validate(document_id: str) -> None:
+        pin = turn.source_revisions[document_id]
+        document = documents.get(document_id)
+        if document is None or (document.source and not store.visible(document, heads, imports)):
+            raise Refused(
+                409, "답변에 사용한 자료가 삭제되거나 철회되었습니다. 다시 질문해 주세요."
+            )
+        if document.previous_publication:
+            document = document.model_copy(
+                update={
+                    **document.previous_publication.model_dump(),
+                    "sha256": document.previous_publication.sha256,
+                    "file_version": document.previous_publication.file_version,
+                    "status": "analyzed",
+                }
+            )
+        version = pin.get("analysis_version")
+        publication = pin.get("publication_revision")
+        stamp = (
+            version_revision(document.model_dump(mode="json"), version)
+            if (publication or pin.get("revision_kind") == "analysis") and version is not None
+            else revision(document.model_dump(mode="json"))
+        )
+        if (
+            (version is not None and document.analysis_version != version)
+            or ((publication or pin.get("source_revision")) not in (None, stamp))
+            or (not pin.get("claims_withheld") and store.blocked(document))
+        ):
+            raise Refused(
+                409, "답변에 사용한 자료의 버전이나 판단이 바뀌었습니다. 다시 질문해 주세요."
+            )
+
+    # Metadata only, shared collection reads once, bounded parallel block checks.
+    with ThreadPoolExecutor(max_workers=min(8, len(turn.source_revisions))) as pool:
+        list(pool.map(validate, turn.source_revisions))
 
 
 async def changed(turn: AgentTurn) -> None:
@@ -73,7 +130,13 @@ async def _work(services: AgentServices, turn: AgentTurn) -> None:
             tools = ModelTools(
                 client, bind, check, checkpoint, poll_seconds=services.base.poll_seconds
             )
-            loop = AgentLoop(services.agent, services.model, tools, changed=changed)
+
+            async def sources(t: AgentTurn) -> None:
+                await asyncio.to_thread(validate_sources, services.base.api.state, t)
+
+            loop = AgentLoop(
+                services.agent, services.model, tools, changed=changed, validate_sources=sources
+            )
             if not turn.messages:
                 history = await client.data("conversation", turn.conversation_id)
                 internal = {
