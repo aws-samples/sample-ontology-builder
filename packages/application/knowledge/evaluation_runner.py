@@ -38,6 +38,7 @@ from application.knowledge.evaluation_results import (
 )
 from application.knowledge.evaluation_store import EvaluationConflict, EvaluationRepository
 from application.questions import cost_metrics
+from application.questions.evidence import partial_note
 from application.questions.pins import Pins
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import InMemoryQuestionRepository
@@ -248,7 +249,9 @@ def _answer_case(
         ):
             control.check(40)
             started = time.monotonic()
-            answer.evidence = runner.evidence(run.project_id, snapshot, answer.spec)
+            evidence_read = runner.evidence(run.project_id, snapshot, answer.spec)
+            answer.evidence = evidence_read.found
+            answer.notes += partial_note(evidence_read)
             elapsed += int((time.monotonic() - started) * 1000)
             evidence_mode = "base"
             control.check()
