@@ -685,6 +685,68 @@ def test_clarification_is_left_to_user_and_their_reply_is_host_executed(
     assert "user_clarification_result" in json.dumps(second_model.requests[0]["messages"])
 
 
+def test_repeated_choice_from_user_reply_never_launches_another_agent_ask(
+    app, client, as_user, connected, enabled, model
+):
+    from packages.apps.answerer.tests.test_answerer import CLARIFY
+
+    model.spec = CLARIFY
+    first = create(client, as_user, connected)
+    run(app, Model(tool("ask", {"question": "하늘별 결제 건수"})), connected, first["turn"]["id"])
+    parent = enabled.get(connected, first["turn"]["id"], "alice")
+    second = create(
+        client,
+        as_user,
+        connected,
+        nonce="repeat-choice-00002",
+        conversation_id=parent.conversation_id,
+        reply_to=parent.question_ids[0],
+        reply={"option": 0},
+    )
+    routing = Model(tool("ask", {"question": "하늘별 결제 건수"}))
+    run(app, routing, connected, second["turn"]["id"])
+    turn = enabled.get(connected, second["turn"]["id"], "alice")
+    assert not routing.requests
+    assert len(turn.question_ids) == 1
+    child = app.state.questions.get(connected, turn.question_ids[0])
+    assert child.status == "not_answerable" and child.answer.clarification is None
+    assert turn.status == "completed"
+
+
+def test_new_choice_after_reply_waits_without_another_model_call(
+    app, client, as_user, connected, enabled, model
+):
+    from copy import deepcopy
+
+    from packages.apps.answerer.tests.test_answerer import CLARIFY
+
+    model.spec = CLARIFY
+    first = create(client, as_user, connected)
+    run(app, Model(tool("ask", {"question": "하늘별 결제 건수"})), connected, first["turn"]["id"])
+    parent = enabled.get(connected, first["turn"]["id"], "alice")
+    model.spec = deepcopy(CLARIFY)
+    model.spec["clarify"]["term"] = "다른 기준"
+    model.spec["clarify"]["question"] = "어떤 다른 기준을 사용할까요?"
+    second = create(
+        client,
+        as_user,
+        connected,
+        nonce="new-choice-00002",
+        conversation_id=parent.conversation_id,
+        reply_to=parent.question_ids[0],
+        reply={"option": 0},
+    )
+    routing = Model()
+    run(app, routing, connected, second["turn"]["id"])
+    turn = enabled.get(connected, second["turn"]["id"], "alice")
+    assert not routing.requests
+    assert len(turn.question_ids) == 1
+    child = app.state.questions.get(connected, turn.question_ids[0])
+    assert child.status == "needs_clarification"
+    assert child.answer.clarification.term == "다른 기준"
+    assert turn.status == "completed"
+
+
 def test_a_data_question_with_an_unmatched_word_goes_to_ask_and_shows_the_engines_card(
     app, client, as_user, connected, enabled, model
 ):

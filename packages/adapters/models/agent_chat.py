@@ -23,7 +23,8 @@ class ClaudeAgentModel:
                 connect_timeout=5,
                 read_timeout=60,
                 retries={"total_max_attempts": 1, "mode": "standard"},
-            )
+            ),
+            streaming=True,
         )
 
     def with_language(self, language: ResponseLanguage) -> ClaudeAgentModel:

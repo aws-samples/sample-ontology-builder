@@ -423,7 +423,13 @@ def write_sql(
         BLOCK,
         *(fitted or fitted_catalog(snapshot)).blocks(),
     ]
-    payload: dict[str, Any] = {"today": today.isoformat(), "question": question}
+    from core.query.alike_tables import selection_payload
+
+    payload: dict[str, Any] = {
+        "today": today.isoformat(),
+        "question": question,
+        **selection_payload(snapshot),
+    }
     if periods:
         payload["periods"] = [p.payload() for p in periods]
     if examples:
@@ -521,7 +527,9 @@ def answer_directly(
     tokens: dict[str, int] = {}
     failed: tuple[str, str] | None = None
     last_error = ""
+    failure_code = ""
     fitted = fitted_catalog(snapshot)
+    semantic = False
     for _ in range(2):
         try:
             written, used = write_sql(
@@ -542,6 +550,10 @@ def answer_directly(
         if not written.answerable:
             return PathAnswer(status="not_answerable", message=plain(written.reason), tokens=tokens)
         sql = written.sql.strip().rstrip(";")
+        from core.query.execution_policy import policy
+
+        if policy().flow and failed is not None and sql == failed[0] and semantic:
+            break
         if not sql:
             # Said answerable with no SQL (a compound question it could not write as one):
             # not written again over nothing, which the model refuses as an empty block.
@@ -563,7 +575,11 @@ def answer_directly(
         except (NotReadOnly, StopIteration) as error:
             last_error = f"읽기 전용 SELECT 한 문장이 아니거나 아는 테이블이 없습니다: {error}"
         except QueryFailed as error:
+            from core.query.retry_policy import SelectionMismatch, semantic_failure
+
             last_error = f"실행 실패: {error}"
+            semantic = semantic_failure(error)
+            failure_code = error.code if isinstance(error, SelectionMismatch) else ""
         else:
             pretty = sqlglot.parse_one(sql, dialect="trino").sql(dialect="trino", pretty=True)
             return PathAnswer(
@@ -586,5 +602,9 @@ def answer_directly(
             )
         failed = (sql, last_error)
     return PathAnswer(
-        status="failed", sql=failed[0] if failed else "", message=last_error, tokens=tokens
+        status="failed",
+        sql=failed[0] if failed else "",
+        message=last_error,
+        tokens=tokens,
+        failure_code=failure_code,
     )

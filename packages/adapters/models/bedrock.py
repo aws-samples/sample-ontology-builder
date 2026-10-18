@@ -14,6 +14,7 @@ import boto3
 from botocore.config import Config
 
 from adapters.models.forced_tool import ForcedToolAsOutput
+from adapters.models.observed import ObservedClient, ObservedStreamingClient
 
 log = logging.getLogger(__name__)
 
@@ -41,11 +42,19 @@ def drop_foreign_key() -> bool:
     return dropped
 
 
-def model_client(config: Config | None = None, session: boto3.Session | None = None) -> Any:
+def model_client(
+    config: Config | None = None,
+    session: boto3.Session | None = None,
+    *,
+    streaming: bool = False,
+) -> Any:
     """A bedrock-runtime client asked as the profile's credentials, a forced tool call
     asked as structured output (ForcedToolAsOutput)."""
     drop_foreign_key()
-    return ForcedToolAsOutput((session or boto3.Session()).client("bedrock-runtime", config=config))
+    observer = ObservedStreamingClient if streaming else ObservedClient
+    return ForcedToolAsOutput(
+        observer((session or boto3.Session()).client("bedrock-runtime", config=config))
+    )
 
 
 @cache

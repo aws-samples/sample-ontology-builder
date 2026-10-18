@@ -1,7 +1,7 @@
 {
   "_": "The roles narrower than their code's classes (docs/SECURITY.md): each grants exactly `actions`. `not_made`: calls its entry points reach through a class it uses that it does not make, each decided by a person. `own`: what CDK grants the construct for itself. Checked by packages/adapters/tests/test_narrow_roles.py (every reached call is in `actions` or `not_made`) and packages/infra/tests/stacks.test.ts (the role is granted `actions` and `own`, nothing else). s3:ListBucket is kept for a missing key: without it S3 answers 403, not 404 (NoSuchKey), and a file read that may be absent would fail.",
   "mcp": {
-    "_": "Only selected read/intake API routes, with a dedicated ask-only Lambda target. S3 writes/deletes are restricted to question bodies. The question-store transaction uses Put and Update (including conditional admission confirmation), never Delete; call_actions narrows that operation's union of permissions and is checked by the MCP backend's recorded-request test.",
+    "_": "Only selected read/intake API routes, with a dedicated ask-only Lambda target. S3 writes/deletes are restricted to question bodies. The question-store transaction uses Put and Update (including conditional admission confirmation), never Delete; call_actions narrows that operation's union of permissions and is checked by the MCP backend's recorded-request test. Projection publishing and rejection transactions belong to the API/worker; these entry points read graph projections and only create pending term proposals. A pending proposal uses PutItem, not the rejection transaction.",
     "role": "McpExecutionRole",
     "entry": "knoria_mcp/lambda_handler.py",
     "actions": [
@@ -58,6 +58,15 @@
       ],
       "core.query.review:review": [
         "bedrock-runtime Converse"
+      ],
+      "adapters.persistence.project_graph:DynamoGraphRepository": [
+        "dynamodb TransactWriteItems"
+      ],
+      "adapters.models.observed:ObservedStreamingClient": [
+        "bedrock-runtime ConverseStream"
+      ],
+      "adapters.persistence.change_store:DynamoChangeRepository": [
+        "dynamodb TransactWriteItems"
       ]
     },
     "own": [
@@ -215,7 +224,7 @@
     ]
   },
   "answerer": {
-    "_": "The first-party MCP client and opt-in Claude tool selector. Project/user/model are fixed by the host. Converse and ConverseStream are restricted to questionModels; data queries still run through ChatQuestionWorker. Turn checkpoints and compatibility Questions use the existing table. No customer SQL or extra worker actions run here. Agent chat's search_documents (mode semantic) runs in its in-process MCP backend: bedrock:InvokeModel on the Nova embeddings model's ARN alone (beside the question models) and s3vectors QueryVectors/GetVectors on the document vector index alone.",
+    "_": "The first-party MCP client and opt-in Claude tool selector. Project/user/model are fixed by the host. Converse and ConverseStream are restricted to questionModels; data queries still run through ChatQuestionWorker. Turn checkpoints and compatibility Questions use the existing table. No customer SQL or extra worker actions run here. Agent chat's search_documents (mode semantic) runs in its in-process MCP backend: bedrock:InvokeModel on the Nova embeddings model's ARN alone (beside the question models) and s3vectors QueryVectors/GetVectors on the document vector index alone. Projection publishing and rejection transactions belong to the API/worker; these entry points read graph projections and only create pending term proposals. A pending proposal uses PutItem, not the rejection transaction.",
     "role": "AnswererExecutionRole",
     "entry": "knoria_answerer/main.py",
     "actions": [
@@ -265,6 +274,12 @@
       ],
       "core.query.review:review": [
         "bedrock-runtime Converse"
+      ],
+      "adapters.persistence.change_store:DynamoChangeRepository": [
+        "dynamodb TransactWriteItems"
+      ],
+      "adapters.persistence.project_graph:DynamoGraphRepository": [
+        "dynamodb TransactWriteItems"
       ]
     },
     "own": [

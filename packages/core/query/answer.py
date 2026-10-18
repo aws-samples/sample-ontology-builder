@@ -26,6 +26,8 @@ from core.query.context import ContextTooLarge, ModelBusy
 from core.query.definition_notes import definition_notes
 from core.query.engines import Authored, ModelSpecEngine, SpecEngine, SpecRequest
 from core.query.evaluate import NotReadOnly, read_only_tables
+from core.query.execution_policy import policy
+from core.query.execution_trace import span
 from core.query.grounding import check as grounding_check
 from core.query.intent import IntentError
 from core.query.notes import Note, note, plain, texts
@@ -43,6 +45,7 @@ from core.query.plan_only import plan_only
 from core.query.read import Read, answer_read
 from core.query.refusals import KO
 from core.query.relative_days import as_written, days_not_stated, resolved
+from core.query.retry_policy import SelectionMismatch, semantic_failure
 from core.query.review import REFUSED_KINDS, Review, read_of, review, rules_applied
 from core.query.scan_estimate import (
     QUESTION_SCAN_BUDGET_BYTES,
@@ -450,6 +453,8 @@ def _spec_path(
     why = ""
     # An answer read as computing another thing, kept while the engine reads once more.
     doubted: tuple[Answer, Fallthrough | None] | None = None
+    previous_sql = ""
+    semantic_run = False
     # A spec that does not compile or run, or whose answer is doubted, is sent back once
     # with the reason: the engine names a metric that does not exist more often than it
     # misreads a question.
@@ -460,7 +465,11 @@ def _spec_path(
             sent = failed
             if failed is not None and failed[0] is not None and written is not None:
                 sent = (as_written(failed[0], written), failed[1])
-            authored = engine.author(SpecRequest(question, hinted, today, history, answered, sent))
+            with span("intent", correction=bool(sent)):
+                authored = engine.author(
+                    SpecRequest(question, hinted, today, history, answered, sent)
+                )
+            result.tokens = _added(result.tokens, authored.tokens)
         except (ContextTooLarge, ModelBusy) as error:
             # Not asked (the knowledge it reads is past the budget), or not answered (the
             # model is busy): a later path, reading less or asked a moment later, may be.
@@ -478,6 +487,10 @@ def _spec_path(
             failed = (None, error.raw)
             why = "unreadable"
             continue
+        finally:
+            result.elapsed_ms["intent"] = result.elapsed_ms.get("intent", 0) + int(
+                (time.monotonic() - started) * 1000
+            )
         spec = written = authored.spec
         if fresh is not None:
             snapshot = fresh(hinted)
@@ -514,14 +527,11 @@ def _spec_path(
             ), None
         spec = reading.spec
         result.spec = spec
-        result.tokens = _added(result.tokens, authored.tokens)
-        result.elapsed_ms["intent"] = result.elapsed_ms.get("intent", 0) + int(
-            (time.monotonic() - started) * 1000
-        )
         spec, ended = _what_it_asks(result, spec, snapshot, question, chosen, split, part)
         if ended is not None:
             return ended
-        made = _compiled(snapshot, spec, question, today, sense_read=reading.read)
+        with span("spec.validate", correction=bool(failed)):
+            made = _compiled(snapshot, spec, question, today, sense_read=reading.read)
         if made.crash and result.plan_crash is None:
             result.plan_crash = made.crash  # one record per question, its first crash
         compiled = made.ready
@@ -531,6 +541,16 @@ def _spec_path(
             if made.ended:
                 break  # the plan's own mistake: no retry reads it again; a later path tries
             continue
+        if policy().flow and previous_sql == compiled.sql and why == "run" and semantic_run:
+            if doubted:
+                return (
+                    doubted[0].model_copy(
+                        update={"tokens": result.tokens, "elapsed_ms": result.elapsed_ms}
+                    ),
+                    doubted[1],
+                )
+            break
+        previous_sql = compiled.sql
         if snapshot._source_context and (
             missing := grounding_check(
                 snapshot, question, _logical_reads(snapshot, compiled.sql), tuple(spec.used_terms)
@@ -562,12 +582,18 @@ def _spec_path(
             # path scans as much), but the answer, said with what it read and spent.
             return _capped(result, spec, error)
         except QueryFailed as error:
+            if isinstance(error, SelectionMismatch):
+                result.refusal = Refusal(code=error.code)
             failed, why = (spec, f"쿼리 실행 실패: {error}"), "run"
+            semantic_run = semantic_failure(error)
             continue
         except SourceUnreachable as error:
             # The source not reached: no reading again runs it (source.unreachable).
             return _unreachable(result, error)
-        result.elapsed_ms["query"] = int((time.monotonic() - started) * 1000)
+        finally:
+            result.elapsed_ms["query"] = result.elapsed_ms.get("query", 0) + int(
+                (time.monotonic() - started) * 1000
+            )
         own, said = compiled.rows(rows.rows)
         # The types of the columns `rows` kept: those of the carried ones taken off.
         typed = len(rows.types) - compiled.carried
@@ -808,7 +834,7 @@ def _not_answered(
     is why (its code, and the shape an unplanned field is), for a later path to try."""
     message = failed[1] if failed else ""
     kind = "run" if message.startswith("쿼리 실행 실패") else "compile"
-    refusal = last_refusal if why == "compile" else None
+    refusal = last_refusal if why == "compile" else result.refusal
     message = last_said if why == "compile" else message
     fell = _fell(kind, message, sql=result.sql)
     if refusal is not None:
@@ -1294,23 +1320,24 @@ def _cascade(
     check_stopped(stopped)
     if on_path:
         on_path("queryspec")
-    first, fell = _by_spec(
-        question,
-        snapshot,
-        engine=engine or ModelSpecEngine(client, model_id),
-        client=client,
-        model_id=model_id,
-        run_sql=run_sql,
-        today=today,
-        history=history,
-        answered=answered,
-        check=check,
-        on_step=step,
-        split=split,
-        part=part,
-        chosen=chosen,
-        fresh=fresh,
-    )
+    with span("path", path="queryspec"):
+        first, fell = _by_spec(
+            question,
+            snapshot,
+            engine=engine or ModelSpecEngine(client, model_id),
+            client=client,
+            model_id=model_id,
+            run_sql=run_sql,
+            today=today,
+            history=history,
+            answered=answered,
+            check=check,
+            on_step=step,
+            split=split,
+            part=part,
+            chosen=chosen,
+            fresh=fresh,
+        )
     first, fell = _held(first, fell)
     if fell is None or not goes_on(fell) or not later:
         return _gated(first.model_copy(update={"fallthrough": [fell] if fell else []}), fell)
@@ -1354,7 +1381,8 @@ def _cascade(
             break
         if on_path:
             on_path(path.engine)
-        got, refused, elapsed[path.engine] = _ran(path, question, seen, first._periods)
+        with span("path", path=path.engine):
+            got, refused, elapsed[path.engine] = _ran(path, question, seen, first._periods)
         # Its SQL reads one row beyond those shown (row_cap): cut only when there were more.
         cut = [note("answer.truncated", limit=ROWS_SHOWN)] if len(got.rows) > ROWS_SHOWN else []
         got = got.model_copy(update={"rows": got.rows[:ROWS_SHOWN]}) if cut else got
@@ -1383,7 +1411,15 @@ def _cascade(
         kind = {"not_answerable": "not_answerable", "answered": "empty"}.get(got.status, "failed")
         kind = refused or kind
         reason = got.message or ("결과가 비어 있습니다." if got.status == "answered" else "")
-        passed.append(Fallthrough(engine=path.engine, kind=kind, reason=reason, sql=got.sql))
+        passed.append(
+            Fallthrough(
+                engine=path.engine,
+                kind=kind,
+                reason=reason,
+                sql=got.sql,
+                code=got.failure_code,
+            )
+        )
     if first.status != "answered" and kept is not None:
         # Doubted, yet the only answer: it stands, with every reason, its own doubt too,
         # unless its doubt refuses it.

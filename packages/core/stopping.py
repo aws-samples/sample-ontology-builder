@@ -6,9 +6,12 @@ stopped in Athena (adapters.warehouse.athena.run_query). What is raised then is 
 """
 
 from collections.abc import Callable
+from typing import Any
 
 # Whether the question's asker has stopped it, asked of where the stop is recorded.
 Stopped = Callable[[], bool]
+
+RUNS_AS = {"StoppedClient": ("api", "worker", "answerer")}
 
 
 class Cancelled(BaseException):
@@ -28,3 +31,17 @@ def check(stopped: Stopped | None) -> None:
     """Raise Cancelled when the question is stopped."""
     if stopped is not None and stopped():
         raise Cancelled()
+
+
+class StoppedClient:
+    """No new model work after cancellation, including an internal correction call."""
+
+    def __init__(self, client: Any, stopped: Stopped) -> None:
+        self.client, self.stopped = client, stopped
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.client, name)
+
+    def converse(self, **request: Any) -> Any:
+        check(self.stopped)
+        return self.client.converse(**request)

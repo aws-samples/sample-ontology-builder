@@ -18,6 +18,7 @@ from typing import Any
 
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.context import estimated_tokens
+from core.query.execution_policy import policy
 from core.query.linking import restricted
 
 log = logging.getLogger(__name__)
@@ -102,11 +103,26 @@ class Fitted:
         return bool(self.detail)
 
     def blocks(self) -> list[dict[str, Any]]:
-        """The system blocks of the catalog: cached, then the question's own."""
+        """Same text and order, with a second boundary after the selected detail."""
+        from core.query.cache_blocks import separate
+
+        text, detail = self.text, self.detail
+        dynamic = ""
+        if policy().cache == "stable":
+            if detail:
+                detail, dynamic = separate(detail)
+            else:
+                text, dynamic = separate(text)
         return [
-            {"text": self.text},
+            {"text": text},
             {"cachePoint": {"type": "default"}},
-            *([{"text": self.detail}] if self.detail else []),
+            *([{"text": detail}] if detail else []),
+            *(
+                [{"cachePoint": {"type": "default"}}]
+                if self.detail and policy().cache != "baseline"
+                else []
+            ),
+            *([{"text": dynamic}] if dynamic else []),
         ]
 
 
