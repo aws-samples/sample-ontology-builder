@@ -236,3 +236,56 @@ def test_what_a_turn_cost_is_said_by_the_evaluator_s_model(services, monkeypatch
     asyncio.run(collect())
     tokens = {"input", "cached", "written", "output"}
     assert said == [("evaluator", "global.anthropic.claude-sonnet-5-5", tokens)]
+
+
+class CutOff(Scripted):
+    """A model whose tool call ran past its output tokens, as a large batch did."""
+
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+        yield {"messageStart": {"role": "assistant"}}
+        yield {
+            "contentBlockStart": {
+                "start": {"toolUse": {"toolUseId": "t1", "name": "propose_cases"}}
+            }
+        }
+        yield {"contentBlockDelta": {"delta": {"toolUse": {"input": '{"cases": [{"quest'}}}}
+        yield {"contentBlockStop": {}}
+        yield {"messageStop": {"stopReason": "max_tokens"}}
+
+
+def test_a_batch_cut_off_at_the_output_limit_says_so_and_a_batch_is_small(services):
+    """A propose_cases call past the model's output tokens fails the turn with what to do
+    (continue, in smaller batches), not the generic failure; and a call is held to
+    PROPOSE_AT_ONCE drafts, which the prompt and the tool both say."""
+    from knoria_evaluator.agent import PROPOSE_AT_ONCE
+
+    session = services.create("p", "alice")
+
+    async def collect():
+        return [
+            event
+            async for event in turn(
+                services,
+                "alice",
+                {
+                    "project_id": "p",
+                    "session_id": session.id,
+                    "revision": session.revision,
+                    "message": "초안 작성해 줘",
+                },
+                model_id="m",
+                region="test",
+                model=CutOff(),
+            )
+        ]
+
+    asyncio.run(collect())
+    failed = services.sessions.get("p", session.id)
+    assert failed.status == "failed"
+    assert "너무 길어" in failed.error and "나눠" in failed.error
+    assert PROPOSE_AT_ONCE == 8 and "at most 8 per propose_cases call" in SYSTEM.replace("\n", " ")
+    held = services.sessions.get("p", session.id)
+    task = services.begin(held, "running")
+    desk = Desk(services, services.sessions.get("p", session.id), task, {})
+    with pytest.raises(ValueError, match="8개 이하"):
+        desk._propose([None] * (PROPOSE_AT_ONCE + 1))  # type: ignore[list-item]
