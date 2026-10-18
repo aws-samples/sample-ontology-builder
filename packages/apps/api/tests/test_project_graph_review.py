@@ -248,7 +248,48 @@ def test_cached_snapshot_projection_is_reused_and_loaded_snapshot_hash_is_checke
     import pytest
 
     with pytest.raises(ValueError, match="fingerprint"):
-        service.read(project, "alice", manifest=first["basis"]["manifest"])
+        service.read(
+            project, "alice", manifest=first["basis"]["manifest"], node=first["nodes"][0]["id"]
+        )
+
+
+def test_cold_overview_reuses_its_checked_result_without_loading_the_whole_snapshot(
+    app, client, as_user, monkeypatch
+):
+    import json
+
+    from application.knowledge.project_graph import ProjectGraph
+
+    project = client.post(
+        "/projects", json={"name": "Cold overview"}, headers=as_user("alice")
+    ).json()["id"]
+    publish_snapshot(app, project)
+    service = app.state.project_graph
+    first = service.read(project, "alice")
+    manifest = json.loads(
+        app.state.artifacts.get_json(service._manifest_key(project, first["basis"]["manifest"]))
+    )
+    original = app.state.artifacts.get_json
+
+    def read(key):
+        assert key != manifest["snapshot_ref"]
+        assert not key.endswith("/snapshot-1.json")
+        return original(key)
+
+    monkeypatch.setattr(app.state.artifacts, "get_json", read)
+    cold = ProjectGraph(
+        repository=service.repository,
+        source_store=service.source,
+        visible_documents=service.documents,
+        artifacts=service.artifacts,
+        knowledge=service.knowledge,
+        records=service.records,
+        changes=service.changes,
+        access=service.access,
+        capture=service.capture,
+        context=service.context,
+    )
+    assert cold.read(project, "alice") == first
 
 
 def test_project_search_includes_terms_code_labels_and_concept_aliases(app, client, as_user):

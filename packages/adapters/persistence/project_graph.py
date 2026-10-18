@@ -6,11 +6,12 @@ not a read-then-write check. Each source head has an independent fenced lease.
 
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from typing import Any
 
 import boto3
-from boto3.dynamodb.conditions import Key
+from boto3.dynamodb.types import TypeDeserializer
 from botocore.exceptions import ClientError
 
 from adapters.persistence.source_epoch import conflicted
@@ -34,6 +35,7 @@ class DynamoGraphReader:
         self, table_name: str, *, writable: bool = False, clock: Callable[[], float] = time.time
     ) -> None:
         self.table = boto3.resource("dynamodb").Table(table_name)
+        self._reader = boto3.client("dynamodb")
         self.writable, self.clock = writable, clock
 
     def _key(self, project: str, unit: str, kind: str) -> dict[str, str]:
@@ -67,19 +69,31 @@ class DynamoGraphReader:
         )
 
     def heads(self, project: str) -> list[ProjectionHead]:
-        heads: list[ProjectionHead] = []
-        for bucket in range(BUCKETS):
+        def read_bucket(bucket: int) -> list[ProjectionHead]:
+            heads: list[ProjectionHead] = []
+            decode = TypeDeserializer()
             args: dict[str, Any] = {
-                "KeyConditionExpression": Key("PK").eq(f"PROJECT_GRAPH#{project}#{bucket:02d}")
-                & Key("SK").begins_with("HEAD#"),
+                "TableName": self.table.name,
+                "KeyConditionExpression": "PK = :project AND begins_with(SK, :head)",
+                "ExpressionAttributeValues": {
+                    ":project": {"S": f"PROJECT_GRAPH#{project}#{bucket:02d}"},
+                    ":head": {"S": "HEAD#"},
+                },
                 "ConsistentRead": True,
             }
             while True:
-                page = self.table.query(**args)
-                heads.extend(self._head(item) for item in page["Items"])
+                page = self._reader.query(**args)
+                heads.extend(
+                    self._head({k: decode.deserialize(v) for k, v in item.items()})
+                    for item in page["Items"]
+                )
                 if "LastEvaluatedKey" not in page:
                     break
                 args["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+            return heads
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            heads = [head for group in pool.map(read_bucket, range(BUCKETS)) for head in group]
         return sorted(heads, key=lambda head: head.unit)
 
 

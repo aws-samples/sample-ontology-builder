@@ -170,6 +170,9 @@ def create_app(
 ) -> FastAPI:
     settings = settings or get_settings()
     app = FastAPI(title="Knoria API")
+    from knoria_api.knowledge_read_cache import KnowledgeReadCache
+
+    app.state.knowledge_read_cache = KnowledgeReadCache()
     app.state.connection_settings = settings
     app.state.authenticator = authenticator or build_authenticator(settings)
     app.state.artifacts = (

@@ -2,10 +2,11 @@
 it came from, going back to an earlier one, applying or discarding a candidate, and what
 is new lately."""
 
+import gzip
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from mcp_contract.api import ApiError
 from mcp_contract.data import encoded, page
@@ -31,9 +32,11 @@ from application.projects.access import Role, require, require_whole_data
 from core.knowledge.forms import counts
 from core.knowledge.impact import Reached, reached
 from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.proposal_identity import fingerprint
 from core.knowledge.value_semantics import annotated
 from core.query.firewall import EVERYTHING, DataScope, visible
 from knoria_api.auth import CurrentPrincipal
+from knoria_api.knowledge_read_cache import KnowledgeReadCache
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Artifacts
 
@@ -128,9 +131,10 @@ class KnowledgePage(BaseModel):
     total_bytes: int
     offset: int
     next_offset: int | None
-    encoding: Literal["json", "base64-json"]
+    encoding: Literal["json", "base64-json", "base64-gzip-json"]
     data: ActiveKnowledge | None = None
     chunk: str | None = None
+    decoded_bytes: int | None = None
 
 
 _PAGE_REFUSED = {
@@ -142,6 +146,7 @@ _PAGE_REFUSED = {
 @router.get("/pages", response_model=KnowledgePage)
 def knowledge_pages(
     project_id: str,
+    request: Request,
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     knowledge: Knowledge,
@@ -149,24 +154,59 @@ def knowledge_pages(
     version: Annotated[int | None, Query(ge=1)] = None,
     offset: Annotated[int, Query(ge=0)] = 0,
     revision: Annotated[str, Query(max_length=64)] = "",
+    accept: Annotated[str, Header()] = "",
 ) -> JSONResponse:
     """The active knowledge, or the `version` numbered (an earlier one, to look back at;
     it cannot be edited), as its reader may see it, a page at a time: the only read of it
     whole, by the screen and by MCP (mcp_contract.data.api_pages), so a large project's
     reaches either whole through CloudFront."""
-    whole = (
-        _numbered(project_id, version, principal.sub, projects, knowledge, artifacts)
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    selected = (
+        find_version(knowledge, project_id, version)
         if version is not None
-        else _active(project_id, principal.sub, projects, knowledge, artifacts)
+        else knowledge.active(project_id)
     )
+    if selected is None:
+        raise HTTPException(404, "아직 적용된 지식이 없습니다.")
+    scope = projects.scope_of(project_id, principal.sub)
+    cache: KnowledgeReadCache = request.app.state.knowledge_read_cache
+    identity = fingerprint(
+        [
+            project_id,
+            principal.sub,
+            selected.model_dump(mode="json"),
+            None if scope.tables is None else sorted(scope.tables),
+            sorted(scope.denied_columns),
+            sorted(scope.no_star),
+        ]
+    )
+
+    def build() -> bytes:
+        shown, snapshot = _seen(artifacts, selected, scope)
+        return encoded(ActiveKnowledge(version=shown, snapshot=snapshot).model_dump(mode="json"))
+
+    content = cache.get(identity, build)
+    decoded_bytes = len(content)
+    compressed = accept == "application/vnd.knoria.knowledge.gzip+json"
+    if compressed:
+        content = cache.get(
+            identity + ":gzip", lambda: gzip.compress(content, compresslevel=1, mtime=0)
+        )
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    if projects.scope_of(project_id, principal.sub) != scope:
+        raise HTTPException(409, _PAGE_REFUSED[409])
     try:
         found = page(
             "knowledge",
-            encoded(whole.model_dump(mode="json")),
+            content,
             offset,
             revision,
             chunk_bytes=PAGE_BYTES,
+            inline=not compressed,
         )
+        if compressed:
+            found["encoding"] = "base64-gzip-json"
+            found["decoded_bytes"] = decoded_bytes
     except ApiError as error:
         raise HTTPException(error.status, _PAGE_REFUSED[error.status]) from error
     return JSONResponse(found)
@@ -403,6 +443,7 @@ class Recent(BaseModel):
 @router.get("/recent")
 def recent_knowledge(
     project_id: str,
+    request: Request,
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     knowledge: Knowledge,
@@ -425,15 +466,39 @@ def recent_knowledge(
     base = before[-1]
     if base.version == active.version:
         return Recent(since=base.version, reached=[])
-    found = reached(
-        visible(load_snapshot(artifacts, base), scope),
-        visible(load_snapshot(artifacts, active), scope),
+    identity = "recent:" + fingerprint(
+        [
+            project_id,
+            principal.sub,
+            base.model_dump(mode="json"),
+            active.model_dump(mode="json"),
+            None if scope.tables is None else sorted(scope.tables),
+            sorted(scope.denied_columns),
+            sorted(scope.no_star),
+        ]
     )
-    shown = {"concept", "relation", "relation_type", "metric", "term"}
-    return Recent(
-        since=base.version,
-        reached=[r for r in found if r.kind in shown and r.how in ("added", "changed")],
-    )
+    cache: KnowledgeReadCache = request.app.state.knowledge_read_cache
+
+    def build() -> bytes:
+        found = reached(
+            visible(load_snapshot(artifacts, base), scope),
+            visible(load_snapshot(artifacts, active), scope),
+        )
+        shown = {"concept", "relation", "relation_type", "metric", "term"}
+        return (
+            Recent(
+                since=base.version,
+                reached=[r for r in found if r.kind in shown and r.how in ("added", "changed")],
+            )
+            .model_dump_json()
+            .encode()
+        )
+
+    result = cache.get(identity, build)
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    if projects.scope_of(project_id, principal.sub) != scope:
+        raise HTTPException(409, _PAGE_REFUSED[409])
+    return Recent.model_validate_json(result)
 
 
 class LanguageCount(BaseModel):

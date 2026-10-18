@@ -739,6 +739,7 @@ export const knowledgeApi = {
   active: (projectId: string) =>
     requestPaged<{ version: KnowledgeVersion; snapshot: KnowledgeSnapshot }>(
       `${project(projectId)}/knowledge/pages`,
+      true,
     ),
   versions: (projectId: string) =>
     request<{ versions: KnowledgeVersion[] }>(`${project(projectId)}/knowledge/versions`),
@@ -746,6 +747,7 @@ export const knowledgeApi = {
   version: (projectId: string, version: number) =>
     requestPaged<{ version: KnowledgeVersion; snapshot: KnowledgeSnapshot }>(
       `${project(projectId)}/knowledge/pages?version=${version}`,
+      true,
     ),
   /** The change sets waiting for review, all of them: the history is paged (`next`) and
    * read by no screen yet. */

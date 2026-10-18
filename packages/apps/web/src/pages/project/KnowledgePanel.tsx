@@ -159,7 +159,16 @@ export function KnowledgePanel({
   const [unfolded, setUnfolded] = useState(false);
   const bodyId = useId();
   const specular = useSpecular<HTMLButtonElement>();
-  const graph = snapshot ? conceptGraph(snapshot, snapshot.tables) : undefined;
+  const graph = useMemo(
+    () => (snapshot ? conceptGraph(snapshot, snapshot.tables) : undefined),
+    [snapshot],
+  );
+  const hasSnapshotGraph = Boolean(
+    snapshot &&
+    ((graph?.concepts.length ?? 0) > 0 ||
+      snapshot.tables.length > 0 ||
+      (snapshot.terms?.length ?? 0) > 0),
+  );
   const pending = changes.filter((c) => c.status === 'pending').length;
   // Counted as the knowledge graph counts them, so the numbers agree where both show.
   const proposals = snapshot
@@ -282,21 +291,7 @@ export function KnowledgePanel({
               </span>
               <ArrowUpRight size={16} aria-hidden="true" />
             </span>
-            {sourceKnowledge?.has_usable_knowledge && sourceKnowledge.indexed.nodes > 0 ? (
-              <span className="deck-figures">
-                <Figure value={sourceKnowledge.indexed.nodes} label={t('panel.sourceNodes')} />
-                <Figure value={sourceKnowledge.indexed.edges} label={t('panel.deck.relations')} />
-                <Figure value={sourceKnowledge.indexed.documents} label={t('panel.sourceUnits')} />
-              </span>
-            ) : loading ? (
-              <span className="deck-loading" role="status">
-                <LoaderCircle className="spin" size={14} aria-hidden="true" />
-                {t('panel.loading')}
-              </span>
-            ) : snapshot &&
-              ((graph?.concepts.length ?? 0) > 0 ||
-                snapshot.tables.length > 0 ||
-                (snapshot.terms?.length ?? 0) > 0) ? (
+            {snapshot && hasSnapshotGraph ? (
               <>
                 <TracedGraphGlance snapshot={snapshot} recent={lit} />
                 <span className="deck-figures">
@@ -310,6 +305,17 @@ export function KnowledgePanel({
                   <Figure value={snapshot.terms?.length ?? 0} label={t('panel.deck.terms')} />
                 </span>
               </>
+            ) : sourceKnowledge?.has_usable_knowledge && sourceKnowledge.indexed.nodes > 0 ? (
+              <span className="deck-figures">
+                <Figure value={sourceKnowledge.indexed.nodes} label={t('panel.sourceNodes')} />
+                <Figure value={sourceKnowledge.indexed.edges} label={t('panel.deck.relations')} />
+                <Figure value={sourceKnowledge.indexed.documents} label={t('panel.sourceUnits')} />
+              </span>
+            ) : loading ? (
+              <span className="deck-loading" role="status">
+                <LoaderCircle className="spin" size={14} aria-hidden="true" />
+                {t('panel.loading')}
+              </span>
             ) : (
               <span className="deck-later">{t('panel.graphLater')}</span>
             )}

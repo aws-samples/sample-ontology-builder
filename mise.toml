@@ -23,7 +23,7 @@ description = "Run the API locally (http://localhost:8400)"
 # Realtime runs in process here (realtime_local.py); backend-live reads deployed tables,
 # whose changes reach the deployed sockets only, so there the screens poll as before.
 env = { KNORIA_AUTH_MODE = "dev", KNORIA_REALTIME = "1" }
-run = "env -u AWS_BEARER_TOKEN_BEDROCK uv run uvicorn knoria_api.app:create_app --factory --reload --port 8400"
+run = "env -u AWS_BEARER_TOKEN_BEDROCK uv run uvicorn knoria_api.app:create_app --factory --reload --reload-dir packages/apps/api/src --reload-dir packages/application --reload-dir packages/adapters --reload-dir packages/core --reload-dir packages/mcp_contract --port 8400"
 
 [tasks.dev]
 description = "Run the web app and the API together"
@@ -31,7 +31,7 @@ depends = ["frontend", "backend"]
 
 [tasks.backend-live]
 description = "Run the API locally over the deployed data, as the initial user (localhost only)"
-run = 'eval "$(uv run python scripts/knoria_ops.py live-env)" && env -u AWS_BEARER_TOKEN_BEDROCK uv run uvicorn knoria_api.app:create_app --factory --reload --port 8400'
+run = 'eval "$(uv run python scripts/knoria_ops.py live-env)" && env -u AWS_BEARER_TOKEN_BEDROCK uv run uvicorn knoria_api.app:create_app --factory --reload --reload-dir packages/apps/api/src --reload-dir packages/application --reload-dir packages/adapters --reload-dir packages/core --reload-dir packages/mcp_contract --port 8400'
 
 [tasks.steward-live]
 description = "Run the steward agent locally over the deployed data (http://localhost:8080)"
