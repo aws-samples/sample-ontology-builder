@@ -113,7 +113,13 @@ MODEL_CALLS = {"converse", "converse_stream", "invoke_model", "invoke_model_with
 # the document pipeline's counting pass-through): their calls are the paths' own, asked
 # here for real, not paths of their own.
 CLIENT = ROOT / "packages" / "adapters" / "models" / "forced_tool.py"
-CLIENTS = {CLIENT, ROOT / "packages" / "application" / "documents" / "counted_client.py"}
+CLIENTS = {
+    CLIENT,
+    ROOT / "packages" / "application" / "documents" / "counted_client.py",
+    # Pass-throughs every question's client is wrapped in: its observation and its stop.
+    ROOT / "packages" / "adapters" / "models" / "observed.py",
+    ROOT / "packages" / "core" / "stopping.py",
+}
 TODAY = date(2026, 7, 31)
 
 # Synthetic knowledge: two tables and their join, one metric, one concept.
