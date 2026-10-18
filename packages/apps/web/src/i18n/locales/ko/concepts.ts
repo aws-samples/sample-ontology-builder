@@ -58,6 +58,7 @@ export default {
     loading: '지식을 불러오는 중',
     building: '지식을 연결하고 있습니다',
     buildingNote: '데이터에서 개념과 관계를 찾고 있습니다. 분석이 끝나면 그래프가 나타납니다.',
+    emptyTitle: '아직 지도가 없습니다',
     empty: '분석이 끝나 지식이 적용되면 여기에 지도가 나타납니다.',
     noTables: '이 소스의 테이블은 아직 지식에 적용되지 않았습니다.',
     documentStart: '문서와 웹사이트로 지식을 시작하세요',

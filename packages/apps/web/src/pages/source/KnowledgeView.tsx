@@ -48,7 +48,7 @@ import { keys } from '../../lib/query-keys';
 import { EvaluationDialog } from '../evaluation/EvaluationDialog';
 import { KnowledgeVersionPicker } from './KnowledgeVersionPicker';
 import { TranslationStatus } from './LanguageForms';
-import { KnowledgeLoading } from './KnowledgeLoading';
+import { KnowledgeLoading, KnowledgeWaiting } from './KnowledgeLoading';
 import { EvidenceReview } from './EvidenceReview';
 import { RejectionMemory } from './RejectionMemory';
 import type { AnalysisRun } from '../../lib/analyses';
@@ -268,11 +268,11 @@ export function CanonicalKnowledgeView({
           loading={pending.isPending}
         />
       );
-    return <p className="sources-empty-copy">{t('view.empty')}</p>;
+    return <KnowledgeWaiting note={t('view.empty')} />;
   }
   if (mode === 'tables' && !scope.tables.length) {
     if (!past && running) return <KnowledgeLoading running={running} />;
-    return <p className="sources-empty-copy">{t('view.noTables')}</p>;
+    return <KnowledgeWaiting note={t('view.noTables')} />;
   }
   const words = search.trim().toLocaleLowerCase(locale());
 
