@@ -13,7 +13,7 @@ fail explicitly rather than producing an empty source.
 
 ## First deployment: compatible readers
 
-Deploy the compatibility-reader commit across API, workers, steward and operator
+Deploy compatibility reader `7942c72d` across API, workers, steward and operator
 tools with `KNORIA_SOURCE_MANIFEST_WRITES` absent or `0`.
 
 Readers accept existing inline records and `source-tables-v1` records. Writes of
@@ -24,15 +24,16 @@ Save this deployment as the rollback target for the next step.
 
 ## Second deployment: enable new writes
 
-Set `KNORIA_SOURCE_MANIFEST_WRITES=1` for source writers. Updates and new file/CSV
+The follow-up writer configuration defaults `KNORIA_SOURCE_MANIFEST_WRITES` to `1`
+for the deployed API and worker. Set it to `0` to defer activation. Updates and new file/CSV
 sources then use immutable manifests. Existing sources do not need re-upload or
 reanalysis: their next write publishes the compact representation.
 
 Admission measures the stored head, not the hydrated runtime model. Completion,
 failure and retry updates use the same serializer.
 
-After external records exist, rollback must target the first compatible deployment
-or a newer one. A release preceding compatible readers cannot interpret the new
+After external records exist, rollback must target `7942c72d` or a newer compatible
+deployment. A release preceding compatible readers cannot interpret the new
 records. Turning the setting off stops converting additional inline sources; it does
 not expand external sources back into oversized DynamoDB items.
 

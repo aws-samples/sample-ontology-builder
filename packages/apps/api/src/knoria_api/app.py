@@ -199,7 +199,11 @@ def create_app(
     )
     if settings.table_name:
         app.state.projects = project_repository or DynamoProjectRepository(settings.table_name)
-        app.state.sources = DynamoSourceRepository(settings.table_name)
+        app.state.sources = DynamoSourceRepository(
+            settings.table_name,
+            artifacts=app.state.artifacts,
+            manifest_writes=settings.source_manifest_writes,
+        )
         app.state.analyses = DynamoAnalysisRepository(settings.table_name)
         app.state.csv_uploads = DynamoUploadRepository(settings.table_name)
         app.state.knowledge = DynamoKnowledgeRepository(settings.table_name)

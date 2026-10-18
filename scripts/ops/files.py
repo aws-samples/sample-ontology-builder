@@ -249,7 +249,11 @@ def source(args: argparse.Namespace, settings: Any) -> int:
         return 0
     if not args.name:
         sys.exit("--name is needed")
-    sources = DynamoSourceRepository(settings.table_name)
+    sources = DynamoSourceRepository(
+        settings.table_name,
+        artifact_bucket=settings.artifact_bucket,
+        manifest_writes=settings.source_manifest_writes,
+    )
     starter = StepFunctionsCsvImportStarter(
         settings.csv_import_state_machine_arn, settings.file_import_state_machine_arn
     )
