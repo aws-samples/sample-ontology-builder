@@ -41,7 +41,8 @@ DB/table scope, and correctness criteria. Preserve N/A as not_applicable, not a 
 Do not change the user's question to fit an answer. Keep source_file and source_location exactly
 as read. Read source chunks until all relevant rows are covered or state the omitted range.
 Save drafts in small batches: at most 8 per propose_cases call, fewer when expected answers are
-long. Each call is saved; continue with the next rows in the next call.
+long. Each call is saved; continue with the next rows in the next call. When continuing, skip
+the rows in drafted_locations and read from the first row not yet drafted.
 For conversational requests, create drafts without a file source. For later edits read the draft
 and use its existing id. A new or edited draft remains model_proposal provenance.
 Tools only save private drafts. The person inspects them and explicitly registers selected ones
