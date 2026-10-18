@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field, PrivateAttr, model_validator
 from core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from core.documents.evidence import DocumentEvidence
 from core.knowledge.forms import asked_in
-from core.knowledge.identifiers import canonical_tables, on_source
+from core.knowledge.identifiers import canonical_tables, on_source, physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_choice, family_gate
@@ -162,6 +162,19 @@ class Answer(BaseModel):
     def _types_parallel(self) -> Self:
         parallel_types(self.columns, self.column_types)
         return self
+
+
+def _logical_reads(snapshot: KnowledgeSnapshot, sql: str) -> set[str]:
+    """The knowledge's tables a compiled SQL reads, by id, as the direct path checks its
+    own (a physical name two sources share is no table of either: not counted, so a
+    term's own table is not found read by it). 2026-10-18: the check asked a `reads` the
+    compiled spec never had, and every QuerySpec answer of a project with connection
+    descriptions crashed into the later paths."""
+    known = physical_ids(snapshot)
+    try:
+        return {known[t.lower()] for t in read_only_tables(sql) if t.lower() in known}
+    except NotReadOnly:
+        return set()
 
 
 @dataclass(frozen=True)
@@ -520,7 +533,7 @@ def _spec_path(
             continue
         if snapshot._source_context and (
             missing := grounding_check(
-                snapshot, question, set(compiled.reads), tuple(spec.used_terms)
+                snapshot, question, _logical_reads(snapshot, compiled.sql), tuple(spec.used_terms)
             )
         ):
             return result.model_copy(
