@@ -81,8 +81,8 @@ for (const width of [1440, 390]) {
     await page.goto(`/projects/${id}`);
     if (width <= 1100) await page.locator('.deck-fold').click();
     await page
-      .getByRole('region', { name: '우선 결정' })
-      .getByRole('button', { name: 'Document term 1', exact: true })
+      .getByRole('region', { name: '확인할 것' })
+      .getByRole('button', { name: /^우선 결정/ })
       .click();
     await page
       .getByRole('dialog', { name: '전체 결정' })

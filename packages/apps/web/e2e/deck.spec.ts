@@ -49,25 +49,22 @@ test('how the knowledge grew opens the graph on its newest version', async ({ pa
   await expect(page).toHaveURL(/version=12/);
 });
 
-// What waits for a person is the project's independent decisions (knowledge_decisions,
-// f88fba4b): the first three named in their card, the rest a window away.
-const topDecisions = (page: Page) => page.getByRole('region', { name: '우선 결정' });
-// What is worth a look and asks no one to choose: apart from the decisions, each row its own
-// count, none added to theirs.
-const otherChecks = (page: Page) => page.getByRole('region', { name: '그 밖에 확인할 것' });
+// The sidebar summarizes independent decisions; the popup lists and opens each one.
+const topDecisions = (page: Page) => page.getByRole('region', { name: '확인할 것' });
+// Informational checks share the card, with their own counts.
+const otherChecks = (page: Page) => page.getByRole('region', { name: '확인할 것' });
 
 test('what waits for a person is listed in its card, each opened from there', async ({ page }) => {
   await showcase(page, id, { review: true });
   await page.goto(`/projects/${id}`);
   const top = topDecisions(page);
-  await expect(top.getByRole('listitem')).toHaveCount(3);
-  await expect(top.getByRole('button', { name: '전체 결정 10건 보기' })).toBeVisible();
-  const first = top.getByRole('listitem').first().getByRole('button');
-  await expect(first).toHaveText('Repeat buyer');
+  await expect(page.locator('.deck-check')).toHaveCount(1);
+  await expect(top.getByRole('button', { name: /^우선 결정/ })).toBeVisible();
+  const first = top.getByRole('button', { name: /^우선 결정/ });
   await tabTo(page, first);
   await page.keyboard.press('Enter');
   const inbox = page.getByRole('dialog', { name: '전체 결정' });
-  await expect(inbox.getByText('독립 결정 1건')).toBeVisible();
+  await expect(inbox.getByText('독립 결정 10건')).toBeVisible();
   await expect(inbox.getByRole('heading', { name: 'Repeat buyer' })).toBeVisible();
 });
 
@@ -154,10 +151,14 @@ test('the change sets waiting open in their own window, each opened there to rea
   await showcase(page, id, { review: true });
   await page.goto(`/projects/${id}`);
   const item = topDecisions(page).getByRole('button', {
-    name: 'Revenue as the finance team counts it',
+    name: /^우선 결정/,
   });
   await tabTo(page, item);
   await page.keyboard.press('Enter');
+  await page
+    .getByRole('dialog', { name: '전체 결정' })
+    .getByRole('button', { name: /^Revenue as the finance team counts it/ })
+    .click();
   await page
     .getByRole('dialog', { name: '전체 결정' })
     .getByRole('button', { name: '변경 내용과 영향 검토' })
@@ -183,11 +184,14 @@ test('analysis proposals have a filtered decision list, explicit choices and con
 }) => {
   await showcase(page, id, { review: true });
   await page.goto(`/projects/${id}`);
-  await topDecisions(page).getByRole('button', { name: '전체 결정 10건 보기' }).click();
+  await topDecisions(page)
+    .getByRole('button', { name: /^우선 결정/ })
+    .click();
   const inbox = page.getByRole('dialog', { name: '전체 결정' });
   await expect(inbox.getByText('독립 결정 10건')).toBeVisible();
   // Whether a fraud mark leaves out the account's other rows changes what is counted: a
   // decision, opened in the analysis's window.
+  await inbox.getByRole('button', { name: /^Reason: 제외할 범위/ }).click();
   await inbox
     .getByRole('article')
     .filter({ has: page.getByRole('heading', { name: 'Reason: 제외할 범위' }) })
@@ -245,7 +249,9 @@ test('a window opened while Knoria AI is open does not bring it over the window,
   const box = page.getByLabel('Knoria AI에게');
   await expect(box).toBeVisible();
   await box.fill('keep this');
-  await topDecisions(page).getByRole('button', { name: 'Repeat buyer' }).click();
+  await topDecisions(page)
+    .getByRole('button', { name: /^우선 결정/ })
+    .click();
   const dialog = page.getByRole('dialog', { name: '전체 결정' });
   await expect(dialog).toBeVisible();
   // Neither the steward nor its mark over the window, nothing of it to move out of the way.

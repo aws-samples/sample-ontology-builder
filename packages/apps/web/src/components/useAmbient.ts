@@ -93,6 +93,7 @@ export function useAmbient(
     let frame = 0;
     let visible = true;
     const start = performance.now();
+    let paintedAt = start;
     const still = prefersReducedMotion();
 
     const once = (now: number) => {
@@ -101,10 +102,12 @@ export function useAmbient(
       const ratio = el.width / Math.max(width, 1);
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       paint.current({ ctx, width, height, t: still ? 0 : (now - start) / 1000, still });
+      paintedAt = now;
     };
     const every = 1000 / fps;
     let last = -Infinity;
-    const loop = (now: number) => {
+    const loop = () => {
+      const now = performance.now();
       // Within a frame's time of the last one drawn, this one is skipped.
       if (now - last >= every - 1) {
         last = now;
@@ -114,17 +117,34 @@ export function useAmbient(
     };
     const run = () => {
       cancelAnimationFrame(frame);
+      if (width <= 0 || height <= 0) return;
       if (still) once(performance.now());
       else if (visible && !document.hidden && !covered(el)) frame = requestAnimationFrame(loop);
     };
     const size = () => {
       const box = el.getBoundingClientRect();
       const ratio = Math.min(window.devicePixelRatio || 1, 2) * resolution;
+      const pixelsWide = Math.round(box.width * ratio);
+      const pixelsHigh = Math.round(box.height * ratio);
+      if (
+        width === box.width &&
+        height === box.height &&
+        el.width === pixelsWide &&
+        el.height === pixelsHigh
+      )
+        return;
       width = box.width;
       height = box.height;
-      el.width = Math.round(width * ratio);
-      el.height = Math.round(height * ratio);
-      run();
+      cancelAnimationFrame(frame);
+      if (width <= 0 || height <= 0) return;
+      if (el.width !== pixelsWide) el.width = pixelsWide;
+      if (el.height !== pixelsHigh) el.height = pixelsHigh;
+      const now = performance.now();
+      // Resizing clears the bitmap even while the animation is paused behind a
+      // dialog. Restore it synchronously at its paused phase, without starting a loop.
+      once(!visible || document.hidden || covered(el) ? paintedAt : now);
+      last = now;
+      if (!still) run();
     };
     const resized = new ResizeObserver(size);
     resized.observe(el);

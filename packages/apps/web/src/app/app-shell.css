@@ -250,8 +250,8 @@
   pointer-events: none;
 }
 
-/* The project page never scrolls under the header, so its blur only re-sampled the
-   animated panels behind it, and flickered there while they moved. */
+/* Keep the sticky project header stable above the animated panels while scrolling. */
 .app-shell:has(.project-canvas) .global-header {
+  background-color: var(--bg);
   backdrop-filter: none;
 }

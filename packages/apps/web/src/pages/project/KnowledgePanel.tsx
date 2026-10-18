@@ -363,92 +363,54 @@ export function KnowledgePanel({
           </span>
         </button>
 
-        {decisions && decisions.total > 0 && (
-          <section className="glass deck-check" aria-label={t('panel.priorityDecisions')}>
-            <h2 className="deck-card-head">
-              <strong>{t('panel.priorityDecisions')}</strong>
-            </h2>
-            <ul className="deck-check-list">
-              {decisions.items.slice(0, 3).map((decision) => (
-                <li key={decision.id}>
-                  <button type="button" onClick={() => onOpenDecision?.('all', decision.id)}>
-                    <span title={decision.reason}>{decision.title}</span>
-                    <ChevronRight size={14} aria-hidden="true" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <button
-              type="button"
-              className="knowledge-version-changes"
-              onClick={() => onOpenDecision?.('all', '')}
-            >
-              {t('panel.allDecisions', { count: decisions.total })}
-            </button>
-            {decisions.budget_exceeded && <p className="field-hint">{t('panel.decisionBudget')}</p>}
-          </section>
-        )}
-        {holdDecisions && (
-          // Held in the decisions' place while they come, so nothing else is drawn there
-          // first and the card does not change its size when they arrive.
+        {(Boolean(decisions?.total) ||
+          holdDecisions ||
+          (decisionsFailed ? checks : others).length > 0) && (
           <section
             className="glass deck-check"
-            aria-label={t('panel.priorityDecisions')}
-            aria-busy="true"
+            aria-label={t('panel.toCheck')}
+            aria-busy={holdDecisions || undefined}
           >
             <h2 className="deck-card-head">
-              <strong>{t('panel.priorityDecisions')}</strong>
+              <strong>{t('panel.toCheck')}</strong>
+              {decisionsFailed && (
+                <strong className="deck-count" data-tone="warning">
+                  {t('panel.checkCategories', { count: checks.length })}
+                </strong>
+              )}
             </h2>
-            <span className="deck-loading deck-check-loading" role="status">
-              <LoaderCircle className="spin" size={14} aria-hidden="true" />
-              {t('panel.decisionsLoading')}
-            </span>
-          </section>
-        )}
-        {!decisionsFailed && others.length > 0 && (
-          // Apart from the decisions, and smaller: what is worth a look but asks no one to
-          // choose, each opened in its own window.
-          <section className="glass deck-check deck-others" aria-label={t('panel.otherChecks')}>
-            <h2 className="deck-card-head">
-              <span>{t('panel.otherChecks')}</span>
-            </h2>
-            <ul className="deck-check-list">
-              {others.map((c) => (
-                <li key={c.label}>
-                  <button type="button" onClick={c.open}>
-                    <span title={c.label}>{c.label}</span>
-                    <strong>{c.count.toLocaleString(locale())}</strong>
-                    <ChevronRight size={14} aria-hidden="true" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-        {decisionsFailed && checks.length > 0 && (
-          // What waits for a person, each thing named in the card and opened from it
-          // directly: there is nothing to choose between them but the thing itself.
-          <section className="glass deck-check" aria-labelledby="deck-check-title">
-            <h2 className="deck-card-head" id="deck-check-title">
-              <span className="deck-pulse" aria-hidden="true" />
-              <span>
-                <strong>{t('panel.toCheck')}</strong>
+            {holdDecisions && (
+              <span className="deck-loading deck-check-loading" role="status">
+                <LoaderCircle className="spin" size={14} aria-hidden="true" />
+                {t('panel.decisionsLoading')}
               </span>
-              <strong className="deck-count" data-tone="warning">
-                {t('panel.checkCategories', { count: toCheck })}
-              </strong>
-            </h2>
+            )}
             <ul className="deck-check-list">
-              {checks.map((c) => (
-                <li key={c.label}>
-                  <button type="button" onClick={c.open}>
-                    <span title={c.label}>{c.label}</span>
-                    <strong>{c.count.toLocaleString(locale())}</strong>
+              {decisions && decisions.total > 0 && (
+                <li>
+                  <button type="button" onClick={() => onOpenDecision?.('all', '')}>
+                    <span>{t('panel.priorityDecisions')}</span>
+                    <strong>{decisions.total.toLocaleString(locale())}</strong>
+                    <ChevronRight size={14} aria-hidden="true" />
+                  </button>
+                </li>
+              )}
+              {(decisionsFailed ? checks : others).map((check) => (
+                <li
+                  key={check.label}
+                  className={decisionsFailed ? undefined : 'deck-check-information'}
+                >
+                  <button type="button" onClick={check.open}>
+                    <span title={check.label}>{check.label}</span>
+                    <strong>{check.count.toLocaleString(locale())}</strong>
                     <ChevronRight size={14} aria-hidden="true" />
                   </button>
                 </li>
               ))}
             </ul>
+            {decisions?.budget_exceeded && (
+              <p className="field-hint">{t('panel.decisionBudget')}</p>
+            )}
           </section>
         )}
 

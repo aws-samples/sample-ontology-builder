@@ -3,6 +3,10 @@ import type ko from '../ko/review';
 
 export default {
   worklist: {
+    list: 'Decision list',
+    selected: 'Selected decision',
+    showAll: 'Show all decisions',
+    empty: 'There are no decisions to review.',
     title: 'All decisions',
     count: '{{count}} independent decisions',
     budget:

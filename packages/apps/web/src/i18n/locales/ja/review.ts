@@ -3,6 +3,10 @@ import type ko from '../ko/review';
 
 export default {
   worklist: {
+    list: '判断一覧',
+    selected: '選択した判断',
+    showAll: 'すべての判断を表示',
+    empty: '確認する判断はありません。',
     title: 'すべての判断',
     count: '独立した判断 {{count}}件',
     budget: '重要な判断が複数あります。影響のない資料と質問は引き続き利用できます。',

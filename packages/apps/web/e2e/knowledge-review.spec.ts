@@ -62,8 +62,8 @@ test('187 proposals are navigable as decisions, with a single readable detail an
   await routeDecisions(page, projectId, metrics.map(metricDecision));
   await page.goto(`/projects/${projectId}`);
   await page
-    .getByRole('region', { name: '우선 결정' })
-    .getByRole('button', { name: '전체 결정 187건 보기' })
+    .getByRole('region', { name: '확인할 것' })
+    .getByRole('button', { name: /^우선 결정/ })
     .click();
   const inbox = page.getByRole('dialog', { name: '전체 결정' });
   await expect(inbox.getByText('독립 결정 187건')).toBeVisible();
