@@ -4,6 +4,8 @@ table read (query/alike_tables.py). Synthetic tables."""
 
 from datetime import UTC, date, datetime
 
+import pytest
+
 from core.knowledge.model import (
     ColumnKnowledge,
     KnowledgeSnapshot,
@@ -91,3 +93,28 @@ def test_the_question_naming_the_other_is_answered_and_said_all_the_same():
 
 def test_a_table_no_other_shares_its_label_with_says_nothing():
     assert said(knowing(), members(ORDERS), "주문 원장의 회원 수") == []
+
+
+@pytest.mark.parametrize(
+    ("mark", "question", "named"),
+    [
+        ("us", "us 고객 수", True),  # Hangul: a Latin two-letter word is an abbreviation
+        ("eu", "eu 단말 수", True),
+        ("us", "US 리전 단말", True),
+        ("us", "Show US device count", True),  # capitals, before the pronoun check
+        ("us", "Give US region device count", True),
+        ("us", "SHOW US THE DEVICE COUNT", False),  # all capitals: the case says nothing
+        ("us", "Tell us region device totals", False),  # the pronoun before a region word
+        ("us", "us devices count", True),
+        ("us", "Us device count", True),
+        ("eu", "eu devices", True),  # no English word
+        ("us", "show us the device count", False),  # the pronoun
+        ("us", "tell us how many devices", False),
+        ("us", "devices for us", False),
+        ("in", "devices in total", False),  # an English word in lower case
+    ],
+)
+def test_a_two_letter_mark_is_named_where_it_is_written_as_one(mark, question, named):
+    from core.query.alike_tables import _mentioned
+
+    assert _mentioned(mark, question.lower(), question) is named
