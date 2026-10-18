@@ -1363,7 +1363,7 @@ describe('app', () => {
     expect(resource).not.toContain('*');
   });
 
-  test('document vectors are written by the worker, deleted by it and the API, queried by the API, MCP and the answerer, on their one index', () => {
+  test('document vectors are written by the worker, deleted by it and the API, queried by the API, MCP, the answerer and the evaluation worker alone, on their one index', () => {
     const policy = (name: string) => {
       const [found] = Object.entries(app.findResources('AWS::IAM::Policy'))
         .filter(([id]) => id.startsWith(name))
@@ -1389,10 +1389,30 @@ describe('app', () => {
     expect(query.roles).not.toContain('text2sql-api-role');
     // A metadata filter is refused without GetVectors.
     expect(query.actions).toEqual(['s3vectors:QueryVectors', 's3vectors:GetVectors']);
+    // On the shared worker role, the evaluation worker's code alone queries (its agent's
+    // semantic search): the two reads, the one index, its function's own credentials.
+    const [evaluationQuery] = Object.entries(app.findResources('AWS::IAM::Policy'))
+      .filter(([id]) => id.startsWith('EvaluationQueriesDocumentVectors'))
+      .map(([, value]) => value);
+    expect(JSON.stringify(evaluationQuery.Properties.Roles)).toBe('["text2sql-api-role"]');
+    const [evaluationWorkerId] = lambdaNamed('EvaluationWorker');
+    expect(evaluationQuery.Properties.PolicyDocument.Statement).toEqual([
+      {
+        Effect: 'Allow',
+        Action: ['s3vectors:QueryVectors', 's3vectors:GetVectors'],
+        Resource: { 'Fn::ImportValue': expect.stringContaining('DocumentVectorIndex') },
+        Condition: {
+          ArnEquals: {
+            'lambda:SourceFunctionArn': { 'Fn::GetAtt': [evaluationWorkerId, 'Arn'] },
+          },
+        },
+      },
+    ]);
     // No other policy names the vectors: nothing else may touch them.
     const others = Object.entries(app.findResources('AWS::IAM::Policy')).filter(
       ([id, p]) =>
-        !/^(Write|Delete|Query)DocumentVectors/.test(id) && JSON.stringify(p).includes('s3vectors'),
+        !/^((Write|Delete|Query)DocumentVectors|EvaluationQueriesDocumentVectors)/.test(id) &&
+        JSON.stringify(p).includes('s3vectors'),
     );
     expect(others).toEqual([]);
     for (const name of ['Api', 'AnalysisWorker']) {
