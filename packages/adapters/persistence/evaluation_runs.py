@@ -1,6 +1,8 @@
 """Leased evaluation jobs: immutable inputs, per-case checkpoints and fenced writes."""
 
 import json
+import random
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import uuid4
@@ -27,6 +29,10 @@ from application.knowledge.evaluation_store import (
 from core.knowledge.model import STORED
 
 RUNS_AS = {"EvaluationRunStorage": ("api", "worker")}
+
+
+# Attempts of a write that lost a transaction conflict (_transaction).
+TRANSACTION_TRIES = 6
 
 
 class EvaluationRunStorage:
@@ -69,17 +75,22 @@ class EvaluationRunStorage:
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
     def _transaction(self, actions: list[dict[str, Any]]) -> None:
-        try:
-            self._table.meta.client.transact_write_items(TransactItems=actions)
-        except ClientError as error:
-            if any(
-                r.get("Code") == "ConditionalCheckFailed"
-                for r in error.response.get("CancellationReasons", [])
-            ):
-                raise EvaluationConflict(
-                    "평가가 다른 요청에서 변경되었습니다. 다시 읽어 주세요."
-                ) from error
-            raise
+        # Cases answered at once each write their own items under a check of the run's
+        # lease, which another case's write may hold at that moment: a transaction
+        # conflict (not a failed condition) is retried.
+        for attempt in range(TRANSACTION_TRIES):
+            try:
+                self._table.meta.client.transact_write_items(TransactItems=actions)
+                return
+            except ClientError as error:
+                reasons = [r.get("Code") for r in error.response.get("CancellationReasons", [])]
+                if "ConditionalCheckFailed" in reasons:
+                    raise EvaluationConflict(
+                        "평가가 다른 요청에서 변경되었습니다. 다시 읽어 주세요."
+                    ) from error
+                if "TransactionConflict" not in reasons or attempt + 1 == TRANSACTION_TRIES:
+                    raise
+                time.sleep(random.uniform(0.05, 0.2) * (attempt + 1))
 
     def _slot(self, run: EvaluationRun) -> dict[str, Any]:
         assert run.lease_until is not None

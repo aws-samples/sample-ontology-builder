@@ -3,6 +3,7 @@
 import builtins
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Literal
@@ -51,6 +52,9 @@ from core.query.terms import term_from_text
 from core.stopping import Cancelled
 
 RUN_SECONDS = 600  # local runs; Lambda supplies its actual remaining time
+# Cases answered at once, and how many one invocation answers before it hands on.
+CASE_LANES = 4
+PAUSE_AFTER = 4
 
 
 def sql_base(snapshot: KnowledgeSnapshot, sql: str, hints: list[str]) -> str:
@@ -331,13 +335,10 @@ def execute(
         before = private.snapshot(project_id)
         after = apply_changes(before, run.changes)
         completed = {(r.case_id, r.revision) for r in run.results}
-        processed = 0
-        for case in run.cases:
-            if (case.id, case.revision) in completed:
-                continue
+        pending = [c for c in run.cases if (c.id, c.revision) not in completed]
+
+        def judged_case(case: ReferenceCase) -> ReferenceResult:
             control.check(MODEL_SECONDS)
-            if continuation is not None and processed >= 4:
-                raise PauseEvaluation()
             per_case = replace(private, verified=EvaluationExamples(runner.verified, case))
             baseline = per_case.with_model(run.model_id)
             candidate = per_case.with_model(run.candidate_model_id)
@@ -371,20 +372,42 @@ def execute(
                 else None
             )
             change = outcome(old, new)
-            result = ReferenceResult(
-                case_id=case.id,
-                revision=case.revision,
-                title=case.title,
-                before=old,
-                after=new,
-                change=change,
-                observed_change=change,
+            return bounded_result(
+                ReferenceResult(
+                    case_id=case.id,
+                    revision=case.revision,
+                    title=case.title,
+                    before=old,
+                    after=new,
+                    change=change,
+                    observed_change=change,
+                )
             )
-            result = bounded_result(result)
-            store.save_result(run, result)
-            run.results.append(result)
-            store.save_run(run)
-            processed += 1
+
+        # Cases are answered a wave at a time (CASE_LANES at once): a case's time is its
+        # model calls, which wait on the provider; warehouse queries stay serialized by
+        # the control's lock, so the run's aggregate scan budget holds as before. Results
+        # are written here, in case order, by this thread alone.
+        processed = 0
+        while pending:
+            if continuation is not None and processed >= PAUSE_AFTER:
+                raise PauseEvaluation()
+            wave, pending = pending[:CASE_LANES], pending[CASE_LANES:]
+            with ThreadPoolExecutor(max_workers=len(wave)) as lanes:
+                futures = [lanes.submit(judged_case, case) for case in wave]
+            failure: BaseException | None = None
+            for future in futures:
+                error = future.exception()
+                if error is not None:
+                    failure = failure or error
+                    continue
+                result = future.result()
+                store.save_result(run, result)
+                run.results.append(result)
+                store.save_run(run)
+                processed += 1
+            if failure is not None:
+                raise failure
         run.status = "completed"
     except PauseEvaluation:
         more = continuation is not None
