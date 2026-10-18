@@ -84,6 +84,25 @@ def test_unknown_references_cannot_choose_an_answer_basis():
         resolve(turn, {"sections": [{"text": "Approved.", "references": ["unread-source"]}]})
 
 
+def test_one_section_cannot_apply_a_project_label_to_source_prose():
+    from types import SimpleNamespace
+
+    import pytest
+
+    from application.questions.answer_grounding import resolve
+
+    turn = SimpleNamespace(
+        graph_references={"definition": {"kind": "project", "knowledge_version": 1}},
+        source_revisions={"guide": {"analysis_version": 1}},
+        calls=[],
+    )
+    with pytest.raises(ValueError, match="Separate"):
+        resolve(
+            turn,
+            {"sections": [{"text": "The document says...", "references": ["guide", "definition"]}]},
+        )
+
+
 def test_mixed_answer_sections_keep_their_own_scope_publication_and_calculation_basis():
     from types import SimpleNamespace
 

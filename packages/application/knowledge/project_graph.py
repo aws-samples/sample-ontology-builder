@@ -62,6 +62,9 @@ class ProjectGraph:
         self.capture, self.context = capture, context
         self._cache = OrderedDict()
         self._links_cache = OrderedDict()
+        self._snapshots = OrderedDict()
+        self._projections = OrderedDict()
+        self._snapshot_models = OrderedDict()
         self._lock = threading.RLock()
 
     def _load(self, key):
@@ -75,6 +78,69 @@ class ProjectGraph:
             while len(self._cache) > 256:
                 self._cache.popitem(last=False)
         return content
+
+    def _put_once(self, key, body):
+        try:
+            current = self._load(key)
+        except Exception as error:
+            if not missing(error):
+                raise
+            self.artifacts.put_json(key, body)
+        else:
+            if current != body:
+                raise ValueError("Immutable graph content changed")
+        with self._lock:
+            self._cache[key] = body
+            while len(self._cache) > 256:
+                self._cache.popitem(last=False)
+
+    def _snapshot(self, active):
+        key = (
+            active.project_id,
+            active.version,
+            active.snapshot_key,
+            fingerprint(active.model_dump(mode="json")),
+        )
+        with self._lock:
+            if key in self._snapshots:
+                return self._snapshots[key]
+        snapshot = load_snapshot(self.artifacts, active)
+        body = snapshot.model_dump_json()
+        ref = f"projects/{active.project_id}/project-graph/snapshots/{fingerprint(body)}.json"
+        self._put_once(ref, body)
+        with self._lock:
+            self._snapshots[key] = (snapshot, ref)
+            self._snapshot_models[ref] = snapshot
+            while len(self._snapshots) > 8:
+                self._snapshots.popitem(last=False)
+            while len(self._snapshot_models) > 8:
+                self._snapshot_models.popitem(last=False)
+        return snapshot, ref
+
+    def _checked_artifact(self, ref):
+        body = self._load(ref)
+        if fingerprint(body) != ref.rsplit("/", 1)[-1].removesuffix(".json"):
+            raise ValueError("Graph artifact fingerprint differs")
+        return body
+
+    def _current_mappings(self, project):
+        after, result, changes = "", {}, {}
+        while True:
+            rows, following = self.records.page(project, "SOURCE_MAPPING#", 100, after)
+            for row in rows:
+                id = row.data["change_id"]
+                if id not in changes:
+                    changes[id] = self.changes.get(project, id) if self.changes else None
+                change = changes[id]
+                if change and change.status == "applied":
+                    result[row.key] = {
+                        **row.data,
+                        "revision": row.revision,
+                        "applied_version": change.applied_version,
+                    }
+            if following is None:
+                return result
+            after = following
 
     def _mappings(self, project, document):
         after, result, rows = "", [], []
@@ -275,6 +341,9 @@ class ProjectGraph:
                     "metadata": {
                         "document_id": document.id,
                         "knowledge_version": active.version if active else None,
+                        "link_concepts": tuple(
+                            sorted({entity.concept for entity in analysis.entities})
+                        ),
                         "overview": summary,
                         "overview_ref": summary_ref,
                         "lookup": membership(
@@ -313,6 +382,9 @@ class ProjectGraph:
                     **item["metadata"],
                     search_ref=search_ref,
                 )
+                callback = getattr(self, "on_published", None)
+                if callback:
+                    callback(project)
         return {
             "completed": completed,
             "reused": reused,
@@ -328,17 +400,9 @@ class ProjectGraph:
     ) -> tuple[GraphBasis, dict]:
         active = self.knowledge.active(project)
         snapshot_ref = ""
+        snapshot = None
         if active:
-            snapshot_body = load_snapshot(self.artifacts, active).model_dump_json()
-            snapshot_ref = (
-                f"projects/{project}/project-graph/snapshots/{fingerprint(snapshot_body)}.json"
-            )
-            with self._lock:
-                cached = snapshot_ref in self._cache
-            if not cached:
-                self.artifacts.put_json(snapshot_ref, snapshot_body)
-                with self._lock:
-                    self._cache[snapshot_ref] = snapshot_body
+            snapshot, snapshot_ref = self._snapshot(active)
         # Store only selected publication heads. Old artifacts remain addressable by
         # a pinned manifest; current deletion/permissions are checked on every read.
         documents = {publication_unit(d): d for d in documents if d.analysis_version is not None}
@@ -359,9 +423,74 @@ class ProjectGraph:
                 "lookup": h.lookup,
                 "search_ref": h.search_ref,
                 "knowledge_version": h.knowledge_version,
+                "link_concepts": h.link_concepts,
             }
             for h in heads
         ]
+        mappings = self._current_mappings(project)
+        mappings = {
+            key: value
+            for key, value in mappings.items()
+            if snapshot and (value.get("applied_version") or snapshot.version) <= snapshot.version
+        }
+        inputs = fingerprint(
+            [CLASSIFICATION, LINKING, project, permission, snapshot_ref, entries, mappings]
+        )
+        index = f"projects/{project}/project-graph/manifests/inputs/{inputs}.json"
+        try:
+            saved = json.loads(self._load(index))
+            body = json.loads(self._load(self._manifest_key(project, saved["manifest"])))
+            if fingerprint(body) != saved["manifest"]:
+                raise ValueError("Graph manifest fingerprint differs")
+            return GraphBasis(
+                project_id=project,
+                knowledge_version=body["knowledge_version"],
+                manifest=saved["manifest"],
+                linking_revision=fingerprint(body["entries"]),
+            ), body
+        except Exception as error:
+            if not missing(error):
+                raise
+        bindings = {}
+        if snapshot:
+            for revision in load_revisions(self.artifacts, snapshot):
+                for binding in located_context(snapshot, revision.context).bindings:
+                    bindings.setdefault(binding.claim.citation.document_id, []).append(binding)
+            for entry in entries:
+                document = documents[entry["unit"]]
+                lineage = {
+                    document.id,
+                    *(document.source.previous_document_ids if document.source else []),
+                }
+                selected_mappings = [m for m in mappings.values() if m["document_id"] in lineage]
+                if (
+                    entry["link_concepts"] is not None
+                    and not set(entry["link_concepts"]) & {c.name for c in snapshot.concepts}
+                    and not bindings.get(document.id)
+                    and not selected_mappings
+                ):
+                    continue
+                linked = self._relinked(
+                    project,
+                    entry,
+                    snapshot,
+                    snapshot_ref,
+                    document,
+                    bindings.get(document.id, []),
+                    selected_mappings,
+                )
+                encoded = linked.model_dump_json()
+                ref = (
+                    f"projects/{project}/project-graph/manifests/links/{fingerprint(encoded)}.json"
+                )
+                self._put_once(ref, encoded)
+                entry["links_ref"] = ref
+                entry["link_lookup"] = membership(
+                    {
+                        *(n.id for n in linked.nodes),
+                        *(endpoint for e in linked.links for endpoint in (e.subject, e.object)),
+                    }
+                )
         body = {
             "project": project,
             "permission": permission,
@@ -369,10 +498,13 @@ class ProjectGraph:
             "snapshot_ref": snapshot_ref,
             "entries": entries,
             "expected_documents": len(documents),
+            "mappings": mappings,
         }
         revision = fingerprint(body)
         key = self._manifest_key(project, revision)
-        self.artifacts.put_json(key, json.dumps(body, ensure_ascii=False, sort_keys=True))
+        # Manifest names hash the object; immutable subordinate artifacts hash their bytes.
+        self._put_once(key, json.dumps(body, ensure_ascii=False, sort_keys=True))
+        self._put_once(index, json.dumps({"manifest": revision}))
         return GraphBasis(
             project_id=project,
             knowledge_version=body["knowledge_version"],
@@ -408,7 +540,7 @@ class ProjectGraph:
                 if following is None:
                     break
                 after = following
-        return fingerprint(values)
+        return fingerprint([values, self._current_mappings(project)])
 
     def _relinked(self, project, entry, snapshot, snapshot_ref, document, bindings, mappings):
         key = fingerprint([LINKING, entry["artifact"], snapshot_ref, mappings])
@@ -474,11 +606,16 @@ class ProjectGraph:
         actual_scope = self.access.projects.scope_of(project, user)
         scope = scope if scope is not None else actual_scope
         requested_scope = scope
-        grants = self.access.grants(project)
+        grants = {} if actual_scope == EVERYTHING else self.access.grants(project)
+        document_policy = self.access.policy(
+            project, user, scope=actual_scope, member=True, grants=grants
+        )
         authorization = self._permission(user, actual_scope, grants)
         permission = fingerprint([authorization, self._permission(user, scope, {})])
         if manifest:
             body = json.loads(self._load(self._manifest_key(project, manifest)))
+            if fingerprint(body) != manifest:
+                raise ValueError("Graph manifest fingerprint differs")
             if body["project"] != project:
                 raise LookupError("Graph not found")
             if body.get("permission") != permission:
@@ -495,7 +632,7 @@ class ProjectGraph:
                 [
                     d
                     for d in usable_claim_documents(self.records, project, current_documents)
-                    if self.access.allows(project, user, d, grants)
+                    if document_policy.allows(d)
                 ],
                 permission,
                 heads,
@@ -532,51 +669,30 @@ class ProjectGraph:
             )
             if available(d)
         }
-        allowed_documents = {
-            id for id, d in current.items() if self.access.allows(project, user, d, grants)
-        }
+        allowed_documents = {id for id, d in current.items() if document_policy.allows(d)}
         units = {id: document_unit(document) for id, document in current.items()}
         snapshot = None
-        context_bindings = {}
-        source_mappings = {}
+        live_mappings = self._current_mappings(project)
+        valid_decisions = {
+            mapping["change_id"]
+            for key, mapping in body.get("mappings", {}).items()
+            if live_mappings.get(key) == mapping
+        }
         if basis.knowledge_version is not None:
             if not body.get("snapshot_ref"):
                 raise GraphChanged("This graph needs an immutable snapshot reference")
-            snapshot = KnowledgeSnapshot.model_validate_json(
-                self._load(body["snapshot_ref"]), context=STORED
-            )
+            with self._lock:
+                snapshot = self._snapshot_models.get(body["snapshot_ref"])
+            if snapshot is None:
+                snapshot = KnowledgeSnapshot.model_validate_json(
+                    self._checked_artifact(body["snapshot_ref"]), context=STORED
+                )
+                with self._lock:
+                    self._snapshot_models[body["snapshot_ref"]] = snapshot
+                    while len(self._snapshot_models) > 8:
+                        self._snapshot_models.popitem(last=False)
             if snapshot.project_id != project or snapshot.version != basis.knowledge_version:
                 raise ValueError("Graph snapshot does not match its manifest")
-            for revision in load_revisions(self.artifacts, snapshot):
-                for binding in located_context(snapshot, revision.context).bindings:
-                    context_bindings.setdefault(binding.claim.citation.document_id, []).append(
-                        binding
-                    )
-            after = ""
-            lineage = {}
-            for document in current.values():
-                for id in {
-                    document.id,
-                    *(document.source.previous_document_ids if document.source else []),
-                }:
-                    lineage.setdefault(id, []).append(document.id)
-            while True:
-                rows, following = self.records.page(project, "SOURCE_MAPPING#", 100, after)
-                for row in rows:
-                    document_ids = lineage.get(row.data["document_id"], [])
-                    if not document_ids:
-                        continue
-                    change = (
-                        self.changes.get(project, row.data["change_id"]) if self.changes else None
-                    )
-                    if change and change.status == "applied":
-                        for document_id in document_ids:
-                            source_mappings.setdefault(document_id, []).append(
-                                {**row.data, "revision": row.revision}
-                            )
-                if following is None:
-                    break
-                after = following
         fragments = []
         if body["entries"]:
             selected_entries = [e for e in body["entries"] if e["document"] in allowed_documents]
@@ -585,9 +701,8 @@ class ProjectGraph:
                     e
                     for e in selected_entries
                     if (
-                        e.get("knowledge_version") != basis.knowledge_version
-                        or e["document"] in context_bindings
-                        or may_contain(e.get("lookup", ""), node)
+                        may_contain(e.get("lookup", ""), node)
+                        or (e.get("link_lookup") and may_contain(e["link_lookup"], node))
                     )
                 ]
             search_cache = {}
@@ -687,26 +802,22 @@ class ProjectGraph:
                         )
                     source_values = narrowed
                 source_fragments = [GraphFragment.model_validate(value) for value in source_values]
-                links = [
-                    value for value in output["fragments"] if value["unit"].startswith("links:")
-                ]
                 fragments.extend(source_fragments)
-                if snapshot is not None:
-                    document = current[output["document"]]
-                    mappings = source_mappings.get(document.id, [])
-                    bindings = context_bindings.get(document.id, [])
-                    if bindings or mappings or any(value["links"] for value in links):
-                        fragments.append(
-                            self._relinked(
-                                project,
-                                entry,
-                                snapshot,
-                                body["snapshot_ref"],
-                                document,
-                                bindings,
-                                mappings,
-                            )
+                if entry.get("links_ref"):
+                    linked = GraphFragment.model_validate_json(
+                        self._checked_artifact(entry["links_ref"])
+                    )
+                    fragments.append(
+                        linked.model_copy(
+                            update={
+                                "links": tuple(
+                                    e
+                                    for e in linked.links
+                                    if not e.decision_id or e.decision_id in valid_decisions
+                                ),
+                            }
                         )
+                    )
         if basis.knowledge_version is not None:
             version = self.knowledge.get(project, basis.knowledge_version)
             if version is None:
@@ -717,7 +828,11 @@ class ProjectGraph:
             # Preserve dependencies of the original concept's label. Generating
             # from a scope-trimmed concept would incorrectly relabel mixed facts as
             # if they had always depended only on the remaining permitted table.
-            projected = snapshot_projection(snapshot)
+            projection_key = (body["snapshot_ref"], self._permission(user, scope, {}))
+            with self._lock:
+                projected = self._projections.get(projection_key)
+            if projected is None:
+                projected = snapshot_projection(snapshot)
             if scope != EVERYTHING:
                 permitted = snapshot_projection(permitted_snapshot)
                 permitted_ids = {n.id for n in permitted.nodes}
@@ -740,6 +855,10 @@ class ProjectGraph:
                     }
                 )
             fragments.append(projected)
+            with self._lock:
+                self._projections[projection_key] = projected
+                while len(self._projections) > 16:
+                    self._projections.popitem(last=False)
         else:
             allowed_tables = set()
 
@@ -847,11 +966,16 @@ class ProjectGraph:
             )
         )[:100]
         shown_ids = selected_ids | set(context_ids)
+        if node:
+            shown_ids.add(node)
+            if node not in selected_ids and node not in context_ids:
+                context_ids.append(node)
         result = {
             "basis": {**basis.model_dump(mode="json"), "graph_revision": basis.revision},
             "filters": {"origin": origin, "perspective": perspective, "kind": kind, "query": query},
             "nodes": [view.nodes[id].model_dump(mode="json") for id in selected],
             "context": [view.nodes[id].model_dump(mode="json") for id in context_ids],
+            **({"focus": view.nodes[node].model_dump(mode="json")} if node else {}),
             "identity_conflicts": [id for id in view.conflicted_identities if id in shown_ids],
             "links": [
                 e.model_dump(mode="json", exclude={"supports"})
@@ -880,10 +1004,11 @@ class ProjectGraph:
                 for edge in result["links"]
             ]
         require(self.access.projects, project, user, Role.VIEWER)
+        latest_scope = self.access.projects.scope_of(project, user)
         latest_permission = self._permission(
             user,
-            self.access.projects.scope_of(project, user),
-            self.access.grants(project),
+            latest_scope,
+            {} if latest_scope == EVERYTHING else self.access.grants(project),
         )
         if latest_permission != authorization:
             raise GraphChanged("Graph access changed while reading")

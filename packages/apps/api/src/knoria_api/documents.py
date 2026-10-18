@@ -328,7 +328,8 @@ def list_documents(
     purpose: Literal["inspect", "answer"] = "inspect",
 ) -> DocumentList:
     require(projects, project_id, principal.sub, Role.VIEWER)
-    whole = projects.scope_of(project_id, principal.sub) == EVERYTHING
+    scope = projects.scope_of(project_id, principal.sub)
+    whole = scope == EVERYTHING
     context: ContextService | None = (
         getattr(request.app.state, "source_context", None) if whole else None
     )
@@ -353,11 +354,8 @@ def list_documents(
     )
     access = request.app.state.document_access
     grants = access.grants(project_id) if not whole else {}
-    shown = [
-        source_metadata(document, whole)
-        for document in shown
-        if access.allows(project_id, principal.sub, document, grants)
-    ]
+    policy = access.policy(project_id, principal.sub, scope=scope, member=True, grants=grants)
+    shown = [source_metadata(document, whole) for document in shown if policy.allows(document)]
     if purpose == "answer":
         from application.documents.collection_store import answer_metadata
 

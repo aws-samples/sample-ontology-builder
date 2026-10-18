@@ -1,5 +1,15 @@
 export default {
   projectGraph: {
+    scopeLabels: {
+      namespace: '자료 범위',
+      service: '서비스',
+      product: '제품',
+      version: '버전',
+      period: '기간',
+      issuer: '발급 주체',
+      code_set: '코드 집합',
+      column: '컬럼',
+    },
     relations: {
       explains: '설명',
       evidence_for: '근거',

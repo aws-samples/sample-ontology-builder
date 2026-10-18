@@ -13,6 +13,15 @@ RUNS_AS = {"DynamoAuthority": ("realtime",)}
 class DynamoAuthority(Authority):
     def __init__(self, table_name: str) -> None:
         self._table = boto3.resource("dynamodb").Table(table_name)
+        self.grant_revision = self._revision
+
+    def _revision(self, project_id: str) -> int:
+        item = self._table.get_item(
+            Key={"PK": f"PROJECT#{project_id}", "SK": "EXPANSION#DOCUMENT_ACCESS_EPOCH"},
+            ProjectionExpression="revision",
+            ConsistentRead=True,
+        ).get("Item", {})
+        return int(item.get("revision", 0))
 
     def _access(self, project_id: str, user: str) -> tuple[Role, DataScope]:
         project = self._table.get_item(

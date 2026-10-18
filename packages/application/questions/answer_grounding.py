@@ -62,6 +62,11 @@ def resolve(turn, body: dict) -> list[AnswerSection]:
         if any(ref not in known for ref in piece.references):
             raise ValueError("Read the evidence before citing its exact returned reference ID")
         proofs = [known[ref] for ref in dict.fromkeys(piece.references)]
+        if len({p["kind"] for p in proofs}) > 1:
+            raise ValueError(
+                "Separate source claims, project definitions and calculations "
+                "into their own sections"
+            )
         sections.append(
             AnswerSection(
                 text=piece.text,
@@ -104,8 +109,9 @@ def presented_source_question(
     turn = turns.get(question.project_id, question.id)
     if turn is not None and turn.user == user and turn.source_scope is not None:
         sources = documents.get_many(question.project_id, list(turn.source_revisions))
+        policy = access.policy(question.project_id, user)
         if len(sources) == len(turn.source_revisions) and all(
-            access.allows(question.project_id, user, document) for document in sources
+            policy.allows(document) for document in sources
         ):
             return question.model_copy(update={"answered_within": turn.source_scope})
     return question.model_copy(update={"answer": None, "parts": [], "withheld": "source.access"})

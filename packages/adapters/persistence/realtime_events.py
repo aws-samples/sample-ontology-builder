@@ -17,6 +17,15 @@ def _json(item: dict[str, Any], key: str) -> dict[str, Any]:
 
 def changed(id: str, item: dict[str, Any]) -> Change | None:
     partition, sort = item.get("PK", ""), item.get("SK", "")
+    if isinstance(partition, str) and partition.startswith("PROJECT_GRAPH#"):
+        if not str(sort).startswith("HEAD#"):
+            return None
+        return Change(
+            id=id[:128],
+            project_id=partition.removeprefix("PROJECT_GRAPH#").rsplit("#", 1)[0][:160],
+            kind="knowledge",
+            resource_id="",
+        )
     if not isinstance(partition, str) or not partition.startswith("PROJECT#"):
         return None
     project = partition.removeprefix("PROJECT#")
@@ -59,7 +68,7 @@ def changed(id: str, item: dict[str, Any]) -> Change | None:
         kind = "knowledge"
     elif prefix == "NOTICE" and resource == "knowledge":
         kind, resource = "knowledge", ""
-    elif prefix == "MEMBER" or sort == "META":
+    elif sort == "EXPANSION#DOCUMENT_ACCESS_EPOCH" or prefix == "MEMBER" or sort == "META":
         kind, resource = "access", ""
     else:
         return None

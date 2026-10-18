@@ -34,9 +34,9 @@ def attach(app: FastAPI, settings: Settings) -> None:
 
     def source_readable(turn: AgentTurn) -> bool:
         documents = app.state.documents.get_many(turn.project_id, list(turn.source_revisions))
+        policy = app.state.document_access.policy(turn.project_id, turn.user)
         return len(documents) == len(turn.source_revisions) and all(
-            app.state.document_access.allows(turn.project_id, turn.user, document)
-            for document in documents
+            policy.allows(document) for document in documents
         )
 
     app.state.agent_service.source_readable = source_readable

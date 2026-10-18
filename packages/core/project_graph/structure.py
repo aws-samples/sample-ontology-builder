@@ -17,7 +17,7 @@ from core.project_graph.model import (
     graph_id,
     link,
 )
-from core.source_context.model import Material
+from core.source_context.model import Claim, Material
 
 HEADERS = {
     "code": {"code", "codevalue", "코드", "코드값"},
@@ -26,8 +26,16 @@ HEADERS = {
     "column": {"fieldname", "fieldpath", "column", "columnname", "필드명", "필드경로", "컬럼명"},
     "collection": {"collection", "table", "tablename", "컬렉션", "테이블", "테이블명"},
     "service": {"service", "서비스"},
+    "version": {"version", "버전", "バージョン"},
+    "product": {"product", "제품", "製品"},
+    "period": {"period", "기간", "期間"},
+    "issuer": {"issuer", "발급주체"},
 }
 HTTP_METHODS = frozenset({"get", "put", "post", "delete", "options", "head", "patch", "trace"})
+
+
+def declaration_key(claim: Claim) -> str:
+    return fingerprint([claim.id, claim.collection, claim.path, claim.physical_name])
 
 
 def structured_segments(segments: list[Segment]) -> set[int]:
@@ -160,7 +168,21 @@ def structured(
         )
         if id in nodes:
             combined = {p.model_dump_json(): p for p in (*nodes[id].provenance, *evidence)}
-            value = value.model_copy(update={"provenance": tuple(combined.values())})
+            previous = json.loads(nodes[id].properties.get("declaration_keys", "[]"))
+            incoming = json.loads(value.properties.get("declaration_keys", "[]"))
+            value = value.model_copy(
+                update={
+                    "provenance": tuple(combined.values()),
+                    "properties": {
+                        **value.properties,
+                        **(
+                            {"declaration_keys": json.dumps(sorted(set(previous + incoming)))}
+                            if previous or incoming
+                            else {}
+                        ),
+                    },
+                }
+            )
         nodes[id] = value
         relation = link(
             project,
@@ -214,7 +236,11 @@ def structured(
                 evidence,
                 scope,
                 description=collection.description,
-                properties={"declared_name": collection.name, "observed": False},
+                properties={
+                    "declared_name": collection.name,
+                    "observed": False,
+                    "declaration_keys": json.dumps([declaration_key(claim)]),
+                },
             )
             if claim.kind == "field":
                 column = add(
@@ -224,7 +250,11 @@ def structured(
                     evidence,
                     scope,
                     description=claim.description,
-                    properties={"declared_type": claim.declared_type, "observed": False},
+                    properties={
+                        "declared_type": claim.declared_type,
+                        "observed": False,
+                        "declaration_keys": json.dumps([declaration_key(claim)]),
+                    },
                 )
                 connect(table, column, evidence, scope)
                 statement = add(
@@ -286,6 +316,26 @@ def structured(
                 field = cells.get(columns.get("column"))
                 collection = cells.get(columns.get("collection"))
                 service = cells.get(columns.get("service"))
+                scoped = {
+                    role: cells[columns[role]].value
+                    for role in ("version", "product", "period", "issuer")
+                    if role in columns and columns[role] in cells
+                }
+                scope_evidence = tuple(
+                    item
+                    for role in (
+                        "version",
+                        "product",
+                        "period",
+                        "issuer",
+                        "column",
+                        "collection",
+                        "service",
+                    )
+                    if role in columns and columns[role] in cells
+                    for cell in [cells[columns[role]]]
+                    for item in proof(segment.index, cell.start, cell.end)
+                )
                 if "column" in columns and (not field or not field.value):
                     continue
                 scope = document.scope.model_copy(
@@ -294,15 +344,16 @@ def structured(
                         "column": field.value if field else "",
                         "namespace": collection.value if collection else document.scope.namespace,
                         "service": service.value if service else document.scope.service,
+                        **scoped,
                     }
                 )
                 set_label = f"{group} · {field.value}" if field else group
                 set_id = add("code_set", [scope.model_dump(), group], set_label, evidence, scope)
                 value_id = add(
                     "code_value",
-                    [scope.model_dump(), code.value],
+                    [scope.model_dump(), code.value, label.value],
                     code.value,
-                    (*evidence, *label_evidence),
+                    (*evidence, *label_evidence, *scope_evidence),
                     scope,
                     description=label.value,
                     properties={"literal": code.value},

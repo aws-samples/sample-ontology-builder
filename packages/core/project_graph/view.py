@@ -222,7 +222,10 @@ def search(view: GraphView, query: str, *, kinds: frozenset[str] = frozenset()) 
         n.id
         for n in sorted(view.nodes.values(), key=lambda n: (n.label.casefold(), n.id))
         if (not kinds or n.kind in kinds)
-        and all(word in f"{n.label} {n.description}".casefold() for word in words)
+        and all(
+            word in f"{n.label} {n.description} {n.properties.get('search_text', '')}".casefold()
+            for word in words
+        )
     ]
 
 

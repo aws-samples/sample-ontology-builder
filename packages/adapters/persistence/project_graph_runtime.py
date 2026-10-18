@@ -3,6 +3,7 @@
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from typing import Any, cast
+from uuid import uuid4
 
 from adapters.persistence.project_graph import DynamoGraphReader, DynamoGraphRepository
 from application.documents.source_knowledge import published
@@ -10,7 +11,8 @@ from application.knowledge.expansion_store import Row
 from application.knowledge.knowledge_store import KnowledgeVersion
 from application.knowledge.project_graph import ProjectGraph
 from application.knowledge.project_graph_store import GraphChanged, Guard, InMemoryGraphRepository
-from application.projects.document_access import DocumentAccess
+from application.projects.document_access import ACCESS_EPOCH, DocumentAccess
+from application.realtime import Change
 from application.settings import Settings
 from core.documents.model import Document
 from core.project_graph.projection import document_unit
@@ -171,6 +173,21 @@ def attach(app: Any, settings: Settings, *, writable: bool = True) -> None:
         capture=capture,
         context=getattr(state, "source_context_records", None),
     )
+    runtime = getattr(state, "realtime", None)
+    local = runtime.local if runtime is not None else None
+    if local is not None:
+
+        def grant_revision(project: str) -> int:
+            row = state.expansion_records.get(project, ACCESS_EPOCH)
+            return row.revision if row else 0
+
+        local.service.authority.grant_revision = grant_revision
+        state.document_access.on_changed = lambda project: local.emit(
+            Change(id=uuid4().hex, project_id=project, kind="access")
+        )
+        state.project_graph.on_published = lambda project: local.emit(
+            Change(id=uuid4().hex, project_id=project, kind="knowledge")
+        )
     if writable:
         state.source_knowledge.project_projection = lambda document, analysis, segments: (
             state.project_graph.refresh(

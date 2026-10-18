@@ -3,6 +3,16 @@ import type ko from '../ko/concepts';
 
 export default {
   projectGraph: {
+    scopeLabels: {
+      namespace: 'Source scope',
+      service: 'Service',
+      product: 'Product',
+      version: 'Version',
+      period: 'Period',
+      issuer: 'Issuer',
+      code_set: 'Code set',
+      column: 'Column',
+    },
     relations: {
       explains: 'Explains',
       evidence_for: 'Evidence for',

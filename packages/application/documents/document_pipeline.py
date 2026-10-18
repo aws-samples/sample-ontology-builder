@@ -920,10 +920,12 @@ class DocumentPipeline:
         document = self._document(event)
         version = event["version"]
         if document.status == "analyzed" and document.analysis_version == version:
-            if self.source_knowledge is not None:
-                self.source_knowledge.reindex(document)
             analysis = load_analysis(self.files, document.project_id, document.id, version)
-            self._after_publish(document, analysis)
+            try:
+                if self.source_knowledge is not None:
+                    self.source_knowledge.reindex(document)
+            finally:
+                self._after_publish(document, analysis)
             return {"version": version, "already_published": True}
         self._save(document.model_copy(update={"stage": "resolve"}))
         parts = [
@@ -1124,9 +1126,11 @@ class DocumentPipeline:
                 }
             )
         )
-        if self.source_knowledge is not None:
-            self.source_knowledge.publish(self._document(event), analysis, segments)
-        self._after_publish(self._document(event), analysis)
+        try:
+            if self.source_knowledge is not None:
+                self.source_knowledge.publish(self._document(event), analysis, segments)
+        finally:
+            self._after_publish(self._document(event), analysis)
         return {
             "version": version,
             "entities": len(analysis.entities),

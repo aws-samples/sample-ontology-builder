@@ -48,12 +48,15 @@ export function unifiedConceptGraph(
   }
   const documents = new Map<string, DocumentSource>();
   const links: ConceptLink[] = showDatabase ? [...base.links] : [];
+  const linked = new Set(links.map((link) => JSON.stringify([link.from, link.to])));
   for (const edge of read.links) {
     if (edge.judgment !== 'confirmed') continue;
     const from = aliases.get(edge.subject),
       to = aliases.get(edge.object);
     if (from && to && from !== to) {
-      if (links.some((link) => link.from === from && link.to === to)) continue;
+      const pair = JSON.stringify([from, to]);
+      if (linked.has(pair)) continue;
+      linked.add(pair);
       links.push({
         from,
         to,

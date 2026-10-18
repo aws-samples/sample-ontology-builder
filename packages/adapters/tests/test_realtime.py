@@ -99,6 +99,25 @@ def test_internal_records_and_individual_query_hashes_never_fan_out():
     )
 
 
+def test_projection_publication_notifies_after_its_head_is_committed_without_exposing_content():
+    event = changed(
+        "event",
+        {
+            "PK": "PROJECT_GRAPH#project-one#03",
+            "SK": "HEAD#unit",
+            "overview": "private source quote",
+            "document_id": "private-document",
+        },
+    )
+    assert event.kind == "knowledge" and event.project_id == "project-one"
+    assert "private" not in json.dumps(event.message())
+    assert changed("event", {"PK": "PROJECT_GRAPH#project-one#03", "SK": "JOB#unit"}) is None
+    access = changed(
+        "event", {"PK": "PROJECT#project-one", "SK": "EXPANSION#DOCUMENT_ACCESS_EPOCH"}
+    )
+    assert access.kind == "access"
+
+
 def test_deployed_authority_reads_only_permission_attributes(registry, monkeypatch):
     registry._table.put_item(Item={"PK": "PROJECT#p", "SK": "META", "name": "private name"})
     registry._table.put_item(
@@ -121,7 +140,21 @@ def test_deployed_authority_reads_only_permission_attributes(registry, monkeypat
     allowed, grant = authority.select("p", "bob", [Topic(kind="question"), Topic(kind="analysis")])
     assert [t.kind for t in allowed] == ["question"] and grant
     assert all(c["ConsistentRead"] and c["ProjectionExpression"] for c in calls)
-    assert [c["Key"]["SK"] for c in calls] == ["META", "MEMBER#bob"]
+    assert [c["Key"]["SK"] for c in calls] == [
+        "META",
+        "MEMBER#bob",
+        "EXPANSION#DOCUMENT_ACCESS_EPOCH",
+    ]
+    assert calls[-1]["ProjectionExpression"] == "revision"
+    registry._table.put_item(
+        Item={
+            "PK": "PROJECT#p",
+            "SK": "EXPANSION#DOCUMENT_ACCESS_EPOCH",
+            "revision": 1,
+            "body": "private grant policy",
+        }
+    )
+    assert authority.select("p", "bob", [Topic(kind="question")])[1] != grant
     assert "name" not in calls[0]["ProjectionExpression"]
     registry._table.put_item(Item={"PK": "PROJECT#p", "SK": "META", "deleting_at": "now"})
     with pytest.raises(Refused):

@@ -1,9 +1,11 @@
 """Explicit source-to-project correspondences, without changing executable bindings."""
 
+import json
 from collections.abc import Iterable
 
 from core.documents.model import DocumentAnalysis
 from core.documents.resolve import instance_names
+from core.documents.resolve import link as resolve_link
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from core.project_graph.model import (
@@ -15,6 +17,7 @@ from core.project_graph.model import (
     graph_id,
     link,
 )
+from core.project_graph.structure import declaration_key
 from core.source_context.model import Binding
 
 
@@ -44,29 +47,31 @@ def connections(
     for node in sorted(source.nodes, key=lambda n: bool(n.properties.get("previous_kind"))):
         if node.kind in {"declared_table", "declared_column"}:
             for p in node.provenance:
-                declarations.setdefault(
-                    (
-                        node.kind,
-                        p.document_id,
-                        p.analysis_version,
-                        p.segment,
-                        p.start,
-                        p.end,
-                        p.quote,
-                    ),
-                    node,
-                )
+                for key in json.loads(node.properties.get("declaration_keys", "[]")):
+                    declarations[
+                        (
+                            node.kind,
+                            key,
+                            p.document_id,
+                            p.analysis_version,
+                            p.segment,
+                            p.start,
+                            p.end,
+                            p.quote,
+                        )
+                    ] = node
     catalog = instance_names(snapshot)
     for entity in analysis.entities:
         original = origins.get(entity.id)
         concept = concepts.get(entity.concept)
-        iri = entity.link.iri
+        resolved = resolve_link(entity, project, catalog, document_id=document.origin_id)
+        iri = resolved.iri
         if (
             not original
             or not concept
             or not iri
-            or entity.link.model_read
-            or entity.link.by not in {"key", "code", "term"}
+            or resolved.model_read
+            or resolved.by not in {"key", "code", "term"}
             or not iri.startswith(f"urn:knoria:{project}:")
         ):
             continue
@@ -110,7 +115,7 @@ def connections(
                 id,
                 "entity_identity",
                 evidence,
-                basis=f"current-{entity.link.by}-iri",
+                basis=f"current-{resolved.by}-iri",
                 scope=scope,
             ),
             link(
@@ -174,6 +179,7 @@ def connections(
         original = declarations.get(
             (
                 expected_kind,
+                declaration_key(binding.claim),
                 citation.document_id,
                 citation.analysis_version,
                 citation.segment,

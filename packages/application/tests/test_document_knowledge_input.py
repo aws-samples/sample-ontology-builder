@@ -423,11 +423,11 @@ def test_source_graph_retry_completes_observation_vector_retirement_and_notifica
     with pytest.raises(ExpansionConflict):
         pipeline.publish(event)
     assert pipeline.documents.get("p", "doc").status == "analyzed"
-    assert not records.page("p", "OBSERVATION#")[0]
-    assert vectors == {0, 1} and not notified
-    assert pipeline.publish(event)["already_published"]
     assert len(records.page("p", "OBSERVATION#")[0]) == 1
     assert vectors == {1} and notified == [("p", "doc")]
+    assert pipeline.publish(event)["already_published"]
+    assert len(records.page("p", "OBSERVATION#")[0]) == 1
+    assert vectors == {1} and notified == [("p", "doc"), ("p", "doc")]
     pipeline.publish(event)
     assert len(records.page("p", "OBSERVATION#")[0]) == 1
     assert vectors == {1}
