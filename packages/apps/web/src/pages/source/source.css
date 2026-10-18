@@ -895,6 +895,22 @@
     rgb(var(--surface-rgb) / 35%);
 }
 
+.graph-layout-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  color: var(--muted);
+}
+
+.graph-layout-loading .loader-mark {
+  width: 48px;
+  height: 48px;
+}
+
 .map-search {
   display: flex;
   align-items: center;

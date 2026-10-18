@@ -1044,24 +1044,25 @@ def test_every_page_of_one_read_is_within_the_one_scope(
     # The knowledge in pages, the owner flipping bob's scope between each of them.
     monkeypatch.setattr(routes, "PAGE_BYTES", 900)
     pages = []
-    numbered = routes._numbered  # the agent reads the version its turn is of
+    encode_page = routes.page
 
-    def flipping(*arguments):
-        whole = numbered(*arguments)
+    def flipping(*arguments, **kwargs):
+        # Observe the actual scoped bytes served, including cache hits on later pages.
+        whole = json.loads(arguments[1])
         pages.append(whole)
         widened = len(pages) % 2 == 1
         app.state.projects.set_scope(project_id, "bob", DataScope() if widened else KEPT)
-        return whole
+        return encode_page(*arguments, **kwargs)
 
-    monkeypatch.setattr(routes, "_numbered", flipping)
+    monkeypatch.setattr(routes, "page", flipping)
     while_reading(monkeypatch, app, project_id, "list_metrics", during=KEPT)  # KEPT after it
     routing = Model(tool("list_metrics", {}), ModelReply([{"text": "지표를 확인했습니다."}]))
     run(app, routing, project_id, turn_id, user="bob")
     turn = enabled.get(project_id, turn_id, "bob")
     assert turn.status == "completed", turn.error
     assert len(pages) >= 2
-    assert {p.version.version for p in pages} == {1}
-    assert all(p.snapshot.tables == pages[0].snapshot.tables for p in pages)
+    assert {p["version"]["version"] for p in pages} == {1}
+    assert all(p["snapshot"]["tables"] == pages[0]["snapshot"]["tables"] for p in pages)
     (result,) = tool_results(routing.requests)
     assert not result.get("tool_error"), result
     assert PUBLIC_LABEL in json.dumps(result, ensure_ascii=False)

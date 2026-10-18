@@ -3,6 +3,12 @@ import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 import type { ChangeSet } from '../../lib/knowledge';
 import { KnowledgePanel } from './KnowledgePanel';
+import { initialKnowledge } from '../../lib/knowledge';
+import type { SourceGraphPage } from '../../lib/source-knowledge';
+
+vi.mock('./GraphGlance', () => ({
+  TracedGraphGlance: () => <canvas data-testid="knowledge-preview" />,
+}));
 
 // The deck's decisions and what is worth a look beside them: only synthetic rows.
 
@@ -110,4 +116,31 @@ test('when the decisions cannot be read, what waits is said by kind as before', 
       .map((b) => b.textContent),
   ).toEqual(['겹치는 검토 대기 제안2', 'QuerySpec이 못 한 질문4', '검토 대기 제안2']);
   expect(screen.queryByRole('region', { name: '그 밖에 확인할 것' })).not.toBeInTheDocument();
+});
+
+test('published knowledge keeps its graph preview when document knowledge is present', () => {
+  const snapshot = initialKnowledge('p');
+  snapshot.concepts = [
+    {
+      name: 'customer',
+      label: 'Customer',
+      description: '',
+      synonyms: [],
+      identifiers: [],
+      bindings: [],
+      key_size: 0,
+      problems: [],
+      source: 'document:guide',
+    },
+  ];
+  panel({
+    snapshot,
+    sourceKnowledge: {
+      has_usable_knowledge: true,
+      indexed: { documents: 776, nodes: 18346, edges: 3011 },
+    } as SourceGraphPage,
+  });
+  const card = screen.getByRole('button', { name: '지식 그래프 보기' });
+  expect(within(card).getByTestId('knowledge-preview')).toBeVisible();
+  expect(within(card).queryByText('자료 근거 지식')).toBeNull();
 });

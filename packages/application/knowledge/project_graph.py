@@ -104,10 +104,29 @@ class ProjectGraph:
         with self._lock:
             if key in self._snapshots:
                 return self._snapshots[key]
-        snapshot = load_snapshot(self.artifacts, active)
-        body = snapshot.model_dump_json()
-        ref = f"projects/{active.project_id}/project-graph/snapshots/{fingerprint(body)}.json"
-        self._put_once(ref, body)
+        locator = (
+            f"projects/{active.project_id}/project-graph/manifests/snapshots/"
+            f"{fingerprint(key)}.json"
+        )
+        try:
+            saved = json.loads(self._load(locator))
+            ref = saved["ref"]
+            expected_prefix = f"projects/{active.project_id}/project-graph/snapshots/"
+            if not isinstance(ref, str) or not ref.startswith(expected_prefix):
+                raise ValueError("Snapshot locator belongs to another project")
+            snapshot = KnowledgeSnapshot.model_validate_json(
+                self._checked_artifact(ref), context=STORED
+            )
+            if snapshot.project_id != active.project_id or snapshot.version != active.version:
+                raise ValueError("Snapshot locator points to another publication")
+        except Exception as error:
+            if not missing(error):
+                raise
+            snapshot = load_snapshot(self.artifacts, active)
+            body = snapshot.model_dump_json()
+            ref = f"projects/{active.project_id}/project-graph/snapshots/{fingerprint(body)}.json"
+            self._put_once(ref, body)
+            self._put_once(locator, json.dumps({"ref": ref}))
         with self._lock:
             self._snapshots[key] = (snapshot, ref)
             self._snapshot_models[ref] = snapshot
@@ -116,6 +135,31 @@ class ProjectGraph:
             while len(self._snapshot_models) > 8:
                 self._snapshot_models.popitem(last=False)
         return snapshot, ref
+
+    def _snapshot_reference(self, active):
+        key = (
+            active.project_id,
+            active.version,
+            active.snapshot_key,
+            fingerprint(active.model_dump(mode="json")),
+        )
+        with self._lock:
+            if key in self._snapshots:
+                return self._snapshots[key][1]
+        locator = (
+            f"projects/{active.project_id}/project-graph/manifests/snapshots/"
+            f"{fingerprint(key)}.json"
+        )
+        try:
+            ref = json.loads(self._load(locator))["ref"]
+            prefix = f"projects/{active.project_id}/project-graph/snapshots/"
+            if not isinstance(ref, str) or not ref.startswith(prefix):
+                raise ValueError("Snapshot locator belongs to another project")
+            return ref
+        except Exception as error:
+            if not missing(error):
+                raise
+            return self._snapshot(active)[1]
 
     def _checked_artifact(self, ref):
         body = self._load(ref)
@@ -402,7 +446,7 @@ class ProjectGraph:
         snapshot_ref = ""
         snapshot = None
         if active:
-            snapshot, snapshot_ref = self._snapshot(active)
+            snapshot_ref = self._snapshot_reference(active)
         # Store only selected publication heads. Old artifacts remain addressable by
         # a pinned manifest; current deletion/permissions are checked on every read.
         documents = {publication_unit(d): d for d in documents if d.analysis_version is not None}
@@ -431,7 +475,7 @@ class ProjectGraph:
         mappings = {
             key: value
             for key, value in mappings.items()
-            if snapshot and (value.get("applied_version") or snapshot.version) <= snapshot.version
+            if active and (value.get("applied_version") or active.version) <= active.version
         }
         inputs = fingerprint(
             [CLASSIFICATION, LINKING, project, permission, snapshot_ref, entries, mappings]
@@ -452,6 +496,8 @@ class ProjectGraph:
             if not missing(error):
                 raise
         bindings = {}
+        if active:
+            snapshot, snapshot_ref = self._snapshot(active)
         if snapshot:
             for revision in load_revisions(self.artifacts, snapshot):
                 for binding in located_context(snapshot, revision.context).bindings:
@@ -542,6 +588,18 @@ class ProjectGraph:
                 after = following
         return fingerprint([values, self._current_mappings(project)])
 
+    def _read_is_current(self, project, user, authorization, epoch, protection):
+        require(self.access.projects, project, user, Role.VIEWER)
+        scope = self.access.projects.scope_of(project, user)
+        current = self._permission(
+            user, scope, {} if scope == EVERYTHING else self.access.grants(project)
+        )
+        if current != authorization:
+            raise GraphChanged("Graph access changed while reading")
+        return epoch == self.knowledge.source_revision(project) and protection == self._protection(
+            project
+        )
+
     def _relinked(self, project, entry, snapshot, snapshot_ref, document, bindings, mappings):
         key = fingerprint([LINKING, entry["artifact"], snapshot_ref, mappings])
         with self._lock:
@@ -595,10 +653,18 @@ class ProjectGraph:
             h.document_id or (h.unit.rsplit(":", 2)[1] if h.unit.count(":") >= 2 else "")
             for h in heads
         ]
+        raw_documents = (
+            {
+                d.id: d
+                for d in self.source.documents.get_many(project, [id for id in head_ids if id])
+            }
+            if heads
+            else {}
+        )
         current_documents = (
             self.documents.list(
                 project,
-                candidates=self.source.documents.get_many(project, [id for id in head_ids if id]),
+                candidates=list(raw_documents.values()),
             )
             if heads
             else self.documents.list(project)
@@ -641,10 +707,13 @@ class ProjectGraph:
         current_ids = {d.id for d in current_documents}
         # Replaced publications remain readable through their fixed manifest while
         # the source unit still exists. Explicit deletion of the old original wins.
-        historical = self.source.documents.get_many(
-            project,
-            [e["document"] for e in body["entries"]],
-        )
+        requested_documents = list(dict.fromkeys(e["document"] for e in body["entries"]))
+        missing_documents = [id for id in requested_documents if id not in raw_documents]
+        if missing_documents:
+            raw_documents.update(
+                {d.id: d for d in self.source.documents.get_many(project, missing_documents)}
+            )
+        historical = [raw_documents[id] for id in requested_documents if id in raw_documents]
         imports = {}
 
         def available(document):
@@ -671,6 +740,60 @@ class ProjectGraph:
         }
         allowed_documents = {id for id, d in current.items() if document_policy.allows(d)}
         units = {id: document_unit(document) for id, document in current.items()}
+
+        def finish(result):
+            if not self._read_is_current(project, user, authorization, epoch, protection):
+                if _attempt >= 2:
+                    raise GraphChanged("Source availability changed while reading")
+                return self.read(
+                    project,
+                    user,
+                    manifest=basis.manifest,
+                    query=query,
+                    kind=kind,
+                    node=node,
+                    offset=offset,
+                    limit=limit,
+                    origin=origin,
+                    perspective=perspective,
+                    scope=requested_scope,
+                    _attempt=_attempt + 1,
+                )
+            return result
+
+        # Cache the unchanged overview, never an unbounded collection of search text.
+        # Current authorization and source availability are still checked above and below.
+        view_key = ""
+        if not query and not kind and not node:
+            view_key = fingerprint(
+                [
+                    "overview-1",
+                    basis.model_dump(mode="json"),
+                    permission,
+                    epoch,
+                    protection,
+                    origin,
+                    perspective,
+                    offset,
+                    limit,
+                    sorted(
+                        (id, current[id].analysis_version, units[id]) for id in allowed_documents
+                    ),
+                ]
+            )
+            view_index = f"projects/{project}/project-graph/manifests/views/inputs/{view_key}.json"
+            try:
+                saved = json.loads(self._load(view_index))
+                ref = saved["ref"]
+                if not ref.startswith(f"projects/{project}/project-graph/manifests/views/"):
+                    raise ValueError("Overview cache belongs to another project")
+                cached = json.loads(self._checked_artifact(ref))
+                if cached["key"] != view_key:
+                    raise ValueError("Overview cache belongs to different read conditions")
+                return finish(cached["result"])
+            except Exception as error:
+                if not missing(error):
+                    raise
         snapshot = None
         live_mappings = self._current_mappings(project)
         valid_decisions = {
@@ -1003,35 +1126,14 @@ class ProjectGraph:
                 {key: edge[key] for key in ("id", "subject", "object", "kind", "label", "judgment")}
                 for edge in result["links"]
             ]
-        require(self.access.projects, project, user, Role.VIEWER)
-        latest_scope = self.access.projects.scope_of(project, user)
-        latest_permission = self._permission(
-            user,
-            latest_scope,
-            {} if latest_scope == EVERYTHING else self.access.grants(project),
-        )
-        if latest_permission != authorization:
-            raise GraphChanged("Graph access changed while reading")
-        if epoch != self.knowledge.source_revision(project) or protection != self._protection(
-            project
-        ):
-            if _attempt >= 2:
-                raise GraphChanged("Source availability changed while reading")
-            return self.read(
-                project,
-                user,
-                manifest=basis.manifest,
-                query=query,
-                kind=kind,
-                node=node,
-                offset=offset,
-                limit=limit,
-                origin=origin,
-                perspective=perspective,
-                scope=requested_scope,
-                _attempt=_attempt + 1,
+        if view_key:
+            encoded = json.dumps(
+                {"key": view_key, "result": result}, ensure_ascii=False, sort_keys=True
             )
-        return result
+            ref = f"projects/{project}/project-graph/manifests/views/{fingerprint(encoded)}.json"
+            self._put_once(ref, encoded)
+            self._put_once(view_index, json.dumps({"ref": ref}))
+        return finish(result)
 
     @staticmethod
     def _brief_provenance(proofs):

@@ -93,7 +93,10 @@ export function ProjectPage() {
     panelLoading,
     failed,
   } = useProjectReads(projectId);
-  const sourceKnowledge = useSourceKnowledge(projectId, project.isSuccess);
+  const sourceKnowledge = useSourceKnowledge(
+    projectId,
+    project.isSuccess && !knowledge.isPending && !knowledge.data?.snapshot.tables.length,
+  );
   const decisions = useQuery({
     queryKey: ['knowledge-decisions', projectId],
     queryFn: () =>

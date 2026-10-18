@@ -53,6 +53,9 @@ def backend(settings: Settings | None = None) -> FastAPI:
     ):
         raise ValueError("Remote MCP requires deployed stores and the question worker.")
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
+    from knoria_api.knowledge_read_cache import KnowledgeReadCache
+
+    app.state.knowledge_read_cache = KnowledgeReadCache()
     app.state.authenticator = NoBearerAuthenticator()
     app.state.projects = DynamoProjectRepository(settings.table_name)
     app.state.artifacts = S3ArtifactStore(settings.artifact_bucket)

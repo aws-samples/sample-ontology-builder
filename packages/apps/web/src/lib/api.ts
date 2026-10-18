@@ -123,15 +123,20 @@ type Page<T> = {
   total_bytes: number;
   offset: number;
   next_offset: number | null;
-  encoding: 'json' | 'base64-json';
+  encoding: 'json' | 'base64-json' | 'base64-gzip-json';
   data?: T | null;
   chunk?: string | null;
+  decoded_bytes?: number | null;
 };
 
 const incomplete = () => new ApiError(502, i18n.t('common:refused.incomplete'));
 
-async function readPages<T>(path: string): Promise<T> {
-  const first = await request<Page<T>>(path);
+async function readPages<T>(path: string, compressed: boolean): Promise<T> {
+  const init =
+    compressed && typeof DecompressionStream !== 'undefined'
+      ? { headers: { accept: 'application/vnd.knoria.knowledge.gzip+json' } }
+      : undefined;
+  const first = await request<Page<T>>(path, init);
   if (first.encoding === 'json') return first.data as T;
   // Every page but the last is as long as the first: the rest are asked for at once.
   const size = first.next_offset ?? first.total_bytes;
@@ -140,12 +145,20 @@ async function readPages<T>(path: string): Promise<T> {
   const join = path.includes('?') ? '&' : '?';
   const pinned = (at: number) =>
     `${path}${join}offset=${at}&revision=${encodeURIComponent(first.revision)}`;
-  const pages = [first, ...(await Promise.all(offsets.map((at) => request<Page<T>>(pinned(at)))))];
+  const pages = [
+    first,
+    ...(await Promise.all(offsets.map((at) => request<Page<T>>(pinned(at), init)))),
+  ];
   const bytes = new Uint8Array(first.total_bytes);
   let filled = 0;
   for (const [i, page] of pages.entries()) {
     const last = i === pages.length - 1;
-    if (page.revision !== first.revision || page.offset !== filled || !page.chunk) {
+    if (
+      page.revision !== first.revision ||
+      page.encoding !== first.encoding ||
+      page.offset !== filled ||
+      !page.chunk
+    ) {
       throw incomplete();
     }
     const chunk = Uint8Array.from(atob(page.chunk), (c) => c.charCodeAt(0));
@@ -157,6 +170,31 @@ async function readPages<T>(path: string): Promise<T> {
     }
   }
   if (filled !== first.total_bytes) throw incomplete();
+  if (first.encoding === 'base64-gzip-json') {
+    if (!Number.isSafeInteger(first.decoded_bytes) || first.decoded_bytes! <= 0) throw incomplete();
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    const reader = stream.getReader();
+    const chunks: Uint8Array[] = [];
+    let length = 0;
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      length += next.value.byteLength;
+      if (length > first.decoded_bytes!) {
+        await reader.cancel();
+        throw incomplete();
+      }
+      chunks.push(next.value);
+    }
+    if (length !== first.decoded_bytes) throw incomplete();
+    const decoded = new Uint8Array(length);
+    let offset = 0;
+    for (const chunk of chunks) {
+      decoded.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return JSON.parse(new TextDecoder().decode(decoded)) as T;
+  }
   return JSON.parse(new TextDecoder().decode(bytes)) as T;
 }
 
@@ -165,10 +203,10 @@ async function readPages<T>(path: string): Promise<T> {
  * value changed since the first (a new version, a scope changed) is refused (409): it is
  * read again from the start, as the MCP client does (mcp_contract.client).
  */
-export async function requestPaged<T>(path: string): Promise<T> {
+export async function requestPaged<T>(path: string, compressed = false): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await readPages<T>(path);
+      return await readPages<T>(path, compressed);
     } catch (error) {
       if (!(error instanceof ApiError && error.status === 409) || attempt === 3) throw error;
     }

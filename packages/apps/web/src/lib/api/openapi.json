@@ -2765,6 +2765,16 @@
        "default": "",
        "title": "Revision"
       }
+     },
+     {
+      "name": "accept",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "default": "",
+       "title": "Accept"
+      }
      }
     ],
     "responses": {
@@ -20877,7 +20887,8 @@
       "type": "string",
       "enum": [
        "json",
-       "base64-json"
+       "base64-json",
+       "base64-gzip-json"
       ],
       "title": "Encoding"
      },
@@ -20901,6 +20912,17 @@
        }
       ],
       "title": "Chunk"
+     },
+     "decoded_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Decoded Bytes"
      }
     },
     "type": "object",

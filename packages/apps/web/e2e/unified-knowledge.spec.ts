@@ -6,6 +6,14 @@ test('document knowledge joins the existing DB map and inspector', async ({ page
   const { id } = await (await request.post('/api/projects', { data: { name } })).json();
   try {
     await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.addInitScript(() => {
+      const Native = window.Worker;
+      window.Worker = class extends Native {
+        postMessage(message: unknown, transfer: Transferable[] = []) {
+          setTimeout(() => super.postMessage(message, transfer), 700);
+        }
+      };
+    });
     await showcase(page, id);
     const proof = {
       kind: 'source',
@@ -80,6 +88,21 @@ test('document knowledge joins the existing DB map and inspector', async ({ page
     });
     await page.goto(`/projects/${id}?open=knowledge`);
     const dialog = page.getByRole('dialog', { name: '지식 그래프' });
+    const loading = dialog.locator('.graph-layout-loading');
+    await expect(loading).toBeVisible();
+    const canvasBox = (await dialog.locator('.knowledge-canvas').boundingBox())!;
+    const loaderBox = (await loading.locator('.loader-mark').boundingBox())!;
+    expect(
+      Math.abs(loaderBox.x + loaderBox.width / 2 - canvasBox.x - canvasBox.width / 2),
+    ).toBeLessThan(2);
+    expect(
+      Math.abs(loaderBox.y + loaderBox.height / 2 - canvasBox.y - canvasBox.height / 2),
+    ).toBeLessThan(35);
+    const refresh = (await dialog.getByRole('button', { name: '새 자료 반영' }).boundingBox())!;
+    const origin = dialog.getByRole('combobox', { name: '출처' });
+    const filter = (await origin.locator('..').boundingBox())!;
+    expect(Math.abs(refresh.height - filter.height)).toBeLessThan(1);
+    await expect(origin).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect(dialog.locator('.knowledge-summary')).toBeVisible();
     await expect(dialog.locator('.graph-ring').first()).toBeVisible();
     await expect(dialog.locator('.graph-table').first()).toBeVisible();

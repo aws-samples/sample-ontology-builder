@@ -7454,10 +7454,12 @@ export interface components {
              * Encoding
              * @enum {string}
              */
-            encoding: "json" | "base64-json";
+            encoding: "json" | "base64-json" | "base64-gzip-json";
             data?: components["schemas"]["ActiveKnowledge"] | null;
             /** Chunk */
             chunk?: string | null;
+            /** Decoded Bytes */
+            decoded_bytes?: number | null;
         };
         /** KnowledgeSnapshot */
         KnowledgeSnapshot: {
@@ -13590,7 +13592,9 @@ export interface operations {
                 offset?: number;
                 revision?: string;
             };
-            header?: never;
+            header?: {
+                accept?: string;
+            };
             path: {
                 project_id: string;
             };

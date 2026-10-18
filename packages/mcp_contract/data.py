@@ -132,7 +132,13 @@ def encoded(value: Any) -> bytes:
 
 
 def page(
-    kind: str, encoded: bytes, offset: int, revision: str, *, chunk_bytes: int = CHUNK_BYTES
+    kind: str,
+    encoded: bytes,
+    offset: int,
+    revision: str,
+    *,
+    chunk_bytes: int = CHUNK_BYTES,
+    inline: bool = True,
 ) -> dict[str, Any]:
     """One page of a JSON value's bytes, pinned to their digest (`revision`): the whole
     value inline when it is small, else `chunk_bytes` of it from `offset`, base64. A page
@@ -155,7 +161,7 @@ def page(
         "offset": offset,
         "next_offset": None,
     }
-    if len(encoded) <= chunk_bytes * 2 // 3:
+    if inline and len(encoded) <= chunk_bytes * 2 // 3:
         return {**envelope, "encoding": "json", "data": json.loads(encoded)}
     end = min(offset + chunk_bytes, len(encoded))
     return {

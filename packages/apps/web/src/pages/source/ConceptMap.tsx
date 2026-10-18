@@ -15,6 +15,7 @@ import { grownKey, useGrownOnce } from '../../lib/grown-once';
 import { fit, press } from './FocusMap';
 import type { Drill, Focus } from './knowledge-focus';
 import { ArrowMarker, MapCanvas } from './MapCanvas';
+import { LoaderMark } from '../../components/LoaderMark';
 
 /** A point `by` along the way from `a` to `b`: a line ends on a circle's edge, not its middle. */
 function toward(a: GraphNode, b: GraphNode, by: number) {
@@ -123,9 +124,10 @@ export function ConceptMap({
   const grownBefore = useGrownOnce(grownKey(layout?.nodes.map((n) => n.id) ?? []));
   if (!layout) {
     return (
-      <p className="page-status" role="status">
-        {t('conceptMap.laying')}
-      </p>
+      <div className="graph-layout-loading" role="status">
+        <LoaderMark />
+        <span>{t('conceptMap.laying')}</span>
+      </div>
     );
   }
   const bornAt = (id: string) => ({

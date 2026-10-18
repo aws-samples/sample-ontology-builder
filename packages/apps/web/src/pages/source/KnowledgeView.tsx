@@ -598,10 +598,15 @@ export function CanonicalKnowledgeView({
       </div>
       <div className="knowledge-actions">
         {mode === 'graph' && !past && canEdit && (
-          <Button variant="secondary" disabled={rebuild.isPending} onClick={() => rebuild.mutate()}>
+          <button
+            type="button"
+            className="knowledge-version-changes"
+            disabled={rebuild.isPending}
+            onClick={() => rebuild.mutate()}
+          >
             <RefreshCw size={14} className={rebuild.isPending ? 'spin' : undefined} />
             {t('projectGraph.refresh')}
-          </Button>
+          </button>
         )}
         {mode === 'graph' && !past && unifiedRead && (
           <>

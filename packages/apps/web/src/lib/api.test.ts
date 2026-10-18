@@ -1,7 +1,41 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { ApiError, request, requestPaged } from './api';
+import { gzipSync } from 'node:zlib';
+import { Blob as NodeBlob } from 'node:buffer';
+import { DecompressionStream as NodeDecompressionStream } from 'node:stream/web';
 
 afterEach(() => vi.unstubAllGlobals());
+
+test('negotiated compression restores every field and remains compatible with plain pages', async () => {
+  const value = { label: '고객', metrics: [{ values: [1, 2, 3], proof: '원문 그대로' }] };
+  const bytes = gzipSync(JSON.stringify(value));
+  vi.stubGlobal('Blob', NodeBlob);
+  vi.stubGlobal('DecompressionStream', NodeDecompressionStream);
+  const fetch = vi.fn(async () =>
+    Response.json({
+      revision: 'compressed',
+      encoding: 'base64-gzip-json',
+      decoded_bytes: Buffer.byteLength(JSON.stringify(value)),
+      total_bytes: bytes.length,
+      offset: 0,
+      next_offset: null,
+      chunk: bytes.toString('base64'),
+    }),
+  );
+  vi.stubGlobal('fetch', fetch);
+  await expect(requestPaged('/knowledge/pages', true)).resolves.toEqual(value);
+  expect(fetch).toHaveBeenCalledWith(
+    '/api/knowledge/pages',
+    expect.objectContaining({
+      headers: expect.objectContaining({ accept: 'application/vnd.knoria.knowledge.gzip+json' }),
+    }),
+  );
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ encoding: 'json', data: value })),
+  );
+  await expect(requestPaged('/knowledge/pages', true)).resolves.toEqual(value);
+});
 
 test('a response with no body is a success with nothing to read, not an error', async () => {
   for (const status of [204, 205]) {

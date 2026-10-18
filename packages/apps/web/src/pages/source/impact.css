@@ -237,9 +237,21 @@
 .knowledge-version-changes select {
   max-width: 160px;
   border: 0;
-  background: var(--surface);
+  background: transparent;
+  box-shadow: none;
+  padding-block: 0;
   color: var(--ink);
   font: inherit;
+}
+
+.knowledge-actions > .knowledge-version-changes {
+  min-height: 32px;
+  box-sizing: border-box;
+}
+
+.knowledge-version-changes select option {
+  background: var(--surface);
+  color: var(--ink);
 }
 
 .version-summary {
