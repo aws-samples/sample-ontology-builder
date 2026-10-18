@@ -1854,9 +1854,13 @@ def _deleted_conversations(artifacts: Any) -> None:
             config=WarehouseCopyConfig(import_id="copy", glue_database="kcopy_rollback"),
             capture=CaptureSummary(captured_at=AT, table_count=1, catalog_key="immutable"),
         )
+
+        def current_copy(copied: Source = copied) -> Source:
+            return copied
+
         CalculationReuse(
             artifacts, DELETING, DELETER, question_id, "scope", "knowledge", lambda: True
-        ).run("SELECT 1", lambda copied=copied: copied, lambda: QueryResult(["n"], [["1"]], 0))
+        ).run("SELECT 1", current_copy, lambda: QueryResult(["n"], [["1"]], 0))
     turns.create(
         AgentTurn(
             id=DELETED_TURN,

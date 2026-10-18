@@ -1,12 +1,15 @@
 from dataclasses import replace
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 
 from application.artifacts import InMemoryArtifactStore
 from application.projects.source_store import CaptureSummary, Source, WarehouseCopyConfig
-from application.questions.calculation_reuse import CalculationReuse, deterministic
+from application.questions.calculation_reuse import CalculationReuse, deterministic, reusing
+from application.questions.scoped_sql import ScopedSql
 from core.analysis.athena import QueryResult
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.query.firewall import Refused
 from core.sources.athena_glue import AthenaGlueConfig
 
@@ -97,3 +100,65 @@ def test_live_glue_and_clock_dependent_sql_are_not_immutable_data():
     assert not deterministic("SELECT CURRENT_TIMESTAMP")
     assert not deterministic("SELECT random()")
     assert not deterministic("SELECT unknown_udf(id) FROM db.events")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT COUNT(*) AS n FROM kcopy_fixture.events TABLESAMPLE BERNOULLI (10)",
+        "SELECT COUNT(*) AS n FROM kcopy_fixture.events TABLESAMPLE SYSTEM (10)",
+        "WITH sample AS (SELECT * FROM kcopy_fixture.events TABLESAMPLE BERNOULLI (10)) "
+        "SELECT COUNT(*) AS n FROM sample",
+        "SELECT COUNT(*) AS n FROM (SELECT * FROM kcopy_fixture.events TABLESAMPLE SYSTEM (10)) s",
+    ],
+)
+def test_sample_queries_execute_again_through_the_real_firewall_and_reuse_boundary(sql):
+    data, store, calls = source(), InMemoryArtifactStore(), []
+    known = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime.now(UTC),
+        analysis_runs=[],
+        tables=[
+            TableKnowledge(
+                id="kcopy_fixture.events",
+                source_id=data.id,
+                database="kcopy_fixture",
+                name="events",
+                columns=[ColumnKnowledge(name="id", type="bigint")],
+            )
+        ],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[],
+    )
+    runner = ScopedSql()
+    runner.sources = SimpleNamespace(get=lambda *_: data)
+    runner.scoped_query = None
+    runner.artifacts = store
+    runner._places = {}
+
+    def execute(statement):
+        calls.append(statement)
+        return QueryResult(["n"], [[str(len(calls))]], 10, types=("bigint",))
+
+    runner.query_factory = lambda *a, **kw: execute
+    memo = CalculationReuse(store, "p", "alice", "root", "scope", "v1", lambda: True)
+    assert not deterministic(sql)
+    with reusing(memo):
+        run = runner.sql_runner("p", known)
+        first, second = run("kcopy_fixture.events", sql), run("kcopy_fixture.events", sql)
+        assert first.rows == [["1"]] and second.rows == [["2"]]
+        assert second.scanned_bytes == 10 and len(calls) == 2
+        assert store._items == {}
+        # Ordinary fixed-data counts still reuse their completed result.
+        plain = "SELECT COUNT(*) AS n FROM kcopy_fixture.events"
+        assert deterministic(plain)
+        first, second = run("kcopy_fixture.events", plain), run("kcopy_fixture.events", plain)
+        assert first.rows == second.rows and second.scanned_bytes == 0
+        assert len(calls) == 3
+
+
+def test_sampling_text_in_a_literal_is_not_a_sampling_operation():
+    assert deterministic("SELECT 'TABLESAMPLE BERNOULLI(10)' AS label")

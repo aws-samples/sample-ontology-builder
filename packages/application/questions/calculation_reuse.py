@@ -28,6 +28,8 @@ def deterministic(sql: str) -> bool:
     """Only understood deterministic functions; live clocks and unknown UDFs miss."""
     try:
         tree = sqlglot.parse_one(sql, dialect="trino")
+        if tree.find(exp.TableSample) is not None:
+            return False
         allowed = {
             "COUNT",
             "SUM",
