@@ -990,9 +990,10 @@ def _form_set(snapshot: KnowledgeSnapshot, change: FormSet) -> KnowledgeSnapshot
     item = forms.find(snapshot, change.target, change.id)
     if item is None:
         raise EditError(f"없는 항목 {change.target} {change.id}")
-    if change.label is not None and len(change.label.strip()) > NAME_LENGTH:
+    if change.label is not None and change.label.strip() and not a_name(change.label):
         raise EditError(
-            f"[label.not_a_name] {change.id}: 라벨은 짧은 이름이어야 합니다({NAME_LENGTH}자 이하)."
+            f"[label.not_a_name] {change.id}: 라벨은 짧은 이름이어야 합니다"
+            f"({NAME_LENGTH}자 이하, 문장이 아닌 것). 설명은 description에 적어 주세요."
         )
     form = forms.edited(
         item,

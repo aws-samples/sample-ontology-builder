@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from core.knowledge.labels import NAME_LENGTH
+from core.knowledge.labels import NAME_LENGTH, a_name
 from core.knowledge.model import (
     LANGUAGES,
     Concept,
@@ -244,12 +244,13 @@ class Generated:
 
 
 def clean(kind: Kind, label: str, description: str, synonyms: Iterable[str]) -> TextForm | None:
-    """A form's words as kept: each field the kind has, trimmed, a label past NAME_LENGTH
-    dropped (it names nothing), at most MOST_SYNONYMS synonyms, none of them the label.
-    None when nothing is left. Origin and basis are the caller's."""
+    """A form's words as kept: each field the kind has, trimmed, a label that is no name
+    (labels.a_name: past NAME_LENGTH or a sentence) dropped, at most MOST_SYNONYMS
+    synonyms, none of them the label. None when nothing is left. Origin and basis are
+    the caller's."""
     fields = FIELDS[kind]
     named = label.strip() if "label" in fields else ""
-    if len(named) > NAME_LENGTH:
+    if named and not a_name(named):
         named = ""
     said = description.strip()[:DESCRIPTION_LENGTH] if "description" in fields else ""
     words = (
@@ -264,8 +265,11 @@ def clean(kind: Kind, label: str, description: str, synonyms: Iterable[str]) -> 
 
 def generated_error(item: Item, label: str, description: str) -> str:
     """Reject an incomplete generated form before cleaning can silently empty its name."""
-    if len(label.strip()) > NAME_LENGTH:
-        return f"label must be at most {NAME_LENGTH} characters; shorten the name"
+    if label.strip() and not a_name(label):
+        return (
+            f"label must be a short name (at most {NAME_LENGTH} characters, not a sentence); "
+            "keep the rest in the description"
+        )
     if item.label and not label.strip():
         return "label is required because the base item has a label"
     if item.description and not description.strip():

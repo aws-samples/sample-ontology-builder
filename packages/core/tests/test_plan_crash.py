@@ -198,3 +198,15 @@ def test_a_value_s_digest_is_of_its_json_as_written_unescaped():
 
     assert digest("금액") == sha("금액")
     assert digest({"상태": [1, date(2026, 7, 1)]}) == sha('{"상태": [1, "2026-07-01"]}')
+
+
+def test_a_spec_is_answered_on_knowledge_with_connection_descriptions():
+    """2026-10-18: with connection descriptions attached, the grounding check after a
+    compile asked the compiled spec for a `reads` it never had: every QuerySpec answer of
+    such a project crashed into the later paths. The tables it reads are its SQL's."""
+    described = SHOP.model_copy(deep=True)
+    described._source_context = {"terms": []}
+    found, fell, ran = _asked(BY_STATUS, described)
+    assert found.status == "answered" and fell is None and found.plan_crash is None
+    assert "dw.orders" in answer_path._logical_reads(described, ran[0])
+    assert answer_path._logical_reads(described, "DELETE FROM dw.orders") == set()

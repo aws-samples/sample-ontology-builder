@@ -101,21 +101,35 @@ def table_labels(snapshot: KnowledgeSnapshot) -> dict[str, str]:
 
 
 # A label that reads as a sentence (an analysis that wrote a table's description as its
-# label) names nothing. Measured over every knowledge version kept: the tables' names
-# were at most 27 characters, the descriptions written as labels at least 50, and no
-# column, metric or concept label was either over 40 or a sentence.
-NAME_LENGTH = 40
+# label) names nothing. Measured on 2026-10-02 over the Korean knowledge then kept: the
+# tables' names were at most 27 characters, the descriptions written as labels at least
+# 50. Re-measured on 2026-10-18 over every project's active knowledge in ko, en and ja
+# (11,000 labels): the longest label was 55 characters (a field path named as a term),
+# English labels pressed against the old bound of 40 (translations shortened to "Abn."
+# to fit it). The bound is a backstop; the sentence is what names nothing.
+NAME_LENGTH = 60
+
+# What makes a label a sentence, in any of the knowledge's languages: a final period
+# after a word (not an abbreviation's "No."), a full stop, a sentence's period inside
+# the text, a Korean or Japanese sentence ending, an English finite verb inside it. A
+# dotted field name (jc.type) or an abbreviation (Abn. Latency) is no sentence.
+SENTENCE = re.compile(
+    r"(?:[가-힣]|[a-z]{4,}|[)\]%])\.\s*$"
+    r"|。"
+    r"|(?:[가-힣]|[a-z]{5,})\.\s"
+    r"|(?:다|です|ます|である)\s*$"
+    r"|\s(?:is|are|was|were|has|have|contains|stores|indicates|represents|means|describes"
+    r"|identifies)\s"
+)
 
 
 def a_name(label: str) -> bool:
     """Whether `label` names something: not empty, at most NAME_LENGTH characters, no
-    sentence. The one rule an analysis writes labels by (assemble), a person's edit is
-    held to (edit.apply_change) and a note names a table by (note_names)."""
-    return (
-        bool(label.strip())
-        and len(label.strip()) <= NAME_LENGTH
-        and not re.search(r"[.。]|다\s*$", label.strip())
-    )
+    sentence (SENTENCE). The one rule an analysis writes labels by (assemble), a person's
+    edit is held to (edit.apply_change), a translation is written by (forms) and a note
+    names a table by (note_names)."""
+    named = label.strip()
+    return bool(named) and len(named) <= NAME_LENGTH and not SENTENCE.search(named)
 
 
 def note_names(snapshot: KnowledgeSnapshot) -> dict[str, str]:

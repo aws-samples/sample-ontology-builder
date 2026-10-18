@@ -143,7 +143,7 @@ def test_a_table_the_model_named_nothing_is_named_by_its_own_name_not_a_sentence
 
 
 def test_a_label_the_model_gave_that_names_nothing_is_never_written_and_the_run_says_so():
-    """A label that is a sentence or over 40 characters (labels.a_name): moved to the
+    """A label that is a sentence or over NAME_LENGTH characters (labels.a_name): moved to the
     description when that was left empty, dropped otherwise; the derived name stands in
     (the table's, the metric's, the concept's; none for a column), and the run notes it."""
     from datetime import UTC, datetime
@@ -159,7 +159,7 @@ def test_a_label_the_model_gave_that_names_nothing_is_never_written_and_the_run_
     from core.sources.catalog import Catalog, Column, Table
 
     sentence = "게임별 결제 거래를 한 건씩 담는 테이블입니다. 결제일시와 금액이 있다."
-    long_name = "결제 거래 " * 9  # no sentence, but 54 characters
+    long_name = "결제 거래 " * 13  # no sentence, but 78 characters
     meaning = TableInterpretation(
         label=sentence,
         description="게임별 결제 거래 한 건씩.",
