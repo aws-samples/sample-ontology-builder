@@ -5,18 +5,20 @@ from fastapi import FastAPI
 from adapters.persistence.agent_store import DynamoTurnRepository
 from application.questions.agent_models import AgentTurn
 from application.questions.agent_service import AgentService
-from application.questions.agent_store import InMemoryTurnRepository
+from application.questions.agent_store import InMemoryTurnRepository, TurnRepository
 from application.settings import Settings
 from knoria_api.mcp_backend import backend
 from knoria_api.realtime import local, observed
 
 
-def attach(app: FastAPI, settings: Settings) -> None:
-    turns = (
-        DynamoTurnRepository(settings.table_name)
-        if settings.table_name
-        else InMemoryTurnRepository()
-    )
+def attach(app: FastAPI, settings: Settings, turns: TurnRepository | None = None) -> None:
+    """`turns`: where its turns are kept; None: the deployment's table (memory without)."""
+    if turns is None:
+        turns = (
+            DynamoTurnRepository(settings.table_name)
+            if settings.table_name
+            else InMemoryTurnRepository()
+        )
     app.state.agent_chat = settings.agent_chat
     app.state.document_chat = settings.document_chat
     app.state.agent_service = AgentService(
