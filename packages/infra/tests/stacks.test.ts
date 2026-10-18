@@ -330,6 +330,8 @@ describe('app', () => {
         'split_questions',
         'llm_model_id',
         'question_models',
+        // The answer path (the agent's or the engine's) the API records for a run.
+        'agent_chat',
       ]);
       expect(settings.size).toBeGreaterThanOrEqual(9);
       for (const setting of settings) {
@@ -356,7 +358,7 @@ describe('app', () => {
     const [id, evaluation] = lambdaNamed('EvaluationWorker');
     const [workerId] = lambdaNamed('AnalysisWorker');
     expect(evaluation.Properties).toMatchObject({
-      Handler: 'knoria_worker.evaluation_worker.handler',
+      Handler: 'knoria_evaluation_worker.handler.handler',
       ReservedConcurrentExecutions: 2,
       Timeout: 900,
       MemorySize: 2048,
@@ -2144,9 +2146,13 @@ function contrast(a: string, b: string) {
 }
 
 describe('the MCP contract is bundled only where it is served or consumed', () => {
-  test('the workers depend on no MCP; the API, the answerer and the MCP app do', () => {
-    // Every Lambda but the API's and the MCP endpoint's is knoria-worker's bundle.
+  test('the workers depend on no MCP; the API, the answerer, MCP and evaluations do', () => {
+    // Every Lambda but the API's, the MCP endpoint's and the evaluation worker's is
+    // knoria-worker's bundle.
     expect(workspaceDependencies(repoRoot, 'knoria-worker')).not.toContain('knoria-mcp-contract');
+    expect(workspaceDependencies(repoRoot, 'knoria-evaluation-worker')).toContain(
+      'knoria-mcp-contract',
+    );
     expect(workspaceDependencies(repoRoot, 'knoria-adapters')).not.toContain('knoria-mcp-contract');
     for (const pkg of ['knoria-api', 'knoria-answerer', 'knoria-mcp'])
       expect(workspaceDependencies(repoRoot, pkg)).toContain('knoria-mcp-contract');
