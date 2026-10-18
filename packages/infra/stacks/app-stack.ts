@@ -2302,6 +2302,22 @@ export class AppStack extends Stack {
         }),
       ],
     });
+    // A registered evaluation's agent searches documents by meaning as a person's does. The
+    // role is the shared worker role (customer accounts trust it by name), so only the
+    // EvaluationWorker function's own credentials may query: lambda:SourceFunctionArn is
+    // what Lambda puts in the request context of its code's calls (user-approved 2026-10-19).
+    new Policy(this, 'EvaluationQueriesDocumentVectors', {
+      roles: [workerRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['s3vectors:QueryVectors', 's3vectors:GetVectors'],
+          resources: [props.documentVectorIndexArn],
+          conditions: {
+            ArnEquals: { 'lambda:SourceFunctionArn': evaluationWorker.functionArn },
+          },
+        }),
+      ],
+    });
     new Policy(this, 'QueryDocumentVectors', {
       roles: [apiRole, mcp.role, answerer.role],
       statements: [
