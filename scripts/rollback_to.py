@@ -29,6 +29,7 @@ credentials (AWS_PROFILE), the settings read from the deployed API function.
 """
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -68,7 +69,10 @@ def check_tree(ref: str, tree: Path) -> str:
 
 def _items(table_name: str, prefix: str) -> list[dict[str, Any]]:
     table = boto3.resource("dynamodb").Table(table_name)
-    query: dict[str, Any] = {"FilterExpression": Attr("SK").begins_with(prefix)}
+    query: dict[str, Any] = {
+        "FilterExpression": Attr("SK").begins_with(prefix),
+        "ConsistentRead": True,
+    }
     items: list[dict[str, Any]] = []
     while True:
         page = table.scan(**query)
@@ -76,6 +80,39 @@ def _items(table_name: str, prefix: str) -> list[dict[str, Any]]:
         if "LastEvaluatedKey" not in page:
             return items
         query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+
+def source_storage_reader(tree: Path) -> bool:
+    serializer = tree / "packages/application/projects/source_serialization.py"
+    reader = tree / "packages/adapters/persistence/source_store.py"
+    return (
+        serializer.exists()
+        and reader.exists()
+        and 'FORMAT = "source-tables-v1"' in serializer.read_text()
+        and "source_serialization.unpack" in reader.read_text()
+    )
+
+
+def unreadable_storage(table_name: str, tree: Path) -> list[str]:
+    """Read raw inventory so missing S3 artifacts cannot bypass the rollback guard."""
+    supported = {"source-tables-v1"} if source_storage_reader(tree) else set()
+    problems = []
+    for row in _items(table_name, "SOURCE#"):
+        value = json.loads(row.get("source", "{}"))
+        if value.get("source_storage") and value["source_storage"] not in supported:
+            problems.append(
+                f"{row['PK']}/{row['SK']}: {value['source_storage']} "
+                "needs the compatible source reader"
+            )
+    eraser = tree / "packages/adapters/persistence/project_deletion.py"
+    if not eraser.exists() or "PROJECT_GRAPH#" not in eraser.read_text():
+        for row in [*_items(table_name, "HEAD#"), *_items(table_name, "JOB#")]:
+            if str(row.get("PK", "")).startswith("PROJECT_GRAPH#"):
+                problems.append(
+                    "Project graph records require a rollback target that erases graph partitions"
+                )
+                break
+    return problems
 
 
 def waiting(table_name: str) -> list[Any]:
@@ -243,10 +280,21 @@ def rollback(
     format_of: FormatOf,
     deploy: Callable[[Path], int] = deploy_app,
     running: str = "",
+    source_manifest_writes: bool = False,
 ) -> int:
     commit = check_tree(ref, tree)
     if running == commit:
         raise Refused(f"{ref} ({commit[:12]}) is the release deployed")
+    if source_manifest_writes and not source_storage_reader(tree):
+        raise Refused(
+            "Manifest source writers are enabled; use a compatible source reader rollback target"
+        )
+    storage_problems = unreadable_storage(table_name, tree)
+    if storage_problems:
+        raise Refused(
+            "Rollback storage compatibility failed; nothing changed:\n  "
+            + "\n  ".join(storage_problems)
+        )
     from knowledge_schema import readable as knowledge_reader
     from mapping_format import readable
 
@@ -310,6 +358,7 @@ def main() -> int:
             args.ref,
             args.tree.resolve(),
             settings.table_name,
+            source_manifest_writes=settings.source_manifest_writes,
             dry_run=args.dry_run,
             format_of=s3_format(settings.artifact_bucket),
             running=running,

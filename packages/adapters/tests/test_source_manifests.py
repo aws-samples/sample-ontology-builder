@@ -137,6 +137,40 @@ def test_failed_cas_cannot_publish_another_workers_table_states(stores):
     assert [t.status for t in current.config.tables] == ["ready", "importing"]
 
 
+def test_broken_specification_is_isolated_and_erasure_inventory_never_reads_s3(stores, monkeypatch):
+    writer = repository(stores, True)
+    broken = source(tables=2)
+    writer.put_new(broken)
+    healthy = source(tables=1).model_copy(update={"id": "healthy"})
+    repository(stores).put_new(healthy)
+    raw = writer._table.get_item(Key={"PK": "PROJECT#project-one", "SK": "SOURCE#source-one"})[
+        "Item"
+    ]["source"]
+    stores.delete(json.loads(raw)["tables"]["specifications"])
+    reader = repository(stores)
+    listed = {s.id: s for s in reader.list("project-one")}
+    assert listed["source-one"].storage_unavailable
+    assert listed["source-one"].status == "importing"  # do not lose the deletion/import fence
+    assert len(listed["healthy"].config.tables) == 1
+    with pytest.raises(ValueError, match="cannot overwrite"):
+        reader.put(listed["source-one"])
+    with pytest.raises(KeyError):
+        reader.get("project-one", "source-one")
+    monkeypatch.setattr(
+        stores, "get_json", lambda _key: pytest.fail("erasure inventory must not read S3")
+    )
+    assert {s.id for s in reader.list_metadata("project-one")} == {"source-one", "healthy"}
+    from adapters.persistence.project_deletion import DynamoRecords
+    from application.documents.document_store import InMemoryDocumentRepository
+    from application.projects.project_deletion import ProjectEraser
+
+    eraser = ProjectEraser(
+        reader, InMemoryDocumentRepository(), DynamoRecords("source-manifests"), []
+    )
+    assert eraser.erase("project-one")[-1] == "records: 2"
+    assert reader.list_metadata("project-one") == []
+
+
 @pytest.mark.parametrize("damage", ["missing", "changed", "foreign", "incomplete"])
 def test_manifest_failures_do_not_silently_turn_a_source_into_zero_tables(damage):
     original = source(tables=2)
