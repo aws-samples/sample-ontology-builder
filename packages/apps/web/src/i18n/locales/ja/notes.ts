@@ -257,6 +257,10 @@ export default {
   source: {
     unreachable: 'データソースに接続できなかったため、質問を実行できませんでした。{{reason}}',
   },
+  documents: {
+    evidence_partial:
+      '文書の根拠をすべて読めなかったため、表示した文書の根拠は一部だけか、ない場合があります。',
+  },
   answer: {
     retried: '最初の解釈が失敗したため、解釈し直しました: {{reason}}',
     retried_unreadable: '最初の解釈が形式に合わなかったため、解釈し直しました。',
