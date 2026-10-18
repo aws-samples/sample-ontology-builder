@@ -10,7 +10,7 @@ from application.questions.agent_loop import SYSTEM, ModelReply
 from application.questions.cost_metrics import spent
 from application.questions.question_models import claude_only
 from core.bedrock import tokens_of, usd
-from core.response_language import ResponseLanguage, StreamingResponseLanguageClient
+from core.response_language import ResponseLanguage, ResponseLanguageClient
 
 # The worker: a registered evaluation's agent-path answers (knoria_api.evaluation_agent).
 RUNS_AS = {"ClaudeAgentModel": ("answerer", "worker")}
@@ -35,9 +35,7 @@ class ClaudeAgentModel:
 
     def with_language(self, language: ResponseLanguage) -> ClaudeAgentModel:
         return type(self)(
-            self.allowed,
-            client=StreamingResponseLanguageClient(self.client, language),
-            engine=self.engine,
+            self.allowed, client=ResponseLanguageClient(self.client, language), engine=self.engine
         )
 
     async def complete(
