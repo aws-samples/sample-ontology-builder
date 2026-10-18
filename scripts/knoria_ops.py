@@ -25,6 +25,8 @@
     uv run python scripts/knoria_ops.py accept-proposal <project_id> <metric_id> [--by <who>]
     uv run python scripts/knoria_ops.py apply-edits <project_id> <edits.json> --title "<why>"
         [--by <who>] [--check]   # a person's edits (terms, joins ...), as the API applies them
+    uv run python scripts/knoria_ops.py partitions <project_id> [--budget-gib 2] [--propose]
+        [--by <who>]   # whether each family is one population in parts; --propose: review
     uv run python scripts/knoria_ops.py golden-capture <project_id>... --out <capture.jsonl>
     uv run python scripts/knoria_ops.py document <project_id> <file> [--by <sub>]
     uv run python scripts/knoria_ops.py csp-reports [--hours 24]   # read-only: Logs Insights

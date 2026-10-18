@@ -23,7 +23,7 @@ from typing import Any
 from pydantic import BaseModel, Field, model_validator
 
 from core.analysis.athena import QueryFailed, QueryResult
-from core.knowledge.edit import Change
+from core.knowledge.edit import ModelChange
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.intent import catalog
 from core.query.plan import PlanBug, PlanRefusal, answer_rows, compile_plan
@@ -104,7 +104,7 @@ class MeasureInput(BaseModel):
 
 class Proposal(BaseModel):
     summary: str = Field(description="한국어 한두 문장: 이 변경이 무엇을 하는지")
-    changes: list[Change] = []
+    changes: list[ModelChange] = []
     applies: list[str] = Field(
         default=[], description="ids of waiting change sets to apply as they are, with it"
     )

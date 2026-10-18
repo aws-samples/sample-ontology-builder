@@ -1,5 +1,7 @@
 """A person's edits to a project's knowledge decided outside the web, applied through the
-same code as the API: a metric's proposal accepted, edits from a file."""
+same code as the API: a metric's proposal accepted, edits from a file; and what is
+measured on the active knowledge for a person to decide (partitions: whether a family's
+members are one population in parts), proposed for review, never applied here."""
 
 import argparse
 import json
@@ -25,6 +27,21 @@ def add(commands: Commands) -> None:
         "--check", action="store_true", help="applied to the active version in memory only"
     )
     applying.set_defaults(handler=apply_edits)
+    parts = commands.add_parser(
+        "partitions",
+        help="measure whether each family's members share identity keys (read only)",
+    )
+    parts.add_argument("project_id")
+    parts.add_argument(
+        "--budget-gib", type=float, default=2.0, help="what all the reads may scan together"
+    )
+    parts.add_argument(
+        "--propose",
+        action="store_true",
+        help="put each disjoint family up for review as a pending change set (not applied)",
+    )
+    parts.add_argument("--by", default="ops")
+    parts.set_defaults(handler=measure_family_partitions)
 
 
 def published(settings: Any) -> Any:
@@ -164,3 +181,110 @@ def stamped_edits(given: dict[str, Any], title: str, by: str, now: datetime) -> 
         if one.get("kind") == "term.add":
             one["term"] = {**stamp, **one["term"]}
     return raw
+
+
+def measure_family_partitions(args: argparse.Namespace) -> None:
+    """Whether each family of the active knowledge (labels.table_families) is one
+    population in parts, measured without a re-analysis (knowledge/partitions.py): one
+    query a family through the deployed worker's source_query, each started only when its
+    upper bound fits what --budget-gib has left. Prints each family's counts; with
+    --propose, each disjoint one not confirmed yet waits for review as a change set of its
+    own (family.partitioned with the measurement): nothing is applied here. Proposing
+    waits for KNORIA_FAMILY_PARTITIONS=1 (reader first, partitions.WRITES)."""
+    from knoria_ops import deployed_function, deployed_settings, invoke
+
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.change_store import DynamoChangeRepository
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from application.knowledge.change_store import new_change_set
+    from application.knowledge.knowledge_store import load_snapshot
+    from core.knowledge.edit import FamilyPartitioned
+    from core.knowledge.partitions import (
+        WRITES,
+        confirmed,
+        disjoint,
+        measure_partitions,
+        writes_enabled,
+    )
+
+    if args.propose and not writes_enabled():
+        # Reader first (partitions.WRITES): the release a rollback goes to reads none of
+        # the project's change sets once one holds the kind.
+        sys.exit(f"--propose waits for {WRITES}=1: a rollback's release must read it first")
+    settings = deployed_settings()
+    knowledge = DynamoKnowledgeRepository(settings.table_name)
+    artifacts = S3ArtifactStore(settings.artifact_bucket)
+    active = knowledge.active(args.project_id)
+    if active is None:
+        sys.exit(f"{args.project_id} has no active knowledge version")
+    snapshot = load_snapshot(artifacts, active)
+    worker = deployed_function("AnalysisWorker")
+    run = f"ops:{datetime.now(UTC):%Y%m%dT%H%M%SZ}"
+    reads = measure_partitions(
+        snapshot,
+        lambda cap: _source_query(invoke, worker, snapshot, args.project_id, cap),
+        int(args.budget_gib * 1024**3),
+        run,
+    )
+    already = set(confirmed(snapshot))
+    changes = DynamoChangeRepository(settings.table_name) if args.propose else None
+    for read in reads:
+        measured = read.measured
+        line = f"{', '.join(read.members)}: {read.outcome}"
+        if measured is not None:
+            held = ", ".join(f"{m} {n}" for m, n in measured.held.items())
+            line += f" key={measured.key} held=({held}) shared={measured.shared}"
+            line += " disjoint" if disjoint(measured) else " not disjoint"
+        print(line + (f" ({read.reason})" if read.reason else ""))
+        if changes is None or measured is None or not disjoint(measured):
+            continue
+        if set(measured.members) <= already:
+            print("  already confirmed")
+            continue
+        change = new_change_set(
+            args.project_id,
+            [FamilyPartitioned(members=measured.members, measured=measured)],
+            title="같은 모집단을 나눈 테이블: 합쳐 읽기 제안",
+            author=args.by,
+            base_version=snapshot.version,
+            origin="ops",
+            evidence=[
+                f"{measured.key}: 테이블마다 {min(measured.held.values())}개 이상, 겹침 0 ({run})"
+            ],
+        )
+        changes.put(change)
+        print(f"  proposed for review: {change.id}")
+
+
+def _source_query(invoke: Any, worker: str, snapshot: Any, project_id: str, cap: int) -> Any:
+    """`sql` run by the deployed worker on the source the family's tables are in, stopped
+    past `cap` bytes, as a QueryResult (or QueryFailed, its scan billed)."""
+    from core.analysis.athena import QueryFailed, QueryResult
+    from core.query.evaluate import read_only_tables
+
+    def run(sql: str) -> QueryResult:
+        [source] = {snapshot.table(t).source_id for t in _ids(snapshot, read_only_tables(sql))}
+        body = invoke(
+            worker,
+            {
+                "action": "source_query",
+                "project_id": project_id,
+                "source_id": source,
+                "sql": sql,
+                "max_scanned_bytes": cap,
+            },
+        )
+        if "failed" in body:
+            raise QueryFailed(
+                str(body["failed"]),
+                scanned_bytes=int(body.get("scanned_bytes") or body.get("stopped_bytes") or 0),
+            )
+        return QueryResult(body["columns"], body["rows"], body["scanned_bytes"])
+
+    return run
+
+
+def _ids(snapshot: Any, physical: set[str]) -> set[str]:
+    """The knowledge's ids of the tables a query names as database.table."""
+    by_name = {f"{t.database}.{t.name}".lower(): t.id for t in snapshot.tables}
+    return {by_name[name.lower()] for name in physical if name.lower() in by_name}

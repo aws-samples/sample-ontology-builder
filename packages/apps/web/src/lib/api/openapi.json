@@ -12801,6 +12801,9 @@
          "$ref": "#/components/schemas/DefinitionUndecide"
         },
         {
+         "$ref": "#/components/schemas/FamilyPartitioned"
+        },
+        {
          "$ref": "#/components/schemas/FormSet"
         }
        ],
@@ -12820,6 +12823,7 @@
          "definition.undecide": "#/components/schemas/DefinitionUndecide",
          "exclusion.reject": "#/components/schemas/ExclusionReject",
          "exclusion.set": "#/components/schemas/ExclusionSet",
+         "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
          "join.remove": "#/components/schemas/JoinRemove",
          "metric.add": "#/components/schemas/MetricAdd",
@@ -13004,6 +13008,9 @@
          "$ref": "#/components/schemas/DefinitionUndecide"
         },
         {
+         "$ref": "#/components/schemas/FamilyPartitioned"
+        },
+        {
          "$ref": "#/components/schemas/FormSet"
         }
        ],
@@ -13023,6 +13030,7 @@
          "definition.undecide": "#/components/schemas/DefinitionUndecide",
          "exclusion.reject": "#/components/schemas/ExclusionReject",
          "exclusion.set": "#/components/schemas/ExclusionSet",
+         "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
          "join.remove": "#/components/schemas/JoinRemove",
          "metric.add": "#/components/schemas/MetricAdd",
@@ -13387,6 +13395,9 @@
          "$ref": "#/components/schemas/DefinitionUndecide"
         },
         {
+         "$ref": "#/components/schemas/FamilyPartitioned"
+        },
+        {
          "$ref": "#/components/schemas/FormSet"
         }
        ],
@@ -13406,6 +13417,7 @@
          "definition.undecide": "#/components/schemas/DefinitionUndecide",
          "exclusion.reject": "#/components/schemas/ExclusionReject",
          "exclusion.set": "#/components/schemas/ExclusionSet",
+         "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
          "join.remove": "#/components/schemas/JoinRemove",
          "metric.add": "#/components/schemas/MetricAdd",
@@ -19173,6 +19185,87 @@
     ],
     "title": "FallthroughReport"
    },
+   "FamilyPartition": {
+    "properties": {
+     "members": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Members"
+     },
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "held": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Held",
+      "default": {}
+     },
+     "shared": {
+      "type": "integer",
+      "title": "Shared"
+     },
+     "run": {
+      "type": "string",
+      "title": "Run",
+      "default": ""
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "members",
+     "key",
+     "shared"
+    ],
+    "title": "FamilyPartition",
+    "description": "A family (labels.table_families: tables alike in structure) whose members hold\ndisjoint parts of one population (region copies, a table a year, one a tenant), as\nmeasured (knowledge/partitions.py): the identity key `key` of every member, the\ndistinct values each holds (`held`, by member) and how many of them two or more hold\n(`shared`). Kept where a person confirmed it (KnowledgeSnapshot.partitioned_families):\na question naming no member then reads them all, combined (정의 표 family.combined).\nMeasured by `run` (an analysis run, or an operator's measurement)."
+   },
+   "FamilyPartitioned": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "const": "family.partitioned",
+      "title": "Kind",
+      "default": "family.partitioned"
+     },
+     "members": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "minItems": 2,
+      "title": "Members",
+      "description": "the family's table ids, all of them"
+     },
+     "partitioned": {
+      "type": "boolean",
+      "title": "Partitioned",
+      "default": true
+     },
+     "measured": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FamilyPartition"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "members"
+    ],
+    "title": "FamilyPartitioned",
+    "description": "Whether a family's members (labels.table_families, every one of its table ids) are\ndisjoint parts of one population: a person's confirmation (`partitioned`) of what was\nmeasured (`measured`: knowledge/partitions.py, the proposal the review showed), or its\nundoing. Confirmed, a question naming no member reads them all combined (정의 표\nfamily.combined); undone, it is asked which, as before."
+   },
    "Figure": {
     "properties": {
      "kind": {
@@ -20131,6 +20224,9 @@
          "$ref": "#/components/schemas/DefinitionUndecide"
         },
         {
+         "$ref": "#/components/schemas/FamilyPartitioned"
+        },
+        {
          "$ref": "#/components/schemas/FormSet"
         }
        ],
@@ -20150,6 +20246,7 @@
          "definition.undecide": "#/components/schemas/DefinitionUndecide",
          "exclusion.reject": "#/components/schemas/ExclusionReject",
          "exclusion.set": "#/components/schemas/ExclusionSet",
+         "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
          "join.remove": "#/components/schemas/JoinRemove",
          "metric.add": "#/components/schemas/MetricAdd",
@@ -21041,6 +21138,13 @@
       "type": "array",
       "title": "Unconfirmed Pairs",
       "default": []
+     },
+     "partitioned_families": {
+      "items": {
+       "$ref": "#/components/schemas/FamilyPartition"
+      },
+      "type": "array",
+      "title": "Partitioned Families"
      },
      "code_domains": {
       "items": {
@@ -27624,6 +27728,9 @@
          "$ref": "#/components/schemas/DefinitionUndecide"
         },
         {
+         "$ref": "#/components/schemas/FamilyPartitioned"
+        },
+        {
          "$ref": "#/components/schemas/FormSet"
         }
        ],
@@ -27643,6 +27750,7 @@
          "definition.undecide": "#/components/schemas/DefinitionUndecide",
          "exclusion.reject": "#/components/schemas/ExclusionReject",
          "exclusion.set": "#/components/schemas/ExclusionSet",
+         "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
          "join.remove": "#/components/schemas/JoinRemove",
          "metric.add": "#/components/schemas/MetricAdd",

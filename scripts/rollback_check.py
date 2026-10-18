@@ -434,6 +434,29 @@ def _snapshot() -> Any:
         ],
         # Known to a newer tree only: the language its words are written in.
         base_language="ko",
+        # Known to a newer tree only: a family a person confirmed is one population in
+        # parts (its measurement), and the edit that confirmed it, replayed by that tree.
+        partitioned_families=[_partitioned()],
+        edits=[
+            {
+                "kind": "family.partitioned",
+                "members": _partitioned().members,
+                "partitioned": True,
+                "measured": _partitioned().model_dump(mode="json"),
+            }
+        ],
+    )
+
+
+def _partitioned() -> Any:
+    from core.knowledge.model import FamilyPartition
+
+    return FamilyPartition(
+        members=["game.daily_users", "game.payments"],
+        key="user_id",
+        held={"game.daily_users": 40, "game.payments": 35},
+        shared=0,
+        run=RUN,
     )
 
 
@@ -479,6 +502,8 @@ def _answer(notes: list[Any]) -> Any:
             column=ColumnRef(table="game.users", column="joined_at"),
         ),
         rows_in=[RowsIn(table="game.payments", within="ever")],
+        # A newer tree's field: a table read with its family's members (family.combined).
+        combined=["game.payments"],
         assumed_terms=[
             AssumedTerm(
                 term="주요 국가",
@@ -660,6 +685,7 @@ def _write() -> dict[str, Any]:
     from core.knowledge.edit import (
         Change,
         ColumnUpdate,
+        FamilyPartitioned,
         FormSet,
         MetricUpdate,
         ProposalAccept,
@@ -867,6 +893,23 @@ def _write() -> dict[str, Any]:
         ColumnUpdate(table="game.payments", column="channel", declined_no_value_marker="-"),
         TermAdd(term=term),
     ]
+    # A newer tree's proposal for review (knoria_ops partitions --propose): a change set of
+    # a kind the release before (062d7a51) does not know, so its change sets fail to read.
+    # Written only once KNORIA_FAMILY_PARTITIONS=1 (partitions.writes_enabled), after the
+    # release a rollback goes to reads it: checked here as it is set.
+    from core.knowledge.partitions import writes_enabled
+
+    if writes_enabled():
+        DynamoChangeRepository(TABLE).put(
+            new_change_set(
+                PROJECT,
+                [FamilyPartitioned(members=_partitioned().members, measured=_partitioned())],
+                title="합쳐 읽기 제안",
+                author=USER,
+                base_version=active.version,
+                origin="ops",
+            )
+        )
     change = new_change_set(
         PROJECT, changes, title="용어와 지표", author=USER, base_version=active.version
     )

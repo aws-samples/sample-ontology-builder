@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 from sqlglot import exp
 
+from core.query.plan.combined import union_sources
 from core.query.plan.errors import Unsupported
 from core.query.plan.lower_nodes import _part, _rows, _shown
 from core.query.plan.lower_relations import _Lowering
@@ -53,6 +54,7 @@ def point_check(p: Pick, *, drop_hidden: bool = False) -> exp.Select:
     kept = all_of([*inner.where, exp.not_(exp.Is(this=value, expression=exp.Null()))])
     assert kept is not None
     one = one.where(kept).limit(1)
+    union_sources(one, p.other)
     return exp.select(aliased(fragment("count(*)"), "n")).from_(subquery(one, inner.names("e")))
 
 
@@ -123,7 +125,12 @@ def lower(plan: Plan, *, drop_hidden: bool = False) -> Lowered:
             if layer.offset:
                 query = query.offset(layer.offset)
             query = query.limit(layer.n)
-    return Lowered(query, frozenset(ctx.reads), select)
+    # 정의 표 family.combined: a table read with its family's other members, their rows
+    # together wherever the query reads it (the Project's own SELECT too, when cut apart).
+    combined = union_sources(query, plan)
+    if not any(n is select for n in query.walk()):
+        combined |= union_sources(select, plan)
+    return Lowered(query, frozenset(ctx.reads) | combined, select)
 
 
 def _placed(value: exp.Expr, among: tuple[str, ...]) -> exp.Expr:
