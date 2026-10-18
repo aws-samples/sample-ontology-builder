@@ -148,6 +148,7 @@ def test_exact_verification_input_and_coverage_are_required_and_live_data_is_not
         report,
         1024,
         1.0,
+        store,
     )
     assert "data_snapshot_unfixed" in quotation.blockers
     fixed = quotation.model_copy(update={"blockers": [], "data_basis": {"source": "fixed"}})
@@ -200,10 +201,60 @@ def test_stored_evidence_not_grader_hint_determines_confirmed_observation():
     assert report.diagnoses[0].primary_cause == "scope.selection_mismatch"
 
 
-def test_a_customer_id_from_other_questions_cannot_define_our_company_globally():
+@pytest.mark.parametrize(
+    "term",
+    [
+        "우리 회사",
+        "우리 회사(당사)",
+        "my company",
+        "our organization",
+        "OUR COMPANY",
+        "our organisation (tenant)",
+        "弊社の顧客ID",
+    ],
+)
+def test_a_customer_id_from_other_questions_cannot_define_our_company_globally(term):
     store, known, candidate = resources()
     evaluation = run()
-    candidate.changes[0].term.term = "우리 회사"
+    candidate.changes[0].term.term = term
     candidate.changes[0].term.meaning = "customer id from another reference question"
     with pytest.raises(ValueError, match="질문자 소속"):
         draft(store, evaluation, known, 0, candidate, split_cases(evaluation).generation)
+
+
+def test_duplicate_questions_join_source_groups_transitively():
+    evaluation = run()
+    for i, case in enumerate(evaluation.cases):
+        case.origin_document = "A" if i < 2 else "B"
+    evaluation.cases[1].question = evaluation.cases[2].question
+    split = split_cases(evaluation)
+    assert not split.holdout
+    assert len(split.groups) == 1
+
+
+def test_holdout_exposure_is_live_and_only_own_verification_is_exempt():
+    store, known, candidate = resources()
+    evaluation = run()
+    split = split_cases(evaluation)
+    proposal = draft(store, evaluation, known, 0, candidate, split.generation)
+    report = diagnose(evaluation, split, store.artifacts)
+
+    def quotation():
+        return quote(
+            proposal, evaluation, known, evaluation.cases, "token", 0, {}, report, 1024, 1.0, store
+        )
+
+    first = quotation()
+    assert first.holdout_unexposed
+    expose(
+        store,
+        "p",
+        report,
+        split.holdout,
+        "verification",
+        f"{proposal.id}:{proposal.content_revision}",
+    )
+    assert quotation().digest == first.digest
+    expose(store, "p", report, split.holdout, "generation", "another-proposal")
+    assert not quotation().holdout_unexposed
+    assert "no_unexposed_holdout" in quotation().warnings

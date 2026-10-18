@@ -242,6 +242,7 @@ def create_app(
         app.state.knowledge_chats = InMemoryChatRepository()
         app.state.documents = InMemoryDocumentRepository()
         app.state.documents.source_epoch = app.state.knowledge.source_epoch
+        app.state.documents._lock = app.state.knowledge.source_epoch.lock
         app.state.verified = InMemoryVerifiedRepository()
     app.state.expansion_registry = ExpansionRegistry(
         app.state.expansion_records, app.state.artifacts
@@ -258,8 +259,15 @@ def create_app(
         erase=app.state.json_manifest_delete,
     )
     if not settings.table_name:
+        app.state.evaluations._lock = app.state.knowledge.source_epoch.lock
+        app.state.knowledge.document_guard = app.state.documents.publication_guard
+        app.state.knowledge.rejection_guard = lambda project, scope, key: bool(
+            app.state.knowledge_changes.rejected(project, scope, [key])
+        )
 
         def evaluation_guard(project: str, key: str) -> int:
+            if key == "EVALMETA#references":
+                return int(app.state.evaluations.reference_revision(project))
             kind, _, id = key.partition("#")
             found = (
                 app.state.evaluations.get_run(project, id)
@@ -486,11 +494,16 @@ def create_app(
     app.state.evaluation_imports = realtime.observed(
         app.state.evaluation_imports, "evaluation_import", realtime.local(app)
     )
+    from knoria_api.evaluation_improvement_sources import remember_reference
+
     app.state.evaluation_registration = Registration(
         app.state.evaluation_imports,
         app.state.evaluations,
         app.state.document_files,
         app.state.projects,
+        remember_source=lambda project, origin, digest: remember_reference(
+            app.state, project, origin, digest
+        ),
     )
     app.state.document_graph_loader = lambda_graph_loader(settings.graph_loader_function_name)
     # Deployed, the API queries the index and deletes a deleted document's vectors; the

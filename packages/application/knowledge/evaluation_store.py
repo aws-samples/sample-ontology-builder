@@ -25,6 +25,7 @@ class EvaluationConflict(Exception):
 
 
 class EvaluationRepository(Protocol):
+    def reference_revision(self, project_id: str) -> int: ...
     def cases(self, project_id: str) -> list[ReferenceCase]: ...
     def case_count(self, project_id: str) -> int: ...
     def case_page(
@@ -100,6 +101,11 @@ class InMemoryEvaluationRepository:
         self._runs: dict[tuple[str, str], EvaluationRun] = {}
         self._progress: dict[tuple[str, str, str], CaseProgress] = {}
         self._lock = threading.RLock()
+        self._reference_revisions: dict[str, int] = {}
+
+    def reference_revision(self, project_id: str) -> int:
+        with self._lock:
+            return self._reference_revisions.get(project_id, 0)
 
     def cases(self, project_id: str) -> list[ReferenceCase]:
         with self._lock:
@@ -136,6 +142,9 @@ class InMemoryEvaluationRepository:
                 raise EvaluationConflict("프로젝트에는 기준 질문을 1,000개까지 등록할 수 있습니다.")
             self._cases[(case.project_id, case.id)] = case.model_copy(deep=True)
             self._versions[(case.project_id, case.id, case.revision)] = case.model_copy(deep=True)
+            self._reference_revisions[case.project_id] = (
+                self.reference_revision(case.project_id) + 1
+            )
 
     def case_history(self, project_id: str, case_id: str, before: int = 0) -> list[ReferenceCase]:
         return sorted(

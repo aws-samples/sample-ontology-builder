@@ -4,7 +4,8 @@ import time
 from typing import Any
 
 from adapters.models.prompt_cache import request_with_ttl
-from core.model_budget import begin_model_call, has_budget, model_call
+from adapters.models.provider_budget import provider_call
+from core.model_budget import has_budget
 from core.query.execution_trace import model_input, observing, span, start_span
 
 RUNS_AS = {
@@ -22,9 +23,9 @@ class ObservedClient:
 
     def converse(self, **request: Any) -> Any:
         request = request_with_ttl(request)
-        with model_call(request) as result:
+        with provider_call(self.client, request) as finish:
             response = self._converse(request)
-            result.append(response)
+            finish(response)
             return response
 
     def _converse(self, request: dict[str, Any]) -> Any:
@@ -46,14 +47,13 @@ class ObservedStreamingClient(ObservedClient):
         request = request_with_ttl(request)
         if not observing() and not has_budget():
             return self.client.converse_stream(**request)
-        paid = begin_model_call(request)
         started = time.monotonic()
         record, finish = start_span("model_stream", **model_input(request))
         try:
-            response = self.client.converse_stream(**request)
+            with provider_call(self.client, request) as paid:
+                response = self.client.converse_stream(**request)
         except BaseException as error:
             finish(error)
-            paid(None)
             raise
         source = response["stream"]
         record["connect_ms"] = round((time.monotonic() - started) * 1000, 3)

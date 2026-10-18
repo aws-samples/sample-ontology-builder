@@ -1,12 +1,22 @@
+import hashlib
 import json
+from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 
-from application.documents.document_store import load_analysis, original_key, save_analysis
+from application.documents.document_store import (
+    load_analysis,
+    original_key,
+    save_analysis,
+    save_segment,
+)
+from application.knowledge.evaluation_improvement_models import IndependentCandidate
 from application.knowledge.evaluation_models import CheckResult, EvaluationAnswer, ReferenceResult
 from application.projects.source_store import WarehouseCopyConfig
-from core.documents.model import DocumentStatement, Evidence
+from core.documents.model import DocumentStatement, Evidence, Segment
 from core.query.execution_trace import fingerprint
+from knoria_api.evaluation_improvement_sources import current_candidate
 from packages.apps.api.tests.test_project_graph import seed
 from packages.apps.api.tests.test_registered_evaluations import project as make_project
 
@@ -81,6 +91,130 @@ def proposal(client, as_user, bench):
     )
     assert response.status_code == 200, response.text
     return response.json()
+
+
+@pytest.mark.parametrize("digest_present", [True, False])
+def test_reference_copy_is_not_independent_even_with_another_document_id(
+    app,
+    client,
+    as_user,
+    workbench,
+    digest_present,
+):
+    project, root, _, id = workbench
+    document = app.state.documents.get(project, id)
+    analysis = load_analysis(app.state.document_files, project, id, 1)
+    text = analysis.statements[0].text
+    digest = hashlib.sha256(text.encode()).hexdigest() if digest_present else ""
+    document = document.model_copy(update={"sha256": digest})
+    app.state.documents.put(document)
+    copy = document.model_copy(update={"id": "reference-copy"})
+    app.state.documents.put(copy)
+    app.state.document_files.write(original_key(copy), text.encode(), "text/plain")
+    save_analysis(app.state.document_files, analysis.model_copy(update={"document_id": copy.id}))
+    save_segment(
+        app.state.document_files, project, copy.id, Segment(index=0, kind="section", text=text), 1
+    )
+    app.state.source_knowledge.reindex(copy)
+    case = app.state.evaluations.cases(project)[0]
+    app.state.evaluations.save_case(
+        case.model_copy(
+            update={
+                "origin_document": id,
+                "revision": case.revision + 1,
+            }
+        ),
+        case.revision,
+    )
+    response = client.get(
+        root + "/candidates", params={"document_id": copy.id}, headers=as_user("alice")
+    )
+    assert response.status_code == 422, response.text
+
+
+def test_reference_registration_preserves_digest_before_original_replacement(
+    app,
+    client,
+    as_user,
+    workbench,
+):
+    project, root, _, id = workbench
+    original = app.state.documents.get(project, id)
+    data = app.state.document_files.read(original_key(original))
+    response = client.post(
+        f"/projects/{project}/evaluations/cases",
+        headers=as_user("alice"),
+        json={
+            "title": "Reference",
+            "question": "What is revenue?",
+            "origin_document": id,
+            "checks": [{"kind": "contains", "value": "expected"}],
+        },
+    )
+    assert response.status_code == 201, response.text
+    # The library source changes before the first improvement candidate is requested.
+    app.state.document_files.write(original_key(original), b"Different source.", "text/plain")
+    copy = original.model_copy(
+        update={"id": "old-copy", "sha256": hashlib.sha256(data).hexdigest()}
+    )
+    app.state.documents.put(copy)
+    response = client.get(
+        root + "/candidates", params={"document_id": copy.id}, headers=as_user("alice")
+    )
+    assert response.status_code == 422, response.text
+
+
+def test_existing_candidate_rechecks_reference_history_and_import_content(
+    app,
+    client,
+    as_user,
+    workbench,
+    monkeypatch,
+):
+    project, root, _, id = workbench
+    response = client.get(
+        root + "/candidates", params={"document_id": id}, headers=as_user("alice")
+    )
+    candidate = IndependentCandidate.model_validate(response.json()["candidates"][0])
+    request = SimpleNamespace(app=app)
+    case = app.state.evaluations.cases(project)[0]
+    imported = "evaluation-import:session/file"
+    data = app.state.document_files.read(original_key(app.state.documents.get(project, id)))
+    monkeypatch.setattr(
+        app.state.evaluation_imports,
+        "get",
+        lambda *_: SimpleNamespace(
+            files=[
+                SimpleNamespace(id="file", digest=hashlib.sha256(data).hexdigest()),
+            ]
+        ),
+    )
+    app.state.evaluations.save_case(
+        case.model_copy(
+            update={
+                "origin_document": imported,
+                "revision": case.revision + 1,
+            }
+        ),
+        case.revision,
+    )
+    with pytest.raises(HTTPException) as error:
+        current_candidate(request, project, "alice", candidate)
+    assert error.value.status_code == 422
+    # Removing the current origin does not erase the earlier reference use.
+    case = app.state.evaluations.case(project, case.id)
+    app.state.evaluations.save_case(
+        case.model_copy(
+            update={
+                "origin_document": "",
+                "revision": case.revision + 1,
+            }
+        ),
+        case.revision,
+    )
+    with pytest.raises(HTTPException) as error:
+        current_candidate(request, project, "alice", candidate)
+    assert error.value.status_code == 422
 
 
 def test_rules_are_idempotent_drafts_private_and_read_write_permissions_separate(
@@ -198,7 +332,21 @@ def test_live_data_and_mutated_quote_cannot_start_validation(app, client, as_use
     assert "data_snapshot_unfixed" in state.json()["blockers"]
 
 
-@pytest.mark.parametrize("race", ["none", "case", "evaluation", "proposal"])
+@pytest.mark.parametrize(
+    "race",
+    [
+        "none",
+        "case",
+        "evaluation",
+        "proposal",
+        "source",
+        "republished",
+        "exposure",
+        "reference",
+        "runtime",
+        "unsettled",
+    ],
+)
 def test_exact_frozen_validation_applies_once_and_preserves_document_evidence(
     app, client, as_user, workbench, monkeypatch, race
 ):
@@ -280,6 +428,7 @@ def test_exact_frozen_validation_applies_once_and_preserves_document_evidence(
         "confirm_project_scope": True,
     }
     active_before = app.state.knowledge.active(project).version
+    original_pointer = app.state.knowledge.pointer
     if race != "none":
         activate = app.state.knowledge.activate
 
@@ -291,6 +440,35 @@ def test_exact_frozen_validation_applies_once_and_preserves_document_evidence(
                 )
             elif race == "evaluation":
                 repository._runs[(project, run.id)].revision += 1
+            elif race == "source":
+                document = app.state.documents.get(project, workbench[3])
+                app.state.source_knowledge.block(document, "rejected", "Rejected during apply")
+            elif race == "republished":
+                document = app.state.documents.get(project, workbench[3])
+                app.state.documents.put(document.model_copy(update={"analysis_version": 2}))
+            elif race == "exposure":
+                from application.knowledge import evaluation_improvement as policy
+
+                store = app.state.evaluation_improvements
+                report = policy.report(store, repository.get_run(project, workbench[2]))
+                policy.expose(store, project, report, report.split.holdout, "generation", "other")
+            elif race == "reference":
+                # New reference not in the verification receipt's case revision map.
+                old = repository.case(project, run.cases[0].id)
+                repository.save_case(
+                    old.model_copy(
+                        update={
+                            "id": "new-reference",
+                            "revision": 1,
+                            "origin_document": workbench[3],
+                        }
+                    ),
+                    0,
+                )
+            elif race == "unsettled":
+                from application.knowledge.knowledge_store import VersionConflict
+
+                raise VersionConflict(project)
             else:
                 store = app.state.evaluation_improvements
                 revision, value = store.require(project, f"PROPOSAL:{created['id']}")
@@ -299,6 +477,18 @@ def test_exact_frozen_validation_applies_once_and_preserves_document_evidence(
             activate(version, replaces)
 
         monkeypatch.setattr(app.state.knowledge, "activate", changed)
+        if race == "runtime":
+            app.state.question_runner.review = not app.state.question_runner.review
+            check = client.get(
+                root + f"/proposals/{created['id']}/verification", headers=as_user("alice")
+            )
+            assert "execution_config_changed" in check.json()["blockers"]
+        if race == "unsettled":
+
+            def unavailable(*_args):
+                raise RuntimeError("Transient pointer read failure")
+
+            monkeypatch.setattr(app.state.knowledge, "pointer", unavailable)
     applied = client.post(
         root + f"/proposals/{created['id']}/apply", headers=as_user("alice"), json=body
     )
@@ -306,6 +496,19 @@ def test_exact_frozen_validation_applies_once_and_preserves_document_evidence(
         assert applied.status_code == 409, applied.text
         assert app.state.knowledge.active(project).version == active_before
         assert app.state.knowledge_changes.pending(project) == []
+        if race == "unsettled":
+            monkeypatch.setattr(app.state.knowledge, "pointer", original_pointer)
+            monkeypatch.setattr(app.state.knowledge, "activate", activate)
+            current = client.get(root + f"/proposals/{created['id']}", headers=as_user("alice"))
+            assert current.json()["state"] != "applied"
+            retry = client.post(
+                root + f"/proposals/{created['id']}/apply",
+                headers=as_user("alice"),
+                json={**body, "revision": current.json()["revision"]},
+            )
+            assert retry.status_code == 200, retry.text
+            assert app.state.knowledge.active(project).version == retry.json()["applied_version"]
+            assert app.state.knowledge.active(project).version > active_before
         return
     assert applied.status_code == 200, applied.text
     assert applied.json()["state"] == "applied"

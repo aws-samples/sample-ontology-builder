@@ -1,6 +1,7 @@
 """Owner-scoped registration drafts; only an explicit editor action publishes references."""
 
 import hashlib
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -30,6 +31,7 @@ class Registration:
         references: EvaluationRepository | None,
         files: DocumentFiles,
         projects: ProjectRepository,
+        remember_source: Callable[[str, str, str], object] | None = None,
     ) -> None:
         self.sessions, self.references, self.files, self.projects = (
             sessions,
@@ -37,6 +39,7 @@ class Registration:
             files,
             projects,
         )
+        self.remember_source = remember_source
 
     def owned(self, project_id: str, id: str, user: str) -> ImportSession:
         require_whole_data(self.projects, project_id, user, Role.EDITOR)
@@ -194,6 +197,13 @@ class Registration:
                 existing = self.references.case(session.project_id, id)
                 reference = draft.reference.reference()
                 if existing is None:
+                    if self.remember_source and reference.origin_document:
+                        file = next((f for f in session.files if f.id == draft.source_file), None)
+                        self.remember_source(
+                            session.project_id,
+                            reference.origin_document,
+                            file.digest if file else "",
+                        )
                     now = datetime.now(UTC)
                     existing = ReferenceCase(
                         **reference.model_dump(),

@@ -42,8 +42,8 @@ const report: ImprovementReport = {
   proposals: [],
 };
 
-function mount(canEdit = true, onReference = vi.fn()) {
-  vi.spyOn(improvementApi, 'report').mockResolvedValue(report);
+function mount(canEdit = true, onReference = vi.fn(), data = report) {
+  vi.spyOn(improvementApi, 'report').mockResolvedValue(data);
   const model = vi.spyOn(improvementApi, 'diagnose').mockResolvedValue({});
   const documents = vi.spyOn(improvementApi, 'documents').mockResolvedValue({ documents: [] });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -90,3 +90,61 @@ test('viewers see observations but cannot start diagnosis or create drafts', asy
   expect(model).not.toHaveBeenCalled();
   expect(documents).not.toHaveBeenCalled();
 });
+
+test('a page with only holdout cases cannot submit an empty model diagnosis', async () => {
+  const user = userEvent.setup();
+  const { model } = mount(true, vi.fn(), {
+    ...report,
+    diagnoses: [report.diagnoses[1]],
+  });
+  await screen.findByText('검증용 질문');
+  await user.type(screen.getByRole('spinbutton', { name: '모델 비용 상한 (USD)' }), '0.25');
+  expect(screen.getByRole('button', { name: '모델 진단' })).toBeDisabled();
+  expect(model).not.toHaveBeenCalled();
+});
+
+test.each(['search', 'page'])(
+  'changing the document %s clears the previous candidate',
+  async (mode) => {
+    const user = userEvent.setup();
+    const { documents } = mount();
+    documents.mockImplementation(async (_p, words, after) => ({
+      documents:
+        words || after ? [{ id: 'b', name: 'Document B' }] : [{ id: 'a', name: 'Document A' }],
+      next: words || after ? undefined : 'next',
+    }));
+    vi.spyOn(improvementApi, 'candidates').mockResolvedValue({
+      candidates: [
+        {
+          id: 'candidate-a',
+          source_document: 'a',
+          source_name: 'Document A',
+          source_version: 1,
+          source_digest: 'digest',
+          title: 'Definition A',
+          changes: [],
+          node_id: 'node',
+          page: 0,
+          evidence_refs: ['document:a'],
+        },
+      ],
+    });
+    const draft = vi.spyOn(improvementApi, 'draft');
+    await user.click(await screen.findByRole('button', { name: '문서 근거로 초안' }));
+    await screen.findByRole('option', { name: 'Document A' });
+    await user.selectOptions(screen.getByRole('combobox'), 'a');
+    await screen.findByText('Definition A');
+    if (mode === 'search') {
+      await user.type(screen.getByRole('searchbox'), 'B');
+    } else {
+      await user.click(
+        screen.getAllByRole('button', { name: '다음' }).find((b) => !b.hasAttribute('disabled'))!,
+      );
+    }
+    await screen.findByRole('option', { name: 'Document B' });
+    expect(screen.getByRole('combobox')).toHaveValue('');
+    expect(screen.queryByText('Definition A')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '초안 저장' })).not.toBeInTheDocument();
+    expect(draft).not.toHaveBeenCalled();
+  },
+);

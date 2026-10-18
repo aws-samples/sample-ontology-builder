@@ -83,6 +83,7 @@ def outline_key(project_id: str, document_id: str, version: int | None = None) -
 
 
 class DocumentRepository(Protocol):
+    def publication_guard(self, project_id: str, document_id: str) -> str | None: ...
     def put_new(self, document: Document) -> bool: ...
 
     def put_if_current(self, document: Document) -> bool:
@@ -152,6 +153,11 @@ class InMemoryDocumentRepository:
                 return False
             self._items[key] = document.model_copy(deep=True)
             return True
+
+    def publication_guard(self, project_id: str, document_id: str) -> str | None:
+        with self._lock:
+            document = self._items.get((project_id, document_id))
+            return document.model_dump_json(exclude={"extracted"}) if document else None
 
     def put(self, document: Document) -> None:
         with self._lock:

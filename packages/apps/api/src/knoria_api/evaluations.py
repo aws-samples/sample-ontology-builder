@@ -144,7 +144,12 @@ def _validate_case(body: ReferenceInput) -> None:
         raise HTTPException(422, str(error)) from error
 
 
-def _save(store: EvaluationRepository, case: ReferenceCase, expected: int) -> ReferenceCase:
+def _save(
+    store: EvaluationRepository, case: ReferenceCase, expected: int, request: Request
+) -> ReferenceCase:
+    from knoria_api.evaluation_improvement_sources import remember_reference
+
+    remember_reference(request.app.state, case.project_id, case.origin_document)
     try:
         store.save_case(case, expected)
     except EvaluationConflict as error:
@@ -171,6 +176,7 @@ def list_cases(
 def create_case(
     project_id: str,
     body: ReferenceInput,
+    request: Request,
     principal: CurrentPrincipal,
     projects: Projects,
     store: Store,
@@ -186,7 +192,7 @@ def create_case(
         updated_by=principal.sub,
         updated_at=datetime.now(UTC),
     )
-    return _save(store, case, 0)
+    return _save(store, case, 0, request)
 
 
 @router.get("/cases/{case_id}")
@@ -205,6 +211,7 @@ def update_case(
     project_id: str,
     case_id: str,
     body: UpdateCase,
+    request: Request,
     principal: CurrentPrincipal,
     projects: Projects,
     store: Store,
@@ -223,7 +230,7 @@ def update_case(
         updated_by=principal.sub,
         updated_at=datetime.now(UTC),
     )
-    return _save(store, case, body.revision)
+    return _save(store, case, body.revision, request)
 
 
 @router.get("/cases/{case_id}/revisions")

@@ -3,13 +3,15 @@
 import json
 import re
 from collections import defaultdict
-from typing import Any
+from typing import Any, cast
 
 from application.artifacts import ArtifactStore
 from application.knowledge.evaluation_improvement_models import (
+    Certainty,
     Diagnosis,
     GeneratorCase,
     ImprovementReport,
+    Kind,
     Observation,
     SplitManifest,
 )
@@ -18,13 +20,44 @@ from core.query.execution_trace import fingerprint
 
 
 def split_cases(run: EvaluationRun) -> SplitManifest:
+    # Connected components: sharing either a source OR a question template means
+    # sharing a partition. A different source cannot make a duplicate independent.
+    parents: dict[str, str] = {}
+    identities: dict[str, list[str]] = {}
+
+    def root(key: str) -> str:
+        parents.setdefault(key, key)
+        while parents[key] != key:
+            parents[key] = parents[parents[key]]
+            key = parents[key]
+        return key
+
+    for case in run.cases:
+        template = re.sub(r"(['\"`]).*?\1|\d+", "?", case.question.casefold())
+        keys = ["question:" + re.sub(r"\s+", " ", template).strip()]
+        if case.origin_document:
+            keys.append("source:" + case.origin_document)
+        identities[case.id] = keys
+        for key in keys[1:]:
+            parents[root(key)] = root(keys[0])
     groups: dict[str, list[str]] = defaultdict(list)
     for case in run.cases:
-        # Never group on expected answers, grader hints or reference SQL. Conservatively
-        # keep a whole source document together, including its paraphrased questions.
-        template = re.sub(r"(['\"`]).*?\1|\d+", "?", case.question.casefold())
-        group = case.origin_document or re.sub(r"\s+", " ", template).strip()
-        groups[fingerprint(group)].append(case.id)
+        groups[root(identities[case.id][0])].append(case.id)
+    tokens = {
+        fingerprint(sorted({key for id in ids for key in identities[id]})): sorted(
+            {
+                fingerprint(identity)
+                for id in ids
+                for key in identities[id]
+                for identity in (key, key.partition(":")[2])
+            }
+        )
+        for ids in groups.values()
+    }
+    groups = {
+        fingerprint(sorted({key for id in ids for key in identities[id]})): ids
+        for ids in groups.values()
+    }
     seed = fingerprint([run.project_id, run.id, [(c.id, c.revision) for c in run.cases]])
     order = sorted(groups, key=lambda key: fingerprint([seed, key]))
     held = set(order[1::2]) if len(order) > 1 else set()
@@ -34,6 +67,7 @@ def split_cases(run: EvaluationRun) -> SplitManifest:
         generation=sorted(c for key in order if key not in held for c in groups[key]),
         holdout=sorted(c for key in order if key in held for c in groups[key]),
         groups=dict(groups),
+        exposure_keys=tokens,
         independent_groups=len(held),
     )
 
@@ -50,7 +84,7 @@ def checked_artifact(artifacts: ArtifactStore, project: str, run: str, ref: str)
         or body.get("run_id") != run
     ):
         raise ValueError("진단 근거의 지문이 맞지 않습니다.")
-    return body
+    return cast(dict[str, Any], body)
 
 
 def diagnose(
@@ -83,7 +117,9 @@ def diagnose(
         if record.get("refusal", {}).get("code") if record.get("refusal") else False:
             codes.add(record["refusal"]["code"])
         observation += [Observation(code=c, evidence_ref=ref) for c in sorted(codes)]
-        cause, certainty, kind = "other", "insufficient_evidence", "product"
+        cause = "other"
+        certainty: Certainty = "insufficient_evidence"
+        kind: Kind = "product"
         reason = "저장된 실행 근거만으로 원인을 확정할 수 없습니다."
         if "scope.selection_mismatch" in codes:
             cause, certainty = "scope.selection_mismatch", "confirmed"

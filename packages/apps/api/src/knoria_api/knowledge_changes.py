@@ -337,12 +337,24 @@ def propose(
 
 
 def applied_in(knowledge: KnowledgeRepository, project_id: str) -> dict[str, int]:
-    """Each change set id a version applied (its origin, change:<id>) -> that version."""
+    """Only the active lineage proves a change was activated.
+
+    A claimed version can survive an ambiguous failed activation. Its record and
+    default published status alone are not a publication receipt.
+    """
     found: dict[str, int] = {}
-    for version in knowledge.list(project_id):
+    version = knowledge.active(project_id)
+    visited: set[int] = set()
+    while version is not None and version.version not in visited:
+        visited.add(version.version)
         for part in version.origin.split(","):
             if part.startswith("change:") and version.status != "discarded":
                 found.setdefault(part.removeprefix("change:"), version.version)
+        version = (
+            knowledge.get(project_id, version.base_version)
+            if version.base_version is not None
+            else None
+        )
     return found
 
 
