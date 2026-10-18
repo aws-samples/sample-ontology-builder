@@ -283,7 +283,9 @@ class ProjectEraser:
         listed = self.documents.list(project_id)
         documents = [d.id for d in listed]
         csv = {
-            s.id for s in self.sources.list(project_id) if s.kind in {"csv_upload", "file_upload"}
+            s.id
+            for s in getattr(self.sources, "list_metadata", self.sources.list)(project_id)
+            if s.kind in {"csv_upload", "file_upload"}
         }
         if self.lake_sources:
             csv |= set(self.lake_sources(project_id))

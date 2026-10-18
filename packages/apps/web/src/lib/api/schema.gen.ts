@@ -10241,6 +10241,11 @@ export interface components {
              */
             last_error: string;
             /**
+             * Storage Unavailable
+             * @default false
+             */
+            storage_unavailable: boolean;
+            /**
              * Created By
              * @default
              */
@@ -10375,6 +10380,11 @@ export interface components {
              * @default
              */
             last_error: string;
+            /**
+             * Storage Unavailable
+             * @default false
+             */
+            storage_unavailable: boolean;
             /**
              * Created By
              * @default

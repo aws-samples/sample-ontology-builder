@@ -108,6 +108,8 @@ class DynamoSourceRepository:
         return source_serialization.projected_bytes(source, bucket)
 
     def _encode(self, source: Source, *, new: bool = False) -> str:
+        if source.storage_unavailable:
+            raise ValueError("Unavailable source metadata cannot overwrite a source")
         if not self._external(source, new=new):
             return source.model_dump_json()
         bucket = self._bucket or source._storage_envelope.get("tables", {}).get("bucket", "")
@@ -191,6 +193,12 @@ class DynamoSourceRepository:
         return source
 
     def list(self, project_id: str) -> builtins.list[Source]:
+        return self._list(project_id, metadata_only=False)
+
+    def list_metadata(self, project_id: str) -> builtins.list[Source]:
+        return self._list(project_id, metadata_only=True)
+
+    def _list(self, project_id: str, *, metadata_only: bool) -> builtins.list[Source]:
         query: dict[str, Any] = {
             "ConsistentRead": True,
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
@@ -200,7 +208,23 @@ class DynamoSourceRepository:
         while True:
             page = self._table.query(**query)
             for item in page["Items"]:
-                source = self.decode(item["source"])
+                if metadata_only:
+                    source = source_serialization.metadata(item["source"])
+                else:
+                    try:
+                        source = self.decode(item["source"])
+                    except KeyError, ValueError, ClientError:
+                        source = source_serialization.metadata(item["source"])
+                        source = source.model_copy(
+                            update={
+                                "storage_unavailable": True,
+                                "status": "importing" if source.status == "importing" else "failed",
+                                "last_error": (
+                                    "저장된 테이블 명세를 읽지 못했습니다. "
+                                    "원본 소스 기록은 보존되어 있습니다."
+                                ),
+                            }
+                        )
                 if (source.project_id, source.id) != (
                     project_id,
                     item["SK"].removeprefix("SOURCE#"),

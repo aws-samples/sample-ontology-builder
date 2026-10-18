@@ -34,6 +34,18 @@ def is_external(value: dict) -> bool:
     return "source_storage" in value
 
 
+def metadata(body: str) -> Source:
+    """Identity/status for inventory and erasure, without requiring table artifacts."""
+    value = json.loads(body)
+    if not is_external(value):
+        return Source.model_validate(value)
+    data = value["source"]
+    source = Source.model_validate({**data, "config": {**data["config"], "tables": []}})
+    source.storage_unavailable = True
+    source._storage_envelope = value
+    return source
+
+
 def head(source: Source, bucket: str, specifications: str, states: str) -> dict:
     return {
         "source_storage": FORMAT,

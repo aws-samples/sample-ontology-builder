@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime
+from types import SimpleNamespace
 
 from application.artifacts import ArtifactStore
 
@@ -12,18 +13,20 @@ def write(table: str, bucket: str, at: datetime, artifacts: ArtifactStore) -> di
     from adapters.persistence.document_store import DynamoDocumentRepository
     from adapters.persistence.expansion_store import DynamoExpansionRepository
     from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
-    from adapters.persistence.project_graph import DynamoGraphRepository
+    from adapters.persistence.project_graph_runtime import attach
     from adapters.persistence.question_store import (
         DynamoConversationRepository,
         DynamoQuestionRepository,
     )
+    from adapters.persistence.repository import DynamoProjectRepository
+    from application.documents.collection_store import VisibleDocuments
     from application.documents.document_store import save_analysis, save_segment
     from application.documents.source_knowledge import SourceKnowledgeStore
-    from application.knowledge.project_graph_store import Guard
+    from application.projects.repository import Project
     from application.questions.agent_models import AgentTurn
     from application.questions.question_store import AnsweredScope, Conversation
+    from application.settings import Settings
     from core.documents.model import ClassProposal, Document, DocumentAnalysis, Evidence, Segment
-    from core.project_graph.projection import source_projection
     from core.query.firewall import DataScope
 
     project, document_id, question_id = "project-graph-rollback", "graph-original", "graph-answer"
@@ -66,38 +69,32 @@ def write(table: str, bucket: str, at: datetime, artifacts: ArtifactStore) -> di
         DynamoCollectionRepository(table),
         DynamoKnowledgeRepository(table),
     )
-    source_store.publish(document, analysis, segments)
-    projection = source_projection(document, analysis, segments)
-    key = f"projects/{project}/project-graph/fragments/{projection.input_fingerprint}.json"
-    artifacts.put_json(key, projection.model_dump_json())
-    graph = DynamoGraphRepository(table)
-    ticket = graph.claim(
-        project,
-        "source-unit",
-        projection.input_fingerprint,
-        "fixture",
-        (
-            Guard(
-                f"PROJECT#{project}",
-                f"DOCUMENT#{document_id}",
-                "document",
-                document.model_dump_json(exclude={"extracted"}),
-            ),
-        ),
+    projects = DynamoProjectRepository(table)
+    projects.create(
+        Project(id=project, name="Graph fixture", description="", created_at=at, updated_at=at),
+        "graph-owner",
     )
-    graph.publish(ticket, key)
-    access_key = "DOCUMENT_ACCESS#document:" + document_id
-    records.transact(
+    state = SimpleNamespace(
+        projects=projects,
+        documents=documents,
+        document_reads=VisibleDocuments(documents, source_store.collections),
+        document_collection_records=source_store.collections,
+        source_knowledge=source_store,
+        artifacts=artifacts,
+        knowledge=source_store.knowledge,
+        expansion_records=records,
+    )
+    attach(SimpleNamespace(state=state), Settings.model_construct(table_name=table))
+    source_store.publish(document, analysis, segments)
+    state.project_graph.read(project, "graph-owner")
+    key = state.project_graph.repository.heads(project)[0].artifact
+    state.document_access.set_grant(
         project,
-        {access_key: None},
-        {
-            access_key: {
-                "readers": [],
-                "reason": "Grant revoked",
-                "decided_by": "graph-owner",
-                "mode": "additional_readers",
-            }
-        },
+        "graph-owner",
+        "document:" + document_id,
+        [],
+        "Grant revoked",
+        None,
     )
     turn = AgentTurn(
         id=question_id,
@@ -160,7 +157,23 @@ def read(table: str, artifacts: ArtifactStore, fixture: dict[str, str]) -> str:
     assert protected is not None
     assert within_scope(protected, DataScope(tables=frozenset()), lambda _: None).withheld
     stored = json.loads(artifacts.get_json(fixture["artifact"]))
-    assert stored["nodes"] and all(n["classification_version"] for n in stored["nodes"])
+    nodes = stored["fragments"][0]["nodes"]
+    assert nodes and all(n["classification_version"] for n in nodes)
+    import boto3
+    from boto3.dynamodb.conditions import Attr
+
+    from adapters.persistence.project_deletion import DynamoRecords
+
+    DynamoRecords(table).erase(project)
+    remaining = (
+        boto3.resource("dynamodb")
+        .Table(table)
+        .scan(
+            FilterExpression=Attr("PK").begins_with(f"PROJECT_GRAPH#{project}#"),
+            ProjectionExpression="PK, SK",
+        )["Items"]
+    )
+    assert not remaining, "rollback eraser leaves source labels and graph summaries behind"
     return (
         "original source graph reads; new typed projection ignored safely; "
         "revoked grant answer withheld"

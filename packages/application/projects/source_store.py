@@ -8,7 +8,7 @@ import threading
 from datetime import datetime
 from typing import Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, PrivateAttr, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from application.artifacts import ArtifactStore
 from core.sources.athena_glue import AthenaGlueConfig
@@ -101,6 +101,7 @@ class Source(BaseModel):
     capture: CaptureSummary | None = None
     # The most recent capture or import failure; the previous catalog stays in use.
     last_error: str = ""
+    storage_unavailable: bool = Field(default=False, exclude_if=lambda value: not value)
     # Who connected it (their username, as the app shows people); empty for a source made
     # by an operator, or connected before it was kept.
     created_by: str = ""

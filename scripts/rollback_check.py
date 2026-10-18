@@ -1068,60 +1068,67 @@ def _write() -> dict[str, Any]:
         created_at=AT,
         updated_at=AT,
     )
-    DynamoSourceRepository(TABLE).put(csv_source)
+    DynamoSourceRepository(TABLE, manifest_writes=False).put(csv_source)
     source_checks = [{"id": csv_source.id, "kind": csv_source.kind}]
-    if os.environ.get("KNORIA_FILE_UPLOADS") == "1":
-        import io
+    external_csv = csv_source.model_copy(update={"id": csv_source.id + "-external"})
+    DynamoSourceRepository(
+        TABLE,
+        artifacts=artifacts,
+        artifact_bucket=BUCKET,
+        manifest_writes=True,
+    ).put(external_csv)
+    source_checks.append({"id": external_csv.id, "kind": external_csv.kind})
+    import io
 
-        from application.projects.source_store import FileConfig
-        from core.sources.json_files import JsonImport, prepare_json
+    from application.projects.source_store import FileConfig
+    from core.sources.json_files import JsonImport, prepare_json
 
-        prepared = prepare_json(
-            io.BytesIO(b'[{"id":"one","items":[1]}]'),
-            "rows.json",
-            "compat",
-            lambda _key, _row: None,
-        )
-        manifest_key = f"projects/{PROJECT}/file-imports/compat.json"
-        artifacts.put_json(manifest_key, prepared.model_dump_json())
-        file_source = Source(
-            id=SOURCE + "-files",
-            project_id=PROJECT,
-            kind="file_upload",
-            name="File compatibility",
-            config=FileConfig(
-                format_version=1,
-                glue_database="knoria_compat_files",
-                import_id="compat",
-                tables=[
-                    CsvTable(
-                        table_name=t.spec.table_name,
-                        upload_id="upload-compat-json",
-                        file_name="rows.json",
-                        spec=t.spec,
-                        encoding="utf-8",
-                        delimiter="",
-                        status="ready",
-                        json_input=JsonImport(
-                            table_key=t.key,
-                            revision=prepared.revision(),
-                            manifest_key=manifest_key,
-                            prepared_prefix=f"json-prepared/{PROJECT}/compat/",
-                        ),
-                    )
-                    for t in prepared.tables
-                ],
-            ),
-            created_at=AT,
-            updated_at=AT,
-        )
-        DynamoSourceRepository(
-            TABLE,
-            artifacts=artifacts,
-            artifact_bucket=BUCKET,
-            manifest_writes=True,
-        ).put(file_source)
-        source_checks.append({"id": file_source.id, "kind": file_source.kind})
+    prepared = prepare_json(
+        io.BytesIO(b'[{"id":"one","items":[1]}]'),
+        "rows.json",
+        "compat",
+        lambda _key, _row: None,
+    )
+    manifest_key = f"projects/{PROJECT}/file-imports/compat.json"
+    artifacts.put_json(manifest_key, prepared.model_dump_json())
+    file_source = Source(
+        id=SOURCE + "-files",
+        project_id=PROJECT,
+        kind="file_upload",
+        name="File compatibility",
+        config=FileConfig(
+            format_version=1,
+            glue_database="knoria_compat_files",
+            import_id="compat",
+            tables=[
+                CsvTable(
+                    table_name=t.spec.table_name,
+                    upload_id="upload-compat-json",
+                    file_name="rows.json",
+                    spec=t.spec,
+                    encoding="utf-8",
+                    delimiter="",
+                    status="ready",
+                    json_input=JsonImport(
+                        table_key=t.key,
+                        revision=prepared.revision(),
+                        manifest_key=manifest_key,
+                        prepared_prefix=f"json-prepared/{PROJECT}/compat/",
+                    ),
+                )
+                for t in prepared.tables
+            ],
+        ),
+        created_at=AT,
+        updated_at=AT,
+    )
+    DynamoSourceRepository(
+        TABLE,
+        artifacts=artifacts,
+        artifact_bucket=BUCKET,
+        manifest_writes=True,
+    ).put(file_source)
+    source_checks.append({"id": file_source.id, "kind": file_source.kind})
     run = AnalysisRun(
         id=RUN,
         project_id=PROJECT,

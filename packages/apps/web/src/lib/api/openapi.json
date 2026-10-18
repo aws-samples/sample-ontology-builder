@@ -26942,6 +26942,11 @@
       "title": "Last Error",
       "default": ""
      },
+     "storage_unavailable": {
+      "type": "boolean",
+      "title": "Storage Unavailable",
+      "default": false
+     },
      "created_by": {
       "type": "string",
       "title": "Created By",
@@ -27275,6 +27280,11 @@
       "type": "string",
       "title": "Last Error",
       "default": ""
+     },
+     "storage_unavailable": {
+      "type": "boolean",
+      "title": "Storage Unavailable",
+      "default": false
      },
      "created_by": {
       "type": "string",

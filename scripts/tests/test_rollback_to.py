@@ -25,6 +25,46 @@ FIRST = lambda *_: 1  # noqa: E731
 AT = datetime(2026, 9, 28, tzinfo=UTC)
 
 
+def test_external_sources_refuse_legacy_rollback_before_any_discard_or_deployment(table, tree):
+    import json
+
+    records = boto3.resource("dynamodb").Table(table)
+    item = {
+        "PK": "PROJECT#source-project",
+        "SK": "SOURCE#broken",
+        "source": json.dumps(
+            {"source_storage": "source-tables-v1", "tables": {"bucket": "missing"}}
+        ),
+    }
+    records.put_item(Item=item)
+    with pytest.raises(rollback_to.Refused, match="compatible source reader"):
+        rollback_to.rollback(
+            "release", tree, table, format_of=FIRST, deploy=lambda _: pytest.fail("must not deploy")
+        )
+    assert records.get_item(Key={"PK": item["PK"], "SK": item["SK"]})["Item"] == item
+
+
+def test_rollback_requires_an_eraser_for_graph_heads_and_abandoned_jobs(table, tree):
+    records = boto3.resource("dynamodb").Table(table)
+    records.put_item(Item={"PK": "PROJECT_GRAPH#project-one#00", "SK": "JOB#source"})
+    with pytest.raises(rollback_to.Refused, match="erases graph partitions"):
+        rollback_to.rollback(
+            "release", tree, table, format_of=FIRST, deploy=lambda _: pytest.fail("must not deploy")
+        )
+
+
+def test_enabled_manifest_writers_refuse_legacy_rollback_even_before_the_first_source(table, tree):
+    with pytest.raises(rollback_to.Refused, match="writers are enabled"):
+        rollback_to.rollback(
+            "release",
+            tree,
+            table,
+            format_of=FIRST,
+            source_manifest_writes=True,
+            deploy=lambda _: pytest.fail("must not deploy"),
+        )
+
+
 @pytest.fixture
 def table(monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")

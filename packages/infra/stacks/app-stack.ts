@@ -1872,8 +1872,8 @@ export class AppStack extends Stack {
       KNORIA_COGNITO_CLIENT_ID: client.userPoolClientId,
       KNORIA_TABLE_NAME: props.table.tableName,
       KNORIA_ARTIFACT_BUCKET: props.artifacts.bucketName,
-      // Deploy 865562a5 (compatible readers) first; keep 0 to delay the writer rollout.
-      KNORIA_SOURCE_MANIFEST_WRITES: process.env.KNORIA_SOURCE_MANIFEST_WRITES ?? '1',
+      // Reader deployment and draining older jobs precede explicit writer activation.
+      KNORIA_SOURCE_MANIFEST_WRITES: process.env.KNORIA_SOURCE_MANIFEST_WRITES ?? '0',
       KNORIA_DATALAKE_BUCKET: props.datalake.bucketName,
       KNORIA_DOCUMENT_BUCKET: props.documents.bucketName,
       KNORIA_CSV_WORKGROUP: csvWorkgroupName,

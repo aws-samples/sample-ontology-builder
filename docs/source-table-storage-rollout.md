@@ -24,8 +24,9 @@ Save this deployment as the rollback target for the next step.
 
 ## Second deployment: enable new writes
 
-The follow-up writer configuration defaults `KNORIA_SOURCE_MANIFEST_WRITES` to `1`
-for the deployed API and worker. Set it to `0` to defer activation. Updates and new file/CSV
+The deployed default remains `KNORIA_SOURCE_MANIFEST_WRITES=0`. After compatible
+readers are deployed everywhere and older Lambda work/AgentCore sessions have
+finished or been replaced, explicitly set it to `1`. Updates and new file/CSV
 sources then use immutable manifests. Existing sources do not need re-upload or
 reanalysis: their next write publishes the compact representation.
 
@@ -37,6 +38,13 @@ deployment. A release preceding compatible readers cannot interpret the new
 records. Turning the setting off stops converting additional inline sources; it does
 not expand external sources back into oversized DynamoDB items.
 
+`rollback_to` checks raw source inventory before discarding candidates or deploying.
+Missing S3 specifications cannot bypass this check. It also refuses an incompatible
+target while manifest writers are enabled, even before the first external source.
+Graph heads or unfinished graph jobs additionally require a target whose eraser
+handles the `PROJECT_GRAPH#` partitions. Source-reader compatibility alone does not
+establish graph-erasure compatibility or approve a release with known defects.
+
 ## Validation
 
 - A frozen MX source contained 231 tables and 3,129 columns; its runtime JSON was
@@ -46,3 +54,8 @@ not expand external sources back into oversized DynamoDB items.
 - Tests cover large sources, upload de-duplication, identical round trips, status
   changes through the compatibility reader, stale writers and corrupt/missing refs.
 - Conversion alone performs no data queries, document analysis or LLM calls.
+- `rollback_check` always writes inline CSV, external CSV and external FileConfig
+  fixtures using the test bucket, independent of shell settings/file-upload flags.
+- Erasure inventory reads source metadata without S3. A failed specification is
+  shown as unavailable for that source; healthy sources remain readable, and a
+  metadata-only failure record cannot overwrite the source.
