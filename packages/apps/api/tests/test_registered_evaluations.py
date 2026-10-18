@@ -398,3 +398,54 @@ def test_large_run_responses_are_paged_and_stay_below_the_lambda_payload_limit()
     assert len(page.model_dump_json().encode()) < 5_000_000
     assert page.summary.cases == 200
     assert page.results[0].before.total_rows == 100
+
+
+def test_cases_of_a_wave_are_answered_at_once_and_kept_in_case_order(
+    client, as_user, project, app, monkeypatch
+):
+    """CASE_LANES cases are answered at the same time (a case's time is its model calls),
+    and their results are written in case order; a case whose answer fails is a failed
+    result of its own, the others' kept."""
+    import threading
+    import time as clock
+
+    from application.knowledge import evaluation_runner
+
+    base = f"/projects/{project}/evaluations"
+    app.state.evaluation_start = lambda *_: None
+    ids = [
+        client.post(
+            f"{base}/cases",
+            json=CASE | {"title": f"기준 {i}", "question": f"질문 {i}"},
+            headers=as_user("alice"),
+        ).json()["id"]
+        for i in range(evaluation_runner.CASE_LANES)
+    ]
+    together, peak, lock = [0], [0], threading.Lock()
+
+    def ask(self, project_id, text, snapshot, **kwargs):
+        with lock:
+            together[0] += 1
+            peak[0] = max(peak[0], together[0])
+        clock.sleep(0.2)
+        with lock:
+            together[0] -= 1
+        if text == "질문 1":
+            raise RuntimeError("provider failed")
+        return Answer(
+            question=text,
+            status="answered",
+            knowledge_version=snapshot.version,
+            columns=["count"],
+            rows=[["2"]],
+        )
+
+    monkeypatch.setattr(QuestionRunner, "ask", ask)
+    started = client.post(f"{base}/runs", json={"case_ids": ids}, headers=as_user("alice")).json()
+    store = app.state.evaluations
+    execute(store, app.state.question_runner, project, started["id"])
+    run = store.get_run(project, started["id"])
+    assert peak[0] == evaluation_runner.CASE_LANES
+    assert [r.case_id for r in run.results] == ids
+    assert run.status == "completed"
+    assert [r.before.verdict == "passed" for r in run.results] == [True, False, True, True]
