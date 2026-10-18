@@ -724,8 +724,16 @@ def agent_source_boundary(calculation: bool) -> Callable[[Any, str], Any]:
 def source_label(response: dict[str, Any]) -> str:
     import re
 
-    text = " ".join(b.get("text", "") for b in response["output"]["message"]["content"])
-    compact = re.sub(r"[\s*_,·:—-]", "", text)
+    # The reply is text, or (when source evidence is combined) compose_answer's sections.
+    content = response["output"]["message"]["content"]
+    said = [b.get("text", "") for b in content]
+    said += [
+        str(section.get("text", ""))
+        for b in content
+        if b.get("toolUse", {}).get("name") == "compose_answer"
+        for section in b["toolUse"].get("input", {}).get("sections", [])
+    ]
+    compact = re.sub(r"[\s*_,·:—-]", "", " ".join(said))
     return "" if "자료기준" in compact and "미승인" in compact else "source approval label missing"
 
 

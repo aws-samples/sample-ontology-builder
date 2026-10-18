@@ -23625,10 +23625,16 @@
       "title": "Name"
      },
      "description": {
-      "type": "string",
-      "maxLength": 500,
-      "title": "Description",
-      "default": ""
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 500
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
      },
      "knowledge_languages": {
       "anyOf": [

@@ -40,6 +40,9 @@ Do not invent expected numerical values or a reference date. Ask about ambiguous
 DB/table scope, and correctness criteria. Preserve N/A as not_applicable, not a failed answer.
 Do not change the user's question to fit an answer. Keep source_file and source_location exactly
 as read. Read source chunks until all relevant rows are covered or state the omitted range.
+Save drafts in small batches: at most 8 per propose_cases call, fewer when expected answers are
+long. Each call is saved; continue with the next rows in the next call. When continuing, skip
+the rows in drafted_locations and read from the first row not yet drafted.
 For conversational requests, create drafts without a file source. For later edits read the draft
 and use its existing id. A new or edited draft remains model_proposal provenance.
 Tools only save private drafts. The person inspects them and explicitly registers selected ones
@@ -59,6 +62,12 @@ class ProposedDraft(BaseModel):
     source_location: str = Field(default="", max_length=200)
     reference: DraftReference
     questions: list[str] = Field(default=[], max_length=8)
+
+
+# Drafts one propose_cases call may carry. Each draft repeats its expected answer in its
+# checks: 25 long ones passed the 10,000 output tokens (2026-10-18, a 51-row sheet whose
+# answers ran to 1,200 characters), the call was cut off and nothing was saved.
+PROPOSE_AT_ONCE = 8
 
 
 class CallBudget(HookProvider):
@@ -118,8 +127,8 @@ class Desk:
 
     def _propose(self, inputs: list[ProposedDraft]) -> dict[str, Any]:
         self.check()
-        if not 1 <= len(inputs) <= 25:
-            raise ValueError("한 번에 25개 이하의 초안을 작성하세요.")
+        if not 1 <= len(inputs) <= PROPOSE_AT_ONCE:
+            raise ValueError(f"한 번에 {PROPOSE_AT_ONCE}개 이하의 초안을 작성하세요.")
         drafts = {d.id: d for d in self.session.drafts}
         changed = set()
         for supplied in inputs:
@@ -243,7 +252,8 @@ def build_agent(desk: Desk, model_id: str, region: str, model: Any = None) -> Ag
 
     @tool
     def propose_cases(cases: list[ProposedDraft]) -> dict[str, Any]:
-        """Create or update at most 25 private reference drafts. Never publishes them.
+        """Create or update at most 8 private reference drafts (fewer when expected answers
+        are long); each call saves, so continue with the next rows. Never publishes them.
         Keep executed SQL in observed_sql. For updates use the current draft id.
         List unresolved questions rather than inventing dates or expected answers.
         """

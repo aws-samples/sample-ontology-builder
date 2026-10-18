@@ -96,7 +96,66 @@
   }
 }
 
+/* Waiting: nothing is being built, so the sketch only rises in once and then breathes,
+   faint and slow, under the words that say what will fill it. */
+.knowledge-loading.is-waiting {
+  background: radial-gradient(ellipse at 50% 42%, rgb(var(--teal-rgb) / 6%), transparent 62%);
+}
+
+.knowledge-loading.is-waiting > svg {
+  width: min(320px, 60%);
+  animation: knowledge-waiting-rise 900ms var(--ease-out) both;
+}
+
+.knowledge-loading.is-waiting line {
+  stroke-dasharray: 0.02 0.03;
+  animation: knowledge-waiting-breathe 7s ease-in-out var(--delay) infinite both;
+}
+
+.knowledge-loading.is-waiting g {
+  animation: knowledge-waiting-breathe 7s ease-in-out var(--delay) infinite both;
+}
+
+.knowledge-loading.is-waiting .knowledge-loading-center {
+  filter: drop-shadow(0 0 8px rgb(var(--teal-rgb) / 35%));
+}
+
+.knowledge-loading.is-waiting .knowledge-loading-copy {
+  max-width: 420px;
+  animation: knowledge-waiting-rise 900ms var(--ease-out) 180ms both;
+}
+
+.knowledge-loading.is-waiting .knowledge-loading-copy h3 {
+  font-size: clamp(16px, 1.6vw, 20px);
+}
+
+@keyframes knowledge-waiting-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes knowledge-waiting-breathe {
+  0%,
+  100% {
+    opacity: 0.18;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .knowledge-loading.is-waiting > svg,
+  .knowledge-loading.is-waiting .knowledge-loading-copy {
+    animation: none;
+  }
+
   .knowledge-loading line,
   .knowledge-loading g {
     animation: none;
