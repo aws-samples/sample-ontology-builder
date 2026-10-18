@@ -119,3 +119,18 @@ def test_proposing_waits_for_the_reader_first_setting(deployed, monkeypatch):
     assert deployed.invoked == [] and deployed.put == []
     _run(monkeypatch)  # measuring alone writes nothing: it runs
     assert len(deployed.invoked) == 1
+
+
+def test_a_change_set_confirming_a_family_waits_for_the_reader_first_setting(monkeypatch):
+    from test_family_partitions import MEASURED, MEMBERS
+
+    from application.knowledge.change_store import new_change_set
+    from core.knowledge.edit import EditError, FamilyPartitioned
+
+    change = FamilyPartitioned(members=MEMBERS, measured=MEASURED)
+    monkeypatch.delenv("KNORIA_FAMILY_PARTITIONS", raising=False)
+    with pytest.raises(EditError, match=r"\[family.partition_writes\]"):
+        new_change_set("p", [change], title="t", author="a", base_version=1)
+    monkeypatch.setenv("KNORIA_FAMILY_PARTITIONS", "1")
+    made = new_change_set("p", [change], title="t", author="a", base_version=1)
+    assert made.status == "pending" and made.changes == [change]

@@ -2520,6 +2520,12 @@ def partitioned_example(c: Chooser, shape: str | None = None) -> Example:
         if PAY in drawn.spec.model_dump_json():
             break
     spec = drawn.spec
+    if PAY not in spec.model_dump_json():
+        # Eight draws of no purchases (the grammar's other tables): a figure of them.
+        spec = QuerySpec(
+            answerable=True,
+            measures=[Measure(table=PAY, aggregation="sum", column="amt", label="n")],
+        )
     if shape == "derived" and spec.measures and not spec.over and not spec.funnel:
         spec = spec.model_copy(
             update={

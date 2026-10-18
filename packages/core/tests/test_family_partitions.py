@@ -530,18 +530,6 @@ def test_a_result_is_read_by_its_columns_names():
     assert read.held == {JP: 30, KR: 40} and read.shared == 0 and disjoint(read)
 
 
-def test_a_change_set_confirming_a_family_waits_for_the_reader_first_setting(monkeypatch):
-    from application.knowledge.change_store import new_change_set
-
-    change = FamilyPartitioned(members=MEMBERS, measured=MEASURED)
-    monkeypatch.delenv("KNORIA_FAMILY_PARTITIONS", raising=False)
-    with pytest.raises(EditError, match=r"\[family.partition_writes\]"):
-        new_change_set("p", [change], title="t", author="a", base_version=1)
-    monkeypatch.setenv("KNORIA_FAMILY_PARTITIONS", "1")
-    made = new_change_set("p", [change], title="t", author="a", base_version=1)
-    assert made.status == "pending" and made.changes == [change]
-
-
 def test_the_steward_proposes_no_family_confirmation_its_schema_unchanged():
     import json
 
