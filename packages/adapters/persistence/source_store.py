@@ -1,13 +1,26 @@
 """Sources in DynamoDB: the SourceRepository of application.projects.source_store."""
 
 import builtins
+import json
+import os
+import threading
+from collections import OrderedDict
 from typing import Any
 
 import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from application.projects.source_store import FileConfig, Source, SourceChanged, SourceExists
+from adapters.persistence.artifacts import S3ArtifactStore
+from application.documents.document_store import JsonFiles
+from application.projects import source_serialization
+from application.projects.source_store import (
+    CsvConfig,
+    FileConfig,
+    Source,
+    SourceChanged,
+    SourceExists,
+)
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
@@ -16,8 +29,107 @@ RUNS_AS = {
 
 
 class DynamoSourceRepository:
-    def __init__(self, table_name: str) -> None:
+    def __init__(
+        self,
+        table_name: str,
+        *,
+        artifacts: JsonFiles | None = None,
+        artifact_bucket: str = "",
+        manifest_writes: bool | None = None,
+    ) -> None:
         self._table = boto3.resource("dynamodb").Table(table_name)
+        self._artifacts = artifacts
+        self._bucket = (
+            artifact_bucket
+            or getattr(artifacts, "_bucket", "")
+            or os.getenv("KNORIA_ARTIFACT_BUCKET", "")
+        )
+        self.manifest_writes = (
+            os.getenv("KNORIA_SOURCE_MANIFEST_WRITES", "") == "1"
+            if manifest_writes is None
+            else manifest_writes
+        )
+        self._stores: dict[str, JsonFiles] = {}
+        self._objects: OrderedDict[tuple[str, str], str] = OrderedDict()
+        self._cache_lock = threading.RLock()
+
+    def _artifact_store(self, bucket: str) -> JsonFiles:
+        if self._bucket and bucket != self._bucket:
+            raise ValueError("Source table manifest uses a different artifact bucket")
+        if self._artifacts is not None:
+            return self._artifacts
+        if not bucket:
+            raise ValueError("Source table manifests require an artifact bucket")
+        if bucket not in self._stores:
+            self._stores[bucket] = S3ArtifactStore(bucket)
+        return self._stores[bucket]
+
+    def _read_object(self, bucket: str, key: str) -> str:
+        cache = (bucket, key)
+        with self._cache_lock:
+            if cache in self._objects:
+                self._objects.move_to_end(cache)
+                return self._objects[cache]
+        content = self._artifact_store(bucket).get_json(key)
+        with self._cache_lock:
+            self._objects[cache] = content
+            while len(self._objects) > 64:
+                self._objects.popitem(last=False)
+        return content
+
+    def decode(self, body: str) -> Source:
+        return source_serialization.unpack(body, self._read_object)
+
+    def _external(self, source: Source, *, new: bool = False) -> bool:
+        if not isinstance(source.config, CsvConfig):
+            return False
+        if self.manifest_writes or source._storage_envelope:
+            return True
+        if new:
+            return False
+        previous = self._table.get_item(
+            Key={"PK": f"PROJECT#{source.project_id}", "SK": f"SOURCE#{source.id}"},
+            ConsistentRead=True,
+        ).get("Item")
+        if previous:
+            value = json.loads(previous["source"])
+            if source_serialization.is_external(value):
+                if value["source_storage"] != source_serialization.FORMAT:
+                    raise ValueError("A newer reader is required for this source storage format")
+                # Rollbacks to the compatibility reader maintain external records.
+                source._storage_envelope = value
+                return True
+        return False
+
+    def storage_size(self, source: Source) -> int:
+        if not self._external(source):
+            return len(source.model_dump_json().encode())
+        bucket = self._bucket or source._storage_envelope.get("tables", {}).get("bucket", "")
+        return source_serialization.projected_bytes(source, bucket)
+
+    def _encode(self, source: Source, *, new: bool = False) -> str:
+        if not self._external(source, new=new):
+            return source.model_dump_json()
+        bucket = self._bucket or source._storage_envelope.get("tables", {}).get("bucket", "")
+        body, objects = source_serialization.pack(source, bucket)
+        previous = source._storage_envelope.get("tables", {})
+        reused = {previous.get("specifications"), previous.get("states")}
+        store = self._artifact_store(bucket)
+        for key, content in objects.items():
+            if key in reused:
+                # A reused object must exist and still match its content-addressed key.
+                if self._read_object(bucket, key) != content:
+                    raise ValueError("Source table manifest content changed")
+            else:
+                with self._cache_lock:
+                    cached = (bucket, key) in self._objects
+                if not cached:
+                    store.put_json(key, content)
+            with self._cache_lock:
+                self._objects[(bucket, key)] = content
+                while len(self._objects) > 64:
+                    self._objects.popitem(last=False)
+        return body
 
     def put(self, source: Source) -> None:
         config = source.config
@@ -36,7 +148,7 @@ class DynamoSourceRepository:
                     "ConditionExpression": "file_revision = :revision",
                     "ExpressionAttributeValues": {":revision": config.revision},
                 }
-        item["source"] = stored.model_dump_json()
+        item["source"] = self._encode(stored)
         try:
             self._table.put_item(Item=item, **condition)
         except ClientError as error:
@@ -44,6 +156,8 @@ class DynamoSourceRepository:
                 raise SourceChanged() from error
             raise
         source.config = stored.config
+        if source_serialization.is_external(json.loads(item["source"])):
+            source._storage_envelope = json.loads(item["source"])
 
     def put_new(self, source: Source) -> None:
         stored = source
@@ -56,7 +170,7 @@ class DynamoSourceRepository:
                 update={"config": source.config.model_copy(update={"revision": 1})}
             )
             item["file_revision"] = 1
-        item["source"] = stored.model_dump_json()
+        item["source"] = self._encode(stored, new=True)
         try:
             self._table.put_item(Item=item, ConditionExpression="attribute_not_exists(SK)")
         except ClientError as error:
@@ -64,12 +178,17 @@ class DynamoSourceRepository:
                 raise SourceExists(source.id) from error
             raise
         source.config = stored.config
+        if source_serialization.is_external(json.loads(item["source"])):
+            source._storage_envelope = json.loads(item["source"])
 
     def get(self, project_id: str, source_id: str) -> Source | None:
         item = self._table.get_item(
             Key={"PK": f"PROJECT#{project_id}", "SK": f"SOURCE#{source_id}"}, ConsistentRead=True
         ).get("Item")
-        return Source.model_validate_json(item["source"]) if item else None
+        source = self.decode(item["source"]) if item else None
+        if source and (source.project_id, source.id) != (project_id, source_id):
+            raise ValueError("Stored source belongs to another scope")
+        return source
 
     def list(self, project_id: str) -> builtins.list[Source]:
         query: dict[str, Any] = {
@@ -80,7 +199,14 @@ class DynamoSourceRepository:
         sources: builtins.list[Source] = []
         while True:
             page = self._table.query(**query)
-            sources += [Source.model_validate_json(i["source"]) for i in page["Items"]]
+            for item in page["Items"]:
+                source = self.decode(item["source"])
+                if (source.project_id, source.id) != (
+                    project_id,
+                    item["SK"].removeprefix("SOURCE#"),
+                ):
+                    raise ValueError("Stored source belongs to another scope")
+                sources.append(source)
             if "LastEvaluatedKey" not in page:
                 return sources
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]

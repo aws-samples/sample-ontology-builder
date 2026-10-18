@@ -62,12 +62,13 @@ def sources(args: argparse.Namespace) -> None:
     from boto3.dynamodb.conditions import Attr
     from knoria_ops import deployed_settings, scan_all
 
-    from application.projects.source_store import Source
+    from adapters.persistence.source_store import DynamoSourceRepository
 
     settings = deployed_settings()
     table = boto3.resource("dynamodb").Table(settings.table_name)
+    repository = DynamoSourceRepository(settings.table_name)
     for item in scan_all(table, FilterExpression=Attr("SK").begins_with("SOURCE#")):
-        source = Source.model_validate_json(item["source"])
+        source = repository.decode(item["source"])
         print(source.project_id, source.id, source.kind, source.status, repr(source.name))
 
 

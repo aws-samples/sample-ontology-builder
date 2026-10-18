@@ -8,7 +8,7 @@ import threading
 from datetime import datetime
 from typing import Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, PrivateAttr, field_validator, model_validator
 
 from application.artifacts import ArtifactStore
 from core.sources.athena_glue import AthenaGlueConfig
@@ -88,6 +88,7 @@ class WarehouseCopyConfig(BaseModel):
 
 
 class Source(BaseModel):
+    _storage_envelope: dict = PrivateAttr(default_factory=dict)
     id: str
     project_id: str
     kind: Literal["athena_glue", "csv_upload", "warehouse_copy", "file_upload"]

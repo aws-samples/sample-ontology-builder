@@ -218,7 +218,12 @@ def start_file_import(
     new: bool = False,
 ) -> Source:
     """A file source's import started, owning each JSON upload it imports first."""
-    if len(source.model_dump_json().encode()) > MAX_SOURCE_BYTES:
+    size = (
+        sources.storage_size(source)
+        if hasattr(sources, "storage_size")
+        else len(source.model_dump_json().encode())
+    )
+    if size > MAX_SOURCE_BYTES:
         raise Refused(
             413, "파일 소스의 테이블 명세가 저장 상한을 넘었습니다. 더 작은 묶음으로 가져오세요."
         )
