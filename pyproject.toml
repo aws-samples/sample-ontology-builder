@@ -6,6 +6,7 @@ members = [
     "packages/mcp_contract",
     "packages/apps/api",
     "packages/apps/worker",
+    "packages/apps/evaluation-worker",
     "packages/apps/steward",
     "packages/apps/answerer",
     "packages/apps/evaluator",
@@ -62,12 +63,13 @@ files = [
     "packages/mcp_contract",
     "packages/apps/api/src/knoria_api",
     "packages/apps/mcp/src/knoria_mcp",
+    "packages/apps/evaluation-worker/src/knoria_evaluation_worker",
     "packages/adapters/persistence",
     "scripts",
 ]
 # packages: core, the folder that is the package (no src/). scripts/ is no package: its
 # modules import one another by their bare names.
-mypy_path = "packages,packages/apps/api/src,packages/apps/worker/src,packages/apps/steward/src,packages/apps/answerer/src,packages/apps/evaluator/src,packages/apps/mcp/src,scripts"
+mypy_path = "packages,packages/apps/api/src,packages/apps/worker/src,packages/apps/steward/src,packages/apps/answerer/src,packages/apps/evaluator/src,packages/apps/mcp/src,packages/apps/evaluation-worker/src,scripts"
 explicit_package_bases = true
 # Modules around it are read for their types, their own errors not reported.
 follow_imports = "silent"

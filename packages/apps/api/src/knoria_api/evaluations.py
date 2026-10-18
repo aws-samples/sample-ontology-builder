@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 from datetime import UTC, date, datetime
-from typing import Annotated, Self, cast
+from typing import Annotated, Any, Self, cast
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
@@ -25,7 +25,7 @@ from application.knowledge.evaluation_models import (
     check_day,
     summary,
 )
-from application.knowledge.evaluation_runner import execute
+from application.knowledge.evaluation_runner import AnswerPath, answer_path, execute
 from application.knowledge.evaluation_store import EvaluationConflict, EvaluationRepository
 from application.knowledge.evaluation_validation import validate_reference
 from application.projects.access import Role, require_whole_data
@@ -279,6 +279,14 @@ def get_run(
     return run_page(run, offset, outcome)
 
 
+def current_path(request: Request, project_id: str, user: str) -> AnswerPath:
+    """How this deployment answers the project's questions now (a whole-data editor's):
+    through the first-screen agent, or the data engine. A run's cases are answered so."""
+    from knoria_api.chat_capabilities import project_agent_enabled
+
+    return "agent" if project_agent_enabled(request.app, project_id, user) else "engine"
+
+
 def dispatch(
     request: Request, background: BackgroundTasks, store: EvaluationRepository, run: EvaluationRun
 ) -> None:
@@ -298,7 +306,15 @@ def dispatch(
             run.project_id,
             run.id,
             request.app.state.evaluation_grader,
+            agent=_agent(request) if answer_path(run) == "agent" else None,
         )
+
+
+def _agent(request: Request) -> Any:
+    """The agent answering here (no evaluation worker: local runs and tests)."""
+    from knoria_api.evaluation_agent import EvaluationAgent
+
+    return EvaluationAgent(request.app, request.app.state.connection_settings)
 
 
 @router.post("/runs/{run_id}/cancel")
@@ -329,7 +345,9 @@ def resume_run(
     if (
         run.fingerprint
         != execution_config(
-            request.app.state.question_runner, request.app.state.connection_settings
+            request.app.state.question_runner,
+            request.app.state.connection_settings,
+            current_path(request, project_id, principal.sub),
         )[0]
     ):
         raise HTTPException(409, "코드나 실행 설정이 바뀌었습니다. 새 평가를 시작하세요.")
@@ -431,7 +449,9 @@ def start_run(
     candidate_model = body.candidate_model_id or model
     if any(m not in runner.choices for m in (model, candidate_model)):
         raise HTTPException(422, "프로젝트에서 허용한 모델을 선택하세요.")
-    fingerprint, runtime = execution_config(runner, settings)
+    fingerprint, runtime = execution_config(
+        runner, settings, current_path(request, project_id, principal.sub)
+    )
     run = EvaluationRun(
         id=f"eval-{datetime.now(UTC):%Y%m%d%H%M%S}-{uuid4().hex[:12]}",
         project_id=project_id,
