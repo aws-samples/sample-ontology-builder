@@ -1,5 +1,7 @@
 """A private evaluation's time, cancellation and aggregate warehouse budget."""
 
+import json
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -11,6 +13,7 @@ from application.knowledge.evaluation_models import EvaluationRun
 from application.knowledge.evaluation_store import EvaluationRepository
 from application.projects.source_store import Source
 from core.analysis.athena import QueryFailed, QueryResult
+from core.bedrock import price_of, tokens_of, usd
 from core.stopping import Cancelled
 
 WRITE_SECONDS = 30
@@ -63,6 +66,62 @@ class EvaluationControl:
         self._checked_at = -1.0
         self._stopped = False
         self.stop = Stop(run.project_id, run.id, self.stopped)
+        self.diagnostic_cleanup: Callable[[str], object] | None = None
+
+    def reserve_model(self, request: dict[str, Any]) -> tuple[int, str, bool]:
+        model = request.get("modelId", "")
+        price = price_of(model)
+        if price is None:
+            if self.run.max_model_micros is not None:
+                raise BudgetExhausted()
+            return 0, model, False
+        blocks = [
+            *request.get("system", []),
+            *request.get("toolConfig", {}).get("tools", []),
+            *(b for message in request.get("messages", []) for b in message.get("content", [])),
+        ]
+        long_cache = any(b.get("cachePoint", {}).get("ttl") == "1h" for b in blocks)
+        bound = math.ceil(
+            len(json.dumps(request, ensure_ascii=False, default=str).encode())
+            * max(price.write, 2 * price.input)
+            + int(request.get("inferenceConfig", {}).get("maxTokens", 8000)) * price.output
+        )
+        with self._lock:
+            self.check(MODEL_SECONDS)
+            used = (
+                self.run.model_spent_micros
+                + self.run.model_reserved_micros
+                + self.run.model_unknown_micros
+            )
+            if self.run.max_model_micros is not None and used + bound > self.run.max_model_micros:
+                raise BudgetExhausted()
+            self.run.model_reserved_micros += bound
+            self.store.budget(self.run)
+        return bound, model, long_cache
+
+    def finish_model(self, ticket: tuple[int, str, bool], response: Any | None) -> None:
+        bound, model, long_cache = ticket
+        usage = response.get("usage") if isinstance(response, dict) else None
+        cost = usd(tokens_of(usage), model) if usage else None
+        price = price_of(model)
+        if cost is not None and price is not None and long_cache:
+            long_tokens = (
+                sum(
+                    part.get("inputTokens", 0)
+                    for part in usage["cacheDetails"]
+                    if part.get("ttl") == "1h"
+                )
+                if "cacheDetails" in usage
+                else usage.get("cacheWriteInputTokens", 0)
+            )
+            cost += long_tokens * max(0, 2 * price.input - price.write) / 1_000_000
+        with self._lock:
+            self.run.model_reserved_micros -= bound
+            if cost is None:
+                self.run.model_unknown_micros += bound
+            else:
+                self.run.model_spent_micros += math.ceil(cost * 1_000_000)
+            self.store.budget(self.run)
 
     def check(self, minimum_s: float = 0) -> None:
         # Provider calls use a bounded client. Start none that cannot leave a write margin.

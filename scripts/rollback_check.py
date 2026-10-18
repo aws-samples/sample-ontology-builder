@@ -1331,9 +1331,11 @@ def _write() -> dict[str, Any]:
 
     context_revision = _source_context(artifacts, key)
     identifiers = _identifier_fixture()
+    from evaluation_improvement_rollback_fixture import write as write_improvements
     from project_graph_rollback_fixture import write as write_project_graph
 
     return {
+        "evaluation_improvements": write_improvements(TABLE, artifacts, AT),
         "project_graph": write_project_graph(TABLE, BUCKET, AT, artifacts),
         "expansion": _expansion_fixture(),
         "identifiers": identifiers,
@@ -2930,6 +2932,11 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
             assert read.model_dump().get("review_basis") == data["review_basis"]
         return "prepared review drafts are not exposed as legacy pending changes"
 
+    def improvement_review() -> str:
+        from evaluation_improvement_rollback_fixture import read
+
+        return read(TABLE, BUCKET, written["evaluation_improvements"])
+
     def preserved_failure_proof() -> str:
         from pydantic import ValidationError
 
@@ -2957,6 +2964,11 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ("deleted conversation stays deleted", deleted_conversation),
         ("steward chat + transcript", steward_chat),
         ("change set", change_set),
+        *(
+            [("evaluation improvement drafts", improvement_review)]
+            if written.get("evaluation_improvements")
+            else []
+        ),
         ("remembered exclusion", remembered_rejection),
         *(
             [("private review drafts stay private", private_review)]

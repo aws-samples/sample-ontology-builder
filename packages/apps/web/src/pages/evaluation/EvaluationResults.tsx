@@ -10,17 +10,22 @@ import type { QuestionModel } from '../../lib/questions';
 import { EvaluationAnswerView } from './EvaluationAnswerView';
 import { useRealtimeQuery } from '../../lib/useRealtime';
 import { liveInterval } from '../../lib/realtime';
+import { EvaluationImprovements } from './EvaluationImprovements';
 
 export function EvaluationResults({
   projectId,
   runId,
   models = [],
   canEdit = false,
+  onReference,
+  onRun,
 }: {
   projectId: string;
   runId: string;
   models?: QuestionModel[];
   canEdit?: boolean;
+  onReference?: (id: string) => void;
+  onRun?: (id: string) => void;
 }) {
   const { t } = useTranslation('evaluation');
   const cache = useQueryClient();
@@ -28,6 +33,7 @@ export function EvaluationResults({
   const [filter, setFilter] = useState<EvaluationOutcome>();
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [reason, setReason] = useState('');
+  const [improvements, setImprovements] = useState(false);
   const live = useRealtimeQuery(
     projectId,
     'evaluation',
@@ -75,6 +81,21 @@ export function EvaluationResults({
     ['intended', sum?.intended ?? 0],
     ['unverified', sum?.unverified ?? 0],
   ] as const;
+  if (improvements)
+    return (
+      <section>
+        <Button variant="secondary" onClick={() => setImprovements(false)}>
+          {t('improvements.back')}
+        </Button>
+        <EvaluationImprovements
+          projectId={projectId}
+          runId={runId}
+          canEdit={canEdit}
+          onReference={onReference}
+          onRun={onRun}
+        />
+      </section>
+    );
   return (
     <section className="evaluation-results" aria-label={t('result')}>
       <header>
@@ -96,9 +117,17 @@ export function EvaluationResults({
           </Button>
         )}
       </header>
+      {!['queued', 'running'].includes(run.status) && (
+        <Button variant="secondary" onClick={() => setImprovements(true)}>
+          {t('improvements.title')}
+        </Button>
+      )}
       <p className="field-hint">
         {t('live')} · {run.today}
       </p>
+      {run.runtime?.improvement_data_unfixed && (
+        <p className="field-hint">{t('improvements.liveNotice')}</p>
+      )}
       {(run.error || action.error || intend.error) && (
         <p className="form-error" role="alert">
           {action.error?.message ?? intend.error?.message ?? run.error}

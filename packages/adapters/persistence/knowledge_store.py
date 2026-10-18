@@ -126,6 +126,20 @@ class DynamoKnowledgeRepository:
                         }
                     }
                 )
+            for key, revision in version.evaluation_guards.items():
+                if not key.startswith(("EVALRUN#", "EVALCASE#")):
+                    raise ValueError("Invalid evaluation publication guard")
+                guards.append(
+                    {
+                        "ConditionCheck": {
+                            "TableName": self._table.name,
+                            "Key": {"PK": f"PROJECT#{version.project_id}", "SK": key},
+                            "ConditionExpression": "#revision = :revision",
+                            "ExpressionAttributeNames": {"#revision": "revision"},
+                            "ExpressionAttributeValues": {":revision": revision},
+                        }
+                    }
+                )
             if not guards:
                 self._table.update_item(**update)
             else:

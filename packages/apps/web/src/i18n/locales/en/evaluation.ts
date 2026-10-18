@@ -1,6 +1,86 @@
 import type { Messages } from '../../messages';
 import type ko from '../ko/evaluation';
 export default {
+  improvements: {
+    confirmScope: 'I confirm the scope of adopting this project definition.',
+    retryModel: 'Retry within the limit, including unknown cost',
+    liveComparison: 'Treat live-data score differences as observations only.',
+    liveNotice:
+      'Data is not frozen. Score differences cannot be certified as knowledge improvement.',
+
+    evidence: 'View source evidence',
+    history: 'Decision history',
+    viewValidation: 'View validation results',
+    rebase: 'Review against current knowledge and evaluation',
+    copyIssue: 'Copy improvement note',
+    copied: 'Copied.',
+
+    title: 'Improvement proposals',
+    back: 'Back to results',
+    loading: 'Loading improvement evidence',
+    intro: 'Separate observations from hypotheses and review changes against independent evidence.',
+    split: 'Generation: {{generation}} · Validation: {{holdout}}',
+    budget: 'Model diagnosis limit (USD)',
+    model: 'Run model diagnosis',
+    sourceDraft: 'Draft from documents',
+    modelResult: 'Model hypotheses',
+    observations: 'Observations and questions',
+    missing: 'Original execution evidence is incomplete.',
+    editReference: 'Review or edit reference case',
+    proposals: 'Proposals to review',
+    noProposals: 'No proposals yet. Missing evidence does not justify changing knowledge.',
+    independent: 'Independent document evidence',
+    independentHint:
+      'Reference files cannot be used. Select definitions from currently available documents.',
+    findDocument: 'Find a document by name',
+    chooseDocument: 'Choose an evidence document',
+    saveDraft: 'Save draft',
+    noDefinitions: 'No new definitions on this page.',
+    needsReview: 'Review validation conditions and missing coverage.',
+    reason: 'Decision reason',
+    defer: 'Defer',
+    reject: 'Reject',
+    reopen: 'Reopen',
+    estimate: 'Review validation scope and limits',
+    scan: 'Maximum scan (GiB)',
+    coverage: '{{count}} required validation cases',
+    verify: 'Start this validation',
+    apply: 'Apply validated changes',
+    kind: {
+      knowledge: 'Knowledge',
+      setting: 'Run settings',
+      reference: 'Reference criteria',
+      product: 'Product improvement',
+    },
+    certainty: {
+      confirmed: 'Observed',
+      hypothesis: 'Hypothesis',
+      insufficient_evidence: 'Insufficient evidence',
+    },
+    state: {
+      draft: 'Draft',
+      deferred: 'Deferred',
+      rejected: 'Rejected',
+      verifying: 'Validating',
+      verified: 'Validated',
+      applying: 'Applying',
+      applied: 'Applied',
+    },
+    blockers: {
+      project_term_scope:
+        'This becomes a project-level term. Check service-specific meanings and exceptions.',
+      verification_requires_multiple_runs:
+        'More than 90 cases are required. Larger validation support is needed; required coverage is not reduced.',
+      reference_revision_changed: 'Reference cases changed. Review the new evaluation basis.',
+      execution_evidence_missing: 'Execution evidence is incomplete; application is blocked.',
+      verification_unverified: 'Some checks failed or could not be judged.',
+
+      no_unexposed_holdout: 'Independent validation cases are insufficient.',
+      data_snapshot_unfixed: 'Data is not frozen; the change effect cannot be certified.',
+      regression_unresolved: 'Unresolved regressions remain.',
+      knowledge_or_source_changed: 'Knowledge or source evidence changed.',
+    },
+  },
   maximumLatency: 'Respond within {{ms}} ms',
   exactResult: 'Expected value: {{value}}',
   registration: {

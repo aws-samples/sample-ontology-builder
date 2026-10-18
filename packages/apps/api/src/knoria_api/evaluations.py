@@ -80,6 +80,7 @@ class StartEvaluation(BaseModel):
     today: date | None = None
     case_revisions: dict[Name, int] = Field(default={}, max_length=200)
     max_scan_bytes: int = Field(default=DEFAULT_SCAN_BUDGET, ge=1, le=MAX_SCAN_BUDGET)
+    max_model_usd: float | None = Field(default=None, gt=0, le=250, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def bounded(self) -> Self:
@@ -282,6 +283,10 @@ def get_run(
 def dispatch(
     request: Request, background: BackgroundTasks, store: EvaluationRepository, run: EvaluationRun
 ) -> None:
+    admission = getattr(request.state, "improvement_admission", None)
+    if admission is not None:
+        admission.append(run)
+        return
     runner = request.app.state.question_runner
     if request.app.state.evaluation_start:
         try:
@@ -298,6 +303,7 @@ def dispatch(
             run.project_id,
             run.id,
             request.app.state.evaluation_grader,
+            diagnostic_cleanup=request.app.state.json_manifest_delete,
         )
 
 
@@ -426,12 +432,17 @@ def start_run(
             raise HTTPException(
                 409, "기준 질문이 수정되었습니다. 현재 기준을 확인한 뒤 평가하세요."
             )
-        selected.append(case)
+        held_out: set[str] = getattr(request.state, "improvement_holdout", set())
+        selected.append(
+            case.model_copy(update={"purpose": "generalization"}) if id in held_out else case
+        )
     model = body.model_id or runner.model_id
     candidate_model = body.candidate_model_id or model
     if any(m not in runner.choices for m in (model, candidate_model)):
         raise HTTPException(422, "프로젝트에서 허용한 모델을 선택하세요.")
     fingerprint, runtime = execution_config(runner, settings)
+    if getattr(request.state, "improvement_live", False):
+        runtime["improvement_data_unfixed"] = True
     run = EvaluationRun(
         id=f"eval-{datetime.now(UTC):%Y%m%d%H%M%S}-{uuid4().hex[:12]}",
         project_id=project_id,
@@ -451,6 +462,7 @@ def start_run(
         fingerprint=fingerprint,
         runtime=runtime,
         max_scan_bytes=body.max_scan_bytes,
+        max_model_micros=int(body.max_model_usd * 1_000_000) if body.max_model_usd else None,
     )
     try:
         store.create_run(run)

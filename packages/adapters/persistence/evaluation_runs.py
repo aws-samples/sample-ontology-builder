@@ -156,6 +156,9 @@ class EvaluationRunStorage:
             "scanned_bytes",
             "reserved_bytes",
             "unknown_bytes",
+            "model_spent_micros",
+            "model_reserved_micros",
+            "model_unknown_micros",
         ):
             if name in item:
                 inputs[name] = item[name]
@@ -182,6 +185,7 @@ class EvaluationRunStorage:
                     UpdateExpression=(
                         "SET #s=:s, metadata=:m, summary=:v, revision=:r, lease_token=:empty,"
                         " reserved_bytes=:zero, unknown_bytes=:unknown"
+                        ", model_reserved_micros=:zero, model_unknown_micros=:model_unknown"
                     ),
                     ConditionExpression="#s=:old AND revision=:oldr",
                     ExpressionAttributeNames={"#s": "status"},
@@ -195,6 +199,7 @@ class EvaluationRunStorage:
                         ":empty": "",
                         ":zero": 0,
                         ":unknown": run.unknown_bytes,
+                        ":model_unknown": run.model_unknown_micros,
                     },
                 )
                 self._release(project_id, run_id)
@@ -371,12 +376,17 @@ class EvaluationRunStorage:
         guard = self._owned(run)
         guard["UpdateExpression"] = (
             "SET scanned_bytes=:spent, reserved_bytes=:reserved, unknown_bytes=:unknown"
+            ", model_spent_micros=:model_spent, model_reserved_micros=:model_reserved"
+            ", model_unknown_micros=:model_unknown"
         )
         guard["ExpressionAttributeValues"].update(
             {
                 ":spent": run.scanned_bytes,
                 ":reserved": run.reserved_bytes,
                 ":unknown": run.unknown_bytes,
+                ":model_spent": run.model_spent_micros,
+                ":model_reserved": run.model_reserved_micros,
+                ":model_unknown": run.model_unknown_micros,
             }
         )
         self._transaction([{"Update": guard}])
