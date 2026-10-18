@@ -16,8 +16,13 @@ RUNS_AS = {"ClaudeAgentModel": ("answerer",)}
 
 
 class ClaudeAgentModel:
-    def __init__(self, allowed: tuple[str, ...], client: Any = None) -> None:
+    def __init__(
+        self, allowed: tuple[str, ...], client: Any = None, *, engine: str | None = "agent_chat"
+    ) -> None:
         self.allowed = claude_only(allowed)
+        # What its calls' cost is said under (cost_metrics); None: its client's owner says
+        # it (an evaluation answer counts every call of the answer, said once).
+        self.engine = engine
         self.client = client or model_client(
             Config(
                 connect_timeout=5,
@@ -29,7 +34,9 @@ class ClaudeAgentModel:
 
     def with_language(self, language: ResponseLanguage) -> ClaudeAgentModel:
         return type(self)(
-            self.allowed, client=StreamingResponseLanguageClient(self.client, language)
+            self.allowed,
+            client=StreamingResponseLanguageClient(self.client, language),
+            engine=self.engine,
         )
 
     async def complete(
@@ -52,7 +59,8 @@ class ClaudeAgentModel:
             },
         )
         tokens = tokens_of(response.get("usage", {}))
-        spent(tokens, model_id, "agent_chat")
+        if self.engine is not None:
+            spent(tokens, model_id, self.engine)
         return ModelReply(
             content=response["output"]["message"]["content"],
             input_tokens=tokens["input"] + tokens["cached"] + tokens["written"],
