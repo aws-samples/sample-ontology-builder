@@ -58,6 +58,17 @@ def test_an_editor_renames_a_project_and_a_viewer_cannot(client, as_user):
     assert client.get("/projects", headers=as_user("alice")).json()["projects"] == [renamed]
     refused = client.patch(f"/projects/{project['id']}", json={"name": "b"}, headers=as_user("bob"))
     assert refused.status_code == 403
+    # A rename that leaves the description out keeps it; an empty one clears it.
+    kept = client.patch(
+        f"/projects/{project['id']}", json={"name": "새 이름"}, headers=as_user("alice")
+    ).json()
+    assert (kept["name"], kept["description"]) == ("새 이름", "게임사 DW")
+    cleared = client.patch(
+        f"/projects/{project['id']}",
+        json={"name": "새 이름", "description": ""},
+        headers=as_user("alice"),
+    ).json()
+    assert cleared["description"] == ""
 
 
 def test_a_new_project_is_in_every_language_unless_it_says(client, as_user):

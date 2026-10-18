@@ -16,7 +16,8 @@ export type Project = {
 
 export type ProjectInput = {
   name: string;
-  description: string;
+  /** Left out: a new project's is empty; an edit keeps it. */
+  description?: string | null;
   /** Left out: a new project's are every language; an edit keeps them. */
   knowledge_languages?: KnowledgeLanguage[] | null;
 };
