@@ -691,6 +691,13 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
                 p for p in snapshot.definition_pairs if set(p.metrics) <= {m.id for m in metrics}
             ],
             "terms": terms,
+            # A family combined only where every member and its identity key is seen: one
+            # a member of which is kept from them is another family to them (and asked).
+            "partitioned_families": [
+                p
+                for p in snapshot.partitioned_families
+                if all(ok(member, p.key) for member in p.members)
+            ],
             "edits": [],
             "reference_reviews": [],
             "table_aliases": {

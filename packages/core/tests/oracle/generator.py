@@ -21,6 +21,7 @@ from core.analysis.interpret import Filter
 from core.knowledge.model import (
     CodeSet,
     ColumnKnowledge,
+    FamilyPartition,
     JoinKnowledge,
     KnowledgeSnapshot,
     MetricKnowledge,
@@ -2060,6 +2061,8 @@ def targeted_example(c: Chooser, *targets: tuple[str, str, str, str]) -> Example
         return joined_day_example(c, kind, shape)
     if field == "top_share":
         return top_share_example(c, kind=kind)
+    if field == "family.combined":
+        return partitioned_example(c, shape)
     form = {"timestamp": "timestamp", "date": "date"}.get(kind)
     if kind == "text_date":
         form = c.pick(["iso", "compact"])
@@ -2457,6 +2460,84 @@ def _unkeyed_members(w: World) -> World:
     w.snapshot = w.snapshot.model_copy(update={"tables": tables})
     w.features.add("own_counted")
     return w
+
+
+# 정의 표 family.combined: the purchases cut in two copies of one table, a family a person
+# confirmed is one population in parts. The shapes a combined read is drawn in.
+PAY_COPY = "o.pay_b"
+COMBINED_SHAPES = ("single", "derived", "across", "rows_in")
+
+
+def split_pay(c: Chooser, w: World) -> World:
+    """`w` with its purchases cut in two tables of one shape: each player's rows in one of
+    them (a row of no player in either), the same columns, partitions and joins, and the
+    family confirmed partitioned with a measurement saying so. Read combined, the rows are
+    the purchases as drawn: whatever the spec asks of them, the same answer."""
+    pay = w.snapshot.table(PAY)
+    copy = pay.model_copy(update={"id": PAY_COPY, "name": "pay_b"})
+    players = sorted({r[1] for r in w.rows[PAY] if r[1] is not None})
+    there = {p for p in players if c.chance(0.5)}
+    moved = [r[1] in there or (r[1] is None and c.chance(0.5)) for r in w.rows[PAY]]
+    w.rows[PAY_COPY] = [r for r, m in zip(w.rows[PAY], moved, strict=True) if m]
+    w.rows[PAY] = [r for r, m in zip(w.rows[PAY], moved, strict=True) if not m]
+    joins = [
+        *w.snapshot.joins,
+        *(
+            j.model_copy(update={"id": f"{PAY_COPY}->{j.parent_table}", "child_table": PAY_COPY})
+            for j in w.snapshot.joins
+            if j.child_table == PAY
+        ),
+    ]
+    measured = FamilyPartition(
+        members=[PAY, PAY_COPY],
+        key="player_id",
+        held={PAY: 30, PAY_COPY: 30},
+        shared=0,
+        run="oracle",
+    )
+    w.snapshot = w.snapshot.model_copy(
+        update={
+            "tables": [*w.snapshot.tables, copy],
+            "joins": joins,
+            "partitioned_families": [measured],
+        }
+    )
+    w.features.add("family.combined")
+    return w
+
+
+def partitioned_example(c: Chooser, shape: str | None = None) -> Example:
+    """A spec of `shape` (one of COMBINED_SHAPES, else any) reading the purchases, asked
+    combined over the purchases cut in two (split_pay)."""
+    w = world(c)
+    for _ in range(8):
+        if shape == "rows_in":
+            drawn = ranged_example(c, w=w)
+        elif shape is not None:
+            drawn = _shape_base(c, w, shape)
+        else:
+            drawn = example(c, w=w)
+        if PAY in drawn.spec.model_dump_json():
+            break
+    spec = drawn.spec
+    if shape == "derived" and spec.measures and not spec.over and not spec.funnel:
+        spec = spec.model_copy(
+            update={
+                "measures": [*spec.measures, Measure(label="d", derive=Derived(op="share", of=0))]
+            }
+        )
+    elif shape == "across" and spec.measures and not spec.over and not spec.funnel:
+        shared = [d for d in spec.dimensions if d.table == PLAYERS or d.time_grain]
+        spec = spec.model_copy(
+            update={
+                "measures": [*spec.measures, Measure(table=LOGINS, aggregation="count", label="x")],
+                "dimensions": shared,
+            }
+        )
+    w = split_pay(c, drawn.world)
+    combined = [PAY] if PAY in spec.model_dump_json() else []
+    feats = drawn.features | {"family.combined"}
+    return Example(w, spec.model_copy(update={"combined": combined}), feats)
 
 
 def own_retention_example(

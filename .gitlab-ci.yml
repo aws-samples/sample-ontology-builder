@@ -248,7 +248,7 @@ mutation:
           - lower_nodes # ~8 h
           - render,lower_calendar # ~8 h
           # ~7 h
-          - lower,lower_values,__init__,lower_figures,lower_rows,rewrite,funnel,lower_relations,nodes,periods,top_share,lower_shares,errors,bound,crash
+          - lower,lower_values,__init__,lower_figures,lower_rows,rewrite,funnel,lower_relations,nodes,periods,top_share,lower_shares,errors,bound,crash,combined
   script:
     - nproc
     - mise run ci-setup-python

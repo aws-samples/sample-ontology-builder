@@ -22,6 +22,7 @@ from core.knowledge.model import (
     STORED,
     ColumnKnowledge,
     Concept,
+    FamilyPartition,
     KnowledgeSnapshot,
     Language,
     MetricComputation,
@@ -266,6 +267,19 @@ class DefinitionUndecide(BaseModel):
     metrics: tuple[str, str]
 
 
+class FamilyPartitioned(BaseModel):
+    """Whether a family's members (labels.table_families, every one of its table ids) are
+    disjoint parts of one population: a person's confirmation (`partitioned`) of what was
+    measured (`measured`: knowledge/partitions.py, the proposal the review showed), or its
+    undoing. Confirmed, a question naming no member reads them all combined (정의 표
+    family.combined); undone, it is asked which, as before."""
+
+    kind: Literal["family.partitioned"] = "family.partitioned"
+    members: list[str] = Field(min_length=2, description="the family's table ids, all of them")
+    partitioned: bool = True
+    measured: FamilyPartition | None = None
+
+
 class CodeSetDetach(BaseModel):
     kind: Literal["code_set.detach"] = "code_set.detach"
     code_set: str
@@ -296,6 +310,42 @@ class FormSet(BaseModel):
 
 
 Change = Annotated[
+    TableUpdate
+    | ColumnUpdate
+    | ExclusionSet
+    | ExclusionReject
+    | MetricUpdate
+    | MetricAdd
+    | MetricRemove
+    | ProposalAccept
+    | ProposalReject
+    | TermAdd
+    | TermUpdate
+    | TermRemove
+    | JoinRemove
+    | ConceptUpdate
+    | ConceptAdd
+    | ConceptRemove
+    | ConceptMerge
+    | ConceptBind
+    | ConceptUnbind
+    | RelationTypeAdd
+    | RelationTypeRemove
+    | CodeSetAttach
+    | CodeSetDetach
+    | RowIdentityAdd
+    | RowIdentityRemove
+    | DefinitionDecide
+    | DefinitionUndecide
+    | FamilyPartitioned
+    | FormSet,
+    Field(discriminator="kind"),
+]
+
+# What a model (the steward) may propose: every kind but a family confirmed partitioned,
+# which only a measurement of its keys proposes (knowledge/partitions.py) and only a person
+# confirms; its schema is the steward's tool's, unchanged by that kind.
+ModelChange = Annotated[
     TableUpdate
     | ColumnUpdate
     | ExclusionSet
@@ -531,7 +581,16 @@ def default_scope_problems(snapshot: KnowledgeSnapshot) -> list[str]:
             )
             continue
         claimed[reached.pop()].append(term.term)
+    from core.knowledge.partitions import confirmed
+
+    combined = {tuple(sorted(f)) for f in confirmed(snapshot).values()}
     for family, terms in sorted(claimed.items()):
+        if family in combined:
+            problems.append(
+                f"[term.default_scope_partitioned] {', '.join(sorted(terms))}: "
+                f"같은 묶음({', '.join(family)})은 합쳐 읽도록 확인되어 기본 범위를 둘 수 "
+                "없습니다."
+            )
         if len(terms) > 1:
             problems.append(
                 f"[term.default_scope_taken] {', '.join(sorted(terms))}: "
@@ -842,6 +901,8 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                     update={"row_identities": kept, "proposed_row_identities": proposals}
                 ),
             )
+        case FamilyPartitioned():
+            return _family_partitioned(snapshot, change)
         case DefinitionDecide() | DefinitionUndecide():
             pairs = list(snapshot.definition_pairs)
             at = next((i for i, p in enumerate(pairs) if p.metrics == tuple(change.metrics)), None)
@@ -981,6 +1042,24 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
     raise EditError(f"알 수 없는 변경 {change}")
 
 
+def _family_partitioned(
+    snapshot: KnowledgeSnapshot, change: FamilyPartitioned
+) -> KnowledgeSnapshot:
+    """The family confirmed partitioned with the measurement it was confirmed on, or undone."""
+    from core.knowledge.partitions import partition_problems
+
+    members = sorted(change.members)
+    kept = [p for p in snapshot.partitioned_families if sorted(p.members) != members]
+    if not change.partitioned:
+        if len(kept) == len(snapshot.partitioned_families):
+            raise EditError(f"{', '.join(members)}: 합쳐 읽도록 확인된 묶음이 아닙니다")
+        return snapshot.model_copy(update={"partitioned_families": kept})
+    if problems := partition_problems(snapshot, members, change.measured):
+        raise EditError(" ".join(problems))
+    assert change.measured is not None
+    return snapshot.model_copy(update={"partitioned_families": [*kept, change.measured]})
+
+
 def _form_set(snapshot: KnowledgeSnapshot, change: FormSet) -> KnowledgeSnapshot:
     """The item's form in the change's language, as the person wrote it (forms.edited)."""
     if change.lang == snapshot.base_language:
@@ -1055,6 +1134,7 @@ _REPLAYED = {
     "row_identity.remove",
     "definition.decide",
     "definition.undecide",
+    "family.partitioned",
 }
 
 

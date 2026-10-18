@@ -247,6 +247,16 @@ KO = {
         "질문이 {others} 중 어느 것인지 말하지 않아, 기본으로 정해 둔 {table} 기준으로 "
         "답했습니다(용어 '{term}')."
     ),
+    # 정의 표 family.combined: a family a person confirmed is one population in parts.
+    "table.combined": (
+        "같은 모집단을 나눈 테이블 {n}개({tables})의 행을 합쳐 셌습니다. 하나만 보려면 질문에 "
+        "그 이름을 넣어 주세요."
+    ),
+    "table.combined_days": "합친 테이블의 마지막 날이 다릅니다: {days}.",
+    "table.partition_part": (
+        "{table}은(는) 같은 모집단을 나눈 테이블 중 하나라, 이 답은 그 일부만 셉니다. "
+        "{others}의 행과 합쳐 세는 답이 필요합니다. 하나만 보려면 질문에 그 이름을 넣어 주세요."
+    ),
     # Two definitions of one figure (knowledge/definitions.py): the other one named, never
     # its value (no second query).
     "figure.other_definition": (

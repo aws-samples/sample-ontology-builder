@@ -2091,6 +2091,7 @@ def interpret(
     """The spec's answer by definition, or Undefined. `readings`: diagnosis only (above).
     A gap over rows of one subject at one moment is read in both orders: either answer.
     `shown`: as the answer shows it (D22's keys in two columns), not as rows read on."""
+    snapshot, rows = _combined(snapshot, spec, rows)
     answer = _interpret(snapshot, spec, rows, readings)
     gaps = any(m.gap for m in [*spec.measures, *(spec.over.measures if spec.over else [])])
     if gaps and "gap_ties_reversed" not in readings:
@@ -2098,6 +2099,71 @@ def interpret(
         if other.rows != answer.rows:
             answer = replace(answer, either=[_shown(other) if shown else other])
     return _shown(answer) if shown else answer
+
+
+def _combined(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, rows: dict[str, list[tuple]]
+) -> tuple[KnowledgeSnapshot, dict[str, list[tuple]]]:
+    """정의 표 family.combined: a table the spec reads combined is the rows of every member
+    of the family a person confirmed it is one population in parts, as its own columns
+    hold them (each member's row read by the column's name), whatever reads the table. Its
+    days are the members' together: the first any holds to the newest any holds. Members
+    whose columns are not the same, or a table of no confirmed family: undefined."""
+    if not spec.combined:
+        return snapshot, rows
+    tables = {t.id: t for t in snapshot.tables}
+    rows = dict(rows)
+    widened = []
+    for table_id in dict.fromkeys(spec.combined):
+        family = next(
+            (p.members for p in snapshot.partitioned_families if table_id in p.members), None
+        )
+        if family is None or any(m not in tables for m in family):
+            raise Undefined("family.not_partitioned", table_id)
+        own = tables[table_id]
+        names = [c.name for c in own.columns]
+        for m in family:
+            if sorted((c.name, c.type) for c in tables[m].columns) != sorted(
+                (c.name, c.type) for c in own.columns
+            ):
+                raise Undefined("family.columns_differ", m)
+        together: list[tuple] = []
+        for m in family:
+            at = [[c.name for c in tables[m].columns].index(n) for n in names]
+            together += [tuple(r[i] for i in at) for r in rows.get(m, [])]
+        rows[table_id] = together
+        members = [tables[m] for m in family]
+
+        def newest(values: list[str | None]) -> str | None:
+            return max(values) if all(values) else None  # type: ignore[type-var]
+
+        def first(values: list[str | None]) -> str | None:
+            return min(values) if all(values) else None  # type: ignore[type-var]
+
+        latest = {
+            k: v
+            for k in own.latest_partition
+            if (v := newest([t.latest_partition.get(k) for t in members]))
+        }
+        earliest = {
+            k: v
+            for k in own.earliest_partition
+            if (v := first([t.earliest_partition.get(k) for t in members]))
+        }
+        widened.append(
+            own.model_copy(
+                update={
+                    "latest_partition": latest,
+                    "earliest_partition": earliest,
+                    "newest_date": newest([t.newest_date for t in members]),
+                    "earliest_date": first([t.earliest_date for t in members]),
+                }
+            )
+        )
+    by_id = {t.id: t for t in widened}
+    return snapshot.model_copy(
+        update={"tables": [by_id.get(t.id, t) for t in snapshot.tables]}
+    ), rows
 
 
 def _key_day(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:

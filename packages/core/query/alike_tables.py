@@ -20,6 +20,14 @@ member is answered from it, whichever the model read; one naming none is answere
 the family's default (a person's term, default_scope), said; with no default it is
 asked back, the members its options. Never one picked silently, never all summed: a
 spec reading several on purpose is answered as it asks.
+
+A family a person confirmed is one population in parts (knowledge/partitions.py: region
+copies holding different customers, a table a year) is the exception to "never all
+summed": a question naming no member means them all, so its spec reads the member with
+the others combined (QuerySpec.combined, 정의 표 family.combined), said by the plan
+(table.combined), and is never asked which. One naming a member reads that one. An
+answer another path gave that read one member of it for a question naming none is a
+part of the figure asked: refused (table.partition_part), never asked back.
 """
 
 import json
@@ -33,6 +41,7 @@ from pydantic import BaseModel
 
 from core.knowledge.labels import alike_groups, name_words, note_names, table_families
 from core.knowledge.model import KnowledgeSnapshot, TermRef
+from core.knowledge.partitions import confirmed
 from core.query.execution_policy import policy
 from core.query.notes import Note, note
 from core.query.spec import Clarification, DatePoint, During, Option, QuerySpec, RowsIn, Window
@@ -388,7 +397,8 @@ def alike_tables(
     said: list[Note] = []
     for table_id in _read(snapshot, spec):
         group = groups.get(table_id)
-        if group is None:
+        if group is None or table_id in spec.combined:
+            # Read combined with its family: the plan says so (table.combined).
             continue
         others = [t.id for t in group if t.id != table_id]
         if _picked(snapshot, [t.id for t in group], words, termed, original=question or "") == [
@@ -559,6 +569,7 @@ def family_choice(
     termed = _termed(snapshot, spec)
     refs = named_values(snapshot, words, spec, question or "")
     defaults = _defaults(snapshot)
+    partitioned = confirmed(snapshot)
     shown = note_names(snapshot)
     for table_id in _read(snapshot, spec, scope_refs=policy().flow):
         family = families.get(table_id)
@@ -651,6 +662,11 @@ def family_choice(
             target = EACH + ",".join(ids)
         if target is None and not picked:
             target = _chosen_of(ids, chosen)
+        if target is None and not picked and table_id in partitioned:
+            # One population in parts, no part named: all of them, combined.
+            if table_id not in spec.combined:
+                spec = spec.model_copy(update={"combined": [*spec.combined, table_id]})
+            continue
         if target is not None and target.startswith(EACH):
             # Every member apart, as the person picked: a figure per member, labelled.
             apart = _each_spec(snapshot, spec, table_id, ids, shown)
@@ -703,6 +719,7 @@ def family_gate(
     }
     refs = named_values(snapshot, words, original=question)
     defaults = _defaults(snapshot)
+    partitioned = confirmed(snapshot)
     shown = note_names(snapshot)
     said: Note | None = None
     for table_id in sorted(tables):
@@ -772,6 +789,15 @@ def family_gate(
             # character table to that game's user master, for its rules): they decided it.
             # One joining several members (a fact across games) decides nothing.
             continue
+        if not picked and table_id in partitioned:
+            # A part of one population read for a question naming none: not the figure
+            # asked, and not a choice to ask back (their rows together are).
+            parts = [i for i in partitioned[table_id] if i not in tables]
+            return None, note(
+                "table.partition_part",
+                table=shown[table_id],
+                others=", ".join(shown[o] for o in parts),
+            )
         if not picked and defaults.get(table_id, ("", ""))[0] == table_id:
             said = note(
                 "table.default_scope",
