@@ -289,3 +289,26 @@ def test_a_batch_cut_off_at_the_output_limit_says_so_and_a_batch_is_small(servic
     desk = Desk(services, services.sessions.get("p", session.id), task, {})
     with pytest.raises(ValueError, match="8개 이하"):
         desk._propose([None] * (PROPOSE_AT_ONCE + 1))  # type: ignore[list-item]
+
+
+def test_a_running_turn_keeps_its_lease_so_a_long_model_call_does_not_lose_its_drafts(services):
+    """held() renews the lease of the turn that owns the session once half of it is gone;
+    the caller's copy follows the new revision, so the turn's later writes still match."""
+    from datetime import timedelta
+
+    from application.knowledge.evaluation_import_service import LEASE
+
+    session = services.create("p", "alice")
+    task = services.begin(session, "thinking")
+    stored = services.sessions.get("p", session.id)
+    stored.lease_until = datetime.now(UTC) + timedelta(seconds=30)
+    services.write(stored)
+    session.revision, session.lease_until = stored.revision, stored.lease_until
+
+    services.held(session, task)
+
+    renewed = services.sessions.get("p", session.id)
+    assert renewed.lease_until > datetime.now(UTC) + LEASE - timedelta(seconds=5)
+    assert (session.revision, session.lease_until) == (renewed.revision, renewed.lease_until)
+    services.held(session, task)  # the caller's copy still owns it
+    assert services.sessions.get("p", session.id).status == "thinking"

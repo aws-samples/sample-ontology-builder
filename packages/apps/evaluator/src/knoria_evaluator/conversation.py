@@ -98,6 +98,11 @@ async def turn(
         context = {
             "conversation_history": history,
             "draft_count": len(session.drafts),
+            # Rows already drafted: a continued turn reads on from the first one missing
+            # instead of the whole file again.
+            "drafted_locations": sorted(
+                {d.source_location for d in session.drafts if d.source_location}
+            )[:400],
             "files": [
                 {
                     "id": s.file_id,
