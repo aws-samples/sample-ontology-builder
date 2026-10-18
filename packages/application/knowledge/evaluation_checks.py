@@ -22,7 +22,12 @@ def text_parts(answer: Answer) -> Iterator[str]:
     """Deterministic inclusion checks visit every returned cell, not the screen preview."""
     yield answer.message
     yield answer.reason_shown
-    if answer.clarification:
+    # A question asked back is usually also the answer's message (core.query.answer):
+    # the person sees it once, and so does the grader.
+    if answer.clarification and answer.clarification.question.strip() not in {
+        answer.message.strip(),
+        answer.reason_shown.strip(),
+    }:
         yield answer.clarification.question
     yield from answer.columns
     for row in answer.rows:

@@ -167,3 +167,20 @@ def test_sql_comparison_allows_a_fixed_date_column_omitted_from_the_answer():
     )
     expected = QueryResult(["day", "revenue"], [["2026-08-01", "12"]], 0, types=("date", "bigint"))
     assert check_answer(check, "", answer(), 0, lambda _: expected).verdict == "passed"
+
+
+def test_a_question_asked_back_is_graded_once():
+    from application.knowledge.evaluation_checks import text_of
+    from core.query.spec import Clarification
+
+    asked = "어느 지역의 상점으로 볼까요?"
+    found = Answer(
+        question="상점 수",
+        status="needs_clarification",
+        knowledge_version=1,
+        message=asked,
+        clarification=Clarification(kind="choice", term="상점", question=asked),
+    )
+    assert text_of(found).count(asked) == 1
+    other = found.model_copy(update={"message": "상점이 두 지역에 있습니다."})
+    assert text_of(other).count(asked) == 1 and "두 지역" in text_of(other)
