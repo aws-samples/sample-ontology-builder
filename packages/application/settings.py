@@ -53,6 +53,8 @@ class Settings(BaseSettings):
     cognito_client_id: str = ""
     # Empty means in-memory storage, for local development and tests.
     table_name: str = ""
+    # Enable only after the compatibility reader has been deployed to every writer/reader.
+    source_manifest_writes: bool = False
     # Notifications can be rolled back independently of job/snapshot storage.
     realtime: bool = False
     realtime_url: str = ""
