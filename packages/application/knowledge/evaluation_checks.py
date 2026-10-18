@@ -1,7 +1,9 @@
 """Checks on the full answer, before results are reduced to a preview."""
 
 import json
+import re
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
 from application.knowledge.evaluation_models import (
@@ -18,32 +20,174 @@ from core.query.evaluate import read_only_tables
 Judge = Callable[[EvaluationCheck, str, Answer], tuple[float, str]]
 
 
-def text_parts(answer: Answer) -> Iterator[str]:
-    """Deterministic inclusion checks visit every returned cell, not the screen preview."""
-    yield answer.message
-    yield answer.reason_shown
-    # A question asked back is usually also the answer's message (core.query.answer):
-    # the person sees it once, and so does the grader.
+def _said(answer: Answer) -> list[str]:
+    """The answer's words: its message, its reason, and a question it asks back. That
+    question is usually also its message (core.query.answer): the person sees it once,
+    and so does the grader."""
+    said = [answer.message, answer.reason_shown]
     if answer.clarification and answer.clarification.question.strip() not in {
         answer.message.strip(),
         answer.reason_shown.strip(),
     }:
-        yield answer.clarification.question
+        said.append(answer.clarification.question)
+    return said
+
+
+def text_parts(answer: Answer) -> Iterator[str]:
+    """Deterministic inclusion checks visit every returned cell, not the screen preview."""
+    yield from _said(answer)
     yield from answer.columns
     for row in answer.rows:
         yield from (str(cell) for cell in row if cell is not None)
 
 
-def text_of(answer: Answer) -> str:
-    """Bound the grader's data, refusing to silently grade a clipped response."""
-    parts = []
+# What one grade may read of a response: each part, and all of them. A response within
+# them is sent whole; a longer one as a bounded view that says what it left out.
+PART_LIMIT = 4000
+TOTAL_LIMIT = 24_000
+# A long text keeps its head and tail, and the numbers of the middle between them.
+_HEAD, _TAIL, _MIDDLE_NUMBERS = 2400, 1200, 800
+_CELL_LIMIT = 500
+# No view is longer, whatever its fixed parts: a grade's cost stays bounded.
+HARD_LIMIT = TOTAL_LIMIT + PART_LIMIT
+_NUMBER = re.compile(r"\d[\d,.:/-]*\d|\d")
+_WORD = re.compile(r"\w{3,}")
+
+
+@dataclass(frozen=True)
+class GraderView:
+    """The response as the grader reads it; `omitted`, what of it the grader was not
+    shown ("" when nothing: the response is whole)."""
+
+    text: str
+    omitted: str = ""
+
+
+def _fits(parts: list[str]) -> bool:
     size = 0
-    for part in text_parts(answer):
-        if len(part) > 4000 or size + len(part) > 24_000:
-            raise ValueError("답변이 판정 모델의 확인 범위를 넘었습니다. 기준을 나누어 주세요.")
-        parts.append(part)
+    for part in parts:
+        if len(part) > PART_LIMIT or size + len(part) > TOTAL_LIMIT:
+            return False
         size += len(part) + 1
-    return json.dumps({"status": answer.status, "content": parts}, ensure_ascii=False)
+    return True
+
+
+def _numbers(text: str) -> list[str]:
+    return list(dict.fromkeys(_NUMBER.findall(text)))
+
+
+def _shortened(text: str) -> tuple[str, int, list[str]]:
+    """`text` within PART_LIMIT: its head and tail, the characters left out between them,
+    and the numbers those held (bounded)."""
+    if len(text) <= PART_LIMIT:
+        return text, 0, []
+    middle = text[_HEAD : len(text) - _TAIL]
+    kept: list[str] = []
+    size = 0
+    for number in _numbers(middle):
+        if size + len(number) + 2 > _MIDDLE_NUMBERS:
+            break
+        kept.append(number)
+        size += len(number) + 2
+    return f"{text[:_HEAD]} […] {text[len(text) - _TAIL :]}", len(middle), kept
+
+
+def _focus(reference: str) -> set[str]:
+    """What of a reference or criterion a table row may hold: its numbers (also without
+    thousands separators) and its words."""
+    numbers = _numbers(reference)
+    return (
+        set(numbers)
+        | {n.replace(",", "") for n in numbers}
+        | {w.casefold() for w in _WORD.findall(reference)}
+    )
+
+
+def grader_view(answer: Answer, focus: str = "") -> GraderView:
+    """The response for the grader, bounded by PART_LIMIT and TOTAL_LIMIT. Over them it is
+    a view: each long text's head and tail with the numbers between them, the table's rows
+    that hold the reference's numbers and words first, then its first and last rows; and a
+    note of everything left out, which the grader is given with it. Never a clipped
+    response passed off as whole."""
+    parts = list(text_parts(answer))
+    if _fits(parts):
+        return GraderView(
+            json.dumps({"status": answer.status, "content": parts}, ensure_ascii=False)
+        )
+    left_out: list[str] = []
+    content: list[str] = []
+    middle_numbers: list[str] = []
+    for text in _said(answer):
+        short, cut, numbers = _shortened(text)
+        content.append(short)
+        middle_numbers.extend(numbers)
+        if cut:
+            left_out.append(f"{len(text):,}자 글의 가운데 {cut:,}자")
+    columns: list[str] = []
+    for column in answer.columns:
+        if sum(len(c) + 3 for c in columns) + len(column[:200]) > PART_LIMIT:
+            break
+        columns.append(column[:200])
+    if len(columns) < len(answer.columns):
+        left_out.append(f"열 {len(answer.columns):,}개 중 {len(answer.columns) - len(columns):,}개")
+
+    def cells(row: list[object]) -> tuple[list[str | None], int]:
+        shown: list[str | None] = []
+        clipped = 0
+        for cell in row[: len(columns)]:
+            text = None if cell is None else str(cell)
+            if text is not None and len(text) > _CELL_LIMIT:
+                clipped += 1
+                text = text[:_CELL_LIMIT] + "[…]"
+            shown.append(text)
+        return shown, clipped
+
+    view: dict[str, object] = {
+        "status": answer.status,
+        "content": content,
+        "numbers_in_omitted_text": middle_numbers,
+        "columns": columns,
+        "total_rows": len(answer.rows),
+    }
+    budget = TOTAL_LIMIT - len(json.dumps(view, ensure_ascii=False))
+    # Rows holding what the reference says first, most of it first; then the first and
+    # last rows, alternately: the order a grader most needs them in, all kept in row order.
+    wanted = _focus(focus)
+
+    def matches(row: list[object]) -> int:
+        cells = [str(c) for c in row if c is not None]
+        held = _focus(" ".join(cells)) | {c.casefold() for c in cells}
+        return len(wanted & held)
+
+    count = len(answer.rows)
+    hits = {i: n for i in range(count) if wanted and (n := matches(answer.rows[i]))}
+    scored = sorted(hits, key=lambda i: -hits[i])
+    ends = [i for pair in zip(range(count), range(count - 1, -1, -1), strict=True) for i in pair]
+    chosen: dict[int, list[str | None]] = {}
+    clipped_cells = 0
+    for index in dict.fromkeys([*scored, *ends]):
+        row, clipped = cells(answer.rows[index])
+        size = len(json.dumps({"row": index + 1, "cells": row}, ensure_ascii=False)) + 2
+        if size > budget:
+            continue
+        chosen[index] = row
+        clipped_cells += clipped
+        budget -= size
+    if len(chosen) < count:
+        left_out.append(f"결과 {count:,}행 중 {count - len(chosen):,}행")
+    if clipped_cells:
+        left_out.append(f"{_CELL_LIMIT}자를 넘는 칸 {clipped_cells:,}개의 뒷부분")
+    view["rows"] = [{"row": i + 1, "cells": chosen[i]} for i in sorted(chosen)]
+    omitted = "; ".join(left_out)
+    if omitted:
+        view["omitted"] = (
+            f"응답이 판정 입력 한도보다 길어 줄였습니다. 생략: {omitted}. "
+            "생략된 부분의 내용은 보이지 않습니다."
+        )
+    text = json.dumps(view, ensure_ascii=False)
+    if len(text) > HARD_LIMIT:
+        raise ValueError("답변이 판정 모델의 확인 범위를 넘었습니다. 기준을 나누어 주세요.")
+    return GraderView(text, omitted)
 
 
 def overall(results: list[CheckResult], status: str = "answered") -> Verdict:

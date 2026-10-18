@@ -170,7 +170,7 @@ def test_sql_comparison_allows_a_fixed_date_column_omitted_from_the_answer():
 
 
 def test_a_question_asked_back_is_graded_once():
-    from application.knowledge.evaluation_checks import text_of
+    from application.knowledge.evaluation_checks import grader_view
     from core.query.spec import Clarification
 
     asked = "어느 지역의 상점으로 볼까요?"
@@ -181,6 +181,57 @@ def test_a_question_asked_back_is_graded_once():
         message=asked,
         clarification=Clarification(kind="choice", term="상점", question=asked),
     )
-    assert text_of(found).count(asked) == 1
+    assert grader_view(found).text.count(asked) == 1
     other = found.model_copy(update={"message": "상점이 두 지역에 있습니다."})
-    assert text_of(other).count(asked) == 1 and "두 지역" in text_of(other)
+    shown = grader_view(other).text
+    assert shown.count(asked) == 1 and "두 지역" in shown
+
+
+def test_a_long_correct_answer_is_graded_on_a_bounded_view_that_says_what_it_left_out():
+    import json
+
+    from application.knowledge.evaluation_checks import HARD_LIMIT, grader_view
+
+    rows = [[f"상점-{i:04d}", str(1000 + i)] for i in range(3000)]
+    rows[1700] = ["상점-1700", "19141"]
+    long = "요약 " + "설명 " * 3000 + "맺음말 합계 88,123"
+    found = Answer(
+        question="상점별 매출",
+        status="answered",
+        knowledge_version=1,
+        message=long,
+        columns=["shop", "revenue"],
+        rows=rows,
+    )
+    view = grader_view(found, "상점-1700의 매출은 19,141입니다.")
+    assert len(view.text) <= HARD_LIMIT
+    shown = json.loads(view.text)
+    kept = {r["row"]: r["cells"] for r in shown["rows"]}
+    # The row the reference names, the first and the last rows, and the text's ends.
+    assert kept[1701] == ["상점-1700", "19141"] and 1 in kept and 3000 in kept
+    assert shown["content"][0].startswith("요약") and "88,123" in shown["content"][0]
+    assert shown["total_rows"] == 3000
+    # What was left out is said to the grader and to whoever reads the verdict.
+    assert view.omitted and shown["omitted"].count("행") >= 1
+    assert f"결과 3,000행 중 {3000 - len(kept):,}행" in view.omitted
+
+
+def test_a_response_within_the_bound_is_sent_whole_and_unmarked():
+    from application.knowledge.evaluation_checks import grader_view
+
+    view = grader_view(answer([["12"], ["15"]]), "12")
+    assert view.omitted == "" and "omitted" not in view.text
+
+
+def test_numbers_from_the_omitted_middle_of_a_long_text_are_kept():
+    import json
+
+    from application.knowledge.evaluation_checks import grader_view
+
+    middle = "가" * 3000 + " 7,461 " + "나" * 3000
+    view = grader_view(
+        Answer(question="q", status="answered", knowledge_version=1, message=middle), "7,461"
+    )
+    shown = json.loads(view.text)
+    assert "7,461" not in shown["content"][0] and "7,461" in shown["numbers_in_omitted_text"]
+    assert "가운데" in view.omitted
