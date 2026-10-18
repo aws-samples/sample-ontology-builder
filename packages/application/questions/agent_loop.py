@@ -266,9 +266,11 @@ class AgentLoop:
         tools: AgentTools,
         changed: Callable[[AgentTurn], Awaitable[None]] | None = None,
         validate_sources: Callable[[AgentTurn], Awaitable[None]] | None = None,
+        record_trace: Callable[[Any], None] | None = None,
     ) -> None:
         self.service, self.model, self.tools, self.changed = service, model, tools, changed
         self.validate_sources = validate_sources
+        self.record_trace = record_trace
 
     async def checkpoint(self, turn: AgentTurn) -> None:
         await asyncio.to_thread(self.service.save, turn)
@@ -304,13 +306,16 @@ class AgentLoop:
         model = self.model
         if turn.response_language is not None and isinstance(model, LocalizedAgentModel):
             model = model.with_language(turn.response_language)
-        if isinstance(model, StreamingAgentModel):
-            return await model.stream(
-                turn.model_id, turn.messages, schemas, turn.limits.output_tokens, text
+        from core.query.execution_trace import span
+
+        with span("agent.model", call=turn.model_calls + 1):
+            if isinstance(model, StreamingAgentModel):
+                return await model.stream(
+                    turn.model_id, turn.messages, schemas, turn.limits.output_tokens, text
+                )
+            return await model.complete(
+                turn.model_id, turn.messages, schemas, turn.limits.output_tokens
             )
-        return await model.complete(
-            turn.model_id, turn.messages, schemas, turn.limits.output_tokens
-        )
 
     async def check(self, turn: AgentTurn) -> None:
         latest = await asyncio.to_thread(self.service.get, turn.project_id, turn.id, turn.user)
@@ -331,6 +336,31 @@ class AgentLoop:
             await self.validate_sources(turn)
 
     async def run(self, turn: AgentTurn) -> None:
+        from core.query.execution_trace import Trace, span, tracing
+
+        trace = Trace(
+            {
+                "project_id": turn.project_id,
+                "question_id": turn.id,
+                "turn_id": turn.id,
+                "conversation_id": turn.conversation_id,
+                "accepted_at": turn.created_at.isoformat(),
+                "logical_task_id": turn.reply_to or turn.continuation_of or turn.id,
+                "parent_question_id": turn.reply_to or turn.continuation_of,
+            }
+        )
+        with tracing(trace):
+            try:
+                with span("agent"):
+                    await self._run(turn)
+            finally:
+                if self.record_trace:
+                    try:
+                        await asyncio.to_thread(self.record_trace, trace)
+                    except Exception:
+                        log.exception("agent.trace_missing turn=%s", turn.id)
+
+    async def _run(self, turn: AgentTurn) -> None:
         try:
             schemas = await self.tools.schemas()
             turn.advance("understand")
@@ -419,6 +449,30 @@ class AgentLoop:
                             else "completed"
                         )
                         await self.checkpoint(turn)
+                    from core.query.execution_policy import policy
+
+                    if policy().flow:
+                        await self.check(turn)
+                        asked = person_asked(call.result or {})
+                        if asked is not None:
+                            # A reply has the same terminal choice contract as ask.
+                            # Keep its question resource; never feed the card to a model
+                            # which could issue the original ask again.
+                            turn.reply_applied = True
+                            turn.text = str(asked.get("question", ""))
+                            await self.checkpoint(turn)
+                            break
+                        if (call.result or {}).get("status") == "cancelled":
+                            raise StopTurn()
+                        if (call.result or {}).get("status") in {"failed", "not_answerable"}:
+                            turn.reply_applied = True
+                            turn.text = str(
+                                (call.result or {}).get("message")
+                                or (call.result or {}).get("error")
+                                or "선택한 조건으로 계산을 완료하지 못했습니다."
+                            )
+                            await self.checkpoint(turn)
+                            break
                     # Reply is not advertised to the model. Give the host-executed reply's
                     # result as untrusted context, not a fake toolUse of an unavailable tool.
                     turn.messages[0]["content"].insert(
@@ -582,7 +636,10 @@ class AgentLoop:
                 turn.advance(tool_phase(call.name), call.id)
                 await self.checkpoint(turn)
                 await self.check(turn)
-                result = await self.tools.execute(turn, call)
+                from core.query.execution_trace import span
+
+                with span("tool", tool=call.name, call_id=call.id):
+                    result = await self.tools.execute(turn, call)
                 await self.check(turn)
                 asked = person_asked(result)
                 if asked is not None:
@@ -614,6 +671,8 @@ class AgentLoop:
             if call.result and call.result.get("status") == "needs_clarification":
                 turn.text = str((call.result.get("clarification") or {}).get("question", ""))
                 return False
+            if call.result and call.result.get("status") == "cancelled":
+                raise StopTurn()
             if call.result and call.result.get("status") == "grounded_answer":
                 turn.answer_sections = call.result["sections"]
                 turn.text = call.result["message"]

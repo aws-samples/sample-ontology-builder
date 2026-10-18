@@ -223,12 +223,15 @@ def sparql_path(
             )
             found = run_sql(snapshot)(where, expanded.sql, *([checked] if checked else []))
         except (NotReadOnly, QueryFailed, LookupError) as error:
+            from core.query.retry_policy import SelectionMismatch
+
             return PathAnswer(
                 status="failed",
                 source=written.sparql,
                 sql=shown,
                 message=f"실행 실패: {error}"[:500],
                 tokens=tokens,
+                failure_code=error.code if isinstance(error, SelectionMismatch) else "",
             )
         periods = [note(code, **dict(params)) for code, params in expanded.notes]
         source_id = next((table.source_id for table in snapshot.tables if table.id == where), None)

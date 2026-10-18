@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Self
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.notes import Note
@@ -25,6 +25,7 @@ class PathAnswer(BaseModel):
     rows: list[list[str | None]] = []
     notes: list[str] = []
     message: str = ""
+    failure_code: str = Field(default="", exclude_if=lambda v: not v)
     tokens: dict[str, int] = {}
     scanned_bytes: int = 0
     # What it read (read.py), when it answered; None: not recorded.

@@ -1,0 +1,78 @@
+"""Observe the actual provider request, after forced-tool/language transformations."""
+
+import time
+from typing import Any
+
+from adapters.models.prompt_cache import request_with_ttl
+from core.query.execution_trace import model_input, observing, span, start_span
+
+RUNS_AS = {
+    "ObservedClient": ("api", "worker", "answerer", "steward"),
+    "ObservedStreamingClient": ("answerer",),
+}
+
+
+class ObservedClient:
+    def __init__(self, client: Any) -> None:
+        self.client = client
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.client, name)
+
+    def converse(self, **request: Any) -> Any:
+        request = request_with_ttl(request)
+        if not observing():
+            return self.client.converse(**request)
+        with span("model", **model_input(request)) as record:
+            response = self.client.converse(**request)
+            record["usage"] = response.get("usage")  # missing is unknown, never zero
+            record["provider"] = {
+                k: response.get("ResponseMetadata", {}).get(k)
+                for k in ("RequestId", "RetryAttempts")
+            }
+            record["stop"] = response.get("stopReason")
+            return response
+
+
+class ObservedStreamingClient(ObservedClient):
+    def converse_stream(self, **request: Any) -> Any:
+        request = request_with_ttl(request)
+        if not observing():
+            return self.client.converse_stream(**request)
+        started = time.monotonic()
+        record, finish = start_span("model_stream", **model_input(request))
+        try:
+            response = self.client.converse_stream(**request)
+        except BaseException as error:
+            finish(error)
+            raise
+        source = response["stream"]
+        record["connect_ms"] = round((time.monotonic() - started) * 1000, 3)
+
+        class Events:
+            def __iter__(self) -> Any:
+                try:
+                    for event in source:
+                        if "contentBlockDelta" in event and "first_token_ms" not in record:
+                            record["first_token_ms"] = round((time.monotonic() - started) * 1000, 3)
+                        if "metadata" in event:
+                            record["usage"] = event["metadata"].get("usage")
+                        if any(k.endswith("Exception") for k in event):
+                            finish(RuntimeError())
+                        yield event
+                    finish(None)
+                except BaseException as error:
+                    finish(error)
+                    raise
+                finally:
+                    source.close()
+
+            def close(self) -> None:
+                try:
+                    source.close()
+                finally:
+                    # Safe even when called by the event loop rather than its worker.
+                    record["closed"] = True
+                    finish(InterruptedError())
+
+        return response | {"stream": Events()}

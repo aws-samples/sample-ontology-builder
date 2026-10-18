@@ -1,0 +1,88 @@
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from adapters.models.observed import ObservedStreamingClient
+from adapters.models.prompt_cache import request_with_ttl
+from core.query.execution_policy import ExecutionPolicy, using_policy
+from core.query.execution_trace import Trace, in_context, span, tracing
+from core.stopping import Cancelled, StoppedClient
+
+
+def test_stream_records_connect_failure_and_usage_and_can_close_from_another_thread():
+    class Stream:
+        def __iter__(self):
+            yield {"contentBlockDelta": {"delta": {"text": "answer"}}}
+            yield {"metadata": {"usage": {"cacheReadInputTokens": 12}}}
+
+        def close(self):
+            pass
+
+    class Client:
+        def converse_stream(self, **request):
+            return {"stream": Stream()}
+
+    trace = Trace({"question_id": "q"})
+    with tracing(trace):
+        stream = ObservedStreamingClient(Client()).converse_stream(modelId="model")["stream"]
+        list(stream)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(stream.close).result()
+    record = trace.spans[0]
+    assert record["usage"]["cacheReadInputTokens"] == 12
+    assert record["first_token_ms"] >= 0
+    assert record["closed"] and record["status"] == "completed"
+
+    class Broken:
+        def converse_stream(self, **request):
+            raise ValueError("private input")
+
+    with tracing(trace), pytest.raises(ValueError):
+        ObservedStreamingClient(Broken()).converse_stream(modelId="model")
+    assert trace.spans[-1]["status"] == "failed"
+    assert "private input" not in str(trace.payload())
+
+
+def test_plain_thread_pool_keeps_the_requests_trace_and_policy():
+    trace = Trace({"question_id": "q"})
+    with tracing(trace):
+
+        def work():
+            with span("sql"):
+                pass
+
+        bound = in_context(work)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(lambda _: bound(), range(2)))
+    assert len(trace.spans) == 2
+
+
+def test_ttl_is_opt_in_supported_and_ordered_without_changing_prompt_content():
+    request = {
+        "modelId": "global.anthropic.claude-sonnet-5-5",
+        "system": [{"text": "knowledge"}, {"cachePoint": {"type": "default"}}],
+    }
+    assert request_with_ttl(request) is request
+    with using_policy(ExecutionPolicy(ttl="1h")):
+        changed = request_with_ttl(request)
+        assert changed["system"][1]["cachePoint"]["ttl"] == "1h"
+        assert changed["system"][0] == request["system"][0]
+        unknown = request | {"modelId": "unknown-model"}
+        assert request_with_ttl(unknown) is unknown
+    assert "ttl" not in request["system"][1]["cachePoint"]
+
+
+def test_cancelled_correction_does_not_start_another_model_call():
+    class Client:
+        calls = 0
+
+        def converse(self, **request):
+            self.calls += 1
+            return {}
+
+    original = Client()
+    client = StoppedClient(original, lambda: original.calls > 0)
+    client.converse()
+    with pytest.raises(Cancelled):
+        client.converse()
+    assert original.calls == 1

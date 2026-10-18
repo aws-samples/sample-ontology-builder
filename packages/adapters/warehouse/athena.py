@@ -22,6 +22,7 @@ from core.analysis.athena import (
     cut,
     log,
 )
+from core.query.execution_trace import annotate, traced
 from core.stopping import Cancelled, Stopped
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
@@ -98,6 +99,7 @@ def _now() -> float:
     return time.monotonic()
 
 
+@traced("sql.engine")
 def run_query(
     session: boto3.Session,
     target: AthenaTarget,
@@ -118,6 +120,7 @@ def run_query(
     asked every STOP_LOOK_S while it runs; stopped, the query is stopped in Athena and
     Cancelled raised with what it scanned once it ended (billed)."""
     athena = session.client("athena")
+    submitted = time.monotonic()
     try:
         execution_id = athena.start_query_execution(
             QueryString=sql,
@@ -125,6 +128,10 @@ def run_query(
             WorkGroup=target.workgroup,
             ResultConfiguration={"OutputLocation": target.output_location},
         )["QueryExecutionId"]
+        annotate(
+            execution_id=execution_id,
+            submit_ms=round((time.monotonic() - submitted) * 1000, 3),
+        )
     except (ClientError, BotoCoreError) as error:
         raise QueryFailed(
             f"query did not start: {error}",
@@ -167,6 +174,20 @@ def run_query(
             _sleep(wait)
             continue
         state = execution["Status"]["State"]
+        annotate(
+            execution_status=state,
+            engine_statistics={
+                key: execution.get("Statistics", {}).get(key)
+                for key in (
+                    "EngineExecutionTimeInMillis",
+                    "QueryQueueTimeInMillis",
+                    "QueryPlanningTimeInMillis",
+                    "ServiceProcessingTimeInMillis",
+                    "TotalExecutionTimeInMillis",
+                    "DataScannedInBytes",
+                )
+            },
+        )
         if state in {"SUCCEEDED", "FAILED", "CANCELLED"}:
             break
         if _now() > deadline:

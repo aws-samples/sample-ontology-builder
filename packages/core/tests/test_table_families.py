@@ -23,6 +23,59 @@ from core.query.spec import Dimension, Measure, QuerySpec
 GAMES = ("alpha", "bravo", "charlie")
 
 
+def test_selected_member_also_controls_another_members_filter():
+    from core.query.spec import Condition
+
+    spec = asking("alpha").model_copy(
+        update={"filters": [Condition(table="dw.bravo_user_mst", column="c00", op="=", value="x")]}
+    )
+    moved, clarification = family_choice(knowing(), spec, "NRU", ["dw.alpha_user_mst"])
+    assert clarification is None
+    assert moved.filters[0].table == "dw.alpha_user_mst"
+    # A literal that happens to be an identifier must never be rewritten.
+    spec.filters[0].value = "dw.bravo_user_mst"
+    moved, clarification = family_choice(knowing(), spec, "NRU", ["dw.alpha_user_mst"])
+    assert moved.filters[0].value == "dw.bravo_user_mst"
+
+
+def test_selected_scope_gate_rejects_mixing_but_allows_shared_tables_and_comparisons():
+    from core.query.alike_tables import selected_conflict
+
+    tables = {"dw.alpha_user_mst", "dw.bravo_user_mst"}
+    chosen = ["dw.alpha_user_mst"]
+    assert selected_conflict(knowing(), "NRU", tables, chosen) is not None
+    assert selected_conflict(knowing(), "alpha와 bravo 비교", tables, chosen) is None
+    assert selected_conflict(knowing(), "전체 지역 NRU", tables, chosen) is None
+    assert (
+        selected_conflict(knowing(), "NRU", {"dw.alpha_user_mst", "shared.codes"}, chosen) is None
+    )
+
+
+def test_retarget_uses_exact_metric_definition_not_its_name_or_identifier_shape():
+    known = knowing()
+    known.metrics[0].id = "metric-alpha"
+    known.metrics[1].id = "metric-bravo"
+    spec = QuerySpec(answerable=True, measures=[Measure(metric="metric-bravo", label="NRU")])
+    moved, clarification = family_choice(known, spec, "NRU", ["dw.alpha_user_mst"])
+    assert clarification is None and moved.measures[0].metric == "metric-alpha"
+    known.metrics[0].aggregation = "avg"
+    _, clarification = family_choice(known, spec, "NRU", ["dw.alpha_user_mst"])
+    assert clarification is not None
+
+
+def test_explicit_region_change_overrides_prior_choice_without_substring_guessing():
+    known = knowing(
+        tables=[
+            master("eu").model_copy(update={"label": "users"}),
+            master("us").model_copy(update={"label": "users"}),
+        ]
+    ).model_copy(update={"metrics": [nru("eu"), nru("us")]})
+    moved, clarification = family_choice(known, asking("eu"), "US NRU", ["dw.eu_user_mst"])
+    assert clarification is None and moved.measures[0].metric == nru("us").id
+    kept, clarification = family_choice(known, asking("eu"), "customer NRU", ["dw.eu_user_mst"])
+    assert clarification is None and kept.measures[0].metric == nru("eu").id
+
+
 def columns(n: int, *, extra: int = 0, kind: str = "string") -> list[ColumnKnowledge]:
     made = [ColumnKnowledge(name=f"c{i:02d}", type=kind, role="other") for i in range(n)]
     return made + [ColumnKnowledge(name=f"x{i}", type="string", role="other") for i in range(extra)]

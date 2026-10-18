@@ -22,11 +22,15 @@ from application.projects.source_store import (
     WarehouseCopyConfig,
     load_catalog,
 )
+from application.questions.calculation_reuse import current_reuse, deterministic
 from application.settings import get_settings
 from core.analysis.athena import QueryFailed, QueryResult
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.sql import hidden_rule_reads, row_rules
+from core.query.alike_tables import execution_selection, selected_conflict
+from core.query.execution_trace import fingerprint, in_context, span
 from core.query.firewall import EVERYTHING, DataScope, Refused, guard_sql, source_columns
+from core.query.retry_policy import SelectionMismatch
 from core.query.row_cap import at_most
 from core.query.spec import ROWS_SHOWN
 from core.sources import scope_policy
@@ -148,12 +152,16 @@ class ScopedSql:
         begun, and one running is stopped (Cancelled, its scan billed)."""
         scope = scope.translated(snapshot.table_aliases)
         stopping = {"stop": stop} if stop is not None else {}
+        reuse = current_reuse()
+        selection = execution_selection()
 
         def run(*asked: Any, **options: Any) -> QueryResult:
             if stop is not None and stop.requested():
                 raise Cancelled()
             try:
-                result = read(*asked, **options)
+                with span("sql", request_hash=fingerprint([asked, options])) as timing:
+                    result = read(*asked, **options)
+                    timing["scanned_bytes"] = getattr(result, "scanned_bytes", None)
             except (QueryFailed, Cancelled) as error:
                 if billed is not None:
                     billed.add(error.scanned_bytes)
@@ -176,6 +184,10 @@ class ScopedSql:
                 raise LookupError(f"{table}의 소스 {source_id}가 없습니다.")
             columns = source_columns(snapshot, source_id)
             read = guard_sql(checked or sql, columns, scope, plan=plan)
+            if selection is not None and selection[1]:
+                conflict = selected_conflict(snapshot, selection[0], set(read), selection[1])
+                if conflict is not None:
+                    raise SelectionMismatch()
             if checked is None and any(row_rules(snapshot, snapshot.table(t)).hidden for t in read):
                 # SQL written for this person (by a model, a steward) cannot leave out the
                 # rows a rule they may not see excludes: it does not run over that table.
@@ -187,35 +199,47 @@ class ScopedSql:
                 # `checked` is `sql` without the row rules the person may not see: what
                 # they asked is theirs to read; the rules may read those columns too.
                 guard_sql(sql, *_with_rules(snapshot, source_id, columns, scope), plan=plan)
-            if self.scoped_query is not None:
-                try:
-                    policy = self._scope_policy(source, snapshot, scope)
-                except scope_policy.PolicyRefused as error:
-                    log.warning("%s source=%s", error.code, source.id)
-                    raise Refused(str(error)) from error
-                if policy is not None:
-                    try:
-                        return self.scoped_query(source, policy, max_scanned_bytes, **stopping)(sql)
-                    except QueryFailed as error:
-                        # Under the session's policy Athena says a table outside it does
-                        # not exist (scope-probe): it is there, and not the person's. One
-                        # inside what the policy was built from is missing, as it says.
-                        named = _NOT_THERE.search(str(error))
-                        if named and named.group(1).lower() not in {
-                            t.lower() for t in readable_under(snapshot, scope)
-                        }:
-                            log.warning("%s source=%s", OUT_OF_SCOPE, source.id)
-                            raise Refused(
-                                f"[{OUT_OF_SCOPE}] 읽을 수 있는 범위 밖의 테이블입니다."
-                            ) from error
-                        raise
-            if max_scanned_bytes is not None:
-                return self.query_factory(source, lambda _: None, max_scanned_bytes, **stopping)(
-                    sql
-                )
-            return self.query_factory(source, lambda _: None, **stopping)(sql)
 
-        return run
+            def execute() -> QueryResult:
+                if self.scoped_query is not None:
+                    try:
+                        policy = self._scope_policy(source, snapshot, scope)
+                    except scope_policy.PolicyRefused as error:
+                        log.warning("%s source=%s", error.code, source.id)
+                        raise Refused(str(error)) from error
+                    if policy is not None:
+                        try:
+                            return self.scoped_query(source, policy, max_scanned_bytes, **stopping)(
+                                sql
+                            )
+                        except QueryFailed as error:
+                            # Under the session's policy Athena says a table outside it does
+                            # not exist (scope-probe): it is there, and not the person's. One
+                            # inside what the policy was built from is missing, as it says.
+                            named = _NOT_THERE.search(str(error))
+                            if named and named.group(1).lower() not in {
+                                t.lower() for t in readable_under(snapshot, scope)
+                            }:
+                                log.warning("%s source=%s", OUT_OF_SCOPE, source.id)
+                                raise Refused(
+                                    f"[{OUT_OF_SCOPE}] 읽을 수 있는 범위 밖의 테이블입니다."
+                                ) from error
+                            raise
+                if max_scanned_bytes is not None:
+                    return self.query_factory(
+                        source, lambda _: None, max_scanned_bytes, **stopping
+                    )(sql)
+                return self.query_factory(source, lambda _: None, **stopping)(sql)
+
+            if reuse is not None and not plan and deterministic(sql):
+                return reuse.run(
+                    [table, sql, checked, max_scanned_bytes, plan],
+                    lambda: self.sources.get(project_id, source_id),
+                    execute,
+                )
+            return execute()
+
+        return in_context(run)
 
     def policy_for(self, source: Source, readable: set[str]) -> str | None:
         """The session policy a session reading `readable` alone of `source` is held to,

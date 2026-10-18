@@ -517,7 +517,13 @@ def question_payload(
     answered: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """The question as the model reads it, with the day and the data's last day."""
-    payload: dict[str, Any] = {"today": today.isoformat(), "question": question}
+    from core.query.alike_tables import selection_payload
+
+    payload: dict[str, Any] = {
+        "today": today.isoformat(),
+        "question": question,
+        **selection_payload(snapshot),
+    }
     newest = _newest_data(snapshot)
     if newest:
         # Relative dates ("this year", "last month") count from here, not from today.

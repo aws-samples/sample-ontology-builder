@@ -1783,13 +1783,18 @@ def _deleted_conversations(artifacts: Any) -> None:
     from adapters.persistence.repository import DynamoProjectRepository
     from adapters.persistence.verified_store import DynamoVerifiedRepository
     from application.projects.repository import Project
+    from application.projects.source_store import CaptureSummary, Source, WarehouseCopyConfig
     from application.questions.agent_models import AgentTurn
+    from application.questions.calculation_reuse import CalculationReuse
     from application.questions.conversation_deletion import (
         DeletedConversation,
         delete_conversation,
     )
+    from application.questions.execution_trace import keep as keep_trace
     from application.questions.question_store import AnsweredScope, Conversation, Question
     from application.questions.verified_store import VerifiedQuery
+    from core.analysis.athena import QueryResult
+    from core.query.execution_trace import Trace
 
     projects = DynamoProjectRepository(TABLE)
     projects.create(
@@ -1833,6 +1838,25 @@ def _deleted_conversations(artifacts: Any) -> None:
                 answer=_answer([]),
             )
         )
+        # Runtime writers, not hand-written fixture JSON. Old erasers must also remove
+        # traces and calculation receipts under a deleted question's existing prefix.
+        keep_trace(
+            artifacts,
+            Trace({"project_id": DELETING, "question_id": question_id}, id="rollback-trace"),
+        )
+        copied = Source(
+            id="copy",
+            project_id=DELETING,
+            name="immutable",
+            kind="warehouse_copy",
+            created_at=AT,
+            updated_at=AT,
+            config=WarehouseCopyConfig(import_id="copy", glue_database="kcopy_rollback"),
+            capture=CaptureSummary(captured_at=AT, table_count=1, catalog_key="immutable"),
+        )
+        CalculationReuse(
+            artifacts, DELETING, DELETER, question_id, "scope", "knowledge", lambda: True
+        ).run("SELECT 1", lambda copied=copied: copied, lambda: QueryResult(["n"], [["1"]], 0))
     turns.create(
         AgentTurn(
             id=DELETED_TURN,
@@ -2445,6 +2469,8 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         return ""
 
     def deleted_conversation() -> str:
+        import boto3
+
         repo = DynamoConversationRepository(TABLE)
         listed = [c.id for c in repo.of_user(DELETING, DELETER)]
         assert listed == [KEPT_CONVERSATION], f"a deleted conversation is listed: {listed}"
@@ -2463,7 +2489,20 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
             EXAMPLE_QUESTION
         ]
         assert _absent(DELETING, f"AGENTTURN#{DELETED_TURN}")
-        return "finished and hidden-only both unlisted; kept example's question readable"
+        from adapters.persistence.conversation_deletion import DynamoConversationDeletions
+        from adapters.persistence.project_deletion import S3Prefixes
+
+        old_eraser = DynamoConversationDeletions(TABLE, S3Prefixes(BUCKET).delete_prefix)
+        tombstone = old_eraser.deleted(DELETING, HIDDEN_CONVERSATION)
+        assert tombstone is not None
+        old_eraser.drop_question(DELETING, HIDDEN_QUESTION, HIDDEN_CONVERSATION)
+        old_eraser.finish(tombstone)
+        for erased in (DELETED_QUESTION, HIDDEN_QUESTION):
+            files = boto3.client("s3").list_objects_v2(
+                Bucket=BUCKET, Prefix=f"projects/{DELETING}/questions/{erased}/"
+            )
+            assert not files.get("Contents"), "question execution artifacts survived deletion"
+        return "old reader preserves questions; old eraser removes execution artifacts too"
 
     def steward_chat() -> str:
         repo = DynamoChatRepository(TABLE)

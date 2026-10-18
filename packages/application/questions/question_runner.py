@@ -6,6 +6,7 @@ import json
 import logging
 import time
 from collections.abc import Callable, Sequence
+from copy import copy
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from typing import Any
@@ -19,8 +20,10 @@ from application.projects.source_context_objects import load_revisions
 from application.projects.source_store import SourceRepository
 from application.questions import answer_metrics, cost_metrics
 from application.questions.answer_scope import Relations, lazily, within_scope
+from application.questions.calculation_reuse import CalculationReuse, reusing
 from application.questions.conversation_state import chosen_of, history_of
 from application.questions.evidence import Evidence
+from application.questions.execution_trace import keep as keep_trace
 from application.questions.local_time import LOCAL_ZONE
 from application.questions.newest_data import NewestData, _with_newest, _with_unmeasured
 from application.questions.paths import Translate, sparql_path
@@ -52,15 +55,19 @@ from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.knowledge.sql import row_rules
 from core.knowledge.steward import Check, MeasureInput, measure
 from core.query import linking
+from core.query.alike_tables import selected_scope
 from core.query.answer import Answer, answer
+from core.query.choices import decision_key
 from core.query.direct import answer_directly
 from core.query.engines import DEFAULT_ENGINE, SpecEngine, spec_engine
+from core.query.execution_policy import policy
+from core.query.execution_trace import Trace, fingerprint, span, tracing
 from core.query.firewall import EVERYTHING, DataScope, visible
 from core.query.path import Fallthrough, Path, PathAnswer, PathRun, StatedPeriod
 from core.response_language import ResponseLanguageClient
 from core.source_context.project import runtime_view
 from core.sources import scope_policy
-from core.stopping import Cancelled
+from core.stopping import Cancelled, StoppedClient
 from core.stopping import check as check_stopped
 
 log = logging.getLogger(__name__)
@@ -183,7 +190,30 @@ class QuestionRunner(TermLearning, NewestData):
             raise LookupError(f"question {event['question_id']} not found")
         held = False
         try:
-            ran = self._run(question, watch)
+            trace = Trace(
+                {
+                    "project_id": question.project_id,
+                    "conversation_id": question.conversation_id,
+                    "turn_id": question.agent_turn_id,
+                    "question_id": question.id,
+                    "accepted_at": question.asked_at.isoformat(),
+                    "logical_task_id": question.parent_id
+                    or (question.term_answer.question_id if question.term_answer else question.id),
+                    "parent_question_id": (
+                        question.term_answer.question_id
+                        if question.term_answer
+                        else question.parent_id
+                    ),
+                }
+            )
+            with tracing(trace):
+                try:
+                    with span("question") as record:
+                        ran = self._run(question, watch)
+                        record["outcome"] = ran["status"]
+                finally:
+                    if self.project_open(question.project_id):
+                        keep_trace(self.artifacts, trace)
             held = ran["status"] == HELD
             return ran
         finally:
@@ -430,6 +460,9 @@ class QuestionRunner(TermLearning, NewestData):
                 runner, model_client=lambda: ResponseLanguageClient(factory(), language)
             )
         stop = self.stop_of(question.project_id, question.id, question.lease)
+        stoppable_factory = runner.model_client
+        runner = copy(runner)
+        runner.model_client = lambda: StoppedClient(stoppable_factory(), stop.requested)
         # Every query the question runs, on every path, billed to its answer.
         billed = Billed()
         try:
@@ -461,7 +494,10 @@ class QuestionRunner(TermLearning, NewestData):
         billed: Billed,
     ) -> dict[str, Any]:
         check_stopped(stop.requested)  # stopped before it began (waiting in the queue)
-        snapshot = self.snapshot(question.project_id, question.asked_by, scope)
+        with span(
+            "knowledge.prepare", scope_hash=fingerprint(AnsweredScope.of(scope).model_dump())
+        ):
+            snapshot = self.snapshot(question.project_id, question.asked_by, scope)
         added = applied = None
         answered: list[TermKnowledge] = []
         if question.term_answer:
@@ -524,25 +560,75 @@ class QuestionRunner(TermLearning, NewestData):
             live["step"] = step
             shown()
 
-        result = self.ask(
-            question.project_id,
-            question.question,
-            snapshot,
-            earlier,
-            scope,
-            answered=[{"term": t.term, "meaning": t.meaning} for t in answered],
-            later=self.later(question.project_id, scope, earlier, billed=billed, stop=stop),
-            on_path=on_path,
-            on_step=on_step,
-            # A part reads the day its question was asked on, and is not split again.
-            today=question.reference_day
-            or (question.asked_at.astimezone(LOCAL_ZONE).date() if question.parent_id else None),
-            split=self.split_questions and not question.parent_id,
-            part=bool(question.parent_id),
-            chosen=chosen,
-            billed=billed,
-            stop=stop,
+        chain = self._replies(question) if question.term_answer else []
+        logical_task = chain[0][1].id if chain else question.parent_id or question.id
+        reuse = (
+            CalculationReuse(
+                self.artifacts,
+                question.project_id,
+                question.asked_by,
+                logical_task,
+                fingerprint(AnsweredScope.of(scope).model_dump()),
+                fingerprint([snapshot.model_dump(mode="json"), str(question.reference_day)]),
+                authorized=lambda: (
+                    not stop.requested()
+                    and self.project_open(question.project_id)
+                    and self.scopes(question.project_id, question.asked_by) == scope
+                    and (
+                        basis := (
+                            self.knowledge.active(question.project_id)
+                            if self.version is None
+                            else find_version(self.knowledge, question.project_id, self.version)
+                        )
+                    )
+                    is not None
+                    and basis.version == snapshot.version
+                ),
+            )
+            if policy().flow and isinstance(snapshot, KnowledgeSnapshot)
+            else None
         )
+        with reusing(reuse), selected_scope(question.question, chosen):
+            result = self.ask(
+                question.project_id,
+                question.question,
+                snapshot,
+                earlier,
+                scope,
+                answered=[{"term": t.term, "meaning": t.meaning} for t in answered],
+                later=self.later(question.project_id, scope, earlier, billed=billed, stop=stop),
+                on_path=on_path,
+                on_step=on_step,
+                # A part reads the day its question was asked on, and is not split again.
+                today=question.reference_day
+                or (
+                    question.asked_at.astimezone(LOCAL_ZONE).date() if question.parent_id else None
+                ),
+                split=self.split_questions and not question.parent_id,
+                part=bool(question.parent_id),
+                chosen=chosen,
+                billed=billed,
+                stop=stop,
+            )
+        if policy().flow and question.term_answer and result.clarification is not None:
+            repeated = decision_key(result.clarification)
+            for _reply, original in self._replies(question):
+                previous = original.answer.clarification if original.answer else None
+                if previous is not None and repeated and repeated == decision_key(previous):
+                    result = result.model_copy(
+                        update={
+                            "status": "not_answerable",
+                            "clarification": None,
+                            "message": (
+                                "이미 선택한 조건을 계산에 적용하지 못했습니다. "
+                                "같은 선택을 다시 요청하지 않고 중단했습니다."
+                            ),
+                            "rows": [],
+                            "columns": [],
+                            "column_types": [],
+                        }
+                    )
+                    break
         # The question as the spec read it (its words, the instances it picked), whichever
         # path wrote the SQL: what the documents say is most wanted where the paths differ.
         # Documents describe every table: a member kept to part of the data is not shown them.
@@ -661,29 +747,52 @@ class QuestionRunner(TermLearning, NewestData):
         client = self.model_client()
         start_by = time.monotonic() + LATER_PATHS_BY
 
+        attempts: list[Answer] = []
+
         def asked(over: KnowledgeSnapshot) -> Answer:
-            return answer(
-                text,
-                over,
-                client=client,
-                model_id=self.model_id,
-                engine=engine
-                or spec_engine(self.spec_engine, client=client, model_id=self.model_id),
-                run_sql=self.sql_runner(project_id, snapshot, scope, billed, stop),
-                today=today or datetime.now(LOCAL_ZONE).date(),
-                history=history,
-                answered=answered,
-                later=later,
-                on_path=on_path,
-                on_step=on_step,
-                check=self.review,
-                start_by=start_by,
-                split=split,
-                part=part,
-                chosen=chosen,
-                fresh=fresh,
-                stopped=stopped,
-            )
+            with (
+                selected_scope(text, chosen),
+                span(
+                    "attempt",
+                    attempt=len(attempts) + 1,
+                    knowledge_version=over.version,
+                    selected_hash=fingerprint(
+                        sorted(over._linked.tables) if over._linked else None
+                    ),
+                    choices_hash=fingerprint(chosen),
+                ) as attempt,
+            ):
+                found = answer(
+                    text,
+                    over,
+                    client=client,
+                    model_id=self.model_id,
+                    engine=engine
+                    or spec_engine(self.spec_engine, client=client, model_id=self.model_id),
+                    run_sql=self.sql_runner(project_id, snapshot, scope, billed, stop),
+                    today=today or datetime.now(LOCAL_ZONE).date(),
+                    history=history,
+                    answered=answered,
+                    later=later,
+                    on_path=on_path,
+                    on_step=on_step,
+                    check=self.review,
+                    start_by=start_by,
+                    split=split,
+                    part=part,
+                    chosen=chosen,
+                    fresh=fresh,
+                    stopped=stopped,
+                )
+                attempt["outcome"] = found.status
+                attempt["failures"] = [
+                    {"path": f.engine, "kind": f.kind, "code": f.code} for f in found.fallthrough
+                ]
+                attempt["spec_hash"] = (
+                    fingerprint(found.spec.model_dump(mode="json")) if found.spec else None
+                )
+                attempts.append(found)
+                return found
 
         def unmeasured(found: Answer) -> Answer:
             found = found.model_copy(
@@ -704,15 +813,26 @@ class QuestionRunner(TermLearning, NewestData):
         # question those tables do not answer is linked once more with twice as many,
         # then said a miss; its answer is compiled and checked on the whole view.
         # Its own name: `chosen` is what the person picked before, which every answer reads.
-        tables = linking.link(text, snapshot, client, self.model_id)
+        with span("search.tables", attempt=1):
+            tables = linking.link(text, snapshot, client, self.model_id)
         found = asked(linking.linked(snapshot, tables))
         # What the question cost is every call it made: the tables picked, each answer.
         spent = [tables.tokens, found.tokens]
-        if found.status in _LINKING_MISSES:
+        choice_failure = (
+            found.status == "needs_clarification"
+            or (found.refusal is not None and found.refusal.code == "scope.selection_mismatch")
+            or any(f.code == "scope.selection_mismatch" for f in found.fallthrough)
+        )
+        if found.status in _LINKING_MISSES and not (policy().flow and choice_failure):
             check_stopped(stopped)
-            wider = linking.link(text, snapshot, client, self.model_id, most=2 * linking.MOST)
-            found = asked(linking.linked(snapshot, wider))
-            spent += [wider.tokens, found.tokens]
+            with span("search.tables", attempt=2, reason="catalog_miss"):
+                wider = linking.link(text, snapshot, client, self.model_id, most=2 * linking.MOST)
+            spent.append(wider.tokens)
+            # A repeated selection gives the same model the same input and no new
+            # evidence. Keep the first result and all its timings instead.
+            if not policy().flow or wider.tables != tables.tables:
+                found = asked(linking.linked(snapshot, wider))
+                spent.append(found.tokens)
             if found.status in _LINKING_MISSES:
                 said = {"most": wider.most, "status": found.status}
                 log.warning("linking.miss %s", json.dumps(said))
@@ -723,7 +843,11 @@ class QuestionRunner(TermLearning, NewestData):
                 )
                 found = found.model_copy(update={"fallthrough": [*found.fallthrough, missed]})
         tokens = {k: sum(s.get(k, 0) for s in spent) for k in {k for s in spent for k in s}}
-        found = found.model_copy(update={"tokens": tokens})
+        elapsed = {
+            key: sum(a.elapsed_ms.get(key, 0) for a in attempts)
+            for key in {k for a in attempts for k in a.elapsed_ms}
+        }
+        found = found.model_copy(update={"tokens": tokens, "elapsed_ms": elapsed})
         return unmeasured(found)
 
     def later(

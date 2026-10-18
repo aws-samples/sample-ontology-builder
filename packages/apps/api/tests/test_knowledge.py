@@ -229,6 +229,57 @@ def test_a_linked_question_its_tables_do_not_answer_is_linked_wider_once_then_a_
     assert ("linking", "linking.miss") in [(f.engine, f.kind) for f in got.fallthrough]
 
 
+def test_widening_keeps_the_first_attempt_time_and_clarifications_do_not_widen(
+    app, client, project_id, as_user, monkeypatch
+):
+    import application.questions.question_runner as running
+    from core.query import linking
+    from core.query.answer import Answer
+
+    connect(client, project_id, as_user)
+    runner = app.state.question_runner
+    snapshot = runner.snapshot(project_id)
+    monkeypatch.setattr(linking, "needed", lambda _: True)
+    picks = []
+
+    def link(text, known, *args, **kwargs):
+        picks.append(kwargs.get("most", linking.MOST))
+        tables = known.tables[:1] if len(picks) == 1 else known.tables
+        return linking.Linked(frozenset(t.id for t in tables), linking.tier0(known), picks[-1])
+
+    monkeypatch.setattr(linking, "link", link)
+    attempts = iter(
+        [
+            Answer(
+                question="q",
+                status="not_answerable",
+                knowledge_version=1,
+                elapsed_ms={"intent": 1200, "query": 500},
+                tokens={"input": 7},
+            ),
+            Answer(
+                question="q",
+                status="answered",
+                knowledge_version=1,
+                elapsed_ms={"intent": 800},
+                tokens={"input": 3},
+            ),
+        ]
+    )
+    monkeypatch.setattr(running, "answer", lambda *a, **k: next(attempts))
+    found = runner.ask(project_id, "q", snapshot)
+    assert found.elapsed_ms == {"intent": 2000, "query": 500}
+    assert found.tokens["input"] == 10
+    picks.clear()
+    monkeypatch.setattr(
+        running,
+        "answer",
+        lambda *a, **k: Answer(question="q", status="needs_clarification", knowledge_version=1),
+    )
+    assert runner.ask(project_id, "q", snapshot).status == "needs_clarification"
+    assert len(picks) == 1
+
+
 def test_a_linked_question_that_is_answered_reads_the_choices_made_before_it(
     app, client, project_id, as_user, model, source_queries, monkeypatch, scoped
 ):

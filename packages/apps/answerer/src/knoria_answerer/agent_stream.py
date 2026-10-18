@@ -18,6 +18,7 @@ from application.questions.agent_loop import AgentLoop, AgentModel, untrusted
 from application.questions.agent_models import ENDED, AgentTurn, TurnView, view
 from application.questions.agent_service import AgentService
 from application.questions.agent_store import TurnChanged
+from application.questions.execution_trace import keep as keep_trace
 from application.refusals import Refused
 from core.knowledge.proposal_identity import fingerprint
 from knoria_answerer.stream import Services
@@ -216,7 +217,12 @@ async def _work(services: AgentServices, turn: AgentTurn) -> None:
                 await asyncio.to_thread(validate_sources, services.base.api.state, t)
 
             loop = AgentLoop(
-                services.agent, services.model, tools, changed=changed, validate_sources=sources
+                services.agent,
+                services.model,
+                tools,
+                changed=changed,
+                validate_sources=sources,
+                record_trace=lambda trace: keep_trace(services.base.api.state.artifacts, trace),
             )
             if not turn.messages:
                 history = await client.data("conversation", turn.conversation_id)
