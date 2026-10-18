@@ -11,6 +11,7 @@ import type {
   TermKnowledge,
 } from './knowledge';
 import { FOCUS_HEAD, FOCUS_ROW, SIDE_WIDTH, type FocusCard } from './knowledge-map';
+import type { ProjectGraphNode } from './project-graph';
 
 // The knowledge as people think of it: business concepts (유저, 결제, 상품 …) joined by
 // the relations the analysis derived (a character's user, a user's first country), with
@@ -27,6 +28,8 @@ export function parseIdentifier(ref: string): Identifier {
 }
 
 export type ConceptInfo = {
+  /** A source projection is read-only and never inserted into the SQL snapshot. */
+  projectNode?: ProjectGraphNode;
   concept: ConceptKnowledge;
   /** Where it appears, in the tables of the scope. */
   bindings: ConceptBinding[];
@@ -44,7 +47,14 @@ export type ConceptInfo = {
 };
 
 /** A document, by the concepts its analysis read in it. */
-export type DocumentSource = { id: string; name: string; summary: string; concepts: string[] };
+export type DocumentSource = {
+  id: string;
+  name: string;
+  summary: string;
+  concepts: string[];
+  /** Explicitly documented storage, independent of a business-concept identity. */
+  tables?: string[];
+};
 
 /** Each `from` has a `to`, through one or more relations (first and last country …). */
 export type ConceptLink = {
@@ -59,6 +69,7 @@ export type ConceptLink = {
 };
 
 export type ConceptGraph = {
+  standaloneTables?: string[];
   concepts: ConceptInfo[];
   links: ConceptLink[];
   /** The concept a table's rows are instances of. */
@@ -240,7 +251,7 @@ export function prepareLayout(
   }));
   for (const table of [...tables].sort((a, b) => a.id.localeCompare(b.id))) {
     const present = graph.concepts.filter((c) => c.tables.includes(table.id));
-    if (!present.length) continue;
+    if (!present.length && !graph.standaloneTables?.includes(table.id)) continue;
     add({ id: `t:${table.id}`, kind: 'table', ref: table.id, r: 7 });
     const home = graph.home.get(table.id);
     if (home) links.push({ source: `t:${table.id}`, target: `c:${home}`, kind: 'record' });
@@ -253,10 +264,13 @@ export function prepareLayout(
   const shown = new Set(graph.concepts.map((c) => c.concept.name));
   for (const doc of [...documents].sort((a, b) => a.id.localeCompare(b.id))) {
     const about = doc.concepts.filter((c) => shown.has(c));
-    if (!about.length) continue;
+    const described = (doc.tables ?? []).filter((id) => at.has(`t:${id}`));
+    if (!about.length && !described.length) continue;
     add({ id: `d:${doc.id}`, kind: 'document', ref: doc.id, r: 8 });
     for (const c of about)
       links.push({ source: `d:${doc.id}`, target: `c:${c}`, kind: 'document' });
+    for (const table of described)
+      links.push({ source: `d:${doc.id}`, target: `t:${table}`, kind: 'document' });
   }
   const seen = new Set<string>();
   for (const c of ordered) {

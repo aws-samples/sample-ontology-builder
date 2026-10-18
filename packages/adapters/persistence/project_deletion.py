@@ -9,6 +9,7 @@ from typing import Any
 import boto3
 from boto3.dynamodb.conditions import Attr, Key
 
+from application.knowledge.project_graph_store import BUCKETS
 from application.projects.project_deletion import (
     ERASED,
     Deleting,
@@ -46,18 +47,23 @@ class DynamoRecords:
 
     def erase(self, project_id: str, databases: Iterable[str] = ()) -> int:
         pk = f"PROJECT#{checked(project_id)}"
-        query: dict[str, Any] = {
-            "ConsistentRead": True,
-            "KeyConditionExpression": Key("PK").eq(pk),
-            "ProjectionExpression": "PK, SK",
-        }
         keys = []
-        while True:
-            page = self._table.query(**query)
-            keys += [{"PK": i["PK"], "SK": i["SK"]} for i in page["Items"]]
-            if "LastEvaluatedKey" not in page:
-                break
-            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+        partitions = [
+            pk,
+            *(f"PROJECT_GRAPH#{project_id}#{bucket:02d}" for bucket in range(BUCKETS)),
+        ]
+        for partition in partitions:
+            query: dict[str, Any] = {
+                "ConsistentRead": True,
+                "KeyConditionExpression": Key("PK").eq(partition),
+                "ProjectionExpression": "PK, SK",
+            }
+            while True:
+                page = self._table.query(**query)
+                keys += [{"PK": i["PK"], "SK": i["SK"]} for i in page["Items"]]
+                if "LastEvaluatedKey" not in page:
+                    break
+                query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
         kept = [k for k in keys if k["SK"] != ERASED]
         delete_keys(self._table, kept)
         # The tombstone after everything else: its first erasure's time kept; erased
@@ -103,7 +109,19 @@ class DynamoRecords:
             Limit=3,
             ConsistentRead=True,
         )
-        return min(sum(1 for i in page["Items"] if i["SK"] != ERASED), 2)
+        count = min(sum(1 for i in page["Items"] if i["SK"] != ERASED), 2)
+        if count:
+            return count
+        for bucket in range(BUCKETS):
+            page = self._table.query(
+                KeyConditionExpression=Key("PK").eq(f"PROJECT_GRAPH#{project_id}#{bucket:02d}"),
+                ProjectionExpression="SK",
+                Limit=1,
+                ConsistentRead=True,
+            )
+            if page["Items"]:
+                return 1
+        return 0
 
     def forget(self, project_id: str) -> None:
         self._table.delete_item(Key={"PK": f"PROJECT#{checked(project_id)}", "SK": ERASED})

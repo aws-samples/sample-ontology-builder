@@ -1,0 +1,59 @@
+import { request } from './api';
+
+export type GraphProof = {
+  kind: 'source' | 'project' | 'database';
+  document_id: string;
+  analysis_version: number | null;
+  knowledge_version: number | null;
+  segment: number | null;
+  quote?: string;
+  source_unit: string;
+};
+export type ProjectGraphNode = {
+  id: string;
+  origin_id: string;
+  kind: string;
+  label: string;
+  description: string;
+  source_type: 'document' | 'web' | 'database';
+  applied: boolean;
+  provenance: GraphProof[];
+  properties: Record<string, string | number | boolean | null>;
+};
+export type ProjectGraphLink = {
+  id: string;
+  subject: string;
+  object: string;
+  kind: string;
+  label: string;
+  judgment: 'confirmed' | 'candidate' | 'distinct';
+};
+export type ProjectGraphRead = {
+  filters?: { origin: string; perspective: string; kind: string; query: string };
+  basis: { manifest: string; knowledge_version: number | null; graph_revision: string };
+  nodes: ProjectGraphNode[];
+  context: ProjectGraphNode[];
+  links: ProjectGraphLink[];
+  counts: Record<string, number>;
+  total: number;
+  next: number | null;
+};
+
+const root = (project: string) =>
+  `/projects/${encodeURIComponent(project)}/knowledge/project-graph`;
+export const projectGraphApi = {
+  read: (project: string, params: Record<string, string | number> = {}) =>
+    request<ProjectGraphRead>(
+      `${root(project)}?${new URLSearchParams(
+        Object.entries(params).map(([key, value]) => [key, String(value)]),
+      )}`,
+    ),
+  refresh: (project: string, offset = 0, batch = '') =>
+    request<{ next: number | null; completed: number; reused: number; batch: string }>(
+      `${root(project)}/refresh`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ offset, limit: 8, batch }),
+      },
+    ),
+};

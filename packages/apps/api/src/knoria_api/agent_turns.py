@@ -45,7 +45,9 @@ def get_turn(
     runner: Runner,
 ) -> TurnResponse:
     turn = agent.get(project_id, turn_id, principal.sub)
-    question = get_question(project_id, turn_id, principal, projects, questions, runner)
+    question = get_question(
+        project_id, turn_id, principal, projects, questions, runner, agent.presented
+    )
     withheld = question.withheld or ("" if agent.readable(turn) else "access.narrowed")
     return TurnResponse(turn=view(turn, withheld=withheld), question=question)
 

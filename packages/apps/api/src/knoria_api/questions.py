@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from application.analysis.deadlines import START_FAILED
 from application.projects.access import Role, require
 from application.projects.repository import ProjectRepository
+from application.questions.answer_grounding import presented_source_question
 from application.questions.answer_scope import Relations, within_scope
 from application.questions.conversation_deletion import (
     ConversationDeleted,
@@ -101,6 +102,24 @@ router = APIRouter(prefix="/projects/{project_id}", tags=["questions"])
 # What a member is told when what they ask of an answer reads data their scope no longer
 # covers (answer_scope): the answer itself is served withheld.
 _NARROWED = "이 답이 읽은 데이터를 지금 권한으로는 볼 수 없습니다."
+
+
+def source_presentation(request: Request) -> Callable[[Question, str], Question]:
+    state = request.app.state
+    if hasattr(state, "agent_service"):
+        return lambda question, user: state.agent_service.presented(question, user)
+    if hasattr(state, "agent_turns_reader"):
+        return lambda question, user: presented_source_question(
+            question,
+            user,
+            state.agent_turns_reader,
+            state.documents,
+            state.document_access,
+        )
+    return lambda question, _user: question
+
+
+Presentation = Annotated[Callable[[Question, str], Question] | None, Depends(source_presentation)]
 
 
 def _seen(
@@ -198,12 +217,21 @@ def conversation_questions(
     conversations: Conversations,
     questions: Questions,
     runner: Runner,
+    presentation: Presentation = None,
 ) -> QuestionList:
     require(projects, project_id, principal.sub, Role.VIEWER)
     conversation_or_404(conversations, project_id, conversation_id, principal.sub)
     held = questions.in_conversation(project_id, conversation_id)
     return QuestionList(
-        questions=[_seen(projects, runner.relations, principal.sub, q) for q in held]
+        questions=[
+            _seen(
+                projects,
+                runner.relations,
+                principal.sub,
+                presentation(q, principal.sub) if presentation else q,
+            )
+            for q in held
+        ]
     )
 
 
@@ -536,9 +564,12 @@ def get_question(
     projects: ProjectRepo,
     questions: Questions,
     runner: Runner,
+    presentation: Presentation = None,
 ) -> Question:
     require(projects, project_id, principal.sub, Role.VIEWER)
     question = questions.get(project_id, question_id)
     if question is None or question.asked_by != principal.sub:
         raise HTTPException(404, "질문을 찾을 수 없습니다.")
+    if presentation:
+        question = presentation(question, principal.sub)
     return _seen(projects, runner.relations, principal.sub, question)

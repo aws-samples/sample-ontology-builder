@@ -3,6 +3,7 @@
 from fastapi import FastAPI
 
 from adapters.persistence.agent_store import DynamoTurnRepository
+from application.questions.agent_models import AgentTurn
 from application.questions.agent_service import AgentService
 from application.questions.agent_store import InMemoryTurnRepository
 from application.settings import Settings
@@ -30,6 +31,15 @@ def attach(app: FastAPI, settings: Settings) -> None:
         changes=getattr(app.state, "knowledge_changes", None),
         relations=lambda project: app.state.question_runner.relations(project),
     )
+
+    def source_readable(turn: AgentTurn) -> bool:
+        documents = app.state.documents.get_many(turn.project_id, list(turn.source_revisions))
+        return len(documents) == len(turn.source_revisions) and all(
+            app.state.document_access.allows(turn.project_id, turn.user, document)
+            for document in documents
+        )
+
+    app.state.agent_service.source_readable = source_readable
 
 
 def agent_backend(settings: Settings) -> FastAPI:

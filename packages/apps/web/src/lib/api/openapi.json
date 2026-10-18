@@ -5251,6 +5251,258 @@
     }
    }
   },
+  "/projects/{project_id}/knowledge/project-graph": {
+   "get": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Graph",
+    "operationId": "graph_projects__project_id__knowledge_project_graph_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "manifest",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 64,
+       "default": "",
+       "title": "Manifest"
+      }
+     },
+     {
+      "name": "query",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 300,
+       "default": "",
+       "title": "Query"
+      }
+     },
+     {
+      "name": "kind",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 40,
+       "default": "",
+       "title": "Kind"
+      }
+     },
+     {
+      "name": "node",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 500,
+       "default": "",
+       "title": "Node"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 0,
+       "title": "Offset"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100,
+       "minimum": 1,
+       "default": 60,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "origin",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "",
+        "document",
+        "web",
+        "database"
+       ],
+       "type": "string",
+       "default": "",
+       "title": "Origin"
+      }
+     },
+     {
+      "name": "perspective",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "business",
+        "data",
+        "api"
+       ],
+       "type": "string",
+       "default": "business",
+       "title": "Perspective"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Graph Projects  Project Id  Knowledge Project Graph Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/project-graph/refresh": {
+   "post": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Refresh",
+    "operationId": "refresh_projects__project_id__knowledge_project_graph_refresh_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Rebuild"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Refresh Projects  Project Id  Knowledge Project Graph Refresh Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/project-graph/document-access": {
+   "put": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Grant",
+    "operationId": "grant_projects__project_id__knowledge_project_graph_document_access_put",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AccessGrant"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": {
+          "type": "boolean"
+         },
+         "title": "Response Grant Projects  Project Id  Knowledge Project Graph Document Access Put"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/knowledge/decisions": {
    "get": {
     "tags": [
@@ -10755,6 +11007,58 @@
  },
  "components": {
   "schemas": {
+   "AccessGrant": {
+    "properties": {
+     "target_kind": {
+      "type": "string",
+      "enum": [
+       "document",
+       "collection"
+      ],
+      "title": "Target Kind"
+     },
+     "target_id": {
+      "type": "string",
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Target Id"
+     },
+     "readers": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 200,
+      "title": "Readers"
+     },
+     "reason": {
+      "type": "string",
+      "maxLength": 1000,
+      "minLength": 1,
+      "title": "Reason"
+     },
+     "revision": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Revision"
+     }
+    },
+    "type": "object",
+    "required": [
+     "target_kind",
+     "target_id",
+     "readers",
+     "reason"
+    ],
+    "title": "AccessGrant"
+   },
    "ActiveKnowledge": {
     "properties": {
      "version": {
@@ -24307,6 +24611,31 @@
     ],
     "title": "ReadTable"
    },
+   "Rebuild": {
+    "properties": {
+     "offset": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Offset",
+      "default": 0
+     },
+     "limit": {
+      "type": "integer",
+      "maximum": 16.0,
+      "minimum": 1.0,
+      "title": "Limit",
+      "default": 8
+     },
+     "batch": {
+      "type": "string",
+      "maxLength": 64,
+      "title": "Batch",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "title": "Rebuild"
+   },
    "Recent": {
     "properties": {
      "since": {
@@ -30190,6 +30519,11 @@
         "type": "null"
        }
       ]
+     },
+     "source_access_guard": {
+      "type": "boolean",
+      "title": "Source Access Guard",
+      "default": false
      },
      "verified_id": {
       "type": "string",

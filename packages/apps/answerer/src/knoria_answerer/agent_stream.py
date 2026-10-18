@@ -65,6 +65,17 @@ def validate_sources(state: Any, turn: AgentTurn) -> None:
     def validate(document_id: str) -> None:
         pin = turn.source_revisions[document_id]
         document = documents.get(document_id)
+        access = getattr(state, "document_access", None)
+        if (
+            document is not None
+            and access is not None
+            and not access.allows(
+                turn.project_id,
+                turn.user,
+                document,
+            )
+        ):
+            raise Refused(409, "답변에 사용한 자료의 읽기 권한이 바뀌었습니다.")
         if document is None or (document.source and not store.visible(document, heads, imports)):
             raise Refused(
                 409, "답변에 사용한 자료가 삭제되거나 철회되었습니다. 다시 질문해 주세요."
@@ -315,6 +326,7 @@ async def stream(
             api.state.projects,
             api.state.questions,
             api.state.question_runner,
+            services.agent.presented,
         )
         yield {
             "type": "accepted",
@@ -335,6 +347,7 @@ async def stream(
                 api.state.projects,
                 api.state.questions,
                 api.state.question_runner,
+                services.agent.presented,
             )
             readable = await asyncio.to_thread(services.agent.readable, turn)
             withheld = shown.withheld or ("" if readable else "access.narrowed")

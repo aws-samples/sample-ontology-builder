@@ -16,7 +16,9 @@ export function SourceMapping({
   onClose,
 }: {
   projectId: string;
-  node: SourceNode;
+  node: Pick<SourceNode, 'id' | 'concept' | 'page'> & {
+    source: Pick<SourceNode['source'], 'document_id' | 'analysis_version'>;
+  };
   snapshot: KnowledgeSnapshot;
   onClose: () => void;
 }) {

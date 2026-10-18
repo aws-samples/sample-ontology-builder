@@ -7,7 +7,9 @@ from starlette.responses import JSONResponse
 
 from adapters.execution.question_starters import LambdaQuestionStarter
 from adapters.models.document_embeddings import DocumentEmbeddings
+from adapters.persistence.agent_store import DynamoTurnReader
 from adapters.persistence.artifacts import S3ArtifactStore
+from adapters.persistence.change_store import DynamoChangeRepository
 from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
 from adapters.persistence.document_vectors import VectorQuery
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
@@ -55,6 +57,8 @@ def backend(settings: Settings | None = None) -> FastAPI:
     app.state.projects = DynamoProjectRepository(settings.table_name)
     app.state.artifacts = S3ArtifactStore(settings.artifact_bucket)
     app.state.knowledge = DynamoKnowledgeRepository(settings.table_name)
+    app.state.agent_turns_reader = DynamoTurnReader(settings.table_name)
+    app.state.knowledge_changes = DynamoChangeRepository(settings.table_name)
     app.state.questions = deadlines.Overdue(
         DynamoQuestionRepository(settings.table_name, app.state.artifacts),
         deadlines.question,
@@ -78,6 +82,9 @@ def backend(settings: Settings | None = None) -> FastAPI:
     app.state.stop_questions = settings.stop_questions
     attach_realtime(app, settings)
     attach_collections(app, settings)
+    from adapters.persistence.project_graph_runtime import attach as attach_project_graph
+
+    attach_project_graph(app, settings, writable=False)
     app.state.question_starter = LambdaQuestionStarter(settings.question_function_name)
     # The shared intake routes use only the runner's model selection. Every answer is
     # a durable worker job; accidental local answering must fail before doing work.

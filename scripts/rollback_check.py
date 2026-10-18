@@ -1115,7 +1115,12 @@ def _write() -> dict[str, Any]:
             created_at=AT,
             updated_at=AT,
         )
-        DynamoSourceRepository(TABLE).put(file_source)
+        DynamoSourceRepository(
+            TABLE,
+            artifacts=artifacts,
+            artifact_bucket=BUCKET,
+            manifest_writes=True,
+        ).put(file_source)
         source_checks.append({"id": file_source.id, "kind": file_source.kind})
     run = AnalysisRun(
         id=RUN,
@@ -1319,7 +1324,10 @@ def _write() -> dict[str, Any]:
 
     context_revision = _source_context(artifacts, key)
     identifiers = _identifier_fixture()
+    from project_graph_rollback_fixture import write as write_project_graph
+
     return {
+        "project_graph": write_project_graph(TABLE, BUCKET, AT, artifacts),
         "expansion": _expansion_fixture(),
         "identifiers": identifiers,
         "first_scoped": _first_scoped_fixture(),
@@ -2713,6 +2721,11 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
                 assert selection.table_key in {table.key for table in manifest.tables}
         return ""
 
+    def project_graph() -> str:
+        from project_graph_rollback_fixture import read as read_project_graph
+
+        return read_project_graph(TABLE, artifacts, written["project_graph"])
+
     def source_context() -> str:
         if "context_revision" not in written:
             return "not stored by this release"
@@ -2915,6 +2928,11 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ("evaluation report", evaluation_report),
         ("project", project),
         ("source", source),
+        *(
+            [("project graph + source access", project_graph)]
+            if written.get("project_graph")
+            else []
+        ),
         ("source context", source_context),
         ("catalog", catalog),
         ("analysis run", analysis_run),

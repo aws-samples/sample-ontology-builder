@@ -88,6 +88,24 @@ def project(i: int) -> Project:
     return Project(id=f"project-{i}", name=f"p{i}", description="", created_at=now, updated_at=now)
 
 
+def test_project_erasure_includes_all_graph_partitions_but_preserves_other_projects(aws):
+    from application.knowledge.project_graph_store import BUCKETS
+
+    table = boto3.resource("dynamodb").Table(TABLE)
+    for project_id in ("project-1", "project-2"):
+        for bucket in range(BUCKETS):
+            for key in ("HEAD#doc", "WORK#doc"):
+                table.put_item(Item={"PK": f"PROJECT_GRAPH#{project_id}#{bucket:02d}", "SK": key})
+    assert DynamoRecords(TABLE).erase("project-1") == BUCKETS * 2
+    rows = table.scan()["Items"]
+    assert len(rows) == BUCKETS * 2 + 1
+    assert all(
+        row["PK"].startswith("PROJECT_GRAPH#project-2#")
+        or (row["PK"], row["SK"]) == ("PROJECT#project-1", "ERASED")
+        for row in rows
+    )
+
+
 def test_erasing_takes_every_record_file_and_database_of_that_project_and_nothing_else(aws):
     repo = DynamoProjectRepository(TABLE)
     table = boto3.resource("dynamodb").Table(TABLE)

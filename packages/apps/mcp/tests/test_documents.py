@@ -64,10 +64,15 @@ def test_changed_documents_reject_old_citations(api_app):
 
 
 @pytest.mark.parametrize("user", ["bob", "limited"])
-def test_document_access_stays_with_the_api_project_and_whole_data_permissions(api_app, user):
+def test_document_search_exposes_only_the_api_permitted_documents(api_app, user):
+    if user == "limited":
+        result = run(api_app, lambda api: search(api, "alpha", "refund", None, 10, ""), user)
+        assert result["matches"] == []
+        assert "alpha-policy" not in str(result)
+        return
     with pytest.raises(ApiError) as refused:
         run(api_app, lambda api: search(api, "alpha", "refund", None, 10, ""), user)
-    assert refused.value.status == (404 if user == "bob" else 403)
+    assert refused.value.status == 404
     assert "alpha-policy" not in str(refused.value)
 
 

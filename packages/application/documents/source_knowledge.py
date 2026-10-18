@@ -9,12 +9,11 @@ from typing import Any
 from application.documents.collection_store import selected_publications
 from application.documents.document_store import document_prefix, load_analysis, load_segment
 from application.knowledge.expansion_store import ExpansionConflict, ExpansionRepository
-from core.documents.model import Document, DocumentAnalysis, Segment
-from core.documents.source_knowledge import build
+from core.documents.model import Document, DocumentAnalysis, DocumentPublication, Segment
+from core.documents.source_knowledge import PAGE_SIZE, build
 from core.knowledge.proposal_identity import fingerprint
 
 PREFIX = "SOURCE_GRAPH#"
-PAGE_SIZE = 40
 
 
 def backoff(attempt: int) -> None:
@@ -54,7 +53,7 @@ def unit(document):
     )
 
 
-def published(document):
+def published(document: Document) -> DocumentPublication | None:
     """During a retry the previous complete publication is the readable version."""
     return document.previous_publication or document.publication()
 
@@ -131,6 +130,7 @@ class SourceKnowledgeStore:
         ):
             if existing.data["fingerprint"] != graph.fingerprint:
                 raise ExpansionConflict("The published analysis has different source knowledge")
+            self._project(document, analysis, segments)
             return existing.data
         root = (
             f"{document_prefix(document.project_id, document.id)}/source-knowledge/"
@@ -199,6 +199,7 @@ class SourceKnowledgeStore:
                 and old.data.get("fingerprint") == graph.fingerprint
                 and old.data.get("analysis_version") == analysis.version
             ):
+                self._project(document, analysis, segments)
                 return old.data
             # Retain one previous unit pointer while a replacement import is pending.
             previous = None
@@ -232,11 +233,21 @@ class SourceKnowledgeStore:
                     },
                     {key: updated, "SOURCE_GRAPH_META": totals},
                 )
+                self._project(document, analysis, segments)
                 return entry
             except ExpansionConflict:
                 backoff(attempt)
                 continue
         raise ExpansionConflict("Source graph changed while publishing")
+
+    def _project(self, document, analysis, segments):
+        projection = getattr(self, "project_projection", None)
+        if projection is not None:
+            projection(document, analysis, segments)
+
+    def prepare_claims(self, document):
+        """Preserve legacy rejection scope before another derived index reads it."""
+        self._legacy_rejection(document)
 
     def _legacy_rejection(self, document):
         if self.blocked(document):

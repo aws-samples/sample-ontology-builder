@@ -1592,6 +1592,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/knowledge/project-graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Graph */
+        get: operations["graph_projects__project_id__knowledge_project_graph_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/knowledge/project-graph/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refresh */
+        post: operations["refresh_projects__project_id__knowledge_project_graph_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/knowledge/project-graph/document-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Grant */
+        put: operations["grant_projects__project_id__knowledge_project_graph_document_access_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/knowledge/decisions": {
         parameters: {
             query?: never;
@@ -2914,6 +2965,22 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AccessGrant */
+        AccessGrant: {
+            /**
+             * Target Kind
+             * @enum {string}
+             */
+            target_kind: "document" | "collection";
+            /** Target Id */
+            target_id: string;
+            /** Readers */
+            readers: string[];
+            /** Reason */
+            reason: string;
+            /** Revision */
+            revision?: number | null;
+        };
         /** ActiveKnowledge */
         ActiveKnowledge: {
             version: components["schemas"]["KnowledgeVersion"];
@@ -9065,6 +9132,24 @@ export interface components {
             /** Label */
             label: string;
         };
+        /** Rebuild */
+        Rebuild: {
+            /**
+             * Offset
+             * @default 0
+             */
+            offset: number;
+            /**
+             * Limit
+             * @default 8
+             */
+            limit: number;
+            /**
+             * Batch
+             * @default
+             */
+            batch: string;
+        };
         /**
          * Recent
          * @description What the knowledge gained lately: since the version active `days` ago.
@@ -11756,6 +11841,11 @@ export interface components {
              */
             remembered: number[];
             ontop?: components["schemas"]["OntopRun"] | null;
+            /**
+             * Source Access Guard
+             * @default false
+             */
+            source_access_guard: boolean;
             /**
              * Verified Id
              * @default
@@ -15029,6 +15119,122 @@ export interface operations {
                 content: {
                     "application/json": {
                         [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    graph_projects__project_id__knowledge_project_graph_get: {
+        parameters: {
+            query?: {
+                manifest?: string;
+                query?: string;
+                kind?: string;
+                node?: string;
+                offset?: number;
+                limit?: number;
+                origin?: "" | "document" | "web" | "database";
+                perspective?: "business" | "data" | "api";
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_projects__project_id__knowledge_project_graph_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Rebuild"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    grant_projects__project_id__knowledge_project_graph_document_access_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessGrant"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
                     };
                 };
             };

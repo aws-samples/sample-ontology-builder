@@ -32,10 +32,12 @@ export function useGraphLayout(
   const [worked, setWorked] = useState<GraphLayout>();
   useEffect(() => {
     if (!canWork) return;
+    let active = true;
     const worker = new Worker(new URL('./graph-layout.worker.ts', import.meta.url), {
       type: 'module',
     });
     const done = (positions: number[]) => {
+      if (!active) return;
       setWorked(assembleLayout(prepared, positions));
       worker.terminate();
     };
@@ -45,7 +47,22 @@ export function useGraphLayout(
       nodes: prepared.nodes.map(({ id, kind, r, x, y }) => ({ id, kind, r, x, y })),
       links: prepared.links.map(({ source, target, kind }) => ({ source, target, kind })),
     });
-    return () => worker.terminate();
+    return () => {
+      active = false;
+      worker.terminate();
+    };
   }, [prepared]);
-  return here ?? worked;
+  // Keep positions while the worker settles, but never keep objects removed from
+  // the current read (a filter, page change or permission revocation).
+  return useMemo(() => {
+    if (here) return here;
+    if (!worked) return undefined;
+    const ids = new Set(prepared.nodes.map((node) => node.id));
+    if (worked.nodes.every((node) => ids.has(node.id))) return worked;
+    return {
+      ...worked,
+      nodes: worked.nodes.filter((node) => ids.has(node.id)),
+      edges: worked.edges.filter((edge) => ids.has(edge.source.id) && ids.has(edge.target.id)),
+    };
+  }, [here, worked, prepared]);
 }

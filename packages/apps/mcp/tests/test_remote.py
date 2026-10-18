@@ -203,7 +203,9 @@ def test_remote_requests_use_independent_principals_and_never_forward_tokens(
             assert denied["isError"]
             assert "alpha-policy" not in str(denied)
             limited = await call("limited", "list_documents", {"project_id": "alpha"}, 4)
-            assert limited["isError"] and "403" in str(limited)
+            assert not limited["isError"]
+            assert limited["structuredContent"]["documents"] == []
+            assert "alpha-policy" not in str(limited)
             found = await call(
                 "alice", "search_documents", {"project_id": "alpha", "query": "refund"}, 5
             )

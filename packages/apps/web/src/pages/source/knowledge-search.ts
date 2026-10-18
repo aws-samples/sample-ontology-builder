@@ -126,6 +126,8 @@ export function listNodes(list: ListKind, scope: KnowledgeScope): Lit | null {
   let nodes: string[];
   let count: number;
   switch (list) {
+    case 'project':
+      return null;
     case 'concepts':
       nodes = concepts(scope.concepts.concepts.map((c) => c.concept.name));
       count = nodes.length;

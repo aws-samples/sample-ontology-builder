@@ -160,6 +160,7 @@ export class McpEndpoint extends Construct {
         actions: ['s3:GetObject'],
         resources: [
           props.artifacts.arnForObjects('projects/*/knowledge/*'),
+          props.artifacts.arnForObjects('projects/*/project-graph/*'),
           props.artifacts.arnForObjects('projects/*/sources/*/context/*/revision.json'),
           props.artifacts.arnForObjects('projects/*/questions/*'),
           props.documents.arnForObjects('projects/*/documents/*'),
@@ -187,6 +188,15 @@ export class McpEndpoint extends Construct {
       new PolicyStatement({
         actions: ['s3:PutObject', 's3:DeleteObject'],
         resources: [props.artifacts.arnForObjects('projects/*/questions/*')],
+      }),
+    );
+    this.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['s3:PutObject'],
+        resources: [
+          props.artifacts.arnForObjects('projects/*/project-graph/manifests/*'),
+          props.artifacts.arnForObjects('projects/*/project-graph/snapshots/*'),
+        ],
       }),
     );
     this.role.addToPrincipalPolicy(

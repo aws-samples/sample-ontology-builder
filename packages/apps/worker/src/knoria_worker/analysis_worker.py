@@ -342,16 +342,34 @@ def _queue_done(event: dict[str, Any]) -> dict[str, Any]:
 
 @cache
 def _source_knowledge():
+    from types import SimpleNamespace
+
+    from adapters.persistence.project_graph_runtime import attach
+    from application.documents.collection_store import VisibleDocuments
     from application.documents.source_knowledge import SourceKnowledgeStore
 
     settings = get_settings()
-    return SourceKnowledgeStore(
+    store = SourceKnowledgeStore(
         DynamoExpansionRepository(settings.table_name),
         S3DocumentFiles(settings.document_bucket),
         DynamoDocumentRepository(settings.table_name),
         DynamoCollectionRepository(settings.table_name),
         DynamoKnowledgeRepository(settings.table_name),
     )
+    state = SimpleNamespace(
+        projects=DynamoProjectRepository(settings.table_name),
+        expansion_records=store.records,
+        documents=store.documents,
+        document_collection_records=store.collections,
+        source_knowledge=store,
+        document_reads=VisibleDocuments(store.documents, store.collections),
+        knowledge=store.knowledge,
+        artifacts=S3ArtifactStore(settings.artifact_bucket),
+        knowledge_changes=DynamoChangeRepository(settings.table_name),
+        source_context_records=DynamoContextRepository(settings.table_name),
+    )
+    attach(SimpleNamespace(state=state), settings)
+    return store
 
 
 @cache

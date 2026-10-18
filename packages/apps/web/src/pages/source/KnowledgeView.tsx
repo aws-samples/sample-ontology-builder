@@ -1,5 +1,5 @@
-import { useQuery } from '@tanstack/react-query';
-import { Box, FlaskConical, History, Map as MapIcon, Search, X } from 'lucide-react';
+import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
+import { Box, FlaskConical, History, Map as MapIcon, RefreshCw, Search, X } from 'lucide-react';
 import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isAbsent, LoadError } from '../../components/LoadError';
@@ -15,7 +15,10 @@ import {
   tableTitle,
   type ConceptKnowledge,
   shownLabel,
+  initialKnowledge,
 } from '../../lib/knowledge';
+import { projectGraphApi, type ProjectGraphRead } from '../../lib/project-graph';
+import { unifiedConceptGraph } from '../../lib/unified-concept-graph';
 import { ConceptFocusMap } from './ConceptFocusMap';
 import { ConceptMap } from './ConceptMap';
 import { FocusMap } from './FocusMap';
@@ -53,8 +56,6 @@ import { EvidenceReview } from './EvidenceReview';
 import { RejectionMemory } from './RejectionMemory';
 import type { AnalysisRun } from '../../lib/analyses';
 import { useRealtimeQuery } from '../../lib/useRealtime';
-import { useSourceKnowledge } from '../../lib/source-knowledge';
-import { SourceKnowledgeView } from './SourceKnowledgeView';
 
 // three.js comes only with the model, when it is asked for.
 const KnowledgeDiorama = lazy(() => import('./KnowledgeDiorama'));
@@ -131,19 +132,6 @@ function describe(view: View, now: View, scope: KnowledgeScope, mode: KnowledgeM
  * Each step is kept, so going back retraces them.
  */
 export function KnowledgeView(props: Parameters<typeof CanonicalKnowledgeView>[0]) {
-  const [canonical, setCanonical] = useState(false);
-  const enabled = props.mode === 'graph' && !props.initialVersion && !props.sourceId;
-  const sources = useSourceKnowledge(props.projectId, enabled);
-  if (enabled && !canonical && sources.isSuccess && sources.data.indexed?.documents > 0) {
-    return (
-      <SourceKnowledgeView
-        projectId={props.projectId}
-        onCanonical={() => setCanonical(true)}
-        onDocument={props.onOpenDocument}
-        canEdit={props.canEdit}
-      />
-    );
-  }
   return <CanonicalKnowledgeView {...props} />;
 }
 
@@ -212,9 +200,139 @@ export function CanonicalKnowledgeView({
     [recent.data, knowledge.data],
   );
   const [history, setHistory] = useState<View[]>([initial ?? { focus: null, drill: null }]);
-  const [search, setSearch] = useState('');
-  const inspector = useRef<HTMLElement>(null);
   const current = history[history.length - 1].focus;
+  const [search, setSearch] = useState('');
+  const [origin, setOrigin] = useState('');
+  const [perspective, setPerspective] = useState('business');
+  const projectGraph = useQuery({
+    queryKey: ['project-graph', projectId, 'overview', origin, perspective],
+    queryFn: () => projectGraphApi.read(projectId, { origin, perspective }),
+    enabled: mode === 'graph' && !past,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const rebuild = useMutation({
+    mutationFn: async () => {
+      let offset = 0,
+        batch = '';
+      for (;;) {
+        const result = await projectGraphApi.refresh(projectId, offset, batch);
+        if (result.next === null) break;
+        offset = result.next;
+        batch = result.batch;
+      }
+      await projectGraph.refetch();
+    },
+  });
+  const graphVersion = projectGraph.data?.basis.knowledge_version;
+  const { refetch: refreshGraph } = projectGraph;
+  const readVersion = knowledge.data?.version.version ?? null;
+  const refreshedVersion = useRef<number | null | undefined>(undefined);
+  useEffect(() => {
+    if (
+      !past &&
+      !knowledge.isPending &&
+      projectGraph.data &&
+      graphVersion !== readVersion &&
+      refreshedVersion.current !== readVersion
+    ) {
+      refreshedVersion.current = readVersion;
+      void refreshGraph();
+    }
+  }, [past, graphVersion, readVersion, knowledge.isPending, projectGraph.data, refreshGraph]);
+  const remoteWords = useDeferredValue(search.trim());
+  const projectKind = current?.kind === 'list' && current.list === 'concepts' ? 'concept' : 'all';
+  const showAll =
+    current?.kind === 'list' && (current.list === 'project' || current.list === 'concepts');
+  const remoteSearch = useInfiniteQuery({
+    queryKey: [
+      'project-graph',
+      projectId,
+      projectGraph.data?.basis.manifest,
+      'search',
+      remoteWords,
+      showAll,
+      projectKind,
+      origin,
+      perspective,
+    ],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) =>
+      projectGraphApi.read(projectId, {
+        manifest: projectGraph.data!.basis.manifest,
+        query: remoteWords,
+        kind: showAll ? projectKind : '',
+        origin,
+        perspective,
+        offset: pageParam,
+      }),
+    getNextPageParam: (last) => last.next ?? undefined,
+    enabled: mode === 'graph' && !past && Boolean(projectGraph.data && (remoteWords || showAll)),
+    retry: false,
+  });
+  const selectedSource =
+    current?.kind === 'concept' &&
+    (current.id.startsWith('source:') || current.id.startsWith('project:'))
+      ? current.id
+      : '';
+  const sourceNeighbors = useQuery({
+    queryKey: [
+      'project-graph',
+      projectId,
+      projectGraph.data?.basis.manifest,
+      'neighbors',
+      selectedSource,
+    ],
+    queryFn: () =>
+      projectGraphApi.read(projectId, {
+        manifest: projectGraph.data!.basis.manifest,
+        node: selectedSource,
+      }),
+    enabled: mode === 'graph' && !past && Boolean(projectGraph.data && selectedSource),
+    retry: false,
+  });
+  const unifiedRead = useMemo((): ProjectGraphRead | undefined => {
+    if (!projectGraph.data || past || mode !== 'graph' || graphVersion !== readVersion)
+      return undefined;
+    const extra = [
+      ...((remoteWords || showAll) && remoteSearch.data ? remoteSearch.data.pages : []),
+      ...(selectedSource && sourceNeighbors.data ? [sourceNeighbors.data] : []),
+    ];
+    if (!extra.length) return projectGraph.data;
+    return {
+      ...projectGraph.data,
+      nodes: [
+        ...new Map(
+          [...projectGraph.data.nodes, ...extra.flatMap((r) => r.nodes)].map((n) => [n.id, n]),
+        ).values(),
+      ],
+      context: [
+        ...new Map(
+          [...(projectGraph.data.context ?? []), ...extra.flatMap((r) => r.context ?? [])].map(
+            (n) => [n.id, n],
+          ),
+        ).values(),
+      ],
+      links: [
+        ...new Map(
+          [...projectGraph.data.links, ...extra.flatMap((r) => r.links)].map((e) => [e.id, e]),
+        ).values(),
+      ],
+    };
+  }, [
+    projectGraph.data,
+    remoteSearch.data,
+    remoteWords,
+    sourceNeighbors.data,
+    selectedSource,
+    past,
+    mode,
+    showAll,
+    graphVersion,
+    readVersion,
+  ]);
+  const inspector = useRef<HTMLElement>(null);
+  const { fetchNextPage: nextGraphPage } = remoteSearch;
   // Typing in a list's filter or changing tab keeps the place; opening something else starts at the top.
   const opened = !current
     ? ''
@@ -227,22 +345,55 @@ export function CanonicalKnowledgeView({
     if (!item && inspector.current) inspector.current.scrollTop = 0;
   }, [opened, item]);
   const scope = useMemo((): KnowledgeScope | null => {
-    const snapshot = knowledge.data?.snapshot;
+    const snapshot =
+      knowledge.data?.snapshot ?? (unifiedRead?.nodes.length ? initialKnowledge(projectId) : null);
     if (!snapshot) return null;
     const tables = snapshot.tables.filter((t) => !sourceId || t.source_id === sourceId);
     const ids = new Set(tables.map((t) => t.id));
     const joins = snapshot.joins.filter((j) => ids.has(j.child_table) && ids.has(j.parent_table));
     const metrics = snapshot.metrics.filter((m) => ids.has(m.table));
+    const base = conceptGraph(snapshot, tables, documents);
+    const unified = unifiedRead ? unifiedConceptGraph(base, unifiedRead) : null;
     return {
+      projectId,
       snapshot,
       tables,
       joins,
       metrics,
-      concepts: conceptGraph(snapshot, tables, documents),
-      documents,
+      concepts: unified?.graph ?? base,
+      documents: unified?.documents ?? documents,
+      projectGraph: unifiedRead,
+      projectList:
+        (remoteWords || showAll) && unifiedRead
+          ? {
+              nodes: remoteSearch.data?.pages.flatMap((page) => page.nodes) ?? [],
+              total: remoteSearch.data?.pages[0].total ?? 0,
+              loading: remoteSearch.isFetching,
+              error: remoteSearch.error,
+              more: remoteSearch.hasNextPage,
+              loadMore: () => {
+                void nextGraphPage();
+              },
+            }
+          : undefined,
       pending: past ? [] : (pending.data ?? []),
     };
-  }, [knowledge.data, sourceId, documents, past, pending.data]);
+  }, [
+    knowledge.data,
+    sourceId,
+    documents,
+    past,
+    pending.data,
+    unifiedRead,
+    projectId,
+    remoteWords,
+    showAll,
+    remoteSearch.data,
+    remoteSearch.isFetching,
+    remoteSearch.error,
+    remoteSearch.hasNextPage,
+    nextGraphPage,
+  ]);
 
   // The search runs over every concept, table, column and code: once per words, a frame
   // behind the typing, not on each render.
@@ -251,13 +402,31 @@ export function CanonicalKnowledgeView({
     () => (scope ? searchKnowledge(scope, searching) : null),
     [scope, searching],
   );
+  const mapGraph = useMemo(() => {
+    if (!scope) return null;
+    if (!scope.projectGraph) return scope.concepts;
+    const represented = new Set(
+      scope.projectGraph.nodes.map((node) => (node.applied ? node.origin_id : node.id)),
+    );
+    return {
+      concepts: scope.concepts.concepts.filter((c) => represented.has(c.concept.name)),
+      links: scope.concepts.links.filter(
+        (link) => represented.has(link.from) && represented.has(link.to),
+      ),
+      home: new Map([...scope.concepts.home].filter(([, name]) => represented.has(name))),
+      standaloneTables: scope.concepts.standaloneTables,
+    };
+  }, [scope]);
 
   if (knowledge.isPending) return <KnowledgeLoading running={past ? undefined : running} />;
   // No knowledge applied yet is empty; a read that failed is said as a failure.
   if (knowledge.isError && !isAbsent(knowledge.error)) {
     return <LoadError error={knowledge.error} onRetry={() => void knowledge.refetch()} />;
   }
-  if (knowledge.isError || !scope || !knowledge.data) {
+  if (knowledge.isError || !scope) {
+    if (!past && mode === 'graph' && projectGraph.isPending) return <KnowledgeLoading />;
+    if (!past && mode === 'graph' && projectGraph.isError)
+      return <LoadError error={projectGraph.error} onRetry={() => void projectGraph.refetch()} />;
     if (!past && running) return <KnowledgeLoading running={running} />;
     if (!past && mode === 'graph')
       return (
@@ -282,7 +451,7 @@ export function CanonicalKnowledgeView({
   const lit = listed ? listNodes(listed, scope) : traced;
   const graphHighlight = found ? foundNodes(found) : (lit?.nodes ?? null);
   const highlight = found ? foundTables(found) : (lit?.tables ?? null);
-  const { version } = knowledge.data;
+  const version = knowledge.data?.version;
   const view = history[history.length - 1];
   const drilledTable =
     view.drill?.kind === 'table' ? scope.tables.find((t) => t.id === view.drill!.id) : undefined;
@@ -391,20 +560,72 @@ export function CanonicalKnowledgeView({
           {model ? <MapIcon size={14} aria-hidden="true" /> : <Box size={14} aria-hidden="true" />}
           {model ? t('diorama.hide') : t('diorama.show')}
         </button>
-        <KnowledgeVersionPicker
-          versions={versions.data ?? [version]}
-          current={version.version}
-          active={active.data?.version.version}
-          onPick={(picked) => {
-            setAt(picked === active.data?.version.version ? null : picked);
-            setHistory([{ focus: null, drill: null }]);
-            // A candidate is looked at to be reviewed: what it changes opens with it.
-            if (versions.data?.find((v) => v.version === picked)?.status === 'candidate')
-              setTold(true);
-          }}
-        />
+        {version && (
+          <KnowledgeVersionPicker
+            versions={versions.data ?? [version]}
+            current={version.version}
+            active={active.data?.version.version}
+            onPick={(picked) => {
+              setAt(picked === active.data?.version.version ? null : picked);
+              setHistory([{ focus: null, drill: null }]);
+              // A candidate is looked at to be reviewed: what it changes opens with it.
+              if (versions.data?.find((v) => v.version === picked)?.status === 'candidate')
+                setTold(true);
+            }}
+          />
+        )}
       </div>
       <div className="knowledge-actions">
+        {mode === 'graph' && !past && canEdit && (
+          <Button variant="secondary" disabled={rebuild.isPending} onClick={() => rebuild.mutate()}>
+            <RefreshCw size={14} className={rebuild.isPending ? 'spin' : undefined} />
+            {t('projectGraph.refresh')}
+          </Button>
+        )}
+        {mode === 'graph' && !past && unifiedRead && (
+          <>
+            <label className="knowledge-version-changes">
+              {t('projectGraph.origin')}
+              <select
+                aria-label={t('projectGraph.origin')}
+                value={origin}
+                onChange={(event) => {
+                  setOrigin(event.target.value);
+                  setHistory([{ focus: null, drill: null }]);
+                  setModel(false);
+                }}
+              >
+                <option value="">{t('projectGraph.allOrigins')}</option>
+                <option value="document">{t('projectGraph.documentOrigin')}</option>
+                <option value="web">{t('projectGraph.webOrigin')}</option>
+                <option value="database">{t('projectGraph.databaseOrigin')}</option>
+              </select>
+            </label>
+            <label className="knowledge-version-changes">
+              {t('projectGraph.perspective')}
+              <select
+                aria-label={t('projectGraph.perspective')}
+                value={perspective}
+                onChange={(event) => {
+                  setPerspective(event.target.value);
+                  setHistory([{ focus: null, drill: null }]);
+                  setModel(false);
+                }}
+              >
+                <option value="business">{t('projectGraph.businessView')}</option>
+                <option value="data">{t('projectGraph.dataView')}</option>
+                <option value="api">{t('projectGraph.apiView')}</option>
+              </select>
+            </label>
+            <button
+              type="button"
+              className="knowledge-version-changes"
+              onClick={() => openList('project')}
+            >
+              {t('projectGraph.allKnowledge')}
+            </button>
+          </>
+        )}
         {!past && <EvidenceReview projectId={projectId} canEdit={canEdit} />}
         {!past && <RejectionMemory projectId={projectId} canEdit={canEdit} />}
         <button
@@ -428,8 +649,9 @@ export function CanonicalKnowledgeView({
             {t('title', { ns: 'evaluation' })}
           </button>
         )}
-        {!past && <TranslationStatus projectId={projectId} canEdit={canEdit} />}
+        {!past && version && <TranslationStatus projectId={projectId} canEdit={canEdit} />}
       </div>
+      {rebuild.isError && <LoadError error={rebuild.error} onRetry={() => rebuild.mutate()} />}
       <EvaluationDialog
         projectId={projectId}
         snapshot={active.data?.snapshot}
@@ -437,7 +659,7 @@ export function CanonicalKnowledgeView({
         open={evaluating}
         onClose={() => setEvaluating(false)}
       />
-      {told && active.data && (
+      {told && active.data && version && (
         <VersionChanges
           key={version.version}
           projectId={projectId}
@@ -450,7 +672,7 @@ export function CanonicalKnowledgeView({
           }}
         />
       )}
-      {past && active.data ? (
+      {past && active.data && version ? (
         <div className="knowledge-past" role="status">
           <History size={15} aria-hidden="true" />
           <span>
@@ -467,9 +689,9 @@ export function CanonicalKnowledgeView({
             {t('view.backToCurrent')}
           </button>
         </div>
-      ) : (
+      ) : version ? (
         <DraftBar projectId={projectId} snapshot={scope.snapshot} />
-      )}
+      ) : null}
       <div className="knowledge-body">
         <div className="knowledge-canvas">
           {traced && shownTrace && !found && !view.drill && (
@@ -512,7 +734,7 @@ export function CanonicalKnowledgeView({
               onOverview={overview}
               onBackground={clear}
             />
-          ) : drilledConcept ? (
+          ) : drilledConcept && !drilledConcept.projectNode ? (
             <ConceptFocusMap
               key={drilledConcept.concept.name}
               info={drilledConcept}
@@ -539,7 +761,7 @@ export function CanonicalKnowledgeView({
             </Suspense>
           ) : mode === 'graph' ? (
             <ConceptMap
-              graph={scope.concepts}
+              graph={mapGraph ?? scope.concepts}
               tables={scope.tables}
               documents={scope.documents}
               onOpenDocument={onOpenDocument}
