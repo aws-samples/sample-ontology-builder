@@ -10,6 +10,7 @@ import pytest
 from core.analysis.interpret import InterpretationResult, TableInterpretation
 from core.knowledge.assemble import assemble
 from core.knowledge.labels import (
+    a_name,
     distinct_table_labels,
     label_collisions,
     table_label,
@@ -131,3 +132,39 @@ def test_an_assembled_knowledge_holds_the_labels_told_apart():
         f"{LABEL} (region)",
     ]
     assert label_collisions(known.tables) == []
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "결제 거래",
+        "kc.type",  # a dotted field name named as a term
+        "kme.mdmInformation.allowedMDMCustomerInfos[].customerId",
+        "Wi-Fi Abn. Latency: Alert on Yellow",  # an abbreviation inside
+        "Array Sequence No.",  # an abbreviation's final period
+        "Is MSP",
+        "Original Payment Amount excluding VAT per Paying User (KRW)",  # 59, English runs long
+        "Wi-Fi品質: Yellow超過時の通知",
+    ],
+)
+def test_a_short_name_in_any_language_is_a_name(label):
+    assert a_name(label)
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "",
+        "게임별 결제 거래를 한 건씩 담는 테이블입니다",
+        "매출 거래 — 게임별 결제 거래 한 건씩.",
+        "게임별 결제 트랜잭션 건별 매출 데이터. 결제일시를 담음",
+        "Time the profile was last saved.",
+        "This table stores one row per daily login",
+        "Each row is one payment of a user",
+        "決済の取引を一件ずつ保持します",
+        "決済取引。ゲーム別",
+        "x" * 61,
+    ],
+)
+def test_a_sentence_or_a_label_past_the_bound_is_no_name(label):
+    assert not a_name(label)

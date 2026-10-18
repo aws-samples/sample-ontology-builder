@@ -18,6 +18,7 @@ from core.knowledge.edit import (
     replay,
 )
 from core.knowledge.forms import Generated, asked_in, basis, carried, missing, settled
+from core.knowledge.labels import NAME_LENGTH
 from core.knowledge.model import (
     ColumnKnowledge,
     Concept,
@@ -223,7 +224,8 @@ def test_a_form_in_the_base_language_or_of_nothing_is_refused():
         apply_changes(knowledge(), [FormSet(target="table", id="dw.nope", lang="en", label="x")])
     with pytest.raises(EditError, match=r"label\.not_a_name"):
         apply_changes(
-            knowledge(), [FormSet(target="table", id="dw.sales", lang="en", label="x" * 41)]
+            knowledge(),
+            [FormSet(target="table", id="dw.sales", lang="en", label="x" * (NAME_LENGTH + 1))],
         )
 
 
@@ -297,7 +299,12 @@ def test_an_overlong_generated_name_does_not_replace_a_valid_form():
     good = generated(snapshot, "table", "dw.sales", "en", label="Sales", description="Payments")
     snapshot, _ = forms.with_generated(snapshot, [good])
     too_long = generated(
-        snapshot, "table", "dw.sales", "en", label="x" * 41, description="New description"
+        snapshot,
+        "table",
+        "dw.sales",
+        "en",
+        label="x" * (NAME_LENGTH + 1),
+        description="New description",
     )
     written, dropped = forms.with_generated(snapshot, [too_long])
     assert dropped == 1

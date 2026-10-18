@@ -7,6 +7,7 @@ import pytest
 
 from core.analysis import interpret
 from core.knowledge.forms import Item
+from core.knowledge.labels import NAME_LENGTH
 from core.knowledge.translate import SYSTEM, request, tool_spec, translate
 
 COLUMN = Item("column", "dw.sales.amt", "결제 금액", "결제 한 건의 금액(원)", ("금액",), {}, "매출")
@@ -115,9 +116,10 @@ def test_a_model_that_fails_twice_gives_no_forms_and_says_why():
     ("bad", "reason"),
     [
         (
-            {"label": "Thirty-day cumulative VAT-applied payment amount", "description": "Amount"},
-            "40",
+            {"label": "The amount a user paid in thirty days.", "description": "Amount"},
+            "not a sentence",
         ),
+        ({"label": "Amount " * 9, "description": "Amount"}, "at most 60 characters"),
         ({"label": "", "description": "Amount"}, "label is required"),
         ({"label": "Payment", "description": " "}, "description is required"),
     ],
@@ -141,7 +143,7 @@ def test_invalid_forms_are_retried_without_rewriting_valid_languages(bad, reason
             )
         assert payload["items"][0]["languages"] == ["en"]
         assert reason in payload["previous_answer_was_not_used"]
-        assert payload["translation_rules"]["label_max_characters"] == 40
+        assert payload["translation_rules"]["label_max_characters"] == NAME_LENGTH
         return answered(
             [
                 {
@@ -200,3 +202,29 @@ def test_an_analysis_writes_its_words_in_the_projects_base_language():
     assert "descriptions in English." in english and "2-5 English" in english
     schema = json.dumps(interpret.tool_spec("ja"), ensure_ascii=False)
     assert "한국어" not in schema and "일본어" in schema
+
+
+def test_an_english_name_longer_than_its_korean_base_is_kept_in_one_call():
+    """English runs about twice a Korean name's characters (누적 VAT 결제액, 48 in English):
+    a name, not a sentence, is kept without a retry (labels.NAME_LENGTH)."""
+    sent = []
+
+    def invoke(payload):
+        sent.append(payload)
+        return answered(
+            [
+                {
+                    "ref": "i0",
+                    "forms": {
+                        "en": {
+                            "label": "Thirty-day cumulative VAT-applied payment amount",
+                            "description": "Payment amount per transaction",
+                        }
+                    },
+                }
+            ]
+        )
+
+    batch = translate([(COLUMN, ["en"])], "ko", invoke)
+    assert len(sent) == 1 and not batch.error
+    assert [f.label for f in batch.forms] == ["Thirty-day cumulative VAT-applied payment amount"]
