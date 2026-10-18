@@ -8,7 +8,12 @@ import json
 
 from core.source_context.model import FieldKind, PhysicalField, TableOrigin
 from core.sources.catalog import Table
-from core.sources.json_files import SYSTEM, JsonManifest
+from core.sources.json_files import PARENT_ID, POSITION, SYSTEM, JsonManifest
+
+# A flattened export's child table marks its rows with these; `value` holds a scalar
+# element.
+CHILD = {PARENT_ID, POSITION}
+SCALAR = "value"
 
 
 def field_path(text: str) -> tuple[list[str], FieldKind] | None:
@@ -108,7 +113,8 @@ def from_catalog(table: Table, *, root: bool = True) -> TableOrigin:
 
 
 def physical_catalog(table: Table) -> TableOrigin:
-    """A database column's name is one literal key, not an inferred JSON path."""
+    """A database column's name is one literal key, not an inferred JSON path. A declared
+    path meets it flattened and lower-cased (source_context.match.flattened)."""
     return TableOrigin(
         table=table.qualified_name,
         fields=[
@@ -120,4 +126,67 @@ def physical_catalog(table: Table) -> TableOrigin:
             )
             for c in [*table.columns, *table.partition_keys]
         ],
+        flattened=True,
     )
+
+
+def _array_child(table: Table, root: Table, parent: Table) -> TableOrigin:
+    """The child table a flattened export wrote for an array: `<root>_<keys>` is the
+    array at `["k:<keys>", "[]"]`, as JSON lineage writes one; its columns are the
+    element's keys, and a lone `value` column is the scalar element itself."""
+    array = [f"k:{table.name[len(root.name) + 1 :]}", "[]"]
+    columns = [*table.columns, *table.partition_keys]
+    scalar = [c.name for c in columns if c.name not in SYSTEM] == [SCALAR]
+    return TableOrigin(
+        table=table.qualified_name,
+        path=array,
+        parent_table=parent.qualified_name,
+        fields=[
+            PhysicalField(
+                table=table.qualified_name,
+                column=c.name,
+                type=c.type,
+                **(
+                    {"kind": "system"}
+                    if c.name in SYSTEM
+                    else {"path": array if scalar else [*array, f"k:{c.name}"]}
+                ),
+            )
+            for c in columns
+        ],
+        flattened=True,
+    )
+
+
+def physical_catalogs(tables: list[Table]) -> dict[str, list[TableOrigin]]:
+    """Each root table of a database with the array child tables a flattened document
+    export wrote beside it, root first. A child is named its parent's name, `_` and the
+    array's keys, and has `_parent_id` or `_index`; a table that does not is a root."""
+    named = {(t.database, t.name.casefold()): t for t in tables}
+
+    def child(table: Table) -> bool:
+        return any(c.name.casefold() in CHILD for c in table.columns)
+
+    def parent(table: Table) -> Table | None:
+        name = table.name.casefold()
+        found = [
+            named[table.database, name[:at]]
+            for at, char in enumerate(name)
+            if char == "_" and (table.database, name[:at]) in named
+        ]
+        return max(found, key=lambda t: len(t.name), default=None) if child(table) else None
+
+    def root(table: Table) -> Table:
+        while (above := parent(table)) is not None:
+            table = above
+        return table
+
+    groups: dict[str, list[TableOrigin]] = {}
+    for table in sorted(tables, key=lambda t: (t.database, len(t.name), t.name)):
+        above = parent(table)
+        if above is None:
+            groups[table.qualified_name] = [physical_catalog(table)]
+        else:
+            top = root(above)
+            groups[top.qualified_name].append(_array_child(table, top, above))
+    return groups

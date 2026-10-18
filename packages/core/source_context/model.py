@@ -133,6 +133,9 @@ class TableOrigin(ContextModel):
     parent_table: str | None = None
     fields: list[PhysicalField]
     complete: bool = True
+    # A warehouse's own columns, not JSON lineage: a declared path meets them flattened
+    # and lower-cased (source_context.match.flattened). Read anew, never stored.
+    flattened: bool = False
 
 
 class Target(ContextModel):
