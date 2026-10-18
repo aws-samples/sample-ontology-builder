@@ -156,6 +156,18 @@ class Bm25:
         return sorted(scored, key=lambda s: -s[1])
 
 
+def said(word: str, asked: str) -> bool:
+    """Whether the question (lower-cased) says a term's word: a short Latin word (an
+    abbreviation such as a product's two or three letters) only as a word of its own,
+    not inside another ("ke" in "make"); any other word as written."""
+    word = word.strip().lower()
+    if not word:
+        return False
+    if word.isascii() and len(word) <= 3:
+        return re.search(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])", asked) is not None
+    return word in asked
+
+
 def expanded(
     snapshot: KnowledgeSnapshot,
     chosen: Iterable[str],
@@ -187,7 +199,7 @@ def expanded(
     }
     asked = question.lower()
     for term in snapshot.terms:
-        if any(w and w.lower() in asked for w in (term.term, *term.synonyms)):
+        if any(said(w, asked) for w in (term.term, *term.synonyms)):
             beside |= {r.table for r in term.refers if r.table}
     return (ids | beside) & set(roles)
 
