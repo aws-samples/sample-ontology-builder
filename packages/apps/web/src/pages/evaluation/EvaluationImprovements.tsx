@@ -42,16 +42,17 @@ export function EvaluationImprovements({
     placeholderData: keepPreviousData,
   });
   const refresh = () => cache.invalidateQueries({ queryKey: evaluationKeys.all(projectId) });
+  const diagnosisCases = modelCases.length
+    ? modelCases.filter((id) => read.data?.generation_case_ids.includes(id))
+    : (read.data?.diagnoses
+        .filter((d) => read.data!.generation_case_ids.includes(d.case_id))
+        .slice(0, 5)
+        .map((d) => d.case_id) ?? []);
   const model = useMutation({
     mutationFn: (retry: boolean) =>
       improvementApi.diagnose(projectId, runId, {
         run_revision: read.data!.run_revision,
-        case_ids: modelCases.length
-          ? modelCases
-          : read
-              .data!.diagnoses.filter((d) => read.data!.generation_case_ids.includes(d.case_id))
-              .slice(0, 5)
-              .map((d) => d.case_id),
+        case_ids: diagnosisCases,
         max_usd: Number(budget),
         retry,
       }),
@@ -95,7 +96,9 @@ export function EvaluationImprovements({
             </label>
             <Button
               variant="secondary"
-              disabled={model.isPending || !Number(budget) || !report.generation_case_ids.length}
+              disabled={
+                model.isPending || read.isFetching || !Number(budget) || !diagnosisCases.length
+              }
               onClick={() => model.mutate(false)}
             >
               {t('improvements.model')}
@@ -113,7 +116,9 @@ export function EvaluationImprovements({
           </p>
           <Button
             variant="secondary"
-            disabled={model.isPending || !Number(budget)}
+            disabled={
+              model.isPending || read.isFetching || !Number(budget) || !diagnosisCases.length
+            }
             onClick={() => model.mutate(true)}
           >
             {t('improvements.retryModel')}
@@ -310,6 +315,8 @@ function SourceDraft({
         onChange={(e) => {
           setWords(e.target.value);
           setAfter('');
+          setDocument('');
+          setCursor('');
         }}
       />
       <select
@@ -328,7 +335,14 @@ function SourceDraft({
         ))}
       </select>
       {documents.data?.next && (
-        <Button variant="secondary" onClick={() => setAfter(documents.data!.next!)}>
+        <Button
+          variant="secondary"
+          onClick={() => {
+            setAfter(documents.data!.next!);
+            setDocument('');
+            setCursor('');
+          }}
+        >
           {t('next')}
         </Button>
       )}

@@ -7,6 +7,7 @@ from moto import mock_aws
 from adapters.persistence.evaluation_improvements import DynamoImprovementRepository
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from application.artifacts import InMemoryArtifactStore
+from application.knowledge.change_store import rejection_key
 from application.knowledge.evaluation_improvement_store import ImprovementStore
 from application.knowledge.expansion_store import ExpansionConflict
 from application.knowledge.knowledge_store import KnowledgeVersion, VersionConflict
@@ -81,5 +82,23 @@ def test_publication_checks_real_evaluation_and_case_revisions_in_the_pointer_tr
         repository.activate(next_, 1)
     assert repository.active("p").version == 1
     database.put_item(Item={"PK": "PROJECT#p", "SK": "EVALCASE#case", "revision": 1})
+    next_.evaluation_guards["EVALMETA#references"] = 0
+    next_.registry_guards = {"SOURCE_BLOCK#doc": 0, "SOURCE_UNIT_BLOCK#unit": 0}
+    next_.document_guards = {"doc": "original"}
+    next_.rejection_guards = [("document:doc", "definition")]
+    database.put_item(Item={"PK": "PROJECT#p", "SK": "DOCUMENT#doc", "document": "original"})
+    for item in (
+        {"SK": "EXPANSION#SOURCE_BLOCK#doc", "revision": 1},
+        {"SK": "EXPANSION#SOURCE_UNIT_BLOCK#unit", "revision": 1},
+        {"SK": "EVALMETA#references", "revision": 1},
+        {"SK": "DOCUMENT#doc", "document": "replacement"},
+        {"SK": rejection_key("document:doc", "definition"), "active": True},
+    ):
+        database.put_item(Item={"PK": "PROJECT#p", **item})
+        with pytest.raises(VersionConflict):
+            repository.activate(next_, 1)
+        assert repository.active("p").version == 1
+        database.delete_item(Key={"PK": "PROJECT#p", "SK": item["SK"]})
+        database.put_item(Item={"PK": "PROJECT#p", "SK": "DOCUMENT#doc", "document": "original"})
     repository.activate(next_, 1)
     assert repository.active("p").version == 2

@@ -7,6 +7,7 @@ from typing import Any, Literal, cast
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from adapters.execution.evaluations import execution_config
 from adapters.models.evaluation_diagnosis import cost_bound, diagnose_cases, request_for
 from application.knowledge import evaluation_improvement as policy
 from application.knowledge.change_store import new_change_set
@@ -24,7 +25,7 @@ from application.projects.access import Role, require_whole_data
 from application.questions.calculation_reuse import data_revision
 from core.query.execution_trace import fingerprint
 from knoria_api.auth import CurrentPrincipal
-from knoria_api.evaluation_improvement_sources import candidates, current_candidate
+from knoria_api.evaluation_improvement_sources import candidates, current_candidate, source_guards
 from knoria_api.evaluation_review import EvaluationReceipt, checked_evaluation
 from knoria_api.evaluations import (
     StartEvaluation,
@@ -315,6 +316,7 @@ def make_quote(
         report,
         max_scan,
         max_model_usd,
+        store_of(request),
     )
 
 
@@ -374,7 +376,12 @@ def verify(
         current_candidate(request, project_id, principal.sub, source)
     old = required_run(state.evaluations, project_id, proposal.origin_run_id)
     policy.expose(
-        store, project_id, policy.report(store, old), quotation.holdout_cases, "verification"
+        store,
+        project_id,
+        policy.report(store, old),
+        quotation.holdout_cases,
+        "verification",
+        f"{proposal.id}:{proposal.content_revision}",
     )
     quote_key = f"QUOTE:{id}:{proposal.content_revision}"
     prior_quote = store.get(project_id, quote_key)
@@ -470,6 +477,19 @@ def verification(
     quotation = VerificationQuote.model_validate(raw)
     fresh = make_quote(request, proposal, quotation.max_scan_bytes, quotation.max_model_usd)
     blockers = policy.eligible(proposal, run, quotation)
+    if (
+        run.fingerprint
+        != execution_config(
+            request.app.state.question_runner, request.app.state.connection_settings
+        )[0]
+    ):
+        blockers.append("execution_config_changed")
+    if (
+        run.model_id not in request.app.state.question_runner.choices
+        or run.candidate_model_id not in request.app.state.question_runner.choices
+        or run.judge_model_id != request.app.state.question_runner.model_id
+    ):
+        blockers.append("execution_model_changed")
     if fresh.digest != quotation.digest:
         blockers.append("verification_premises_changed")
     for result in run.results:
@@ -550,6 +570,9 @@ def apply_proposal(
         return proposal
     if proposal.revision != body.revision or proposal.state not in {"verifying", "verified"}:
         raise HTTPException(409, "제안 상태나 revision이 변경되었습니다.")
+    exposure_key = "EVAL_IMPROVEMENT:EXPOSURE_REVISION"
+    exposure = store.rows.get(project_id, exposure_key)
+    exposure_revision = exposure.revision if exposure else 0
     checked = verification(project_id, id, request, principal)
     if "project_term_scope" in checked.warnings and not body.confirm_project_scope:
         raise HTTPException(409, "이 정의를 프로젝트 용어로 사용할 범위를 먼저 확인하세요.")
@@ -560,6 +583,7 @@ def apply_proposal(
         raise HTTPException(
             409, {"message": "적용 가능한 검증이 필요합니다.", "blockers": checked.blockers}
         )
+    reference_revision = state.evaluations.reference_revision(project_id)
     for source in proposal.independent_sources:
         current_candidate(request, project_id, principal.sub, source)
     _, raw = store.require(project_id, f"QUOTE:{id}:{proposal.content_revision}")
@@ -572,6 +596,9 @@ def apply_proposal(
             evaluation_id=body.evaluation_id,
             evaluation_revision=body.evaluation_revision,
         ),
+    )
+    guarded_sources = source_guards(
+        request, project_id, principal.sub, proposal.independent_sources
     )
     proposal.state, proposal.revision = "applying", proposal.revision + 1
     store.put(project_id, f"PROPOSAL:{id}", proposal.model_dump(mode="json"), body.revision)
@@ -590,9 +617,13 @@ def apply_proposal(
     ).model_copy(update={"id": change_id})
     publishing = EvaluationPublication(
         state.knowledge,
-        {f"EVAL_IMPROVEMENT:PROPOSAL:{id}": proposal.revision},
+        {f"EVAL_IMPROVEMENT:PROPOSAL:{id}": proposal.revision, exposure_key: exposure_revision}
+        | guarded_sources.registry,
         {f"EVALRUN#{body.evaluation_id}": body.evaluation_revision}
+        | {"EVALMETA#references": reference_revision}
         | {f"EVALCASE#{case}": rev for case, rev in quotation.required_cases.items()},
+        guarded_sources.documents,
+        guarded_sources.rejections,
     )
     try:
         [done] = applied_once(

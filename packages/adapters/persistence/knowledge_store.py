@@ -10,6 +10,7 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from adapters.persistence.source_epoch import check, conflicted, epoch_key
+from application.knowledge.change_store import rejection_key
 from application.knowledge.knowledge_store import KnowledgeVersion, VersionConflict, log
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
@@ -127,16 +128,50 @@ class DynamoKnowledgeRepository:
                     }
                 )
             for key, revision in version.evaluation_guards.items():
-                if not key.startswith(("EVALRUN#", "EVALCASE#")):
+                if not key.startswith(("EVALRUN#", "EVALCASE#")) and key != "EVALMETA#references":
                     raise ValueError("Invalid evaluation publication guard")
                 guards.append(
                     {
                         "ConditionCheck": {
                             "TableName": self._table.name,
                             "Key": {"PK": f"PROJECT#{version.project_id}", "SK": key},
-                            "ConditionExpression": "#revision = :revision",
-                            "ExpressionAttributeNames": {"#revision": "revision"},
-                            "ExpressionAttributeValues": {":revision": revision},
+                            **(
+                                {"ConditionExpression": "attribute_not_exists(PK)"}
+                                if revision == 0
+                                else {
+                                    "ConditionExpression": "#revision = :revision",
+                                    "ExpressionAttributeNames": {"#revision": "revision"},
+                                    "ExpressionAttributeValues": {":revision": revision},
+                                }
+                            ),
+                        }
+                    }
+                )
+            for id, body in version.document_guards.items():
+                prefix = "COLLECTION_DOCUMENT" if id.startswith("bundle-document-") else "DOCUMENT"
+                guards.append(
+                    {
+                        "ConditionCheck": {
+                            "TableName": self._table.name,
+                            "Key": {"PK": f"PROJECT#{version.project_id}", "SK": f"{prefix}#{id}"},
+                            "ConditionExpression": (
+                                "document = :body AND attribute_not_exists(withdrawn)"
+                            ),
+                            "ExpressionAttributeValues": {":body": body},
+                        }
+                    }
+                )
+            for scope, key in version.rejection_guards:
+                guards.append(
+                    {
+                        "ConditionCheck": {
+                            "TableName": self._table.name,
+                            "Key": {
+                                "PK": f"PROJECT#{version.project_id}",
+                                "SK": rejection_key(scope, key),
+                            },
+                            "ConditionExpression": "attribute_not_exists(PK) OR active = :no",
+                            "ExpressionAttributeValues": {":no": False},
                         }
                     }
                 )

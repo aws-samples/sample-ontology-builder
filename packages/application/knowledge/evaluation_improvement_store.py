@@ -64,13 +64,20 @@ class ImprovementStore:
             "run_id": value.get("origin_run_id", value.get("run_id")),
             "title": str(value.get("title", ""))[:240],
         }
+        puts = {PREFIX + key: header}
+        if key.startswith("EXPOSED:"):
+            # Fence publication against exposure arriving after its final review.
+            marker = PREFIX + "EXPOSURE_REVISION"
+            current = self.rows.get(project, marker)
+            expected[marker] = current.revision if current else None
+            puts[marker] = {"state": "exposure-recorded"}
         try:
             if not self.open_project(project):
                 raise ExpansionConflict("프로젝트가 삭제되었습니다.")
             self.artifacts.put_json(ref, json.dumps(value, ensure_ascii=False))
             if not self.open_project(project):
                 raise ExpansionConflict("프로젝트가 삭제되었습니다.")
-            self.rows.transact(project, expected, {PREFIX + key: header})
+            self.rows.transact(project, expected, puts)
         except BaseException:
             with suppress(Exception):
                 self.erase(ref)

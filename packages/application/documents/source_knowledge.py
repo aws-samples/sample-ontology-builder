@@ -44,7 +44,7 @@ def usable_claim_documents(
     ]
 
 
-def unit(document):
+def unit(document: Document) -> str:
     source = document.source
     return (
         fingerprint(["collection", source.collection_id, source.path])

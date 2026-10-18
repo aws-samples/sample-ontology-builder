@@ -13,6 +13,10 @@ RUNS_AS = {"DynamoEvaluationRepository": ("api", "worker")}
 
 
 class DynamoEvaluationRepository(EvaluationRunStorage):
+    def reference_revision(self, project_id: str) -> int:
+        item = self._get(project_id, "EVALMETA", "references")
+        return int(item["revision"]) if item else 0
+
     def case_count(self, project_id: str) -> int:
         self._ensure_count(project_id)
         record = self._get(project_id, "EVALMETA", "cases")
@@ -87,6 +91,15 @@ class DynamoEvaluationRepository(EvaluationRunStorage):
             }
         record = {"case": case.model_dump_json(), "revision": case.revision}
         actions: list[dict[str, Any]] = [
+            {
+                "Update": {
+                    "TableName": self._table.name,
+                    "Key": self._key(case.project_id, "EVALMETA", "references"),
+                    "UpdateExpression": "ADD #revision :one",
+                    "ExpressionAttributeNames": {"#revision": "revision"},
+                    "ExpressionAttributeValues": {":one": 1},
+                }
+            },
             {
                 "Put": {
                     "TableName": self._table.name,

@@ -1,8 +1,10 @@
 """Improvement policy: frozen partitions, independent candidates, exact verification inputs."""
 
+import re
+import unicodedata
 from collections import Counter
-from contextlib import suppress
 from datetime import UTC, datetime
+from typing import Any
 
 from application.documents.proposal_review import meaning
 from application.knowledge.evaluation_diagnostics import diagnose, split_cases
@@ -10,10 +12,11 @@ from application.knowledge.evaluation_improvement_models import (
     ImprovementReport,
     IndependentCandidate,
     Proposal,
+    State,
     VerificationQuote,
 )
 from application.knowledge.evaluation_improvement_store import ImprovementStore
-from application.knowledge.evaluation_models import EvaluationRun
+from application.knowledge.evaluation_models import EvaluationRun, ReferenceCase
 from application.knowledge.expansion_store import ExpansionConflict
 from core.knowledge.edit import apply_changes
 from core.knowledge.impact import reached
@@ -57,15 +60,22 @@ def draft(
         raise ValueError("생성용으로 고정한 문항만 제안에 사용할 수 있습니다.")
     if not candidate.changes:
         raise ValueError("독립된 원천의 변경 정의가 필요합니다.")
-    exposed = any(
-        store.get(run.project_id, f"EXPOSED:{group}") is not None
-        for group, ids in diagnosis.split.groups.items()
-        if set(ids) & set(diagnosis.split.holdout)
-    )
+    exposed = holdout_exposed(store, run.project_id, diagnosis)
     if any(
         c.kind in {"term.add", "term.update"}
-        and "".join((c.term.term if c.kind == "term.add" else c.term).casefold().split())
-        in {"우리회사", "ourcompany", "自社", "당사", "弊社"}
+        and any(
+            requester_term(text)
+            for text in (
+                [
+                    c.term.term,
+                    c.term.meaning,
+                    *c.term.synonyms,
+                    *(form.label for form in c.term.i18n.values()),
+                ]
+                if c.kind == "term.add"
+                else [c.term, c.meaning or "", *(c.synonyms or [])]
+            )
+        )
         for c in candidate.changes
     ):
         raise ValueError("질문자 소속은 프로젝트 공통 용어로 만들 수 없습니다.")
@@ -99,17 +109,87 @@ def draft(
     return found
 
 
+def requester_term(value: str) -> bool:
+    text = "".join(
+        c
+        for c in unicodedata.normalize("NFKC", value).casefold()
+        if unicodedata.category(c) != "Cf"
+    )
+    text = re.sub(r"[-_()]", " ", text)
+    return bool(
+        re.search(
+            r"우리\s*(?:회사|기업|조직|고객|계정)|당사|자사|弊社|自社|当社"
+            r"|\b(?:my|our|your|(?:the\s+)?(?:requester|user)['\u2019]s)\s*"
+            r"(?:company|organization|organisation|business|tenant|account|customer)\b",
+            text,
+        )
+    )
+
+
+def exposure_keys(report: ImprovementReport, cases: list[str]) -> set[str]:
+    return {
+        key
+        for group, ids in report.split.groups.items()
+        if set(ids) & set(cases)
+        for key in [group, *report.split.exposure_keys.get(group, [])]
+    }
+
+
+def holdout_exposed(
+    store: ImprovementStore, project: str, report: ImprovementReport, owner: str = ""
+) -> bool:
+    for key in exposure_keys(report, report.split.holdout):
+        item = store.get(project, f"EXPOSED:{key}")
+        if item is not None:
+            event = item[1]
+            if not (
+                owner
+                and event.get("owner") == owner
+                and event.get("use") == "verification"
+                and not event.get("shared")
+            ):
+                return True
+    return False
+
+
 def expose(
-    store: ImprovementStore, project: str, report: ImprovementReport, cases: list[str], use: str
+    store: ImprovementStore,
+    project: str,
+    report: ImprovementReport,
+    cases: list[str],
+    use: str,
+    owner: str = "",
 ) -> None:
-    for group, ids in report.split.groups.items():
-        if not set(ids) & set(cases):
-            continue
+    for group in exposure_keys(report, cases):
         key = f"EXPOSED:{group}"
-        existing = store.get(project, key)
-        if existing is None:
-            with suppress(ExpansionConflict):
-                store.put(project, key, {"run_id": report.run_id, "use": use}, None)
+        for attempt in range(5):
+            existing = store.get(project, key)
+            event = {
+                "run_id": report.run_id,
+                "use": use,
+                "owner": owner,
+                "at": datetime.now(UTC).isoformat(),
+                "shared": False,
+            }
+            if existing is not None:
+                event = existing[1]
+                if event.get("shared") or (
+                    owner and event.get("owner") == owner and event.get("use") == use
+                ):
+                    break
+                event = {
+                    **event,
+                    "shared": True,
+                    "last_run": report.run_id,
+                    "last_owner": owner,
+                    "last_use": use,
+                }
+            try:
+                store.put(project, key, event, existing[0] if existing else None)
+                break
+            except ExpansionConflict:
+                if attempt == 4:
+                    raise
 
 
 def mutate(
@@ -125,7 +205,8 @@ def mutate(
     value = Proposal.model_validate(raw)
     if value.state in {"applying", "applied"}:
         raise ValueError("적용 중이거나 적용된 제안은 이 동작으로 바꿀 수 없습니다.")
-    state = {"defer": "deferred", "reject": "rejected", "reopen": "draft"}[action]
+    states: dict[str, State] = {"defer": "deferred", "reject": "rejected", "reopen": "draft"}
+    state = states[action]
     if value.state == "rejected" and action != "reopen":
         raise ValueError("거절한 제안을 먼저 다시 열어 주세요.")
     value.state, value.reason, value.decided_by = state, reason, user
@@ -174,13 +255,14 @@ def quote(
     proposal: Proposal,
     origin: EvaluationRun,
     snapshot: KnowledgeSnapshot,
-    cases: list,
+    cases: list[ReferenceCase],
     token: str,
     source_revision: int,
     data_basis: dict[str, str | None],
     diagnosis: ImprovementReport,
     max_scan_bytes: int,
     max_model_usd: float,
+    store: ImprovementStore,
 ) -> VerificationQuote:
     changed = reached(snapshot, apply_changes(snapshot, proposal.changes))
     affected = {r.id for r in changed}
@@ -208,9 +290,22 @@ def quote(
         blockers.append("required_cases_missing")
     if any(revisions.get(c.id) != c.revision for c in origin.cases if c.id in required):
         blockers.append("reference_revision_changed")
-    if len(revisions) > 90:
+    if len(revisions) > 85:
         blockers.append("verification_requires_multiple_runs")
-    unexposed = bool(diagnosis.split.holdout) and not proposal.human_edited
+    unexposed = (
+        bool(diagnosis.split.holdout)
+        and not proposal.human_edited
+        and all(
+            not (
+                set(ids) & set(diagnosis.split.generation)
+                and set(ids) & set(diagnosis.split.holdout)
+            )
+            for ids in split_cases(origin).groups.values()
+        )
+        and not holdout_exposed(
+            store, proposal.project_id, diagnosis, f"{proposal.id}:{proposal.content_revision}"
+        )
+    )
     if not unexposed:
         warnings.append("no_unexposed_holdout")
     if (snapshot.tables and not data_basis) or any(v is None for v in data_basis.values()):
@@ -221,7 +316,7 @@ def quote(
         blockers.append("origin_run_changed")
     if proposal.state in {"rejected", "deferred", "applied", "applying"}:
         blockers.append("proposal_not_open")
-    body = {
+    body: dict[str, Any] = {
         "proposal_id": proposal.id,
         "proposal_revision": proposal.content_revision,
         "required_cases": revisions,

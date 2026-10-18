@@ -39,6 +39,12 @@ class DynamoDocumentRepository:
     def _withdrawn_key(self, project_id: str, document_id: str) -> dict[str, str]:
         return {"PK": f"PROJECT#{project_id}", "SK": f"WITHDRAWN_DOCUMENT#{document_id}"}
 
+    def publication_guard(self, project_id: str, document_id: str) -> str | None:
+        item = self._table.get_item(
+            Key=self._key(project_id, document_id), ConsistentRead=True
+        ).get("Item")
+        return item["document"] if item and not item.get("withdrawn") else None
+
     def _not_withdrawn(self, document: Document) -> dict[str, Any]:
         return {
             "ConditionCheck": {

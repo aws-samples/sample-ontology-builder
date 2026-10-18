@@ -83,3 +83,62 @@ def test_stream_usage_is_charged_once_even_when_close_is_called_again():
     assert spent > 0 and control.run.model_spent_micros == spent
     assert control.run.model_reserved_micros == 0
     assert store.get_run("p", "run").model_spent_micros == spent
+
+
+@pytest.mark.parametrize("enough_for_retry", [True, False])
+def test_sdk_retry_reserves_each_http_attempt_and_retains_timeout_cost(
+    monkeypatch,
+    enough_for_retry,
+):
+    import json
+
+    import boto3
+    from botocore.awsrequest import AWSResponse
+    from botocore.config import Config
+    from botocore.exceptions import ReadTimeoutError
+
+    control, store = controller(1_000_000)
+    provider = boto3.client(
+        "bedrock-runtime",
+        region_name="us-east-1",
+        aws_access_key_id="test",
+        aws_secret_access_key="test",
+        config=Config(retries={"total_max_attempts": 2, "mode": "standard"}),
+    )
+    sends = []
+
+    class Raw:
+        def stream(self, **kwargs):
+            yield json.dumps(
+                {
+                    "output": {"message": {"role": "assistant", "content": [{"text": "fixture"}]}},
+                    "stopReason": "end_turn",
+                    "usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2},
+                    "metrics": {"latencyMs": 1},
+                }
+            ).encode()
+
+    def send(request):
+        sends.append(request)
+        if len(sends) == 1:
+            if not enough_for_retry:
+                control.run.max_model_micros = control.run.model_reserved_micros
+            raise ReadTimeoutError(endpoint_url="https://fixture.invalid")
+        return AWSResponse(
+            "https://fixture.invalid", 200, {"content-type": "application/json"}, Raw()
+        )
+
+    monkeypatch.setattr(provider._endpoint.http_session, "send", send)
+    monkeypatch.setattr("botocore.endpoint.time.sleep", lambda _: None)
+    with using_budget(control):
+        if enough_for_retry:
+            response = ObservedClient(provider).converse(**REQUEST)
+            assert response["ResponseMetadata"]["RetryAttempts"] == 1
+            assert len(sends) == 2 and control.run.model_spent_micros > 0
+        else:
+            with pytest.raises(BudgetExhausted):
+                ObservedClient(provider).converse(**REQUEST)
+            assert len(sends) == 1
+    assert control.run.model_unknown_micros > 0
+    assert control.run.model_reserved_micros == 0
+    assert store.get_run("p", "run").model_unknown_micros == control.run.model_unknown_micros
