@@ -29,11 +29,13 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
 
+from pydantic import BaseModel
+
 from core.knowledge.labels import alike_groups, name_words, note_names, table_families
 from core.knowledge.model import KnowledgeSnapshot, TermRef
 from core.query.execution_policy import policy
 from core.query.notes import Note, note
-from core.query.spec import Clarification, Option, QuerySpec
+from core.query.spec import Clarification, DatePoint, During, Option, QuerySpec, RowsIn, Window
 
 _selection: ContextVar[tuple[str, tuple[str, ...]] | None] = ContextVar(
     "selected_query_scope", default=None
@@ -107,6 +109,19 @@ def all_scopes(words: str) -> bool:
     )
 
 
+def _table_fields(model: BaseModel) -> set[str]:
+    """Typed table references, not columns/literals with similarly named fields.
+
+    RowsIn.subject is a table; Funnel/Step.subject and Gap.per are columns.
+    """
+    fields = {"table"} & type(model).model_fields.keys()
+    if isinstance(model, RowsIn):
+        fields.add("subject")
+    if isinstance(model, Window | DatePoint | During):
+        fields.add("per")
+    return fields
+
+
 def _read(snapshot: KnowledgeSnapshot, spec: QuerySpec, *, scope_refs: bool = False) -> list[str]:
     """The tables the answer's figures and groups are read from, in order."""
     metrics = {m.id: m for m in snapshot.metrics}
@@ -122,16 +137,18 @@ def _read(snapshot: KnowledgeSnapshot, spec: QuerySpec, *, scope_refs: bool = Fa
         # Filters, nested measures and windows also read a scope, even when they
         # contribute no output column.
         def visit(value: Any) -> None:
-            if isinstance(value, dict):
-                if isinstance(value.get("table"), str):
-                    tables.append(value["table"])
-                for child in value.values():
+            if isinstance(value, BaseModel):
+                for field in _table_fields(value):
+                    ref = getattr(value, field)
+                    if isinstance(ref, str):
+                        tables.append(ref)
+                for _, child in value:
                     visit(child)
             elif isinstance(value, list):
                 for child in value:
                     visit(child)
 
-        visit(spec.model_dump(mode="json"))
+        visit(spec)
     return list(dict.fromkeys(t for t in tables if t != "over"))
 
 
@@ -161,9 +178,24 @@ def _marks(table_id: str, others: list[str], snapshot: KnowledgeSnapshot) -> lis
     return list(dict.fromkeys(own))
 
 
-def _mentioned(mark: str, words: str) -> bool:
+def _mentioned(mark: str, words: str, original: str = "") -> bool:
     if len(mark) == 2 and mark.isascii():
-        return re.search(rf"(?<![a-z0-9_]){re.escape(mark)}(?![a-z0-9_])", words) is not None
+        if not mark.isalpha():
+            return re.search(rf"(?<![a-z0-9_]){re.escape(mark)}(?![a-z0-9_])", words) is not None
+        # Lower-casing loses the difference between an abbreviation and a word
+        # ("show us", "it", "in"). A bare ordinary word cannot replace a choice.
+        boundary = rf"(?<![a-zA-Z0-9_]){re.escape(mark)}(?![a-zA-Z0-9_])"
+        for match in re.finditer(boundary, original, re.IGNORECASE):
+            before, after = original[: match.start()].lower(), original[match.end() :].lower()
+            if mark == "us" and re.search(r"\b(?:show|tell|give|send|help|let)\s+$", before):
+                continue
+            if (
+                match.group() == mark.upper()
+                or re.search(r"\b(?:region|지역|리전)\s*[:=]?\s*$", before)
+                or re.match(r"\s+(?:region\b|지역|리전)", after)
+            ):
+                return True
+        return False
     return mark in words
 
 
@@ -173,7 +205,10 @@ def _words_of(snapshot: KnowledgeSnapshot, table_id: str) -> set[str]:
 
 
 def named_values(
-    snapshot: KnowledgeSnapshot, words: str, spec: QuerySpec | None = None
+    snapshot: KnowledgeSnapshot,
+    words: str,
+    spec: QuerySpec | None = None,
+    original: str | None = None,
 ) -> set[tuple[str, str, str]]:
     """(table, column, value) the question names a value by: the refers of the project's
     terms it says or its spec used, and its spec's conditions of one value or a list."""
@@ -182,7 +217,15 @@ def named_values(
         (ref.table, ref.column, value)
         for term in snapshot.terms
         if term.term in used
-        or any(w.strip() and w.lower() in words for w in [term.term, *term.synonyms])
+        or any(
+            w.strip()
+            and (
+                _mentioned(w.lower(), words, original)
+                if original is not None
+                else w.lower() in words
+            )
+            for w in [term.term, *term.synonyms]
+        )
         for ref in term.refers
         if ref.table and ref.column
         for value in ref.values
@@ -223,6 +266,7 @@ def _picked(
     words: str,
     termed: set[str],
     scoped: set[str] | None = None,
+    original: str = "",
 ) -> list[str]:
     """The members of a family the question picks: the one a term it used refers to, or
     its words name (the table's name, or a word of its name or label the others lack);
@@ -234,8 +278,10 @@ def _picked(
         i
         for i in ids
         if i in termed
-        or snapshot.table(i).name.lower() in words
-        or any(_mentioned(w, words) for w in _marks(i, [o for o in ids if o != i], snapshot))
+        or _mentioned(snapshot.table(i).name.lower(), words, original)
+        or any(
+            _mentioned(w, words, original) for w in _marks(i, [o for o in ids if o != i], snapshot)
+        )
     ]
     if len(one) == 1:
         return one
@@ -296,7 +342,9 @@ def alike_tables(
         if group is None:
             continue
         others = [t.id for t in group if t.id != table_id]
-        if _picked(snapshot, [t.id for t in group], words, termed) == [table_id]:
+        if _picked(snapshot, [t.id for t in group], words, termed, original=question or "") == [
+            table_id
+        ]:
             continue
         others_said = ", ".join(shown[o] for o in others)
         if defaults.get(table_id, ("", ""))[0] == table_id:
@@ -346,25 +394,33 @@ def _retarget(snapshot: KnowledgeSnapshot, spec: QuerySpec, old: str, new: str) 
         mapped[metric_id] = candidates[0]
         return candidates[0]
 
-    def moved(value: Any, key: str = "") -> Any:
-        if isinstance(value, dict):
-            if value.get("table") == old and value.get("column"):
-                column = value["column"]
+    def moved(value: Any) -> Any:
+        if isinstance(value, BaseModel):
+            if (
+                getattr(value, "table", None) == old
+                and isinstance(column := getattr(value, "column", None), str)
+                and column
+            ):
                 old_columns = {c.name: c.type for c in snapshot.table(old).columns}
                 new_columns = {c.name: c.type for c in snapshot.table(new).columns}
                 if column not in old_columns or new_columns.get(column) != old_columns[column]:
                     raise LookupError(column)
-            return {k: moved(v, k) for k, v in value.items()}
+            table_fields = _table_fields(value)
+            updates = {}
+            for key, child in value:
+                if key in table_fields and child == old:
+                    updates[key] = new
+                elif key in {"metric", "divide_by"} and isinstance(child, str):
+                    updates[key] = metric_to(child)
+                else:
+                    updates[key] = moved(child)
+            return value.model_copy(update=updates)
         if isinstance(value, list):
-            return [moved(v, key) for v in value]
-        if key == "table" and value == old:
-            return new
-        if key in {"metric", "divide_by"} and isinstance(value, str):
-            return metric_to(value)
+            return [moved(v) for v in value]
         return value
 
     try:
-        return QuerySpec.model_validate(moved(json.loads(spec.model_dump_json())))
+        return QuerySpec.model_validate(moved(spec).model_dump(mode="json"))
     except LookupError:
         return None
 
@@ -452,7 +508,7 @@ def family_choice(
         return spec, None
     words = (question or "").lower()
     termed = _termed(snapshot, spec)
-    refs = named_values(snapshot, words, spec)
+    refs = named_values(snapshot, words, spec, question or "")
     defaults = _defaults(snapshot)
     shown = note_names(snapshot)
     for table_id in _read(snapshot, spec, scope_refs=policy().flow):
@@ -461,6 +517,8 @@ def family_choice(
             continue
         ids = [t.id for t in family]
         read = _read(snapshot, spec, scope_refs=policy().flow)
+        if table_id not in read:
+            continue  # An earlier correction already moved this reference.
         selected = _chosen_of(ids, chosen)
         if sum(i in read for i in ids) > 1:
             # A model mixing a selected metric with another member's filter is not
@@ -477,9 +535,10 @@ def family_choice(
                 i
                 for i in ids
                 if any(
-                    _mentioned(w, words) for w in _marks(i, [o for o in ids if o != i], snapshot)
+                    _mentioned(w, words, question or "")
+                    for w in _marks(i, [o for o in ids if o != i], snapshot)
                 )
-                or snapshot.table(i).name.lower() in words
+                or _mentioned(snapshot.table(i).name.lower(), words, question or "")
             ]
             if len(explicit) > 1:
                 continue
@@ -490,13 +549,16 @@ def family_choice(
                     return spec, _ask(shown[old], ids, shown)
                 spec = changed
             continue
-        picked = _picked(snapshot, ids, words, termed, _scoped(snapshot, ids, refs))
+        picked = _picked(snapshot, ids, words, termed, _scoped(snapshot, ids, refs), question or "")
         if policy().flow and selected is not None:
             # A model's used_terms/filters cannot overwrite the person's selection.
             user_terms = {
                 ref.table
                 for term in snapshot.terms
-                if any(w.strip() and w.lower() in words for w in [term.term, *term.synonyms])
+                if any(
+                    w.strip() and _mentioned(w.lower(), words, question or "")
+                    for w in [term.term, *term.synonyms]
+                )
                 for ref in term.refers
                 if ref.table
             }
@@ -505,9 +567,35 @@ def family_choice(
                 ids,
                 words,
                 user_terms,
-                _scoped(snapshot, ids, named_values(snapshot, words)),
+                _scoped(snapshot, ids, named_values(snapshot, words, original=question or "")),
+                question or "",
             )
         if picked == [table_id]:
+            continue
+        if (
+            policy().flow
+            and selected is None
+            and not picked
+            and table_id not in _read(snapshot, spec)
+            and _joins_decide(
+                snapshot,
+                table_id,
+                ids,
+                set(read),
+                {
+                    t.id
+                    for t in snapshot.tables
+                    if t.id in read
+                    and (
+                        t.id in termed
+                        or t.id in chosen
+                        or _mentioned(t.name.lower(), words, question or "")
+                    )
+                }
+                if table_id in defaults
+                else None,
+            )
+        ):
             continue
         target = picked[0] if len(picked) == 1 else None
         if policy().flow and all_scopes(words):
@@ -557,11 +645,14 @@ def family_gate(
         ref.table
         for term in snapshot.terms
         if term.term in used
-        or any(w.strip() and w.lower() in words for w in [term.term, *term.synonyms])
+        or any(
+            w.strip() and _mentioned(w.lower(), words, question)
+            for w in [term.term, *term.synonyms]
+        )
         for ref in term.refers
         if ref.table
     }
-    refs = named_values(snapshot, words)
+    refs = named_values(snapshot, words, original=question)
     defaults = _defaults(snapshot)
     shown = note_names(snapshot)
     said: Note | None = None
@@ -576,9 +667,10 @@ def family_gate(
                 i
                 for i in ids
                 if any(
-                    _mentioned(w, words) for w in _marks(i, [o for o in ids if o != i], snapshot)
+                    _mentioned(w, words, question)
+                    for w in _marks(i, [o for o in ids if o != i], snapshot)
                 )
-                or snapshot.table(i).name.lower() in words
+                or _mentioned(snapshot.table(i).name.lower(), words, question)
             ]
             if (
                 policy().flow
@@ -589,16 +681,21 @@ def family_gate(
             ):
                 return _ask(shown[table_id], ids, shown), None
             continue
-        picked = _picked(snapshot, ids, words, termed, _scoped(snapshot, ids, refs))
+        picked = _picked(snapshot, ids, words, termed, _scoped(snapshot, ids, refs), question)
         if policy().flow and _chosen_of(ids, chosen) is not None:
             user_terms = {
                 ref.table
                 for term in snapshot.terms
-                if any(w.strip() and w.lower() in words for w in [term.term, *term.synonyms])
+                if any(
+                    w.strip() and _mentioned(w.lower(), words, question)
+                    for w in [term.term, *term.synonyms]
+                )
                 for ref in term.refers
                 if ref.table
             }
-            picked = _picked(snapshot, ids, words, user_terms, _scoped(snapshot, ids, refs))
+            picked = _picked(
+                snapshot, ids, words, user_terms, _scoped(snapshot, ids, refs), question
+            )
         if picked == [table_id]:
             continue
         if not picked and _chosen_of(ids, chosen) == table_id and not all_scopes(words):
@@ -606,20 +703,21 @@ def family_gate(
             said = note("table.chosen_before", table=shown[table_id])
             continue
         others = [i for i in ids if i != table_id]
-        joining = {
-            j.child_table
-            for j in snapshot.joins
-            if j.parent_table == table_id and j.child_table in tables - set(ids)
-        }
-        if table_id in defaults:
-            # A family with a default: a joining table decides only if the question picked
-            # it (its name, or a term it used or names): one the path chose itself would
-            # choose the member for it (2026-10-05, customer-015: a game's own table read,
-            # its member then decided by it, not by the question).
-            joining = {c for c in joining if c in termed or snapshot.table(c).name.lower() in words}
-        if joining and all(
-            not any(j.child_table == child and j.parent_table in others for j in snapshot.joins)
-            for child in joining
+        if _joins_decide(
+            snapshot,
+            table_id,
+            ids,
+            tables,
+            {
+                t.id
+                for t in snapshot.tables
+                if t.id in tables
+                and (
+                    t.id in termed or t.id in chosen or _mentioned(t.name.lower(), words, question)
+                )
+            }
+            if table_id in defaults
+            else None,
         ):
             # Reached through tables it read that join it and no other member (a game's own
             # character table to that game's user master, for its rules): they decided it.
@@ -635,6 +733,34 @@ def family_gate(
             continue
         return _ask(shown[table_id], picked if len(picked) > 1 else ids, shown), None
     return None, said
+
+
+def _joins_decide(
+    snapshot: KnowledgeSnapshot,
+    parent: str,
+    family: list[str],
+    read: set[str],
+    explicit: set[str] | None,
+) -> bool:
+    """The same unambiguous existing join proof before compilation and after SQL.
+
+    A child that joins two family members cannot determine which scope was intended.
+    When a project has a default, only an explicit child selection can override it.
+    """
+    children = {
+        j.child_table
+        for j in snapshot.joins
+        if j.parent_table == parent
+        and j.child_table in read - set(family)
+        and (explicit is None or j.child_table in explicit)
+    }
+    return bool(children) and all(
+        not any(
+            j.child_table == child and j.parent_table in set(family) - {parent}
+            for j in snapshot.joins
+        )
+        for child in children
+    )
 
 
 def selected_conflict(
