@@ -310,7 +310,7 @@ SENTENCE = "게임별 결제 거래를 한 건씩 담는 테이블입니다."
     [
         (TableUpdate(table="dw.sales", label=SENTENCE), "table dw.sales"),
         (
-            ColumnUpdate(table="dw.sales", column="amt", label="결제 금액 " * 9),
+            ColumnUpdate(table="dw.sales", column="amt", label="결제 금액 " * 13),  # 78 characters
             "column dw.sales.amt",
         ),
         (MetricUpdate(metric="dw.sales.revenue", label=SENTENCE), "metric dw.sales.revenue"),
