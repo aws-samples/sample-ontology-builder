@@ -1,5 +1,9 @@
 export default {
   worklist: {
+    list: '결정 목록',
+    selected: '선택한 결정',
+    showAll: '전체 목록 보기',
+    empty: '검토할 결정이 없습니다.',
     title: '전체 결정',
     count: '독립 결정 {{count}}건',
     budget:

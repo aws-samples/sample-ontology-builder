@@ -662,11 +662,6 @@
   max-height: 94dvh;
 }
 
-.dialog.sources-modal[open] {
-  animation: source-panel-open 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  will-change: transform, opacity;
-}
-
 .dialog.sources-modal::backdrop {
   background: rgb(var(--shadow-rgb) / 18%);
   backdrop-filter: blur(8px) saturate(90%);
@@ -676,11 +671,15 @@
   padding: 24px 28px 4px;
 }
 
+.dialog.sources-modal[open] > .dialog-header {
+  animation: source-content-open 160ms ease-out;
+}
+
 .sources-modal-view {
   display: grid;
   gap: 14px;
   padding: 8px 28px 28px;
-  animation: source-view-open 160ms ease-out both;
+  animation: source-content-open 160ms ease-out;
 }
 
 .sources-modal-back {
@@ -852,14 +851,10 @@
   justify-content: flex-end;
 }
 
-@keyframes source-panel-open {
+/* Animate content without turning a glass surface/ancestor into an opacity layer. */
+@keyframes source-content-open {
   from {
-    opacity: 0;
-    transform: translate(
-        calc(var(--source-entry-x, 0px) * 0.35),
-        calc(var(--source-entry-y, 12px) * 0.35)
-      )
-      scale(0.95);
+    transform: translateY(8px);
   }
 }
 
@@ -1191,7 +1186,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dialog.sources-modal[open],
+  .dialog.sources-modal[open] > .dialog-header,
   .sources-modal-view {
     animation: none;
   }
@@ -3383,6 +3378,9 @@ button.sources-panel-preview:hover .mini-graph circle {
 }
 @media (min-width: 1101px) {
   .question-main {
+    position: sticky;
+    top: var(--header-height);
+    align-self: start;
     padding-top: var(--project-content-top);
   }
   .question-main > .question-thread {
@@ -3390,13 +3388,6 @@ button.sources-panel-preview:hover .mini-graph circle {
   }
   .glass-workspace > .arrival-part {
     min-height: 0;
-  }
-  .knowledge-deck {
-    max-height: calc(
-      100dvh - var(--header-height) - 24px - var(--deck-top-space) + var(--deck-gutter)
-    );
-    overflow-y: auto;
-    scrollbar-width: thin;
   }
 }
 

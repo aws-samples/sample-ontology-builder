@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { ChevronRight } from 'lucide-react';
 import { Dialog } from '../../components/Dialog';
 import { Button } from '../../components/Button';
 import { LoadError } from '../../components/LoadError';
 import { DocumentLoading } from '../documents/DocumentLoading';
-import { request } from '../../lib/api';
+import { ApiError, request } from '../../lib/api';
 import { knowledgeApi, type Change } from '../../lib/knowledge';
-import './knowledge-review-tools.css';
+import './decision-inbox.css';
 
 type Decision = {
   id: string;
@@ -20,6 +21,7 @@ type Decision = {
   state: 'open' | 'deferred';
   state_revision: number;
   assignee: string;
+  defer_reason?: string;
   aliases?: string[];
   changes?: Change[];
 };
@@ -40,35 +42,61 @@ export function DecisionInbox({
   const { t } = useTranslation('review');
   const client = useQueryClient();
   const [offset, setOffset] = useState(0);
+  const [filterTarget, setFilterTarget] = useState(target);
   const [selected, setSelected] = useState<Decision | null>(null);
+  const [managing, setManaging] = useState(false);
   const [reason, setReason] = useState('');
   const [assignee, setAssignee] = useState('');
   const list = useQuery({
-    queryKey: ['knowledge-decisions', projectId, 'all', offset, target],
+    queryKey: ['knowledge-decisions', projectId, 'all', offset, filterTarget],
     queryFn: () =>
       request<{ items: Decision[]; total: number; next: number | null; budget_exceeded: boolean }>(
-        `/projects/${projectId}/knowledge/decisions?limit=20&offset=${offset}&include_deferred=true&target=${encodeURIComponent(target)}`,
+        `/projects/${projectId}/knowledge/decisions?limit=20&offset=${offset}&include_deferred=true&target=${encodeURIComponent(filterTarget)}`,
       ),
     retry: false,
+    placeholderData: (previous) => previous,
   });
+  const inaccessible =
+    list.error instanceof ApiError && [401, 403, 404].includes(list.error.status);
+  const data = inaccessible ? undefined : list.data;
+  const refreshed = data?.items.find((item) => item.id === selected?.id);
+  const remembered =
+    refreshed &&
+    selected &&
+    (refreshed.basis !== selected.basis || refreshed.state_revision >= selected.state_revision)
+      ? refreshed
+      : selected;
+  const current = inaccessible
+    ? null
+    : ((managing ? selected : remembered) ?? data?.items[0] ?? null);
   const save = useMutation({
-    mutationFn: (state: 'open' | 'deferred') =>
-      request(`/projects/${projectId}/knowledge/decisions/state`, {
+    mutationFn: async (state: 'open' | 'deferred') => {
+      const decision = selected!;
+      const body = {
+        id: decision.id,
+        basis: decision.basis,
+        revision: decision.state_revision,
+        state,
+        reason,
+        assignee,
+      };
+      await request(`/projects/${projectId}/knowledge/decisions/state`, {
         method: 'PUT',
-        body: JSON.stringify({
-          id: selected!.id,
-          basis: selected!.basis,
-          revision: selected!.state_revision,
-          state,
-          reason,
-          assignee,
-        }),
-      }),
-    onSuccess: async () => {
+        body: JSON.stringify(body),
+      });
+      return {
+        ...decision,
+        state,
+        state_revision: decision.state_revision + 1,
+        assignee: body.assignee,
+        defer_reason: body.reason,
+      };
+    },
+    onSuccess: async (saved) => {
+      setSelected((item) => (item?.id === saved.id ? saved : item));
+      setManaging(false);
       await client.invalidateQueries({ queryKey: ['knowledge-decisions', projectId] });
       await client.invalidateQueries({ queryKey: ['knowledge-decision-states', projectId] });
-      setSelected(null);
-      setReason('');
     },
   });
   const prepare = useMutation({
@@ -84,101 +112,167 @@ export function DecisionInbox({
     },
   });
   return (
-    <Dialog
-      open
-      title={t('worklist.title')}
-      onClose={onClose}
-      className="knowledge-review-tools-dialog"
-    >
-      <div className="knowledge-review-tools-body">
+    <Dialog open title={t('worklist.title')} onClose={onClose} className="decision-inbox-dialog">
+      <div className="decision-inbox">
+        <div className="decision-inbox-heading">
+          {data && <p>{t('worklist.count', { count: data.total })}</p>}
+          {filterTarget && (
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setSelected(current);
+                setFilterTarget('');
+                setOffset(0);
+              }}
+            >
+              {t('worklist.showAll')}
+            </Button>
+          )}
+        </div>
         {list.isPending && <DocumentLoading />}
         {list.isError && <LoadError error={list.error} onRetry={() => void list.refetch()} />}
-        {list.data && <p>{t('worklist.count', { count: list.data.total })}</p>}
-        {list.data?.budget_exceeded && <p>{t('worklist.budget')}</p>}
-        {list.data?.items.map((decision) => (
-          <article className="knowledge-review-alternative" key={decision.id}>
-            <h3>{decision.title}</h3>
-            <p>{decision.reason}</p>
-            <p>{t(decision.impact === 'unknown' ? 'worklist.unknown' : 'worklist.measured')}</p>
-            {!!decision.members.length && (
-              <details>
-                <summary>{t('worklist.scope', { count: decision.members.length })}</summary>
-                <ul>
-                  {decision.members.map((member) => (
-                    <li key={member}>{member}</li>
-                  ))}
-                </ul>
-              </details>
-            )}
-            {decision.assignee && (
-              <p>
-                {t('worklist.assignee')}: {decision.assignee}
-              </p>
-            )}
-            <p>{t(`worklist.${decision.state}`)}</p>
-            <div className="knowledge-review-decisions">
-              <Button
-                onClick={() => {
-                  if (decision.changes?.length) prepare.mutate(decision);
-                  else {
-                    onClose();
-                    onOpen(decision.kind, decision.aliases?.[0] ?? decision.id);
-                  }
-                }}
-                disabled={prepare.isPending}
-              >
-                {t('worklist.review')}
-              </Button>
-              {canEdit && (
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    setSelected(decision);
-                    setAssignee(decision.assignee);
-                    setReason('');
-                  }}
-                >
-                  {t('worklist.manage')}
-                </Button>
-              )}
-            </div>
-            {selected?.id === decision.id && (
-              <>
-                <label>
-                  {t('worklist.reason')}
-                  <textarea value={reason} onChange={(event) => setReason(event.target.value)} />
-                </label>
-                <label>
-                  {t('worklist.assignee')}
-                  <input value={assignee} onChange={(event) => setAssignee(event.target.value)} />
-                </label>
-                <div className="knowledge-review-decisions">
+        {data?.budget_exceeded && <p className="field-hint">{t('worklist.budget')}</p>}
+        {data?.items.length === 0 && !current && <p>{t('worklist.empty')}</p>}
+        {(current || Boolean(data?.items.length)) && (
+          <div className="decision-inbox-workspace">
+            <nav className="decision-inbox-list" aria-label={t('worklist.list')}>
+              <ul>
+                {data?.items.map((decision) => (
+                  <li key={decision.id}>
+                    <button
+                      type="button"
+                      disabled={save.isPending || prepare.isPending}
+                      aria-current={current?.id === decision.id ? 'true' : undefined}
+                      onClick={() => {
+                        setSelected(decision);
+                        setManaging(false);
+                        save.reset();
+                      }}
+                    >
+                      <strong>{decision.title}</strong>
+                      <small>
+                        {t(`worklist.${decision.state}`)}
+                        {decision.assignee ? ` · ${decision.assignee}` : ''}
+                      </small>
+                      <ChevronRight size={15} aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+            {current && (
+              <article className="decision-inbox-detail" aria-label={t('worklist.selected')}>
+                <h3>{current.title}</h3>
+                <p>{current.reason}</p>
+                <p>{t(current.impact === 'unknown' ? 'worklist.unknown' : 'worklist.measured')}</p>
+                {!!current.members.length && (
+                  <details>
+                    <summary>{t('worklist.scope', { count: current.members.length })}</summary>
+                    <ul>
+                      {current.members.map((member) => (
+                        <li key={member}>{member}</li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+                <p>{t(`worklist.${current.state}`)}</p>
+                {current.assignee && (
+                  <p>
+                    {t('worklist.assignee')}: {current.assignee}
+                  </p>
+                )}
+                {current.defer_reason && !managing && (
+                  <p>
+                    {t('worklist.reason')}: {current.defer_reason}
+                  </p>
+                )}
+                <div className="decision-inbox-actions">
                   <Button
-                    disabled={!reason.trim() || save.isPending}
-                    onClick={() => save.mutate('deferred')}
+                    disabled={prepare.isPending || save.isPending}
+                    onClick={() => {
+                      if (current.changes?.length) prepare.mutate(current);
+                      else {
+                        onClose();
+                        onOpen(current.kind, current.aliases?.[0] ?? current.id);
+                      }
+                    }}
                   >
-                    {t('worklist.defer')}
+                    {t('worklist.review')}
                   </Button>
-                  <Button
-                    disabled={!reason.trim() || save.isPending}
-                    onClick={() => save.mutate('open')}
-                  >
-                    {t('worklist.reopen')}
-                  </Button>
+                  {canEdit && (
+                    <Button
+                      variant="secondary"
+                      disabled={save.isPending}
+                      onClick={() => {
+                        setSelected(current);
+                        setManaging(true);
+                        setAssignee(current.assignee);
+                        setReason(current.defer_reason ?? '');
+                        save.reset();
+                      }}
+                    >
+                      {t('worklist.manage')}
+                    </Button>
+                  )}
                 </div>
-              </>
+                {managing && (
+                  <div className="decision-inbox-management">
+                    <label>
+                      {t('worklist.reason')}
+                      <textarea
+                        disabled={save.isPending}
+                        value={reason}
+                        onChange={(event) => setReason(event.target.value)}
+                      />
+                    </label>
+                    <label>
+                      {t('worklist.assignee')}
+                      <input
+                        disabled={save.isPending}
+                        value={assignee}
+                        onChange={(event) => setAssignee(event.target.value)}
+                      />
+                    </label>
+                    <div className="decision-inbox-actions">
+                      <Button
+                        disabled={!reason.trim() || save.isPending}
+                        onClick={() => save.mutate('deferred')}
+                      >
+                        {t('worklist.defer')}
+                      </Button>
+                      <Button
+                        disabled={!reason.trim() || save.isPending}
+                        onClick={() => save.mutate('open')}
+                      >
+                        {t('worklist.reopen')}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+                {(save.isError || prepare.isError) && (
+                  <LoadError error={save.error ?? prepare.error} />
+                )}
+              </article>
             )}
-          </article>
-        ))}
-        {(save.isError || prepare.isError) && <LoadError error={save.error ?? prepare.error} />}
-        <div className="knowledge-review-decisions">
-          <Button variant="secondary" disabled={!offset} onClick={() => setOffset(0)}>
-            {t('registry.first')}
-          </Button>
-          <Button disabled={list.data?.next == null} onClick={() => setOffset(list.data!.next!)}>
-            {t('registry.next')}
-          </Button>
-        </div>
+          </div>
+        )}
+        {data && (offset > 0 || data.next != null) && (
+          <div className="decision-inbox-actions">
+            <Button
+              variant="secondary"
+              disabled={!offset || list.isFetching}
+              onClick={() => setOffset(0)}
+            >
+              {t('registry.first')}
+            </Button>
+            <Button
+              disabled={data.next == null || list.isFetching}
+              onClick={() => setOffset(data!.next!)}
+            >
+              {t('registry.next')}
+            </Button>
+          </div>
+        )}
       </div>
     </Dialog>
   );

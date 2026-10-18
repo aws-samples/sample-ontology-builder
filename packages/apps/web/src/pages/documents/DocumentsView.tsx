@@ -12,7 +12,7 @@ import {
   Presentation,
   Search,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { locale } from '../../i18n';
@@ -185,7 +185,7 @@ export function DocumentsView({
       .filter((c) => c.origin === `document:${id}`)
       .reduce((n, c) => n + c.changes.length, 0);
   const [opened, setOpened] = useState<string | null>(initial);
-  useEffect(() => onOpenedChange?.(opened !== null), [opened, onOpenedChange]);
+  useLayoutEffect(() => onOpenedChange?.(opened !== null), [opened, onOpenedChange]);
   const [adding, setAdding] = useState(false);
   const [openedRoot, setOpenedRoot] = useState<Exclude<LibraryEntry, { kind: 'file' }>>();
   const [rootTab, setRootTab] = useState<'documents' | 'proposals' | 'knowledge'>('documents');

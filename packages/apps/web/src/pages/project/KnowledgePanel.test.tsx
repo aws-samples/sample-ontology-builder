@@ -33,6 +33,7 @@ function panel(props: Partial<Parameters<typeof KnowledgePanel>[0]> = {}) {
     overlaps: vi.fn(),
     pending: vi.fn(),
     proposals: vi.fn(),
+    decisions: vi.fn(),
   };
   render(
     <KnowledgePanel
@@ -40,6 +41,7 @@ function panel(props: Partial<Parameters<typeof KnowledgePanel>[0]> = {}) {
       changes={[set('cs1'), set('cs2')]}
       versions={[]}
       sources={[]}
+      onOpenDecision={opened.decisions}
       onOpenKnowledge={() => {}}
       onOpenSources={() => {}}
       passedOn={4}
@@ -53,40 +55,40 @@ function panel(props: Partial<Parameters<typeof KnowledgePanel>[0]> = {}) {
   return opened;
 }
 
-test('what is worth a look sits apart from the decisions, each row its own count', async () => {
+test('decisions and information share one card without adding their counts', async () => {
   const opened = panel({ decisions });
-  const top = screen.getByRole('region', { name: '우선 결정' });
-  expect(within(top).getAllByRole('listitem')).toHaveLength(1);
-  const others = screen.getByRole('region', { name: '그 밖에 확인할 것' });
-  const rows = within(others).getAllByRole('button');
-  expect(rows.map((r) => r.textContent)).toEqual([
+  const card = screen.getByRole('region', { name: '확인할 것' });
+  expect(screen.getAllByRole('region')).toHaveLength(1);
+  expect(within(card).getAllByRole('listitem')).toHaveLength(3);
+  const rows = within(card).getAllByRole('button');
+  expect(rows.map((row) => row.textContent)).toEqual([
+    '우선 결정1',
     '겹치는 검토 대기 제안2',
     'QuerySpec이 못 한 질문4',
   ]);
-  // Neither the questions passed on nor the overlaps add to the decisions' count.
   expect(screen.getByRole('button', { name: /^지식/, expanded: false })).toHaveTextContent(
     '확인할 분야 1개',
   );
-  expect(screen.queryByRole('region', { name: /^확인할 것/ })).not.toBeInTheDocument();
   await userEvent.click(rows[0]);
-  expect(opened.overlaps).toHaveBeenCalled();
+  expect(opened.decisions).toHaveBeenCalledWith('all', '');
   await userEvent.click(rows[1]);
+  expect(opened.overlaps).toHaveBeenCalled();
+  await userEvent.click(rows[2]);
   expect(opened.passedOn).toHaveBeenCalled();
 });
 
 test('only the rows with something to show are drawn, and none without any', () => {
   panel({ decisions: { ...decisions, items: [], total: 0 }, changes: [], passedOn: 0 });
-  expect(screen.queryByRole('region', { name: '그 밖에 확인할 것' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('region', { name: '우선 결정' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: '확인할 것' })).not.toBeInTheDocument();
 });
 
 test('while the decisions come their place is held, and the kinds before them are not drawn', () => {
   panel({ decisionsLoading: true });
-  const held = screen.getByRole('region', { name: '우선 결정' });
+  const held = screen.getByRole('region', { name: '확인할 것' });
   expect(held).toHaveAttribute('aria-busy', 'true');
   expect(within(held).getByRole('status')).toHaveTextContent('결정을 불러오는 중');
   expect(screen.queryByRole('button', { name: /^검토 대기 제안/ })).not.toBeInTheDocument();
-  expect(screen.queryByRole('region', { name: /^확인할 것/ })).not.toBeInTheDocument();
+  expect(within(held).getByRole('button', { name: /^QuerySpec/ })).toBeInTheDocument();
   // Nothing counted on the folded line until the decisions say how many.
   expect(screen.getByRole('button', { name: /^지식/, expanded: false })).not.toHaveTextContent(
     '확인할',
@@ -95,7 +97,8 @@ test('while the decisions come their place is held, and the kinds before them ar
 
 test('with nothing waiting to be decided, no card is held while the decisions come', () => {
   panel({ decisionsLoading: true, changes: [] });
-  expect(screen.queryByRole('region', { name: '우선 결정' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /^우선 결정/ })).not.toBeInTheDocument();
 });
 
 test('when the decisions cannot be read, what waits is said by kind as before', () => {

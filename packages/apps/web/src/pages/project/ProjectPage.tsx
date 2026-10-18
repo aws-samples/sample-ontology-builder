@@ -299,6 +299,7 @@ export function ProjectPage() {
         />
         {decisionTarget !== null && (
           <DecisionInbox
+            key={projectId}
             projectId={projectId}
             target={decisionTarget}
             canEdit={canImprove}
