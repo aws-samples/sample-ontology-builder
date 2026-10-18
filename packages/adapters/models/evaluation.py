@@ -28,6 +28,10 @@ def evaluation_client() -> Any:
     )
 
 
+# What a grade costs is said under (cost_metrics), beside the evaluation's answers.
+GRADER_ENGINE = "evaluation_grader"
+
+
 class Grade(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     score: float = Field(ge=0, le=1)
@@ -78,7 +82,7 @@ def grader(client: Callable[[], Any], model_id: str) -> Judge:
             },
             inferenceConfig={"maxTokens": SHORT_ANSWER_TOKENS},
         )
-        cost_metrics.spent(tokens_of(response.get("usage", {})), model_id, engine="judge")
+        cost_metrics.spent(tokens_of(response.get("usage", {})), model_id, engine=GRADER_ENGINE)
         blocks = response.get("output", {}).get("message", {}).get("content", [])
         use = next(
             (b["toolUse"] for b in blocks if b.get("toolUse", {}).get("name") == "grade_response"),

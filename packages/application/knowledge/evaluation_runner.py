@@ -6,8 +6,9 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
+from application.documents.counted_client import Counted
 from application.knowledge.change_store import InMemoryChangeRepository
 from application.knowledge.evaluation_checks import Judge, check_answer, overall
 from application.knowledge.evaluation_control import (
@@ -36,12 +37,14 @@ from application.knowledge.evaluation_results import (
     result_of,
 )
 from application.knowledge.evaluation_store import EvaluationConflict, EvaluationRepository
+from application.questions import cost_metrics
 from application.questions.pins import Pins
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import InMemoryQuestionRepository
 from application.questions.scoped_sql import Billed
 from application.questions.verified_store import VerifiedQuery, VerifiedRepository
 from core.analysis.athena import QueryResult
+from core.bedrock import tokens_of
 from core.knowledge.edit import TermAdd, apply_changes
 from core.knowledge.identifiers import on_source, physical_ids
 from core.knowledge.model import KnowledgeSnapshot
@@ -55,6 +58,10 @@ RUN_SECONDS = 600  # local runs; Lambda supplies its actual remaining time
 # Cases answered at once, and how many one invocation answers before it hands on.
 CASE_LANES = 4
 PAUSE_AFTER = 4
+
+# What an evaluation's answers cost is said under (cost_metrics); its grades under
+# adapters.models.evaluation's.
+EVALUATION_ENGINE = "evaluation"
 
 
 def sql_base(snapshot: KnowledgeSnapshot, sql: str, hints: list[str]) -> str:
@@ -155,6 +162,35 @@ def answer_case(
     judge: Judge | None,
     *,
     candidate: bool = False,
+) -> EvaluationAnswer:
+    # Every model call this answer makes (its paths, the replies it is taught), counted
+    # and said once as the evaluation's cost (cost_metrics), answered or not.
+    used: dict[str, dict[str, int]] = {}
+
+    def count(response: dict[str, Any], model_id: str) -> None:
+        kept = used.setdefault(model_id or runner.model_id, {})
+        for kind, value in tokens_of(response.get("usage", {})).items():
+            kept[kind] = kept.get(kind, 0) + value
+
+    factory = runner.model_client
+    runner = replace(runner, model_client=lambda: Counted(factory(), count))
+    try:
+        return _answer_case(runner, run, case, snapshot, pins, control, reference, judge, candidate)
+    finally:
+        for model_id, tokens in used.items():
+            cost_metrics.spent(tokens, model_id, EVALUATION_ENGINE)
+
+
+def _answer_case(
+    runner: QuestionRunner,
+    run: EvaluationRun,
+    case: ReferenceCase,
+    snapshot: KnowledgeSnapshot,
+    pins: Pins,
+    control: EvaluationControl,
+    reference: ReferenceCache,
+    judge: Judge | None,
+    candidate: bool,
 ) -> EvaluationAnswer:
     billed = Billed()
     turns, elapsed = 0, 0

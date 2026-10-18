@@ -118,7 +118,7 @@ def test_a_grade_s_cost_is_said_by_the_judge_s_model(monkeypatch):
     )
     assert said == [
         (
-            "judge",
+            "evaluation_grader",
             "global.anthropic.claude-haiku-5-5",
             {"input": 900, "cached": 0, "written": 0, "output": 40},
         )
