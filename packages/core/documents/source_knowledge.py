@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field
 from core.documents.model import Document, DocumentAnalysis, Evidence, Segment
 from core.knowledge.proposal_identity import fingerprint, source_family
 
+PAGE_SIZE = 40
+
 
 class SourceNode(BaseModel):
     id: str

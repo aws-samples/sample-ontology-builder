@@ -4,7 +4,7 @@ import logging
 import uuid
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
-from typing import Annotated, Any, Literal, Protocol
+from typing import Annotated, Any, Literal, Protocol, cast
 
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -26,9 +26,12 @@ from application.documents.document_store import (
 )
 from application.documents.knowledge_input import capture_basis
 from application.knowledge.knowledge_store import KnowledgeRepository
-from application.projects.access import Role, require_whole_data
+from application.projects.access import Role, require, require_whole_data
+from application.projects.document_access import DocumentAccess
+from application.projects.repository import ProjectRepository
 from application.projects.source_context import ContextService
 from core.documents.model import Document, DocumentAnalysis, Outline, Segment
+from core.query.firewall import EVERYTHING
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.errors import coded
 from knoria_api.projects import Repository as ProjectRepo
@@ -36,6 +39,51 @@ from knoria_api.projects import Repository as ProjectRepo
 MAX_FILES = 20
 URL_TTL_S = 3600
 MAX_SEGMENTS_PER_PAGE = 50
+
+
+def document_access(request: Request) -> DocumentAccess:
+    return cast(DocumentAccess, request.app.state.document_access)
+
+
+Access = Annotated[DocumentAccess, Depends(document_access)]
+
+
+def permitted_document(
+    projects: ProjectRepository,
+    project: str,
+    user: str,
+    documents: DocumentRepository,
+    document_id: str,
+    access: DocumentAccess,
+) -> Document:
+    require(projects, project, user, Role.VIEWER)
+    document = document_or_404(documents, project, document_id)
+    if not access.allows(project, user, document):
+        raise HTTPException(404, "문서를 찾을 수 없습니다.")
+    return document
+
+
+def source_metadata(document: Document, whole: bool) -> Document:
+    if whole:
+        return document
+    return document.model_copy(
+        update={
+            "summary": "",
+            "concepts": {},
+            "error": "",
+            "failed_batches": {},
+            "quality": None,
+            "previous_publication": document.previous_publication.model_copy(
+                update={"summary": "", "quality": None}
+            )
+            if document.previous_publication
+            else None,
+            "source": document.source.model_copy(update={"previous_document_ids": []})
+            if document.source
+            else None,
+        }
+    )
+
 
 # What can be analyzed, by extension; the browser's media type is not trusted.
 MEDIA_TYPES = {
@@ -279,8 +327,11 @@ def list_documents(
     standalone: bool = False,
     purpose: Literal["inspect", "answer"] = "inspect",
 ) -> DocumentList:
-    require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
-    context: ContextService | None = getattr(request.app.state, "source_context", None)
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    whole = projects.scope_of(project_id, principal.sub) == EVERYTHING
+    context: ContextService | None = (
+        getattr(request.app.state, "source_context", None) if whole else None
+    )
     # One pass per project, without exposing draft bodies, authors or review decisions.
     names = {s.id: s.name for s in context.sources.list(project_id)} if context else {}
     uses: dict[str, dict[str, DocumentConnection]] = {}
@@ -300,6 +351,13 @@ def list_documents(
             project_id, standalone=standalone
         )
     )
+    access = request.app.state.document_access
+    grants = access.grants(project_id) if not whole else {}
+    shown = [
+        source_metadata(document, whole)
+        for document in shown
+        if access.allows(project_id, principal.sub, document, grants)
+    ]
     if purpose == "answer":
         from application.documents.collection_store import answer_metadata
 
@@ -373,13 +431,23 @@ def get_document(
     documents: Documents,
     purpose: Literal["inspect", "answer"] = "inspect",
 ) -> Document:
-    require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
     reader = request.app.state.document_reads if purpose == "answer" else documents
-    document = document_or_404(reader, project_id, document_id)
+    document = permitted_document(
+        projects,
+        project_id,
+        principal.sub,
+        reader,
+        document_id,
+        request.app.state.document_access,
+    )
+    document = source_metadata(document, projects.scope_of(project_id, principal.sub) == EVERYTHING)
     if purpose == "answer":
         from application.documents.collection_store import answer_metadata
 
-        return answer_metadata(document, request.app.state.source_knowledge)
+        return source_metadata(
+            answer_metadata(document, request.app.state.source_knowledge),
+            projects.scope_of(project_id, principal.sub) == EVERYTHING,
+        )
     return document
 
 
@@ -391,9 +459,11 @@ def get_file(
     projects: ProjectRepo,
     documents: Documents,
     files: Files,
+    access: Access,
 ) -> FileLink:
-    require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
-    document = document_or_404(documents, project_id, document_id)
+    document = permitted_document(
+        projects, project_id, principal.sub, documents, document_id, access
+    )
     return FileLink(
         url=files.view_url(original_key(document), URL_TTL_S, document.file_version),
         media_type=document.media_type,
@@ -408,12 +478,14 @@ def list_segments(
     projects: ProjectRepo,
     documents: Documents,
     files: Files,
+    access: Access,
     start: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=MAX_SEGMENTS_PER_PAGE)] = 20,
     version: Annotated[int | None, Query(ge=1)] = None,
 ) -> SegmentPage:
-    require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
-    document = document_or_404(documents, project_id, document_id)
+    document = permitted_document(
+        projects, project_id, principal.sub, documents, document_id, access
+    )
     content_version = _content_version(document, files, version)
     total = document.segments
     if version is not None and content_version is not None:
@@ -425,8 +497,11 @@ def list_segments(
     end = min(start + limit, total)
     found: list[Segment] = []
     size = 0
+    whole = projects.scope_of(project_id, principal.sub) == EVERYTHING
     for index in range(start, end):
         segment = load_segment(files, project_id, document_id, index, content_version)
+        if not whole:
+            segment = segment.model_copy(update={"analysis": None})
         encoded = len(segment.model_dump_json().encode())
         if encoded > 4_000_000:
             raise HTTPException(413, "이 원문 조각은 조회 크기 상한을 넘었습니다.")
@@ -470,11 +545,13 @@ def get_outline(
     projects: ProjectRepo,
     documents: Documents,
     files: Files,
+    access: Access,
     version: Annotated[int | None, Query(ge=1)] = None,
 ) -> Outline:
     """Every segment in a line: to page through a long document and find its evidence."""
-    require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
-    document = document_or_404(documents, project_id, document_id)
+    document = permitted_document(
+        projects, project_id, principal.sub, documents, document_id, access
+    )
     try:
         return Outline.model_validate_json(
             files.get_json(
@@ -494,10 +571,12 @@ def get_page_image(
     projects: ProjectRepo,
     documents: Documents,
     files: Files,
+    access: Access,
     version: Annotated[int | None, Query(ge=1)] = None,
 ) -> FileLink:
-    require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
-    document = document_or_404(documents, project_id, document_id)
+    document = permitted_document(
+        projects, project_id, principal.sub, documents, document_id, access
+    )
     key = page_key(project_id, document_id, index, _content_version(document, files, version))
     if files.stat(key) is None:
         raise HTTPException(404, "이 조각에는 페이지 이미지가 없습니다.")
@@ -516,8 +595,14 @@ def get_analysis(
     version: int | None = None,
     purpose: Literal["inspect", "answer"] = "inspect",
 ) -> DocumentAnalysis:
-    require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
-    document = document_or_404(documents, project_id, document_id)
+    document = permitted_document(
+        projects,
+        project_id,
+        principal.sub,
+        documents,
+        document_id,
+        request.app.state.document_access,
+    )
     if purpose == "answer":
         document_or_404(request.app.state.document_reads, project_id, document_id)
         if request.app.state.source_knowledge.blocked(document):
@@ -532,7 +617,26 @@ def get_analysis(
     if wanted is None:
         raise HTTPException(404, "아직 분석 결과가 없습니다.")
     try:
-        return load_analysis(files, project_id, document_id, wanted)
+        analysis = load_analysis(files, project_id, document_id, wanted)
+        if (
+            projects.scope_of(project_id, principal.sub) != EVERYTHING
+            and analysis.knowledge_version is not None
+        ):
+            # Legacy analysis prose may incorporate inaccessible DB context. Raw
+            # segments and independently grounded graph facts remain available.
+            analysis = analysis.model_copy(
+                update={
+                    "summary": "",
+                    "entities": [],
+                    "relations": [],
+                    "statements": [],
+                    "class_proposals": [],
+                    "relation_proposals": [],
+                    "overview": None,
+                    "rejected": [],
+                }
+            )
+        return analysis
     except (KeyError, ClientError) as error:
         raise HTTPException(404, f"분석 버전 {wanted}이(가) 없습니다.") from error
 

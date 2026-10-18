@@ -1464,7 +1464,8 @@ def test_source_withdrawal_during_final_model_response_prevents_answer_publicati
     assert document.id in turn.source_revisions
     if action == "reanalyze":
         assert turn.status == "completed"
-        assert turn.text == "License costs 10 USD."
+        assert turn.text == "**자료 기준**\nLicense costs 10 USD."
+        assert turn.answer_sections[0]["kinds"] == ["source"]
         return
     assert turn.status == "failed"
     assert turn.text == turn.draft == ""

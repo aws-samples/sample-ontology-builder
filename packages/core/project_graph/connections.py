@@ -1,0 +1,253 @@
+"""Explicit source-to-project correspondences, without changing executable bindings."""
+
+from collections.abc import Iterable
+
+from core.documents.model import DocumentAnalysis
+from core.documents.resolve import instance_names
+from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.proposal_identity import fingerprint
+from core.project_graph.model import (
+    LINKING,
+    GraphFragment,
+    GraphScope,
+    NodeObservation,
+    Provenance,
+    graph_id,
+    link,
+)
+from core.source_context.model import Binding
+
+
+def connections(
+    source: GraphFragment,
+    snapshot: KnowledgeSnapshot,
+    analysis: DocumentAnalysis,
+    *,
+    bindings: Iterable[Binding] = (),
+    reviewed_mappings: Iterable[dict] = (),
+) -> GraphFragment:
+    """Readers supply only applied, still-valid mapping records and source-context bindings.
+
+    No name-similarity fallback. A canonical entity IRI becomes an entity node, never
+    the concept itself. Reproducing that IRI from the current catalog is required.
+    """
+    if source.project_id != snapshot.project_id or analysis.project_id != snapshot.project_id:
+        raise ValueError("Connection inputs belong to different projects")
+    project = snapshot.project_id
+    tables = {t.id: t for t in snapshot.tables}
+    concepts = {c.name: c for c in snapshot.concepts}
+    source_nodes = {n.id: n for n in source.nodes}
+    origins = {n.origin_id: n for n in source.nodes if n.kind == "entity"}
+    nodes, links = {}, {}
+    document = next(n for n in source.nodes if n.kind == "document")
+    declarations = {}
+    for node in sorted(source.nodes, key=lambda n: bool(n.properties.get("previous_kind"))):
+        if node.kind in {"declared_table", "declared_column"}:
+            for p in node.provenance:
+                declarations.setdefault(
+                    (
+                        node.kind,
+                        p.document_id,
+                        p.analysis_version,
+                        p.segment,
+                        p.start,
+                        p.end,
+                        p.quote,
+                    ),
+                    node,
+                )
+    catalog = instance_names(snapshot)
+    for entity in analysis.entities:
+        original = origins.get(entity.id)
+        concept = concepts.get(entity.concept)
+        iri = entity.link.iri
+        if (
+            not original
+            or not concept
+            or not iri
+            or entity.link.model_read
+            or entity.link.by not in {"key", "code", "term"}
+            or not iri.startswith(f"urn:knoria:{project}:")
+        ):
+            continue
+        # An old resolved IRI is evidence, not perpetual authorization to use a
+        # changed identity rule. Only current explicit dictionary/key evidence qualifies.
+        matches = {
+            found for values in catalog.get(entity.concept, {}).values() for found, _ in values
+        }
+        if iri not in matches:
+            continue
+        valid_bindings = [b for b in concept.bindings if b.aligned and b.table in tables]
+        if not valid_bindings:
+            continue
+        db = tuple(
+            Provenance(
+                kind="database",
+                knowledge_version=snapshot.version,
+                tables=(b.table,),
+                columns=tuple(f"{b.table}.{c}" for c in b.columns),
+            )
+            for b in valid_bindings
+        )
+        evidence = (*original.provenance, *db)
+        id = graph_id(project, "entity", iri)
+        scope = GraphScope(namespace=f"project:{project}", issuer=iri.rsplit("/", 1)[0])
+        nodes[id] = NodeObservation(
+            id=id,
+            kind="entity",
+            label=original.label,
+            provenance=evidence,
+            scope=scope,
+            origin_id=iri,
+            source_type="database",
+            classification_basis="current-explicit-iri",
+            properties={"iri": iri},
+        )
+        for edge in [
+            link(
+                project,
+                original.id,
+                id,
+                "entity_identity",
+                evidence,
+                basis=f"current-{entity.link.by}-iri",
+                scope=scope,
+            ),
+            link(
+                project,
+                id,
+                graph_id(project, "concept", concept.name),
+                "instance_of",
+                evidence,
+                basis="current-entity-type",
+                scope=scope,
+            ),
+        ]:
+            links[edge.id] = edge
+    for mapping in reviewed_mappings:
+        original = source_nodes.get(mapping["node"])
+        concept = concepts.get(mapping["concept"])
+        table = tables.get(mapping["table"])
+        if (
+            not original
+            or mapping["document_id"] != document.origin_id
+            or mapping["analysis_version"] != document.provenance[0].analysis_version
+            or not concept
+            or not table
+            or not mapping["columns"]
+            or not all(f"{table.id}.{c}" in concept.identifiers for c in mapping["columns"])
+        ):
+            continue
+        evidence = (
+            *original.provenance,
+            Provenance(
+                kind="database",
+                knowledge_version=snapshot.version,
+                tables=(table.id,),
+                columns=tuple(f"{table.id}.{c}" for c in mapping["columns"]),
+            ),
+        )
+        edge = link(
+            project,
+            original.id,
+            graph_id(project, "concept", concept.name),
+            "concept_correspondence" if original.kind == "concept" else "explains",
+            evidence,
+            basis="applied-source-mapping",
+            scope=original.scope,
+        ).model_copy(
+            update={
+                "decision_id": mapping["change_id"],
+                "decision_revision": mapping.get("revision", 0),
+            }
+        )
+        links[edge.id] = edge
+    for binding in bindings:
+        if (
+            not binding.accepted
+            or binding.status not in {"exact", "structural"}
+            or binding.claim.citation.document_id != document.origin_id
+        ):
+            continue
+        citation = binding.claim.citation
+        expected_kind = "declared_column" if binding.claim.kind == "field" else "declared_table"
+        original = declarations.get(
+            (
+                expected_kind,
+                citation.document_id,
+                citation.analysis_version,
+                citation.segment,
+                citation.start,
+                citation.end,
+                citation.quote,
+            )
+        )
+        if not original:
+            continue
+        for target in binding.targets:
+            table = tables.get(target.table)
+            if not table:
+                continue
+            if target.column and target.column not in {c.name for c in table.columns}:
+                continue
+            target_id = (
+                graph_id(project, "column", [table.id, target.column])
+                if target.column
+                else graph_id(project, "table", table.id)
+            )
+            evidence = (
+                *original.provenance,
+                Provenance(
+                    kind="database",
+                    knowledge_version=snapshot.version,
+                    tables=(table.id,),
+                    columns=(f"{table.id}.{target.column}",) if target.column else (),
+                ),
+            )
+            for edge in [
+                link(
+                    project,
+                    original.id,
+                    target_id,
+                    "explains"
+                    if expected_kind == "declared_column" and not target.column
+                    else "structure_correspondence",
+                    evidence,
+                    basis="applied-source-context",
+                    scope=original.scope,
+                    origin_id=binding.id,
+                ),
+                link(
+                    project,
+                    document.id,
+                    graph_id(project, "table", table.id),
+                    "explains",
+                    evidence,
+                    basis="applied-source-context",
+                    scope=original.scope,
+                    origin_id=binding.id,
+                ),
+            ]:
+                previous = links.get(edge.id)
+                if previous:
+                    supports = (*(previous.supports or (previous.provenance,)), edge.provenance)
+                    unique = {
+                        fingerprint([p.model_dump(mode="json") for p in group]): group
+                        for group in supports
+                    }
+                    edge = edge.model_copy(update={"supports": tuple(unique.values())})
+                links[edge.id] = edge
+    return GraphFragment(
+        project_id=project,
+        unit=f"links:{source.unit}",
+        nodes=tuple(nodes.values()),
+        links=tuple(links.values()),
+        input_fingerprint=fingerprint(
+            [
+                LINKING,
+                source.input_fingerprint,
+                snapshot.version,
+                [e.model_dump(mode="json") for e in links.values()],
+            ]
+        ),
+    )

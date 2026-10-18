@@ -264,7 +264,11 @@ export function ConceptMap({
             <g
               key={node.id}
               {...common}
-              aria-label={t('conceptMap.concept', { label: shownLabel(c.concept, c.concept.name) })}
+              aria-label={
+                c.projectNode
+                  ? `${c.projectNode.label} · ${t(`projectGraph.kinds.${c.projectNode.kind}`, { defaultValue: c.projectNode.kind })}`
+                  : t('conceptMap.concept', { label: shownLabel(c.concept, c.concept.name) })
+              }
               className={`graph-concept${on ? ' lit' : ''}${selected === node.id ? ' selected' : ''}${
                 c.isolated ? ' isolated' : ''
               }`}

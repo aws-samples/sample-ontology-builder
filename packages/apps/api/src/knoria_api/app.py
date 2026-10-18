@@ -528,6 +528,9 @@ def create_app(
         )
 
     collection_setup.attach(app, settings)
+    from adapters.persistence.project_graph_runtime import attach as attach_project_graph
+
+    attach_project_graph(app, settings)
 
     # A deleted project is erased in the worker, which reaches every store it wrote to.
     app.state.project_eraser = (
@@ -642,9 +645,10 @@ def create_app(
     )
     app.include_router(agent_turns.router)
     app.include_router(knowledge_changes.router)
-    from knoria_api import knowledge_decisions, source_knowledge
+    from knoria_api import knowledge_decisions, project_graph, source_knowledge
 
     app.include_router(source_knowledge.router)
+    app.include_router(project_graph.router)
     app.include_router(knowledge_decisions.router)
     from knoria_api import expansion, expansion_tools
 

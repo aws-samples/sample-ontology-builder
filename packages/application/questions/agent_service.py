@@ -20,6 +20,7 @@ from application.questions.question_store import (
     Conversation,
     ConversationRepository,
     KnowledgeAdded,
+    Question,
     QuestionRepository,
     new_id,
     update,
@@ -56,6 +57,7 @@ class AgentService:
         # Where a word taught by an answer to the agent's own clarification waits for
         # review (question_terms.proposed): the same pending changes the engine's go to.
         self.changes = changes
+        self.source_readable: Callable[[AgentTurn], bool] = lambda _turn: True
 
     def get(self, project: str, turn_id: str, user: str) -> AgentTurn:
         require(self.projects, project, user, Role.VIEWER)
@@ -74,11 +76,29 @@ class AgentService:
                     status="chat",
                     message="scope check",
                     knowledge_version=turn.knowledge_version or 0,
-                )
+                ),
+                "answered_within": turn.source_scope or turn.scope,
             }
         )
         now = self.projects.scope_of(turn.project_id, turn.user) if scope is None else scope
-        return not within_scope(probe, now, self.relations(turn.project_id)).withheld
+        return not within_scope(probe, now, self.relations(turn.project_id)).withheld and (
+            turn.source_scope is None or self.source_readable(turn)
+        )
+
+    def presented(self, question: Question, user: str) -> Question:
+        if not question.source_access_guard:
+            return question
+        turn = self.turns.get(question.project_id, question.id)
+        if (
+            turn is None
+            or turn.user != user
+            or turn.source_scope is None
+            or not self.readable(turn)
+        ):
+            return question.model_copy(
+                update={"answer": None, "parts": [], "withheld": "source.access"}
+            )
+        return question.model_copy(update={"answered_within": turn.source_scope})
 
     def rescoped(self, turn: AgentTurn) -> bool:
         """Whether the turn may go on reading: its reader's scope now covers the one its
@@ -135,11 +155,14 @@ class AgentService:
         calendar_day = None
         if body.reply_to:
             original = self.questions.get(project, body.reply_to)
+            if original is not None:
+                original = self.presented(original, user)
             if (
                 original is None
                 or original.asked_by != user
                 or original.conversation_id != conversation.id
                 or original.status != "needs_clarification"
+                or original.withheld
                 or body.reply is None
                 or within_scope(
                     original, self.projects.scope_of(project, user), self.relations(project)

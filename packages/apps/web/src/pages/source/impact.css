@@ -234,6 +234,14 @@
   color: var(--link);
 }
 
+.knowledge-version-changes select {
+  max-width: 160px;
+  border: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
 .version-summary {
   display: flex;
   flex-wrap: wrap;

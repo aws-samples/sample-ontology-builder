@@ -260,6 +260,7 @@ COMPUTED_QUESTION = frozenset(
         "parts",  # each part served as it is read (its own within_scope)
         "parent_id",
         "agent_turn_id",
+        "source_access_guard",  # access marker, not source text or a database fact
         "reference_day",
         "model_id",
         "response_language",  # the person's ko/en/ja UI preference, not data-derived words

@@ -1,0 +1,125 @@
+import type { ConceptGraph, ConceptInfo, ConceptLink, DocumentSource } from './concept-graph';
+import type { ProjectGraphRead } from './project-graph';
+import i18n from '../i18n';
+
+/** Adapt the common graph to the existing map, without modifying an execution snapshot. */
+export function unifiedConceptGraph(
+  base: ConceptGraph,
+  read: ProjectGraphRead,
+): { graph: ConceptGraph; documents: DocumentSource[] } {
+  const showDatabase = !read.filters?.origin || read.filters.origin === 'database';
+  const concepts: ConceptInfo[] = showDatabase
+    ? base.concepts.map((info) => ({ ...info, documents: [] }))
+    : [];
+  const byName = new Map(concepts.map((info) => [info.concept.name, info]));
+  const aliases = new Map<string, string>();
+  const nodes = new Map([...read.nodes, ...(read.context ?? [])].map((node) => [node.id, node]));
+  for (const node of read.nodes) {
+    if (node.kind === 'concept' && node.applied && byName.has(node.origin_id)) {
+      aliases.set(node.id, node.origin_id);
+      continue;
+    }
+    if (['table', 'column', 'metric', 'document'].includes(node.kind)) continue;
+    aliases.set(node.id, node.id);
+    const info: ConceptInfo = {
+      projectNode: node,
+      concept: {
+        name: node.id,
+        label: node.label,
+        description: node.description,
+        synonyms: [],
+        identifiers: [],
+        bindings: [],
+        key_size: 1,
+        problems: [],
+        source: `document:${node.provenance.find((p) => p.kind === 'source')?.document_id ?? ''}`,
+      },
+      bindings: [],
+      identifiers: [],
+      tables: [],
+      records: [],
+      metrics: [],
+      terms: [],
+      isolated: true,
+      documents: [],
+    };
+    concepts.push(info);
+    byName.set(node.id, info);
+  }
+  const documents = new Map<string, DocumentSource>();
+  const links: ConceptLink[] = showDatabase ? [...base.links] : [];
+  for (const edge of read.links) {
+    if (edge.judgment !== 'confirmed') continue;
+    const from = aliases.get(edge.subject),
+      to = aliases.get(edge.object);
+    if (from && to && from !== to) {
+      if (links.some((link) => link.from === from && link.to === to)) continue;
+      links.push({
+        from,
+        to,
+        tables: [],
+        relations: [],
+        measured: false,
+        stated: [
+          {
+            name: edge.id,
+            label:
+              edge.label ||
+              i18n.t(`concepts:projectGraph.relations.${edge.kind}`, {
+                defaultValue: i18n.t('concepts:projectGraph.connections'),
+              }),
+            description: '',
+            domain: from,
+            range: to,
+            source: '',
+          },
+        ],
+      });
+      byName.get(from)!.isolated = false;
+      byName.get(to)!.isolated = false;
+    }
+    const doc = nodes.get(edge.subject);
+    if (doc?.kind === 'document' && to && ['explains', 'evidence_for'].includes(edge.kind)) {
+      const record = documents.get(doc.origin_id) ?? {
+        id: doc.origin_id,
+        name: doc.label,
+        summary: doc.description,
+        concepts: [],
+      };
+      if (!record.concepts.includes(to)) record.concepts.push(to);
+      documents.set(record.id, record);
+      byName.get(to)!.documents.push(record.id);
+    }
+    const table = nodes.get(edge.object);
+    if (doc?.kind === 'document' && table?.kind === 'table' && edge.kind === 'explains') {
+      const record = documents.get(doc.origin_id) ?? {
+        id: doc.origin_id,
+        name: doc.label,
+        summary: doc.description,
+        concepts: [],
+        tables: [],
+      };
+      record.tables ??= [];
+      if (!record.tables.includes(table.origin_id)) record.tables.push(table.origin_id);
+      documents.set(record.id, record);
+    }
+    if (
+      from &&
+      table?.kind === 'table' &&
+      ['stored_in', 'structure_correspondence', 'explains'].includes(edge.kind)
+    ) {
+      const info = byName.get(from)!;
+      if (info.projectNode && !info.tables.includes(table.origin_id))
+        info.tables.push(table.origin_id);
+    }
+  }
+  return {
+    graph: {
+      concepts,
+      links,
+      home: base.home,
+      standaloneTables: read.nodes.filter((n) => n.kind === 'table').map((n) => n.origin_id),
+    },
+    documents: [...documents.values()],
+  };
+}

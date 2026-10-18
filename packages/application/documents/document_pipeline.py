@@ -474,9 +474,25 @@ class DocumentPipeline:
             prepared.segments[0].issues.append(rendering_issue)
         if material is not None:
             self.files.put_json(_material_key(document, version), material.model_dump_json())
-            self.files.put_json(
-                _schema_segments_key(document, version), json.dumps(schema_segments)
-            )
+        from core.project_graph.model import CLASSIFICATION
+        from core.project_graph.structure import structured_segments
+
+        typed_segments = set(schema_segments) | structured_segments(prepared.segments)
+        self.files.put_json(
+            _schema_segments_key(document, version), json.dumps(sorted(typed_segments))
+        )
+        self.files.put_json(
+            f"{document_prefix(document.project_id, document.id)}/structure-v{version}.json",
+            json.dumps(
+                {
+                    "classification_version": CLASSIFICATION,
+                    "typed_segments": sorted(typed_segments),
+                    "model_segments": [
+                        s.index for s in prepared.segments if s.index not in typed_segments
+                    ],
+                }
+            ),
+        )
         # What a page's text is read of and by: kept while both are the same.
         reader = "|".join(
             [
@@ -624,8 +640,6 @@ class DocumentPipeline:
         """The segments of a schema material read from its rows (exact, typed evidence):
         no page or extraction call reads them."""
         purpose = self.material_purpose(document.project_id, document.id)
-        if not purpose:
-            return set()
         try:
             return set(json.loads(self.files.get_json(_schema_segments_key(document, version))))
         except Exception as error:

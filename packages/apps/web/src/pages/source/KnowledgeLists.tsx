@@ -22,8 +22,14 @@ export type Go = (focus: Focus, replace?: boolean) => void;
 
 export function listCount(list: ListKind, scope: KnowledgeScope): number {
   switch (list) {
+    case 'project':
+      return scope.projectList?.total ?? 0;
     case 'concepts':
-      return scope.concepts.concepts.length;
+      return (
+        scope.projectGraph?.counts.concept ??
+        scope.concepts.concepts.filter((c) => !c.projectNode || c.projectNode.kind === 'concept')
+          .length
+      );
     case 'tables':
       return scope.tables.length;
     case 'joins':

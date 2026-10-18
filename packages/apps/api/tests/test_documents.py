@@ -579,7 +579,9 @@ def test_a_member_kept_to_part_of_the_data_reads_no_documents(app, client, proje
     base = f"/projects/{project_id}/documents"
     assert client.get(base, headers=as_user("vera")).status_code == 200
     app.state.projects.set_scope(project_id, "vera", DataScope(tables=frozenset({"dw.sales"})))
-    assert client.get(base, headers=as_user("vera")).status_code == 403
+    limited = client.get(base, headers=as_user("vera"))
+    assert limited.status_code == 200
+    assert limited.json()["documents"] == []
     graph = f"/projects/{project_id}/knowledge/source-graph"
     assert client.get(graph, headers=as_user("vera")).status_code == 403
     assert (
@@ -1146,7 +1148,9 @@ def test_document_list_exposes_only_connection_names_and_preserves_document_reco
     assert app.state.documents.get(project_id, doc["id"]).model_dump_json() == before
     app.state.projects.add_member(project_id, "limited", Role.VIEWER)
     app.state.projects.set_scope(project_id, "limited", DataScope(tables=["game_dw.user_mst"]))
-    assert client.get(root + "/documents", headers=as_user("limited")).status_code == 403
+    limited = client.get(root + "/documents", headers=as_user("limited"))
+    assert limited.status_code == 200
+    assert limited.json()["documents"] == []
 
 
 def test_a_document_of_one_segment_is_read_in_one_call_and_its_overview_with_it(

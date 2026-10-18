@@ -213,7 +213,7 @@ class VisibleDocuments:
         return document
 
     def list(
-        self, project_id: str, *, standalone: bool = False, collection_id: str = ""
+        self, project_id: str, *, standalone: bool = False, collection_id: str = "", candidates=None
     ) -> builtins.list[Document]:
         if collection_id:
             head = self.collections.get(project_id, collection_id)
@@ -243,7 +243,11 @@ class VisibleDocuments:
             id for head in heads if head.pending_import in pending for id in head.pending_ids()
         }
         chosen = {}
-        for document in self.documents.list(project_id, standalone=standalone):
+        for document in (
+            candidates
+            if candidates is not None
+            else self.documents.list(project_id, standalone=standalone)
+        ):
             source = document.source
             if collection_id and (source is None or source.collection_id != collection_id):
                 continue

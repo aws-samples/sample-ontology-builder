@@ -17,6 +17,8 @@ import type { Found } from './knowledge-search';
 import { SearchResults } from './SearchResults';
 import { TableDetail } from './TableDetail';
 import { DraftButton } from './KnowledgeEditor';
+import { ProjectSourceDetail } from './ProjectSourceDetail';
+import { ProjectKnowledgeList } from './ProjectKnowledgeList';
 
 /** The right side of the knowledge view: what is selected, a list, or where to start. */
 export function KnowledgeInspector({
@@ -48,13 +50,21 @@ export function KnowledgeInspector({
   const { snapshot } = scope;
   const tables = new Map(snapshot.tables.map((t) => [t.id, t]));
   const drilledTable = drill?.kind === 'table' ? drill.id : null;
-  let body = search ? (
-    <SearchResults words={search.words} found={search.found} onFocus={onFocus} />
-  ) : (
-    <Start mode={mode} scope={scope} onFocus={onFocus} />
-  );
+  let body =
+    search && scope.projectList ? (
+      <ProjectKnowledgeList scope={scope} onFocus={onFocus} onOpenDocument={onOpenDocument} />
+    ) : search ? (
+      <SearchResults words={search.words} found={search.found} onFocus={onFocus} />
+    ) : (
+      <Start mode={mode} scope={scope} onFocus={onFocus} />
+    );
   if (focus?.kind === 'list') {
-    body = <KnowledgeList list={focus.list} words={focus.words} scope={scope} onFocus={onFocus} />;
+    body =
+      (focus.list === 'project' || focus.list === 'concepts') && scope.projectList ? (
+        <ProjectKnowledgeList scope={scope} onFocus={onFocus} onOpenDocument={onOpenDocument} />
+      ) : (
+        <KnowledgeList list={focus.list} words={focus.words} scope={scope} onFocus={onFocus} />
+      );
   } else if (focus?.kind === 'join') {
     const join = snapshot.joins.find((j) => j.id === focus.id);
     if (join) {
@@ -93,20 +103,30 @@ export function KnowledgeInspector({
   } else if (focus?.kind === 'concept') {
     const info = scope.concepts.concepts.find((c) => c.concept.name === focus.id);
     if (info) {
-      body = (
-        <ConceptDetail
-          key={focus.id}
-          info={info}
-          graph={scope.concepts}
-          documents={scope.documents}
-          tables={tables}
-          metrics={scope.snapshot.metrics}
-          tab={focus.tab}
-          drilled={drill?.kind === 'concept' && drill.id === focus.id}
-          onFocus={onFocus}
-          onDrill={(next) => onDrill(next, focus)}
-        />
-      );
+      body =
+        info.projectNode && scope.projectGraph ? (
+          <ProjectSourceDetail
+            projectId={scope.projectId ?? scope.snapshot.project_id}
+            manifest={scope.projectGraph.basis.manifest}
+            node={info.projectNode}
+            snapshot={scope.snapshot}
+            onFocus={onFocus}
+            onOpenDocument={onOpenDocument}
+          />
+        ) : (
+          <ConceptDetail
+            key={focus.id}
+            info={info}
+            graph={scope.concepts}
+            documents={scope.documents}
+            tables={tables}
+            metrics={scope.snapshot.metrics}
+            tab={focus.tab}
+            drilled={drill?.kind === 'concept' && drill.id === focus.id}
+            onFocus={onFocus}
+            onDrill={(next) => onDrill(next, focus)}
+          />
+        );
     }
   }
   return (
@@ -235,6 +255,19 @@ function DocumentBrief({
           ),
         )}
       </div>
+      {!!doc.tables?.length && (
+        <div className="item-refs">
+          <h6>{t('lists.tables')}</h6>
+          {doc.tables.map((id) => {
+            const table = scope.tables.find((item) => item.id === id);
+            return table ? (
+              <button key={id} type="button" onClick={() => onFocus({ kind: 'table', id })}>
+                {tableTitle(table)}
+              </button>
+            ) : null;
+          })}
+        </div>
+      )}
     </div>
   );
 }

@@ -211,6 +211,7 @@ class Question(BaseModel):
     # kept, or not answered yet. Never served (it names tables its reader may not see):
     # the question store writes it (stored_json), as its lease.
     answered_within: AnsweredScope | None = Field(default=None, exclude=True)
+    source_access_guard: bool = Field(default=False, exclude_if=lambda value: not value)
     # Confirmed right by an editor: the example it became.
     verified_id: str = ""
     # A question split in parts (status split): the parts' ids, in order. A part: the

@@ -2,6 +2,8 @@
 
 from fastapi import FastAPI
 
+from core.query.firewall import EVERYTHING
+
 
 def project_agent_enabled(app: FastAPI, project: str, user: str) -> bool:
     state = app.state
@@ -10,9 +12,17 @@ def project_agent_enabled(app: FastAPI, project: str, user: str) -> bool:
     if not getattr(state, "document_chat", False):
         return False
     scope = state.projects.scope_of(project, user)
-    # Document tools require the whole-data scope; SQL-only scoped chat is unchanged.
-    if scope.tables is not None or scope.denied_columns:
-        return False
+    if scope != EVERYTHING:
+        access = getattr(state, "document_access", None)
+        documents = getattr(state, "document_reads", None)
+        return (
+            access is not None
+            and documents is not None
+            and any(
+                document.analysis_version is not None and access.allows(project, user, document)
+                for document in documents.list(project)
+            )
+        )
     active = state.knowledge.active(project)
     if active is not None and active.tables == 0:
         return True

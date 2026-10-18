@@ -14,7 +14,10 @@ from application.questions.agent_store import TurnChanged
 from application.refusals import Refused
 from core.knowledge.model import STORED
 
-RUNS_AS = {"DynamoTurnRepository": ("api", "answerer")}
+RUNS_AS = {
+    "DynamoTurnRepository": ("api", "answerer"),
+    "DynamoTurnReader": ("api", "answerer", "mcp"),
+}
 
 
 def request_key(user: str, request: str) -> str:
@@ -22,7 +25,7 @@ def request_key(user: str, request: str) -> str:
     return "AGENTREQUEST#" + hashlib.sha256(f"{user}:{request}".encode()).hexdigest()
 
 
-class DynamoTurnRepository:
+class DynamoTurnReader:
     def __init__(self, table_name: str) -> None:
         self._table = boto3.resource("dynamodb").Table(table_name)
         self._client = self._table.meta.client
@@ -34,6 +37,8 @@ class DynamoTurnRepository:
         ).get("Item")
         return AgentTurn.model_validate_json(item["turn"], context=STORED) if item else None
 
+
+class DynamoTurnRepository(DynamoTurnReader):
     def requested(self, project_id: str, user: str, request_id: str) -> AgentTurn | None:
         item = self._table.get_item(
             Key={"PK": f"PROJECT#{project_id}", "SK": request_key(user, request_id)},

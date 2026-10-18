@@ -13,7 +13,7 @@ MAX_API_BYTES = 16 * 1024**2
 MAX_DATA_BYTES = 64 * 1024**2
 MAX_TOOL_BYTES = 96_000
 _GET = re.compile(
-    r"^/projects(?:/[^/]+/(?:knowledge/(?:versions|pages|source-context)"
+    r"^/projects(?:/[^/]+/(?:knowledge/(?:versions|pages|source-context|project-graph)"
     r"|documents(?:/search/meaning|/[^/]+(?:/(?:segments|analysis))?)?"
     r"|document-collections(?:/imports/[^/]+(?:/records)?)?"
     r"|conversations(?:/[^/]+/questions)?|question-options"

@@ -142,9 +142,24 @@ test('MCP has a dedicated HTTP function, a resource-bound public OAuth client an
   const writes = policies.filter((s: { Action: string | string[] }) =>
     [s.Action].flat().some((action) => action === 's3:PutObject' || action === 's3:DeleteObject'),
   );
-  expect(writes).toHaveLength(1);
-  expect(writes[0].Resource).toEqual(
+  expect(writes).toHaveLength(2);
+  const mutable = writes.filter((s: { Action: string | string[] }) =>
+    [s.Action].flat().includes('s3:DeleteObject'),
+  );
+  expect(mutable).toHaveLength(1);
+  expect(mutable[0].Resource).toEqual(
     stack.resolve(artifacts.arnForObjects('projects/*/questions/*')),
+  );
+  const graphPins = writes.filter(
+    (s: { Action: string | string[] }) => ![s.Action].flat().includes('s3:DeleteObject'),
+  );
+  expect(graphPins).toHaveLength(1);
+  expect([graphPins[0].Action].flat()).toEqual(['s3:PutObject']);
+  expect(graphPins[0].Resource).toEqual(
+    stack.resolve([
+      artifacts.arnForObjects('projects/*/project-graph/manifests/*'),
+      artifacts.arnForObjects('projects/*/project-graph/snapshots/*'),
+    ]),
   );
   const invoke = policies.filter((s: { Action: string | string[] }) =>
     [s.Action].flat().includes('lambda:InvokeFunction'),

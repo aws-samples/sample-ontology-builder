@@ -4,6 +4,10 @@
  * Test fetch stubs call this first; it answers nothing else.
  */
 export function sideKnowledge(url: string, version = 1): Response | null {
+  // Canonical-view fixtures also exercise compatibility with an API predating
+  // the unified projection. Integrated graph tests provide their own graph response.
+  if (url.includes('/knowledge/project-graph'))
+    return Response.json({ detail: 'Projection route unavailable' }, { status: 404 });
   if (url.includes('/knowledge/evidence?')) {
     return Response.json({
       version,

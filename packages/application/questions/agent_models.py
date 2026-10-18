@@ -19,7 +19,7 @@ from core.query.answer import Answer
 from core.query.spec import Clarification, Option
 from core.response_language import ResponseLanguage
 
-PROMPT_VERSION = "agent-chat-6"
+PROMPT_VERSION = "agent-chat-7"
 TurnStatus = Literal["queued", "running", "waiting", "completed", "cancelled", "failed"]
 CallStatus = Literal["planned", "waiting", "running", "completed", "failed"]
 ENDED = frozenset({"completed", "cancelled", "failed"})
@@ -145,6 +145,15 @@ class AgentTurn(BaseModel):
         default_factory=dict, exclude_if=lambda value: not value
     )
     collection_revisions: dict[str, str] = Field(default_factory=dict, exclude_if=lambda v: not v)
+    graph_manifest: str = Field(default="", exclude_if=lambda v: not v)
+    graph_references: dict[str, dict[str, Any]] = Field(
+        default_factory=dict, exclude_if=lambda v: not v
+    )
+    answer_sections: list[dict[str, Any]] = Field(default_factory=list, exclude_if=lambda v: not v)
+    answer_reference_retries: int = Field(default=0, exclude_if=lambda v: not v)
+    # Legacy readers see scope=EVERYTHING and safely withhold independently granted
+    # source answers from scoped readers; current readers recheck the original scope.
+    source_scope: AnsweredScope | None = Field(default=None, exclude_if=lambda v: v is None)
     status: TurnStatus = "queued"
     finished_at: datetime | None = None
     cancel_requested: bool = False
@@ -253,6 +262,7 @@ class AgentTurn(BaseModel):
             applied_answer=self.applied_answer,
             cancel_requested=self.cancel_requested,
             answered_within=self.scope,
+            source_access_guard=self.source_scope is not None,
             parts=self.result_ids(),
             error=self.error if status == "failed" else "",
             answer=Answer(

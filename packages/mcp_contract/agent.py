@@ -11,6 +11,7 @@ from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 
 from application.questions.agent_choices import asked_back
 from application.questions.agent_models import AgentTurn, ClarifyInput, ToolCall
+from application.questions.answer_grounding import GroundedAnswer, references, rendered, resolve
 from mcp_contract.client import McpCallError, ProjectClient
 
 ALLOWED = frozenset(
@@ -18,6 +19,7 @@ ALLOWED = frozenset(
         "list_metrics",
         "get_metric",
         "describe_knowledge",
+        "explore_project_knowledge",
         "get_source_context",
         "list_document_collections",
         "get_document_collection",
@@ -31,7 +33,15 @@ ALLOWED = frozenset(
     }
 )
 HIDDEN = frozenset(
-    {"project_id", "conversation_id", "model_id", "response_language", "version", "remember"}
+    {
+        "project_id",
+        "conversation_id",
+        "model_id",
+        "response_language",
+        "version",
+        "remember",
+        "manifest",
+    }
 )
 
 
@@ -87,6 +97,18 @@ def model_schemas(listed: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     their hidden arguments taken out, and the host's own clarify."""
     found = {s["name"]: model_schema(s) for s in listed if s["name"] in ALLOWED}
     found["clarify"] = clarification_schema()
+    found["compose_answer"] = {
+        "toolSpec": {
+            "name": "compose_answer",
+            "description": (
+                "Finish a grounded answer in sections. Use exact IDs from host_answer_references "
+                "or returned document/graph/question IDs. Put source explanations and project "
+                "definitions or calculations in separate sections. The host adds basis labels; "
+                "do not invent approval status. Call this alone, after all reads/calculations."
+            ),
+            "inputSchema": {"json": GroundedAnswer.model_json_schema()},
+        }
+    }
     return found
 
 
@@ -124,6 +146,18 @@ class ModelTools:
             if call.name == "get_question" and args.get("question_id") not in turn.question_ids:
                 return {"tool_error": True, "message": "이 턴의 데이터 질문만 조회할 수 있습니다."}
         await self.check(turn)
+        if call.name == "compose_answer":
+            if sum("toolUse" in block for block in turn.messages[-1]["content"]) != 1:
+                return {"tool_error": True, "message": "compose_answer must be the only final call"}
+            try:
+                sections = resolve(turn, args)
+            except ValueError as error:
+                return {"tool_error": True, "message": str(error)}
+            return {
+                "status": "grounded_answer",
+                "sections": [section.model_dump(mode="json") for section in sections],
+                "message": rendered(sections, turn.response_language or "ko"),
+            }
         if call.name == "clarify":
             # Each option must stand for an id this turn's tool results gave.
             asked = asked_back(args, turn.messages)
@@ -175,6 +209,8 @@ class ModelTools:
             return await self._wait_question(turn, call)
         if call.name in {"list_metrics", "get_metric", "describe_knowledge", "get_source_context"}:
             args["version"] = turn.knowledge_version
+        if call.name == "explore_project_knowledge":
+            args["manifest"] = turn.graph_manifest
         if call.name == "get_document_evidence":
             pin = turn.source_revisions.get(args.get("document_id", ""))
             if pin and pin.get("analysis_version") is not None:
@@ -191,6 +227,46 @@ class ModelTools:
                 args["source_revision"] = pin["source_revision"]
         try:
             result = await self.client.call(call.name, **args)
+            if (
+                call.name
+                in {
+                    "list_metrics",
+                    "get_metric",
+                    "describe_knowledge",
+                    "get_source_context",
+                }
+                and result.get("knowledge_version") == turn.knowledge_version
+                and turn.knowledge_version is not None
+            ):
+                turn.graph_references[f"knowledge:{turn.knowledge_version}"] = {
+                    "kind": "project",
+                    "knowledge_version": turn.knowledge_version,
+                    "label": "Project definitions",
+                }
+            if call.name == "explore_project_knowledge":
+                if result["basis"]["knowledge_version"] != turn.knowledge_version:
+                    return {
+                        "tool_error": True,
+                        "code": "knowledge.changed",
+                        "message": "프로젝트 기준이 바뀌었습니다. 서로 다른 버전을 섞지 마세요.",
+                    }
+                if len(set(turn.graph_references) | {n["id"] for n in result["nodes"]}) > 400:
+                    return {
+                        "tool_error": True,
+                        "message": "연결 범위를 좁혀서 필요한 지식만 조회하세요.",
+                    }
+                turn.graph_manifest = result["basis"]["manifest"]
+                for node in result["nodes"]:
+                    turn.graph_references[node["id"]] = {
+                        "kind": node["evidence_kind"],
+                        "label": node["label"][:180],
+                        "manifest": turn.graph_manifest,
+                        "knowledge_version": result["basis"]["knowledge_version"],
+                        "scope": {key: value for key, value in node["scope"].items() if value},
+                        "documents": sorted(
+                            {p["document_id"] for p in node["provenance"] if p["kind"] == "source"}
+                        ),
+                    }
             if call.name in {"get_document_collection", "read_collection_table"} and result.get(
                 "collection_source"
             ):
@@ -208,6 +284,7 @@ class ModelTools:
                 "get_document_knowledge",
                 "get_document_evidence",
                 "get_document_collection",
+                "explore_project_knowledge",
             }:
                 found: dict[str, dict[str, Any]] = {}
 
@@ -288,6 +365,8 @@ class ModelTools:
                     ):
                         pin["analysis_revision"] = prior["analysis_revision"]
                 turn.source_revisions.update(found)
+            if turn.source_revisions or turn.graph_manifest:
+                result["host_answer_references"] = list(references(turn).values())
             return result
         except McpCallError as error:
             return {"tool_error": True, "status_code": error.status, "message": error.detail}

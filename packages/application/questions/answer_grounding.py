@@ -1,0 +1,111 @@
+"""Answer sections whose basis is derived from host-observed references."""
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from application.questions.question_store import Question
+
+
+class AnswerPiece(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=6000)
+    references: list[str] = Field(min_length=1, max_length=20)
+
+
+class GroundedAnswer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sections: list[AnswerPiece] = Field(min_length=1, max_length=12)
+
+
+class AnswerSection(BaseModel):
+    text: str
+    kinds: list[Literal["source", "project", "calculation"]]
+    references: list[dict]
+
+
+def references(turn) -> dict[str, dict]:
+    found = {id: {"id": id, **value} for id, value in turn.graph_references.items()}
+    for value in found.values():
+        if value["kind"] == "source":
+            value["sources"] = [
+                {"document_id": id, **turn.source_revisions[id]}
+                for id in value.get("documents", [])
+                if id in turn.source_revisions
+            ]
+    found.update(
+        {
+            id: {
+                "id": id,
+                "kind": "source",
+                "document_id": id,
+                "analysis_version": pin.get("analysis_version"),
+            }
+            for id, pin in turn.source_revisions.items()
+        }
+    )
+    for call in turn.calls:
+        if call.question_id and call.status == "completed":
+            found[call.question_id] = {
+                "id": call.question_id,
+                "kind": "calculation",
+                "knowledge_version": turn.knowledge_version,
+            }
+    return found
+
+
+def resolve(turn, body: dict) -> list[AnswerSection]:
+    draft = GroundedAnswer.model_validate(body)
+    known = references(turn)
+    sections = []
+    for piece in draft.sections:
+        if any(ref not in known for ref in piece.references):
+            raise ValueError("Read the evidence before citing its exact returned reference ID")
+        proofs = [known[ref] for ref in dict.fromkeys(piece.references)]
+        sections.append(
+            AnswerSection(
+                text=piece.text,
+                references=proofs,
+                kinds=sorted({p["kind"] for p in proofs}),
+            )
+        )
+    if sum(len(s.text) for s in sections) > 16000:
+        raise ValueError("Answer exceeds its display budget")
+    return sections
+
+
+def rendered(sections: list[AnswerSection], language="ko") -> str:
+    labels = {
+        "ko": {"source": "자료 기준", "project": "프로젝트 기준", "calculation": "계산 결과"},
+        "en": {
+            "source": "Source-based",
+            "project": "Project definition",
+            "calculation": "Calculated result",
+        },
+        "ja": {"source": "資料に基づく", "project": "プロジェクト基準", "calculation": "計算結果"},
+    }.get(language or "ko")
+    if not labels:
+        labels = {
+            "source": "Source-based",
+            "project": "Project definition",
+            "calculation": "Calculated result",
+        }
+    return "\n\n".join(
+        f"**{' · '.join(labels[kind] for kind in section.kinds)}**\n{section.text}"
+        for section in sections
+    )
+
+
+def presented_source_question(
+    question: Question, user: str, turns: Any, documents: Any, access: Any
+) -> Question:
+    if not question.source_access_guard:
+        return question
+    turn = turns.get(question.project_id, question.id)
+    if turn is not None and turn.user == user and turn.source_scope is not None:
+        sources = documents.get_many(question.project_id, list(turn.source_revisions))
+        if len(sources) == len(turn.source_revisions) and all(
+            access.allows(question.project_id, user, document) for document in sources
+        ):
+            return question.model_copy(update={"answered_within": turn.source_scope})
+    return question.model_copy(update={"answer": None, "parts": [], "withheld": "source.access"})
