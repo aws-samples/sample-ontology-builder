@@ -252,6 +252,14 @@ def source_projection(
     )
 
 
+def _search_text(item, *identifiers: str) -> str:
+    """All stored names retain the same access dependencies as their owning item."""
+    words = [*identifiers, *getattr(item, "synonyms", ())]
+    for form in item.i18n.values():
+        words.extend((form.label, form.description, *form.synonyms))
+    return " ".join(words)
+
+
 def snapshot_projection(snapshot: KnowledgeSnapshot) -> GraphFragment:
     """Project definitions stay separate from claims and measured instance relations.
 
@@ -294,7 +302,7 @@ def snapshot_projection(snapshot: KnowledgeSnapshot) -> GraphFragment:
                     "database": table.database,
                     "table": table.name,
                     "rows": table.rows,
-                    "search_text": " ".join([table.id, table.name]),
+                    "search_text": _search_text(table, table.id, table.name),
                 },
             )
         )
@@ -317,7 +325,7 @@ def snapshot_projection(snapshot: KnowledgeSnapshot) -> GraphFragment:
                     properties={
                         "name": column.name,
                         "type": column.type,
-                        "search_text": " ".join([column.name, *column.synonyms]),
+                        "search_text": _search_text(column, column.name),
                     },
                 )
             )
@@ -343,7 +351,7 @@ def snapshot_projection(snapshot: KnowledgeSnapshot) -> GraphFragment:
                 source_type="database",
                 classification_basis="applied-project-concept",
                 scope=GraphScope(namespace=f"project:{project}"),
-                properties={"search_text": " ".join([concept.name, *concept.synonyms])},
+                properties={"search_text": _search_text(concept, concept.name)},
             )
         )
         for binding in concept.bindings:
@@ -380,7 +388,7 @@ def snapshot_projection(snapshot: KnowledgeSnapshot) -> GraphFragment:
                 classification_basis="applied-metric",
                 properties={
                     "status": metric.status,
-                    "search_text": " ".join([metric.name, *metric.synonyms]),
+                    "search_text": _search_text(metric, metric.name),
                 },
             )
         )
@@ -482,7 +490,7 @@ def snapshot_projection(snapshot: KnowledgeSnapshot) -> GraphFragment:
                 applied=True,
                 source_type="database",
                 classification_basis="applied-term",
-                properties={"role": "term", "search_text": " ".join(term.synonyms)},
+                properties={"role": "term", "search_text": _search_text(term, term.term)},
             )
         )
         for ref in term.refers:

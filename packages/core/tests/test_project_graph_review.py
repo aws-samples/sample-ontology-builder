@@ -1,10 +1,19 @@
 from datetime import UTC, datetime
 
 from core.documents.model import DocumentAnalysis, Segment
-from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.knowledge.model import (
+    ColumnKnowledge,
+    Concept,
+    ConceptBinding,
+    KnowledgeSnapshot,
+    TableKnowledge,
+    TextForm,
+)
 from core.project_graph.connections import connections
 from core.project_graph.model import graph_id
+from core.project_graph.projection import snapshot_projection
 from core.project_graph.structure import structured
+from core.project_graph.view import authorized, search
 from core.source_context.model import (
     Binding,
     Citation,
@@ -15,6 +24,52 @@ from core.source_context.model import (
     Target,
 )
 from packages.core.tests.test_project_graph_structure import document_graph, sheet
+
+
+def test_translated_names_and_aliases_are_searchable_only_with_their_data_dependencies():
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime.now(UTC),
+        analysis_runs=[],
+        tables=[
+            TableKnowledge(
+                id="crm.customers",
+                source_id="crm",
+                database="crm",
+                name="customers",
+                columns=[ColumnKnowledge(name="id", type="string")],
+            )
+        ],
+        joins=[],
+        code_domains=[],
+        metrics=[],
+        concepts=[
+            Concept(
+                name="customer",
+                label="고객",
+                identifiers=["crm.customers.id"],
+                bindings=[ConceptBinding(table="crm.customers", columns=["id"], identity=True)],
+                i18n={
+                    "en": TextForm(
+                        label="Purchaser",
+                        synonyms=["Account owner"],
+                        description="Registered purchasing account",
+                        origin="edited",
+                        basis="reviewed",
+                    )
+                },
+            )
+        ],
+    )
+    projection = snapshot_projection(snapshot)
+    permitted = authorized([projection], lambda _: True, project="p")
+    expected = [graph_id("p", "concept", "customer")]
+    for query in ("고객", "Purchaser", "Account owner", "Registered purchasing"):
+        assert search(permitted, query) == expected
+    restricted = authorized([projection], lambda p: p.kind != "database", project="p")
+    for query in ("Purchaser", "Account owner"):
+        assert search(restricted, query) == []
 
 
 def test_shared_paragraph_does_not_make_distinct_column_declarations_interchangeable():
