@@ -55,6 +55,18 @@ export type Focus =
 
 /** Open typed graph results in the established inspector, including nested DB items. */
 export function projectFocus(node: ProjectGraphNode, snapshot: KnowledgeSnapshot): Focus | null {
+  if (
+    (node.kind === 'code_set' || node.kind === 'code_value') &&
+    node.applied &&
+    typeof node.properties.table === 'string' &&
+    typeof node.properties.column === 'string'
+  )
+    return {
+      kind: 'table',
+      id: node.properties.table,
+      tab: 'columns',
+      item: node.properties.column,
+    };
   if (node.kind === 'document') return { kind: 'document', id: node.origin_id };
   if (node.kind === 'table') return { kind: 'table', id: node.origin_id };
   if (node.kind === 'column') {

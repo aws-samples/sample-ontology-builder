@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { BookOpen, ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { projectGraphApi, type ProjectGraphNode } from '../../lib/project-graph';
@@ -9,6 +9,8 @@ import { useState } from 'react';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { useDraft } from './DraftContext';
 import { SourceMapping } from './SourceMapping';
+import { keys } from '../../lib/query-keys';
+import { Button } from '../../components/Button';
 
 /** Source knowledge uses the existing inspector; it is not an executable concept edit. */
 export function ProjectSourceDetail({
@@ -29,12 +31,20 @@ export function ProjectSourceDetail({
   const { t } = useTranslation('concepts');
   const draft = useDraft();
   const [mapping, setMapping] = useState(false);
-  const read = useQuery({
-    queryKey: ['project-graph', projectId, manifest, 'evidence', node.id],
-    queryFn: () => projectGraphApi.read(projectId, { manifest, node: node.id, limit: 100 }),
+  const read = useInfiniteQuery({
+    queryKey: [...keys.projectGraph(projectId), manifest, 'evidence', node.id],
+    initialPageParam: 0,
+    queryFn: ({ pageParam, signal }) =>
+      projectGraphApi.read(
+        projectId,
+        { manifest, node: node.id, limit: 100, offset: pageParam },
+        signal,
+      ),
+    getNextPageParam: (last) => last.next ?? undefined,
     retry: false,
   });
-  const selected = read.data?.nodes.find((n) => n.id === node.id) ?? node;
+  const nodes = read.data?.pages.flatMap((page) => page.nodes) ?? [];
+  const selected = read.data?.pages[0].focus ?? nodes.find((n) => n.id === node.id) ?? node;
   const source = selected.provenance.find((p) => p.kind === 'source');
   const mappingNode =
     selected.kind === 'concept' &&
@@ -59,6 +69,17 @@ export function ProjectSourceDetail({
           <h3>{selected.label}</h3>
         </div>
         {selected.description && <p className="inspector-lead">{selected.description}</p>}
+        {selected.scope && Object.values(selected.scope).some(Boolean) && (
+          <div className="item-refs" aria-label={t('sourceGraph.context')}>
+            {Object.entries(selected.scope)
+              .filter(([, value]) => value)
+              .map(([key, value]) => (
+                <span key={key} className="tag">
+                  {t(`projectGraph.scopeLabels.${key}`, { defaultValue: key })}: {value}
+                </span>
+              ))}
+          </div>
+        )}
         {draft?.canApply && snapshot.tables.length > 0 && mappingNode && (
           <button type="button" className="inspector-drill" onClick={() => setMapping(true)}>
             {t('sourceGraph.bind')}
@@ -74,7 +95,7 @@ export function ProjectSourceDetail({
           <section className="item-group">
             <h5>{t('projectGraph.connections')}</h5>
             <ul className="item-list">
-              {read.data.nodes
+              {nodes
                 .filter((n) => n.id !== node.id)
                 .map((neighbor) => (
                   <li key={neighbor.id} className="item">
@@ -97,6 +118,15 @@ export function ProjectSourceDetail({
                   </li>
                 ))}
             </ul>
+            {read.hasNextPage && (
+              <Button
+                variant="secondary"
+                disabled={read.isFetchingNextPage}
+                onClick={() => void read.fetchNextPage()}
+              >
+                {t('projectGraph.more')}
+              </Button>
+            )}
           </section>
           <section className="item-group">
             <h5>{t('projectGraph.evidence')}</h5>

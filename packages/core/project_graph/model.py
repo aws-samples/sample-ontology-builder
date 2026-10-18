@@ -12,8 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from core.knowledge.proposal_identity import fingerprint
 
 FORMAT = "project-graph-1"
-CLASSIFICATION = "structure-3"
-LINKING = "explicit-links-2"
+CLASSIFICATION = "structure-4"
+LINKING = "explicit-links-3"
 RANKING = "independent-structure-1"
 NodeKind = Literal[
     "concept",

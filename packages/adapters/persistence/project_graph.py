@@ -61,6 +61,9 @@ class DynamoGraphReader:
             knowledge_version=int(item["knowledge_version"])
             if item.get("knowledge_version") is not None
             else None,
+            link_concepts=tuple(item["link_concepts"])
+            if item.get("link_concepts") is not None
+            else None,
         )
 
     def heads(self, project: str) -> list[ProjectionHead]:

@@ -29,7 +29,6 @@ def graph(
     origin: Literal["", "document", "web", "database"] = "",
     perspective: Literal["business", "data", "api"] = "business",
 ) -> dict[str, Any]:
-    require(projects, project_id, principal.sub, Role.VIEWER)
     response.headers["Cache-Control"] = "no-store"
     try:
         return cast(
@@ -43,7 +42,6 @@ def graph(
                 node=node,
                 offset=offset,
                 limit=limit,
-                scope=projects.scope_of(project_id, principal.sub),
                 origin=origin,
                 perspective=perspective,
             ),

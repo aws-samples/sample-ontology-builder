@@ -62,19 +62,13 @@ def validate_sources(state: Any, turn: AgentTurn) -> None:
         }
     }
 
+    access = getattr(state, "document_access", None)
+    policy = access.policy(turn.project_id, turn.user) if access else None
+
     def validate(document_id: str) -> None:
         pin = turn.source_revisions[document_id]
         document = documents.get(document_id)
-        access = getattr(state, "document_access", None)
-        if (
-            document is not None
-            and access is not None
-            and not access.allows(
-                turn.project_id,
-                turn.user,
-                document,
-            )
-        ):
+        if document is not None and policy is not None and not policy.allows(document):
             raise Refused(409, "답변에 사용한 자료의 읽기 권한이 바뀌었습니다.")
         if document is None or (document.source and not store.visible(document, heads, imports)):
             raise Refused(

@@ -47,6 +47,7 @@ export class Realtime extends Construct {
               'role',
               'scope_tables',
               'scope_denied_columns',
+              'revision',
             ],
           },
         },

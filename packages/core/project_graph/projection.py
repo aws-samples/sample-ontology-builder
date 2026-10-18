@@ -194,7 +194,17 @@ def source_projection(
                 kind="attribute",
                 label=attr.name,
                 description=attr.value,
-                properties={"value": attr.value},
+                properties={
+                    "value": attr.value,
+                    "requires_whole_data": bool(
+                        analysis.knowledge_version is not None
+                        and not any(
+                            attr.name.casefold() in p.quote.casefold()
+                            and attr.value.casefold() in p.quote.casefold()
+                            for p in proof
+                        )
+                    ),
+                },
                 scope=scope,
                 provenance=proof,
                 origin_id=entity.id,
@@ -280,7 +290,12 @@ def snapshot_projection(snapshot: KnowledgeSnapshot) -> GraphFragment:
                 source_type="database",
                 applied=True,
                 classification_basis="observed-schema",
-                properties={"database": table.database, "table": table.name, "rows": table.rows},
+                properties={
+                    "database": table.database,
+                    "table": table.name,
+                    "rows": table.rows,
+                    "search_text": " ".join([table.id, table.name]),
+                },
             )
         )
         for column in table.columns:
@@ -299,7 +314,11 @@ def snapshot_projection(snapshot: KnowledgeSnapshot) -> GraphFragment:
                     source_type="database",
                     applied=True,
                     classification_basis="observed-schema",
-                    properties={"name": column.name, "type": column.type},
+                    properties={
+                        "name": column.name,
+                        "type": column.type,
+                        "search_text": " ".join([column.name, *column.synonyms]),
+                    },
                 )
             )
             links.append(link(project, id, cid, "contains", cp, basis="observed-schema"))
@@ -324,6 +343,7 @@ def snapshot_projection(snapshot: KnowledgeSnapshot) -> GraphFragment:
                 source_type="database",
                 classification_basis="applied-project-concept",
                 scope=GraphScope(namespace=f"project:{project}"),
+                properties={"search_text": " ".join([concept.name, *concept.synonyms])},
             )
         )
         for binding in concept.bindings:
@@ -358,7 +378,10 @@ def snapshot_projection(snapshot: KnowledgeSnapshot) -> GraphFragment:
                 source_type="database",
                 group=tables[metric.table].source_id,
                 classification_basis="applied-metric",
-                properties={"status": metric.status},
+                properties={
+                    "status": metric.status,
+                    "search_text": " ".join([metric.name, *metric.synonyms]),
+                },
             )
         )
         links.append(link(project, id, table_ids[metric.table], "uses", mp, basis="applied-metric"))
@@ -435,6 +458,96 @@ def snapshot_projection(snapshot: KnowledgeSnapshot) -> GraphFragment:
                     origin_id=relation.name,
                 )
             )
+    for term in snapshot.terms:
+        if any(ref.table and ref.table not in tables for ref in term.refers):
+            continue
+        tp = (
+            tuple(
+                p
+                for ref in term.refers
+                if ref.table
+                for p in proof(ref.table, [ref.column] if ref.column else ())
+            )
+            or proof()
+        )
+        id = graph_id(project, "term", term.term)
+        nodes.append(
+            NodeObservation(
+                id=id,
+                kind="statement",
+                label=term.term,
+                description=term.meaning,
+                provenance=tp,
+                origin_id=term.term,
+                applied=True,
+                source_type="database",
+                classification_basis="applied-term",
+                properties={"role": "term", "search_text": " ".join(term.synonyms)},
+            )
+        )
+        for ref in term.refers:
+            if ref.table:
+                links.append(
+                    link(project, id, table_ids[ref.table], "about", tp, basis="applied-term")
+                )
+    for domain in snapshot.code_domains:
+        if domain.table not in tables:
+            continue
+        dp = proof(
+            domain.table,
+            [domain.code_column, *([domain.label_column] if domain.label_column else [])],
+        )
+        scope = GraphScope(
+            namespace=domain.table,
+            column=domain.code_column,
+            code_set=domain.id,
+        )
+        set_id = graph_id(project, "code_set", domain.id)
+        properties = {"table": domain.table, "column": domain.code_column}
+        nodes.append(
+            NodeObservation(
+                id=set_id,
+                kind="code_set",
+                label=domain.code_column,
+                scope=scope,
+                provenance=dp,
+                origin_id=domain.id,
+                applied=True,
+                source_type="database",
+                classification_basis="applied-code-domain",
+                properties=properties,
+            )
+        )
+        for value, label in domain.values.items():
+            value_id = graph_id(project, "code_value", [domain.id, value])
+            nodes.append(
+                NodeObservation(
+                    id=value_id,
+                    kind="code_value",
+                    label=value,
+                    description=label,
+                    scope=scope,
+                    provenance=dp,
+                    origin_id=value,
+                    applied=True,
+                    source_type="database",
+                    classification_basis="applied-code-value",
+                    properties={**properties, "literal": value},
+                )
+            )
+            links.append(
+                link(project, set_id, value_id, "contains", dp, basis="applied-code-domain")
+            )
+        links.append(
+            link(
+                project,
+                set_id,
+                table_ids[domain.table],
+                "stored_in",
+                dp,
+                basis="applied-code-domain",
+            )
+        )
     content = [n.model_dump(mode="json") for n in nodes]
     return GraphFragment(
         project_id=project,

@@ -1849,6 +1849,7 @@ test('realtime observes retained data and keeps ephemeral subscriptions in its o
     'role',
     'scope_tables',
     'scope_denied_columns',
+    'revision',
   ]);
   const manage = statements.find((s) =>
     [s.Action].flat().includes('execute-api:ManageConnections'),

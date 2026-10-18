@@ -15,6 +15,7 @@ export type ProjectGraphNode = {
   kind: string;
   label: string;
   description: string;
+  scope?: Record<string, string>;
   source_type: 'document' | 'web' | 'database';
   applied: boolean;
   provenance: GraphProof[];
@@ -32,6 +33,7 @@ export type ProjectGraphRead = {
   filters?: { origin: string; perspective: string; kind: string; query: string };
   basis: { manifest: string; knowledge_version: number | null; graph_revision: string };
   nodes: ProjectGraphNode[];
+  focus?: ProjectGraphNode;
   context: ProjectGraphNode[];
   links: ProjectGraphLink[];
   counts: Record<string, number>;
@@ -42,11 +44,12 @@ export type ProjectGraphRead = {
 const root = (project: string) =>
   `/projects/${encodeURIComponent(project)}/knowledge/project-graph`;
 export const projectGraphApi = {
-  read: (project: string, params: Record<string, string | number> = {}) =>
+  read: (project: string, params: Record<string, string | number> = {}, signal?: AbortSignal) =>
     request<ProjectGraphRead>(
       `${root(project)}?${new URLSearchParams(
         Object.entries(params).map(([key, value]) => [key, String(value)]),
       )}`,
+      { signal },
     ),
   refresh: (project: string, offset = 0, batch = '') =>
     request<{ next: number | null; completed: number; reused: number; batch: string }>(

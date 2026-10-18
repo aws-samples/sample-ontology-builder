@@ -177,6 +177,7 @@ class InMemoryRegistry:
 class Authority:
     def __init__(self, projects: ProjectRepository) -> None:
         self.projects = projects
+        self.grant_revision: Callable[[str], int] = lambda _: 0
 
     def _access(self, project_id: str, user: str) -> tuple[Role, DataScope]:
         _, role = require(self.projects, project_id, user, Role.VIEWER)
@@ -199,6 +200,7 @@ class Authority:
                     sorted(scope.tables) if scope.tables is not None else None,
                     sorted(scope.denied_columns),
                     sorted(scope.no_star),
+                    self.grant_revision(project_id),
                 ],
                 separators=(",", ":"),
             ).encode()

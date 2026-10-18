@@ -204,12 +204,21 @@ export function CanonicalKnowledgeView({
   const [search, setSearch] = useState('');
   const [origin, setOrigin] = useState('');
   const [perspective, setPerspective] = useState('business');
+  const graphLive = useRealtimeQuery(
+    projectId,
+    'document',
+    keys.projectGraph(projectId),
+    '',
+    mode === 'graph' && !past,
+    false,
+  );
   const projectGraph = useQuery({
-    queryKey: ['project-graph', projectId, 'overview', origin, perspective],
-    queryFn: () => projectGraphApi.read(projectId, { origin, perspective }),
+    queryKey: [...keys.projectGraph(projectId), 'overview', origin, perspective],
+    queryFn: ({ signal }) => projectGraphApi.read(projectId, { origin, perspective }, signal),
     enabled: mode === 'graph' && !past,
     staleTime: 60_000,
     retry: false,
+    refetchInterval: graphLive === 'live' ? false : 30_000,
   });
   const rebuild = useMutation({
     mutationFn: async () => {
@@ -246,8 +255,7 @@ export function CanonicalKnowledgeView({
     current?.kind === 'list' && (current.list === 'project' || current.list === 'concepts');
   const remoteSearch = useInfiniteQuery({
     queryKey: [
-      'project-graph',
-      projectId,
+      ...keys.projectGraph(projectId),
       projectGraph.data?.basis.manifest,
       'search',
       remoteWords,
@@ -257,15 +265,19 @@ export function CanonicalKnowledgeView({
       perspective,
     ],
     initialPageParam: 0,
-    queryFn: ({ pageParam }) =>
-      projectGraphApi.read(projectId, {
-        manifest: projectGraph.data!.basis.manifest,
-        query: remoteWords,
-        kind: showAll ? projectKind : '',
-        origin,
-        perspective,
-        offset: pageParam,
-      }),
+    queryFn: ({ pageParam, signal }) =>
+      projectGraphApi.read(
+        projectId,
+        {
+          manifest: projectGraph.data!.basis.manifest,
+          query: remoteWords,
+          kind: showAll ? projectKind : '',
+          origin,
+          perspective,
+          offset: pageParam,
+        },
+        signal,
+      ),
     getNextPageParam: (last) => last.next ?? undefined,
     enabled: mode === 'graph' && !past && Boolean(projectGraph.data && (remoteWords || showAll)),
     retry: false,
@@ -277,17 +289,20 @@ export function CanonicalKnowledgeView({
       : '';
   const sourceNeighbors = useQuery({
     queryKey: [
-      'project-graph',
-      projectId,
+      ...keys.projectGraph(projectId),
       projectGraph.data?.basis.manifest,
       'neighbors',
       selectedSource,
     ],
-    queryFn: () =>
-      projectGraphApi.read(projectId, {
-        manifest: projectGraph.data!.basis.manifest,
-        node: selectedSource,
-      }),
+    queryFn: ({ signal }) =>
+      projectGraphApi.read(
+        projectId,
+        {
+          manifest: projectGraph.data!.basis.manifest,
+          node: selectedSource,
+        },
+        signal,
+      ),
     enabled: mode === 'graph' && !past && Boolean(projectGraph.data && selectedSource),
     retry: false,
   });
@@ -345,8 +360,7 @@ export function CanonicalKnowledgeView({
     if (!item && inspector.current) inspector.current.scrollTop = 0;
   }, [opened, item]);
   const scope = useMemo((): KnowledgeScope | null => {
-    const snapshot =
-      knowledge.data?.snapshot ?? (unifiedRead?.nodes.length ? initialKnowledge(projectId) : null);
+    const snapshot = knowledge.data?.snapshot ?? (unifiedRead ? initialKnowledge(projectId) : null);
     if (!snapshot) return null;
     const tables = snapshot.tables.filter((t) => !sourceId || t.source_id === sourceId);
     const ids = new Set(tables.map((t) => t.id));

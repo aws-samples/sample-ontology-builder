@@ -38,7 +38,9 @@ def test_thousand_publications_use_overviews_and_batched_search_without_reviews(
     overview = service.read(project, "alice")
     overview_seconds = time.perf_counter() - start
     assert len(overview["nodes"]) == 60
-    assert not reads, "The first view must not open 1,000 detailed source files"
+    assert not any("/fragments/" in key for key in reads), (
+        "The first view must not open 1,000 detailed source files"
+    )
     assert len(json.dumps(overview).encode()) < 500_000
     ids = [node["id"] for node in overview["nodes"]]
     assert [node["id"] for node in service.read(project, "alice")["nodes"]] == ids

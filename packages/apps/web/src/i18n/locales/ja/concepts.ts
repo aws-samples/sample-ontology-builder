@@ -3,6 +3,16 @@ import type ko from '../ko/concepts';
 
 export default {
   projectGraph: {
+    scopeLabels: {
+      namespace: '資料の範囲',
+      service: 'サービス',
+      product: '製品',
+      version: 'バージョン',
+      period: '期間',
+      issuer: '発行元',
+      code_set: 'コード集合',
+      column: 'カラム',
+    },
     relations: {
       explains: '説明',
       evidence_for: '根拠',

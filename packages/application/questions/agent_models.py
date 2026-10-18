@@ -19,7 +19,7 @@ from core.query.answer import Answer
 from core.query.spec import Clarification, Option
 from core.response_language import ResponseLanguage
 
-PROMPT_VERSION = "agent-chat-7"
+PROMPT_VERSION = "agent-chat-8"
 TurnStatus = Literal["queued", "running", "waiting", "completed", "cancelled", "failed"]
 CallStatus = Literal["planned", "waiting", "running", "completed", "failed"]
 ENDED = frozenset({"completed", "cancelled", "failed"})

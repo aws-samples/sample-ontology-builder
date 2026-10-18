@@ -6,16 +6,18 @@ to a document. Old readers safely remain more restrictive when a grant is presen
 """
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from application.knowledge.expansion_store import ExpansionRepository
+from application.knowledge.expansion_store import ExpansionConflict, ExpansionRepository
 from application.projects.access import Role, require
 from application.refusals import Refused
 from core.documents.model import Document
-from core.query.firewall import EVERYTHING
+from core.query.firewall import EVERYTHING, DataScope
 
 PREFIX = "DOCUMENT_ACCESS#"
+ACCESS_EPOCH = "DOCUMENT_ACCESS_EPOCH"
 
 
 class DocumentGrant(BaseModel):
@@ -25,6 +27,27 @@ class DocumentGrant(BaseModel):
     decided_by: str
     # An allow-list for otherwise scoped readers, not a denial of whole-data access.
     mode: str = "additional_readers"
+
+
+@dataclass(frozen=True)
+class DocumentPolicy:
+    project: str
+    user: str
+    member: bool
+    whole: bool
+    grants: dict[str, DocumentGrant]
+
+    def allows(self, document: Document) -> bool:
+        if not self.member or document.project_id != self.project:
+            return False
+        if self.whole:
+            return True
+        targets = [f"document:{document.id}"]
+        if document.source:
+            targets.append(f"collection:{document.source.collection_id}")
+        return any(
+            self.user in self.grants[target].readers for target in targets if target in self.grants
+        )
 
 
 class DocumentAccess:
@@ -41,27 +64,31 @@ class DocumentAccess:
                 return found
             after = following
 
+    def policy(
+        self,
+        project: str,
+        user: str,
+        *,
+        scope: DataScope | None = None,
+        member: bool | None = None,
+        grants: dict[str, DocumentGrant] | None = None,
+    ) -> DocumentPolicy:
+        """One request's authorization snapshot; evaluating documents performs no I/O."""
+        if member is None:
+            member = self.projects.role_of(project, user) is not None
+        if scope is None:
+            scope = self.projects.scope_of(project, user)
+        whole = scope == EVERYTHING
+        return DocumentPolicy(
+            project,
+            user,
+            member,
+            whole,
+            {} if whole or not member else self.grants(project) if grants is None else grants,
+        )
+
     def allows(self, project: str, user: str, document: Document, grants=None) -> bool:
-        if document.project_id != project or self.projects.role_of(project, user) is None:
-            return False
-        if self.projects.scope_of(project, user) == EVERYTHING:
-            return True
-        candidates = [f"document:{document.id}"]
-        if document.source:
-            candidates.append(f"collection:{document.source.collection_id}")
-        for key in candidates:
-            value = (
-                grants.get(key) if grants is not None else self.records.get(project, PREFIX + key)
-            )
-            if value:
-                policy = (
-                    value
-                    if isinstance(value, DocumentGrant)
-                    else DocumentGrant.model_validate(value.data)
-                )
-                if user in policy.readers:
-                    return True
-        return False
+        return self.policy(project, user, grants=grants).allows(document)
 
     def require(self, project: str, user: str, document: Document) -> None:
         require(self.projects, project, user, Role.VIEWER)
@@ -86,8 +113,18 @@ class DocumentAccess:
             raise Refused(422, "프로젝트 멤버에게만 자료 읽기를 허용할 수 있습니다.")
         grant = DocumentGrant(readers=subjects, reason=reason, decided_by=user)
         key = PREFIX + target
-        self.records.transact(
-            project,
-            {key: revision},
-            {key: grant.model_dump(mode="json")},
-        )
+        for attempt in range(3):
+            epoch = self.records.get(project, ACCESS_EPOCH)
+            try:
+                self.records.transact(
+                    project,
+                    {key: revision, ACCESS_EPOCH: epoch.revision if epoch else None},
+                    {key: grant.model_dump(mode="json"), ACCESS_EPOCH: {}},
+                )
+                break
+            except ExpansionConflict:
+                if attempt == 2:
+                    raise
+        callback = getattr(self, "on_changed", None)
+        if callback:
+            callback(project)

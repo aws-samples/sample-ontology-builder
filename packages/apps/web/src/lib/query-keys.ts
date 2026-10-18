@@ -16,6 +16,7 @@ export const keys = {
   projects: ['projects'] as const,
   /** Everything read of one project. */
   project,
+  projectGraph: (projectId: string) => [...knowledge(projectId), 'project-graph'] as const,
   projectDetail: (projectId: string) => [...project(projectId), 'detail'] as const,
 
   sources: (projectId: string) => [...project(projectId), 'sources'] as const,

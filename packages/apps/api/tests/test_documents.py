@@ -966,6 +966,47 @@ def test_a_document_analysed_again_is_searched_at_its_new_version_alone(
     assert found["matches"] and {m["analysis_version"] for m in found["matches"]} == {2}
 
 
+def test_graph_index_failure_does_not_skip_observation_retirement_or_publication_followups(
+    app, client, project_id, as_user, monkeypatch
+):
+    from application.knowledge import expansion_intake
+
+    pipeline = app.state.document_starter._pipeline
+    pipeline.expansion = expansion_intake.ExpansionIntake(
+        app.state.expansion_registry, "observe", app.state.identifiers, app.state.knowledge
+    )
+    original = expansion_intake.observe_document
+    observed, retired, ready = [], [], []
+
+    def observe(intake, document, analysis):
+        observed.append(document.id)
+        return original(intake, document, analysis)
+
+    monkeypatch.setattr(expansion_intake, "observe_document", observe)
+    pipeline.retire_index = lambda _document, version: retired.append(version)
+    pipeline.on_ready = lambda _project, document: ready.append(document)
+    projector = app.state.source_knowledge.project_projection
+
+    def broken(*_args):
+        raise RuntimeError("graph unavailable")
+
+    monkeypatch.setattr(app.state.source_knowledge, "project_projection", broken)
+    document = upload(app, client, project_id, as_user)
+    result = client.post(
+        f"/projects/{project_id}/documents/{document}/complete", headers=as_user("alice")
+    )
+    assert result.json()["status"] == "analyzed"
+    assert observed == ready == [document] and retired == [1]
+    with pytest.raises(RuntimeError, match="graph unavailable"):
+        pipeline.publish({"project_id": project_id, "document_id": document, "version": 1})
+    assert observed == ready == [document, document] and retired == [1, 1]
+    monkeypatch.setattr(app.state.source_knowledge, "project_projection", projector)
+    assert pipeline.publish({"project_id": project_id, "document_id": document, "version": 1})[
+        "already_published"
+    ]
+    assert app.state.project_graph.repository.heads(project_id)
+
+
 # Docs-site Markdown as a site generator reads it: front matter, shortcodes, an admonition,
 # pictures not uploaded with it, and a code fence showing a shortcode as code.
 DOCS_SITE = """---

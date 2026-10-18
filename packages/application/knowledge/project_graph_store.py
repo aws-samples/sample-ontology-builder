@@ -50,6 +50,7 @@ class ProjectionHead:
     lookup: str = ""
     search_ref: str = ""
     knowledge_version: int | None = None
+    link_concepts: tuple[str, ...] | None = None
 
 
 def bucket(unit: str) -> int:

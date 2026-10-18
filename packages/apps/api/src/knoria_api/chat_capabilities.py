@@ -15,11 +15,12 @@ def project_agent_enabled(app: FastAPI, project: str, user: str) -> bool:
     if scope != EVERYTHING:
         access = getattr(state, "document_access", None)
         documents = getattr(state, "document_reads", None)
+        policy = access.policy(project, user, scope=scope) if access else None
         return (
-            access is not None
+            policy is not None
             and documents is not None
             and any(
-                document.analysis_version is not None and access.allows(project, user, document)
+                document.analysis_version is not None and policy.allows(document)
                 for document in documents.list(project)
             )
         )
