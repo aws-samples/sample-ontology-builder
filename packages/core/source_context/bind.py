@@ -3,13 +3,25 @@
 The collection is the person's choice, or one chosen automatically where its name and
 fields agree with the dataset well ahead of any other (source_context.match). Field
 overlap alone only proposes. Every declaration then binds by exact path and compatible
-type, and no declaration changes the physical column's type.
+type, and no declaration changes the physical column's type. A warehouse's own columns
+are met by the declared path flattened and lower-cased, as a flattened document export
+names them (match.flattened); two paths of a dictionary meeting one column there are
+ambiguous.
 """
 
 import re
 from collections import defaultdict
 
-from core.source_context.match import Matcher, collection_name, compatible, paths_of, relevant
+from core.source_context.match import (
+    Matcher,
+    aliases,
+    collection_name,
+    compatible,
+    flattened,
+    paths_of,
+    relevant,
+    within,
+)
 from core.source_context.model import (
     Binding,
     BoundContext,
@@ -36,7 +48,10 @@ def normalized(text: str) -> str:
 def _targets(
     claim: Claim, dataset: Dataset, origins: list[TableOrigin]
 ) -> tuple[list[Target], bool]:
-    possibilities = paths_of(claim)
+    paths = paths_of(claim)
+    exact = {False: paths, True: aliases(claim, True)}
+    # An array as a whole has a child table, not a scalar column in its parent.
+    arrays = {False: {(*p, "[]") for p in paths}, True: {flattened((*p, "[]")) for p in paths}}
     values: dict[tuple[str, str], PhysicalField] = {}
     structural = []
     for origin in origins:
@@ -46,19 +61,16 @@ def _targets(
             if origin.table == dataset.root_table:
                 structural.append(Target(dataset=dataset.id, table=origin.table))
             continue
-        # An array as a whole has a child table, not a scalar column in its parent.
-        if origin.path and origin.path[-1] == "[]" and tuple(origin.path[:-1]) in possibilities:
+        flat = origin.flattened
+        if origin.path and (flattened(origin.path) if flat else tuple(origin.path)) in arrays[flat]:
             structural.append(Target(dataset=dataset.id, table=origin.table, path=origin.path))
         for field in origin.fields:
             if field.kind != "value":
                 continue
-            if tuple(field.path) in possibilities:
+            at = flattened(field.path) if flat else tuple(field.path)
+            if at in exact[flat]:
                 values[field.table, field.column] = field
-            elif any(
-                len(path) < len(field.path) and tuple(field.path[: len(path)]) == path
-                for path in possibilities
-                if path
-            ):
+            elif within(at, flat) & exact[flat]:
                 structural.append(Target(dataset=dataset.id, table=origin.table, path=claim.path))
     if values:
         return (
@@ -210,6 +222,20 @@ def bind_matched(
                 else:
                     status, reason = "exact", ""
                 bindings.append(Binding(**base, targets=targets, status=status, reason=reason))
+    # Two paths of one dictionary that flatten to one column (`meta.createdOn` and
+    # `meta_createdOn`) cannot say which of them the column holds.
+    flat = {origin.table for origin in origins if origin.flattened}
+    collided: dict[tuple[str, str, str], list[Binding]] = defaultdict(list)
+    for binding in bindings:
+        if binding.status == "exact":
+            for target in binding.targets:
+                if target.column and target.table in flat:
+                    collided[binding.material, target.table, target.column].append(binding)
+    for declarations in collided.values():
+        if len({tuple(b.claim.path) for b in declarations}) > 1:
+            for binding in declarations:
+                binding.status = "ambiguous"
+                binding.reason = "여러 명세 경로가 같은 물리 컬럼에 해당합니다."
     columns: dict[tuple[str, str], list[Binding]] = defaultdict(list)
     for binding in bindings:
         if binding.status == "exact":

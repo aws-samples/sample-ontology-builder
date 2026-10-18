@@ -57,7 +57,12 @@ from core.source_context.model import (
 from core.source_context.schema_sheet import read_schema
 from core.source_context.terms import OTHER_DEFINITION, resolve_terms, suggest_terms
 from core.sources.json_files import JsonManifest
-from core.sources.json_lineage import from_catalog, from_manifest, physical_catalog
+from core.sources.json_lineage import (
+    from_catalog,
+    from_manifest,
+    physical_catalog,
+    physical_catalogs,
+)
 
 log = logging.getLogger(__name__)
 MAX_MATERIALS = 16
@@ -481,17 +486,19 @@ class ContextService:
                     )
                 )
         else:
-            for id, table in physical.items():
+            # A flattened document export's array child tables belong to their root's
+            # dataset, as a JSON upload's do.
+            for id, group in physical_catalogs(list(physical.values())).items():
                 datasets.append(
                     Dataset(
                         id=stable_id(source.id, id),
                         source_id=source.id,
                         root_table=id,
-                        tables=[id],
-                        file_name=table.name,
+                        tables=sorted(o.table for o in group),
+                        file_name=physical[id].name,
                     )
                 )
-                origins.append(physical_catalog(table))
+                origins.extend(group)
         return datasets, origins
 
     def body(self, draft: ContextDraft) -> BoundContext:
@@ -639,6 +646,10 @@ class ContextService:
         if choices is not None or terms is not None:
             materials = [self.material(project, r) for r in draft.material_refs]
             datasets, origins = self.origins(source)
+            if choices is None:
+                # As bind_source keeps them: a dataset no longer read (a table now read
+                # as another's array child) has no choice to carry.
+                person = [c for c in person if c.dataset in {d.id for d in datasets}]
             context, matched = bind_matched(
                 source.id,
                 draft.catalog_key,
