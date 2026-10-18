@@ -31,7 +31,8 @@ log = logging.getLogger(__name__)
 
 class ProjectInput(BaseModel):
     name: Name
-    description: Description = ""
+    # Left out: a new project's is empty; an edit keeps it (as the languages below).
+    description: Description | None = None
     # The languages the knowledge is written in, its base first (Project.knowledge_languages).
     # Left out: a new project's are every language, Korean its base; an edit keeps them.
     knowledge_languages: Annotated[list[Language], Field(min_length=1, max_length=3)] | None = None
@@ -122,7 +123,7 @@ def create_project(body: ProjectInput, principal: CurrentPrincipal, repo: Reposi
     project = Project(
         id=f"project-{uuid.uuid4().hex[:12]}",
         name=body.name,
-        description=body.description,
+        description=body.description or "",
         created_at=now,
         updated_at=now,
         knowledge_languages=languages,
@@ -155,7 +156,8 @@ def rename_project(
     # it): the languages it is offered in are any, each but the base generated. Before,
     # the first chosen is the base the analysis will write in.
     base = current.base_language if _analysed(request, project_id) else languages[0]
-    project = repo.rename(project_id, body.name, body.description, now)
+    description = current.description if body.description is None else body.description
+    project = repo.rename(project_id, body.name, description, now)
     if project is not None and (languages, base) != (
         current.knowledge_languages,
         current.base_language,

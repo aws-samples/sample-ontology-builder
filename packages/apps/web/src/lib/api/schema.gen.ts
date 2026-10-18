@@ -8653,11 +8653,8 @@ export interface components {
         ProjectInput: {
             /** Name */
             name: string;
-            /**
-             * Description
-             * @default
-             */
-            description: string;
+            /** Description */
+            description?: string | null;
             /** Knowledge Languages */
             knowledge_languages?: ("ko" | "en" | "ja")[] | null;
         };
