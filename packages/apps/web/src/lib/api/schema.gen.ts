@@ -6404,6 +6404,17 @@ export interface components {
              * @enum {string}
              */
             evidence_mode: "base" | "unavailable" | "none";
+            /**
+             * Answer Path
+             * @default engine
+             * @enum {string}
+             */
+            answer_path: "engine" | "agent";
+            /**
+             * Documents
+             * @default []
+             */
+            documents: string[];
         };
         /** EvaluationCheck */
         EvaluationCheck: {

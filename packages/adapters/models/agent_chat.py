@@ -12,7 +12,8 @@ from application.questions.question_models import claude_only
 from core.bedrock import tokens_of, usd
 from core.response_language import ResponseLanguage, StreamingResponseLanguageClient
 
-RUNS_AS = {"ClaudeAgentModel": ("answerer",)}
+# The worker: a registered evaluation's agent-path answers (knoria_api.evaluation_agent).
+RUNS_AS = {"ClaudeAgentModel": ("answerer", "worker")}
 
 
 class ClaudeAgentModel:

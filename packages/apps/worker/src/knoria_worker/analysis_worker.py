@@ -473,6 +473,19 @@ def _runner_at(project_id: str, version: int | None) -> QuestionRunner:
     return runner.at(int(version))
 
 
+# How the first-screen agent answers an evaluation's cases where this worker can run it
+# (the evaluation worker's own bundle: knoria_evaluation_worker): None here, whose bundle
+# leaves the agent's MCP stack out. A run recorded on the agent's path then fails.
+_AGENT: Any = None
+
+
+def answer_with_agent(agent: Any) -> None:
+    """`agent` answers the agent-path runs this worker evaluates (knoria_api
+    evaluation_agent.EvaluationAgent: enabled(project, user), and the answers)."""
+    global _AGENT
+    _AGENT = agent
+
+
 def _evaluate_registered(
     event: dict[str, Any], remaining_s: Callable[[], float] = lambda: math.inf
 ) -> dict[str, Any]:
@@ -482,7 +495,7 @@ def _evaluate_registered(
     from adapters.execution.evaluations import evaluation_starter, execution_config
     from adapters.models.evaluation import evaluation_client, grader
     from adapters.persistence.evaluation_store import DynamoEvaluationRepository
-    from application.knowledge.evaluation_runner import execute
+    from application.knowledge.evaluation_runner import AnswerPath, execute
     from application.projects.access import Role, require_whole_data
 
     settings = get_settings()
@@ -494,7 +507,12 @@ def _evaluate_registered(
         raise LookupError("평가 실행을 찾을 수 없습니다.")
     if run.status != "queued":
         return {"run_id": run_id}
-    if run.fingerprint != execution_config(runner, settings)[0]:
+    # How the deployment answers the project now: a run recorded on the other path (or on
+    # the agent's, here without one) is not answered on this one.
+    path: AnswerPath = (
+        "agent" if _AGENT is not None and _AGENT.enabled(project_id, run.requested_by) else "engine"
+    )
+    if run.fingerprint != execution_config(runner, settings, path)[0]:
         message = "평가 도중 코드나 실행 설정이 변경되었습니다. 현재 조건에서 새 평가를 시작하세요."
         store.fail_queued(project_id, run_id, message)
         return {"failed": message}
@@ -522,6 +540,7 @@ def _evaluate_registered(
         if settings.evaluation_function_name or os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
         else None,
         remaining_s=remaining_s,
+        agent=_AGENT if path == "agent" else None,
     )
     return {"run_id": run_id}
 

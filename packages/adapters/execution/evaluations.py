@@ -7,6 +7,7 @@ from functools import cache
 from pathlib import Path
 
 from adapters.execution.lambdas import start
+from application.knowledge.evaluation_runner import AnswerPath
 from application.questions.question_runner import QuestionRunner
 from application.settings import Settings
 
@@ -16,7 +17,15 @@ def local_revision() -> str:
     """No empty-code exemption for local runs, whose packages may be editable installs."""
     root = Path(__file__).resolve().parents[2]
     digest = hashlib.sha256()
-    for package in ("core", "application", "adapters", "apps/api/src", "apps/worker/src"):
+    for package in (
+        "core",
+        "application",
+        "adapters",
+        "mcp_contract",
+        "apps/api/src",
+        "apps/worker/src",
+        "apps/evaluation-worker/src",
+    ):
         for source in sorted((root / package).rglob("*.py")):
             if "tests" not in source.parts:
                 digest.update(str(source.relative_to(root)).encode())
@@ -25,9 +34,13 @@ def local_revision() -> str:
 
 
 def execution_config(
-    runner: QuestionRunner, settings: Settings
+    runner: QuestionRunner, settings: Settings, answer_path: AnswerPath = "engine"
 ) -> tuple[str, dict[str, str | int | bool]]:
+    """The run's fingerprint and what it is of. `answer_path`: how its cases are answered,
+    as the deployment answers the project's questions (the agent, or the engine): a run
+    is never resumed on the other."""
     values: dict[str, str | int | bool] = {
+        "answer_path": answer_path,
         "code": settings.commit or local_revision(),
         "spec_engine": runner.spec_engine,
         "split": runner.split_questions,
