@@ -1369,3 +1369,11 @@ rollback_check에 묶음 기록과 묶음 문서를 더했다(이전 릴리스�
 | 쪽 읽기·추출을 웨이브로 돌리며, 웨이브마다 공유 예산에서 폭을 받는다(30 − 다른 문서가 쥔 폭, 최소 `30 // N`, 15분 임대, 차례 끝에 반환) | 합성 173조각 문서: 30폭 추출 122초(운영의 3폭은 약 1,500초). 예산 test: 혼자 30 → 7개 합류 시 3씩·긴 문서 9 → 모두 끝나면 30. 웨이브 test(폭의 두 배, cursor), DynamoDB 예산 moto test | 코드 되돌림 |
 | 여러 조각 문서의 요약은 조각별 읽기(요약 + 인용 있는 진술 6개)로 6만 자 단위 8개씩, 합치기는 기존 근거 검사 | 같은 추출 상태에서 발행: 433.5초 → 56.0초, 요약 호출 59 → 4, 요약 입력 1.0M → 0.13M 토큰, 발견 12/12 grounded. 1,000조각 가짜 test: 호출 4, 입력 13.8만 자(원문 393만 자) | 코드 되돌림 |
 | **보안 diff:** 없음(IAM 합성 비교 동일). worker는 기존 테이블 권한으로 예산 항목을 읽고 쓴다 | 합성 템플릿 비교 | – |
+
+#### 소스 저장 형식 호환 읽기와 통합 프로젝트 그래프 (2026-10-18, 71d4a77d)
+
+파일 소스의 컬럼 명세·업로드 정보·상태를 S3 불변 객체로 나누는 호환 reader(쓰기는 `KNORIA_SOURCE_MANIFEST_WRITES=0` 기본으로 꺼짐)와 DB·문서·웹 지식을 잇는 프로젝트 그래프를 함께 배포한다.
+
+| 무엇 | 근거 | 되돌리기 |
+|---|---|---|
+| **보안 diff:** 배포된 `Knoria-App`과 `cdk diff Knoria-App --exclusively --security-only --no-change-set`로 비교했다. MCP 실행 역할에 artifacts 버킷 `projects/*/project-graph/manifests/*`·`projects/*/project-graph/snapshots/*` PutObject를 추가하고, 기존 GetObject 문에 `projects/*/project-graph/*`를 더한다(그래프를 읽을 때 manifest를 만든다). Realtime 역할의 PROJECT#* GetItem 허용 속성에 `revision` 하나를 더한다. 다른 역할·고객 역할 신뢰·STS/Glue/Bedrock 권한 변화는 없다. 사용자가 2026-10-18 MCP 권한 확장과 롤백 하한 상향을 승인했다 | `docs/local/review/security-diff-71d4a77d.log`. rollback_check 71d4a77d 37/37, b7b0fec2 대비 35/37(새 형식 소스를 옛 reader가 못 읽음, 옛 삭제가 그래프 항목을 남김: 의도된 하한 상향) | 이 릴리스 이상으로만 롤백(`rollback_to`가 새 형식 소스가 있으면 7942c72d 미만을 거부). IAM은 CDK 커밋 되돌림 |
