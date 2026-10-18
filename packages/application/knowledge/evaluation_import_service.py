@@ -19,6 +19,9 @@ from application.knowledge.evaluation_store import EvaluationConflict, Evaluatio
 from application.projects.access import Role, require_whole_data
 from application.projects.repository import ProjectRepository
 
+# How long a turn holds its session without renewing it (held).
+LEASE = timedelta(minutes=4)
+
 
 class Registration:
     def __init__(
@@ -121,15 +124,23 @@ class Registration:
         self.idle(session, session.revision)
         session.status = "thinking" if status == "thinking" else "registering"
         session.task_id = uuid4().hex
-        session.lease_until = datetime.now(UTC) + timedelta(minutes=4)
+        session.lease_until = datetime.now(UTC) + LEASE
         session.error = ""
         self.write(session)
         return session.task_id
 
     def held(self, session: ImportSession, task: str) -> None:
+        """The turn still owns the session; its lease is renewed while it runs, so one
+        model call outlasting the turn's own limit cannot let the lease lapse under it
+        (2026-10-18: a 244 s call past the 4-minute lease lost the drafts it wrote)."""
         current = self.owned(session.project_id, session.id, session.user)
         if not task or current.task_id != task or current.revision != session.revision:
             raise EvaluationConflict("등록 작업이 취소되었거나 다른 요청에서 바뀌었습니다.")
+        now = datetime.now(UTC)
+        if current.lease_until and current.lease_until - now < LEASE / 2:
+            current.lease_until = now + LEASE
+            self.write(current)
+            session.revision, session.lease_until = current.revision, current.lease_until
 
     def edit(
         self,

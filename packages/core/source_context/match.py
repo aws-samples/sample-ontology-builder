@@ -10,7 +10,8 @@ and no other candidate scores within MARGIN of it. Fields alone never choose: th
 propose. A file or upload that names another service rules a collection out.
 
 Why this is safe: choosing a collection only proposes its declarations. Each one still
-binds through exact path checks (bind._targets) and type compatibility; one that fails
+binds through exact path checks (bind._targets; flattened, case-insensitive ones for a
+warehouse's own columns) and type compatibility; one that fails
 binds to nothing, and no declaration changes a physical column's type. A person's choice
 always wins over this one, and the review shows each automatic choice with its evidence.
 """
@@ -76,6 +77,54 @@ def paths_of(claim: Claim) -> set[tuple[str, ...]]:
     ):
         paths.add((*claim.path[:-1], "k:" + claim.physical_name))
     return paths
+
+
+def flattened(path: Iterable[str]) -> tuple[str, ...]:
+    """A path as a flattened document export names it in a warehouse.
+
+    Such an export joins nested object keys with `_` into one column name, writes an
+    array into a child table named after its keys the same way, and writes a scalar
+    element to that table's `value` column; the warehouse lower-cases every name. So
+    `["k:meta", "k:createdOn"]` is `("k:meta_createdon",)`, `["k:lineItems", "[]",
+    "k:unitPrice"]` is `("k:lineitems", "[]", "k:unitprice")`, and `["k:tags", "[]"]`
+    is `("k:tags", "[]")`: the same shape as a JSON lineage path. () when a part is
+    neither an object key nor an array marker.
+    """
+    parts = list(path)
+    if not all(p == "[]" or p.startswith("k:") for p in parts):
+        return ()
+    last = max((i for i, p in enumerate(parts) if p == "[]"), default=-1)
+
+    def joined(keys: list[str]) -> str:
+        return "_".join(k[2:].casefold() for k in keys if k != "[]")
+
+    leaf = joined(parts[last + 1 :])
+    if last < 0:
+        return ("k:" + leaf,) if leaf else ()
+    table = joined(parts[:last])
+    if not table:
+        return ()
+    return ("k:" + table, "[]", *(("k:" + leaf,) if leaf else ()))
+
+
+def aliases(claim: Claim, flat: bool) -> set[tuple[str, ...]]:
+    """The physical paths a declaration names: exact ones for JSON lineage, where keys
+    that differ only by case are different keys, and their flattened forms for a
+    warehouse's own columns (`flat`)."""
+    paths = paths_of(claim)
+    if not flat:
+        return paths
+    return {flat_path for p in paths if (flat_path := flattened(p))}
+
+
+def within(path: tuple[str, ...], flat: bool) -> set[tuple[str, ...]]:
+    """The paths a value at `path` lies under: its proper prefixes, and for a flattened
+    column (`meta_createdon`) the objects its name may join (`meta`)."""
+    found = {path[:depth] for depth in range(1, len(path))}
+    if flat and path and path[-1].startswith("k:"):
+        head, name = path[:-1], path[-1][2:]
+        found |= {(*head, "k:" + name[:at]) for at, char in enumerate(name) if char == "_" and at}
+    return found
 
 
 def _type_kind(value: str) -> str:
@@ -187,14 +236,18 @@ def _names_outside(name: _Name, tags: Iterable[str], span: tuple[int, int]) -> b
     )
 
 
-def _physical(dataset: Dataset, origins: Iterable[TableOrigin]) -> dict[tuple[str, ...], str]:
+def _physical(
+    dataset: Dataset, origins: Iterable[TableOrigin]
+) -> tuple[dict[tuple[str, ...], str], bool]:
+    """The dataset's value fields by path, and whether their names are flattened."""
+    found = [o for o in origins if o.table in dataset.tables]
+    flat = any(o.flattened for o in found)
     return {
-        tuple(field.path): field.type
-        for origin in origins
-        if origin.table in dataset.tables
+        (flattened(field.path) if origin.flattened else tuple(field.path)): field.type
+        for origin in found
         for field in origin.fields
         if field.kind == "value" and field.path
-    }
+    }, flat
 
 
 def _fields(
@@ -202,6 +255,7 @@ def _fields(
     physical: dict[tuple[str, ...], str],
     prefixes: set[tuple[str, ...]],
     common: set[tuple[str, ...]],
+    flat: bool = False,
 ) -> dict[str, int]:
     """How one collection's declared fields meet the dataset's value fields."""
     seen: set[tuple[str, ...]] = set()
@@ -212,7 +266,7 @@ def _fields(
         if not key or key in seen:
             continue
         seen.add(key)
-        paths = paths_of(claim)
+        paths = aliases(claim, flat)
         exact = [physical[p] for p in paths if p in physical]
         covered.update(p for p in paths if p in physical)
         # An array or object declared as a whole is there when a value lies under it.
@@ -284,29 +338,34 @@ class Matcher:
         many = max(2, COMMON_SHARE * len(self.collections))
         self.common = {path for path, ids in declaring.items() if len(ids) > many}
         # Only a path few collections declare makes one a candidate by its fields.
-        self.by_path: dict[tuple[str, ...], set[str]] = defaultdict(set)
+        # Exact paths for JSON lineage, flattened ones for a warehouse's own columns.
+        self.by_path: dict[bool, dict[tuple[str, ...], set[str]]] = {
+            False: defaultdict(set),
+            True: defaultdict(set),
+        }
         for id, claims in self.claims.items():
             for claim in claims:
                 if tuple(claim.path) not in self.common:
-                    for path in paths_of(claim):
-                        for depth in range(1, len(path) + 1):
-                            self.by_path[path[:depth]].add(id)
+                    for flat, index in self.by_path.items():
+                        for path in aliases(claim, flat):
+                            for depth in range(1, len(path) + 1):
+                                index[path[:depth]].add(id)
         self.names = {id: ("".join(_words(c.name)), _tags(c)) for id, c in self.collections.items()}
         self.services = {t for _, tags in self.names.values() for t in tags}
 
     def evidence(self, dataset: Dataset, origins: list[TableOrigin]) -> list[CollectionEvidence]:
         """Every candidate with some evidence, best first."""
         name = _Name(stem(dataset))
-        physical = _physical(dataset, origins)
-        prefixes = {path[:depth] for path in physical for depth in range(1, len(path))}
-        overlapping = {c for path in physical for c in self.by_path.get(path, ())}
+        physical, flat = _physical(dataset, origins)
+        prefixes = {prefix for path in physical for prefix in within(path, flat)}
+        overlapping = {c for path in physical for c in self.by_path[flat].get(path, ())}
         upload = "".join(_words(dataset.origin.service))
         found = []
         for id, (own, tags) in self.names.items():
             kind, span = relation(name, own, tags)
             if kind == "none" and id not in overlapping:
                 continue
-            fields = _fields(self.claims[id], physical, prefixes, self.common)
+            fields = _fields(self.claims[id], physical, prefixes, self.common, flat)
             other = bool(tags) and (
                 bool(upload and upload not in tags)
                 or (
