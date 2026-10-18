@@ -264,6 +264,10 @@ export default {
   source: {
     unreachable: 'Could not reach the data source, so the question was not run. {{reason}}',
   },
+  documents: {
+    evidence_partial:
+      'Not every document could be read for this answer, so the document evidence shown may be partial or missing.',
+  },
   answer: {
     retried: 'The first reading failed and the question was read again: {{reason}}',
     retried_unreadable:

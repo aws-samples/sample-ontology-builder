@@ -22,7 +22,7 @@ from application.questions import answer_metrics, cost_metrics
 from application.questions.answer_scope import Relations, lazily, within_scope
 from application.questions.calculation_reuse import CalculationReuse, reusing
 from application.questions.conversation_state import chosen_of, history_of
-from application.questions.evidence import Evidence
+from application.questions.evidence import Evidence, partial_note
 from application.questions.execution_trace import keep as keep_trace
 from application.questions.local_time import LOCAL_ZONE
 from application.questions.newest_data import NewestData, _with_newest, _with_unmeasured
@@ -639,7 +639,9 @@ class QuestionRunner(TermLearning, NewestData):
         # Documents describe every table: a member kept to part of the data is not shown them.
         whole = scope == EVERYTHING
         if self.evidence and whole and result.status == "answered" and result.spec is not None:
-            result.evidence = self.evidence(question.project_id, snapshot, result.spec)
+            evidence_read = self.evidence(question.project_id, snapshot, result.spec)
+            result.evidence = evidence_read.found
+            result.notes += partial_note(evidence_read)
         return {
             "status": result.status,
             "answer": result,
