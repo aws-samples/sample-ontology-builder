@@ -10,6 +10,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from strands.types.content import ContentBlock
+from strands.types.exceptions import MaxTokensReachedException
 
 from adapters.models.evaluation_sources import read_source
 from application.knowledge.evaluation_import_models import ImportMessage, ImportSource
@@ -156,6 +157,12 @@ async def turn(
             )
             if isinstance(error, ValueError):
                 session.error = str(error)[:500]
+            if isinstance(error, MaxTokensReachedException):
+                # One call grew past the model's output: the drafts saved before it stay.
+                session.error = (
+                    "한 번에 작성한 초안이 너무 길어 멈췄습니다. 저장된 초안을 확인하고 "
+                    "이어서 요청하면 더 적게 나눠 작성합니다."
+                )
             services.write(session)
         except EvaluationConflict, Refused, LookupError:
             pass  # A cancelled or superseded turn cannot overwrite its newer state.
