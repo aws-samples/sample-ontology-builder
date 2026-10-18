@@ -318,7 +318,14 @@ export function CanonicalKnowledgeView({
       ...projectGraph.data,
       nodes: [
         ...new Map(
-          [...projectGraph.data.nodes, ...extra.flatMap((r) => r.nodes)].map((n) => [n.id, n]),
+          [
+            ...projectGraph.data.nodes,
+            ...extra.flatMap((r) => [
+              ...r.nodes,
+              ...(r.context ?? []).filter((n) => n.id === selectedSource),
+              ...(r.focus ? [r.focus] : []),
+            ]),
+          ].map((n) => [n.id, n]),
         ).values(),
       ],
       context: [

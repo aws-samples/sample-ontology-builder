@@ -39,6 +39,22 @@ changes. Follow the reader-first sequence in `source-table-storage-rollout.md`.
 Compatibility-test success does not approve rolling back to a release with a known
 security defect.
 
+On 2026-10-18 the user explicitly approved the MCP role's `PutObject` access to
+`projects/*/project-graph/manifests/*` and `projects/*/project-graph/snapshots/*`,
+and `GetObject` access to `projects/*/project-graph/*`. The user also approved this
+release or later as the rollback baseline after deployment. This records approval;
+it does not claim that IAM or the deployment baseline has already changed.
+
+## Remaining P2 follow-up
+
+- The parent knowledge view includes the selected `focus` or context node in its
+  navigable nodes. Integration tests open a list entity with 120 attributes whose
+  own node is outside the first neighbor page, then inspect its evidence and next page.
+- Search includes stored translated labels, descriptions and aliases for concepts,
+  tables, columns, metrics and terms, under the same provenance permissions.
+- The rollback source reader explicitly uses the fixture bucket and disables new
+  manifest creation; a caller's bucket/writer environment does not select its store.
+
 ## Measurement limits
 
 Request-count regressions instrument repository access and exercise the real

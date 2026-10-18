@@ -23,6 +23,59 @@ def test_the_question_it_stores_is_answered_by_the_plan_with_its_columns():
     assert planned.columns[0] == "국가" and planned.columns[-1] == "매출"
 
 
+@pytest.mark.parametrize("shell_bucket", ["", "unrelated-live-bucket"])
+def test_source_reader_uses_the_fixture_bucket_regardless_of_shell_settings(
+    monkeypatch, shell_bucket
+):
+    from moto import mock_aws
+
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.source_store import DynamoSourceRepository
+    from application.projects.source_store import CsvConfig, CsvTable, Source
+    from core.sources.csv_files import CsvColumn, CsvTableSpec
+
+    for key in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_SESSION_TOKEN"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setenv("KNORIA_ARTIFACT_BUCKET", shell_bucket)
+    monkeypatch.setenv("KNORIA_SOURCE_MANIFEST_WRITES", "1")
+    with mock_aws():
+        rollback_check._create()
+        source = Source(
+            id=rollback_check.SOURCE,
+            project_id=rollback_check.PROJECT,
+            name="Fixture source",
+            kind="csv_upload",
+            created_at=rollback_check.AT,
+            updated_at=rollback_check.AT,
+            config=CsvConfig(
+                glue_database="knoria_fixture",
+                tables=[
+                    CsvTable(
+                        table_name="rows",
+                        upload_id="upload",
+                        file_name="rows.csv",
+                        encoding="utf-8",
+                        delimiter=",",
+                        status="ready",
+                        spec=CsvTableSpec(
+                            table_name="rows", columns=[CsvColumn(name="id", type="string")]
+                        ),
+                    )
+                ],
+            ),
+        )
+        DynamoSourceRepository(
+            rollback_check.TABLE,
+            artifacts=S3ArtifactStore(rollback_check.BUCKET),
+            artifact_bucket=rollback_check.BUCKET,
+            manifest_writes=True,
+        ).put_new(source)
+        read = dict(rollback_check._reads({"codes": []}))["source"]
+        assert read() == ""
+
+
 def test_the_other_tree_s_sources_are_found_in_each_layout(tmp_path):
     """A release from before the apps moved (packages/api/src), one after it
     (packages/apps/api/src) and one after core became its folder (packages/core, found from

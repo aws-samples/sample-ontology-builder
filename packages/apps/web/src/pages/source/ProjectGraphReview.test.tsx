@@ -185,3 +185,38 @@ test('selected evidence is independent of a hundred neighbors and the remaining 
   await screen.findByRole('button', { name: 'Neighbor 100' });
   expect(screen.getByText('Original source quote')).toBeVisible();
 });
+
+test.each(['focus', 'context'] as const)(
+  'a list item opens its inspector when the selected entity is returned only in %s',
+  async (location) => {
+    const selected = { ...source, id: 'source:zentity', kind: 'entity', label: 'Selected entity' };
+    const neighbors = Array.from({ length: 120 }, (_, i) => ({
+      ...source,
+      id: `source:a${i}`,
+      kind: 'attribute',
+      label: `Attribute ${i}`,
+    }));
+    setup((params) => {
+      if (params.has('node')) {
+        const offset = Number(params.get('offset') || 0);
+        const limit = Number(params.get('limit') || 60);
+        return {
+          ...read(neighbors.slice(offset, offset + limit)),
+          ...(location === 'focus' ? { focus: selected } : { context: [selected] }),
+          total: 120,
+          next: offset + limit < 120 ? offset + limit : null,
+        };
+      }
+      return read(params.get('kind') === 'all' ? [selected] : [source]);
+    });
+    await screen.findByRole('button', { name: /Customer guide/ });
+    await userEvent.click(screen.getByRole('button', { name: '전체 지식 목록' }));
+    const { within } = await import('@testing-library/react');
+    const inspector = within(screen.getByRole('complementary', { name: '선택한 항목' }));
+    await userEvent.click(await inspector.findByRole('button', { name: /Selected entity/ }));
+    await inspector.findByRole('heading', { name: 'Selected entity' });
+    await inspector.findByText('Original source quote');
+    await userEvent.click(inspector.getByRole('button', { name: '더 보기' }));
+    await inspector.findByRole('button', { name: 'Attribute 119' });
+  },
+);

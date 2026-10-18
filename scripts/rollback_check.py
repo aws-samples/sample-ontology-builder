@@ -2705,7 +2705,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         return "renamed, its knowledge languages kept"
 
     def source() -> str:
-        repo = DynamoSourceRepository(TABLE)
+        repo = DynamoSourceRepository(TABLE, artifact_bucket=BUCKET, manifest_writes=False)
         got = repo.get(PROJECT, SOURCE)
         checks = written.get("source_checks", [])
         assert got is not None

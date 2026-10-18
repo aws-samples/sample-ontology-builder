@@ -13,14 +13,16 @@ fail explicitly rather than producing an empty source.
 
 ## First deployment: compatible readers
 
-Deploy compatibility reader `7942c72d` across API, workers, steward and operator
-tools with `KNORIA_SOURCE_MANIFEST_WRITES` absent or `0`.
+Deploy the reviewed release across API, workers, steward and operator tools with
+`KNORIA_SOURCE_MANIFEST_WRITES` absent or `0`. The source reader was introduced in
+`7942c72d`; that historical reader-only commit is not the approved rollback target
+for this release.
 
 Readers accept existing inline records and `source-tables-v1` records. Writes of
 existing inline sources stay inline. An already external source stays external even
 when the setting is off, including updates and new tables after a rollback.
 
-Save this deployment as the rollback target for the next step.
+Save this reviewed deployment as the rollback target for the next step.
 
 ## Second deployment: enable new writes
 
@@ -33,10 +35,14 @@ reanalysis: their next write publishes the compact representation.
 Admission measures the stored head, not the hydrated runtime model. Completion,
 failure and retry updates use the same serializer.
 
-After external records exist, rollback must target `7942c72d` or a newer compatible
-deployment. A release preceding compatible readers cannot interpret the new
-records. Turning the setting off stops converting additional inline sources; it does
-not expand external sources back into oversized DynamoDB items.
+The user approved raising the operational rollback floor on 2026-10-18: after this
+release is deployed, use this release or a later reviewed compatible release.
+Do not use `b7b0fec2`, `e7864ccf`, or the historical reader-only commit as that
+deployment's rollback baseline. Register the deployed commit as the rollback
+baseline when deployment completes.
+
+Turning the setting off stops converting additional inline sources; it does not
+expand external sources back into oversized DynamoDB items.
 
 `rollback_to` checks raw source inventory before discarding candidates or deploying.
 Missing S3 specifications cannot bypass this check. It also refuses an incompatible
