@@ -449,3 +449,41 @@ def test_cases_of_a_wave_are_answered_at_once_and_kept_in_case_order(
     assert [r.case_id for r in run.results] == ids
     assert run.status == "completed"
     assert [r.before.verdict == "passed" for r in run.results] == [True, False, True, True]
+
+
+def test_every_model_call_of_an_evaluation_answer_is_metered(
+    client, as_user, project, app, monkeypatch
+):
+    from application.questions import cost_metrics
+
+    said = []
+    monkeypatch.setattr(
+        cost_metrics, "spent", lambda tokens, model_id, engine: said.append((engine, tokens))
+    )
+
+    class Usage:
+        def converse(self, **request):
+            return {"usage": {"inputTokens": 100, "outputTokens": 10}}
+
+    def ask(self, project_id, text, snapshot, **kwargs):
+        # Two calls, as linking and an answer path make: both counted, said once.
+        client = self.model_client()
+        client.converse(modelId=self.model_id, messages=[])
+        client.converse(modelId=self.model_id, messages=[])
+        return Answer(
+            question=text,
+            status="answered",
+            knowledge_version=snapshot.version,
+            columns=["count"],
+            rows=[["2"]],
+        )
+
+    monkeypatch.setattr(QuestionRunner, "ask", ask)
+    app.state.evaluation_model_client = Usage
+    base = f"/projects/{project}/evaluations"
+    case = client.post(f"{base}/cases", json=CASE, headers=as_user("alice")).json()
+    response = client.post(
+        f"{base}/runs", json={"case_ids": [case["id"]]}, headers=as_user("alice")
+    )
+    assert response.status_code == 202, response.text
+    assert said == [("evaluation", {"input": 200, "cached": 0, "written": 0, "output": 20})]

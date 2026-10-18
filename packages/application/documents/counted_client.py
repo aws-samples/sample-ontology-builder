@@ -1,6 +1,7 @@
 """A model client whose every Converse answer is told to a counter, its request and its
 answer passed through as they are: the document pipeline's calls, each one's cost said
-(ModelUsd) and added to its import's spend (application.documents.import_spend). It asks
+(ModelUsd) and added to its import's spend (application.documents.import_spend); an
+evaluation answer's calls, summed and said once (knowledge.evaluation_runner). It asks
 nothing of its own; scripts/model_smoke.py replays the paths it carries, not it."""
 
 from collections.abc import Callable
