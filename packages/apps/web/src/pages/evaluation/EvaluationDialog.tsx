@@ -512,6 +512,13 @@ function EvaluationWorkspace({
                 runId={runId}
                 models={options.data?.models}
                 canEdit={canEdit}
+                onReference={(id) => {
+                  void evaluationsApi.case(projectId, id).then((value) => {
+                    setEditor(value);
+                    setTab('cases');
+                  });
+                }}
+                onRun={setRunId}
               />
             )}
           </>

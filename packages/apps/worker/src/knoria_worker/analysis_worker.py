@@ -522,6 +522,7 @@ def _evaluate_registered(
         if settings.evaluation_function_name or os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
         else None,
         remaining_s=remaining_s,
+        diagnostic_cleanup=S3Prefixes(settings.artifact_bucket).delete_prefix,
     )
     return {"run_id": run_id}
 

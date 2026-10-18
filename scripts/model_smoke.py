@@ -44,6 +44,7 @@ import knoria_steward.agent as steward
 from adapters.models import document_pipeline as model_reading
 from adapters.models import evaluation as grading
 from adapters.models.document_embeddings import DocumentEmbeddings
+from adapters.models.evaluation_diagnosis import ModelDiagnoses, diagnose_cases
 from adapters.models.expansion import SemanticComparison, compare_candidates
 from application.artifacts import InMemoryArtifactStore
 from application.documents.document_store import InMemoryDocumentFiles
@@ -51,6 +52,7 @@ from application.knowledge.evaluation_control import EvaluationControl
 from application.knowledge.evaluation_import_models import ImportSession
 from application.knowledge.evaluation_import_service import Registration
 from application.knowledge.evaluation_import_store import InMemoryImportRepository
+from application.knowledge.evaluation_improvement_models import GeneratorCase, Observation
 from application.knowledge.evaluation_models import EvaluationCheck, EvaluationRun
 from application.knowledge.evaluation_store import InMemoryEvaluationRepository
 from application.knowledge.expansion_models import Candidate
@@ -113,7 +115,12 @@ MODEL_CALLS = {"converse", "converse_stream", "invoke_model", "invoke_model_with
 # the document pipeline's counting pass-through): their calls are the paths' own, asked
 # here for real, not paths of their own.
 CLIENT = ROOT / "packages" / "adapters" / "models" / "forced_tool.py"
-CLIENTS = {CLIENT, ROOT / "packages" / "application" / "documents" / "counted_client.py"}
+CLIENTS = {
+    CLIENT,
+    ROOT / "packages" / "application" / "documents" / "counted_client.py",
+    ROOT / "packages" / "adapters" / "models" / "observed.py",
+    ROOT / "packages" / "core" / "stopping.py",
+}
 TODAY = date(2026, 7, 31)
 
 # Synthetic knowledge: two tables and their join, one metric, one concept.
@@ -990,6 +997,25 @@ def paths(model: str) -> list[Path]:
             "evaluation.grader",
             grade_reference,
             tool_input(grading.Grade.model_validate, name="grade_response"),
+            retry=False,
+        ),
+        Path(
+            "evaluation.diagnosis",
+            lambda client, model: diagnose_cases(
+                [
+                    GeneratorCase(
+                        id="synthetic",
+                        question="Which devices should be counted?",
+                        failed=True,
+                        observations=[
+                            Observation(code="answer.needs_clarification", evidence_ref="execution")
+                        ],
+                    )
+                ],
+                model,
+                client,
+            ),
+            tool_input(ModelDiagnoses.model_validate, name="record_diagnoses"),
             retry=False,
         ),
     ]

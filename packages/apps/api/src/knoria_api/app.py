@@ -136,6 +136,7 @@ from knoria_api import (
     document_collections,
     documents,
     evaluation_imports,
+    evaluation_improvements,
     evaluations,
     file_sources,
     knowledge,
@@ -245,6 +246,29 @@ def create_app(
     app.state.expansion_registry = ExpansionRegistry(
         app.state.expansion_records, app.state.artifacts
     )
+    from adapters.persistence.evaluation_improvements import DynamoImprovementRepository
+    from application.knowledge.evaluation_improvement_store import ImprovementStore
+
+    app.state.evaluation_improvements = ImprovementStore(
+        DynamoImprovementRepository(settings.table_name)
+        if settings.table_name
+        else app.state.expansion_records,
+        app.state.artifacts,
+        open_project=lambda project: app.state.projects.get(project) is not None,
+        erase=app.state.json_manifest_delete,
+    )
+    if not settings.table_name:
+
+        def evaluation_guard(project: str, key: str) -> int:
+            kind, _, id = key.partition("#")
+            found = (
+                app.state.evaluations.get_run(project, id)
+                if kind == "EVALRUN"
+                else app.state.evaluations.case(project, id)
+            )
+            return found.revision if found is not None else 0
+
+        app.state.knowledge.evaluation_guard = evaluation_guard
     app.state.expansion_decisions = ExpansionDecisions(
         app.state.expansion_registry, app.state.identifiers
     )
@@ -666,4 +690,5 @@ def create_app(
     app.include_router(document_collections.router)
     app.include_router(web_sources.router)
     app.include_router(csp_reports.router)
+    app.include_router(evaluation_improvements.router)
     return app

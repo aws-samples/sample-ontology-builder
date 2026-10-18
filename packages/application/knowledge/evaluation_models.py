@@ -140,6 +140,7 @@ class CheckResult(BaseModel):
 
 
 class EvaluationAnswer(BaseModel):
+    diagnostic_ref: str = Field(default="", exclude_if=lambda v: not v)
     status: str
     engine: str = ""
     message: str = ""
@@ -221,6 +222,10 @@ class EvaluationRun(BaseModel):
     # A query's reservation survives a killed worker. Its unknown charge is not reclaimed.
     reserved_bytes: int = 0
     unknown_bytes: int = 0
+    max_model_micros: int | None = Field(default=None, ge=1, exclude_if=lambda v: v is None)
+    model_spent_micros: int = 0
+    model_reserved_micros: int = 0
+    model_unknown_micros: int = 0
     cancel_requested: bool = False
     lease_until: datetime | None = None
     lease_token: str = Field(default="", exclude=True)

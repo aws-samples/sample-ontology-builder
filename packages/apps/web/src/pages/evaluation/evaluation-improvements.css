@@ -1,0 +1,145 @@
+.improvement-workbench {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+  text-align: left;
+}
+.improvement-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+.improvement-toolbar h3,
+.improvement-toolbar p {
+  margin: 0 0 8px;
+}
+.improvement-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: end;
+}
+.improvement-controls input {
+  width: 90px;
+}
+.improvement-controls > label {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.improvement-workbench input:not([type='checkbox']),
+.improvement-workbench textarea,
+.improvement-workbench select {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid rgb(var(--glass-edge-rgb) / 19%);
+  border-radius: 10px;
+  background: rgb(7 17 22 / 30%);
+  color: var(--ink);
+  font: inherit;
+  line-height: 1.6;
+}
+.improvement-workbench input:not([type='checkbox']),
+.improvement-workbench select {
+  min-height: 40px;
+}
+.improvement-columns {
+  display: grid;
+  grid-template-columns: minmax(240px, 1fr) minmax(280px, 1.4fr);
+  gap: 24px;
+}
+.improvement-columns > section {
+  min-width: 0;
+}
+.improvement-observation,
+.improvement-source,
+.improvement-detail {
+  border: 1px solid rgb(var(--glass-edge-rgb) / 18%);
+  border-radius: 14px;
+  padding: 16px;
+  margin-bottom: 12px;
+}
+.improvement-tags {
+  display: flex;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.improvement-observation p {
+  margin: 0;
+}
+.improvement-observation {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+.improvement-observation > label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.improvement-observation > button {
+  justify-self: start;
+}
+.improvement-candidate {
+  display: grid;
+  gap: 10px;
+  padding-block: 12px;
+  border-top: 1px solid rgb(var(--glass-edge-rgb) / 15%);
+}
+.improvement-proposal-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 14px;
+  margin-bottom: 10px;
+  text-align: left;
+}
+.improvement-detail pre,
+.improvement-candidate pre,
+.improvement-model pre {
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.improvement-source {
+  display: grid;
+  gap: 12px;
+}
+.improvement-source select {
+  width: 100%;
+}
+.improvement-detail textarea {
+  width: 100%;
+  min-height: 75px;
+}
+.improvement-detail label {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+}
+.improvement-loading {
+  min-height: 200px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+.improvement-loading svg {
+  width: 40px;
+  height: 40px;
+}
+@media (max-width: 760px) {
+  .improvement-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

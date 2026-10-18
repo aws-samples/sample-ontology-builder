@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import Literal
 
 from application.knowledge.change_store import InMemoryChangeRepository
+from application.knowledge.evaluation_capture import capture_case, observed_answer, record_actual
 from application.knowledge.evaluation_checks import Judge, check_answer, overall
 from application.knowledge.evaluation_control import (
     MODEL_SECONDS,
@@ -140,6 +141,7 @@ class ReferenceCache:
         )
 
 
+@capture_case
 def answer_case(
     runner: QuestionRunner,
     run: EvaluationRun,
@@ -160,7 +162,8 @@ def answer_case(
             control.check()
             turns += 1
             started = time.monotonic()
-            answer = runner.ask(
+            answer = observed_answer(
+                runner.ask,
                 run.project_id,
                 case.question,
                 snapshot,
@@ -176,6 +179,7 @@ def answer_case(
                 stop=control.stop,
             )
             elapsed += int((time.monotonic() - started) * 1000)
+            record_actual(answer)
             control.check()
             if (
                 answer.status != "needs_clarification"
@@ -303,6 +307,7 @@ def execute(
     judge: Judge | None = None,
     continuation: Callable[[str, str], None] | None = None,
     remaining_s: Callable[[], float] | None = None,
+    diagnostic_cleanup: Callable[[str], object] | None = None,
 ) -> None:
     if not store.claim_run(project_id, run_id):
         return
@@ -313,6 +318,7 @@ def execute(
     control = EvaluationControl(
         store, run, remaining_s or (lambda: deadline - time.monotonic()), runner.project_open
     )
+    control.diagnostic_cleanup = diagnostic_cleanup or runner.artifacts.delete
     more = False
     try:
         private = replace(
@@ -392,7 +398,7 @@ def execute(
         run.error = "" if more else "실행 시간이 끝났습니다. 남은 사례부터 이어서 실행하세요."
     except BudgetExhausted:
         run.status = "failed"
-        run.error = "이 실행의 스캔 예산에 도달했습니다. 완료한 사례만 판정했습니다."
+        run.error = "이 실행의 모델 비용 또는 스캔 예산에 도달했습니다. 완료한 사례만 판정했습니다."
     except StopEvaluation:
         run.status = "cancelled"
     except Cancelled:

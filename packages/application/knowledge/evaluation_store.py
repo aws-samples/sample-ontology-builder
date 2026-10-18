@@ -70,6 +70,8 @@ def expire(run: EvaluationRun) -> bool:
     )
     run.unknown_bytes += run.reserved_bytes
     run.reserved_bytes = 0
+    run.model_unknown_micros += run.model_reserved_micros
+    run.model_reserved_micros = 0
     run.lease_token = ""
     run.revision += 1
     return True
@@ -227,6 +229,9 @@ class InMemoryEvaluationRepository:
             old = self._owned(run)
             old.scanned_bytes, old.reserved_bytes = run.scanned_bytes, run.reserved_bytes
             old.unknown_bytes = run.unknown_bytes
+            old.model_spent_micros = run.model_spent_micros
+            old.model_reserved_micros = run.model_reserved_micros
+            old.model_unknown_micros = run.model_unknown_micros
 
     def stopped(self, run: EvaluationRun) -> bool:
         with self._lock:

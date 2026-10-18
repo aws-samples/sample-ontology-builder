@@ -4,6 +4,7 @@ import time
 from typing import Any
 
 from adapters.models.prompt_cache import request_with_ttl
+from core.model_budget import begin_model_call, has_budget, model_call
 from core.query.execution_trace import model_input, observing, span, start_span
 
 RUNS_AS = {
@@ -21,6 +22,12 @@ class ObservedClient:
 
     def converse(self, **request: Any) -> Any:
         request = request_with_ttl(request)
+        with model_call(request) as result:
+            response = self._converse(request)
+            result.append(response)
+            return response
+
+    def _converse(self, request: dict[str, Any]) -> Any:
         if not observing():
             return self.client.converse(**request)
         with span("model", **model_input(request)) as record:
@@ -37,14 +44,16 @@ class ObservedClient:
 class ObservedStreamingClient(ObservedClient):
     def converse_stream(self, **request: Any) -> Any:
         request = request_with_ttl(request)
-        if not observing():
+        if not observing() and not has_budget():
             return self.client.converse_stream(**request)
+        paid = begin_model_call(request)
         started = time.monotonic()
         record, finish = start_span("model_stream", **model_input(request))
         try:
             response = self.client.converse_stream(**request)
         except BaseException as error:
             finish(error)
+            paid(None)
             raise
         source = response["stream"]
         record["connect_ms"] = round((time.monotonic() - started) * 1000, 3)
@@ -66,6 +75,7 @@ class ObservedStreamingClient(ObservedClient):
                     raise
                 finally:
                     source.close()
+                    paid({"usage": record["usage"]} if record.get("usage") else None)
 
             def close(self) -> None:
                 try:
@@ -74,5 +84,6 @@ class ObservedStreamingClient(ObservedClient):
                     # Safe even when called by the event loop rather than its worker.
                     record["closed"] = True
                     finish(InterruptedError())
+                    paid({"usage": record["usage"]} if record.get("usage") else None)
 
         return response | {"stream": Events()}
