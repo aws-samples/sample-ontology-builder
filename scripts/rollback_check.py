@@ -430,7 +430,18 @@ def _snapshot() -> Any:
                 added_by=USER,
                 added_at=AT,
                 i18n=forms("주요 국가"),
-            )
+            ),
+            # Known to a newer tree only (2026-10-19): a person's default filter, the
+            # asker's own scope (query/default_filter.py).
+            TermKnowledge(
+                term="우리 범위",
+                meaning="이 프로젝트를 쓰는 사람들의 범위",
+                refers=[TermRef(table="game.users", column="country", values=["KR"])],
+                default_filter=True,
+                source="question",
+                added_by=USER,
+                added_at=AT,
+            ),
         ],
         # Known to a newer tree only: the language its words are written in.
         base_language="ko",
@@ -504,6 +515,8 @@ def _answer(notes: list[Any]) -> Any:
         rows_in=[RowsIn(table="game.payments", within="ever")],
         # A newer tree's field: a table read with its family's members (family.combined).
         combined=["game.payments"],
+        # A newer tree's field: the default filters whose conditions the code added.
+        defaulted=["우리 범위"],
         assumed_terms=[
             AssumedTerm(
                 term="주요 국가",
@@ -892,6 +905,8 @@ def _write() -> dict[str, Any]:
         MetricUpdate(metric="game.payments.payers", label="결제자 수", clear_divide_by=True),
         ColumnUpdate(table="game.payments", column="channel", declined_no_value_marker="-"),
         TermAdd(term=term),
+        # Known to a newer tree only: marking a term as the default filter.
+        TermUpdate(term="주요 국가", default_filter=False),
     ]
     # A newer tree's proposal for review (knoria_ops partitions --propose): a change set of
     # a kind the release before (062d7a51) does not know, so its change sets fail to read.

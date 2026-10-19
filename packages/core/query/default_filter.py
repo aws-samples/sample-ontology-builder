@@ -98,6 +98,20 @@ def _parents(snapshot: KnowledgeSnapshot, ref: TermRef) -> set[str]:
     }
 
 
+def _metric_named(snapshot: KnowledgeSnapshot, spec: QuerySpec, ref: TermRef) -> bool:
+    """Whether a metric the spec counts (or divides by) holds the column to values of its
+    own ("iOS 매출"): the figure asked names them."""
+    metrics = {m.id: m for m in snapshot.metrics}
+    measures = [*spec.measures, *(spec.over.measures if spec.over else [])]
+    named = {m.metric for m in measures if m.metric} | {m.divide_by for m in measures}
+    named |= {metrics[i].divide_by for i in list(named) if i in metrics}
+    return any(
+        metrics[i].table == ref.table and any(f.column == ref.column for f in metrics[i].filters)
+        for i in named
+        if i in metrics
+    )
+
+
 def _broken_down(snapshot: KnowledgeSnapshot, spec: QuerySpec, ref: TermRef) -> bool:
     """Whether the spec breaks its figures down by the column, or by the table it joins to."""
     parents = _parents(snapshot, ref)
@@ -264,7 +278,9 @@ def with_default_filters(
         if ref.table not in read:
             continue
         held = [c for c in _conditions(spec) if (c.table, c.column) == (ref.table, ref.column)]
-        if any(not _own(c, ref) for c in held) or _broken_down(snapshot, spec, ref):
+        if any(not _own(c, ref) for c in held) or _metric_named(snapshot, spec, ref):
+            continue
+        if _broken_down(snapshot, spec, ref):
             continue
         if _named_other(snapshot, term, ref, question, spec.used_terms):
             continue
