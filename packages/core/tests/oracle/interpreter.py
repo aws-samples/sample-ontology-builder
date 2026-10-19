@@ -3388,16 +3388,38 @@ def _bucket_kept(data: Data, spec: QuerySpec, dim: Dimension, b: date, grain: st
     col = data.column(dim.table, dim.column)
     if col.type.startswith("timestamp"):
         return True
-    sample = next((str(r[dim.column]) for r in data.rows[dim.table] if r[dim.column]), None)
-    if col.type != "date" and (
-        sample is None or not re.fullmatch(r"\d{4}-\d{2}-\d{2}|\d{8}", sample)
-    ):
+    # D9 uses the declared/profiled text form. A first execution row cannot turn an
+    # unknown text domain into ISO-only dates: another representation of the same
+    # calendar day can satisfy a different lexical comparison, and row order is not
+    # semantic. Do not infer a table-wide constraint from the first observed row.
+    table = data.table(dim.table)
+    samples = (
+        [table.latest_partition[dim.column]]
+        if dim.column in table.latest_partition
+        else [str(value) for value in col.values if value]
+    )
+    iso = bool(samples) and all(_ISO_DAY.fullmatch(value) for value in samples)
+    compact = bool(samples) and all(_COMPACT_DAY.fullmatch(value) for value in samples)
+    if col.type != "date" and not (iso or compact):
         return True
+    pattern = _ISO_DAY if col.type == "date" or iso else _COMPACT_DAY
+    conditions = [
+        c
+        for c in conditions
+        if c.op in ("is null", "is not null")
+        or (
+            c.op not in ("like", "not like")
+            and all(
+                pattern.fullmatch(str(value)) and day(value) is not None
+                for value in (c.value if isinstance(c.value, list) else [c.value])
+            )
+        )
+    ]
 
     def written(d: date) -> Any:
         if col.type == "date":
             return d
-        return d.isoformat() if "-" in str(sample) else d.strftime("%Y%m%d")
+        return d.isoformat() if iso else d.strftime("%Y%m%d")
 
     d = b
     while d <= bucket_end(b, grain):
