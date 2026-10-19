@@ -1,0 +1,85 @@
+from datetime import UTC, datetime
+
+from core.knowledge.model import CodeDomain, MetricKnowledge, TermKnowledge
+from core.query.prompt_knowledge import detail, needed_tables
+from packages.core.tests.test_query_semantics import column, join, snapshot, table
+
+
+def test_selected_resources_add_paths_without_the_whole_neighbourhood():
+    def item(id):
+        return table(id, [column("id", "string", "identifier")])
+
+    known = snapshot(
+        [item("d.a"), item("d.b"), item("d.bridge"), *[item(f"d.noise{i}") for i in range(100)]],
+        [
+            join("d.a", "d.bridge", ("id", "id")),
+            join("d.b", "d.bridge", ("id", "id")),
+            *[join("d.a", f"d.noise{i}", ("id", "id")) for i in range(100)],
+        ],
+    )
+    assert needed_tables(known, ["d.a", "d.b"], "") == {"d.a", "d.b", "d.bridge"}
+
+
+def test_only_relevant_definitions_and_requested_codes_are_shown_but_execution_stays_whole():
+    root = table(
+        "d.events",
+        [
+            column("id", "string", "identifier"),
+            column("status", "string", "code", code_domain="codes"),
+        ],
+    )
+    known = snapshot([root], [])
+    known.code_domains = [
+        CodeDomain(
+            id="codes",
+            table=root.id,
+            code_column="status",
+            label_column=None,
+            values={str(i): f"Label {i}" for i in range(500)},
+        )
+    ]
+    known.metrics = [
+        MetricKnowledge(
+            id="count",
+            name="count",
+            label="Count",
+            table=root.id,
+            aggregation="count",
+            target_column=None,
+            time_column=None,
+            filters=[{"column": "status", "op": "=", "value": "310"}],
+        )
+    ]
+    known.terms = [
+        TermKnowledge(
+            term=name,
+            meaning="Description " * 50,
+            refers=[],
+            source="approved",
+            added_by="owner",
+            added_at=datetime.now(UTC),
+        )
+        for name in ["Revenue", *[f"Unrelated {i}" for i in range(700)]]
+    ]
+    known._source_context = {
+        "tables": {root.id: {"service": "Service"}},
+        "collections": [],
+        "terms": [
+            {
+                "term": "Revenue",
+                "source": "approved",
+                "available": False,
+                "requirement": "resource",
+                "tables": [],
+                "collections": [],
+                "evidence": [],
+            }
+        ],
+    }
+    before = known.model_dump_json()
+    shown = detail(known, [root.id], "Revenue for status 499")
+    assert [t.term for t in shown.terms] == ["Revenue"]
+    assert {"499", "310"} <= shown.code_domains[0].values.keys()
+    assert "100" not in shown.code_domains[0].values
+    assert shown._source_context["terms"][0]["available"] is False
+    assert known.model_dump_json() == before and len(known.terms) == 701

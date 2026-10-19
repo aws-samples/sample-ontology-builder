@@ -59,8 +59,9 @@ def cost(usage: dict[str, int], model_id: str) -> float:
 class Budgeted:
     """`client` with a ceiling of `max_usd` on what its converse calls cost."""
 
-    def __init__(self, client: Any, max_usd: float) -> None:
+    def __init__(self, client: Any, max_usd: float, *, conservative: bool = False) -> None:
         self.client, self.max_usd = client, max_usd
+        self.conservative, self.unknown = conservative, 0.0
         self.spent = 0.0
         # The bounds of the calls made and not yet returned: counted against the ceiling
         # until each is settled to its cost, so calls in parallel cannot pass it together.
@@ -73,6 +74,16 @@ class Budgeted:
     def bound(self, request: dict[str, Any]) -> float:
         """The most the call can cost (at its model's price)."""
         price = priced(request.get("modelId", ""))
+        if self.conservative:
+            # Cache hits are not guaranteed. Bound unknown tokenization by UTF-8
+            # bytes and never spend an unknown failed response again.
+            blocks = [*request.get("system", []), *request.get("toolConfig", {}).get("tools", [])]
+            long = any(block.get("cachePoint", {}).get("ttl") == "1h" for block in blocks)
+            input_price = max(price.input, 2 * price.input if long else price.write)
+            return (
+                (len(prompt_text(request).encode()) + 1024) * input_price
+                + int(request.get("inferenceConfig", {}).get("maxTokens", 4000)) * price.output
+            ) / 1_000_000
         system = request.get("system", [])
         cut = next((i for i, b in enumerate(system) if "cachePoint" in b), len(system))
         prefix = prompt_text({**request, "system": system[:cut], "messages": []})
@@ -94,7 +105,7 @@ class Budgeted:
     def converse(self, **request: Any) -> Any:
         with self._lock:
             most = self.bound(request)
-            if self.spent + self.held + most > self.max_usd:
+            if self.spent + self.held + self.unknown + most > self.max_usd:
                 raise BudgetSpent(
                     f"stopped before call {self.calls + 1}: ${self.spent:.2f} spent of "
                     f"${self.max_usd:.2f}"
@@ -107,7 +118,14 @@ class Budgeted:
         except BaseException:
             with self._lock:
                 self.held -= most  # a call that failed is charged nothing here
+                if self.conservative:
+                    self.unknown += most
             raise
+        if self.conservative and not response.get("usage"):
+            with self._lock:
+                self.held -= most
+                self.unknown += most
+            return response
         spent = cost(response.get("usage", {}), request.get("modelId", ""))
         with self._lock:
             self.held -= most

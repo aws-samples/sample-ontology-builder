@@ -45,9 +45,15 @@ def references(turn) -> dict[str, dict]:
         }
     )
     for call in turn.calls:
-        if call.question_id and call.status == "completed":
-            found[call.question_id] = {
-                "id": call.question_id,
+        question_id = call.question_id or (
+            call.arguments.get("question_id", "")
+            if call.name == "get_question"
+            and call.arguments.get("question_id") in turn.question_ids
+            else ""
+        )
+        if question_id and call.status == "completed":
+            found[question_id] = {
+                "id": question_id,
                 "kind": "calculation",
                 "knowledge_version": turn.knowledge_version,
             }

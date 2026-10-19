@@ -3514,6 +3514,10 @@ export interface components {
             question: string;
             /** Status */
             status: string;
+            /** Coverage */
+            coverage?: {
+                [key: string]: unknown;
+            };
             spec?: components["schemas"]["QuerySpec"] | null;
             /**
              * Engine
@@ -6636,6 +6640,10 @@ export interface components {
         };
         /** EvaluationAnswer */
         EvaluationAnswer: {
+            /** Coverage */
+            coverage?: {
+                [key: string]: unknown;
+            };
             /**
              * Diagnostic Ref
              * @default
@@ -7097,6 +7105,10 @@ export interface components {
              * @default
              */
             run: string;
+            /** Whole */
+            whole?: {
+                [key: string]: unknown;
+            };
         };
         /**
          * FamilyPartitioned

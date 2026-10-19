@@ -424,11 +424,13 @@ def write_sql(
         *(fitted or fitted_catalog(snapshot)).blocks(),
     ]
     from core.query.alike_tables import selection_payload
+    from core.query.partitioned_scope import payload as partitioned_payload
 
     payload: dict[str, Any] = {
         "today": today.isoformat(),
         "question": question,
         **selection_payload(snapshot),
+        **partitioned_payload(snapshot),
     }
     if periods:
         payload["periods"] = [p.payload() for p in periods]

@@ -215,6 +215,8 @@ class Scan(Part):
     # 정의 표 family.combined: the other members of a family one population is cut into,
     # whose rows are read with the table's, as one table's (plan/combined.py).
     members: tuple[BoundTable, ...] = ()
+    # Per-member counterparts of joined parents, proved by the same N:1 contract.
+    member_parents: tuple[tuple[BoundTable, tuple[BoundTable, ...]], ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.days, NotSnapshot | Newest | Within | Each):
@@ -225,6 +227,15 @@ class Scan(Part):
         ids = [m.id for m in self.members]
         if self.table.id in ids or len(set(ids)) != len(ids):
             _refuse(self, "the members combined are the table's others, each once")
+        if not isinstance(self.member_parents, tuple):
+            _refuse(self, "member parent mappings are an immutable tuple")
+        if self.member_parents and not self.members:
+            _refuse(self, "member parent mappings require combined members")
+        parent_ids = [parent.id for parent, _ in self.member_parents]
+        if len(parent_ids) != len(set(parent_ids)):
+            _refuse(self, "each joined parent is mapped once")
+        if any(len(parents) != len(self.members) for _, parents in self.member_parents):
+            _refuse(self, "each joined parent has one counterpart per member")
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -2,8 +2,8 @@
 
 Below the target the catalog is rendered as it always was, byte for byte. Past it, the
 kinds of detail are taken out one at a time, in TRIM_ORDER, until the prompt is within
-the target; one still past it is sent as it is then (the model's window is the hard
-line, context.CONTEXT_BUDGET), and said so. Every cut is logged, and an answer written
+the target; a query still past it is refused before a model call. The knowledge editor
+retains its separate model-context budget. Every cut is logged, and an answer written
 over a cut catalog carries the note catalog.trimmed.
 
 Each kind is taken out of the knowledge the prompt shows, never out of what the answer
@@ -17,14 +17,14 @@ from dataclasses import dataclass
 from typing import Any
 
 from core.knowledge.model import KnowledgeSnapshot
-from core.query.context import estimated_tokens
+from core.query.context import ContextTooLarge, estimated_tokens
 from core.query.execution_policy import policy
 from core.query.linking import restricted
 
 log = logging.getLogger(__name__)
 
 # The prompt size a path's catalog is cut toward: where a cold question's cost and time
-# grew past what the paths take today (question_context_scale.md). Not a limit.
+# grew past what the paths take today (question_context_scale.md).
 TARGET_TOKENS = 200_000
 # Sample values of columns whose values name no category (an id, a time, an amount):
 # rarely what a question filters by.
@@ -129,9 +129,11 @@ class Fitted:
 # Said before the chosen tables, so that a question needing another is not answered from
 # the wrong one.
 _LINKED = (
-    "LINKED: the tables chosen for this question, in full. TABLES above names every "
-    "table; a question that needs one not given here in full is not answerable here: say "
-    "so (answerable false), never answer it from another table.\n"
+    "LINKED: selected schemas and relevant definitions for this question. "
+    "TABLES above names every available table. Detail, terms and code values may be "
+    "partial. If a required field, code meaning or resource is missing, identify it "
+    "and say answerable false; never substitute another resource or invent a value. "
+    "All execution is validated against the full approved knowledge.\n"
 )
 
 
@@ -172,6 +174,8 @@ def fit(
         ",".join(taken),
         " over_target" if size > TARGET_TOKENS else "",
     )
+    if size > TARGET_TOKENS and path in {"intent", "direct", "sparql"}:
+        raise ContextTooLarge(path, size, TARGET_TOKENS)
     return Fitted(text, taken)
 
 
@@ -184,19 +188,40 @@ def _fit_linked(
     kinds: tuple[str, ...],
 ) -> Fitted:
     tier = "TABLES " + json.dumps(linked.tier0, ensure_ascii=False)
-    shown = restricted(snapshot, linked.tables)
-    taken: tuple[str, ...] = ()
+    from core.query.prompt_knowledge import detail as selected_detail
+
+    shown = (
+        selected_detail(snapshot, linked.tables, linked.question)
+        if linked.question
+        else restricted(snapshot, linked.tables)
+    )
+    taken: tuple[str, ...] = ("relevant_detail",) if linked.question else ()
     detail = _LINKED + render(shown, frozenset())
+    repair = (
+        (
+            "PREVIOUS_PLAN_FAILURES " + json.dumps(list(linked.repair)) + "\n"
+            "Correct these failures using the approved definitions and copy rules; do not "
+            "repeat the same plan or infer new joins or customer scope.\n"
+        )
+        if linked.repair
+        else ""
+    )
+    detail = repair + detail
     size = estimated_tokens(around + tier + detail)
     for kind in kinds if size > TARGET_TOKENS else ():
         step = _TAKEN[kind]
         if step is not None:
             shown = step(shown)
         taken = (*taken, kind)
-        detail = _LINKED + render(shown, frozenset(taken))
+        detail = repair + _LINKED + render(shown, frozenset(taken))
         size = estimated_tokens(around + tier + detail)
         if size <= TARGET_TOKENS:
             break
+    if size > TARGET_TOKENS and linked.question:
+        shown = selected_detail(snapshot, linked.tables, linked.question, compact=True)
+        taken = (*taken, "column_details")
+        detail = repair + _LINKED + render(shown, frozenset(taken))
+        size = estimated_tokens(around + tier + detail)
     log.info(
         "context.linked path=%s tables=%d of=%d to=%d dropped=[%s]%s",
         path,
@@ -206,4 +231,6 @@ def _fit_linked(
         ",".join(taken),
         " over_target" if size > TARGET_TOKENS else "",
     )
+    if size > TARGET_TOKENS and path in {"intent", "direct", "sparql"}:
+        raise ContextTooLarge(path, size, TARGET_TOKENS)
     return Fitted(tier, taken, detail)

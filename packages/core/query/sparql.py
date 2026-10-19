@@ -392,6 +392,7 @@ def to_sparql(
     `fitted`: the vocabulary, fitted already (fitted_vocabulary). `periods`: the
     question's relative periods with the days code found (path.StatedPeriod)."""
     from core.query.alike_tables import selection_payload
+    from core.query.partitioned_scope import payload as partitioned_payload
 
     shown = fitted or fitted_vocabulary(snapshot)
     messages: list[dict[str, Any]] = [
@@ -404,6 +405,7 @@ def to_sparql(
                             "today": today.isoformat(),
                             "question": question,
                             **selection_payload(snapshot),
+                            **partitioned_payload(snapshot),
                             **({"periods": [p.payload() for p in periods]} if periods else {}),
                         },
                         ensure_ascii=False,

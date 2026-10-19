@@ -201,7 +201,7 @@ def compile_plan(
     else:
         plan = plan_derived(bound) if made_after(bound) else plan_single(bound)
     if members:
-        plan = with_members(plan, members)
+        plan = with_members(plan, members, snapshot)
     check_plan(plan, bound)
     if rewrite:
         plan = share_scans(plan)

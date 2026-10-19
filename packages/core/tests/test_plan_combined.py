@@ -101,11 +101,27 @@ def test_the_view_refuses_what_is_not_one_table_s_rows_in_parts():
             cardinality="N:1", inner_safe=True,
         ),
     ):  # fmt: skip
-        error = refused(knowing(joins=[join(KR, "dw.users", users), differ]))
+        from core.query.plan import compile_plan
+
+        known = knowing(joins=[join(KR, "dw.users", users), differ])
+        # Unused relationships do not invalidate a count/sum of the source rows.
+        combined_view(known, spec(amount()))
+        with pytest.raises(Unsupported) as failed:
+            compile_plan(
+                known,
+                spec(
+                    amount(),
+                    dimensions=[
+                        Dimension(table="dw.users", column="country", label="country"),
+                    ],
+                ),
+            )
+        error = failed.value
         assert error.code == "family.joins_differ", differ
         assert error.params["table"] == KR and error.params["others"] == JP
-    error = refused(knowing(joins=[join(JP, "dw.zeta", users), join(KR, "dw.alpha", users)]))
-    assert error.params["parent"] == "dw.alpha"  # the first parent they differ by
+    combined_view(
+        knowing(joins=[join(JP, "dw.zeta", users), join(KR, "dw.alpha", users)]), spec(amount())
+    )
 
 
 def _scan(known, table_id=KR, days=NOT_SNAPSHOT):

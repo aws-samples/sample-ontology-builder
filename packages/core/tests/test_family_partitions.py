@@ -133,7 +133,10 @@ def combined_refused() -> list[tuple[QuerySpec, KnowledgeSnapshot]]:
     return [
         (spec(amount()), knowing(partitioned=())),
         (spec(amount()), knowing(jp=_rule_dropped())),
-        (spec(amount()), knowing(joins=[join(KR, "dw.users", ("user_id", "user_id"))])),
+        (
+            spec(amount(), dimensions=[Dimension(table="dw.users", column="country", label="c")]),
+            knowing(joins=[join(KR, "dw.users", ("user_id", "user_id"))]),
+        ),
         (spec(amount()), knowing(jp=newest_apart)),
     ]
 
@@ -234,7 +237,16 @@ def test_a_family_not_confirmed_or_of_members_read_otherwise_is_not_read_combine
     assert refused(spec(amount()), knowing(jp=other)).code == "family.columns_differ"
     # A member joined to a parent the other is not.
     lone = knowing(joins=[join(KR, "dw.users", ("user_id", "user_id"))])
-    error = refused(spec(amount()), lone)
+    compile_plan(lone, spec(amount()), today_is=T)  # the unused join does not matter
+    error = refused(
+        spec(
+            amount(),
+            dimensions=[
+                Dimension(table="dw.users", column="country", label="country"),
+            ],
+        ),
+        lone,
+    )
     assert error.code == "family.joins_differ" and error.params["parent"] == "dw.users"
     # Two members of one family asked combined at once.
     assert refused(spec(amount(), combined=(KR, JP))).code == "plan.unplanned"

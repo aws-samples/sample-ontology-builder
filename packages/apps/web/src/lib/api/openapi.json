@@ -12509,6 +12509,11 @@
       "type": "string",
       "title": "Status"
      },
+     "coverage": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Coverage"
+     },
      "spec": {
       "anyOf": [
        {
@@ -19365,6 +19370,11 @@
    },
    "EvaluationAnswer": {
     "properties": {
+     "coverage": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Coverage"
+     },
      "diagnostic_ref": {
       "type": "string",
       "title": "Diagnostic Ref",
@@ -20268,6 +20278,11 @@
       "type": "string",
       "title": "Run",
       "default": ""
+     },
+     "whole": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Whole"
      }
     },
     "additionalProperties": false,

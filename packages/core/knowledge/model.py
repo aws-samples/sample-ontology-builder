@@ -372,6 +372,7 @@ class FamilyPartition(Persisted):
     held: dict[str, int] = {}
     shared: int
     run: str = ""
+    whole: dict[str, Any] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
 class UnconfirmedPair(SharedAxis):

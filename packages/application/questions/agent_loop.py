@@ -267,10 +267,76 @@ class AgentLoop:
         changed: Callable[[AgentTurn], Awaitable[None]] | None = None,
         validate_sources: Callable[[AgentTurn], Awaitable[None]] | None = None,
         record_trace: Callable[[Any], None] | None = None,
+        review_coverage: Callable[[AgentTurn], Awaitable[dict[str, Any]]] | None = None,
     ) -> None:
         self.service, self.model, self.tools, self.changed = service, model, tools, changed
         self.validate_sources = validate_sources
         self.record_trace = record_trace
+        self.review_coverage = review_coverage
+
+    async def _coverage_ready(self, turn: AgentTurn, call_id: str = "") -> bool:
+        if self.review_coverage is None or turn.clarification:
+            return True
+        from core.query.execution_trace import fingerprint
+
+        await self.check(turn)
+        digest = fingerprint(turn.text)
+        if turn.answer_coverage.get("answer_hash") == digest:
+            coverage = turn.answer_coverage
+        elif turn.coverage_checks >= 2:
+            coverage = {"state": "unverified", "requirements": []}
+        else:
+            coverage = await self.review_coverage(turn)
+            if not coverage:
+                return True
+            turn.coverage_checks += 1
+        coverage["answer_hash"] = digest
+        turn.answer_coverage = coverage
+        await self.check(turn)
+        if (
+            coverage.get("state") in {"partial", "unverified"}
+            and coverage.get("requirements")
+            and turn.coverage_checks == 1
+        ):
+            text = (
+                "Some requested parts remain incomplete. Read or compute only the missing "
+                "parts, keeping the original customer, service and period. Never replace "
+                "a requested procedure by a related one. If you cannot complete a part, "
+                "say exactly what remains unavailable.\n" + untrusted(coverage)
+            )
+            content = (
+                [
+                    {
+                        "toolResult": {
+                            "toolUseId": call_id,
+                            "status": "error",
+                            "content": [{"text": text}],
+                        }
+                    }
+                ]
+                if call_id
+                else [{"text": text}]
+            )
+            turn.messages.append({"role": "user", "content": content})
+            turn.text = ""
+            await self.checkpoint(turn)
+            return False
+        if coverage.get("state") != "complete":
+            missing = [
+                item["requested"]
+                for item in coverage.get("requirements", [])
+                if item.get("status") != "complete"
+            ]
+            labels = {
+                "ko": "아직 확인하지 못한 요청",
+                "en": "Requested parts not yet verified",
+                "ja": "まだ確認できていない依頼内容",
+            }
+            turn.text += "\n\n" + labels.get(turn.response_language or "ko", labels["ko"])
+            if missing:
+                turn.text += ": " + "; ".join(missing)
+        await self.checkpoint(turn)
+        return True
 
     async def checkpoint(self, turn: AgentTurn) -> None:
         await asyncio.to_thread(self.service.save, turn)
@@ -625,6 +691,8 @@ class AgentLoop:
                 turn.text = rendered(sections, turn.response_language or "ko")
             else:
                 turn.text = text
+            if not await self._coverage_ready(turn):
+                return True
             said(turn)
             return False
         results: list[dict[str, Any]] = []
@@ -676,6 +744,8 @@ class AgentLoop:
             if call.result and call.result.get("status") == "grounded_answer":
                 turn.answer_sections = call.result["sections"]
                 turn.text = call.result["message"]
+                if not await self._coverage_ready(turn, call.id):
+                    return True
                 said(turn)
                 return False
             results.append(

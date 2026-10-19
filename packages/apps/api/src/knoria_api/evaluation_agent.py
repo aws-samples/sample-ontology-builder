@@ -389,4 +389,5 @@ def _answered(runner: CaseRunner, turns: list[AgentTurn]) -> AgentAnswered:
             message=last.text,
             knowledge_version=version,
         )
+    answer = answer.model_copy(update={"coverage": last.answer_coverage})
     return AgentAnswered(answer, len(turns), billed, documents)

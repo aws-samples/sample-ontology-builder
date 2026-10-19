@@ -165,7 +165,30 @@ def disjoint(measured: FamilyPartition) -> bool:
     return (
         measured.shared == 0
         and len(measured.held) == len(measured.members) >= 2
-        and all(measured.held.get(m, 0) >= ENOUGH for m in measured.members)
+        and (
+            _whole_disjoint(measured)
+            if measured.whole
+            else all(measured.held.get(m, 0) >= ENOUGH for m in measured.members)
+        )
+    )
+
+
+def _whole_disjoint(measured: FamilyPartition) -> bool:
+    proof = measured.whole
+    return bool(
+        proof.get("scope") == "whole"
+        and proof.get("schema")
+        and proof.get("source_revisions")
+        and sum(measured.held.values()) > 0
+        and set(proof.get("rows", {})) == set(measured.members)
+        and set(proof.get("nulls", {})) == set(measured.members)
+        and all(
+            proof["rows"][id] == measured.held.get(id)
+            and proof["rows"][id] == proof.get("expected_rows", {}).get(id)
+            and 0 <= measured.held.get(id, -1) <= 1000
+            and proof["nulls"][id] == 0
+            for id in measured.members
+        )
     )
 
 
@@ -221,6 +244,18 @@ def partition_problems(
             "[family.partition_unmeasured] 테이블마다 식별 키가 충분하고(각 "
             f"{ENOUGH}개 이상) 서로 겹치지 않는다는 측정이 있어야 합니다."
         )
+    if measured is not None and measured.whole:
+        from core.knowledge.small_partitions import schema
+
+        if measured.whole.get("schema") != schema(snapshot, family) or any(
+            t.temporal_partition_keys
+            or t.latest_partition
+            or measured.whole.get("rows", {}).get(t.id) != t.rows
+            for t in family
+        ):
+            problems.append(
+                "[family.partition_unmeasured] 전체 집합 측정의 자료·스키마 기준이 바뀌었습니다."
+            )
     ids = {t.id for t in family}
     if any(t.default_scope and any(r.table in ids for r in t.refers) for t in snapshot.terms):
         problems.append(
@@ -263,6 +298,11 @@ def measure_partitions(
     for family in table_families(snapshot.tables):
         members = [t.id for t in family]
         sql = overlap_query(family)
+        from core.knowledge import small_partitions
+
+        proof = small_partitions.contract(snapshot, family)
+        if proof is not None and (key := identity_key(family)) is not None:
+            sql = small_partitions.query(family, key)
         if sql is None:
             reads.append(PartitionRead(members=members, outcome="partition.no_query"))
             continue
@@ -285,6 +325,14 @@ def measure_partitions(
             reads.append(read.model_copy(update=failed))
             continue
         measured = read_overlap(result, family, run)
+        if proof is not None:
+            at = {name: i for i, name in enumerate(result.columns)}
+            row = result.rows[0]
+            measured.whole = small_partitions.complete(
+                proof,
+                {t.id: int(row[at[f"rows_{i}"]] or 0) for i, t in enumerate(family)},
+                {t.id: int(row[at[f"nulls_{i}"]] or 0) for i, t in enumerate(family)},
+            )
         reads.append(
             read.model_copy(update={"scanned_bytes": result.scanned_bytes, "measured": measured})
         )

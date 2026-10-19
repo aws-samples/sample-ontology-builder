@@ -177,6 +177,38 @@ async def run_turn(
     ) as client:
         loop: AgentLoop
 
+        async def coverage(t: AgentTurn) -> dict[str, Any]:
+            from adapters.models.answer_coverage import needed, review_coverage
+            from core.query.execution_trace import span
+
+            provider = getattr(model, "client", None)
+            if provider is None or not needed(t):
+                return {}
+            if t.model_calls >= t.limits.model_calls:
+                return {"state": "unverified", "requirements": []}
+            t.model_calls += 1
+            await loop.checkpoint(t)
+            try:
+                with span("answer.coverage"):
+                    result = await asyncio.to_thread(
+                        review_coverage,
+                        provider,
+                        t.model_id,
+                        t,
+                        metered=getattr(model, "engine", None) is not None,
+                    )
+                tokens = result.pop("tokens", {})
+                t.input_tokens += sum(value for key, value in tokens.items() if key != "output")
+                t.output_tokens += tokens.get("output", 0)
+                cost = result.pop("usd", None)
+                t.model_usd = (
+                    t.model_usd + cost if t.model_usd is not None and cost is not None else None
+                )
+                return result
+            except Exception:
+                t.model_usd = None
+                return {"state": "unverified", "requirements": []}
+
         async def check(t: AgentTurn) -> None:
             await loop.check(t)
 
@@ -198,6 +230,7 @@ async def run_turn(
             changed=changed,
             validate_sources=sources,
             record_trace=record_trace,
+            review_coverage=coverage,
         )
         if not turn.messages:
             history = await client.data("conversation", turn.conversation_id)

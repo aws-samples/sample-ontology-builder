@@ -43,6 +43,7 @@ import knoria_evaluator.agent as evaluator
 import knoria_steward.agent as steward
 from adapters.models import document_pipeline as model_reading
 from adapters.models import evaluation as grading
+from adapters.models.answer_coverage import Coverage, review_coverage
 from adapters.models.document_embeddings import DocumentEmbeddings
 from adapters.models.evaluation_diagnosis import ModelDiagnoses, diagnose_cases
 from adapters.models.expansion import SemanticComparison, compare_candidates
@@ -866,6 +867,44 @@ def paths(model: str) -> list[Path]:
             tool_input(lambda i: QuerySpec.model_validate(intent._unwrapped(i))),
         ),
         Path(
+            "answer.coverage",
+            lambda c, m: review_coverage(
+                c,
+                m,
+                SimpleNamespace(
+                    question="How do I register a reseller before device enrollment?",
+                    text="The reseller uploads device identifiers.",
+                    messages=[
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "toolResult": {
+                                        "toolUseId": "source",
+                                        "content": [
+                                            {
+                                                "text": (
+                                                    "policy: Add the reseller identifier "
+                                                    "in the portal before enrollment."
+                                                )
+                                            }
+                                        ],
+                                    }
+                                }
+                            ],
+                        }
+                    ],
+                    calls=[],
+                    question_ids=[],
+                    graph_references={},
+                    source_revisions={"policy": {"analysis_version": 1}},
+                    knowledge_version=1,
+                ),
+                metered=False,
+            ),
+            tool_input(Coverage.model_validate),
+        ),
+        Path(
             "sparql.to_sparql",
             lambda c, m: sparql.to_sparql(QUESTION, SNAPSHOT, c, m, TODAY),
             tool_input(sparql.SparqlAnswer.model_validate),
@@ -886,7 +925,12 @@ def paths(model: str) -> list[Path]:
                 QUESTION,
                 linking.linked(
                     SNAPSHOT,
-                    linking.Linked(frozenset({"dw.sales"}), linking.tier0(SNAPSHOT), linking.MOST),
+                    linking.Linked(
+                        frozenset({"dw.sales"}),
+                        linking.tier0(SNAPSHOT),
+                        linking.MOST,
+                        question=QUESTION,
+                    ),
                 ),
                 c,
                 m,

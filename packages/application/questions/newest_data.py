@@ -158,6 +158,45 @@ def _as_of(snapshot: KnowledgeSnapshot, day: date) -> KnowledgeSnapshot:
     return snapshot.model_copy(update={"tables": tables})
 
 
+def _measured_as_of(
+    snapshot: KnowledgeSnapshot, newest: dict[str, dict[str, Any]], day: date
+) -> KnowledgeSnapshot:
+    """An evaluation's actual measurement may be older than the profiled newest.
+
+    An empty successful partition measurement means none existed within the bound.
+    A failed measurement can retain known older metadata, never invent a partition
+    on the requested day by clamping a later one.
+    """
+    tables = []
+    for table in snapshot.tables:
+        entry = newest.get(table.id, {})
+        keys = _dated_keys(table)
+        latest = {
+            key: value
+            for key, value in table.latest_partition.items()
+            if key not in keys or _not_after(value, day)
+        }
+        measured = bool(entry) and not any(
+            entry.get(flag) for flag in ("failed", "too_large", "unsized")
+        )
+        newest_date = table.newest_date
+        if newest_date and not _not_after(newest_date, day):
+            newest_date = None
+        if measured:
+            newest_date = None
+            if keys:
+                latest = {key: value for key, value in latest.items() if key not in keys}
+                found = _partition(entry.get("partition") or {}, keys, day)
+                if found:
+                    latest.update(zip(keys, found, strict=True))
+            if value := entry.get("date"):
+                newest_date = value if _not_after(value, day) else None
+        tables.append(
+            table.model_copy(update={"latest_partition": latest, "newest_date": newest_date})
+        )
+    return snapshot.model_copy(update={"tables": tables})
+
+
 def _dated_keys(table: TableKnowledge) -> list[str]:
     return [k for k in table.temporal_partition_keys if k in table.latest_partition]
 
@@ -218,14 +257,28 @@ class NewestData(ScopedSql):
     # What it reads of the runner it is mixed into, besides its SQL runners (ScopedSql).
     version: int | None
 
+    def _newest_due(self, entry: dict[str, Any] | None, version: int) -> bool:
+        if (
+            getattr(self.artifacts, "newest_frozen", False)
+            and entry
+            and entry.get("version") == version
+            and not entry.get("failed")
+        ):
+            return False
+        return _due(entry, version)
+
     def pin(self, project_id: str, snapshot: KnowledgeSnapshot, today: date | None = None) -> Pins:
         """What a question asked now reads besides its spec and the knowledge: the day
         (`today`, or today where the users are) and each table's newest data, measured
         as a question measures them; with `today` given (an evaluation's case asked on
         that day), none later than it. Given to `ask`, they are what it reads."""
         newest = self._newest(project_id, snapshot)
-        seen = _with_newest(snapshot, newest)
-        if today is not None:
+        frozen_day = getattr(self.artifacts, "measurement_day", None)
+        if getattr(self.artifacts, "newest_frozen", False) and frozen_day is not None:
+            seen = _measured_as_of(snapshot, newest, frozen_day)
+        else:
+            seen = _with_newest(snapshot, newest)
+        if today is not None and frozen_day is None:
             # Asked on that calendar day: data availability is bounded by it too.
             # A newer load cannot move yesterday or change the evaluator's time context.
             seen = _as_of(seen, today)
@@ -275,7 +328,7 @@ class NewestData(ScopedSql):
         any is due, to be waited for when it is read; None: nothing is due, the kept is
         the newest (2026-10-05: measured before the model was asked, it held a greeting
         5 seconds)."""
-        if not any(_due(kept.get(t.id), snapshot.version) for t in snapshot.tables):
+        if not any(self._newest_due(kept.get(t.id), snapshot.version) for t in snapshot.tables):
             return None
         pool = ThreadPoolExecutor(max_workers=1)
         measuring = pool.submit(self._newest, project_id, snapshot)
@@ -301,11 +354,13 @@ class NewestData(ScopedSql):
             return self._kept_newest(project_id)
 
         kept = stored()
-        if not any(_due(kept.get(t.id), snapshot.version) for t in snapshot.tables):
+        if not any(self._newest_due(kept.get(t.id), snapshot.version) for t in snapshot.tables):
             return kept
         with _measuring(project_id):
             kept = stored()  # measured while this question waited
-            due = {t.id for t in snapshot.tables if _due(kept.get(t.id), snapshot.version)}
+            due = {
+                t.id for t in snapshot.tables if self._newest_due(kept.get(t.id), snapshot.version)
+            }
             if not due:
                 return kept
             # What profiling each table scanned, as kept for this version of the knowledge.
@@ -324,7 +379,7 @@ class NewestData(ScopedSql):
             kept = dict(kept)
             for table in due:
                 before, got = kept.get(table, {}), measured.get(table, {})
-                entry = {
+                entry: dict[str, Any] = {
                     "version": snapshot.version,
                     "measured_at": now.isoformat(),
                     **{
@@ -348,8 +403,12 @@ class NewestData(ScopedSql):
                 if first := got.get("earliest_date") or before.get("earliest_date"):
                     entry["earliest_date"] = first
                 kept[table] = entry
-            with contextlib.suppress(Exception):  # measured again next time
+            if getattr(self.artifacts, "newest_frozen", False):
+                # A persisted run clock is a correctness boundary, not a best-effort cache.
                 self.artifacts.put_json(key, json.dumps({"tables": kept}))
+            else:
+                with contextlib.suppress(Exception):  # measured again next time
+                    self.artifacts.put_json(key, json.dumps({"tables": kept}))
             return kept
 
     def _measure_newest(
@@ -365,7 +424,8 @@ class NewestData(ScopedSql):
         timed = {
             m.table: m.time_column for m in whole.metrics if m.time_column and m.status == "valid"
         }
-        today = local_time.now().astimezone(LOCAL_ZONE).date()
+        now_day = local_time.now().astimezone(LOCAL_ZONE).date()
+        today = min(getattr(self.artifacts, "measurement_day", None) or now_day, now_day)
 
         def newest_partition(table: TableKnowledge) -> dict[str, Any]:
             # The newest and the oldest partition the table has now, read from its
@@ -402,7 +462,9 @@ class NewestData(ScopedSql):
                 .from_(table_ref(table.database, f"{table.name}$partitions"))
                 .where(all_of(dated))
             )
-            first = [exp.EQ(this=col(None, r), expression=exp.Literal.number(1)) for r in _RANKS]
+            first: list[exp.Expr] = [
+                exp.EQ(this=col(None, r), expression=exp.Literal.number(1)) for r in _RANKS
+            ]
             sql = render(
                 exp.select(*(col(None, k) for k in keys))
                 .from_(subquery(partitions, "p"))

@@ -219,6 +219,13 @@ def measure_family_partitions(args: argparse.Namespace) -> None:
         sys.exit(f"{args.project_id} has no active knowledge version")
     snapshot = load_snapshot(artifacts, active)
     worker = deployed_function("AnalysisWorker")
+    if snapshot.source_context:
+        from application.projects.source_context_objects import load_revisions
+        from core.source_context.project import runtime_view
+
+        snapshot._source_context = runtime_view(
+            snapshot, load_revisions(artifacts, snapshot), whole=True
+        )
     run = f"ops:{datetime.now(UTC):%Y%m%dT%H%M%SZ}"
     reads = measure_partitions(
         snapshot,

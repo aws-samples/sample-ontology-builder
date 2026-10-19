@@ -566,7 +566,9 @@ class QuestionRunner(TermLearning, NewestData):
             shown()
 
         chain = self._replies(question) if question.term_answer else []
-        logical_task = chain[0][1].id if chain else question.parent_id or question.id
+        logical_task = question.agent_turn_id or (
+            chain[0][1].id if chain else question.parent_id or question.id
+        )
         reuse = (
             CalculationReuse(
                 self.artifacts,
@@ -830,14 +832,33 @@ class QuestionRunner(TermLearning, NewestData):
             or (found.refusal is not None and found.refusal.code == "scope.selection_mismatch")
             or any(f.code == "scope.selection_mismatch" for f in found.fallthrough)
         )
-        if found.status in _LINKING_MISSES and not (policy().flow and choice_failure):
+        from core.query.replanning import repair_for
+
+        repair = repair_for(snapshot, found)
+        if found.status in _LINKING_MISSES and not (
+            policy().flow and (choice_failure or repair.terminal)
+        ):
             check_stopped(stopped)
             with span("search.tables", attempt=2, reason="catalog_miss"):
-                wider = linking.link(text, snapshot, client, self.model_id, most=2 * linking.MOST)
+                if policy().flow and repair.codes:
+                    from core.query.prompt_knowledge import needed_tables
+
+                    wider = replace(
+                        tables,
+                        tables=frozenset(
+                            needed_tables(snapshot, tables.tables | repair.tables, text)
+                        ),
+                        tokens={},
+                        repair=repair.codes,
+                    )
+                else:
+                    wider = linking.link(
+                        text, snapshot, client, self.model_id, most=2 * linking.MOST
+                    )
             spent.append(wider.tokens)
             # A repeated selection gives the same model the same input and no new
             # evidence. Keep the first result and all its timings instead.
-            if not policy().flow or wider.tables != tables.tables:
+            if not policy().flow or wider.tables != tables.tables or wider.repair:
                 found = asked(linking.linked(snapshot, wider))
                 spent.append(found.tokens)
             if found.status in _LINKING_MISSES:

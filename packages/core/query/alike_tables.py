@@ -664,6 +664,17 @@ def family_choice(
             target = _chosen_of(ids, chosen)
         if target is None and not picked and table_id in partitioned:
             # One population in parts, no part named: all of them, combined.
+            from core.query.partitioned_scope import primary_tables
+
+            roots = primary_tables(snapshot, spec)
+            # A joined parent's counterpart is verified by the plan, not counted
+            # as a second independent population.
+            if (
+                table_id not in roots
+                and any(root in partitioned for root in roots)
+                and _joins_decide(snapshot, table_id, ids, set(read), None)
+            ):
+                continue
             if table_id not in spec.combined:
                 spec = spec.model_copy(update={"combined": [*spec.combined, table_id]})
             continue

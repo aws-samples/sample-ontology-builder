@@ -1,0 +1,187 @@
+"""Question-specific prompt detail. The approved execution snapshot is never changed."""
+
+from collections import defaultdict, deque
+from collections.abc import Iterable
+
+from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
+from core.query.grounding import requirements
+from core.query.linking import Bm25, restricted, said, tokens
+
+
+def named(words: Iterable[str], question: str) -> bool:
+    return any(said(word, question.casefold()) for word in words if word.strip())
+
+
+def needed_tables(snapshot: KnowledgeSnapshot, seeds: Iterable[str], question: str) -> set[str]:
+    """Connect selected resources by shortest known paths; do not add every neighbour."""
+    known = {table.id for table in snapshot.tables}
+    roots = set(seeds) & known
+    for term in snapshot.terms:
+        if named([term.term, *term.synonyms], question):
+            roots.update(ref.table for ref in term.refers if ref.table in known)
+    graph: dict[str, set[str]] = defaultdict(set)
+    for join in snapshot.joins:
+        if join.child_table in known and join.parent_table in known:
+            graph[join.child_table].add(join.parent_table)
+            graph[join.parent_table].add(join.child_table)
+    selected = set(roots)
+    # Short paths between actual candidates are useful; unrelated fanout is not.
+    for root in sorted(roots):
+        queue: deque[tuple[str, tuple[str, ...]]] = deque([(root, (root,))])
+        visited = {root}
+        while queue:
+            node, path = queue.popleft()
+            if node != root and node in roots:
+                selected.update(path)
+                continue
+            for neighbour in sorted(graph[node] - visited):
+                visited.add(neighbour)
+                queue.append((neighbour, (*path, neighbour)))
+    return selected
+
+
+def detail(
+    snapshot: KnowledgeSnapshot, tables: Iterable[str], question: str, *, compact: bool = False
+) -> KnowledgeSnapshot:
+    """Keep relevant definitions, category values and source requirements with schemas."""
+    keep = set(tables)
+    required_terms = {term["term"] for term in requirements(snapshot, question)}
+    terms = [
+        term
+        for term in snapshot.terms
+        if term.term in required_terms
+        or named([term.term, *term.synonyms], question)
+        or (term.default_scope and any(ref.table in keep for ref in term.refers))
+    ]
+    metrics = [
+        metric for metric in snapshot.metrics if metric.table in keep and metric.status == "valid"
+    ]
+    ranking = Bm25(
+        {m.id: tokens(" ".join([m.name, m.label, *m.synonyms, m.description])) for m in metrics}
+    ).rank(question)
+    scored = dict(ranking)
+    by_table: dict[str, list[MetricKnowledge]] = defaultdict(list)
+    for metric in metrics:
+        by_table[metric.table].append(metric)
+    selected_metrics = {
+        m.id
+        for rows in by_table.values()
+        for m in sorted(rows, key=lambda m: (-scored[m.id], m.id))[:4]
+    }
+    selected_metrics.update(
+        m.id for m in metrics if named([m.name, m.label, *m.synonyms], question)
+    )
+    by_id = {metric.id: metric for metric in snapshot.metrics}
+    pending = list(selected_metrics)
+    while pending:
+        metric = by_id[pending.pop()]
+        dependencies = {metric.divide_by} if metric.divide_by else set()
+        for pair in snapshot.definition_pairs:
+            if pair.decided and metric.id in pair.metrics:
+                dependencies.update(pair.metrics)
+        for dependency in sorted(dependencies - selected_metrics):
+            if dependency in by_id:
+                selected_metrics.add(dependency)
+                pending.append(dependency)
+                keep.add(by_id[dependency].table)
+    shown = restricted(snapshot, keep)
+    shown.terms = sorted(terms, key=lambda term: term.term)
+    shown.metrics = sorted((by_id[id] for id in selected_metrics), key=lambda metric: metric.id)
+    shown.code_sets = [
+        code_set
+        for code_set in shown.code_sets
+        if code_set.columns
+        and named([code_set.id, code_set.name, *(value for _, value in code_set.key)], question)
+    ]
+    fields: dict[str, set[str]] = defaultdict(set)
+    values: dict[str, set[str]] = defaultdict(set)
+    for metric in shown.metrics:
+        fields[metric.table].update(c for c in (metric.target_column, metric.time_column) if c)
+        for condition in metric.filters:
+            fields[metric.table].add(condition.column)
+            values[f"{metric.table}.{condition.column}"].update(
+                condition.value if isinstance(condition.value, list) else [condition.value]
+            )
+    for term in terms:
+        for ref in term.refers:
+            if ref.table and ref.column:
+                fields[ref.table].add(ref.column)
+                values[f"{ref.table}.{ref.column}"].update(ref.values)
+    for join in shown.joins:
+        for child, parent in join.pairs:
+            fields[join.child_table].add(child)
+            fields[join.parent_table].add(parent)
+    coded: dict[str, set[str]] = defaultdict(set)
+    tables_shown = []
+    for table in sorted(shown.tables, key=lambda table: table.id):
+        important = fields[table.id] | set(table.key_columns) | set(table.latest_partition)
+        if not compact:
+            important.update(c.name for c in table.columns if c.role in {"identifier", "time"})
+        important.update(
+            c.name for c in table.columns if named([c.name, c.label, *c.synonyms], question)
+        )
+        ranked_columns = Bm25(
+            {
+                c.name: tokens(" ".join([c.name, c.label, *c.synonyms, c.description[:300]]))
+                for c in table.columns
+            }
+        ).rank(question)
+        important.update(name for name, score in ranked_columns[:12] if score > 0)
+        columns = []
+        for column in table.columns:
+            kept = column.name in important
+            relevant_values = [
+                value
+                for value in column.values
+                if value in values[f"{table.id}.{column.name}"] or named([value], question)
+            ]
+            if relevant_values:
+                important.add(column.name)
+                kept = True
+            if compact and not kept:
+                continue
+            if column.code_domain:
+                coded[column.code_domain].update(values[f"{table.id}.{column.name}"])
+            columns.append(
+                column.model_copy(
+                    update={
+                        "description": column.description if kept else "",
+                        "source_description": column.source_description if kept else "",
+                        "synonyms": column.synonyms if kept else [],
+                        "values": relevant_values,
+                    }
+                )
+            )
+        tables_shown.append(table.model_copy(update={"columns": columns}))
+    shown.tables = tables_shown
+    shown.code_domains = [
+        domain.model_copy(
+            update={
+                "values": {
+                    code: label
+                    for code, label in sorted(domain.values.items())
+                    if len(domain.values) <= 40
+                    or code in coded[domain.id]
+                    or named([code, label], question)
+                }
+            }
+        )
+        for domain in shown.code_domains
+    ]
+    if snapshot._source_context:
+        view = snapshot._source_context
+        term_names = {term.term for term in terms}
+        selected_terms = [term for term in view.get("terms", []) if term["term"] in term_names]
+        collections = {c["id"] for term in selected_terms for c in term.get("collections", [])}
+        shown._source_context = {
+            "tables": {id: value for id, value in view.get("tables", {}).items() if id in keep},
+            "terms": selected_terms,
+            "collections": [
+                c
+                for c in view.get("collections", [])
+                if c["id"] in collections
+                or set(c.get("tables", [])) & keep
+                or named([c["name"]], question)
+            ],
+        }
+    return shown

@@ -5,7 +5,7 @@ The selected case revisions, knowledge version and draft are captured when a run
 """
 
 from datetime import date, datetime
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
@@ -140,6 +140,7 @@ class CheckResult(BaseModel):
 
 
 class EvaluationAnswer(BaseModel):
+    coverage: dict[str, Any] = Field(default_factory=dict, exclude_if=lambda value: not value)
     diagnostic_ref: str = Field(default="", exclude_if=lambda v: not v)
     status: str
     engine: str = ""
@@ -191,6 +192,7 @@ class ReferenceRows(BaseModel):
 class CaseProgress(BaseModel):
     """Private checkpoints; reference rows and pins never go to the answering model."""
 
+    preparation: dict[str, Any] = Field(default_factory=dict, exclude_if=lambda value: not value)
     pins: Pins | None = None
     references: dict[str, ReferenceRows] = {}
     reference_errors: dict[str, str] = {}
