@@ -23,6 +23,7 @@ from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_choice, family_gate
 from core.query.code_set_choice import code_set_choice
 from core.query.context import ContextTooLarge, ModelBusy
+from core.query.default_filter import default_filter_notes, unapplied_notes, with_default_filters
 from core.query.definition_notes import definition_notes
 from core.query.engines import Authored, ModelSpecEngine, SpecEngine, SpecRequest
 from core.query.evaluate import NotReadOnly, read_only_tables
@@ -533,8 +534,22 @@ def _spec_path(
         spec, ended = _what_it_asks(result, spec, snapshot, question, chosen, split, part)
         if ended is not None:
             return ended
+        # A person's default filter, for a question naming no value of its column (정의 표
+        # scope.default_filter): its condition added, compiled as the spec's own.
+        undefaulted, spec = spec, with_default_filters(snapshot, spec, question)
+        result.spec = spec
+        scoped: list[Note] = []
         with span("spec.validate", correction=bool(failed)):
             made = _compiled(snapshot, spec, question, today, sense_read=reading.read)
+            if made.ready is None and spec.defaulted:
+                # Refused with the default's condition and not without it (a figure of a
+                # table that cannot reach the column): answered without it, said so.
+                plain = _compiled(snapshot, undefaulted, question, today, sense_read=reading.read)
+                if plain.ready is not None:
+                    unapplied = "scope.default_filter_unapplied"
+                    scoped = default_filter_notes(snapshot, spec, unapplied)
+                    made, spec = plain, undefaulted
+                    result.spec = spec
         if made.crash and result.plan_crash is None:
             result.plan_crash = made.crash  # one record per question, its first crash
         compiled = made.ready
@@ -566,7 +581,7 @@ def _spec_path(
                     "refusal": _refusal(missing.code, {"term": missing.term}),
                 }
             ), None
-        shown = _shown(result, spec, compiled, snapshot, period_said, reading)
+        shown = _shown(result, spec, compiled, snapshot, period_said, reading, scoped)
         on_step("query")
         sized = estimate(
             on_source(snapshot, snapshot.table(compiled.base_table).source_id), compiled.sql
@@ -732,6 +747,7 @@ def _shown(
     snapshot: KnowledgeSnapshot,
     period_said: list[Note],
     reading: SenseReading,
+    scoped: Sequence[Note] = (),
 ) -> str:
     """The SQL shown, kept in `result` with how the spec read the question and the notes
     so far; the SQL shown is what the person asked for: a rule they may not see is
@@ -747,6 +763,8 @@ def _shown(
         *([Note.model_validate(result.reason_shown)] if result.reason_shown else []),
         *(n for n in period_said if not (covers and n.code in _COVERS)),
         *reading.notes,
+        *default_filter_notes(snapshot, spec),
+        *scoped,
         *compiled.notes,
     ]
     return shown
@@ -1292,7 +1310,14 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         by_spec=given.engine == "queryspec",
     )
     notes = chosen_notes(snapshot, given.notes, tables, chosen)
-    added = [n for n in [*([said] if said else []), *defined] if n not in notes]
+    # A path that wrote its own SQL is not rewritten: whether it held the column to a
+    # person's default filter is said (query/default_filter.py).
+    scoped = (
+        []
+        if given.engine == "queryspec"
+        else unapplied_notes(snapshot, question, tables, given.sql, used)
+    )
+    added = [n for n in [*([said] if said else []), *defined, *scoped] if n not in notes]
     if added or notes != given.notes:
         return given.model_copy(update={"notes": [*notes, *added]})
     return given
