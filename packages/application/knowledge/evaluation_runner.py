@@ -1,6 +1,9 @@
 """Evaluate frozen references with private state, shared gold and resumable checkpoints."""
 
 import builtins
+import logging
+import resource
+import sys
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -55,6 +58,8 @@ from core.query.firewall import EVERYTHING, DataScope
 from core.query.path import Path
 from core.query.terms import term_from_text
 from core.stopping import Cancelled
+
+log = logging.getLogger(__name__)
 
 RUN_SECONDS = 600  # local runs; Lambda supplies its actual remaining time
 # Cases answered at once, and how many one invocation answers before it hands on.
@@ -502,6 +507,12 @@ def _graded(
     )
 
 
+def _peak_mb() -> int:
+    """The process's peak resident memory (ru_maxrss: KiB on Linux, bytes on macOS)."""
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return int(peak / (1024 * 1024 if sys.platform == "darwin" else 1024))
+
+
 def outcome(old: EvaluationAnswer, new: EvaluationAnswer | None) -> ChangeOutcome:
     if new is None or old.verdict == "unverified" or new.verdict == "unverified":
         return "unverified"
@@ -635,6 +646,17 @@ def execute(
                 run.results.append(result)
                 store.save_run(run)
                 processed += 1
+            # The worker's peak memory after each wave: a worker killed for memory says
+            # nothing itself (eval-20261019025614), its last wave's line does.
+            log.info(
+                "evaluation.wave run=%s path=%s cases=%d done=%d of=%d peak_mb=%d",
+                run.id,
+                answer_path(run),
+                len(wave),
+                len(run.results),
+                len(run.cases),
+                _peak_mb(),
+            )
             if failure is not None:
                 raise failure
         run.status = "completed"

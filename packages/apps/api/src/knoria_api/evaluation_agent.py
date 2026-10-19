@@ -11,7 +11,10 @@ from the deployment's stores. Its `ask` is answered by the evaluation's private 
 
 import asyncio
 import logging
-from concurrent.futures import Future, ThreadPoolExecutor
+import threading
+from collections import OrderedDict
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
@@ -21,7 +24,7 @@ from starlette.datastructures import State
 from adapters.models.agent_chat import ClaudeAgentModel
 from application.knowledge.change_store import InMemoryChangeRepository
 from application.knowledge.evaluation_models import EvaluationRun
-from application.knowledge.evaluation_runner import AgentAnswered, CaseRunner
+from application.knowledge.evaluation_runner import CASE_LANES, AgentAnswered, CaseRunner
 from application.knowledge.knowledge_store import KnowledgeRepository, KnowledgeVersion
 from application.knowledge.project_graph import ProjectGraph
 from application.questions.agent_models import AgentTurn, TurnInput
@@ -43,8 +46,14 @@ from knoria_api.knowledge_read_cache import KnowledgeReadCache
 
 log = logging.getLogger(__name__)
 
-# How often the agent's host reads its data questions while they are answered here.
-POLL_SECONDS = 0.05
+# How often the agent's host reads its data questions while they are answered here. A
+# read is a whole in-process request (ASGI, the question's JSON, its model view): about
+# 0.1 s of the one interpreter's time. At 0.05 s four lanes' reads took most of it from
+# the questions they waited on (eval-20261019025614: 17,007 reads in 22 minutes, a
+# question read 2 to 10 times a second); a second is nothing beside a question's 30 s+.
+POLL_SECONDS = 1.0
+# Runs whose shared reads (RunReads) a backend keeps: a run's base and candidate.
+KEPT_RUNS = 2
 
 
 class PinnedKnowledge:
@@ -72,32 +81,57 @@ class PinnedKnowledge:
 
 class KeptHere:
     """The deployment's artifacts, read; what a read would write (the project graph's
-    immutable caches) kept in this answer alone; the case's knowledge served for its
+    immutable caches) kept in this run alone; the case's knowledge served for its
     version's snapshot when a candidate's changes make it no stored one."""
 
     def __init__(self, source: Any, served: dict[str, str] | None = None) -> None:
         self._source, self._local = source, dict(served or {})
+        self._lock = threading.Lock()
 
     def get_json(self, key: str) -> str:
-        if key in self._local:
-            return self._local[key]
+        with self._lock:
+            if key in self._local:
+                return self._local[key]
         found: str = self._source.get_json(key)
         return found
 
     def put_json(self, key: str, body: str) -> None:
-        self._local[key] = body
+        with self._lock:
+            self._local[key] = body
 
     def delete(self, key: str) -> None:
         raise RuntimeError("평가는 운영 산출물을 삭제하지 않습니다.")
 
 
-class Answering:
-    """The data questions the agent's `ask` records, each answered by `runner` on a
-    thread of its own as the question worker would: the agent's host waits for them."""
+@dataclass
+class RunReads:
+    """What every case of a run reads alike, read once for the run: its knowledge (the
+    run's version, a candidate's served), the project graph and its caches, the
+    knowledge pages, and the threads its data questions are answered on.
 
-    def __init__(self, runner: CaseRunner) -> None:
+    Per case, each was its own: a cold project graph and a whole snapshot (about 80 MB
+    for 233 tables) per case, four at once, and two question threads per case (eight
+    engine questions at once where the engine path runs four). A run on the agent path
+    ran its worker out of memory (eval-20261019025614: 0.8, 1.2, then 2 GB, killed)
+    and its graph reads past the tools' time limit."""
+
+    artifacts: KeptHere
+    knowledge: PinnedKnowledge
+    read_cache: KnowledgeReadCache
+    graph: ProjectGraph | None
+    # The run's data questions, CASE_LANES at once as on the engine path: an agent
+    # waits for its own, its turn's deadline bounding the wait.
+    pool: ThreadPoolExecutor
+
+
+class Answering:
+    """The data questions the agent's `ask` records, each answered by `runner` on the
+    run's question threads (RunReads.pool) as the question worker would: the agent's
+    host waits for them."""
+
+    def __init__(self, runner: CaseRunner, pool: ThreadPoolExecutor) -> None:
         self.runner = runner
-        self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="evaluation-ask")
+        self._pool = pool
         self._started: list[Future[Any]] = []
 
     def start(self, question: Question) -> None:
@@ -114,7 +148,7 @@ class Answering:
         )
 
     def close(self) -> None:
-        self._pool.shutdown(wait=True)
+        wait(self._started)
         for started in self._started:
             error = started.exception()
             if error is not None:
@@ -127,6 +161,8 @@ class EvaluationAgent:
 
     def __init__(self, base: FastAPI, settings: Settings) -> None:
         self.base, self.settings = base, settings
+        self._runs: OrderedDict[tuple[str, str, int, bool], RunReads] = OrderedDict()
+        self._lock = threading.Lock()
 
     def enabled(self, project_id: str, user: str) -> bool:
         """Whether this deployment answers `user`'s questions in the project through the
@@ -139,18 +175,68 @@ class EvaluationAgent:
         version = runner.knowledge.get(run.project_id, run.base_version)
         if version is None:
             raise LookupError(f"지식 v{run.base_version}이(가) 없습니다.")
-        answering = Answering(runner)
+        reads = self._reads(runner, run, version)
+        answering = Answering(runner, reads.pool)
         try:
-            app = self._private(runner, version, answering)
+            app = self._private(runner, version, answering, reads)
             return asyncio.run(self._answer(app, runner, run, question, replies))
         finally:
             answering.close()
+
+    def _reads(self, runner: CaseRunner, run: EvaluationRun, version: KnowledgeVersion) -> RunReads:
+        """The run's shared reads (RunReads) for the case's knowledge: the stored version,
+        or a candidate's (case_changed) served for it, each read alike by every case."""
+        key = (run.project_id, run.id, version.version, runner.case_changed)
+        with self._lock:
+            found = self._runs.get(key)
+            if found is not None:
+                self._runs.move_to_end(key)
+                return found
+            base = self.base.state
+            served = (
+                {version.snapshot_key: runner.case_snapshot.model_dump_json()}
+                if runner.case_changed
+                else {}
+            )
+            artifacts = KeptHere(base.artifacts, served)
+            knowledge = PinnedKnowledge(base.knowledge, version)
+            graph: ProjectGraph | None = getattr(base, "project_graph", None)
+            found = RunReads(
+                artifacts=artifacts,
+                knowledge=knowledge,
+                read_cache=KnowledgeReadCache(),
+                graph=None
+                if graph is None
+                else ProjectGraph(
+                    repository=graph.repository,
+                    source_store=graph.source,
+                    visible_documents=graph.documents,
+                    artifacts=artifacts,
+                    knowledge=knowledge,
+                    records=graph.records,
+                    # Read for the deployment's mapping changes, which a private store
+                    # never holds: no case's taught word is one.
+                    changes=InMemoryChangeRepository(),
+                    access=graph.access,
+                    capture=graph.capture,
+                    context=graph.context,
+                ),
+                pool=ThreadPoolExecutor(
+                    max_workers=CASE_LANES, thread_name_prefix="evaluation-ask"
+                ),
+            )
+            self._runs[key] = found
+            while len(self._runs) > KEPT_RUNS:
+                _, dropped = self._runs.popitem(last=False)
+                dropped.pool.shutdown(wait=False)
+            return found
 
     def _private(
         self,
         runner: CaseRunner | None,
         version: KnowledgeVersion | None,
         answering: Answering | None,
+        reads: RunReads | None = None,
     ) -> FastAPI:
         app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
         app.exception_handlers.update(self.base.exception_handlers)
@@ -164,30 +250,15 @@ class EvaluationAgent:
         turns = InMemoryTurnRepository()
         state.agent_turns_reader = turns
         if runner is not None and version is not None and answering is not None:
-            served = (
-                {version.snapshot_key: runner.case_snapshot.model_dump_json()}
-                if runner.case_changed
-                else {}
-            )
-            state.artifacts = KeptHere(base.artifacts, served)
-            state.knowledge = PinnedKnowledge(base.knowledge, version)
+            assert reads is not None
+            state.artifacts = reads.artifacts
+            state.knowledge = reads.knowledge
+            state.knowledge_read_cache = reads.read_cache
             state.questions = runner.questions
             state.question_runner = runner
             state.question_starter = answering
-            graph: ProjectGraph | None = getattr(base, "project_graph", None)
-            if graph is not None:
-                state.project_graph = ProjectGraph(
-                    repository=graph.repository,
-                    source_store=graph.source,
-                    visible_documents=graph.documents,
-                    artifacts=state.artifacts,
-                    knowledge=state.knowledge,
-                    records=graph.records,
-                    changes=state.knowledge_changes,
-                    access=graph.access,
-                    capture=graph.capture,
-                    context=graph.context,
-                )
+            if reads.graph is not None:
+                state.project_graph = reads.graph
         agent_setup.attach(app, self.settings, turns=turns)
         # Whether the deployment answers through the agent, as its own backend says.
         for name in ("agent_chat", "document_chat"):
