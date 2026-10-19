@@ -537,3 +537,28 @@ def test_the_steward_proposes_no_family_confirmation_its_schema_unchanged():
 
     schema = json.dumps(Proposal.model_json_schema())
     assert "family.partitioned" not in schema and "row_identity.add" in schema
+
+
+def test_members_keyed_by_different_columns_are_measured_by_one_every_member_holds():
+    """An export may key one copy by another of its columns: a verified key of one member
+    that every member holds is the measure; one no member is keyed by alone is not."""
+    kr = orders("orders_kr", key_columns=["base_dt", "user_id"])
+    jp = orders("orders_jp", key_columns=["base_dt", "ordered_on"])
+    assert identity_key([jp, kr]) in {"user_id", "ordered_on"}
+    assert identity_key([kr, kr.model_copy(update={"id": "dw.orders_jp"})]) == "user_id"
+    several = orders("orders_jp", key_columns=["base_dt", "user_id", "status"])
+    assert identity_key([kr, several]) is None
+
+
+@pytest.mark.parametrize("written", ["_record_id", "_parent_id", "_index"])
+def test_a_column_the_import_wrote_is_never_the_measure_of_who_the_rows_are(written):
+    """A flattened row's own record id is unique by making: two members never share one,
+    so a family keyed by it would read as disjoint whatever its rows are."""
+    extra = [column(written, "string", "identifier")]
+
+    def keyed(name):
+        base = orders(name, key_columns=["base_dt", written])
+        return base.model_copy(update={"columns": [*base.columns, *extra]})
+
+    assert identity_key([keyed("orders_kr"), keyed("orders_jp")]) is None
+    assert overlap_query([keyed("orders_kr"), keyed("orders_jp")]) is None
