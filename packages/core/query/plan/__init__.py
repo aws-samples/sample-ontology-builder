@@ -30,6 +30,7 @@ from core.query.plan.check import (
     check_plan,
     project_of,
 )
+from core.query.plan.combined import combined_notes, combined_view, with_members
 from core.query.plan.derived import made_after, plan_derived
 from core.query.plan.errors import PlanBug, PlanRefusal, ResolveError, Unsupported
 from core.query.plan.funnel import plan_funnel
@@ -189,13 +190,18 @@ def compile_plan(
     asked = in_spec(snapshot, spec)
     if asked is not None:
         raise Unsupported(SPEC_CODE, column=asked)
-    bound = resolve(snapshot, spec, today=today_is or today(), question=question)
+    # 정의 표 family.combined: a table read with its family's members, planned on their
+    # rows' cover together (plan/combined.py).
+    view, members = combined_view(snapshot, spec)
+    bound = resolve(view, spec, today=today_is or today(), question=question)
     if sense_read:
         bound = _read_with(bound, frozenset(sense_read))
     if bound.steps:
         plan: Plan = plan_funnel(bound)
     else:
         plan = plan_derived(bound) if made_after(bound) else plan_single(bound)
+    if members:
+        plan = with_members(plan, members)
     check_plan(plan, bound)
     if rewrite:
         plan = share_scans(plan)
@@ -210,6 +216,7 @@ def compile_plan(
     shown = project_of(plan)
     check_i14(shown, lowered)
     said = derive_notes(plan, bound)
+    combined_notes(plan, said, snapshot)
     check_i12(plan, said.noted)
     said.notes.extend(n for n in [*unnamed, *ignored] if n not in said.notes)
     said.notes.extend(n for n in alike_tables(snapshot, spec, question) if n not in said.notes)

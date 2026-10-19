@@ -144,10 +144,16 @@ def test_lost_workers_are_persistently_interrupted_and_old_owners_cannot_write(r
     old = repository.get_run("p", "run1")
     old.reserved_bytes = 40
     repository.budget(old)
+    # A worker's own write (each wave's) leaves the reason column empty while it runs.
+    repository.save_run(old)
     make_expired(repository, old)
     expired = repository.get_run("p", "run1")
     assert expired.status == "interrupted" and expired.unknown_bytes == 40
-    assert repository.get_run("p", "run1").status == "interrupted"
+    # Why is kept with it: a later read, and the run list, say it too (not "").
+    again = repository.get_run("p", "run1")
+    assert again.status == "interrupted" and again.error == expired.error != ""
+    assert "멈췄습니다" in again.error
+    assert repository.runs("p")[0].error == expired.error
     repository.resume("p", "run1")
     assert repository.claim_run("p", "run1")
     with pytest.raises(EvaluationConflict):

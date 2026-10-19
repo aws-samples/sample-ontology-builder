@@ -2,6 +2,7 @@
 through the first-screen agent: the same loop, prompts and MCP tools, privately."""
 
 import json
+import threading
 from datetime import UTC, datetime
 
 import pytest
@@ -442,3 +443,127 @@ def test_the_evaluation_worker_answers_an_agent_path_run_with_its_agent(
     assert result.before.answer_path == "agent" and result.before.verdict == "passed"
     assert result.before.documents == [document.id]
     assert operational_writes(app, project) == ([], [], [], [])
+
+
+def test_a_runs_cases_share_one_graph_one_knowledge_read_and_bounded_question_threads(
+    client, as_user, app, project, agent_chat, monkeypatch, caplog
+):
+    """Each case read its own cold graph and snapshot, and ran two questions of its own
+    at once: a run of four lanes held four of each and ran its worker out of memory."""
+    from application.knowledge.evaluation_runner import CASE_LANES
+    from knoria_api import evaluation_agent
+
+    answers: list[dict] = []
+    monkeypatch.setattr(QuestionRunner, "ask", counting(answers))
+    seen: list[evaluation_agent.RunReads] = []
+    private = evaluation_agent.EvaluationAgent._private
+
+    def recorded(self, runner, version, answering, reads=None):
+        if reads is not None:
+            seen.append(reads)
+        return private(self, runner, version, answering, reads)
+
+    monkeypatch.setattr(evaluation_agent.EvaluationAgent, "_private", recorded)
+
+    class Turns(Routed):
+        """Each case's agent asks once, then answers: by its own turn's messages, as the
+        two cases' turns run at once."""
+
+        lock = threading.Lock()
+
+        def converse(self, **request):
+            names = {t["toolSpec"]["name"] for t in request.get("toolConfig", {}).get("tools", [])}
+            if "compose_answer" not in names:
+                return super().converse(**request)
+            with self.lock:
+                answered = any(
+                    "toolResult" in block
+                    for message in request["messages"]
+                    for block in message["content"]
+                )
+                self.script = [
+                    text("2 payments.")
+                    if answered
+                    else tool("ask", {"question": "How many payments were there?"})
+                ]
+                return super().converse(**request)
+
+    routed = Turns(app.state.evaluation_model_client())
+    app.state.evaluation_model_client = lambda: routed
+    run = start(
+        client,
+        as_user,
+        project,
+        [
+            case(f"How many payments were there? ({n})", [{"kind": "number", "minimum": 2}])
+            for n in range(2)
+        ],
+    )
+    assert run["status"] == "completed", run
+    # Each wave says the worker's peak memory: a worker killed for it says nothing.
+    [wave] = [m for m in caplog.messages if m.startswith("evaluation.wave")]
+    assert "path=agent" in wave and "done=2 of=2" in wave and "peak_mb=" in wave
+    assert len(seen) == 2 and seen[0] is seen[1]
+    assert seen[0].pool._max_workers == CASE_LANES
+    # The graph, knowledge and pages are the run's; a case's questions stay its own.
+    assert seen[0].graph is not None and seen[0].graph is not app.state.project_graph
+    assert len({id(a["runner"].questions) for a in answers}) == 2
+    assert operational_writes(app, project) == ([], [], [], [])
+
+
+def test_a_candidate_s_knowledge_is_read_apart_from_the_stored_version_s(app):
+    """A candidate's cases read its served snapshot under the stored version's key: they
+    may not share the base's reads, nor another run's."""
+    from types import SimpleNamespace
+
+    from knoria_api.evaluation_agent import EvaluationAgent
+
+    agent = EvaluationAgent(app, app.state.connection_settings)
+    version = SimpleNamespace(project_id="p", version=3, snapshot_key="k")
+    snapshot = SimpleNamespace(model_dump_json=lambda: "{}")
+    base = SimpleNamespace(case_changed=False, case_snapshot=snapshot)
+    candidate = SimpleNamespace(case_changed=True, case_snapshot=snapshot)
+    first = SimpleNamespace(project_id="p", id="r1")
+    other = SimpleNamespace(project_id="p", id="r2")
+    stored = agent._reads(base, first, version)
+    assert agent._reads(base, first, version) is stored
+    served = agent._reads(candidate, first, version)
+    assert served is not stored and served.artifacts.get_json("k") == "{}"
+    later = agent._reads(base, other, version)
+    assert later is not stored
+    # Two runs' reads are kept at most: the oldest's threads are let go.
+    assert stored.pool._shutdown and not later.pool._shutdown
+
+
+def test_the_agent_s_host_reads_a_running_question_about_once_a_second(
+    client, as_user, app, project, agent_chat, monkeypatch, caplog
+):
+    """Every read is a whole in-process request: at 20 a second, four lanes' reads took
+    the interpreter from the questions they waited on."""
+    import logging
+    import time
+
+    answers: list[dict] = []
+    answer = counting(answers)
+
+    def slow(self, *args, **kwargs):
+        time.sleep(1.5)
+        return answer(self, *args, **kwargs)
+
+    monkeypatch.setattr(QuestionRunner, "ask", slow)
+    routed = Routed(
+        app.state.evaluation_model_client(),
+        tool("ask", {"question": "How many payments were there?"}),
+        text("There were 2 payments."),
+    )
+    app.state.evaluation_model_client = lambda: routed
+    with caplog.at_level(logging.INFO, logger="httpx"):
+        run = start(
+            client,
+            as_user,
+            project,
+            [case("How many payments were there?", [{"kind": "number", "minimum": 2}])],
+        )
+    assert run["status"] == "completed", run
+    reads = [r for r in caplog.messages if "knoria.internal" in r and "/questions/question-" in r]
+    assert 1 <= len(reads) <= 4, len(reads)

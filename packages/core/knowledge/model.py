@@ -357,6 +357,23 @@ class SharedAxis(Persisted):
         return None
 
 
+class FamilyPartition(Persisted):
+    """A family (labels.table_families: tables alike in structure) whose members hold
+    disjoint parts of one population (region copies, a table a year, one a tenant), as
+    measured (knowledge/partitions.py): the identity key `key` of every member, the
+    distinct values each holds (`held`, by member) and how many of them two or more hold
+    (`shared`). Kept where a person confirmed it (KnowledgeSnapshot.partitioned_families):
+    a question naming no member then reads them all, combined (정의 표 family.combined).
+    Measured by `run` (an analysis run, or an operator's measurement)."""
+
+    # The family as table_families groups it, its table ids in order: what identifies it.
+    members: list[str]
+    key: str
+    held: dict[str, int] = {}
+    shared: int
+    run: str = ""
+
+
 class UnconfirmedPair(SharedAxis):
     """Two columns holding the same values that nothing else ties (link.UNCONFIRMED):
     two tables numbering their own rows, or a detail table and its entity; the values
@@ -630,6 +647,13 @@ class KnowledgeSnapshot(Persisted):
     shared_domains: list[SharedAxis] = []
     # Pairs of shared values not published: why each is not (UnconfirmedPair.reason).
     unconfirmed_pairs: list[UnconfirmedPair] = []
+    # Families a person confirmed are disjoint parts of one population, each with the
+    # measurement it was confirmed on (edit.FamilyPartitioned). Additive: a release that
+    # does not know it keeps it as it was and asks which member was meant, as before; it
+    # does not raise schema_version.
+    partitioned_families: list[FamilyPartition] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     code_domains: list[CodeDomain]
     code_sets: list[CodeSet] = []
     concepts: list[Concept]

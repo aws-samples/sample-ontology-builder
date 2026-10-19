@@ -211,6 +211,11 @@ export default {
       'This answer is from {{table}}, the scope picked earlier in this conversation. Name another in the question to ask of it.',
     default_scope:
       "The question did not say which of {{others}} it meant, so this answer is from {{table}}, set as the default (term '{{term}}').",
+    combined:
+      'The rows of {{n}} tables that split one population ({{tables}}) were counted together. Name one in the question to read it alone.',
+    combined_days: 'The tables read together end on different days: {{days}}.',
+    partition_part:
+      '{{table}} is one of the tables that split one population, so this answer counts only part of it. The answer needs its rows counted with those of {{others}}. Name one in the question to read it alone.',
   },
   figure: {
     other_definition:

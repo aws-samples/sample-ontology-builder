@@ -18,8 +18,11 @@ import pytest
 from core.query.spec import Dimension
 from oracle.engine import differ
 from oracle.generator import (
+    COMBINED_SHAPES,
     DAY_SENSE_KINDS,
     JOIN_DAY_KINDS,
+    PAY,
+    PAY_COPY,
     SENSE_KINDS,
     SHAPES,
     TOP_SHARE_KINDS,
@@ -31,6 +34,7 @@ from oracle.generator import (
     identity_example,
     joined_day_example,
     over_example,
+    partitioned_example,
     population_example,
     ranged_example,
     sense_example,
@@ -38,6 +42,7 @@ from oracle.generator import (
     top_share_example,
     typed_world,
 )
+from oracle.interpreter import Undefined, interpret
 from oracle.known import known
 from oracle.plan_survey import survey_subset
 
@@ -311,4 +316,48 @@ def test_the_top_percents_of_an_inner_query_s_rows_answer_as_the_interpreter_cou
             wrong.append((i, out.kind, out.detail[:200]))
     print("top share", kind, dict(kinds))
     assert kinds["match"] >= n // 2, dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("shape", [None, *COMBINED_SHAPES])
+def test_a_family_read_combined_answers_as_the_interpreter_counts_and_as_the_rows_uncut(shape):
+    """정의 표 family.combined: the purchases cut in two copies of one table, a family
+    confirmed one population in parts, read combined under each shape: the compiled answer
+    is the interpreter's (its own union), and both are the answer over the purchases uncut
+    (the copy dropped, the spec reading one table): cutting a population in parts and
+    reading them together changes no figure."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(100, N // 10)
+    for i in range(n):
+        ex = partitioned_example(RandomChooser(SEED * 1_000_003 + i), shape)
+        assert ex.spec.combined == [PAY]
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        # A shape the plan does not plan whatever it reads (the example grammar's) is not
+        # this one's; a combined read not planned is.
+        if out.kind in ("mismatch", "compiled_undefined", "crash") or (
+            out.kind == "unplanned" and out.detail == "combined"
+        ):
+            wrong.append((i, out.kind, out.detail[:200]))
+        if out.kind == "match":
+            assert "UNION ALL" in out.sql and "table.combined" in out.notes, (i, out.sql)
+            uncut = ex.world.snapshot.model_copy(
+                update={
+                    "tables": [t for t in ex.world.snapshot.tables if t.id != PAY_COPY],
+                    "joins": [j for j in ex.world.snapshot.joins if j.child_table != PAY_COPY],
+                    "partitioned_families": [],
+                }
+            )
+            rows = {**ex.world.rows, PAY: [*ex.world.rows[PAY], *ex.world.rows[PAY_COPY]]}
+            try:
+                whole = interpret(uncut, ex.spec.model_copy(update={"combined": []}), rows)
+            except Undefined as error:
+                wrong.append((i, "uncut undefined", error.code))
+                continue
+            parts = interpret(ex.world.snapshot, ex.spec, ex.world.rows)
+            if sorted(map(repr, whole.rows)) != sorted(map(repr, parts.rows)):
+                wrong.append((i, "uncut differs", f"{whole.rows!r} != {parts.rows!r}"[:200]))
+    print("combined", shape, dict(kinds))
+    assert kinds["match"] >= n // 3, dict(kinds)
     assert not wrong, wrong[:5]

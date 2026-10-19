@@ -605,6 +605,8 @@ def changes_meaning(n: Part) -> bool:
         return True
     if isinstance(n, Gaps | Funnel | Pick):
         return True
+    if isinstance(n, Scan) and n.members:
+        return True  # rows of a family read combined (family.combined)
     if isinstance(n, JoinN1) and n.via[-1].on_newest:
         return True  # a daily snapshot read on its newest day (join.snapshot_day)
     if isinstance(n, TimedAgg | TimelessAgg) and n.presence:

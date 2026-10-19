@@ -31,6 +31,7 @@ RUNS = {
     "golden-capture": ("evaluation", "golden_capture"),
     "accept-proposal": ("knowledge", "accept_proposal"),
     "apply-edits": ("knowledge", "apply_edits"),
+    "partitions": ("knowledge", "measure_family_partitions"),
     "leftovers": ("leftovers", "list_leftovers"),
     "delete-leftovers": ("leftovers", "delete_listed"),
     "versions": ("versions", "list_versions"),

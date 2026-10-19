@@ -434,6 +434,33 @@ def grade_reference(client: Recorder, model: str) -> tuple[float, str]:
     )
 
 
+def grade_reference_briefly(client: Recorder, model: str) -> tuple[float, str]:
+    """The grader's one retry of a grade cut at its maxTokens: the brief request it sends
+    (the first answer cut here, never sent)."""
+
+    class CutOnce:
+        def __init__(self) -> None:
+            self.cut = False
+
+        def converse(self, **kwargs: Any) -> dict[str, Any]:
+            if not self.cut:
+                self.cut = True
+                return {
+                    "output": {"message": {"role": "assistant", "content": [{"text": "{"}]}},
+                    "usage": {},
+                    "stopReason": "max_tokens",
+                }
+            # Kept as the recorder keeps a call: at the site that sent it.
+            client.calls.append((site(sys._getframe(1)), copy.deepcopy(kwargs)))
+            return {
+                "output": {"message": {"role": "assistant", "content": []}},
+                "usage": {},
+                "stopReason": "end_turn",
+            }
+
+    return grade_reference(cast(Recorder, CutOnce()), model)
+
+
 def evaluation_agent_turn(client: Any, model: str) -> Any:
     """A reference evaluation's agent-path call (knoria_api.evaluation_agent): the agent's
     complete response through the run's deadline/cancellation client and its counter
@@ -1048,6 +1075,12 @@ def paths(model: str) -> list[Path]:
                 client,
             ),
             tool_input(ModelDiagnoses.model_validate, name="record_diagnoses"),
+            retry=False,
+        ),
+        Path(
+            "evaluation.grader_brief",
+            grade_reference_briefly,
+            tool_input(grading.Grade.model_validate, name="grade_response"),
             retry=False,
         ),
     ]

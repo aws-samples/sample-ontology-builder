@@ -228,6 +228,8 @@ COMPUTED_SPEC = frozenset(
         "compare",
         "top",
         "offset",
+        # The tables read with their family's members (each one the reader may see).
+        "combined",
     }
 )
 SAID_SPEC = frozenset(
@@ -438,6 +440,8 @@ COMPUTED_NOTES = frozenset(
         # The tables it read: the one picked earlier in the conversation, each of several.
         "table.chosen_before",
         "table.each",
+        "table.combined",
+        "table.combined_days",
         "filter.value_unnamed",
         "filter.null_kept",
         "scan.all_partitions",
@@ -490,6 +494,7 @@ SAID_NOTES = frozenset(
         "sense.snapshot_state",
         "point.none",
         "point.none_any",
+        "table.partition_part",  # a part of a figure another path read, refused
     }
 )
 

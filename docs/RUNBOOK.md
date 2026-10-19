@@ -342,7 +342,7 @@ push가 기다리기에는 긴 두 게이트를 GitLab의 예약 파이프라인
   | `mutation: [resolve,resolve_tables]` | resolve(실측), resolve_tables | 8.5 h | 약 8.5시간 |
   | `mutation: [lower_nodes]` | lower_nodes | 7.8 h | 약 8시간 |
   | `mutation: [render,lower_calendar]` | render(실측), lower_calendar | 7.8 h | 약 8시간 |
-  | `mutation: [lower,…]` | 나머지 15개 | 7.1 h | 약 7시간 |
+  | `mutation: [lower,…]` | 나머지 16개 | 7.1 h | 약 7시간 |
 
   - job 시간 상한은 oracle 4h, mutation 16h다(`timeout`). job의 상한은 프로젝트 상한보다 길 수 있지만 러너의 상한은 넘지 못한다. 첫 밤에 job 페이지의 Timeout이 "(from runner)"로 이보다 짧게 나오면 러너가 job을 자른다. 한 모듈은 한 묶음 안에서만 잴 수 있어(점수가 모듈별이다) 묶음을 더 쪼개도 resolve_fields·single 한 job은 줄지 않는다. 그때는 더 큰 러너(태그)를 받거나, 상한 안에 드는 묶음만 밤마다 돌리고 큰 둘은 주말에 돌린다(사용자 결정).
   - 하룻밤에 러너 시간 약 70시간을 쓴다(7개 job, 2 vCPU 가정). 공유 러너의 동시 실행 수가 작으면 job이 줄을 서서 다음 날까지 이어진다.

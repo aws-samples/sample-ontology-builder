@@ -1262,6 +1262,27 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
                 "fallthrough": [*given.fallthrough, unpicked],
             }
         )
+    if said is not None and said.code == "table.partition_part":
+        # One part of a population a person confirmed is in parts, for a question naming
+        # none: not the figure asked (alike_tables.family_gate), kept as a fall-through.
+        part = Fallthrough(
+            engine=given.engine, kind="family.partial", reason=said.text, sql=given.sql
+        )
+        return given.model_copy(
+            update={
+                "status": "not_answerable",
+                "message": said.text,
+                "sql": "",
+                "sql_pretty": "",
+                "source": "",
+                "columns": [],
+                "column_types": [],
+                "rows": [],
+                "notes": [],
+                "read": None,
+                "fallthrough": [*given.fallthrough, part],
+            }
+        )
     # The figure's other definition, when it has one (query/definition_notes.py).
     defined = definition_notes(
         snapshot,
