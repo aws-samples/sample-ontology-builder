@@ -13,6 +13,7 @@ members = [
     "knoria-api",
     "knoria-application",
     "knoria-core",
+    "knoria-evaluation-worker",
     "knoria-evaluator",
     "knoria-mcp",
     "knoria-mcp-contract",
@@ -992,6 +993,29 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [{ name = "moto", extras = ["glue", "sts"], specifier = ">=5.2.3" }]
+
+[[package]]
+name = "knoria-evaluation-worker"
+version = "0.1.0"
+source = { editable = "packages/apps/evaluation-worker" }
+dependencies = [
+    { name = "knoria-adapters" },
+    { name = "knoria-api" },
+    { name = "knoria-application" },
+    { name = "knoria-core" },
+    { name = "knoria-mcp-contract" },
+    { name = "knoria-worker" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "knoria-adapters", editable = "packages/adapters" },
+    { name = "knoria-api", editable = "packages/apps/api" },
+    { name = "knoria-application", editable = "packages/application" },
+    { name = "knoria-core", editable = "packages/core" },
+    { name = "knoria-mcp-contract", editable = "packages/mcp_contract" },
+    { name = "knoria-worker", editable = "packages/apps/worker" },
+]
 
 [[package]]
 name = "knoria-evaluator"

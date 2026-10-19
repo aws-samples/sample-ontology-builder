@@ -432,6 +432,39 @@ def grade_reference(client: Recorder, model: str) -> tuple[float, str]:
     )
 
 
+def evaluation_agent_turn(client: Any, model: str) -> Any:
+    """A reference evaluation's agent-path call (knoria_api.evaluation_agent): the agent's
+    complete response through the run's deadline/cancellation client and its counter
+    (Counted, said once as evaluation), the cost not said by the agent model itself."""
+    from adapters.models.agent_chat import ClaudeAgentModel
+    from application.documents.counted_client import Counted
+
+    store = InMemoryEvaluationRepository()
+    run = EvaluationRun(
+        id="smoke-agent-run",
+        project_id="smoke",
+        requested_by="smoke",
+        created_at=datetime.now(UTC),
+        base_version=1,
+        model_id=model,
+        candidate_model_id=model,
+        cases=[],
+        today=TODAY,
+    )
+    store.create_run(run)
+    store.claim_run(run.project_id, run.id)
+    claimed = store.get_run(run.project_id, run.id)
+    assert claimed is not None
+    control = EvaluationControl(store, claimed, lambda: 120, lambda _: True)
+    counted = Counted(control.client(lambda: client)(), lambda _response, _model: None)
+    asked = "자료에서 등록 전에 필요한 조건을 찾아 줘."
+    return asyncio.run(
+        ClaudeAgentModel((model,), client=counted, engine=None).complete(
+            model, [{"role": "user", "content": [{"text": asked}]}], agent_tools(), 512
+        )
+    )
+
+
 def translation_round(client: Any, model_id: str) -> Any:
     """One round of the translation job (application.knowledge.translation) over the smoke's
     knowledge in every language, its batches asked of `client` as the worker asks them."""
@@ -532,10 +565,7 @@ def agent_streamed_in(language: ResponseLanguage) -> Callable[[Any, str], Any]:
         async def text_seen(_: str) -> None:
             pass
 
-        model = cast(
-            StreamingClaudeAgentModel,
-            StreamingClaudeAgentModel((model_id,), client=client).with_language(language),
-        )
+        model = StreamingClaudeAgentModel((model_id,), client=client).with_language(language)
         return asyncio.run(
             model.stream(
                 model_id,
@@ -992,6 +1022,7 @@ def paths(model: str) -> list[Path]:
             tool=False,
         ),
         Path("document_pipeline.read", read_page, text, tool=False),
+        Path("evaluation.agent_turn", evaluation_agent_turn, agent_tool_input),
         Path(
             "evaluation.grader",
             grade_reference,

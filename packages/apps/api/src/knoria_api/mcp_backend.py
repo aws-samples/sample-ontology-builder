@@ -23,6 +23,7 @@ from application.documents.document_search import DocumentSearch
 from application.documents.document_vectors import VectorIndex
 from application.projects.source_store import InMemorySourceRepository
 from application.questions.question_runner import QuestionRunner
+from application.questions.question_starters import QuestionStarter
 from application.refusals import Refused
 from application.settings import Settings, get_settings
 from core.source_context.model import ContextError
@@ -40,7 +41,8 @@ def unavailable(*args: Any, **kwargs: Any) -> NoReturn:
     raise RuntimeError("MCP delegates answering to the question worker.")
 
 
-def backend(settings: Settings | None = None) -> FastAPI:
+def backend(settings: Settings | None = None, *, starter: QuestionStarter | None = None) -> FastAPI:
+    """`starter`: how its questions are answered; None: the question worker's Lambda."""
     settings = settings or get_settings()
     if not all(
         (
@@ -48,7 +50,7 @@ def backend(settings: Settings | None = None) -> FastAPI:
             settings.artifact_bucket,
             settings.document_bucket,
             settings.document_vector_index_arn,
-            settings.question_function_name,
+            settings.question_function_name or starter,
         )
     ):
         raise ValueError("Remote MCP requires deployed stores and the question worker.")
@@ -88,7 +90,7 @@ def backend(settings: Settings | None = None) -> FastAPI:
     from adapters.persistence.project_graph_runtime import attach as attach_project_graph
 
     attach_project_graph(app, settings, writable=False)
-    app.state.question_starter = LambdaQuestionStarter(settings.question_function_name)
+    app.state.question_starter = starter or LambdaQuestionStarter(settings.question_function_name)
     # The shared intake routes use only the runner's model selection. Every answer is
     # a durable worker job; accidental local answering must fail before doing work.
     app.state.question_runner = QuestionRunner(

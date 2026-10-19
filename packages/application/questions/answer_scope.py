@@ -468,6 +468,7 @@ COMPUTED_NOTES = frozenset(
         "answer.catalog_trimmed",
         "answer.truncated",
         "answer.truncated_newest",
+        "documents.evidence_partial",
     }
 )
 SAID_NOTES = frozenset(

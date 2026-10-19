@@ -3511,6 +3511,45 @@ def test_a_retried_reading_says_why_in_words_never_the_model_s_output():
     assert len(plain("가" * 900)) == 500
 
 
+def test_a_selection_mismatch_refusal_is_not_kept_on_a_later_reading_that_runs():
+    from core.query.retry_policy import SelectionMismatch
+
+    first = by_country().model_dump(mode="json")
+    # Another reading: its SQL differs, so it is run rather than skipped as the same.
+    second = by_country(top=Top(n=3)).model_dump(mode="json")
+
+    def reads(*specs):
+        answers = list(specs)
+
+        class Sequence(FakeModel):
+            def converse(self, **request):
+                self.spec = answers.pop(0) if len(answers) > 1 else answers[0]
+                return super().converse(**request)
+
+        return Sequence(specs[0])
+
+    ran = []
+
+    def mismatched_once(table, sql, *checked):
+        ran.append(sql)
+        if len(ran) == 1:
+            raise SelectionMismatch()
+        return result_rows()
+
+    result = ask(reads(first, second), mismatched_once)
+    assert len(ran) == 2 and ran[0] != ran[1]
+    assert result.status == "answered" and result.refusal is None
+    assert "answer.retried_run" in [n.code for n in result.notes]
+
+    def mismatched(table, sql, *checked):
+        raise SelectionMismatch()
+
+    # No later reading runs: the mismatch is still why it was not answered.
+    refused = ask(reads(first, second), mismatched)
+    assert refused.status != "answered"
+    assert refused.refusal == Refusal(code=SelectionMismatch.code)
+
+
 def test_an_answer_out_of_shape_is_said_by_its_fields_not_its_values():
     from core.query.intent import IntentError, to_spec
 

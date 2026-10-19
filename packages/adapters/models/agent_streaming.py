@@ -10,6 +10,7 @@ from adapters.models.agent_chat import ClaudeAgentModel
 from application.questions.agent_loop import SYSTEM, ModelReply
 from application.questions.cost_metrics import spent
 from core.bedrock import tokens_of, usd
+from core.response_language import ResponseLanguage, StreamingResponseLanguageClient
 
 RUNS_AS = {"StreamingClaudeAgentModel": ("answerer",)}
 
@@ -78,6 +79,14 @@ class ResponseBlocks:
 
 
 class StreamingClaudeAgentModel(ClaudeAgentModel):
+    def with_language(self, language: ResponseLanguage) -> StreamingClaudeAgentModel:
+        # The streaming operation is the answerer's alone (complete responses: Converse).
+        return type(self)(
+            self.allowed,
+            client=StreamingResponseLanguageClient(self.client, language),
+            engine=self.engine,
+        )
+
     async def stream(
         self,
         model_id: str,

@@ -18456,6 +18456,23 @@
       ],
       "title": "Evidence Mode",
       "default": "none"
+     },
+     "answer_path": {
+      "type": "string",
+      "enum": [
+       "engine",
+       "agent"
+      ],
+      "title": "Answer Path",
+      "default": "engine"
+     },
+     "documents": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Documents",
+      "default": []
      }
     },
     "type": "object",
