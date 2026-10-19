@@ -4,6 +4,8 @@ them, and the knowledge sent holds those tables alone."""
 import sys
 from pathlib import Path
 
+import pytest
+
 from core.knowledge.model import CodeDomain, MetricKnowledge, TermKnowledge, TermRef
 from core.query.linking import Bm25, documents, expanded, restricted, tokens
 
@@ -137,3 +139,20 @@ def test_the_model_picks_among_the_tables_offered_and_nothing_else():
     picked, _ = pick_tables("접속 수", KNOWLEDGE, model, "m", among=["dw.sales"])
     assert picked == ["dw.sales"]
     assert "dw.events" not in model.calls[1]["system"][1]["text"]
+
+
+@pytest.mark.parametrize(
+    ("word", "question", "said"),
+    [
+        ("KE", "ke 라이선스 잔여 수량", True),
+        ("KE", "KE 라이선스", True),
+        ("KE", "make a list of licenses", False),  # inside another word
+        ("KC", "kc에 속한 단말", True),  # Hangul right after: a word of its own
+        ("우리 회사", "우리 회사 단말 수", True),
+        ("Knox E-FOTA", "knox e-fota 캠페인", True),
+    ],
+)
+def test_a_short_term_word_links_only_as_a_word_of_its_own(word, question, said):
+    from core.query.linking import said as says
+
+    assert says(word, question.lower()) is said

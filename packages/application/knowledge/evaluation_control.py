@@ -44,7 +44,8 @@ class PrivateArtifacts:
         return self.local[key] if key in self.local else self.source.get_json(key)
 
     def put_json(self, key: str, body: str) -> None:
-        if not key.endswith("/newest.json"):
+        # The newest-data measurement, and a private question's timings (execution_trace).
+        if not key.endswith("/newest.json") and "/traces/" not in key:
             raise RuntimeError("평가는 운영 산출물을 저장하지 않습니다.")
         self.local[key] = body
 
@@ -65,6 +66,9 @@ class EvaluationControl:
         self._lock = threading.RLock()
         self._checked_at = -1.0
         self._stopped = False
+        # Whether a query was refused for the run's spent budget: a refusal an answer's
+        # own run caught (an agent's data question ends cancelled) still ends the run.
+        self.exhausted = False
         self.stop = Stop(run.project_id, run.id, self.stopped)
         self.diagnostic_cleanup: Callable[[str], object] | None = None
 
@@ -73,6 +77,7 @@ class EvaluationControl:
         price = price_of(model)
         if price is None:
             if self.run.max_model_micros is not None:
+                self.exhausted = True
                 raise BudgetExhausted()
             return 0, model, False
         blocks = [
@@ -94,6 +99,7 @@ class EvaluationControl:
                 + self.run.model_unknown_micros
             )
             if self.run.max_model_micros is not None and used + bound > self.run.max_model_micros:
+                self.exhausted = True
                 raise BudgetExhausted()
             self.run.model_reserved_micros += bound
             self.store.budget(self.run)
@@ -170,6 +176,7 @@ class EvaluationControl:
             self.check()
             left = self.run.max_scan_bytes - self.run.scanned_bytes - self.run.unknown_bytes
             if left <= 0:
+                self.exhausted = True
                 raise BudgetExhausted()
             cap = min(left, asked) if asked is not None else left
             query_cap = self.run.runtime.get("scan_limit_bytes")

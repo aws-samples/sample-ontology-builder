@@ -10,14 +10,20 @@ from application.questions.agent_loop import SYSTEM, ModelReply
 from application.questions.cost_metrics import spent
 from application.questions.question_models import claude_only
 from core.bedrock import tokens_of, usd
-from core.response_language import ResponseLanguage, StreamingResponseLanguageClient
+from core.response_language import ResponseLanguage, ResponseLanguageClient
 
-RUNS_AS = {"ClaudeAgentModel": ("answerer",)}
+# The worker: a registered evaluation's agent-path answers (knoria_api.evaluation_agent).
+RUNS_AS = {"ClaudeAgentModel": ("answerer", "worker")}
 
 
 class ClaudeAgentModel:
-    def __init__(self, allowed: tuple[str, ...], client: Any = None) -> None:
+    def __init__(
+        self, allowed: tuple[str, ...], client: Any = None, *, engine: str | None = "agent_chat"
+    ) -> None:
         self.allowed = claude_only(allowed)
+        # What its calls' cost is said under (cost_metrics); None: its client's owner says
+        # it (an evaluation answer counts every call of the answer, said once).
+        self.engine = engine
         self.client = client or model_client(
             Config(
                 connect_timeout=5,
@@ -29,7 +35,7 @@ class ClaudeAgentModel:
 
     def with_language(self, language: ResponseLanguage) -> ClaudeAgentModel:
         return type(self)(
-            self.allowed, client=StreamingResponseLanguageClient(self.client, language)
+            self.allowed, client=ResponseLanguageClient(self.client, language), engine=self.engine
         )
 
     async def complete(
@@ -52,7 +58,8 @@ class ClaudeAgentModel:
             },
         )
         tokens = tokens_of(response.get("usage", {}))
-        spent(tokens, model_id, "agent_chat")
+        if self.engine is not None:
+            spent(tokens, model_id, self.engine)
         return ModelReply(
             content=response["output"]["message"]["content"],
             input_tokens=tokens["input"] + tokens["cached"] + tokens["written"],

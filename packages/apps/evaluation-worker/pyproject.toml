@@ -1,0 +1,25 @@
+[project]
+name = "knoria-evaluation-worker"
+version = "0.1.0"
+description = "Knoria's registered-evaluation Lambda: the worker's evaluation entry, its cases answered through the first-screen agent where the deployment answers so"
+requires-python = ">=3.14"
+dependencies = [
+    "knoria-adapters",
+    "knoria-api",
+    "knoria-application",
+    "knoria-core",
+    "knoria-mcp-contract",
+    "knoria-worker",
+]
+
+[tool.uv.sources]
+knoria-adapters = { workspace = true }
+knoria-api = { workspace = true }
+knoria-application = { workspace = true }
+knoria-core = { workspace = true }
+knoria-mcp-contract = { workspace = true }
+knoria-worker = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.12.0,<0.13.0"]
+build-backend = "uv_build"

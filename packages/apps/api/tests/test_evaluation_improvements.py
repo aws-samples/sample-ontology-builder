@@ -336,6 +336,7 @@ def test_live_data_and_mutated_quote_cannot_start_validation(app, client, as_use
     "race",
     [
         "none",
+        "agent_path",
         "case",
         "evaluation",
         "proposal",
@@ -351,6 +352,11 @@ def test_exact_frozen_validation_applies_once_and_preserves_document_evidence(
     app, client, as_user, workbench, monkeypatch, race
 ):
     project, root, _, _ = workbench
+    if race == "agent_path":
+        app.state.agent_chat = True
+        app.state.connection_settings = app.state.connection_settings.model_copy(
+            update={"agent_chat": True}
+        )
     for source in app.state.sources.list(project):
         source.kind = "warehouse_copy"
         source.config = WarehouseCopyConfig(import_id="frozen", glue_database="kcopy_fixture")
@@ -429,7 +435,7 @@ def test_exact_frozen_validation_applies_once_and_preserves_document_evidence(
     }
     active_before = app.state.knowledge.active(project).version
     original_pointer = app.state.knowledge.pointer
-    if race != "none":
+    if race not in {"none", "agent_path"}:
         activate = app.state.knowledge.activate
 
         def changed(version, replaces):
@@ -492,7 +498,7 @@ def test_exact_frozen_validation_applies_once_and_preserves_document_evidence(
     applied = client.post(
         root + f"/proposals/{created['id']}/apply", headers=as_user("alice"), json=body
     )
-    if race != "none":
+    if race not in {"none", "agent_path"}:
         assert applied.status_code == 409, applied.text
         assert app.state.knowledge.active(project).version == active_before
         assert app.state.knowledge_changes.pending(project) == []

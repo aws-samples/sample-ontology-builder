@@ -1,6 +1,7 @@
 """Calling our own Lambda functions: waiting for what they return, or only starting them."""
 
 import json
+import threading
 from typing import Any
 
 import boto3
@@ -12,6 +13,9 @@ RUNS_AS = {
     "call": ("api", "worker"),
     "start": ("api", "worker"),
 }
+# Calls made together (the evidence reads) make their clients one at a time: boto3's
+# default session is not safe to make clients from in several threads at once.
+_making = threading.Lock()
 
 
 def call(function_name: str, payload: dict[str, Any], *, read_timeout: int = 120) -> Any:
@@ -20,9 +24,9 @@ def call(function_name: str, payload: dict[str, Any], *, read_timeout: int = 120
     Not retried: what our functions do on a call (a query, a capture) is not repeated
     unasked."""
     config = Config(read_timeout=read_timeout, retries={"total_max_attempts": 1})
-    response = boto3.client("lambda", config=config).invoke(
-        FunctionName=function_name, Payload=json.dumps(payload).encode()
-    )
+    with _making:
+        client = boto3.client("lambda", config=config)
+    response = client.invoke(FunctionName=function_name, Payload=json.dumps(payload).encode())
     body = json.loads(response["Payload"].read())
     if response.get("FunctionError"):
         message = body.get("errorMessage", body) if isinstance(body, dict) else body

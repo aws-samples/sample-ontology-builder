@@ -193,7 +193,14 @@ def diagnose(
             except ValueError, KeyError:
                 data = {}
             if data.get("trace"):
-                costs["known"].append({"case_id": case.id, "side": side, "trace": data["trace"]})
+                costs["known"].append(
+                    {
+                        "case_id": case.id,
+                        "side": side,
+                        "trace": data["trace"],
+                        "child_traces": data.get("child_traces", []),
+                    }
+                )
             else:
                 costs["missing"].append({"case_id": case.id, "side": side})
     costs["scan_bytes"] = run.scanned_bytes

@@ -29,6 +29,7 @@ from knoria_api.evaluation_improvement_sources import candidates, current_candid
 from knoria_api.evaluation_review import EvaluationReceipt, checked_evaluation
 from knoria_api.evaluations import (
     StartEvaluation,
+    current_path,
     dispatch,
     required_run,
     start_run,
@@ -481,7 +482,9 @@ def verification(
     if (
         run.fingerprint
         != execution_config(
-            request.app.state.question_runner, request.app.state.connection_settings
+            request.app.state.question_runner,
+            request.app.state.connection_settings,
+            current_path(request, project_id, run.requested_by),
         )[0]
     ):
         blockers.append("execution_config_changed")

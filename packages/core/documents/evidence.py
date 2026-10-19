@@ -8,12 +8,13 @@ query is fixed; only the IRIs and words it asks about are filled in.
 """
 
 import re
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import unquote
 
 from pydantic import BaseModel
 from rdflib import Literal
 
+from core.documents.model import Document
 from core.knowledge.concepts import entity_iri
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.spec import QuerySpec
@@ -21,6 +22,12 @@ from core.query.spec import QuerySpec
 MOST = 8
 # What is said about an answer's instances in other words: a few, after the rest.
 ASIDE = 3
+# Graphs read for an answer's instances: the documents whose analysis names the most
+# instances of their concepts (Document.concepts), no more than these.
+CANDIDATES = 24
+# Graphs one read asks of at once: a read of every document's graph in one query is
+# evaluated graph by graph and outlasts its timeout on a project of hundreds.
+CHUNK = 50
 # An IRI we made: nothing in it that could close the <...> it is written in.
 _IRI = re.compile(r"^urn:knoria:[^\s<>\"{}|\\^`]+$")
 
@@ -37,6 +44,29 @@ class DocumentEvidence(BaseModel):
     about: str = ""
 
 
+class EvidenceRead(BaseModel):
+    """What was read, and whether some of the graphs asked were not (a read that failed or
+    timed out): the answer then says its evidence may be partial."""
+
+    found: list[DocumentEvidence] = []
+    partial: bool = False
+
+
+class Asked(NamedTuple):
+    # The instances' IRIs, the words, and the concepts the instances are of.
+    entities: list[str]
+    words: list[str]
+    concepts: list[str]
+
+
+class EvidenceRequest(NamedTuple):
+    """One read of the graph reader: its graphs, and the instances or words asked."""
+
+    graphs: list[str]
+    entities: list[str]
+    words: list[str]
+
+
 def graph_name(project_id: str, name: str) -> str:
     return f"urn:knoria:{project_id}:graph/{name}"
 
@@ -45,9 +75,10 @@ def document_graph_name(project_id: str, document_id: str, version: int) -> str:
     return graph_name(project_id, f"document/{document_id}/v{version:04d}")
 
 
-def asked_about(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[list[str], list[str]]:
-    """(instance IRIs, words) an answer is about: the values its conditions pick on a
-    column that holds a concept's key, and the metrics and terms it used."""
+def asked_about(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Asked:
+    """The instance IRIs and words an answer is about: the values its conditions pick on a
+    column that holds a concept's key, and the metrics and terms it used; with the
+    concepts of those instances."""
     keyed = {
         (binding.table, binding.columns[0]): (concept.name, binding.identity_scope)
         for concept in snapshot.concepts
@@ -56,15 +87,16 @@ def asked_about(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[list[str]
         if binding.aligned and len(binding.columns) == 1
     }
     entities: list[str] = []
+    concepts: list[str] = []
     for condition in spec.filters:
         binding = keyed.get((condition.table, condition.column))
         if binding is None or condition.op not in {"=", "in"}:
             continue
         concept, scope = binding
         values = condition.value if isinstance(condition.value, list) else [condition.value]
-        entities += [
-            entity_iri(snapshot.project_id, concept, [v], scope=scope) for v in values if v
-        ]
+        picked = [entity_iri(snapshot.project_id, concept, [v], scope=scope) for v in values if v]
+        entities += picked
+        concepts += [concept] if picked else []
     metrics = {m.id: m for m in snapshot.metrics}
     words: list[str] = []
     for measure in spec.measures:
@@ -72,7 +104,38 @@ def asked_about(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[list[str]
         words += [measure.label, *([metric.label, *metric.synonyms] if metric else [])]
     words += spec.used_terms
     unique = list(dict.fromkeys(w.strip() for w in words if w and w.strip()))
-    return list(dict.fromkeys(entities)), unique
+    return Asked(list(dict.fromkeys(entities)), unique, list(dict.fromkeys(concepts)))
+
+
+def evidence_requests(
+    project_id: str, documents: list[Document], asked: Asked
+) -> list[EvidenceRequest]:
+    """The reads an answer's evidence takes, each of a bounded number of graphs.
+
+    An instance is only said about where a document's analysis named an instance of its
+    concept (an entity linked to the instance's IRI is of that concept, resolve.link):
+    the documents' concept index (Document.concepts) picks those, the ones naming the
+    most such instances first, at most CANDIDATES. No index says which document defines
+    a word, so the words are asked of every analysed document's graph, CHUNK at a time."""
+    analysed = sorted((d for d in documents if d.analysis_version is not None), key=lambda d: d.id)
+
+    def named(document: Document) -> str:
+        return document_graph_name(project_id, document.id, document.analysis_version or 0)
+
+    requests: list[EvidenceRequest] = []
+    if asked.entities:
+        counted = [(sum(d.concepts.get(c, 0) for c in asked.concepts), d) for d in analysed]
+        ranked = sorted((pair for pair in counted if pair[0] > 0), key=lambda p: -p[0])
+        candidates = [named(d) for _, d in ranked[:CANDIDATES]]
+        if candidates:
+            requests.append(EvidenceRequest(candidates, asked.entities, []))
+    if asked.words:
+        graphs = [named(d) for d in analysed]
+        requests += [
+            EvidenceRequest(graphs[at : at + CHUNK], [], asked.words)
+            for at in range(0, len(graphs), CHUNK)
+        ]
+    return requests
 
 
 def evidence_sparql(graphs: list[str], entities: list[str], words: list[str]) -> str:
@@ -82,26 +145,29 @@ def evidence_sparql(graphs: list[str], entities: list[str], words: list[str]) ->
             raise ValueError(f"not an IRI of ours: {iri!r}")
     about = " ".join(f"<{e}>" for e in entities)
     terms = " ".join(Literal(w).n3() for w in words)
+    # The selective patterns first (the instances and words asked, then the statements
+    # naming them), and the graphs they may be in last: a statement is found by what it
+    # names, not by reading each graph in turn.
     ways = []
     if about:
         ways.append(
-            f"{{ ?node kn:about ?entity . VALUES ?entity {{ {about} }} BIND(?entity AS ?of) }}"
+            f"{{ VALUES ?entity {{ {about} }} ?node kn:about ?entity . BIND(?entity AS ?of) }}"
         )
     if terms:
-        ways.append(f"{{ ?node kn:term ?word . VALUES ?word {{ {terms} }} BIND(?word AS ?of) }}")
+        ways.append(f"{{ VALUES ?word {{ {terms} }} ?node kn:term ?word . BIND(?word AS ?of) }}")
     if not ways or not graphs:
         return ""
     return f"""PREFIX kn: <urn:knoria:vocab#>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 SELECT ?doc ?name ?kind ?text ?quote ?segment ?of ?label WHERE {{
-  VALUES ?g {{ {" ".join(f"<{g}>" for g in graphs)} }}
   GRAPH ?g {{
-    ?node a kn:Statement ; kn:kind ?kind ; rdfs:comment ?text ; kn:inDocument ?doc .
     {" UNION ".join(ways)}
+    ?node a kn:Statement ; kn:kind ?kind ; rdfs:comment ?text ; kn:inDocument ?doc .
     OPTIONAL {{ ?of rdfs:label ?label }}
     ?doc rdfs:label ?name .
     ?node kn:evidence ?at . ?at kn:quote ?quote ; kn:segment ?seg . ?seg kn:index ?segment .
   }}
+  VALUES ?g {{ {" ".join(f"<{g}>" for g in graphs)} }}
 }} LIMIT {MOST * 4}"""
 
 

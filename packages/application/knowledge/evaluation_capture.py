@@ -6,6 +6,7 @@ import logging
 from collections.abc import Callable
 from contextlib import suppress
 from contextvars import ContextVar
+from dataclasses import replace
 from functools import wraps
 from typing import Any
 
@@ -17,6 +18,24 @@ from core.query.execution_trace import Trace, fingerprint, span, tracing
 
 log = logging.getLogger(__name__)
 _answers: ContextVar[list[dict[str, Any]] | None] = ContextVar("evaluation_actuals", default=None)
+_traces: ContextVar[list[dict[str, Any]] | None] = ContextVar(
+    "evaluation_child_traces", default=None
+)
+
+
+def record_child_trace(trace: Trace | dict[str, Any]) -> None:
+    traces = _traces.get()
+    if traces is not None:
+        traces.append(trace.payload() if isinstance(trace, Trace) else trace)
+
+
+class CaseArtifacts(PrivateArtifacts):
+    """Keep this case's nested question traces with its diagnostic evidence."""
+
+    def put_json(self, key: str, body: str) -> None:
+        super().put_json(key, body)
+        if "/traces/" in key:
+            record_child_trace(json.loads(body))
 
 
 def record_actual(answer: Answer) -> None:
@@ -47,6 +66,8 @@ def capture_case[**P, R](function: Callable[P, R]) -> Callable[P, R]:
             }
         )
         token = _answers.set([])
+        trace_token = _traces.set([])
+        bound.arguments["runner"] = replace(runner, artifacts=CaseArtifacts(runner.artifacts))
         artifacts = runner.artifacts
         while isinstance(artifacts, PrivateArtifacts):
             artifacts = artifacts.source
@@ -61,7 +82,7 @@ def capture_case[**P, R](function: Callable[P, R]) -> Callable[P, R]:
         before = data_basis()
         try:
             with tracing(trace), using_budget(bound.arguments["control"]):
-                result = function(*args, **kwargs)
+                result = function(*bound.args, **bound.kwargs)
             after = data_basis()
             basis = {
                 key: before.get(key) if before.get(key) == after.get(key) else None
@@ -81,6 +102,7 @@ def capture_case[**P, R](function: Callable[P, R]) -> Callable[P, R]:
                 "data_basis": basis,
                 "answers": _answers.get(),
                 "trace": trace.payload(),
+                "child_traces": _traces.get(),
                 "full_result_preserved": False,  # Answer itself can have a display row cap.
             }
             ref = (
@@ -103,5 +125,6 @@ def capture_case[**P, R](function: Callable[P, R]) -> Callable[P, R]:
             return result
         finally:
             _answers.reset(token)
+            _traces.reset(trace_token)
 
     return run

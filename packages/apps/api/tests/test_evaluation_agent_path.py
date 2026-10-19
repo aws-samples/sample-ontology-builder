@@ -1,0 +1,444 @@
+"""A reference evaluation answered as a person's question is, where the deployment answers
+through the first-screen agent: the same loop, prompts and MCP tools, privately."""
+
+import json
+from datetime import UTC, datetime
+
+import pytest
+
+from adapters.execution.evaluations import execution_config
+from adapters.models.observed import ObservedClient
+from application.documents.document_store import save_segment
+from application.knowledge.evaluation_diagnostics import checked_artifact
+from application.projects.access import Role
+from application.questions.question_runner import QuestionRunner
+from core.analysis.athena import QueryResult
+from core.documents.model import Document, Segment
+from core.model_budget import has_budget
+from core.query.answer import Answer
+
+CONFIG = {
+    "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
+    "region": "ap-northeast-2",
+    "databases": ["game_dw"],
+    "output_location": "s3://results/athena/",
+}
+PRECONDITION = "A license must be issued before a device is enrolled."
+
+
+def case(question, checks):
+    return {"title": question[:40], "question": question, "suite": "agent", "checks": checks}
+
+
+class Routed:
+    """The Bedrock client an evaluation's answer calls: the agent's requests (those that
+    offer compose_answer) answered from `script`, every other (the engine's, a grade's)
+    by `engine`."""
+
+    def __init__(self, engine, *script):
+        self.engine, self.script = engine, list(script)
+        self.agent_requests: list[dict] = []
+
+    def converse(self, **request):
+        names = {t["toolSpec"]["name"] for t in request.get("toolConfig", {}).get("tools", [])}
+        if "compose_answer" not in names:
+            return self.engine.converse(**request)
+        self.agent_requests.append(json.loads(json.dumps(request, default=str)))
+        content = self.script.pop(0)
+        return {
+            "output": {"message": {"role": "assistant", "content": content}},
+            "usage": {"inputTokens": 10, "outputTokens": 5},
+            "stopReason": "tool_use" if any("toolUse" in b for b in content) else "end_turn",
+        }
+
+
+def tool(name, arguments, id="call-1"):
+    return [{"toolUse": {"toolUseId": id, "name": name, "input": arguments}}]
+
+
+def text(words):
+    return [{"text": words}]
+
+
+@pytest.fixture
+def project(client, as_user, app):
+    id = client.post("/projects", json={"name": "evaluation"}, headers=as_user("alice")).json()[
+        "id"
+    ]
+    client.post(
+        f"/projects/{id}/sources", json={"name": "DW", "config": CONFIG}, headers=as_user("alice")
+    )
+    app.state.projects.add_member(id, "viewer", Role.VIEWER)
+    return id
+
+
+@pytest.fixture
+def agent_chat(app):
+    """The deployment answers its users through the agent (KNORIA_AGENT_CHAT=1)."""
+    app.state.agent_chat = True
+    app.state.connection_settings = app.state.connection_settings.model_copy(
+        update={"agent_chat": True}
+    )
+
+
+@pytest.fixture
+def counted(monkeypatch):
+    from application.questions import cost_metrics
+
+    said = []
+    monkeypatch.setattr(cost_metrics, "spent", lambda tokens, model_id, engine: said.append(engine))
+    return said
+
+
+@pytest.fixture
+def document(app, project):
+    found = Document(
+        id="document-policy",
+        project_id=project,
+        name="policy.txt",
+        media_type="text/plain",
+        uploaded_by="alice",
+        uploaded_at=datetime.now(UTC),
+        status="analyzed",
+        segments=1,
+    )
+    app.state.documents.put(found)
+    save_segment(
+        app.state.document_files,
+        project,
+        found.id,
+        Segment(index=0, kind="page", page=1, text=PRECONDITION),
+    )
+    return found
+
+
+def counting(answers):
+    """QuestionRunner.ask as an engine answering a count, each call recorded."""
+
+    def ask(self, project_id, text, snapshot, *args, **kwargs):
+        answers.append({"runner": self, "text": text, **kwargs})
+        return Answer(
+            question=text,
+            status="answered",
+            engine="queryspec",
+            knowledge_version=snapshot.version,
+            columns=["count"],
+            rows=[["2"]],
+        )
+
+    return ask
+
+
+def start(client, as_user, project, cases, **body):
+    base = f"/projects/{project}/evaluations"
+    ids = [
+        client.post(f"{base}/cases", json=c, headers=as_user("alice")).json()["id"] for c in cases
+    ]
+    response = client.post(f"{base}/runs", json={"case_ids": ids, **body}, headers=as_user("alice"))
+    assert response.status_code == 202, response.text
+    return client.get(f"{base}/runs/{response.json()['id']}", headers=as_user("alice")).json()
+
+
+def operational_writes(app, project):
+    """What a person's question would leave: questions, turns, conversations, words."""
+    return (
+        app.state.questions.list(project, 100),
+        [t for t in app.state.agent_service.turns._items.values() if t.project_id == project],
+        app.state.conversations.of_user(project, "alice"),
+        app.state.knowledge_changes.pending(project),
+    )
+
+
+def test_a_case_needing_a_document_is_answered_from_its_evidence(
+    client, as_user, app, project, document, agent_chat, counted
+):
+    routed = Routed(
+        app.state.evaluation_model_client(),
+        tool("get_document_evidence", {"document_id": document.id, "segment_index": 0}),
+        text("The license comes first: it must be issued before enrollment."),
+    )
+    app.state.evaluation_model_client = lambda: routed
+    run = start(
+        client,
+        as_user,
+        project,
+        [
+            case(
+                "What do the documents give as the precondition for enrollment?",
+                [{"kind": "contains", "value": "license", "required": True}],
+            )
+        ],
+    )
+    assert run["status"] == "completed", run
+    assert run["runtime"]["answer_path"] == "agent"
+    [result] = run["results"]
+    before = result["before"]
+    assert before["answer_path"] == "agent"
+    assert before["verdict"] == "passed", before
+    assert before["documents"] == [document.id]
+    assert "license" in before["message"]
+    diagnostic = checked_artifact(app.state.artifacts, project, run["id"], before["diagnostic_ref"])
+    assert "license" in diagnostic["answers"][-1]["message"]
+    assert any(s["kind"] == "agent" for trace in diagnostic["child_traces"] for s in trace["spans"])
+    # The agent read the document's evidence through the shared MCP tool.
+    seen = json.dumps(routed.agent_requests[-1]["messages"], ensure_ascii=False)
+    assert PRECONDITION in seen
+    # Its model calls are said once, as the evaluation's; never as the agent chat's.
+    assert "agent_chat" not in counted and "evaluation" in counted
+    assert operational_writes(app, project) == ([], [], [], [])
+
+
+@pytest.mark.parametrize("exhaust", [False, True])
+def test_nested_agent_questions_keep_budget_context_and_diagnostic_traces(
+    client,
+    as_user,
+    app,
+    project,
+    agent_chat,
+    monkeypatch,
+    exhaust,
+):
+    calls = []
+
+    class Provider:
+        def converse(self, **request):
+            calls.append(request)
+            return {"usage": {"inputTokens": 5, "outputTokens": 2}}
+
+    def ask(self, project_id, question, snapshot, *args, **kwargs):
+        assert has_budget(), "The question worker lost the case's budget context"
+        ObservedClient(Provider()).converse(
+            modelId=self.model_id,
+            messages=[{"role": "user", "content": [{"text": "synthetic"}]}],
+            inferenceConfig={"maxTokens": 100_000_000 if exhaust else 10},
+        )
+        return Answer(
+            question=question,
+            status="answered",
+            engine="queryspec",
+            knowledge_version=snapshot.version,
+            columns=["count"],
+            rows=[["2"]],
+        )
+
+    monkeypatch.setattr(QuestionRunner, "ask", ask)
+    routed = Routed(
+        app.state.evaluation_model_client(),
+        tool("ask", {"question": "How many payments?"}),
+        text("There were 2 payments."),
+    )
+    app.state.evaluation_model_client = lambda: ObservedClient(routed)
+    run = start(
+        client,
+        as_user,
+        project,
+        [case("How many payments?", [{"kind": "number", "minimum": 2, "maximum": 2}])],
+        max_model_usd=10,
+    )
+    if exhaust:
+        assert run["status"] == "failed", run
+        assert not calls
+    else:
+        assert run["status"] == "completed", run
+        assert len(calls) == 1
+        result = run["results"][0]["before"]
+        diagnostic = checked_artifact(
+            app.state.artifacts, project, run["id"], result["diagnostic_ref"]
+        )
+        assert any(a["rows"] == [["2"]] for a in diagnostic["answers"])
+        kinds = {s["kind"] for trace in diagnostic["child_traces"] for s in trace["spans"]}
+        assert {"agent", "question", "model"} <= kinds
+    stored = app.state.evaluations.get_run(project, run["id"])
+    assert stored.model_spent_micros > 0
+    assert stored.model_reserved_micros == 0
+    assert operational_writes(app, project) == ([], [], [], [])
+
+
+def test_the_agents_ask_runs_on_the_private_runner_with_the_cases_pins(
+    client, as_user, app, project, agent_chat, monkeypatch
+):
+    answers: list[dict] = []
+    monkeypatch.setattr(QuestionRunner, "ask", counting(answers))
+    routed = Routed(
+        app.state.evaluation_model_client(),
+        tool("ask", {"question": "How many payments were there?"}),
+        text("There were 2 payments."),
+    )
+    app.state.evaluation_model_client = lambda: routed
+    run = start(
+        client,
+        as_user,
+        project,
+        [
+            case(
+                "How many payments were there?",
+                [{"kind": "number", "minimum": 2, "maximum": 2}],
+            )
+        ],
+        today="2026-08-01",
+    )
+    assert run["status"] == "completed", run
+    [result] = run["results"]
+    before = result["before"]
+    assert (before["answer_path"], before["status"], before["verdict"]) == (
+        "agent",
+        "answered",
+        "passed",
+    )
+    assert before["rows"] == [["2"]] and before["message"] == "There were 2 payments."
+    [asked] = answers
+    # The evaluation's private runner: its own questions, the run's budget-bound queries,
+    # the case's pins and day, never the operational store.
+    assert asked["runner"].questions is not app.state.questions
+    assert asked["runner"].operational is False
+    assert asked["pins"].today.isoformat() == "2026-08-01"
+    assert asked["today"].isoformat() == "2026-08-01"
+    assert operational_writes(app, project) == ([], [], [], [])
+
+
+def test_the_runs_scan_budget_still_stops_the_agents_data_questions(
+    client, as_user, app, project, agent_chat, source_queries, monkeypatch
+):
+    source_queries.result = QueryResult([], [], 100)
+
+    def ask(self, project_id, text, snapshot, *args, **kwargs):
+        # Two queries: the first spends the whole budget, the second may not begin.
+        for _ in range(2):
+            self.query_factory(object(), lambda _bytes: None)("select 1")
+        raise AssertionError("the second query ran past the budget")
+
+    monkeypatch.setattr(QuestionRunner, "ask", ask)
+    source_queries.sql.clear()
+    routed = Routed(
+        app.state.evaluation_model_client(),
+        tool("ask", {"question": "How many payments were there?"}),
+        text("unused"),
+    )
+    app.state.evaluation_model_client = lambda: routed
+    run = start(
+        client,
+        as_user,
+        project,
+        [case("How many payments were there?", [{"kind": "number", "minimum": 2}])],
+        max_scan_bytes=50,
+    )
+    assert run["status"] == "failed", run
+    assert "스캔 예산" in run["error"]
+    assert len(source_queries.sql) == 1
+    assert app.state.evaluations.get_run(project, run["id"]).scanned_bytes == 100
+    assert operational_writes(app, project) == ([], [], [], [])
+
+
+def test_the_engine_path_is_unchanged_where_the_deployment_does_not_use_the_agent(
+    client, as_user, app, project, monkeypatch
+):
+    app.state.agent_chat = False
+    app.state.document_chat = False
+    answers: list[dict] = []
+    monkeypatch.setattr(QuestionRunner, "ask", counting(answers))
+    run = start(
+        client,
+        as_user,
+        project,
+        [case("How many payments were there?", [{"kind": "number", "minimum": 2, "maximum": 2}])],
+    )
+    assert run["status"] == "completed", run
+    assert run["runtime"]["answer_path"] == "engine"
+    [result] = run["results"]
+    assert result["before"]["answer_path"] == "engine"
+    assert result["before"]["verdict"] == "passed"
+    assert result["before"]["documents"] == []
+    # Asked directly: the evaluation's runner, not a question an agent recorded.
+    [asked] = answers
+    assert type(asked["runner"]) is QuestionRunner
+
+
+def test_the_fingerprint_differs_by_path_and_a_run_is_never_answered_on_the_other(
+    client, as_user, app, project, agent_chat, monkeypatch
+):
+    from adapters.persistence import evaluation_store
+    from knoria_worker import analysis_worker
+
+    runner, settings = app.state.question_runner, app.state.connection_settings
+    assert (
+        execution_config(runner, settings, "engine")[0]
+        != execution_config(runner, settings, "agent")[0]
+    )
+    app.state.evaluation_start = lambda *_: None
+    run = start(
+        client,
+        as_user,
+        project,
+        [case("How many payments were there?", [{"kind": "number", "minimum": 2}])],
+    )
+    assert run["status"] == "queued" and run["runtime"]["answer_path"] == "agent"
+    monkeypatch.setattr(analysis_worker, "_questions", lambda: app.state.question_runner)
+    monkeypatch.setattr(analysis_worker, "DynamoProjectRepository", lambda _: app.state.projects)
+    monkeypatch.setattr(
+        analysis_worker,
+        "get_settings",
+        lambda: settings.model_copy(update={"table_name": "test", "question_function_name": ""}),
+    )
+    monkeypatch.setattr(
+        evaluation_store, "DynamoEvaluationRepository", lambda *_: app.state.evaluations
+    )
+    # A worker without the agent (the general worker's bundle) answers no agent-path run.
+    monkeypatch.setattr(analysis_worker, "_AGENT", None)
+    refused = analysis_worker._evaluate_registered({"project_id": project, "run_id": run["id"]})
+    assert "failed" in refused
+    stopped = app.state.evaluations.get_run(project, run["id"])
+    assert stopped.status != "completed" and not stopped.results
+
+
+def test_the_evaluation_worker_answers_an_agent_path_run_with_its_agent(
+    client, as_user, app, project, document, agent_chat, monkeypatch
+):
+    from adapters.persistence import evaluation_store
+    from knoria_api.evaluation_agent import EvaluationAgent
+    from knoria_worker import analysis_worker
+
+    settings = app.state.connection_settings
+    routed = Routed(
+        app.state.evaluation_model_client(),
+        tool("get_document_evidence", {"document_id": document.id, "segment_index": 0}),
+        text("The license comes first."),
+    )
+    app.state.evaluation_model_client = lambda: routed
+    app.state.evaluation_start = lambda *_: None
+    run = start(
+        client,
+        as_user,
+        project,
+        [
+            case(
+                "What do the documents give as the precondition for enrollment?",
+                [{"kind": "contains", "value": "license", "required": True}],
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        analysis_worker,
+        "_questions",
+        lambda: app.state.question_runner,
+    )
+    monkeypatch.setattr(analysis_worker, "DynamoProjectRepository", lambda _: app.state.projects)
+    monkeypatch.setattr(
+        analysis_worker,
+        "get_settings",
+        lambda: settings.model_copy(update={"table_name": "test", "question_function_name": ""}),
+    )
+    monkeypatch.setattr(
+        evaluation_store, "DynamoEvaluationRepository", lambda *_: app.state.evaluations
+    )
+    monkeypatch.setattr(
+        "adapters.models.evaluation.evaluation_client", lambda: routed, raising=True
+    )
+    monkeypatch.setattr(analysis_worker, "_AGENT", EvaluationAgent(app, settings))
+    done = analysis_worker._evaluate_registered({"project_id": project, "run_id": run["id"]})
+    assert done == {"run_id": run["id"]}
+    stored = app.state.evaluations.get_run(project, run["id"])
+    assert stored.status == "completed", stored.error
+    [result] = stored.results
+    assert result.before.answer_path == "agent" and result.before.verdict == "passed"
+    assert result.before.documents == [document.id]
+    assert operational_writes(app, project) == ([], [], [], [])
