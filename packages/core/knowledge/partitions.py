@@ -38,6 +38,7 @@ from core.knowledge.model import FamilyPartition, KnowledgeSnapshot, TableKnowle
 from core.knowledge.read_budget import ReadBudget
 from core.knowledge.row_identity import person_key, row_identity_of
 from core.query.scan_estimate import upper_bound
+from core.sources.json_files import SYSTEM
 
 ENOUGH = 30
 
@@ -82,16 +83,24 @@ def shape(table: TableKnowledge) -> tuple[object, ...]:
 
 
 def identity_key(family: list[TableKnowledge]) -> str | None:
-    """The column every member is keyed by, without its dated partition (guid of guid and
-    day); None when the members are keyed by none, by several columns or by different ones."""
-    keys = set()
+    """The column the members are measured by: a member's verified single key without its
+    dated partition (guid of guid and day) that every member has. One the most members are
+    keyed by first (members of one shape hold the same columns; an export may key one copy
+    by another of them). None when a member is keyed by none or by several columns, or the
+    only key is a column the import wrote (a flattened row's own record id is unique by
+    making: no two members can share one, so it says nothing of who their rows are)."""
+    chosen: list[str] = []
     for table in family:
         dated = set(table.temporal_partition_keys)
         kept = [k for k in table.key_columns if k not in dated]
-        if len(kept) != 1 or not table.key_verified:
+        if len(kept) != 1 or not table.key_verified or kept[0].lower() in SYSTEM:
             return None
-        keys.add(kept[0])
-    return keys.pop() if len(keys) == 1 else None
+        chosen.append(kept[0])
+    held = [{c.name for c in t.columns} for t in family]
+    common = [k for k in dict.fromkeys(chosen) if all(k in names for names in held)]
+    if not common:
+        return None
+    return max(common, key=chosen.count)
 
 
 def _member_keys(i: int, table: TableKnowledge, key: str) -> str:
