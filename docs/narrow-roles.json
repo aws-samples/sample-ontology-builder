@@ -37,7 +37,6 @@
       "adapters.persistence.knowledge_store:DynamoKnowledgeRepository": [
         "dynamodb DeleteItem",
         "dynamodb PutItem",
-        "dynamodb UpdateItem",
         "dynamodb TransactWriteItems"
       ],
       "adapters.persistence.document_store:DynamoDocumentRepository": [
@@ -126,7 +125,6 @@
       ],
       "adapters.persistence.knowledge_store:DynamoKnowledgeRepository": [
         "dynamodb DeleteItem",
-        "dynamodb UpdateItem",
         "dynamodb TransactWriteItems"
       ]
     },
@@ -253,7 +251,6 @@
       "adapters.persistence.knowledge_store:DynamoKnowledgeRepository": [
         "dynamodb DeleteItem",
         "dynamodb PutItem",
-        "dynamodb UpdateItem",
         "dynamodb TransactWriteItems"
       ],
       "adapters.persistence.document_store:DynamoDocumentRepository": [
