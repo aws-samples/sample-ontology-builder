@@ -368,7 +368,8 @@ export class AppStack extends Stack {
       role: workerRole,
       logGroup: evaluationLogs,
       timeout: Duration.minutes(15),
-      memorySize: 2048,
+      // The agent path holds a run's shared knowledge, graph and four lanes of answers.
+      memorySize: 4096,
       retryAttempts: 0,
       reservedConcurrentExecutions: 2,
     });
