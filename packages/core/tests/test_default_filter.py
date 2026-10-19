@@ -25,6 +25,7 @@ from core.query.default_filter import (
     unapplied_notes,
     with_default_filters,
 )
+from core.query.path import PathAnswer
 from core.query.plan import answer_rows, compile_plan
 from core.query.spec import Condition, Dimension, InnerQuery, Measure, QuerySpec, RowsIn
 
@@ -309,3 +310,118 @@ def test_a_metric_holding_the_column_to_values_of_its_own_names_them():
         answerable=True, measures=[Measure(metric=theirs.id, label="n")], filters=[SVC_X]
     )
     assert with_default_filters(known, asked, "svc-x 협력사 디바이스 수") == asked
+
+
+# The direct path (the model's SQL) and Ontop over the referred tables: SQL leaving the
+# default out is written again with it required, or passed on; never silently unfiltered.
+LOOSE = 'SELECT count(*) AS "n" FROM "dw"."devices" WHERE "service" = \'svc-x\''
+HELD = LOOSE + " AND \"customer_id\" = 'c-001'"
+SUMMED = (
+    'SELECT (SELECT count(*) FROM "dw"."devices") + (SELECT count(*) FROM "dw"."tickets") AS "n"'
+)
+
+
+class Writing:
+    """A model answering a spec it cannot say, then each SQL in turn (the direct path)."""
+
+    def __init__(self, *sqls: str):
+        self.sqls, self.calls = list(sqls), []
+
+    def converse(self, **request):
+        self.calls.append(request)
+        names = {t["toolSpec"]["name"] for t in request.get("toolConfig", {}).get("tools", [])}
+        if any("sql" in n for n in names) and self.sqls:
+            said = {"answerable": True, "sql": self.sqls.pop(0), "reason": ""}
+        else:
+            said = {"answerable": False, "unsupported": "재집계", "reason": "표현 못 함"}
+        return {
+            "output": {"message": {"content": [{"toolUse": {"input": said}}]}},
+            "usage": {"inputTokens": 10, "outputTokens": 5},
+        }
+
+
+def _direct(question: str, *sqls: str, known=None, ontop: PathAnswer | None = None):
+    from core.query.answer import answer
+    from core.query.direct import answer_directly
+    from core.query.path import Path as LaterPath
+
+    known = known or knowing()
+    model, ran = Writing(*sqls), []
+
+    def run_sql(table_id, sql, *checked):
+        ran.append(sql)
+        return QueryResult(["n"], [["2"]], 0)
+
+    def direct(q, seen, periods):
+        return answer_directly(q, seen, client=model, model_id="m", run_sql=run_sql, today=T)
+
+    later = [LaterPath("direct", direct)]
+    if ontop is not None:
+        later.insert(0, LaterPath("ontop", lambda *_: ontop))
+    given = answer(
+        question, known, client=model, model_id="m", run_sql=run_sql, today=T, later=later
+    )
+    return given, model, ran
+
+
+def _codes(given) -> list[str]:
+    return [n.code for n in given.notes if n.code.startswith("scope.default_filter")]
+
+
+def test_direct_sql_leaving_the_default_out_is_written_again_with_it_required():
+    from test_query import told
+
+    given, model, ran = _direct("svc-x 디바이스 수", LOOSE, HELD)
+    assert (given.status, given.engine) == ("answered", "direct"), given.message
+    assert ran == [HELD]  # the unfiltered SQL never ran
+    sent = told(model.calls[-1])
+    assert "scope.default_filter" in sent and "dw.devices.customer_id = 'c-001'" in sent
+    assert _codes(given) == ["scope.default_filter"]
+
+
+@pytest.mark.parametrize(
+    "question", ["디바이스와 티켓 수 합계", "전체 지역 디바이스와 티켓 수 합계"]
+)
+def test_direct_sql_written_unfiltered_twice_says_the_default_was_not_applied(question):
+    # The live case: each table counted and added, no customer named; "every region" is
+    # not every customer (all_scopes), the default still holds.
+    given, _, ran = _direct(question, SUMMED, SUMMED)
+    assert (given.status, given.engine) == ("answered", "direct"), given.message
+    assert ran == [SUMMED]
+    assert _codes(given) == ["scope.default_filter_unapplied"] * 2
+
+
+@pytest.mark.parametrize(
+    "question", ["c-002 고객사의 svc-x 디바이스 수", "전체 고객사 svc-x 디바이스 수"]
+)
+def test_a_named_customer_or_all_customers_leaves_direct_sql_as_written(question):
+    given, _, ran = _direct(question, LOOSE, HELD)
+    assert given.status == "answered" and ran == [LOOSE], given.message
+    assert _codes(given) == []
+
+
+def test_a_join_on_the_column_is_no_condition_on_it():
+    joined = (
+        'SELECT count(*) FROM "dw"."tickets" t JOIN "dw"."devices" d '
+        'ON t."customer_id" = d."customer_id" WHERE d."customer_id" IS NOT NULL'
+    )
+    [said] = unapplied_notes(knowing(), "티켓 수", {TICKETS}, joined)
+    assert said.code == "scope.default_filter_unapplied"
+
+
+def test_ontop_sql_leaving_the_default_out_passes_to_the_direct_path():
+    from core.query.read import answer_read
+
+    known = knowing()
+    ontop = PathAnswer(
+        status="answered", sql=LOOSE, columns=["n"], rows=[["4"]],
+        read=answer_read(known, LOOSE, None),
+    )  # fmt: skip
+    given, _, ran = _direct("svc-x 디바이스 수", HELD, ontop=ontop)
+    assert (given.engine, ran) == ("direct", [HELD])
+    assert "scope.default_filter_unapplied" in [f.kind for f in given.fallthrough]
+    assert _codes(given) == ["scope.default_filter"]
+    # No path after it answers: Ontop's answer stands, saying the default was not applied.
+    given, _, _ = _direct("svc-x 디바이스 수", ontop=ontop)
+    assert (given.status, given.engine, given.rows) == ("answered", "ontop", [["4"]])
+    assert _codes(given) == ["scope.default_filter_unapplied"]
