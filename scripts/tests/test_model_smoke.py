@@ -82,6 +82,20 @@ def test_smoke_exercises_the_real_grader_tool_choice_and_validates_its_reply():
     assert path.check(wrong_tool)
 
 
+def test_smoke_sends_the_graders_brief_retry_of_a_cut_grade():
+    from adapters.models.evaluation import BRIEFLY
+
+    path = next(p for p in paths("test-model") if p.name == "evaluation.grader_brief")
+    recorder = Recorder()
+    with pytest.raises(ValueError, match="판정 결과"):
+        path.run(recorder, "test-model")
+    # The cut first answer is the smoke's own; the retry it sends is the grader's.
+    [(where, request)] = recorder.calls
+    assert "evaluation_control.py:" in where and not path.retry
+    assert request["system"][-1] == {"text": BRIEFLY}
+    assert request["toolConfig"]["toolChoice"] == {"tool": {"name": "grade_response"}}
+
+
 def test_agent_stream_smoke_reaches_the_actual_streaming_adapter_with_real_tool_schemas():
     model = "global.anthropic.claude-sonnet-5"
     path = next(p for p in paths(model) if p.name == "agent_chat.stream")
