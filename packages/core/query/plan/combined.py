@@ -35,7 +35,7 @@ from core.knowledge.sql import row_rules
 from core.query.execution_trace import fingerprint
 from core.query.notes import note
 from core.query.plan.bound import BoundJoin, BoundTable
-from core.query.plan.errors import ResolveError, Unsupported
+from core.query.plan.errors import PlanRefusal, ResolveError, Unsupported
 from core.query.plan.nodes import Filter, JoinN1, Part, Pin, Plan, Scan, walk
 from core.query.plan.resolve_tables import _bound_join, _followed, bound_table
 from core.query.spec import QuerySpec
@@ -218,6 +218,34 @@ def _used_joins(value: Any) -> dict[str, BoundJoin]:
 
 
 def _paired(plan: Plan, snapshot: KnowledgeSnapshot) -> Plan:
+    """Private row policies use their execution descriptors, never the public catalog."""
+    rules = [
+        row_rules(snapshot, table.knowledge)
+        for node in walk(plan)
+        if isinstance(node, Scan) and node.members
+        for table in (node.table, *node.members)
+    ]
+    if not any(rule.hidden for rule in rules):
+        return _paired_known(plan, snapshot)
+    tables = {table.id: table for table in snapshot.tables}
+    joins = {join.id: join for join in snapshot.joins}
+    for rule in rules:
+        for inherited in rule.inherited:
+            for table in (*inherited.read, *inherited.marks, inherited.parent):
+                tables[table.id] = table
+            for join in (*inherited.joins, *inherited.partners):
+                joins[join.id] = join
+    execution = snapshot.model_copy(
+        update={"tables": list(tables.values()), "joins": list(joins.values())}
+    )
+    try:
+        return _paired_known(plan, execution)
+    except PlanRefusal:
+        # Even a refusal's table or join name can disclose the rule's private source.
+        raise Unsupported("plan.unplanned", field="combined") from None
+
+
+def _paired_known(plan: Plan, snapshot: KnowledgeSnapshot) -> Plan:
     """Check only joins read by this plan; map regional parents from approved families."""
     families = confirmed(snapshot)
     used = _used_joins(plan)

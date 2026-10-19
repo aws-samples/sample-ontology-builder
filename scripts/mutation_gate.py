@@ -390,6 +390,12 @@ def with_selection(text: str, tests: Sequence[str]) -> str:
 
 
 def _run(modules: Sequence[str] | None) -> int:
+    if modules is not None:
+        # Named modules are rerun, but mutmut's incremental statistics can retain the
+        # old call graph after a helper is extracted: only newly added tests reach
+        # the helper in that cache. Rebuild reachability from the full test selection;
+        # retain the mutants and their verdict files, which mutmut reruns by module.
+        (MUTMUT / "mutants" / "mutmut-stats.json").unlink(missing_ok=True)
     names = [] if modules is None else [module_glob(m) for m in sorted(modules)]
     return subprocess.run([sys.executable, "-m", "mutmut", "run", *names], cwd=MUTMUT).returncode
 
