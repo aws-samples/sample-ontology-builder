@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from adapters.models.evaluation import grader
@@ -123,3 +125,53 @@ def test_a_grade_s_cost_is_said_by_the_judge_s_model(monkeypatch):
             {"input": 900, "cached": 0, "written": 0, "output": 40},
         )
     ]
+
+
+def test_a_grade_cut_at_its_tokens_is_asked_once_more_to_be_brief():
+    """A cut grade was no grade (unverified): it is asked again, briefly, once."""
+    from adapters.models.evaluation import BRIEFLY, REASON_CHARACTERS
+
+    sent = []
+
+    class Client:
+        def converse(self, **request):
+            sent.append(request)
+            if len(sent) == 1:
+                cut = {"text": '{"score": 0.5, "reason": "' + "가" * 4000}
+                return {"output": {"message": {"content": [cut]}}, "stopReason": "max_tokens"}
+            use = {"name": "grade_response", "input": {"score": 0.5, "reason": "기간이 다릅니다."}}
+            return {
+                "output": {"message": {"content": [{"toolUse": use}]}},
+                "stopReason": "tool_use",
+            }
+
+    score, reason = grader(Client, "configured-model")(
+        EvaluationCheck(kind="rubric", value="기간을 설명한다."),
+        "기간?",
+        Answer(question="기간?", status="answered", message="7일", knowledge_version=1),
+    )
+    assert (score, reason) == (0.5, "기간이 다릅니다.")
+    assert len(sent) == 2
+    assert BRIEFLY not in json.dumps(sent[0]["system"]) and BRIEFLY in sent[1]["system"][-1]["text"]
+    # The bound is said where structured output keeps it: the prompt and the field's words.
+    assert str(REASON_CHARACTERS) in sent[0]["system"][1]["text"]
+    schema = sent[0]["toolConfig"]["tools"][0]["toolSpec"]["inputSchema"]["json"]
+    assert str(REASON_CHARACTERS) in schema["properties"]["reason"]["description"]
+
+
+def test_a_grade_cut_twice_is_no_grade_and_never_a_third_call():
+    sent = []
+
+    class Client:
+        def converse(self, **request):
+            sent.append(request)
+            cut = {"text": '{"score": 1, "reason": "' + "가" * 4000}
+            return {"output": {"message": {"content": [cut]}}, "stopReason": "max_tokens"}
+
+    with pytest.raises(ValueError):
+        grader(Client, "configured-model")(
+            EvaluationCheck(kind="rubric", value="기준"),
+            "질문",
+            Answer(question="질문", status="answered", message="답", knowledge_version=1),
+        )
+    assert len(sent) == 2
