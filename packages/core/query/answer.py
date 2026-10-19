@@ -23,7 +23,13 @@ from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_choice, family_gate
 from core.query.code_set_choice import code_set_choice
 from core.query.context import ContextTooLarge, ModelBusy
-from core.query.default_filter import default_filter_notes, unapplied_notes, with_default_filters
+from core.query.default_filter import (
+    default_filter_notes,
+    required_conditions,
+    unapplied_defaults,
+    unapplied_notes,
+    with_default_filters,
+)
 from core.query.definition_notes import definition_notes
 from core.query.engines import Authored, ModelSpecEngine, SpecEngine, SpecRequest
 from core.query.evaluate import NotReadOnly, read_only_tables
@@ -967,6 +973,9 @@ _DOUBTED = (
 _FINAL = {"not_answerable", "plan_refused", "cost.cap", "cost.estimate", "source.unreachable"}
 # A later path not started because the question's time was spent (answer's start_by).
 OUT_OF_TIME = "question.out_of_time"
+# A later path's SQL leaving a person's default filter out (default_filter.py), a path after
+# it to try.
+DEFAULT_UNAPPLIED = "scope.default_filter_unapplied"
 
 
 def _over_budget(result: Answer, spec: QuerySpec, sized: Estimate) -> tuple[Answer, Fallthrough]:
@@ -1424,6 +1433,7 @@ def _cascade(
 
     # A later path reads the newest data as measured (fresh), as the QuerySpec compiled.
     seen = fresh(snapshot) if fresh is not None else snapshot
+    used = first.spec.used_terms if first.spec else []
     for path in later:
         check_stopped(stopped)
         if start_by is not None and time.monotonic() > start_by:
@@ -1445,6 +1455,25 @@ def _cascade(
             passed.append(
                 Fallthrough(engine=path.engine, kind=CONSTRUCT_MISSING, reason=missed, sql=got.sql)
             )
+            continue
+        if (
+            got.status == "answered"
+            and got.read is not None
+            and path is not later[-1]
+            and (
+                missed := unapplied_defaults(
+                    snapshot, question, _tables_of(got.read), got.sql, used
+                )
+            )
+        ):
+            # SQL leaving a person's default filter out passes to the next path, which is
+            # asked with it required (direct.py); kept, said unapplied, when none answers.
+            reason = required_conditions(snapshot, missed)
+            passed.append(
+                Fallthrough(engine=path.engine, kind=DEFAULT_UNAPPLIED, reason=reason, sql=got.sql)
+            )
+            if kept is None:
+                kept, kept_doubt = (path, got, cut), None
             continue
         if got.status == "answered" and got.rows and not _all_empty(got.rows, 1):
             doubt = None
@@ -1479,6 +1508,10 @@ def _cascade(
         first.model_copy(update={"fallthrough": passed, "tokens": tokens, "elapsed_ms": elapsed}),
         fell,
     )
+
+
+def _tables_of(read: Read) -> set[str]:
+    return {t.id for t in read.tables}
 
 
 def _ran(

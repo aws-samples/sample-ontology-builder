@@ -14,11 +14,14 @@ read), and the plan compiles it as any condition; the spec keeps the term
 (QuerySpec.defaulted), which a note says (scope.default_filter). The question names a
 value when it has a condition on the column, a term or a value of the column its words
 say or its spec used, a breakdown by the column (or by the table the column joins to),
-or asks for all of them ("전체 고객", "every customer", alike_tables.all_scopes). Then
-nothing is added: it asked for another scope.
+or asks for all of them ("전체 고객", "every customer"). Then nothing is added: it
+asked for another scope. All of another kind ("전체 지역", alike_tables.all_scopes: every
+member of a family of tables) is not all of the column's: the default still holds.
 
-A path writing its own SQL (Ontop, the model's SQL) is not rewritten: its answer says
-whether its SQL held the column to the default (unapplied_notes), never left silent.
+A path writing its own SQL (Ontop, the model's SQL) is not rewritten here: SQL leaving a
+column the default holds unconditioned (unapplied_defaults) is written again with the
+condition required (direct.py), or passed to the next path (answer.py); one answered so
+anyway says it was not applied (unapplied_notes), never left silent.
 """
 
 import json
@@ -29,9 +32,10 @@ import sqlglot
 from pydantic import BaseModel
 from sqlglot import exp
 
+from core.knowledge.identifiers import physical_ids
 from core.knowledge.labels import name_words, note_names
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, TermRef
-from core.query.alike_tables import _mentioned, _read, all_scopes, named_values
+from core.query.alike_tables import _mentioned, _read, named_values
 from core.query.notes import Note, note
 from core.query.spec import Condition, QuerySpec
 
@@ -134,9 +138,9 @@ def _kinds(snapshot: KnowledgeSnapshot, ref: TermRef) -> list[str]:
 
 def _asks_all(snapshot: KnowledgeSnapshot, ref: TermRef, words: str) -> bool:
     """Whether the question asks of every value of the column ("전체 고객", "고객별",
-    "every customer", "全顧客"), or of all scopes (alike_tables.all_scopes)."""
-    if all_scopes(words):
-        return True
+    "every customer", "全顧客"). Every region or member of a family (all_scopes) is not
+    every customer: a question summing the regions' tables is still asked as the
+    customer's (eval 2026-10-19: the direct path summed them unfiltered, said nothing)."""
     if any(n in words for n in _NEGATIVE):
         return False
     for kind in _kinds(snapshot, ref):
@@ -325,7 +329,8 @@ def default_filter_notes(
 
 def _sql_held(sql: str, column: str) -> tuple[list[list[str]], bool]:
     """The value lists the SQL holds a column of that name to (= or IN of literals), and
-    whether it reads the column any other way in a condition or a grouping."""
+    whether it reads the column any other way in a condition or a grouping (a join on it,
+    or a test of its nulls, holds no value and reads none other)."""
     try:
         tree = sqlglot.parse_one(sql, dialect="trino")
     except sqlglot.errors.ParseError:
@@ -341,6 +346,12 @@ def _sql_held(sql: str, column: str) -> tuple[list[list[str]], bool]:
         predicate = found.find_ancestor(exp.Predicate)
         if predicate is None:
             continue  # only shown, never conditioned on
+        if isinstance(predicate, exp.Is):
+            continue  # null or not: no value held, none other read
+        if isinstance(predicate, exp.EQ) and all(
+            isinstance(side, exp.Column) for side in (predicate.left, predicate.right)
+        ):
+            continue  # a join's keys: the rows of every value still counted
         literals = [lit.this for lit in predicate.find_all(exp.Literal)]
         turned = isinstance(predicate.parent, exp.Not)
         if isinstance(predicate, exp.EQ | exp.In) and literals and not turned:
@@ -348,6 +359,63 @@ def _sql_held(sql: str, column: str) -> tuple[list[list[str]], bool]:
         else:
             other = True
     return held, other
+
+
+def _judged(
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    tables: set[str],
+    sql: str,
+    used_terms: list[str] | None,
+) -> list[tuple[TermKnowledge, TermRef, bool]]:
+    """Each default filter on a table `tables` holds, for a question naming no value of
+    its column, and whether `sql` holds the column to its values; one the SQL reads some
+    other way (another value, a grouping, a NOT) is left out."""
+    judged = []
+    for term, ref in default_filters(snapshot):
+        if ref.table not in tables:
+            continue
+        if _named_other(snapshot, term, ref, question or "", list(used_terms or [])):
+            continue
+        held, other = _sql_held(sql, ref.column or "")
+        if sorted(ref.values) in held:
+            judged.append((term, ref, True))
+        elif not held and not other:
+            judged.append((term, ref, False))
+    return judged
+
+
+def unapplied_defaults(
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    tables: set[str],
+    sql: str,
+    used_terms: list[str] | None = None,
+) -> list[tuple[TermKnowledge, TermRef]]:
+    """The default filters SQL a path wrote leaves out (unapplied_notes' unapplied): on a
+    table it reads, for a question naming no value, its column never conditioned."""
+    return [
+        (t, r) for t, r, held in _judged(snapshot, question, tables, sql, used_terms) if not held
+    ]
+
+
+def required_conditions(
+    snapshot: KnowledgeSnapshot, missed: list[tuple[TermKnowledge, TermRef]]
+) -> str:
+    """What SQL leaving out `missed` must add, said to the model writing it again: each
+    table's column held to the default's values, by the names its SQL reads."""
+    physical = {logical: name for name, logical in physical_ids(snapshot).items()}
+    said = []
+    for term, ref in missed:
+        values = ", ".join("'" + v.replace("'", "''") + "'" for v in ref.values)
+        held = f"= {values}" if len(ref.values) == 1 else f"IN ({values})"
+        said.append(
+            f"{physical.get(ref.table or '', ref.table)}.{ref.column} {held} ('{term.term}')"
+        )
+    return (
+        "[scope.default_filter] 질문이 이 값을 말하지 않아, 기본 필터로 정해 둔 조건을 그 "
+        "테이블의 행을 세는 곳마다 걸어야 합니다: " + "; ".join(dict.fromkeys(said))
+    )
 
 
 def unapplied_notes(
@@ -363,23 +431,14 @@ def unapplied_notes(
     values, else that it was not applied (scope.default_filter_unapplied). Nothing for a
     question naming a value or all, or SQL reading the column some other way."""
     said: list[Note] = []
-    for term, ref in default_filters(snapshot):
-        if ref.table not in tables:
-            continue
-        if _named_other(snapshot, term, ref, question or "", list(used_terms or [])):
-            continue
-        held, other = _sql_held(sql, ref.column or "")
-        params = {
-            "term": term.term,
-            "column": _column_named(snapshot, ref),
-            "values": ", ".join(ref.values),
-        }
-        if sorted(ref.values) in held:
-            found = note("scope.default_filter", **params)
-        elif held or other:
-            continue
-        else:
-            found = note("scope.default_filter_unapplied", **params)
+    for term, ref, held in _judged(snapshot, question, tables, sql, used_terms):
+        code = "scope.default_filter" if held else "scope.default_filter_unapplied"
+        found = note(
+            code,
+            term=term.term,
+            column=_column_named(snapshot, ref),
+            values=", ".join(ref.values),
+        )
         if found not in said:
             said.append(found)
     return said
