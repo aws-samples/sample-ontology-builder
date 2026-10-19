@@ -20,6 +20,7 @@ from core.query.spec import Condition, Dimension, Measure, QuerySpec
 from core.query.subjects import own_key
 from oracle.engine import Refused, sensed
 from oracle.generator import (
+    COMBINED_SHAPES,
     HAVING_AGGREGATIONS,
     Chooser,
     Example,
@@ -158,6 +159,10 @@ CROSSED: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     # them, within an outer breakdown, or two rankings each of its own conditions. Reached
     # by the draws aimed at them.
     ("over", "top_share"): (("all", "each", "own", "figures"), ("outer",)),
+    # A table read with the other members of a family one population is cut into (정의 표
+    # family.combined): the purchases in two copies, read together under each shape a
+    # scan of them is in. Reached by the draws aimed at them.
+    **{(shape, "family.combined"): (("event",), ("outer",)) for shape in COMBINED_SHAPES},
 }
 
 
@@ -478,6 +483,8 @@ def fields_of(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> set[tuple[str, st
         }
         scope.inner |= {f"m{i}": inner.result(m) for i, m in enumerate(spec.over.measures)}
     found |= set(_fields(scope, spec, "outer"))
+    if spec.combined:
+        found.add(("family.combined", "event", "outer"))
     if spec.over is not None:
         written = [
             *(m.table for m in spec.measures if not m.metric and not m.derive),

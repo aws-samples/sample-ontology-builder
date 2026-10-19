@@ -641,6 +641,12 @@ class QuerySpec(BaseModel):
         le=ROWS_SHOWN,
         description="앞에서 건너뛸 행 수 (두 번째로 높은 = 1, 3위~5위 → 2). 보일 행 수는 top의 n",
     )
+    # The tables read combined with the other members of their family, a family a person
+    # confirmed is one population in parts (정의 표 family.combined): each reference to
+    # such a table reads every member's rows together. Set by the code for a question
+    # naming no member (alike_tables.family_choice), never by the model: its schema leaves
+    # it out.
+    combined: SkipJsonSchema[list[str]] = []
 
     @property
     def limit(self) -> int:

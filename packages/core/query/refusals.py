@@ -106,6 +106,20 @@ PLAN = {
         "{dimension}: 구간(bins)은 숫자 컬럼을 경계값으로 나눌 때 쓰고, 시간 단위와 함께 "
         "쓰지 않습니다."
     ),
+    # 정의 표 family.combined: a family read combined, as one population in parts.
+    "family.columns_differ": (
+        "{table}과(와) {others}는 컬럼이나 그 읽는 법이 달라 한 테이블의 행처럼 합쳐 읽지 않습니다."
+    ),
+    "family.joins_differ": (
+        "{table}과(와) {others}는 {parent}에 잇는 조인이 같지 않아 합쳐 읽은 행을 잇지 않습니다."
+    ),
+    "family.newest_differs": (
+        "{table}과(와) {others}의 최신 날이 달라, 합친 행을 하루로 읽을 날(최신 파티션, "
+        "스냅샷의 날)을 하나로 정하지 않습니다. 기간을 넣어 물어 주세요."
+    ),
+    "family.not_partitioned": (
+        "{table}의 묶음은 같은 모집단을 나눈 것으로 확인되지 않아 합쳐 읽지 않습니다."
+    ),
     "fill.no_time": "{dimension}: 빈 기간 채우기(fill)는 시간 단위로 나눈 기준에만 씁니다.",
     "filter.between": "조건 {column} between에는 [낮은 값, 높은 값] 두 값을 씁니다.",
     "filter.code_set_column": "코드 묶음 {code_set}은(는) {column}의 코드 묶음이 아닙니다.",

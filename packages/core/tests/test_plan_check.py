@@ -85,6 +85,7 @@ from core.query.spec import (
 from core.sqltree import DIALECT
 
 sys.path.insert(0, str(Path(__file__).parent))
+from test_family_partitions import combined_refused
 from test_join_days import BY_COUNTRY as DAYS_ASKED
 from test_join_days import MISMATCHED as DAYS_NOT_ALIKE
 from test_plan_entered import KNOWN as STICKY
@@ -1363,6 +1364,8 @@ def plan_refusals() -> set[str]:
         *(_refusal(s, POPULATION, question=POPULATION_ASKED) for s in POPULATION_REFUSED),
         # The top percents of an inner query's rows (test_plan_top_share.py).
         *(_refusal(s, TOP_SHARE, question=TOP_SHARE_ASKED) for s in TOP_SHARE_REFUSED),
+        # A family read combined (test_family_partitions.py).
+        *(_refusal(s, k) for s, k in combined_refused()),
     }
 
 
