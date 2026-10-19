@@ -355,12 +355,16 @@ export class AppStack extends Stack {
       removalPolicy: RemovalPolicy.DESTROY,
     });
     evaluationLogs.grantWrite(workerRole);
-    // Registered evaluations cannot consume the interactive worker's concurrency.
+    // Registered evaluations cannot consume the interactive worker's concurrency. Their
+    // bundle alone of the workers' holds the first-screen agent and its MCP stack: a case
+    // is answered as the deployment answers a person's question (knoria_api
+    // evaluation_agent), privately.
     const evaluationWorker = new PythonFunction(this, 'EvaluationWorker', {
       tracing: Tracing.ACTIVE,
       repoRoot: props.repoRoot,
-      uvPackage: 'knoria-worker',
-      handler: 'knoria_worker.evaluation_worker.handler',
+      uvPackage: 'knoria-evaluation-worker',
+      workspacePackages: ['knoria-worker', 'knoria-api', 'knoria-mcp-contract'],
+      handler: 'knoria_evaluation_worker.handler.handler',
       role: workerRole,
       logGroup: evaluationLogs,
       timeout: Duration.minutes(15),
@@ -2158,6 +2162,8 @@ export class AppStack extends Stack {
       KNORIA_REALTIME_URL: realtime.url,
     };
     apiFunction.addEnvironment('KNORIA_AGENT_CHAT', props.agentChat ? '1' : '0');
+    // Whether an evaluation answers through the agent is the API's setting (its fingerprint).
+    evaluationWorker.addEnvironment('KNORIA_AGENT_CHAT', props.agentChat ? '1' : '0');
     const answerer = new Runtime(this, 'Answerer', {
       runtimeName: 'knoria_answerer',
       description: 'Knoria MCP chatbot and answer stream',
@@ -2293,6 +2299,22 @@ export class AppStack extends Stack {
         new PolicyStatement({
           actions: ['s3vectors:DeleteVectors'],
           resources: [props.documentVectorIndexArn],
+        }),
+      ],
+    });
+    // A registered evaluation's agent searches documents by meaning as a person's does. The
+    // role is the shared worker role (customer accounts trust it by name), so only the
+    // EvaluationWorker function's own credentials may query: lambda:SourceFunctionArn is
+    // what Lambda puts in the request context of its code's calls (user-approved 2026-10-19).
+    new Policy(this, 'EvaluationQueriesDocumentVectors', {
+      roles: [workerRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['s3vectors:QueryVectors', 's3vectors:GetVectors'],
+          resources: [props.documentVectorIndexArn],
+          conditions: {
+            ArnEquals: { 'lambda:SourceFunctionArn': evaluationWorker.functionArn },
+          },
         }),
       ],
     });

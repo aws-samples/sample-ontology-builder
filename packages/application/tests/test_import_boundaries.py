@@ -4,7 +4,8 @@ or the AWS SDK; application imports neither adapters nor an app, nor the AWS SDK
 ports are Protocols, their AWS implementations adapters'); adapters import no app, nor the
 MCP contract or the MCP SDK (the workers' bundles hold neither); the MCP contract imports
 no adapters, no app and no AWS SDK (it reaches Knoria through the scoped API alone). An app
-(knoria_api, knoria_worker, knoria_steward, knoria_answerer, knoria_evaluator, knoria_mcp)
+(knoria_api, knoria_worker, knoria_steward, knoria_answerer, knoria_evaluator, knoria_mcp,
+knoria_evaluation_worker)
 may import anything."""
 
 import ast
@@ -20,6 +21,7 @@ APPS = (
     "knoria_answerer",
     "knoria_evaluator",
     "knoria_mcp",
+    "knoria_evaluation_worker",
 )
 # The AWS SDK and what ships with it.
 AWS_SDK = ("boto3", "botocore", "s3transfer", "aiobotocore", "aioboto3")

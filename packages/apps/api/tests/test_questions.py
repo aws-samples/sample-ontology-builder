@@ -1142,7 +1142,7 @@ def test_an_answer_carries_what_the_documents_say_and_stands_without_it(
     app, client, project_id, as_user, model, source_queries
 ):
     from application.questions.evidence import with_evidence
-    from core.documents.evidence import DocumentEvidence
+    from core.documents.evidence import DocumentEvidence, EvidenceRead
 
     connected(client, project_id, as_user)
     model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
@@ -1159,13 +1159,15 @@ def test_an_answer_carries_what_the_documents_say_and_stands_without_it(
 
     def read(project, snapshot, spec):
         asked.append([m.label for m in spec.measures])
-        return [said]
+        return EvidenceRead(found=[said])
 
     runner = app.state.question_starter._runner
     runner.evidence = with_evidence(read)
     found = ask(client, project_id, as_user("alice")).json()
     assert found["status"] == "answered" and asked == [["결제 건수"]]
     assert found["answer"]["evidence"] == [said.model_dump()]
+    partial = "documents.evidence_partial"
+    assert partial not in [n["code"] for n in found["answer"]["notes"]]
 
     def broken(project, snapshot, spec):
         raise TimeoutError("graph unreachable")
@@ -1173,6 +1175,9 @@ def test_an_answer_carries_what_the_documents_say_and_stands_without_it(
     runner.evidence = with_evidence(broken)
     kept = ask(client, project_id, as_user("alice")).json()
     assert (kept["status"], kept["answer"]["evidence"]) == ("answered", [])
+    # A read that failed or timed out is not silent: the answer says its evidence may be
+    # partial.
+    assert partial in [n["code"] for n in kept["answer"]["notes"]]
 
 
 def test_a_scope_is_set_in_the_knowledge_s_names_or_refused(

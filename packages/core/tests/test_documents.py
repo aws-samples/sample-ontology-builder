@@ -499,8 +499,9 @@ def test_what_documents_say_about_an_answer_is_read_from_their_graphs():
         ],
         filters=[Condition(table="dw.sales", column="game_id", op="=", value="PC_ASTRARI")],
     )
-    entities, words = asked_about(known, spec)
+    entities, words, concepts = asked_about(known, spec)
     assert entities == ["urn:knoria:p:entity/game/PC_ASTRARI"] and "NPU" in words
+    assert concepts == ["game"]
     query = evidence_sparql([name], entities, words)
     found = read_evidence(
         [{k: {"value": str(v)} for k, v in row.asdict().items()} for row in graphs.query(query)]
@@ -521,6 +522,54 @@ def test_what_documents_say_about_an_answer_is_read_from_their_graphs():
     )
     with pytest.raises(ValueError):
         evidence_sparql([name], ["urn:knoria:p:x> } DROP ALL {"], [])
+
+
+def _analysed(id: str, concepts: dict[str, int], version: int | None = 1) -> Document:
+    return Document(
+        id=id,
+        project_id="p",
+        name=f"{id}.md",
+        media_type="text/markdown",
+        uploaded_by="u",
+        uploaded_at=datetime.now(UTC),
+        analysis_version=version,
+        concepts=concepts,
+    )
+
+
+def test_the_graphs_read_for_an_answer_are_preselected_by_concept_and_chunked_for_words():
+    from core.documents.evidence import (
+        CANDIDATES,
+        CHUNK,
+        Asked,
+        document_graph_name,
+        evidence_requests,
+    )
+
+    # Many documents: a few name instances of the asked concept, most do not.
+    documents = [_analysed(f"d{i:03}", {"other": 3}) for i in range(772)]
+    documents += [_analysed(f"g{i:02}", {"game": i + 1, "other": 9}) for i in range(30)]
+    documents.append(_analysed("pending", {"game": 99}, version=None))
+    game = "urn:knoria:p:entity/game/G"
+
+    [about] = evidence_requests("p", documents, Asked([game], [], ["game"]))
+    # At most CANDIDATES graphs, those naming the most instances of the concept, never one
+    # naming none, nor a document not analysed.
+    assert len(about.graphs) == CANDIDATES
+    assert about.graphs[0] == document_graph_name("p", "g29", 1)
+    assert set(about.graphs) == {document_graph_name("p", f"g{i:02}", 1) for i in range(6, 30)}
+    assert (about.entities, about.words) == ([game], [])
+    # No document names an instance of the concept: nothing is read for the instances.
+    assert evidence_requests("p", documents, Asked([game], [], ["absent"])) == []
+
+    # Words: no index says which document defines one, so every analysed graph is read,
+    # in chunks, the instances asked of the candidates only.
+    requests = evidence_requests("p", documents, Asked([game], ["NPU"], ["game"]))
+    by_words = [r for r in requests if r.words]
+    assert all(len(r.graphs) <= CHUNK and not r.entities for r in by_words)
+    assert sum(len(r.graphs) for r in by_words) == 802
+    assert len(by_words) == -(-802 // CHUNK)
+    assert [r for r in requests if r.entities] == [about]
 
 
 def test_evidence_in_the_answers_words_comes_before_other_things_said_about_its_instances():

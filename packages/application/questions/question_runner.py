@@ -22,7 +22,7 @@ from application.questions import answer_metrics, cost_metrics
 from application.questions.answer_scope import Relations, lazily, within_scope
 from application.questions.calculation_reuse import CalculationReuse, reusing
 from application.questions.conversation_state import chosen_of, history_of
-from application.questions.evidence import Evidence
+from application.questions.evidence import Evidence, partial_note
 from application.questions.execution_trace import keep as keep_trace
 from application.questions.local_time import LOCAL_ZONE
 from application.questions.newest_data import NewestData, _with_newest, _with_unmeasured
@@ -149,6 +149,10 @@ class QuestionRunner(TermLearning, NewestData):
     # The knowledge version questions are read with; None: the active one. Another is
     # an operator's (a candidate evaluated before it is promoted): see `at`.
     version: int | None = None
+    # Whether its runs are said in the operational metrics (each answer's cost and time,
+    # cost_metrics and answer_metrics); off: its owner says them (a private evaluation
+    # counts every model call of an answer and says it once, as evaluation).
+    operational: bool = True
 
     def at(self, version: int | None) -> QuestionRunner:
         """This runner over knowledge version `version` (None: the active one)."""
@@ -271,7 +275,7 @@ class QuestionRunner(TermLearning, NewestData):
             if isinstance(said, Answer) and said.model_id
             else self.pick(question.model_id).model_id
         )
-        if isinstance(said, Answer):
+        if isinstance(said, Answer) and self.operational:
             # Spent whether or not it is kept: said once, by the path that answered, and
             # the model it was answered with.
             engine = said.engine if said.status == "answered" else ""
@@ -280,7 +284,8 @@ class QuestionRunner(TermLearning, NewestData):
         def ended(status: str) -> dict[str, Any]:
             """The run's end, said once (answer_metrics): as it is kept, from its start."""
             ms = int((finished["finished_at"] - begun).total_seconds() * 1000)
-            answer_metrics.finished(status, crashed=crashed, ms=ms, model_id=model_id)
+            if self.operational:
+                answer_metrics.finished(status, crashed=crashed, ms=ms, model_id=model_id)
             return {"status": status}
 
         if not self.project_open(question.project_id):
@@ -634,7 +639,9 @@ class QuestionRunner(TermLearning, NewestData):
         # Documents describe every table: a member kept to part of the data is not shown them.
         whole = scope == EVERYTHING
         if self.evidence and whole and result.status == "answered" and result.spec is not None:
-            result.evidence = self.evidence(question.project_id, snapshot, result.spec)
+            evidence_read = self.evidence(question.project_id, snapshot, result.spec)
+            result.evidence = evidence_read.found
+            result.notes += partial_note(evidence_read)
         return {
             "status": result.status,
             "answer": result,

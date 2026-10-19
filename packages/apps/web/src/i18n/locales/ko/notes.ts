@@ -274,6 +274,10 @@ export default {
   source: {
     unreachable: '데이터 원본에 접속하지 못해 질문을 실행하지 못했습니다. {{reason}}',
   },
+  documents: {
+    evidence_partial:
+      '문서 근거를 모두 읽지 못해, 함께 보인 문서 근거는 일부이거나 없을 수 있습니다.',
+  },
   answer: {
     retried: '첫 해석이 실패해 다시 해석했습니다: {{reason}}',
     retried_unreadable: '첫 해석이 형식에 맞지 않아 다시 해석했습니다.',
