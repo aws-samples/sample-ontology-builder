@@ -233,7 +233,17 @@ COMPUTED_SPEC = frozenset(
     }
 )
 SAID_SPEC = frozenset(
-    {"reason", "chat", "unsupported", "used_terms", "assumed_terms", "clarify", "parts"}
+    {
+        "reason",
+        "chat",
+        "unsupported",
+        "used_terms",
+        "assumed_terms",
+        "clarify",
+        "parts",
+        # The default filters' terms (their conditions are in `filters`, computed).
+        "defaulted",
+    }
 )
 # The question's own record (who asked it, when, how its run went: the path and step
 # codes, no words) is served with what was computed. Not served: what its asker was told
@@ -483,6 +493,8 @@ SAID_NOTES = frozenset(
         "figure.project_definition",
         "table.alike",
         "table.default_scope",
+        "scope.default_filter",
+        "scope.default_filter_unapplied",
         "metric.read_as",  # the senses of namesake metrics it did not count
         "measure.namesake_period",  # a namesake metric it did not count
         "over.table_ignored",  # a table written and not read

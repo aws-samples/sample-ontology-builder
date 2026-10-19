@@ -51,8 +51,19 @@ from core.query.spec import (
 
 # The fields a QuerySpec carries about its answer, not what it computes: no plan node
 # consumes them (I1 leaves them out).
+# The default filters' terms (QuerySpec.defaulted) are words too: their conditions are
+# the spec's own, consumed as any (정의 표 scope.default_filter).
 ANSWER_FIELDS = frozenset(
-    {"answerable", "reason", "chat", "unsupported", "used_terms", "assumed_terms", "clarify"}
+    {
+        "answerable",
+        "reason",
+        "chat",
+        "unsupported",
+        "used_terms",
+        "assumed_terms",
+        "clarify",
+        "defaulted",
+    }
 )
 
 # The whole question a part of a drill-across is of, and the tables its figures count.

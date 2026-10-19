@@ -597,6 +597,14 @@ class TermKnowledge(Persisted):
     # refers fall in (tables alike in structure, one per game: labels.table_families)
     # is answered from the one it names, and says so. At most one per family (edit.py).
     default_scope: bool = False
+    # A person's choice of the asker's own scope (a default filter): a question reading a
+    # table one of its refers names, and naming no value of that column (no condition, no
+    # term or value of it, no breakdown by it, not "all"), is counted with the column held
+    # to its values, and says so (query/default_filter.py). Opt-in, never inferred; each
+    # refer names a table, a column and values, at most one per column (edit.py). Unlike
+    # default_scope it picks no table: it narrows the rows of the tables read. Additive:
+    # a release that does not know it reads the term without it, as before.
+    default_filter: bool = Field(default=False, exclude_if=lambda value: not value)
     # Where it came from: the conversation that asked, and who answered.
     source: str
     added_by: str

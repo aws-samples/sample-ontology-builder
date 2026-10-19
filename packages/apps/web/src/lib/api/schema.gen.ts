@@ -11575,6 +11575,11 @@ export interface components {
              * @default false
              */
             default_scope: boolean;
+            /**
+             * Default Filter
+             * @default false
+             */
+            default_filter: boolean;
             /** Source */
             source: string;
             /** Added By */
@@ -11638,6 +11643,8 @@ export interface components {
             synonyms?: string[] | null;
             /** Default Scope */
             default_scope?: boolean | null;
+            /** Default Filter */
+            default_filter?: boolean | null;
         };
         /**
          * TextForm

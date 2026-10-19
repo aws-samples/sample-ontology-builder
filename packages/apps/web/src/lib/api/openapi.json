@@ -30582,6 +30582,11 @@
       "title": "Default Scope",
       "default": false
      },
+     "default_filter": {
+      "type": "boolean",
+      "title": "Default Filter",
+      "default": false
+     },
      "source": {
       "type": "string",
       "title": "Source"
@@ -30736,6 +30741,17 @@
        }
       ],
       "title": "Default Scope"
+     },
+     "default_filter": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Default Filter"
      }
     },
     "type": "object",

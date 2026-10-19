@@ -159,6 +159,8 @@ class TermUpdate(BaseModel):
     refers: list[TermRef] | None = None
     synonyms: list[str] | None = None
     default_scope: bool | None = None
+    # The term as the asker's default filter (TermKnowledge.default_filter); a person's.
+    default_filter: bool | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class TermRemove(BaseModel):
@@ -599,8 +601,63 @@ def default_scope_problems(snapshot: KnowledgeSnapshot) -> list[str]:
     return problems
 
 
+def default_filter_problems(snapshot: KnowledgeSnapshot) -> list[str]:
+    """What is wrong with the knowledge's default filters (TermKnowledge.default_filter):
+    a refer not naming a table, a column of it and values that fit the column; a term that
+    is also a family's default scope (the two are kept apart); a column two of them hold."""
+    problems: list[str] = []
+    claimed: dict[tuple[str, str], list[str]] = defaultdict(list)
+    tables = {t.id: t for t in snapshot.tables}
+    for term in snapshot.terms:
+        if not term.default_filter:
+            continue
+        if term.default_scope:
+            problems.append(
+                f"[term.default_filter_and_scope] {term.term}: 기본 필터와 기본 범위는 한 "
+                "용어에 함께 둘 수 없습니다."
+            )
+        if not term.refers:
+            problems.append(
+                f"[term.default_filter_no_refers] {term.term}: 기본 필터는 테이블, 컬럼, "
+                "값을 가리켜야 합니다."
+            )
+        for ref in term.refers:
+            if not (ref.table and ref.column and ref.values):
+                problems.append(
+                    f"[term.default_filter_ref] {term.term}: 기본 필터가 가리키는 것마다 "
+                    "테이블, 컬럼, 값을 모두 적어야 합니다."
+                )
+                continue
+            table = tables.get(snapshot.table_aliases.get(ref.table, ref.table))
+            if table is None:
+                problems.append(f"[term.default_filter_table] {term.term}: 없는 테이블 {ref.table}")
+                continue
+            column = next((c for c in table.columns if c.name == ref.column), None)
+            if column is None:
+                problems.append(
+                    f"[term.default_filter_column] {term.term}: {table.id}에 없는 컬럼 {ref.column}"
+                )
+                continue
+            for value in ref.values:
+                try:
+                    typed(column.type, value)
+                except LiteralError:
+                    problems.append(
+                        f"[term.default_filter_value] {term.term}: {value!r}은(는) "
+                        f"{table.id}.{column.name}({column.type})의 값이 될 수 없습니다."
+                    )
+            claimed[(table.id, column.name)].append(term.term)
+    for (table_id, column_name), terms in sorted(claimed.items()):
+        if len(terms) > 1:
+            problems.append(
+                f"[term.default_filter_taken] {', '.join(sorted(terms))}: "
+                f"{table_id}.{column_name}의 기본 필터는 하나만 둘 수 있습니다."
+            )
+    return problems
+
+
 def _one_default(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
-    if problems := default_scope_problems(snapshot):
+    if problems := [*default_scope_problems(snapshot), *default_filter_problems(snapshot)]:
         raise EditError(" ".join(problems))
     return snapshot
 

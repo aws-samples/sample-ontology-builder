@@ -217,6 +217,12 @@ export default {
     partition_part:
       '{{table}} is one of the tables that split one population, so this answer counts only part of it. The answer needs its rows counted with those of {{others}}. Name one in the question to read it alone.',
   },
+  scope: {
+    default_filter:
+      "The question did not name a {{column}}, so only the rows of '{{term}}' ({{values}}), set as the default filter, were counted. Name another value, or ask for all, to count those.",
+    default_filter_unapplied:
+      "The default filter '{{term}}' ({{column}}: {{values}}) could not be applied to this answer, so rows of other values may be counted.",
+  },
   figure: {
     other_definition:
       '{{metric}} ({{table}}) has another definition of the same figure: {{other}} ({{other_table}}). Their values differed on the days measured, and which one this project means is not decided yet.',
