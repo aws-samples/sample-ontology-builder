@@ -161,6 +161,11 @@ class EvaluationAnswer(BaseModel):
     error: str = ""
     result_digest: str = ""
     evidence_mode: Literal["base", "unavailable", "none"] = "none"
+    # Who answered: the data engine asked directly, or the first-screen agent asked as a
+    # person is (its tools: documents, the project graph, ask), with what it composed.
+    answer_path: Literal["engine", "agent"] = "engine"
+    # The documents the agent's answer read evidence from (their IDs in this project).
+    documents: list[str] = []
 
 
 class ReferenceResult(BaseModel):

@@ -3,10 +3,13 @@
 import builtins
 import time
 from collections.abc import Callable
-from dataclasses import replace
-from datetime import UTC, datetime
-from typing import Literal
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, fields, replace
+from datetime import UTC, date, datetime
+from threading import Lock
+from typing import Any, Literal, Protocol
 
+from application.documents.counted_client import Counted
 from application.knowledge.change_store import InMemoryChangeRepository
 from application.knowledge.evaluation_capture import capture_case, observed_answer, record_actual
 from application.knowledge.evaluation_checks import Judge, check_answer, overall
@@ -36,22 +39,119 @@ from application.knowledge.evaluation_results import (
     result_of,
 )
 from application.knowledge.evaluation_store import EvaluationConflict, EvaluationRepository
+from application.questions import cost_metrics
+from application.questions.evidence import partial_note
 from application.questions.pins import Pins
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import InMemoryQuestionRepository
 from application.questions.scoped_sql import Billed
 from application.questions.verified_store import VerifiedQuery, VerifiedRepository
 from core.analysis.athena import QueryResult
+from core.bedrock import tokens_of
 from core.knowledge.edit import TermAdd, apply_changes
 from core.knowledge.identifiers import on_source, physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.answer import Answer
 from core.query.evaluate import read_only_tables
-from core.query.firewall import EVERYTHING
+from core.query.firewall import EVERYTHING, DataScope
+from core.query.path import Path
 from core.query.terms import term_from_text
 from core.stopping import Cancelled
 
 RUN_SECONDS = 600  # local runs; Lambda supplies its actual remaining time
+# Cases answered at once, and how many one invocation answers before it hands on.
+CASE_LANES = 4
+PAUSE_AFTER = 4
+
+# What an evaluation's answers cost is said under (cost_metrics); its grades under
+# adapters.models.evaluation's.
+EVALUATION_ENGINE = "evaluation"
+
+
+# How a run's cases are answered (EvaluationRun.runtime["answer_path"], in its fingerprint):
+# the data engine asked directly, or the first-screen agent, as the deployment answers its
+# users' questions (Settings.agent_chat; knoria_api.chat_capabilities).
+AnswerPath = Literal["engine", "agent"]
+
+
+def answer_path(run: EvaluationRun) -> AnswerPath:
+    return "agent" if run.runtime.get("answer_path") == "agent" else "engine"
+
+
+@dataclass(kw_only=True)
+class CaseRunner(QuestionRunner):
+    """The run's private runner as one case is answered by the agent: the questions its
+    `ask` tool records answered as a user's are (QuestionRunner.run), over the case's
+    knowledge (a candidate's changes applied) and its pins, never the active version's
+    or today's. Its questions and taught words are this answer's alone (in memory)."""
+
+    case_snapshot: KnowledgeSnapshot
+    case_pins: Pins
+    # Whether the case's knowledge is not a stored version (a candidate's changes).
+    case_changed: bool = False
+
+    @classmethod
+    def of(
+        cls,
+        runner: QuestionRunner,
+        snapshot: KnowledgeSnapshot,
+        pins: Pins,
+        *,
+        changed: bool,
+    ) -> CaseRunner:
+        values = {f.name: getattr(runner, f.name) for f in fields(QuestionRunner) if f.init}
+        values |= {
+            "questions": InMemoryQuestionRepository(),
+            "changes": InMemoryChangeRepository(),
+            # Documents describe the stored knowledge, not a candidate's (as the engine path).
+            "evidence": None if changed else runner.evidence,
+            "operational": False,
+        }
+        return cls(**values, case_snapshot=snapshot, case_pins=pins, case_changed=changed)
+
+    def snapshot(
+        self, project_id: str, user: str | None = None, scope: DataScope | None = None
+    ) -> KnowledgeSnapshot:
+        return self.case_snapshot
+
+    def ask(self, *args: Any, **kwargs: Any) -> Answer:
+        kwargs |= {"pins": self.case_pins, "today": self.case_pins.today}
+        answer = observed_answer(super().ask, *args, **kwargs)
+        record_actual(answer)
+        return answer
+
+    def later(
+        self,
+        project_id: str,
+        scope: DataScope,
+        history: list[dict[str, str]] | None = None,
+        today: date | None = None,
+        billed: Billed | None = None,
+        stop: Any = None,
+    ) -> list[Path]:
+        return super().later(
+            project_id, scope, history, today or self.case_pins.today, billed, stop
+        )
+
+
+@dataclass
+class AgentAnswered:
+    """An agent's answer to one case, as its grader reads it: the composed words, the
+    status and the rows of the data question it answered from (none: its words alone)."""
+
+    answer: Answer
+    turns: int
+    billed_bytes: int
+    documents: list[str]
+
+
+class AgentAnswers(Protocol):
+    """The first-screen agent answering `question` privately (knoria_api.evaluation_agent):
+    its `ask` answered by `runner`; `replies`, in turn, to what it asks back."""
+
+    def __call__(
+        self, runner: CaseRunner, run: EvaluationRun, question: str, replies: list[str]
+    ) -> AgentAnswered: ...
 
 
 def sql_base(snapshot: KnowledgeSnapshot, sql: str, hints: list[str]) -> str:
@@ -153,138 +253,263 @@ def answer_case(
     judge: Judge | None,
     *,
     candidate: bool = False,
+    agent: AgentAnswers | None = None,
+) -> EvaluationAnswer:
+    # Every model call this answer makes (its paths, the replies it is taught), counted
+    # and said once as the evaluation's cost (cost_metrics), answered or not.
+    used: dict[str, dict[str, int]] = {}
+    usage_lock = Lock()
+
+    def count(response: dict[str, Any], model_id: str) -> None:
+        with usage_lock:
+            kept = used.setdefault(model_id or runner.model_id, {})
+            for kind, value in tokens_of(response.get("usage", {})).items():
+                kept[kind] = kept.get(kind, 0) + value
+
+    factory = runner.model_client
+    runner = replace(runner, model_client=lambda: Counted(factory(), count))
+    try:
+        return _answer_case(
+            runner, run, case, snapshot, pins, control, reference, judge, candidate, agent
+        )
+    finally:
+        for model_id, tokens in used.items():
+            cost_metrics.spent(tokens, model_id, EVALUATION_ENGINE)
+
+
+def _answer_case(
+    runner: QuestionRunner,
+    run: EvaluationRun,
+    case: ReferenceCase,
+    snapshot: KnowledgeSnapshot,
+    pins: Pins,
+    control: EvaluationControl,
+    reference: ReferenceCache,
+    judge: Judge | None,
+    candidate: bool,
+    agent: AgentAnswers | None = None,
 ) -> EvaluationAnswer:
     billed = Billed()
-    turns, elapsed = 0, 0
+    spent = _Spent()
+    path = answer_path(run)
+    documents: list[str] = []
     try:
-        taught: list[dict[str, str]] = []
-        while True:
-            control.check()
-            turns += 1
-            started = time.monotonic()
-            answer = observed_answer(
-                runner.ask,
-                run.project_id,
-                case.question,
-                snapshot,
-                scope=EVERYTHING,
-                answered=taught or None,
-                pins=pins,
-                today=pins.today,
-                later=runner.later(
-                    run.project_id, EVERYTHING, today=pins.today, billed=billed, stop=control.stop
-                ),
-                split=runner.split_questions,
-                billed=billed,
-                stop=control.stop,
-            )
-            elapsed += int((time.monotonic() - started) * 1000)
-            record_actual(answer)
-            control.check()
-            if (
-                answer.status != "needs_clarification"
-                or turns > len(case.replies)
-                or answer.clarification is None
-            ):
-                break
-            # Parsing a supplied clarification is setup for the next answer, not its latency.
+        if path == "agent":
+            if agent is None:
+                raise RuntimeError("이 실행 환경은 에이전트 경로로 평가할 수 없습니다.")
+            changed = candidate and bool(run.changes)
             control.check(MODEL_SECONDS)
-            term = term_from_text(
-                answer.clarification,
-                case.replies[turns - 1],
-                snapshot,
-                runner.model_client(),
-                runner.model_id,
-                source=f"evaluation:{run.id}",
-                added_by=run.requested_by,
-            )
-            control.check()
-            snapshot = apply_changes(snapshot, [TermAdd(term=term)])
-            taught.append({"term": term.term, "meaning": term.meaning})
-        evidence_mode: Literal["base", "unavailable", "none"] = (
-            "unavailable" if candidate and run.changes else "none"
-        )
-        if (
-            runner.evidence
-            and answer.status == "answered"
-            and answer.spec is not None
-            and not (candidate and run.changes)
-        ):
-            control.check(40)
             started = time.monotonic()
-            answer.evidence = runner.evidence(run.project_id, snapshot, answer.spec)
-            elapsed += int((time.monotonic() - started) * 1000)
-            evidence_mode = "base"
-            control.check()
-        actual = result_of(answer)
-        # SQL checks can read beyond the 1,000-row display bound. If an actual full result
-        # cannot be obtained, checks keep the truncation and report missing evidence.
-        if (
-            answer.status == "answered"
-            and actual.truncated
-            and any(c.kind not in {"status", "latency", "scan_bytes"} for c in case.checks)
-        ):
-            sql = full_sql(answer)
-            if sql:
-                try:
-                    base = sql_base(
-                        snapshot,
-                        sql,
-                        [table.id for table in answer.read.tables] if answer.read else [],
-                    )
-                    actual = runner.sql_runner(
-                        run.project_id, snapshot, EVERYTHING, stop=control.stop
-                    )(base, sql)
-                except Exception:
-                    control.check()
-
-        def judged(check: EvaluationCheck, question: str, response: Answer) -> tuple[float, str]:
-            control.check(MODEL_SECONDS)
-            assert judge is not None
-            value = judge(check, question, response)
-            control.check()
-            return value
-
-        checks = [
-            check_answer(
-                c,
+            got = agent(
+                CaseRunner.of(runner, snapshot, pins, changed=changed),
+                run,
                 case.question,
-                answer,
-                elapsed,
-                reference.read,
-                judged if judge else None,
-                actual=actual,
+                list(case.replies),
             )
-            for c in case.checks
-        ]
-        control.check()
-        columns, rows = preview(actual)
-        return EvaluationAnswer(
-            status=answer.status,
-            engine=answer.engine,
-            message=(answer.message or answer.reason_shown)[:4000],
-            sql=answer.sql[:32_000],
-            columns=columns,
-            rows=rows,
-            total_rows=None if actual.truncated else len(actual.rows),
-            row_lower_bound=len(actual.rows),
-            truncated=actual.truncated,
-            elapsed_ms=elapsed,
-            billed_bytes=billed.bytes,
-            checks=checks,
-            verdict=overall(checks, answer.status),
-            turns=turns,
-            result_digest=answer_digest(answer, actual),
-            evidence_mode=evidence_mode,
+            spent.elapsed += int((time.monotonic() - started) * 1000)
+            billed.add(got.billed_bytes)
+            spent.turns = got.turns
+            control.check()
+            if control.exhausted:
+                raise BudgetExhausted()
+            answer, documents = got.answer, got.documents
+            evidence_mode: Literal["base", "unavailable", "none"] = (
+                "unavailable" if changed else "base" if answer.evidence else "none"
+            )
+        else:
+            answer, snapshot, evidence_mode = _engine_answer(
+                runner, run, case, snapshot, pins, control, billed, candidate, spent
+            )
+        return _graded(
+            runner,
+            run,
+            case,
+            snapshot,
+            control,
+            reference,
+            judge,
+            answer,
+            billed,
+            spent,
+            evidence_mode,
+            path,
+            documents,
         )
     except Exception as error:
         return EvaluationAnswer(
             status="failed",
             billed_bytes=billed.bytes,
-            elapsed_ms=elapsed,
+            elapsed_ms=spent.elapsed,
             error=f"{type(error).__name__}: {error}"[:500],
-            turns=turns,
+            turns=spent.turns,
+            answer_path=path,
         )
+
+
+@dataclass
+class _Spent:
+    """An answer's turns and time so far: said even when it fails partway."""
+
+    turns: int = 0
+    elapsed: int = 0
+
+
+def _engine_answer(
+    runner: QuestionRunner,
+    run: EvaluationRun,
+    case: ReferenceCase,
+    snapshot: KnowledgeSnapshot,
+    pins: Pins,
+    control: EvaluationControl,
+    billed: Billed,
+    candidate: bool,
+    spent: _Spent,
+) -> tuple[Answer, KnowledgeSnapshot, Literal["base", "unavailable", "none"]]:
+    """The data engine asked the case directly, a reply taught for each clarification: the
+    knowledge it ended on is the case's, the replies' words added."""
+    taught: list[dict[str, str]] = []
+    while True:
+        control.check()
+        spent.turns += 1
+        started = time.monotonic()
+        answer = observed_answer(
+            runner.ask,
+            run.project_id,
+            case.question,
+            snapshot,
+            scope=EVERYTHING,
+            answered=taught or None,
+            pins=pins,
+            today=pins.today,
+            later=runner.later(
+                run.project_id, EVERYTHING, today=pins.today, billed=billed, stop=control.stop
+            ),
+            split=runner.split_questions,
+            billed=billed,
+            stop=control.stop,
+        )
+        spent.elapsed += int((time.monotonic() - started) * 1000)
+        record_actual(answer)
+        control.check()
+        if (
+            answer.status != "needs_clarification"
+            or spent.turns > len(case.replies)
+            or answer.clarification is None
+        ):
+            break
+        # Parsing a supplied clarification is setup for the next answer, not its latency.
+        control.check(MODEL_SECONDS)
+        term = term_from_text(
+            answer.clarification,
+            case.replies[spent.turns - 1],
+            snapshot,
+            runner.model_client(),
+            runner.model_id,
+            source=f"evaluation:{run.id}",
+            added_by=run.requested_by,
+        )
+        control.check()
+        snapshot = apply_changes(snapshot, [TermAdd(term=term)])
+        taught.append({"term": term.term, "meaning": term.meaning})
+    evidence_mode: Literal["base", "unavailable", "none"] = (
+        "unavailable" if candidate and run.changes else "none"
+    )
+    if (
+        runner.evidence
+        and answer.status == "answered"
+        and answer.spec is not None
+        and not (candidate and run.changes)
+    ):
+        control.check(40)
+        started = time.monotonic()
+        evidence_read = runner.evidence(run.project_id, snapshot, answer.spec)
+        answer.evidence = evidence_read.found
+        answer.notes += partial_note(evidence_read)
+        spent.elapsed += int((time.monotonic() - started) * 1000)
+        evidence_mode = "base"
+        control.check()
+    return answer, snapshot, evidence_mode
+
+
+def _graded(
+    runner: QuestionRunner,
+    run: EvaluationRun,
+    case: ReferenceCase,
+    snapshot: KnowledgeSnapshot,
+    control: EvaluationControl,
+    reference: ReferenceCache,
+    judge: Judge | None,
+    answer: Answer,
+    billed: Billed,
+    spent: _Spent,
+    evidence_mode: Literal["base", "unavailable", "none"],
+    path: AnswerPath,
+    documents: list[str],
+) -> EvaluationAnswer:
+    record_actual(answer)
+    actual = result_of(answer)
+    # SQL checks can read beyond the 1,000-row display bound. If an actual full result
+    # cannot be obtained, checks keep the truncation and report missing evidence.
+    if (
+        answer.status == "answered"
+        and actual.truncated
+        and any(c.kind not in {"status", "latency", "scan_bytes"} for c in case.checks)
+    ):
+        sql = full_sql(answer)
+        if sql:
+            try:
+                base = sql_base(
+                    snapshot,
+                    sql,
+                    [table.id for table in answer.read.tables] if answer.read else [],
+                )
+                actual = runner.sql_runner(run.project_id, snapshot, EVERYTHING, stop=control.stop)(
+                    base, sql
+                )
+            except Exception:
+                control.check()
+
+    def judged(check: EvaluationCheck, question: str, response: Answer) -> tuple[float, str]:
+        control.check(MODEL_SECONDS)
+        assert judge is not None
+        value = judge(check, question, response)
+        control.check()
+        return value
+
+    checks = [
+        check_answer(
+            c,
+            case.question,
+            answer,
+            spent.elapsed,
+            reference.read,
+            judged if judge else None,
+            actual=actual,
+        )
+        for c in case.checks
+    ]
+    control.check()
+    columns, rows = preview(actual)
+    return EvaluationAnswer(
+        status=answer.status,
+        engine=answer.engine,
+        message=(answer.message or answer.reason_shown)[:4000],
+        sql=answer.sql[:32_000],
+        columns=columns,
+        rows=rows,
+        total_rows=None if actual.truncated else len(actual.rows),
+        row_lower_bound=len(actual.rows),
+        truncated=actual.truncated,
+        elapsed_ms=spent.elapsed,
+        billed_bytes=billed.bytes,
+        checks=checks,
+        verdict=overall(checks, answer.status),
+        turns=spent.turns,
+        result_digest=answer_digest(answer, actual),
+        evidence_mode=evidence_mode,
+        answer_path=path,
+        documents=documents,
+    )
 
 
 def outcome(old: EvaluationAnswer, new: EvaluationAnswer | None) -> ChangeOutcome:
@@ -307,8 +532,11 @@ def execute(
     judge: Judge | None = None,
     continuation: Callable[[str, str], None] | None = None,
     remaining_s: Callable[[], float] | None = None,
+    agent: AgentAnswers | None = None,
     diagnostic_cleanup: Callable[[str], object] | None = None,
 ) -> None:
+    """`agent`: how the first-screen agent answers a case, for a run recorded on the agent
+    path (answer_path); a run on it without one fails before it answers any case."""
     if not store.claim_run(project_id, run_id):
         return
     run = store.get_run(project_id, run_id)
@@ -334,16 +562,15 @@ def execute(
         )
         if run.model_id not in private.choices or run.candidate_model_id not in private.choices:
             raise ValueError("평가에 선택한 모델이 더 이상 허용되지 않습니다.")
+        if answer_path(run) == "agent" and agent is None:
+            raise ValueError("이 실행 환경은 에이전트 경로로 평가할 수 없습니다.")
         before = private.snapshot(project_id)
         after = apply_changes(before, run.changes)
         completed = {(r.case_id, r.revision) for r in run.results}
-        processed = 0
-        for case in run.cases:
-            if (case.id, case.revision) in completed:
-                continue
+        pending = [c for c in run.cases if (c.id, c.revision) not in completed]
+
+        def judged_case(case: ReferenceCase) -> ReferenceResult:
             control.check(MODEL_SECONDS)
-            if continuation is not None and processed >= 4:
-                raise PauseEvaluation()
             per_case = replace(private, verified=EvaluationExamples(runner.verified, case))
             baseline = per_case.with_model(run.model_id)
             candidate = per_case.with_model(run.candidate_model_id)
@@ -357,7 +584,15 @@ def execute(
             old = progress.before
             if old is None:
                 old = answer_case(
-                    baseline, run, case, before, progress.pins, control, reference, judge
+                    baseline,
+                    run,
+                    case,
+                    before,
+                    progress.pins,
+                    control,
+                    reference,
+                    judge,
+                    agent=agent,
                 )
                 progress.before = old
                 reference.save()
@@ -372,25 +607,48 @@ def execute(
                     reference,
                     judge,
                     candidate=True,
+                    agent=agent,
                 )
                 if run.compare
                 else None
             )
             change = outcome(old, new)
-            result = ReferenceResult(
-                case_id=case.id,
-                revision=case.revision,
-                title=case.title,
-                before=old,
-                after=new,
-                change=change,
-                observed_change=change,
+            return bounded_result(
+                ReferenceResult(
+                    case_id=case.id,
+                    revision=case.revision,
+                    title=case.title,
+                    before=old,
+                    after=new,
+                    change=change,
+                    observed_change=change,
+                )
             )
-            result = bounded_result(result)
-            store.save_result(run, result)
-            run.results.append(result)
-            store.save_run(run)
-            processed += 1
+
+        # Cases are answered a wave at a time (CASE_LANES at once): a case's time is its
+        # model calls, which wait on the provider; warehouse queries stay serialized by
+        # the control's lock, so the run's aggregate scan budget holds as before. Results
+        # are written here, in case order, by this thread alone.
+        processed = 0
+        while pending:
+            if continuation is not None and processed >= PAUSE_AFTER:
+                raise PauseEvaluation()
+            wave, pending = pending[:CASE_LANES], pending[CASE_LANES:]
+            with ThreadPoolExecutor(max_workers=len(wave)) as lanes:
+                futures = [lanes.submit(judged_case, case) for case in wave]
+            failure: BaseException | None = None
+            for future in futures:
+                error = future.exception()
+                if error is not None:
+                    failure = failure or error
+                    continue
+                result = future.result()
+                store.save_result(run, result)
+                run.results.append(result)
+                store.save_run(run)
+                processed += 1
+            if failure is not None:
+                raise failure
         run.status = "completed"
     except PauseEvaluation:
         more = continuation is not None

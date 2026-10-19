@@ -79,7 +79,7 @@ s3 PutObject | s3:PutObject | worker api steward answerer evaluator mcp
 s3 upload_fileobj | s3:PutObject s3:AbortMultipartUpload | worker api
 s3vectors DeleteVectors | s3vectors:DeleteVectors | worker api operator
 s3vectors PutVectors | s3vectors:PutVectors | worker operator
-s3vectors QueryVectors | s3vectors:QueryVectors s3vectors:GetVectors | api mcp answerer operator
+s3vectors QueryVectors | s3vectors:QueryVectors s3vectors:GetVectors | api mcp answerer worker operator
 sqs SendMessageBatch | sqs:SendMessage | worker api operator
 stepfunctions StartExecution | states:StartExecution | worker api operator
 sts AssumeRole | sts:AssumeRole | worker

@@ -13,8 +13,10 @@ from application.documents.document_vectors import StoredVector, VectorHit
 RUNS_AS = {
     "VectorPut": ("worker",),
     "VectorDelete": ("worker", "api"),
-    # The answerer: agent chat's search_documents, through its in-process MCP backend.
-    "VectorQuery": ("api", "mcp", "answerer"),
+    # The answerer: agent chat's search_documents, through its in-process MCP backend. The
+    # worker: a registered evaluation's agent (the EvaluationWorker function alone may, by
+    # its IAM condition on lambda:SourceFunctionArn).
+    "VectorQuery": ("api", "mcp", "answerer", "worker"),
 }
 # Vectors per PutVectors and keys per DeleteVectors (the service's limit, 500 each).
 BATCH = 500

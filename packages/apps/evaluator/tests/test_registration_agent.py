@@ -312,3 +312,50 @@ def test_a_running_turn_keeps_its_lease_so_a_long_model_call_does_not_lose_its_d
     assert (session.revision, session.lease_until) == (renewed.revision, renewed.lease_until)
     services.held(session, task)  # the caller's copy still owns it
     assert services.sessions.get("p", session.id).status == "thinking"
+
+
+def test_a_draft_expecting_a_refusal_requires_the_refusal_status(services):
+    from application.knowledge.evaluation_checks import check_answer, overall
+    from core.query.answer import Answer
+
+    session = services.create("p", "alice")
+    desk = Desk(services, session, services.begin(session, "thinking"), {})
+    expected = "다른 상점의 주문은 조회할 수 없습니다."
+    body = {
+        "expects_refusal": True,
+        "reference": {
+            "question": "다른 상점의 주문 수는?",
+            "checks": [{"kind": "semantic", "value": expected}],
+        },
+    }
+    desk.propose([ProposedDraft.model_validate(body)])
+    [draft] = services.sessions.get("p", session.id).drafts
+    reference = draft.reference.reference()
+    first = reference.checks[0]
+    assert (first.kind, first.value, first.required) == ("status", "not_answerable", True)
+    # A correct refusal now passes; the same words asked back still fail on their status.
+    refused = Answer(
+        question=body["reference"]["question"],
+        status="not_answerable",
+        message=expected,
+        knowledge_version=1,
+    )
+    results = [
+        check_answer(c, refused.question, refused, 0, None, lambda *_: (1.0, "같습니다."))
+        for c in reference.checks
+    ]
+    assert overall(results, refused.status) == "passed"
+    asked = refused.model_copy(update={"status": "needs_clarification"})
+    results = [
+        check_answer(c, asked.question, asked, 0, None, lambda *_: (1.0, "같습니다."))
+        for c in reference.checks
+    ]
+    assert overall(results, asked.status) == "failed"
+    # A refusal drafted with another expected status is refused, not saved as it is.
+    wrong = {
+        **body["reference"],
+        "checks": [*body["reference"]["checks"], {"kind": "status", "value": "answered"}],
+    }
+    with pytest.raises(ValueError, match="not_answerable"):
+        desk.propose([ProposedDraft.model_validate({**body, "reference": wrong})])
+    assert "expects_refusal" in SYSTEM and "not_answerable" in SYSTEM

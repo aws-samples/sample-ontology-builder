@@ -20,6 +20,7 @@ from application.knowledge.evaluation_import_models import (
     ImportSource,
 )
 from application.knowledge.evaluation_import_service import Registration
+from application.knowledge.evaluation_models import EvaluationCheck
 from core.untrusted import RULE
 
 SYSTEM = (
@@ -34,6 +35,9 @@ an independently checked reference. O does not by itself approve a query as gold
 Prepare clear expectations: status, contains, not_contains, number/range, row_count, sql_result,
 latency in milliseconds, scan_bytes, rubric or semantic meaning. At least one required positive
 expectation about content or results accompanies status/performance/negative checks.
+When the expected answer is a refusal (the data cannot be viewed, the person has no permission,
+the data does not exist), set expects_refusal and keep a required status check not_answerable
+beside the check of its reason; without it a correct refusal fails on its status alone.
 Status=answered alone does not establish correctness. If only status or performance is known,
 keep the draft incomplete and ask which content or result would make the answer correct.
 Do not invent expected numerical values or a reference date. Ask about ambiguous dates,
@@ -62,6 +66,33 @@ class ProposedDraft(BaseModel):
     source_location: str = Field(default="", max_length=200)
     reference: DraftReference
     questions: list[str] = Field(default=[], max_length=8)
+    # A reference whose expected answer refuses: a refusal is not_answerable, which the
+    # draft's checks must say (evaluation_checks.overall).
+    expects_refusal: bool = Field(
+        default=False,
+        description=(
+            "The expected answer is a refusal: the data cannot be viewed, no permission, "
+            "or the data does not exist."
+        ),
+    )
+
+
+def with_refusal_status(reference: DraftReference) -> DraftReference:
+    """`reference`, expecting a refusal, with the required status check that says so. An
+    answer that is not answered fails unless a required status check passes
+    (evaluation_checks.overall): without one a correct refusal fails on its status."""
+    statuses = [c for c in reference.checks if c.kind == "status"]
+    if any(c.value != "not_answerable" for c in statuses):
+        raise ValueError(
+            "기대 답변이 거절인데 다른 답변 상태 기준이 있습니다. not_answerable로 고쳐 주세요."
+        )
+    if any(c.required for c in statuses):
+        return reference
+    checks = [c for c in reference.checks if c.kind != "status"]
+    status = EvaluationCheck(kind="status", value="not_answerable")
+    if len(checks) >= 12:
+        raise ValueError("기준은 12개까지입니다. 거절 상태 기준을 넣을 자리를 비워 주세요.")
+    return reference.model_copy(update={"checks": [status, *checks]})
 
 
 # Drafts one propose_cases call may carry. Each draft repeats its expected answer in its
@@ -133,6 +164,8 @@ class Desk:
         changed = set()
         for supplied in inputs:
             reference = supplied.reference
+            if supplied.expects_refusal:
+                reference = with_refusal_status(reference)
             reference.reference_source = "model_proposal"
             reference.archived, reference.origin_question = False, ""
             reference.origin_document, reference.source_location = "", ""
@@ -255,6 +288,8 @@ def build_agent(desk: Desk, model_id: str, region: str, model: Any = None) -> Ag
         """Create or update at most 8 private reference drafts (fewer when expected answers
         are long); each call saves, so continue with the next rows. Never publishes them.
         Keep executed SQL in observed_sql. For updates use the current draft id.
+        Set expects_refusal when the expected answer refuses (cannot view, no permission,
+        data absent): the draft then requires status not_answerable.
         List unresolved questions rather than inventing dates or expected answers.
         """
         return desk.propose([ProposedDraft.model_validate(c) for c in cases])

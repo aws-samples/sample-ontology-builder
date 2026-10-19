@@ -356,6 +356,11 @@ KO = {
     "answer.catalog_trimmed": (
         "지식이 커서 질문에 싣는 카탈로그의 일부(값 표본, 동의어 등)를 줄여 보냈습니다."
     ),
+    # What the documents say about an answer, not all read (a graph read failed or
+    # timed out): what is shown of it may be part of it.
+    "documents.evidence_partial": (
+        "문서 근거를 모두 읽지 못해, 함께 보인 문서 근거는 일부이거나 없을 수 있습니다."
+    ),
     "answer.truncated": (
         "결과가 {limit}행에서 잘렸습니다. 모두 보려면 전부 보여 달라고 물어 주세요."
     ),

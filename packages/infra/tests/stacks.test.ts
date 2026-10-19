@@ -330,6 +330,8 @@ describe('app', () => {
         'split_questions',
         'llm_model_id',
         'question_models',
+        // The answer path (the agent's or the engine's) the API records for a run.
+        'agent_chat',
       ]);
       expect(settings.size).toBeGreaterThanOrEqual(9);
       for (const setting of settings) {
@@ -356,7 +358,7 @@ describe('app', () => {
     const [id, evaluation] = lambdaNamed('EvaluationWorker');
     const [workerId] = lambdaNamed('AnalysisWorker');
     expect(evaluation.Properties).toMatchObject({
-      Handler: 'knoria_worker.evaluation_worker.handler',
+      Handler: 'knoria_evaluation_worker.handler.handler',
       ReservedConcurrentExecutions: 2,
       Timeout: 900,
       MemorySize: 2048,
@@ -1361,7 +1363,7 @@ describe('app', () => {
     expect(resource).not.toContain('*');
   });
 
-  test('document vectors are written by the worker, deleted by it and the API, queried by the API, MCP and the answerer, on their one index', () => {
+  test('document vectors are written by the worker, deleted by it and the API, queried by the API, MCP, the answerer and the evaluation worker alone, on their one index', () => {
     const policy = (name: string) => {
       const [found] = Object.entries(app.findResources('AWS::IAM::Policy'))
         .filter(([id]) => id.startsWith(name))
@@ -1387,10 +1389,30 @@ describe('app', () => {
     expect(query.roles).not.toContain('text2sql-api-role');
     // A metadata filter is refused without GetVectors.
     expect(query.actions).toEqual(['s3vectors:QueryVectors', 's3vectors:GetVectors']);
+    // On the shared worker role, the evaluation worker's code alone queries (its agent's
+    // semantic search): the two reads, the one index, its function's own credentials.
+    const [evaluationQuery] = Object.entries(app.findResources('AWS::IAM::Policy'))
+      .filter(([id]) => id.startsWith('EvaluationQueriesDocumentVectors'))
+      .map(([, value]) => value);
+    expect(JSON.stringify(evaluationQuery.Properties.Roles)).toBe('["text2sql-api-role"]');
+    const [evaluationWorkerId] = lambdaNamed('EvaluationWorker');
+    expect(evaluationQuery.Properties.PolicyDocument.Statement).toEqual([
+      {
+        Effect: 'Allow',
+        Action: ['s3vectors:QueryVectors', 's3vectors:GetVectors'],
+        Resource: { 'Fn::ImportValue': expect.stringContaining('DocumentVectorIndex') },
+        Condition: {
+          ArnEquals: {
+            'lambda:SourceFunctionArn': { 'Fn::GetAtt': [evaluationWorkerId, 'Arn'] },
+          },
+        },
+      },
+    ]);
     // No other policy names the vectors: nothing else may touch them.
     const others = Object.entries(app.findResources('AWS::IAM::Policy')).filter(
       ([id, p]) =>
-        !/^(Write|Delete|Query)DocumentVectors/.test(id) && JSON.stringify(p).includes('s3vectors'),
+        !/^((Write|Delete|Query)DocumentVectors|EvaluationQueriesDocumentVectors)/.test(id) &&
+        JSON.stringify(p).includes('s3vectors'),
     );
     expect(others).toEqual([]);
     for (const name of ['Api', 'AnalysisWorker']) {
@@ -2144,9 +2166,13 @@ function contrast(a: string, b: string) {
 }
 
 describe('the MCP contract is bundled only where it is served or consumed', () => {
-  test('the workers depend on no MCP; the API, the answerer and the MCP app do', () => {
-    // Every Lambda but the API's and the MCP endpoint's is knoria-worker's bundle.
+  test('the workers depend on no MCP; the API, the answerer, MCP and evaluations do', () => {
+    // Every Lambda but the API's, the MCP endpoint's and the evaluation worker's is
+    // knoria-worker's bundle.
     expect(workspaceDependencies(repoRoot, 'knoria-worker')).not.toContain('knoria-mcp-contract');
+    expect(workspaceDependencies(repoRoot, 'knoria-evaluation-worker')).toContain(
+      'knoria-mcp-contract',
+    );
     expect(workspaceDependencies(repoRoot, 'knoria-adapters')).not.toContain('knoria-mcp-contract');
     for (const pkg of ['knoria-api', 'knoria-answerer', 'knoria-mcp'])
       expect(workspaceDependencies(repoRoot, pkg)).toContain('knoria-mcp-contract');

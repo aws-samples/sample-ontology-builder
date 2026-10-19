@@ -24,6 +24,7 @@ SOURCES = [
     ROOT / "packages/apps/answerer/src",
     ROOT / "packages/apps/evaluator/src",
     ROOT / "packages/apps/mcp/src",
+    ROOT / "packages/apps/evaluation-worker/src",
 ]
 SERVICES = [
     "bedrock-runtime",
@@ -60,6 +61,7 @@ ENTRY = {
     "worker": (
         "knoria_worker/analysis_worker.py",
         "knoria_worker/evaluation_worker.py",
+        "knoria_evaluation_worker/handler.py",
         "knoria_worker/question_worker.py",
         "knoria_worker/json_worker.py",
     ),

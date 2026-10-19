@@ -178,21 +178,70 @@ def _marks(table_id: str, others: list[str], snapshot: KnowledgeSnapshot) -> lis
     return list(dict.fromkeys(own))
 
 
+# Two-letter English words a lower-case region or country mark may be read as.
+ENGLISH_WORDS = frozenset(
+    [
+        "am",
+        "an",
+        "as",
+        "at",
+        "be",
+        "by",
+        "do",
+        "go",
+        "he",
+        "if",
+        "in",
+        "is",
+        "it",
+        "me",
+        "my",
+        "no",
+        "of",
+        "on",
+        "or",
+        "so",
+        "to",
+        "up",
+        "us",
+        "we",
+    ]
+)
+# What makes "us" the pronoun: a verb or a preposition right before it.
+PRONOUN_BEFORE = (
+    r"\b(?:show|tell|give|send|help|let|get|bring|email|for|to|with|of|from|about|by)\s+$"
+)
+
+
 def _mentioned(mark: str, words: str, original: str = "") -> bool:
     if len(mark) == 2 and mark.isascii():
         if not mark.isalpha():
             return re.search(rf"(?<![a-z0-9_]){re.escape(mark)}(?![a-z0-9_])", words) is not None
         # Lower-casing loses the difference between an abbreviation and a word
-        # ("show us", "it", "in"). A bare ordinary word cannot replace a choice.
+        # ("show us", "it", "in"). A mark counts when it is written as one: in capitals
+        # (in a sentence not all in capitals), beside a region word, or in a question
+        # written in Hangul (a Latin two-letter word there is an abbreviation: "us 고객
+        # 수"). "us" after a verb or preposition is the pronoun first ("tell us region…").
+        # In lower case in an English sentence: a mark that is no English word ("eu",
+        # "kr") counts; "us" counts unless a verb or preposition makes it the pronoun
+        # ("show us", "for us"); another English word ("in", "it") cannot be told from
+        # the word and replaces no choice.
+        hangul = re.search(r"[가-힣]", original) is not None
+        # A sentence all in capitals says nothing by its case.
+        shouting = original.upper() == original
         boundary = rf"(?<![a-zA-Z0-9_]){re.escape(mark)}(?![a-zA-Z0-9_])"
         for match in re.finditer(boundary, original, re.IGNORECASE):
             before, after = original[: match.start()].lower(), original[match.end() :].lower()
-            if mark == "us" and re.search(r"\b(?:show|tell|give|send|help|let)\s+$", before):
+            if match.group() == mark.upper() and not shouting:
+                return True
+            if mark == "us" and re.search(PRONOUN_BEFORE, before):
                 continue
             if (
-                match.group() == mark.upper()
-                or re.search(r"\b(?:region|지역|리전)\s*[:=]?\s*$", before)
+                re.search(r"\b(?:region|지역|리전)\s*[:=]?\s*$", before)
                 or re.match(r"\s+(?:region\b|지역|리전)", after)
+                or hangul
+                or mark not in ENGLISH_WORDS
+                or mark == "us"
             ):
                 return True
         return False

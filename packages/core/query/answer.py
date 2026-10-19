@@ -455,6 +455,9 @@ def _spec_path(
     doubted: tuple[Answer, Fallthrough | None] | None = None
     previous_sql = ""
     semantic_run = False
+    # The refusal a reading's run set as its selection's mismatch: a later reading's run
+    # that does run answers past it, so it is not kept on that reading's result.
+    mismatched: Refusal | None = None
     # A spec that does not compile or run, or whose answer is doubted, is sent back once
     # with the reason: the engine names a metric that does not exist more often than it
     # misreads a question.
@@ -583,7 +586,7 @@ def _spec_path(
             return _capped(result, spec, error)
         except QueryFailed as error:
             if isinstance(error, SelectionMismatch):
-                result.refusal = Refusal(code=error.code)
+                result.refusal = mismatched = Refusal(code=error.code)
             failed, why = (spec, f"쿼리 실행 실패: {error}"), "run"
             semantic_run = semantic_failure(error)
             continue
@@ -594,6 +597,8 @@ def _spec_path(
             result.elapsed_ms["query"] = result.elapsed_ms.get("query", 0) + int(
                 (time.monotonic() - started) * 1000
             )
+        if mismatched is not None and result.refusal is mismatched:
+            result.refusal = mismatched = None
         own, said = compiled.rows(rows.rows)
         # The types of the columns `rows` kept: those of the carried ones taken off.
         typed = len(rows.types) - compiled.carried
