@@ -126,10 +126,8 @@ def lower(plan: Plan, *, drop_hidden: bool = False) -> Lowered:
                 query = query.offset(layer.offset)
             query = query.limit(layer.n)
     # 정의 표 family.combined: a table read with its family's other members, their rows
-    # together wherever the query reads it (the Project's own SELECT too, when cut apart).
+    # together wherever the query reads it. (`select` is read for its outputs alone, I14.)
     combined = union_sources(query, plan)
-    if not any(n is select for n in query.walk()):
-        combined |= union_sources(select, plan)
     return Lowered(query, frozenset(ctx.reads) | combined, select)
 
 
