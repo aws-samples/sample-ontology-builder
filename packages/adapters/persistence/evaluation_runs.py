@@ -192,12 +192,15 @@ class EvaluationRunStorage:
                     Key=self._key(project_id, "EVALRUN", run_id),
                     UpdateExpression=(
                         "SET #s=:s, metadata=:m, summary=:v, revision=:r, lease_token=:empty,"
-                        " reserved_bytes=:zero, unknown_bytes=:unknown"
+                        " reserved_bytes=:zero, unknown_bytes=:unknown, #error=:error"
                     ),
                     ConditionExpression="#s=:old AND revision=:oldr",
-                    ExpressionAttributeNames={"#s": "status"},
+                    # The reason is a column of its own (_read_run reads it over the
+                    # metadata's): without it a dead worker's run read as stopped for none.
+                    ExpressionAttributeNames={"#s": "status", "#error": "error"},
                     ExpressionAttributeValues={
                         ":s": run.status,
+                        ":error": run.error,
                         ":old": item["status"],
                         ":m": self._metadata(run),
                         ":v": summary(run).model_dump_json(),
