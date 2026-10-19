@@ -78,23 +78,23 @@ def test_past_the_target_detail_is_taken_out_in_order_until_it_fits(monkeypatch,
     assert "dropped=[values.non_category]" in caplog.text and "over_target" not in caplog.text
 
 
-def test_a_catalog_that_cannot_reach_the_target_is_sent_cut_as_far_as_it_goes(monkeypatch, caplog):
+def test_a_catalog_that_cannot_reach_the_target_is_not_sent(monkeypatch, caplog):
     monkeypatch.setattr(trim, "TARGET_TOKENS", 1)
     caplog.set_level(logging.WARNING, logger="core.query.trim")
 
-    got = intent.fitted_catalog(SNAPSHOT)
-
-    assert got.dropped == trim.TRIM_ORDER
+    with pytest.raises(trim.ContextTooLarge):
+        intent.fitted_catalog(SNAPSHOT)
     assert "over_target" in caplog.text
     # Alike metrics are listed once, as groups, not beside each metric.
-    shown = json.loads(got.text.removeprefix("CATALOG "))
+    shown = intent.catalog(SNAPSHOT, alike_grouped=True)
     assert all("alike" not in m for m in shown["metrics"])
     assert all(len(group) > 1 for group in shown.get("alike", []))
+    monkeypatch.setattr(trim, "TARGET_TOKENS", 200_000)
     # The paths without `alike` never take it out.
     assert "alike" not in sparql.fitted_vocabulary(SNAPSHOT).dropped
 
 
-def test_an_answer_written_over_a_cut_catalog_says_so(monkeypatch):
+def test_a_request_that_cannot_fit_is_refused_before_model_execution(monkeypatch):
     model = FakeModel(by_country().model_dump(mode="json"))
 
     def asked():
@@ -108,5 +108,9 @@ def test_an_answer_written_over_a_cut_catalog_says_so(monkeypatch):
         )
 
     assert "answer.catalog_trimmed" not in [n.code for n in asked().notes]
+    calls = len(model.calls)
     monkeypatch.setattr(trim, "TARGET_TOKENS", 1)
-    assert "answer.catalog_trimmed" in [n.code for n in asked().notes]
+    refused = asked()
+    assert not refused.sql
+    assert "context.too_large" in refused.message
+    assert len(model.calls) == calls

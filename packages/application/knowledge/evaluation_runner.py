@@ -34,6 +34,7 @@ from application.knowledge.evaluation_models import (
     ReferenceResult,
     ReferenceRows,
 )
+from application.knowledge.evaluation_preparation import PreparationArtifacts, PreparationChanged
 from application.knowledge.evaluation_results import (
     answer_digest,
     bounded_result,
@@ -495,6 +496,13 @@ def _graded(
     ]
     control.check()
     columns, rows = preview(actual)
+    verdict = overall(checks, answer.status)
+    if (
+        verdict == "passed"
+        and answer.status == "answered"
+        and answer.coverage.get("state") in {"partial", "unverified"}
+    ):
+        verdict = "unverified"
     return EvaluationAnswer(
         status=answer.status,
         engine=answer.engine,
@@ -508,12 +516,13 @@ def _graded(
         elapsed_ms=spent.elapsed,
         billed_bytes=billed.bytes,
         checks=checks,
-        verdict=overall(checks, answer.status),
+        verdict=verdict,
         turns=spent.turns,
         result_digest=answer_digest(answer, actual),
         evidence_mode=evidence_mode,
         answer_path=path,
         documents=documents,
+        coverage=answer.coverage,
     )
 
 
@@ -576,12 +585,15 @@ def execute(
         if answer_path(run) == "agent" and agent is None:
             raise ValueError("이 실행 환경은 에이전트 경로로 평가할 수 없습니다.")
         before = private.snapshot(project_id)
+        preparation = PreparationArtifacts(runner, before, control)
+        private = replace(private, artifacts=preparation)
         after = apply_changes(before, run.changes)
         completed = {(r.case_id, r.revision) for r in run.results}
         pending = [c for c in run.cases if (c.id, c.revision) not in completed]
 
         def judged_case(case: ReferenceCase) -> ReferenceResult:
             control.check(MODEL_SECONDS)
+            preparation.check()
             per_case = replace(private, verified=EvaluationExamples(runner.verified, case))
             baseline = per_case.with_model(run.model_id)
             candidate = per_case.with_model(run.candidate_model_id)
@@ -589,7 +601,9 @@ def execute(
             reference = ReferenceCache(baseline, before, case, progress, control)
             if progress.pins is None:
                 # The operational pin path measures newest data and applies the as-of bound.
-                progress.pins = baseline.pin(project_id, before, case.as_of or run.today)
+                with preparation.calendar(case.as_of or run.today):
+                    progress.pins = baseline.pin(project_id, before, case.as_of or run.today)
+                preparation.check()
                 control.check()
                 reference.save()
             old = progress.before
@@ -624,6 +638,7 @@ def execute(
                 else None
             )
             change = outcome(old, new)
+            preparation.check()
             return bounded_result(
                 ReferenceResult(
                     case_id=case.id,
@@ -679,6 +694,8 @@ def execute(
     except BudgetExhausted:
         run.status = "failed"
         run.error = "이 실행의 모델 비용 또는 스캔 예산에 도달했습니다. 완료한 사례만 판정했습니다."
+    except PreparationChanged as error:
+        run.status, run.error = "failed", str(error)
     except StopEvaluation:
         run.status = "cancelled"
     except Cancelled:

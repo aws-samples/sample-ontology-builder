@@ -353,6 +353,8 @@ class Linked:
     tier0: list[list[str]]
     most: int
     tokens: dict[str, int] = field(default_factory=dict)
+    question: str = ""
+    repair: tuple[str, ...] = ()
 
 
 def needed(snapshot: KnowledgeSnapshot) -> bool:
@@ -393,12 +395,14 @@ def link(
         raise
     except Exception as error:  # the pick is a help: BM25's tables are sent without it
         log.warning("linking.pick_failed error=%s", type(error).__name__)
-    tables = expanded(snapshot, [*ranked[:most], *picked], question, joined="both")
+    from core.query.prompt_knowledge import needed_tables
+
+    tables = needed_tables(snapshot, [*ranked[:most], *picked], question)
     log.info(
         "linking.chosen %s",
         json.dumps({"tables": len(tables), "of": len(snapshot.tables), "most": most}),
     )
-    return Linked(frozenset(tables), tier0(snapshot), most, tokens)
+    return Linked(frozenset(tables), tier0(snapshot), most, tokens, question)
 
 
 def linked(snapshot: KnowledgeSnapshot, chosen: Linked) -> KnowledgeSnapshot:

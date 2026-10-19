@@ -207,6 +207,7 @@ SAID_ANSWER = frozenset(
         "source",
         "fallthrough",
         "evidence",
+        "coverage",  # model judgments and source references made within the original scope
     }
 )
 COMPUTED_SPEC = frozenset(

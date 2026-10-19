@@ -746,6 +746,7 @@ class Inputs:
     questions: list[dict[str, Any]]
     reviews: list[dict[str, Any]] = field(default_factory=list)
     tables: list[dict[str, Any]] = field(default_factory=list)
+    linked: bool = False
 
     def cases(self, path: str) -> list[dict[str, Any]]:
         if path == "review":
@@ -767,6 +768,7 @@ def read_cases(
             {
                 "id": q.get("id") or f"q{i}",
                 "question": q["question"],
+                **({"as_of": q["as_of"]} if q.get("as_of") else {}),
                 # The tables a right answer reads: the choice a moved answer is judged by;
                 # its SQL, the shape an answer's time is judged by.
                 **(
@@ -789,12 +791,25 @@ def load_inputs(
     questions: Path | None = None,
     limit: int | None = None,
     today: str | None = None,
+    source_context: Path | None = None,
+    linked: bool = False,
 ) -> Inputs:
     from core.knowledge import model
 
     data = json.loads(snapshot.read_text(encoding="utf-8"))
     data = data.get("snapshot", data) if "tables" not in data else data
     known = model.KnowledgeSnapshot.model_validate(data, context=getattr(model, "STORED", None))
+    if source_context:
+        from core.source_context.model import Revision
+        from core.source_context.project import runtime_view
+
+        revision = Revision.model_validate_json(source_context.read_text())
+        if (
+            revision.project_id != known.project_id
+            or known.source_context.get(revision.source_id) != revision.id
+        ):
+            raise ValueError("Source context does not belong to the selected knowledge version")
+        known._source_context = runtime_view(known, [revision], whole=True)
     found = read_cases(cases, questions, limit)
     return Inputs(
         snapshot=known,
@@ -802,6 +817,7 @@ def load_inputs(
         questions=found["questions"],
         reviews=found.get("reviews", []),
         tables=found.get("interpret", []),
+        linked=linked,
     )
 
 
@@ -864,12 +880,39 @@ def as_asked(snapshot: Any, question: str) -> Any:
     return asked_in(snapshot, question)
 
 
+def prompt_snapshot(inputs: Inputs, question: str, path: str) -> Any:
+    snapshot = as_asked(inputs.snapshot, question)
+    if inputs.linked and path in {"intent", "direct", "sparql"}:
+        from core.query import linking
+
+        seeds = [id for id, _ in linking.index_for(snapshot).rank(question)[: linking.MOST]]
+        try:
+            from core.query.prompt_knowledge import needed_tables
+        except ImportError:
+            tables = linking.expanded(snapshot, seeds, question, joined="both")
+            choice = linking.Linked(frozenset(tables), linking.tier0(snapshot), linking.MOST)
+        else:
+            tables = needed_tables(snapshot, seeds, question)
+            choice = linking.Linked(
+                frozenset(tables), linking.tier0(snapshot), linking.MOST, question=question
+            )
+        snapshot = linking.linked(snapshot, choice)
+    return snapshot
+
+
+def case_day(inputs: Inputs, case: dict[str, Any]) -> date:
+    return date.fromisoformat(case["as_of"]) if case.get("as_of") else inputs.today
+
+
 def ask(path: str, case: dict[str, Any], inputs: Inputs, client: Any, model: str) -> Any:
     """The path's own call for one case, with `client` as its model."""
     from core.analysis import interpret
     from core.query import direct, intent, review, sparql
 
-    snapshot, today = as_asked(inputs.snapshot, case.get("question", "")), inputs.today
+    snapshot, today = (
+        prompt_snapshot(inputs, case.get("question", ""), path),
+        case_day(inputs, case),
+    )
     if path == "intent":
         return intent.to_spec(case["question"], snapshot, client, model, today)
     if path == "direct":
@@ -949,17 +992,24 @@ def rewrite_request(case: dict[str, Any], inputs: Inputs, sql: str, refusal: str
     with contextlib.suppress(Exception):
         direct.write_sql(
             case["question"],
-            as_asked(inputs.snapshot, case["question"]),
+            prompt_snapshot(inputs, case["question"], "direct"),
             recorder,
             "prompt-ab",
-            inputs.today,
+            case_day(inputs, case),
             failed=(sql, run_failed(refusal)),
         )
     return recorder.calls[0]
 
 
 def requests(inputs: Inputs, paths: tuple[str, ...] | list[str]) -> dict[str, list[dict[str, Any]]]:
-    return {p: [request(p, c, inputs) for c in inputs.cases(p)] for p in paths}
+    return {p: [request_or_error(p, c, inputs) for c in inputs.cases(p)] for p in paths}
+
+
+def request_or_error(path: str, case: dict[str, Any], inputs: Inputs) -> dict[str, Any]:
+    try:
+        return request(path, case, inputs)
+    except Exception as error:
+        return {"_build_error": f"{type(error).__name__}: {error}"[:500]}
 
 
 def _tool_input(response: dict[str, Any]) -> Any:
@@ -984,10 +1034,10 @@ def _read_intent(
     try:
         spec, _ = intent.to_spec(
             case["question"],
-            as_asked(inputs.snapshot, case["question"]),
+            prompt_snapshot(inputs, case["question"], "intent"),
             Replay(response),
             model,
-            inputs.today,
+            case_day(inputs, case),
         )
     except intent.IntentError as error:
         out["invalid"] = 1
@@ -1058,7 +1108,7 @@ def _read_intent(
     )
     try:
         if resolved is not None:
-            spec, _ = resolved(inputs.snapshot, spec, inputs.today)
+            spec, _ = resolved(inputs.snapshot, spec, case_day(inputs, case))
         settled = settle(inputs.snapshot, spec)
         if key := plan_only(settled):
             out["detail"]["plan_only"] = key
@@ -1067,7 +1117,9 @@ def _read_intent(
         sense = by_sense(inputs.snapshot, settled)
         if sense.refused:
             raise ValueError(sense.refused)
-        compile_plan(inputs.snapshot, sense.spec, today_is=inputs.today, sense_read=sense.read)
+        compile_plan(
+            inputs.snapshot, sense.spec, today_is=case_day(inputs, case), sense_read=sense.read
+        )
     except Exception as error:
         out["compile_error"] = 1
         out["detail"]["compile_error"] = str(error)[:400]
@@ -1094,10 +1146,10 @@ def _read_direct(
     try:
         written, _ = direct.write_sql(
             case["question"],
-            as_asked(inputs.snapshot, case["question"]),
+            prompt_snapshot(inputs, case["question"], "direct"),
             Replay(response),
             model,
-            inputs.today,
+            case_day(inputs, case),
         )
     except direct.DirectError as error:
         out["invalid"] = 1
@@ -1265,7 +1317,7 @@ def _client(workers: int) -> Any:
     config = Config(
         read_timeout=300,
         max_pool_connections=workers,
-        retries={"max_attempts": 8, "mode": "adaptive"},
+        retries={"total_max_attempts": 1, "mode": "standard"},
     )
     return model_client(config)
 
@@ -1277,17 +1329,18 @@ def measure(
     model: str,
     workers: int,
     max_usd: float | None = None,
+    audit: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], float | None]:
     """Each case of each path asked `runs` times, its answers read, and what they cost
     (None: not counted); within `max_usd` (a side's share of the ceiling,
     model_budget.Budgeted): a call that would pass it is not made, its run marked
     unasked."""
     client = _client(workers)
-    budgeted = Budgeted(client, max_usd) if max_usd is not None else None
+    budgeted = Budgeted(client, max_usd, conservative=True) if max_usd is not None else None
     if budgeted is not None:
         client = budgeted
     jobs = [
-        (path, case, run, request(path, case, inputs))
+        (path, case, run, request_or_error(path, case, inputs))
         for path in paths
         for case in inputs.cases(path)
         for run in range(runs)
@@ -1296,6 +1349,16 @@ def measure(
     def one(job: tuple[str, dict[str, Any], int, dict[str, Any]]) -> dict[str, Any]:
         path, case, run, sent = job
         head = {"path": path, "case": case.get("id", ""), "run": run}
+        if "_build_error" in sent:
+            return (
+                head
+                | dict.fromkeys(BAD[path] + INFO[path], 0)
+                | {
+                    "invalid": 1,
+                    "unasked": True,
+                    "detail": {"error": sent["_build_error"]},
+                }
+            )
         try:
             response = client.converse(**(sent | {"modelId": model}))
         except BudgetSpent:
@@ -1304,6 +1367,22 @@ def measure(
             out = dict.fromkeys(BAD[path] + INFO[path], 0) | {"invalid": 1}
             return head | out | {"detail": {"error": str(error)[:400]}}
         read = read_answer(path, case, response, inputs, model)
+        read["model_response"] = {
+            "output": {
+                "message": {
+                    "role": "assistant",
+                    "content": [
+                        block
+                        for block in response.get("output", {})
+                        .get("message", {})
+                        .get("content", [])
+                        if "toolUse" in block or "text" in block
+                    ],
+                }
+            },
+            "usage": response.get("usage"),
+            "stopReason": response.get("stopReason"),
+        }
         if path == "direct" and read["firewall_refused"]:
             read = rewritten(case, read, client, model, inputs)
         return head | read
@@ -1320,6 +1399,8 @@ def measure(
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for i, found in zip(rest, pool.map(one, [jobs[i] for i in rest]), strict=True):
             answers[i] = found
+    if audit is not None:
+        audit["unknown_usd"] = budgeted.unknown if budgeted is not None else None
     return answers, budgeted.spent if budgeted is not None else None
 
 
@@ -1354,6 +1435,8 @@ def worker(args: argparse.Namespace) -> int:
         Path(args.questions) if args.questions else None,
         args.limit,
         args.today,
+        Path(args.source_context) if args.source_context else None,
+        args.linked,
     )
     paths = [p for p in args.paths.split(",") if p]
     if args.mode == "requests":
@@ -1367,8 +1450,11 @@ def worker(args: argparse.Namespace) -> int:
                 found[path] = [{"error": f"{type(error).__name__}: {error}"}]
         out: dict[str, Any] = {"requests": found}
     else:
-        runs, spent = measure(inputs, paths, args.runs, args.model, args.workers, args.max_usd)
-        out = {"runs": runs, "spent": spent}
+        audit: dict[str, Any] = {}
+        runs, spent = measure(
+            inputs, paths, args.runs, args.model, args.workers, args.max_usd, audit
+        )
+        out = {"runs": runs, "spent": spent, **audit}
     out["core"] = str(Path(core.__file__).parent)
     Path(args.out).write_text(json.dumps(out, ensure_ascii=False, default=str), encoding="utf-8")
     return 0
@@ -1406,7 +1492,11 @@ class Side:
 
 
 def run_sides(
-    sides: list[Side], mode: str, common: list[str], folder: Path
+    sides: list[Side],
+    mode: str,
+    common: list[str],
+    folder: Path,
+    budgets: dict[str, float] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """The worker on each side at once; each side's JSON output."""
     started = {}
@@ -1414,8 +1504,9 @@ def run_sides(
         out = folder / f"{side.name}-{mode}.json"
         env = os.environ | {"PYTHONPATH": str(side.core)}
         command = [sys.executable, str(Path(__file__).resolve()), "_worker", "--mode", mode]
+        extra = ["--max-usd", str(budgets[side.name])] if budgets else []
         started[side.name] = (
-            subprocess.Popen([*command, *common, "--out", str(out)], cwd=ROOT, env=env),
+            subprocess.Popen([*command, *common, *extra, "--out", str(out)], cwd=ROOT, env=env),
             out,
         )
     results = {}
@@ -1537,6 +1628,12 @@ def main() -> int:
         " question, and a larger call budget",
     )
     parser.add_argument("--snapshot", help="a local knowledge snapshot (JSON), with --cases")
+    parser.add_argument("--source-context", help="the approved source revision of this snapshot")
+    parser.add_argument(
+        "--linked",
+        action="store_true",
+        help="compare projected prompts with fixed BM25 seeds; no selection model",
+    )
     parser.add_argument("--expect-project", help="refuse a --snapshot of another project")
     parser.add_argument("--expect-version", type=int, help="refuse a --snapshot of another version")
     parser.add_argument("--cases", help="local eval questions (JSONL with `question`)")
@@ -1554,6 +1651,7 @@ def main() -> int:
         " report files each; no model call)",
     )
     parser.add_argument("--workers", type=int, default=6, help="model calls at once, a side")
+    parser.add_argument("--base-budget-share", type=float, default=0.5)
     parser.add_argument(
         "--max-usd",
         type=float,
@@ -1563,6 +1661,8 @@ def main() -> int:
         "--detect-only", action="store_true", help="say which paths' requests changed, no model"
     )
     args = parser.parse_args()
+    if not 0 < args.base_budget_share < 1:
+        parser.error("--base-budget-share must be between 0 and 1")
     args.limit, args.max_calls = budget(args.wide, args.limit, args.max_calls, bool(args.cases))
     if args.max_usd is None:
         args.max_usd = 25.0 if args.wide else 5.0
@@ -1593,7 +1693,7 @@ def main() -> int:
         bad, reasons = verdict(measured, args.share)
         print(f"verdict: {'WORSE' if bad else 'OK'}" + (f" ({'; '.join(reasons)})" if bad else ""))
         return 1 if bad else 0
-    if args.detect_only:
+    if args.detect_only and not args.snapshot:
         detected = detect(git("merge-base", args.base, "HEAD"))
         print(f"requests changed: {', '.join(detected) or 'none'}")
         return 0
@@ -1622,6 +1722,8 @@ def main() -> int:
             "snapshot": common[common.index("--snapshot") + 1],
             "cases": args.cases or str(FIXTURE_CASES),
             **({"reviews": args.reviews} if args.reviews else {}),
+            "linked": args.linked,
+            **({"source_context": args.source_context} if args.source_context else {}),
         },
         "compared": list(PATHS),
     }
@@ -1640,6 +1742,9 @@ def main() -> int:
             else digests(built["candidate"]["requests"])
         )
         chosen = [p for p in args.paths.split(",") if p] or changed
+        if args.detect_only:
+            print(f"requests changed: {', '.join(changed) or 'none'}")
+            return 0
         report |= {
             "changed": changed,
             "paths": chosen,
@@ -1682,6 +1787,10 @@ def main() -> int:
                 str(args.max_usd / 2),  # each side's share
             ],
             folder,
+            budgets={
+                "base": args.max_usd * args.base_budget_share,
+                "candidate": args.max_usd * (1 - args.base_budget_share),
+            },
         )
         stopped = sum(
             r.get("unasked", False) for side in measured_runs.values() for r in side["runs"]
@@ -1695,6 +1804,9 @@ def main() -> int:
             print(f"report (partial, no verdict): {shown(kept)}")
             return 2
     report["spent"] = {side: measured_runs[side].get("spent") for side in ("base", "candidate")}
+    report["unknown_usd"] = {
+        side: measured_runs[side].get("unknown_usd") for side in ("base", "candidate")
+    }
     measured = {
         p: totals(
             p,
@@ -1770,6 +1882,10 @@ def worker_inputs(args: argparse.Namespace) -> list[str]:
         common += ["--limit", str(args.limit)]
     if args.today:
         common += ["--today", args.today]
+    if getattr(args, "source_context", None):
+        common += ["--source-context", str(Path(args.source_context).resolve())]
+    if getattr(args, "linked", False):
+        common += ["--linked"]
     return common
 
 
@@ -1781,6 +1897,8 @@ def _worker_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--questions")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--today")
+    parser.add_argument("--source-context")
+    parser.add_argument("--linked", action="store_true")
     parser.add_argument("--paths", required=True)
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--model", default=MODEL)

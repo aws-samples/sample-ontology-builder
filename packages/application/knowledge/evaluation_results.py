@@ -92,6 +92,8 @@ def answer_digest(answer: Answer, result: QueryResult) -> str:
         result.truncated,
         [answer.message, answer.reason_shown] if not result.rows else [],
     ]
+    if answer.coverage:
+        content.append(answer.coverage.get("state"))
     return hashlib.sha256(
         json.dumps(content, sort_keys=True, ensure_ascii=False).encode()
     ).hexdigest()

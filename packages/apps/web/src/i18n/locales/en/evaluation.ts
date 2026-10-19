@@ -1,6 +1,8 @@
 import type { Messages } from '../../messages';
 import type ko from '../ko/evaluation';
 export default {
+  requirementCoverage: 'Requested requirement coverage',
+  requirementUnverified: 'Completion of every requested part has not been verified.',
   improvements: {
     confirmScope: 'I confirm the scope of adopting this project definition.',
     retryModel: 'Retry within the limit, including unknown cost',

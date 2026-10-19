@@ -3,10 +3,11 @@ below it nothing changes. What is linked is the person's view, so no prompt name
 table they may not see; what an answer is compiled and checked against is the whole
 view still."""
 
-import json
 import sys
 from datetime import date
 from pathlib import Path
+
+import pytest
 
 from core.query import intent, linking, trim
 from core.query.answer import answer
@@ -74,14 +75,12 @@ def test_a_person_s_linked_prompt_names_no_table_they_may_not_see():
     assert all(line[0] in {"dw.sales", "meta.codes"} for line in chosen.tier0)
 
 
-def test_a_linked_catalog_past_the_target_is_cut_as_any_catalog(monkeypatch):
+def test_a_linked_catalog_that_cannot_fit_is_not_sent(monkeypatch):
     monkeypatch.setattr(trim, "TARGET_TOKENS", 1)
     chosen = linking.Linked(frozenset({"dw.sales"}), linking.tier0(SNAPSHOT), linking.MOST)
 
-    fitted = intent.fitted_catalog(linking.linked(SNAPSHOT, chosen))
-
-    assert fitted.linked and fitted.dropped == trim.TRIM_ORDER
-    assert json.loads(fitted.text.removeprefix("TABLES "))[0][0] == SNAPSHOT.tables[0].id
+    with pytest.raises(trim.ContextTooLarge):
+        intent.fitted_catalog(linking.linked(SNAPSHOT, chosen))
 
 
 def test_every_question_says_its_whole_prompt_s_size_and_one_near_the_target_warns(

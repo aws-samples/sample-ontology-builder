@@ -518,11 +518,13 @@ def question_payload(
 ) -> dict[str, Any]:
     """The question as the model reads it, with the day and the data's last day."""
     from core.query.alike_tables import selection_payload
+    from core.query.partitioned_scope import payload as partitioned_payload
 
     payload: dict[str, Any] = {
         "today": today.isoformat(),
         "question": question,
         **selection_payload(snapshot),
+        **partitioned_payload(snapshot),
     }
     newest = _newest_data(snapshot)
     if newest:

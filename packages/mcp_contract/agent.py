@@ -392,6 +392,9 @@ class ModelTools:
                 ):
                     await self.checkpoint(turn)
                 if result["status"] == "split":
+                    for part in result.get("parts", []):
+                        if part not in turn.question_ids:
+                            turn.question_ids.append(part)
                     parts = [
                         await self.client.call("get_question", question_id=part)
                         for part in result.get("parts", [])

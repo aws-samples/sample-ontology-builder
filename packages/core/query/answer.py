@@ -100,6 +100,7 @@ class Answer(BaseModel):
     question: str
     # answered | needs_clarification | not_answerable | failed | chat | split | cancelled
     status: str
+    coverage: dict[str, Any] = Field(default_factory=dict, exclude_if=lambda value: not value)
     spec: QuerySpec | None = None
     # The path that wrote the SQL: the QuerySpec, compiled to SQL here; or a later path.
     engine: str = "queryspec"
@@ -530,6 +531,18 @@ def _spec_path(
             ), None
         spec = reading.spec
         result.spec = spec
+        if not spec.answerable and spec.clarify:
+            from core.query.partitioned_scope import resolved_clarification
+
+            scope = resolved_clarification(snapshot, question, spec.clarify, chosen)
+            if scope:
+                if not attempt:
+                    failed, why = (spec, scope), "compile"
+                    continue
+                # The same resolved question is not a new request for user input.
+                return result.model_copy(update={"status": "not_answerable"}), _fell(
+                    "scope.already_resolved", scope
+                )
         spec, ended = _what_it_asks(result, spec, snapshot, question, chosen, split, part)
         if ended is not None:
             return ended

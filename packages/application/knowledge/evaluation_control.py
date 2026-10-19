@@ -40,12 +40,24 @@ class PrivateArtifacts:
         self.source = source
         self.local: dict[str, str] = {}
 
+    @property
+    def newest_frozen(self) -> bool:
+        return bool(getattr(self.source, "newest_frozen", False))
+
+    @property
+    def measurement_day(self) -> Any:
+        return getattr(self.source, "measurement_day", None)
+
     def get_json(self, key: str) -> str:
         return self.local[key] if key in self.local else self.source.get_json(key)
 
     def put_json(self, key: str, body: str) -> None:
         # The newest-data measurement, and a private question's timings (execution_trace).
-        if not key.endswith("/newest.json") and "/traces/" not in key:
+        if (
+            not key.endswith("/newest.json")
+            and "/traces/" not in key
+            and "/calculations/" not in key
+        ):
             raise RuntimeError("평가는 운영 산출물을 저장하지 않습니다.")
         self.local[key] = body
 

@@ -15,6 +15,15 @@ export function EvaluationAnswerView({
     ['answered', 'needs_clarification', 'not_answerable', 'split', 'cancelled'] as const
   ).find((s) => s === answer.status);
   const scalar = answer.rows?.length === 1 && answer.columns?.length === 1;
+  const requirements = Array.isArray(answer.coverage?.requirements)
+    ? answer.coverage.requirements.filter(
+        (item): item is { requested: string; status: string; reason?: string } =>
+          !!item &&
+          typeof item === 'object' &&
+          typeof item.requested === 'string' &&
+          typeof item.status === 'string',
+      )
+    : [];
   return (
     <section className="evaluation-answer">
       <h5>
@@ -48,6 +57,30 @@ export function EvaluationAnswerView({
           </li>
         ))}
       </ul>
+      {!!answer.coverage?.state && (
+        <details open={answer.coverage.state !== 'complete'}>
+          <summary>{t('requirementCoverage')}</summary>
+          <ul className="evaluation-check-results">
+            {requirements.map((item, index) => {
+              const state =
+                item.status === 'complete'
+                  ? 'passed'
+                  : item.status === 'missing'
+                    ? 'failed'
+                    : 'unverified';
+              return (
+                <li key={index} data-verdict={state}>
+                  <strong>
+                    {item.requested} · {t(`verdict.${state}`)}
+                  </strong>
+                  {typeof item.reason === 'string' && <small>{item.reason}</small>}
+                </li>
+              );
+            })}
+          </ul>
+          {!requirements.length && <p className="field-hint">{t('requirementUnverified')}</p>}
+        </details>
+      )}
       {answer.sql && (
         <details>
           <summary>SQL</summary>

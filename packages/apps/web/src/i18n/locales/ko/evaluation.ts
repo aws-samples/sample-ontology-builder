@@ -1,4 +1,6 @@
 export default {
+  requirementCoverage: '요청 항목 충족 검토',
+  requirementUnverified: '요청한 내용 전체가 충족됐는지 아직 확인하지 못했습니다.',
   improvements: {
     confirmScope: '이 정의를 프로젝트 용어로 적용할 범위를 확인했습니다.',
     retryModel: '미확정 비용을 포함해 다시 시도',

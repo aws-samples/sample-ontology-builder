@@ -137,6 +137,19 @@ def test_what_the_documents_say_is_shown_only_to_a_reader_of_all_the_data():
     assert served.answer.rows == [["4242"]]
 
 
+def test_requirement_judgments_are_not_carried_into_a_narrower_read_scope():
+    coverage = {
+        "state": "partial",
+        "requirements": [{"requested": "Explain dw.secret", "reason": "private policy"}],
+    }
+    question = answered(f"SELECT sum(amount) FROM {SALES}", coverage=coverage)
+    assert within_scope(question, EVERYTHING).answer.coverage == coverage
+    served = within_scope(question, kept_to(SALES))
+    assert served.answer.rows == [["4242"]]
+    assert served.answer.coverage == {}
+    assert "private policy" not in served.model_dump_json()
+
+
 def test_a_question_served_withheld_is_never_written():
     served = within_scope(answered("SELECT x FROM dw.secret"), kept_to())
     with pytest.raises(ValueError):

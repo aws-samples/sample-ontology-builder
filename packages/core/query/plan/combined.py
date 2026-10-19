@@ -22,8 +22,8 @@ wherever the SQL reads it (union_sources), and said (combined_notes). A plan rea
 member otherwise (as the parent of a join, a shape with no scan of it) is not planned.
 """
 
-from dataclasses import fields, replace
-from typing import TYPE_CHECKING, Any
+from dataclasses import fields, is_dataclass, replace
+from typing import TYPE_CHECKING, Any, cast
 
 from sqlglot import exp
 
@@ -31,11 +31,13 @@ from core.knowledge.days import newest_day
 from core.knowledge.labels import note_names
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.knowledge.partitions import confirmed, shape
+from core.knowledge.sql import row_rules
+from core.query.execution_trace import fingerprint
 from core.query.notes import note
-from core.query.plan.bound import BoundTable
+from core.query.plan.bound import BoundJoin, BoundTable
 from core.query.plan.errors import ResolveError, Unsupported
 from core.query.plan.nodes import Filter, JoinN1, Part, Pin, Plan, Scan, walk
-from core.query.plan.resolve_tables import bound_table
+from core.query.plan.resolve_tables import _bound_join, _followed, bound_table
 from core.query.spec import QuerySpec
 from core.sqltree import table as table_ref
 
@@ -47,13 +49,51 @@ if TYPE_CHECKING:
 Members = dict[str, tuple[TableKnowledge, ...]]
 
 
-def _joins(snapshot: KnowledgeSnapshot, child: str) -> set[tuple[object, ...]]:
-    """What a table is joined to, as its rows are: each parent, by which keys and values."""
-    return {
-        (j.parent_table, tuple(j.pairs), tuple(j.parent_conditions), j.aligned_on)
-        for j in snapshot.joins
-        if j.child_table == child
-    }
+def _rule_signature(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> str:
+    """Unused joins may differ; implicit row exclusions may not silently disappear."""
+    rules = row_rules(snapshot, table)
+
+    def marks(marked: TableKnowledge) -> tuple[object, ...]:
+        return (
+            marked.role,
+            tuple(sorted(marked.key_columns)),
+            tuple(
+                sorted(
+                    (c.name, c.type, c.role, c.excludes_rows_when, c.exclusion_scope)
+                    for c in marked.columns
+                    if c.excludes_rows_when is not None
+                )
+            ),
+        )
+
+    def joined(join: Any) -> tuple[object, ...]:
+        return (
+            "$root" if join.child_table == table.id else join.child_table,
+            join.parent_table,
+            tuple(sorted(join.pairs)),
+            tuple(sorted(join.parent_conditions)),
+            join.aligned_on,
+        )
+
+    return fingerprint(
+        [
+            sorted(
+                (c.name, c.type, c.excludes_rows_when, c.exclusion_scope, hidden)
+                for c, hidden in rules.own
+            ),
+            sorted(
+                fingerprint(
+                    (
+                        inherited.hidden,
+                        [joined(join) for join in inherited.joins],
+                        sorted(joined(join) for join in inherited.partners),
+                        sorted((marked.id, marks(marked)) for marked in inherited.marks),
+                    )
+                )
+                for inherited in rules.inherited
+            ),
+        ]
+    )
 
 
 def _together(values: list[str | None], pick: Any) -> str | None:
@@ -103,12 +143,8 @@ def combined_view(
             raise Unsupported("family.columns_differ", **said)
         if len({t.source_id for t in every}) > 1:
             raise Unsupported("across.sources", tables=", ".join(ids))
-        mine = _joins(snapshot, table_id)
-        for other in ids:
-            differ = mine ^ _joins(snapshot, other)
-            if differ:
-                parent = min(str(j[0]) for j in differ)
-                raise Unsupported("family.joins_differ", parent=parent, **said)
+        if len({_rule_signature(snapshot, table) for table in every}) > 1:
+            raise Unsupported("plan.unplanned", field="combined")
         members[table_id] = every
     if not members:
         return snapshot, members
@@ -142,7 +178,7 @@ def _reads_one_day(nodes: list[Part], table: BoundTable) -> bool:
     )
 
 
-def with_members(plan: Plan, members: Members) -> Plan:
+def with_members(plan: Plan, members: Members, snapshot: KnowledgeSnapshot | None = None) -> Plan:
     """The plan whose scans of each combined table read its members too. Not planned: a
     plan with no scan of it (its rows read otherwise), one reading a member as a join's
     parent or by itself. Refused: the newest partition read of members whose newest
@@ -162,7 +198,123 @@ def with_members(plan: Plan, members: Members) -> Plan:
             table_id = scan.table.id
             others_said = ", ".join(t.id for t in every if t.id != table_id)
             raise Unsupported("family.newest_differs", table=table_id, others=others_said)
-    return built
+    return _paired(built, snapshot) if snapshot is not None else built
+
+
+def _used_joins(value: Any) -> dict[str, BoundJoin]:
+    if isinstance(value, BoundJoin):
+        return {value.id: value}
+    if isinstance(value, BoundTable):
+        return {}
+    if is_dataclass(value) and not isinstance(value, type):
+        return {
+            key: join
+            for f in fields(value)
+            for key, join in _used_joins(getattr(value, f.name)).items()
+        }
+    if isinstance(value, tuple):
+        return {key: join for item in value for key, join in _used_joins(item).items()}
+    return {}
+
+
+def _paired(plan: Plan, snapshot: KnowledgeSnapshot) -> Plan:
+    """Check only joins read by this plan; map regional parents from approved families."""
+    families = confirmed(snapshot)
+    used = _used_joins(plan)
+    direct = {join.id for node in walk(plan) if isinstance(node, JoinN1) for join in node.via}
+    paired: dict[str, tuple[tuple[BoundTable, tuple[BoundTable, ...]], ...]] = {}
+    for scan in (node for node in walk(plan) if isinstance(node, Scan) and node.members):
+        parents: dict[str, tuple[BoundTable, list[BoundTable]]] = {}
+        for member in scan.members:
+            mapped = {scan.table.id: member.id}
+            pending = dict(used)
+            while pending:
+                ready = [join for join in pending.values() if join.child in mapped]
+                if not ready:
+                    break
+                for original in ready:
+                    del pending[original.id]
+                    candidates = [
+                        join
+                        for join in snapshot.joins
+                        if join.child_table == mapped[original.child]
+                        and join.parent_table
+                        in families.get(original.parent.id, (original.parent.id,))
+                        and sorted(join.pairs) == sorted(original.pairs)
+                        and sorted(join.parent_conditions)
+                        == sorted((c, v) for c, v, _ in original.parent_conditions)
+                        and join.aligned_on == original.aligned_on
+                        and _followed(join)
+                    ]
+                    if len(candidates) != 1:
+                        raise Unsupported(
+                            "family.joins_differ",
+                            table=scan.table.id,
+                            others=member.id,
+                            parent=original.parent.id,
+                        )
+                    counterpart = _bound_join(snapshot, candidates[0])
+                    parent = counterpart.parent
+                    if parent.knowledge.source_id != scan.table.knowledge.source_id:
+                        raise Unsupported("across.sources", tables=f"{scan.table.id}, {parent.id}")
+                    if (
+                        shape(parent.knowledge) != shape(original.parent.knowledge)
+                        or counterpart.verified_days != original.verified_days
+                        or (
+                            original.aligned_on is None
+                            and dict(parent.latest) != dict(original.parent.latest)
+                        )
+                    ):
+                        raise Unsupported(
+                            "family.joins_differ",
+                            table=scan.table.id,
+                            others=member.id,
+                            parent=original.parent.id,
+                        )
+                    if parent.id != original.parent.id:
+                        if original.id not in direct:
+                            raise Unsupported("plan.unplanned", field="combined")
+                        # Hidden/transitive row rules need their own branch plan.
+                        rules = row_rules(snapshot, parent.knowledge)
+                        old_rules = row_rules(snapshot, original.parent.knowledge)
+                        if (
+                            rules.inherited
+                            or old_rules.inherited
+                            or rules.hidden
+                            or old_rules.hidden
+                        ):
+                            raise Unsupported("plan.unplanned", field="combined")
+                    if original.parent.id in mapped and mapped[original.parent.id] != parent.id:
+                        raise Unsupported("plan.unplanned", field="combined")
+                    mapped[original.parent.id] = parent.id
+            for id, mapped_id in mapped.items():
+                if id == scan.table.id:
+                    continue
+                original_parent = bound_table(snapshot.table(id))
+                parents.setdefault(id, (original_parent, []))[1].append(
+                    bound_table(snapshot.table(mapped_id))
+                )
+        paired[scan.table.id] = tuple(
+            (original, tuple(others))
+            for original, others in parents.values()
+            if any(other.id != original.id for other in others)
+        )
+
+    def attach(node: Any) -> Any:
+        if isinstance(node, Scan):
+            return replace(node, member_parents=paired.get(node.table.id, ()))
+        if not isinstance(node, Part):
+            return node
+        changes = {}
+        for f in fields(node):
+            value = getattr(node, f.name)
+            if isinstance(value, Part):
+                changes[f.name] = attach(value)
+            elif isinstance(value, tuple) and any(isinstance(item, Part) for item in value):
+                changes[f.name] = tuple(attach(item) for item in value)
+        return replace(node, **changes) if changes else node
+
+    return cast(Plan, attach(plan))
 
 
 def _kept_by(select: exp.Select, alias: str, keys: set[str]) -> list[exp.Expr]:
@@ -184,14 +336,22 @@ def _kept_by(select: exp.Select, alias: str, keys: set[str]) -> list[exp.Expr]:
     return found
 
 
-def _union(scan: Scan, kept: list[exp.Expr]) -> exp.Query:
+def _union(scan: Scan, kept: list[exp.Expr], marker: str = "") -> exp.Query:
+    return _union_tables(scan.table, scan.members, kept, marker)
+
+
+def _union_tables(
+    first: BoundTable, members: tuple[BoundTable, ...], kept: list[exp.Expr], marker: str = ""
+) -> exp.Query:
     """Every member's rows, the table's columns in its order, each branch kept by `kept`."""
-    names = [c.name for c in scan.table.knowledge.columns]
+    names = [c.name for c in first.knowledge.columns]
     branches = []
-    for table in (scan.table, *scan.members):
+    for index, table in enumerate((first, *members)):
         branch = exp.select(*(exp.column(n, quoted=True) for n in names)).from_(
             table_ref(table.database, table.name)
         )
+        if marker:
+            branch = branch.select(exp.alias_(exp.Literal.number(index), marker, quoted=True))
         for condition in kept:
             branch = branch.where(condition.copy())
         branches.append(branch)
@@ -216,6 +376,49 @@ def union_sources(tree: exp.Expr, plan: Plan) -> frozenset[str]:
             continue
         alias = found.alias or found.name
         owner = found.parent.parent if isinstance(found.parent, exp.From) else None
+        marker = ""
+        if scan.member_parents:
+            if not isinstance(owner, exp.Select):
+                raise Unsupported("plan.unplanned", field="combined")
+            names = {
+                c.name.casefold()
+                for table in (scan.table, *scan.members, *(p for p, _ in scan.member_parents))
+                for c in table.knowledge.columns
+            }
+            marker = "__knoria_member"
+            while marker in names:
+                marker += "_"
+            for parent, counterparts in scan.member_parents:
+                joined = [
+                    join
+                    for join in owner.args.get("joins", [])
+                    if isinstance(join.this, exp.Table)
+                    and (join.this.db, join.this.name) == (parent.database, parent.name)
+                ]
+                if not joined or len(counterparts) != len(scan.members):
+                    raise Unsupported("plan.unplanned", field="combined")
+                for join in joined:
+                    parent_alias = join.this.alias_or_name
+                    join.set(
+                        "this",
+                        exp.Subquery(
+                            this=_union_tables(parent, counterparts, [], marker),
+                            alias=exp.TableAlias(
+                                this=exp.to_identifier(parent_alias, quoted=False)
+                            ),
+                        ),
+                    )
+                    join.set(
+                        "on",
+                        exp.and_(
+                            join.args.get("on"),
+                            exp.EQ(
+                                this=exp.column(marker, table=alias, quoted=True),
+                                expression=exp.column(marker, table=parent_alias, quoted=True),
+                            ),
+                        ),
+                    )
+                    read.update(table.id for table in counterparts)
         kept = (
             _kept_by(owner, alias, set(scan.table.partition_keys))
             if isinstance(owner, exp.Select)
@@ -223,7 +426,7 @@ def union_sources(tree: exp.Expr, plan: Plan) -> frozenset[str]:
         )
         found.replace(
             exp.Subquery(
-                this=_union(scan, kept),
+                this=_union(scan, kept, marker),
                 alias=exp.TableAlias(this=exp.to_identifier(alias, quoted=False)),
             )
         )

@@ -133,3 +133,25 @@ def test_a_call_that_fails_holds_nothing_after():
     with pytest.raises(RuntimeError):
         budgeted.converse(**REQUEST)
     assert budgeted.held == pytest.approx(0) and budgeted.spent == 0
+
+
+def test_conservative_measurement_retains_unknown_cost_and_does_not_assume_cache_hits():
+    class Failing:
+        calls = 0
+
+        def converse(self, **request):
+            self.calls += 1
+            raise TimeoutError("response lost")
+
+    provider = Failing()
+    budget = Budgeted(provider, 10, conservative=True)
+    cold = budget.bound(REQUEST)
+    budget._sent(REQUEST)
+    assert budget.bound(REQUEST) == cold
+    with pytest.raises(TimeoutError):
+        budget.converse(**REQUEST)
+    assert budget.unknown == cold and budget.spent == 0 and budget.held == 0
+    budget.max_usd = cold
+    with pytest.raises(BudgetSpent):
+        budget.converse(**REQUEST)
+    assert provider.calls == 1

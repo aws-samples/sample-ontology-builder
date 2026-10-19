@@ -1,6 +1,8 @@
 import type { Messages } from '../../messages';
 import type ko from '../ko/evaluation';
 export default {
+  requirementCoverage: '依頼項目の充足確認',
+  requirementUnverified: '依頼されたすべての内容が満たされたかは、まだ確認できていません。',
   improvements: {
     confirmScope: 'この定義をプロジェクト用語に適用する範囲を確認しました。',
     retryModel: '未確定費用を含めて再試行',

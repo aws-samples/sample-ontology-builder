@@ -136,11 +136,14 @@ def converse_within(client: Any, path: str, **request: Any) -> Any:
     empty text block (EmptyBlock)."""
     _no_empty_block(path, request)
     tokens = estimated_tokens(prompt_text(request))
-    if tokens > CONTEXT_BUDGET:
-        log.warning(
-            "%s path=%s tokens=%d budget=%d", ContextTooLarge.code, path, tokens, CONTEXT_BUDGET
-        )
-        raise ContextTooLarge(path, tokens, CONTEXT_BUDGET)
+    budget = CONTEXT_BUDGET
+    if path in {"intent", "direct", "sparql"}:
+        from core.query.trim import TARGET_TOKENS
+
+        budget = min(budget, TARGET_TOKENS)
+    if tokens > budget:
+        log.warning("%s path=%s tokens=%d budget=%d", ContextTooLarge.code, path, tokens, budget)
+        raise ContextTooLarge(path, tokens, budget)
     try:
         return client.converse(**request)
     except Exception as error:
