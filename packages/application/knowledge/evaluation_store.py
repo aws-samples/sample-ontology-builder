@@ -65,8 +65,11 @@ def expire(run: EvaluationRun) -> bool:
     if run.status not in ACTIVE or not run.lease_until or run.lease_until > datetime.now(UTC):
         return False
     run.status = "cancelled" if run.cancel_requested else "interrupted"
+    # The worker stopped without a word (its memory or time limit, a crash): said so here,
+    # the one place that sees it, for the run would read as interrupted for no reason.
     run.error = (
-        "실행이 중단되었습니다. 완료한 사례를 보존했고 남은 사례부터 이어서 실행할 수 있습니다."
+        "평가 작업자가 상태를 기록하지 못하고 멈췄습니다(메모리·실행 시간 한도 등). "
+        "완료한 사례를 보존했고 남은 사례부터 이어서 실행할 수 있습니다."
     )
     run.unknown_bytes += run.reserved_bytes
     run.reserved_bytes = 0
