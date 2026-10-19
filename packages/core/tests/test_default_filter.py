@@ -288,3 +288,24 @@ def test_a_person_marks_an_existing_term_with_the_update_and_unmarks_it_so():
         {"kind": "term.update", "term": OURS, "default_filter": True}
     )
     assert change.default_filter is True
+
+
+def test_a_metric_holding_the_column_to_values_of_its_own_names_them():
+    from core.analysis.interpret import Filter
+    from core.knowledge.model import MetricKnowledge
+
+    theirs = MetricKnowledge(
+        id=f"{DEVICES}.partner_devices",
+        name="partner_devices",
+        label="협력사 디바이스 수",
+        table=DEVICES,
+        aggregation="count",
+        target_column=None,
+        time_column=None,
+        filters=[Filter(column="customer_id", op="=", value="c-002")],
+    )
+    known = knowing().model_copy(update={"metrics": [theirs]})
+    asked = QuerySpec(
+        answerable=True, measures=[Measure(metric=theirs.id, label="n")], filters=[SVC_X]
+    )
+    assert with_default_filters(known, asked, "svc-x 협력사 디바이스 수") == asked
