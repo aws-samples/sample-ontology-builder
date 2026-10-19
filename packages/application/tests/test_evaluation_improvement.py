@@ -4,7 +4,14 @@ import pytest
 
 from application.artifacts import InMemoryArtifactStore
 from application.knowledge.evaluation_diagnostics import diagnose, split_cases
-from application.knowledge.evaluation_improvement import draft, eligible, expose, mutate, quote
+from application.knowledge.evaluation_improvement import (
+    draft,
+    eligible,
+    expose,
+    mutate,
+    quote,
+    report,
+)
 from application.knowledge.evaluation_improvement_models import IndependentCandidate
 from application.knowledge.evaluation_improvement_store import ImprovementStore
 from application.knowledge.evaluation_models import (
@@ -211,6 +218,11 @@ def test_stored_evidence_not_grader_hint_determines_confirmed_observation():
         "OUR COMPANY",
         "our organisation (tenant)",
         "弊社の顧客ID",
+        "당사의 고객",
+        "당사는",
+        "자사의 계정",
+        "당사소속",
+        "자사시스템",
     ],
 )
 def test_a_customer_id_from_other_questions_cannot_define_our_company_globally(term):
@@ -220,6 +232,94 @@ def test_a_customer_id_from_other_questions_cannot_define_our_company_globally(t
     candidate.changes[0].term.meaning = "customer id from another reference question"
     with pytest.raises(ValueError, match="질문자 소속"):
         draft(store, evaluation, known, 0, candidate, split_cases(evaluation).generation)
+
+
+@pytest.mark.parametrize("term", ["해당사항 없음", "해당사항", "당사자", "투자사", "자사고"])
+def test_normal_terms_containing_requester_syllables_remain_valid(term):
+    store, known, candidate = resources()
+    evaluation = run()
+    candidate.changes[0].term.term = term
+    candidate.changes[0].term.meaning = "해당사항이 없는 레코드를 구분하는 값이다."
+    assert (
+        draft(store, evaluation, known, 0, candidate, split_cases(evaluation).generation).state
+        == "draft"
+    )
+
+
+def test_same_file_reimport_uses_one_partition_and_shared_exposure_keys():
+    store, known, candidate = resources()
+    evaluation = run()
+    origins = ["evaluation-import:first/file", "evaluation-import:second/file"]
+    for origin in origins:
+        store.put(
+            "p",
+            "REFERENCE:" + fingerprint(origin),
+            {"identities": ["document:" + origin, "sha256:" + "a" * 64]},
+            None,
+        )
+    for i, case in enumerate(evaluation.cases):
+        case.origin_document = origins[i // 2]
+    diagnosis = report(store, evaluation)
+    assert len(diagnosis.split.groups) == 1
+    assert not diagnosis.split.holdout
+    proposal = draft(store, evaluation, known, 0, candidate, diagnosis.split.generation)
+    quotation = quote(
+        proposal, evaluation, known, evaluation.cases, "token", 0, {}, diagnosis, 1024, 1, store
+    )
+    assert not quotation.holdout_unexposed
+    # Different questions imported in a later run still carry the same exposure.
+    later = evaluation.model_copy(deep=True, update={"id": "later"})
+    later.cases = later.cases[2:]
+    for case in later.cases:
+        case.question += " independently worded"
+    later_report = report(store, later)
+    from application.knowledge.evaluation_improvement import exposure_keys
+
+    assert any(
+        store.get("p", "EXPOSED:" + key)
+        for key in exposure_keys(later_report, later_report.split.generation)
+    )
+
+
+def test_late_source_identity_does_not_repartition_or_certify_an_old_split():
+    store, known, candidate = resources()
+    evaluation = run()
+    origins = ["evaluation-import:first/file", "evaluation-import:second/file"]
+    for i, case in enumerate(evaluation.cases):
+        case.origin_document = origins[i // 2]
+    previous = report(store, evaluation)
+    assert previous.split.holdout
+    proposal = draft(store, evaluation, known, 0, candidate, previous.split.generation)
+    for origin in origins:
+        store.put(
+            "p", "REFERENCE:" + fingerprint(origin), {"identities": ["sha256:" + "a" * 64]}, None
+        )
+    current = report(store, evaluation)
+    assert current.split.generation == previous.split.generation
+    assert current.split.holdout == previous.split.holdout
+    quotation = quote(
+        proposal, evaluation, known, evaluation.cases, "token", 0, {}, current, 1024, 1, store
+    )
+    assert not quotation.holdout_unexposed
+    assert "no_unexposed_holdout" in quotation.warnings
+
+
+def test_different_known_files_keep_an_independent_holdout():
+    store, known, candidate = resources()
+    evaluation = run()
+    for i, case in enumerate(evaluation.cases):
+        case.origin_document = "A" if i < 2 else "B"
+    for origin, digest in [("A", "a"), ("B", "b")]:
+        store.put(
+            "p", "REFERENCE:" + fingerprint(origin), {"identities": ["sha256:" + digest * 64]}, None
+        )
+    diagnosis = report(store, evaluation)
+    proposal = draft(store, evaluation, known, 0, candidate, diagnosis.split.generation)
+    quotation = quote(
+        proposal, evaluation, known, evaluation.cases, "token", 0, {}, diagnosis, 1024, 1, store
+    )
+    assert len(diagnosis.split.holdout) == 2
+    assert quotation.holdout_unexposed
 
 
 def test_duplicate_questions_join_source_groups_transitively():

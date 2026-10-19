@@ -358,6 +358,35 @@ def applied_in(knowledge: KnowledgeRepository, project_id: str) -> dict[str, int
     return found
 
 
+def reject_rolled_back(
+    knowledge: KnowledgeRepository, project: str, ids: list[str], current: dict[str, int]
+) -> None:
+    """A retry can recover an active apply, but cannot reverse a later rollback."""
+    missing = set(ids) - current.keys()
+    if not missing:
+        return
+    activated = knowledge.activated_versions(project)
+    versions = knowledge.list(project)
+    # Older releases recorded successful promotions after activation. Keep these
+    # proofs too, without treating a claimed published record as an activation.
+    for version in versions:
+        for decision in version.decisions:
+            if decision.action == "promote":
+                activated.add(version.version)
+                if decision.replaced is not None:
+                    activated.add(decision.replaced)
+    for version in versions:
+        if version.version in activated and any(
+            part.removeprefix("change:") in missing
+            for part in version.origin.split(",")
+            if part.startswith("change:")
+        ):
+            raise HTTPException(
+                409,
+                "이 변경은 이전에 적용된 뒤 롤백되었습니다. 다시 적용하려면 새 변경을 검토하세요.",
+            )
+
+
 def applied_once(
     published: Callable[[str, int], None],
     knowledge: KnowledgeRepository,
@@ -373,6 +402,7 @@ def applied_once(
     while it published, then decided again) is not applied twice: it is written applied
     with the version that applied it."""
     before = applied_in(knowledge, sets[0].project_id)
+    reject_rolled_back(knowledge, sets[0].project_id, [c.id for c in sets], before)
     now = datetime.now(UTC)
     done = [
         c.model_copy(

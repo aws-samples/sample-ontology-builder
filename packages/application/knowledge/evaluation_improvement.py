@@ -29,14 +29,39 @@ def report(store: ImprovementStore, run: EvaluationRun) -> ImprovementReport:
         raise ValueError("평가가 끝난 뒤 진단할 수 있습니다.")
     key = f"REPORT:{run.id}"
     existing = store.get(run.project_id, key)
+    canonical = split_cases(run, reference_sources(store, run))
     if existing is not None:
         found = ImprovementReport.model_validate(existing[1])
-        if found.run_revision == run.revision:
+        if (
+            found.run_revision == run.revision
+            and found.split.source_identities == canonical.source_identities
+            and found.split.policy == canonical.policy
+        ):
             return found
         # Never repartition after diagnostics or validation results become visible.
-        split = found.split
+        # Add newly known content identities to the old assignments and exposure
+        # keys. A newly discovered overlap invalidates independence, not history.
+        split = found.split.model_copy(
+            update={
+                "policy": canonical.policy,
+                "source_identities": canonical.source_identities,
+                "unresolved_sources": canonical.unresolved_sources,
+                "exposure_keys": {
+                    group: sorted(
+                        set(found.split.exposure_keys.get(group, []))
+                        | {
+                            token
+                            for other, members in canonical.groups.items()
+                            if set(ids) & set(members)
+                            for token in [other, *canonical.exposure_keys[other]]
+                        }
+                    )
+                    for group, ids in found.split.groups.items()
+                },
+            }
+        )
     else:
-        split = split_cases(run)
+        split = canonical
     value = diagnose(run, split, store.artifacts)
     try:
         store.put(
@@ -45,6 +70,15 @@ def report(store: ImprovementStore, run: EvaluationRun) -> ImprovementReport:
     except ExpansionConflict:
         return ImprovementReport.model_validate(store.require(run.project_id, key)[1])
     return value
+
+
+def reference_sources(store: ImprovementStore, run: EvaluationRun) -> dict[str, list[str]]:
+    """Server-recorded source identities, never expected answers or inferred meaning."""
+    found = {}
+    for origin in sorted({c.origin_document for c in run.cases if c.origin_document}):
+        record = store.get(run.project_id, "REFERENCE:" + fingerprint(origin))
+        found[origin] = sorted(record[1]["identities"]) if record else []
+    return found
 
 
 def draft(
@@ -118,7 +152,10 @@ def requester_term(value: str) -> bool:
     text = re.sub(r"[-_()]", " ", text)
     return bool(
         re.search(
-            r"우리\s*(?:회사|기업|조직|고객|계정)|당사|자사|弊社|自社|当社"
+            r"(?<!\w)우리\s*(?:회사|기업|조직|고객|계정)"
+            r"|(?<!\w)(?:당사|자사)(?=$|\W|소속|고객|계정|조직|기업|시스템"
+            r"|(?:의|는|가|를|에서|에|와|도|만|로|에게)(?=$|\W))"
+            r"|弊社|自社|当社"
             r"|\b(?:my|our|your|(?:the\s+)?(?:requester|user)['\u2019]s)\s*"
             r"(?:company|organization|organisation|business|tenant|account|customer)\b",
             text,
@@ -292,15 +329,22 @@ def quote(
         blockers.append("reference_revision_changed")
     if len(revisions) > 85:
         blockers.append("verification_requires_multiple_runs")
+    canonical = split_cases(origin, reference_sources(store, origin))
+    if (
+        diagnosis.split.source_identities != canonical.source_identities
+        or diagnosis.split.policy != canonical.policy
+    ):
+        diagnosis = report(store, origin)
     unexposed = (
         bool(diagnosis.split.holdout)
         and not proposal.human_edited
+        and not canonical.unresolved_sources
         and all(
             not (
                 set(ids) & set(diagnosis.split.generation)
                 and set(ids) & set(diagnosis.split.holdout)
             )
-            for ids in split_cases(origin).groups.values()
+            for ids in canonical.groups.values()
         )
         and not holdout_exposed(
             store, proposal.project_id, diagnosis, f"{proposal.id}:{proposal.content_revision}"

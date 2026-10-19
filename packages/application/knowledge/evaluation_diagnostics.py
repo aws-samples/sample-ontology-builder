@@ -19,11 +19,14 @@ from application.knowledge.evaluation_models import EvaluationRun
 from core.query.execution_trace import fingerprint
 
 
-def split_cases(run: EvaluationRun) -> SplitManifest:
+def split_cases(
+    run: EvaluationRun, source_identities: dict[str, list[str]] | None = None
+) -> SplitManifest:
     # Connected components: sharing either a source OR a question template means
     # sharing a partition. A different source cannot make a duplicate independent.
     parents: dict[str, str] = {}
     identities: dict[str, list[str]] = {}
+    sources = source_identities or {}
 
     def root(key: str) -> str:
         parents.setdefault(key, key)
@@ -37,6 +40,7 @@ def split_cases(run: EvaluationRun) -> SplitManifest:
         keys = ["question:" + re.sub(r"\s+", " ", template).strip()]
         if case.origin_document:
             keys.append("source:" + case.origin_document)
+            keys.extend(sources.get(case.origin_document, []))
         identities[case.id] = keys
         for key in keys[1:]:
             parents[root(key)] = root(keys[0])
@@ -68,6 +72,15 @@ def split_cases(run: EvaluationRun) -> SplitManifest:
         holdout=sorted(c for key in order if key in held for c in groups[key]),
         groups=dict(groups),
         exposure_keys=tokens,
+        source_identities=sources,
+        unresolved_sources=sorted(
+            {
+                c.origin_document
+                for c in run.cases
+                if c.origin_document
+                and not any(key.startswith("sha256:") for key in sources.get(c.origin_document, []))
+            }
+        ),
         independent_groups=len(held),
     )
 

@@ -37,8 +37,10 @@ class SplitManifest(BaseModel):
     generation: list[str]
     holdout: list[str]
     groups: dict[str, list[str]]
-    policy: str = "source-and-question-components-v2"
+    policy: str = "source-content-and-question-components-v3"
     exposure_keys: dict[str, list[str]] = {}
+    source_identities: dict[str, list[str]] = {}
+    unresolved_sources: list[str] = []
     independent_groups: int = 0
 
 

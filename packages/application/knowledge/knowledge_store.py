@@ -144,6 +144,10 @@ class KnowledgeRepository(Protocol):
     def pointer(self, project_id: str) -> int | None:
         """The active version's number as last written (a strongly consistent read)."""
 
+    def activated_versions(self, project_id: str) -> set[int]:
+        """Versions proven active, even after a rollback; never unactivated claims."""
+        ...
+
     def list(self, project_id: str) -> builtins.list[KnowledgeVersion]: ...
 
     def latest(self, project_id: str) -> KnowledgeVersion | None:
@@ -202,6 +206,7 @@ class InMemoryKnowledgeRepository:
         self.source_epoch = SourceEpoch()
         self._versions: dict[tuple[str, int], KnowledgeVersion] = {}
         self._active: dict[str, int] = {}
+        self._activated: dict[str, set[int]] = {}
         self.registry_revision: Callable[[str], int] = lambda _project: 0
         self.document_guard: Callable[[str, str], str | None] = lambda _project, _id: None
         self.rejection_guard: Callable[[str, str, str], bool] = lambda _project, _scope, _key: False
@@ -257,6 +262,14 @@ class InMemoryKnowledgeRepository:
             ):
                 raise VersionConflict(version.project_id)
             self._active[version.project_id] = version.version
+            history = self._activated.setdefault(version.project_id, set())
+            history.add(version.version)
+            if replaces is not None:
+                history.add(replaces)
+
+    def activated_versions(self, project_id: str) -> set[int]:
+        with self.source_epoch.lock:
+            return set(self._activated.get(project_id, set()))
 
     def source_revision(self, project_id: str) -> int:
         return self.source_epoch.read(project_id)
@@ -552,6 +565,10 @@ def _settle_activate(
             json.dumps({"project": version.project_id, "version": version.version}),
         )
         return
+    if version.version in knowledge.activated_versions(version.project_id):
+        # An operator may already have rolled back a committed activation. Preserve
+        # its receipt and version; a retry must not undo that newer decision.
+        raise error
     knowledge.release(version)
     raise error
 

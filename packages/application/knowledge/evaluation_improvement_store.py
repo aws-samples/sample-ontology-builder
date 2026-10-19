@@ -65,8 +65,9 @@ class ImprovementStore:
             "title": str(value.get("title", ""))[:240],
         }
         puts = {PREFIX + key: header}
-        if key.startswith("EXPOSED:"):
-            # Fence publication against exposure arriving after its final review.
+        if key.startswith(("EXPOSED:", "REFERENCE:")):
+            # Fence publication against exposure or source identity changes arriving
+            # after its final review.
             marker = PREFIX + "EXPOSURE_REVISION"
             current = self.rows.get(project, marker)
             expected[marker] = current.revision if current else None

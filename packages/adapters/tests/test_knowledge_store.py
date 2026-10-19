@@ -279,6 +279,42 @@ def test_the_versions_are_read_past_one_page_of_the_table(dynamo):
     assert next_version(knowledge, "p") == 3
 
 
+def test_activation_receipts_are_atomic_survive_rollback_and_paginate(dynamo):
+    _, knowledge = dynamo
+    assert knowledge.activated_versions("p") == {1}
+    target = knowledge.get("p", 1).model_copy(update={"version": 2})
+    knowledge.claim(target)
+    with pytest.raises(VersionConflict):
+        knowledge.activate(target, None)
+    assert knowledge.activated_versions("p") == {1}
+    knowledge.activate(target, 1)
+    knowledge.activate(knowledge.get("p", 1), 2)
+    # A later metadata update must not erase the activation history.
+    knowledge.put_version(target)
+    query = knowledge._table.query
+    knowledge._table.query = lambda **kwargs: query(**(kwargs | {"Limit": 1}))
+    assert knowledge.activated_versions("p") == {1, 2}
+    assert knowledge.active("p").version == 1
+    assert [v.version for v in knowledge.list("p")] == [1, 2]
+
+
+def test_lost_activation_response_after_rollback_keeps_the_activated_version(dynamo):
+    artifacts, knowledge = dynamo
+    activate = knowledge.activate
+
+    def activated_then_rolled_back(version, replaces):
+        activate(version, replaces)
+        activate(knowledge.get("p", 1), version.version)
+        raise ReadTimeoutError(endpoint_url="dynamodb")
+
+    knowledge.activate = activated_then_rolled_back
+    with pytest.raises(ReadTimeoutError):
+        second(artifacts, knowledge)
+    assert knowledge.active("p").version == 1
+    assert knowledge.activated_versions("p") == {1, 2}
+    assert [v.version for v in knowledge.list("p")] == [1, 2]
+
+
 @pytest.mark.parametrize("kind", ["memory", "dynamo"])
 def test_one_version_is_read_by_its_key_not_by_listing_them_all(kind, request):
     if kind == "dynamo":

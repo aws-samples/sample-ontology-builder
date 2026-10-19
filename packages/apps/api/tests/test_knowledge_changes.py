@@ -11,6 +11,75 @@ CONFIG = {
 RELABEL = {"kind": "table.update", "table": "game_dw.sales_txn", "label": "공통 매출"}
 
 
+@pytest.mark.parametrize("rollback", ["recorded", "lost_metadata", "legacy"])
+def test_same_apply_request_cannot_undo_rollback_after_final_status_write_failed(
+    app,
+    client,
+    as_user,
+    project_id,
+    monkeypatch,
+    rollback,
+):
+    from application.knowledge.knowledge_store import promote_version
+
+    app.state.published = lambda *_: None
+    root = f"/projects/{project_id}/knowledge"
+    pending = client.post(root + "/changes", headers=as_user("alice"), json={"changes": [RELABEL]})
+    assert pending.status_code == 201, pending.text
+    id = pending.json()["id"]
+    impact = client.post(
+        root + "/impact", headers=as_user("alice"), json={"applies": [id], "run": False}
+    )
+    assert impact.status_code == 200, impact.text
+    body = {key: impact.json()[key] for key in ("base_version", "impact_token")}
+    put = app.state.knowledge_changes.put
+
+    def fail_final_status(change, *args, **kwargs):
+        if change.id == id and change.status == "applied":
+            raise RuntimeError("Final status lost")
+        return put(change, *args, **kwargs)
+
+    monkeypatch.setattr(app.state.knowledge_changes, "put", fail_final_status)
+    with pytest.raises(RuntimeError, match="Final status lost"):
+        client.post(root + f"/changes/{id}/apply", headers=as_user("alice"), json=body)
+    assert app.state.knowledge.active(project_id).version == 2
+    assert app.state.knowledge_changes.get(project_id, id).status == "pending"
+    if rollback != "lost_metadata":
+        promote_version(
+            app.state.artifacts,
+            app.state.knowledge,
+            project_id,
+            1,
+            by="operator",
+            reason="Roll back",
+        )
+    else:
+        # The pointer moved, but the operator's later decision metadata did not save.
+        app.state.knowledge.activate(app.state.knowledge.get(project_id, 1), 2)
+    if rollback == "legacy":
+        app.state.knowledge._activated.clear()
+    monkeypatch.setattr(app.state.knowledge_changes, "put", put)
+    retry = client.post(root + f"/changes/{id}/apply", headers=as_user("alice"), json=body)
+    assert retry.status_code == 409, retry.text
+    assert "롤백" in retry.text
+    assert app.state.knowledge.active(project_id).version == 1
+    assert len(app.state.knowledge.list(project_id)) == 2
+    # A new change and impact review may intentionally apply the same edit.
+    fresh = client.post(root + "/changes", headers=as_user("alice"), json={"changes": [RELABEL]})
+    new_id = fresh.json()["id"]
+    assert new_id != id
+    new_impact = client.post(
+        root + "/impact", headers=as_user("alice"), json={"applies": [new_id], "run": False}
+    )
+    applied = client.post(
+        root + f"/changes/{new_id}/apply",
+        headers=as_user("alice"),
+        json={key: new_impact.json()[key] for key in body},
+    )
+    assert applied.status_code == 200, applied.text
+    assert app.state.knowledge.active(project_id).version == 3
+
+
 @pytest.fixture
 def project_id(app, client, as_user):
     project = client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
