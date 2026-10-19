@@ -52,6 +52,20 @@ class DynamoKnowledgeRepository:
         ).get("Item")
         return int(item["version"]) if item else None
 
+    def activated_versions(self, project_id: str) -> set[int]:
+        query: dict[str, Any] = {
+            "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
+            & Key("SK").begins_with("KNOWLEDGE#activated#"),
+            "ConsistentRead": True,
+        }
+        found: set[int] = set()
+        while True:
+            page = self._table.query(**query)
+            found.update(int(item["version"]) for item in page["Items"])
+            if "LastEvaluatedKey" not in page:
+                return found
+            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
     def _item(self, version: KnowledgeVersion) -> dict[str, Any]:
         return {
             "PK": f"PROJECT#{version.project_id}",
@@ -175,15 +189,30 @@ class DynamoKnowledgeRepository:
                         }
                     }
                 )
-            if not guards:
-                self._table.update_item(**update)
-            else:
-                self._table.meta.client.transact_write_items(
-                    TransactItems=[
-                        *guards,
-                        {"Update": {"TableName": self._table.name, **update}},
-                    ]
-                )
+            # The same CAS proves both the target and the replaced pointer were
+            # active. Separate receipts survive version metadata writes and rollback.
+            history = {version.version}
+            if replaces is not None:
+                history.add(replaces)
+            self._table.meta.client.transact_write_items(
+                TransactItems=[
+                    *guards,
+                    {"Update": {"TableName": self._table.name, **update}},
+                    *[
+                        {
+                            "Put": {
+                                "TableName": self._table.name,
+                                "Item": {
+                                    "PK": f"PROJECT#{version.project_id}",
+                                    "SK": f"KNOWLEDGE#activated#{number:06d}",
+                                    "version": number,
+                                },
+                            }
+                        }
+                        for number in sorted(history)
+                    ],
+                ]
+            )
         except ClientError as error:
             if conflicted(error):
                 raise VersionConflict(version.project_id) from error

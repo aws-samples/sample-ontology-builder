@@ -39,6 +39,7 @@ from knoria_api.knowledge_changes import (
     applied_in,
     applied_once,
     impact_token,
+    reject_rolled_back,
 )
 from knoria_api.knowledge_evidence import service as evidence_service
 
@@ -553,10 +554,12 @@ def apply_proposal(
     state, store = request.app.state, store_of(request)
     proposal = proposal_of(request, project_id, id)
     change_id = f"eval-improvement-{proposal.id}-{proposal.content_revision}"
+    current = applied_in(state.knowledge, project_id)
+    reject_rolled_back(state.knowledge, project_id, [change_id], current)
     if proposal.state == "applied":
         return proposal
     # An earlier publish can have succeeded even if its final header write failed.
-    applied = applied_in(state.knowledge, project_id).get(change_id)
+    applied = current.get(change_id)
     if applied is not None and proposal.state in {"applying", "applied"}:
         if proposal.state == "applying":
             before = proposal.revision
