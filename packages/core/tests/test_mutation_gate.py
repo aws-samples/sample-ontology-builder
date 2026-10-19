@@ -44,6 +44,30 @@ def test_a_mutant_is_named_by_its_module_and_function():
     )
 
 
+def test_a_named_module_reconnects_existing_tests_after_extracting_a_helper(tmp_path, monkeypatch):
+    mutants = tmp_path / "mutants"
+    mutants.mkdir()
+    stats = mutants / "mutmut-stats.json"
+    stats.write_text('{"old_function": ["existing_test"]}')
+    verdict = mutants / "combined.py.meta"
+    verdict.write_text("existing verdicts")
+    monkeypatch.setattr(gate, "MUTMUT", tmp_path)
+
+    def collect_then_run(command, *, cwd):
+        assert cwd == tmp_path
+        assert command[-1] == "core.query.plan.combined.*"
+        # Without a cached call graph the runner collects every selected test,
+        # including unchanged tests that now call the extracted helper.
+        assert not stats.exists()
+        stats.write_text('{"new_helper": ["existing_test", "new_test"]}')
+        assert verdict.read_text() == "existing verdicts"
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(gate.subprocess, "run", collect_then_run)
+    assert gate._run(["combined"]) == 0
+    assert json.loads(stats.read_text())["new_helper"] == ["existing_test", "new_test"]
+
+
 def test_the_modules_changed_are_the_plan_s_own_files():
     paths = [
         f"{PLAN}/periods.py",

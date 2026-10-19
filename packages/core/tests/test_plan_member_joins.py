@@ -9,6 +9,7 @@ import pytest
 
 from core.knowledge.model import ColumnKnowledge
 from core.knowledge.sql import TableRules
+from core.query.firewall import DataScope, visible
 from core.query.plan import compile_plan
 from core.query.plan.bound import BoundPredicate
 from core.query.plan.combined import with_members
@@ -287,3 +288,44 @@ def test_every_used_path_must_agree_on_a_single_parent_counterpart(same_parent):
         with pytest.raises(Unsupported) as error:
             with_members(planned, members, known)
         assert (error.value.code, error.value.params) == ("plan.unplanned", {"field": "combined"})
+
+
+@pytest.mark.parametrize("hide", ["table", "column"])
+def test_shared_private_parent_policies_still_filter_every_region(hide):
+    known = knowing(
+        joins=[
+            join(KR, "dw.users", ("user_id", "user_id")),
+            join(JP, "dw.users", ("user_id", "user_id")),
+        ]
+    ).model_copy(deep=True)
+    parent = known.table("dw.users")
+    parent.columns[1].excludes_rows_when = "internal"
+    parent.columns[1].exclusion_scope = "entity"
+    scope = (
+        DataScope(tables=frozenset({KR, JP}))
+        if hide == "table"
+        else DataScope(denied_columns=frozenset({"dw.users.country"}))
+    )
+    scoped = visible(known, scope)
+    plan = compile_plan(scoped, spec(amount()), today_is=date(2026, 9, 27))
+    assert "users" not in plan.checked_sql and "country" not in plan.checked_sql
+    rows = {
+        KR: [("20260729", date(2026, 7, 29), "external", "OK", 10.0)],
+        JP: [("20260729", date(2026, 7, 29), "internal", "OK", 1000.0)],
+        "dw.users": [
+            ("external", "external", date(2026, 1, 1)),
+            ("internal", "internal", date(2026, 1, 1)),
+        ],
+    }
+    with loaded(known, rows) as database:
+        assert _ran(database, plan.sql) == [(10.0,)]
+    assert scoped.table(KR).id == KR  # the reader's snapshot was not expanded in place
+    assert ("country" in {c.name for t in scoped.tables for c in t.columns}) is False
+
+    # The two policies still have the same comparison and markings, but the other
+    # region's join is no longer N:1. It must fail without naming the hidden source.
+    scoped._row_rules[JP].inherited[0].join.parent_unique = False
+    with pytest.raises(Unsupported) as error:
+        compile_plan(scoped, spec(amount()))
+    assert (error.value.code, error.value.params) == ("plan.unplanned", {"field": "combined"})
+    assert "users" not in str(error.value) and "country" not in str(error.value)
