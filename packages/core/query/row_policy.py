@@ -210,10 +210,20 @@ def _scan_roles(tree: exp.Expr) -> tuple[dict[int, set[bool]], set[int], set[int
                     if column.find_ancestor(exp.Query) is query
                 )
         aggregates = _local_aggregates(scope)
-        if aggregates or assigned is None:
-            aggregates.extend(_used_window_aggregates(scope, outputs))
+        reducing = bool(aggregates)
+        aggregates.extend(_used_window_aggregates(scope, outputs))
         if aggregates:
-            assigned, ambiguous, incompatible = _aggregate_roles(scope, aggregates)
+            local, ambiguous, incompatible = _aggregate_roles(scope, aggregates)
+            if assigned is not None and not reducing:
+                # A window consumes input rows without replacing the outer
+                # aggregate's population. Keep both measured-role requirements;
+                # lookup-only is valid only when neither consumer measures it.
+                assigned = {
+                    table: assigned.get(table, True) and local.get(table, True)
+                    for table in assigned.keys() | local.keys()
+                }
+            else:
+                assigned = local
             joined_measures.update(ambiguous)
             conflicts.update(incompatible)
             lookup = False
