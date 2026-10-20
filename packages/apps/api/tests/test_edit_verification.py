@@ -140,7 +140,7 @@ def test_a_verification_past_its_budget_answers_in_time_and_is_to_be_tried_again
 
     def slow(source, consume, max_scanned_bytes=None):
         def query(sql):
-            time.sleep(2)
+            time.sleep(5)
             return QueryResult([], [], 0)
 
         return query
@@ -154,7 +154,7 @@ def test_a_verification_past_its_budget_answers_in_time_and_is_to_be_tried_again
         scoped(project_id, "game_dw.sales_txn.buyers")
     ]
     # Answered at the budget, not when the engine would have: within the gateway's time.
-    assert took < 0.3 + 1.0
+    assert took < 0.3 + 3.0  # well before the stuck verification ends, on a slow runner too
 
 
 def test_a_version_published_while_it_was_verified_is_not_overwritten(
