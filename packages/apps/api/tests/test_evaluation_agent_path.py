@@ -475,9 +475,12 @@ def test_the_evaluation_worker_answers_an_agent_path_run_with_its_agent(
     monkeypatch.setattr(
         "adapters.models.evaluation.evaluation_client", lambda: routed, raising=True
     )
-    monkeypatch.setattr(analysis_worker, "_AGENT", EvaluationAgent(app, settings))
+    agent = EvaluationAgent(app, settings)
+    monkeypatch.setattr(analysis_worker, "_AGENT", agent)
     done = analysis_worker._evaluate_registered({"project_id": project, "run_id": run["id"]})
     assert done == {"run_id": run["id"]}
+    # Nothing of the run's reads outlives the invocation in a warm worker.
+    assert not agent._runs
     stored = app.state.evaluations.get_run(project, run["id"])
     assert stored.status == "completed", stored.error
     [result] = stored.results
@@ -572,8 +575,31 @@ def test_a_candidate_s_knowledge_is_read_apart_from_the_stored_version_s(app):
     assert served is not stored and served.artifacts.get_json("k") == "{}"
     later = agent._reads(base, other, version)
     assert later is not stored
-    # Two runs' reads are kept at most: the oldest's threads are let go.
-    assert stored.pool._shutdown and not later.pool._shutdown
+    # One run's reads alone are kept: another run's, base and candidate, are let go.
+    assert stored.pool._shutdown and served.pool._shutdown and not later.pool._shutdown
+    assert list(agent._runs.values()) == [later]
+
+
+def test_an_invocation_s_end_lets_go_of_every_run_s_reads(app):
+    """A warm worker held its runs' reads (graph, snapshots, pages, threads) from one
+    invocation to the next: eval-20261020133620 began at 2955 MB and timed out at 4094."""
+    from types import SimpleNamespace
+
+    from knoria_api.evaluation_agent import EvaluationAgent
+
+    agent = EvaluationAgent(app, app.state.connection_settings)
+    version = SimpleNamespace(project_id="p", version=3, snapshot_key="k")
+    snapshot = SimpleNamespace(model_dump_json=lambda: "{}")
+    run = SimpleNamespace(project_id="p", id="r1")
+    held = [
+        agent._reads(SimpleNamespace(case_changed=changed, case_snapshot=snapshot), run, version)
+        for changed in (False, True)
+    ]
+    agent.release()
+    assert not agent._runs and all(reads.pool._shutdown for reads in held)
+    # The next invocation reads afresh.
+    again = agent._reads(SimpleNamespace(case_changed=False, case_snapshot=snapshot), run, version)
+    assert again is not held[0] and not again.pool._shutdown
 
 
 def test_the_agent_s_host_reads_a_running_question_about_once_a_second(
