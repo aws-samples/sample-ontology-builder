@@ -199,6 +199,16 @@ def _scan_roles(tree: exp.Expr) -> tuple[dict[int, set[bool]], set[int], set[int
         outputs: frozenset[str] | None = None,
     ) -> None:
         query = scope.expression
+        if outputs is not None and isinstance(query, exp.SetOperation):
+            # The set's ORDER/LIMIT consumes output slots independently of its
+            # caller's projection. Include them before translating branch names.
+            order = query.args.get("order")
+            if order is not None:
+                outputs |= frozenset(
+                    column.name.casefold()
+                    for column in order.find_all(exp.Column)
+                    if column.find_ancestor(exp.Query) is query
+                )
         aggregates = _local_aggregates(scope)
         if aggregates or assigned is None:
             aggregates.extend(_used_window_aggregates(scope, outputs))
