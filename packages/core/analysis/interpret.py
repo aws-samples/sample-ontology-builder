@@ -21,6 +21,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from core.analysis.link_relationships import Relationship
+from core.analysis.outcomes import outcome_values
 from core.analysis.profile import ColumnProfile, TableProfile, no_value_marker
 from core.analysis.unseen import unseen_values
 from core.bedrock import LONG_OUTPUT_TOKENS
@@ -191,6 +192,14 @@ Rules:
   (or count of rows), optional filters, and the time column that scopes a period.
   Filters use values seen in the profile. Do not turn every number into a metric:
   pick the measures a business user would ask about.
+- A column with `outcome_values` marks outcomes: its rate (a success rate) is the
+  successes over the finished ones, the values that are neither (waiting, cancelled)
+  left out. Give it as a ratio: the numerator a count filtered to the success values,
+  `divide_by` a count filtered to the success and failure values together. Also give
+  the rate over every row (divide_by a count without that filter) as a metric of its
+  own, labelled so the two are told apart: both are definitions of the figure, and
+  which one the business means is a person's decision. Filters may use the values a
+  column's `value_labels` define, though the sample holds none of them.
 - Count what the business counts. When the grain is finer than the thing counted
   (several rows per thing), a count of those things is count_distinct of their id,
   not a count of rows; name the metric after what it counts.
@@ -260,6 +269,9 @@ def evidence(
             # What each value means, as the source's code table says: the values a
             # metric may filter on, whether or not the sample holds them.
             item["value_labels"] = labels_shown(column.value_labels)
+        seen = profiles[column.name].listed() if column.name in profiles else []
+        if outcomes := outcome_values([v.value for v in seen], column.value_labels):
+            item["outcome_values"] = outcomes
         if column in table.partition_keys:
             item["partition_key"] = True
         if column.name in profiles:
@@ -356,6 +368,19 @@ def profiled_values(profiles: dict[str, ColumnProfile], column: str) -> set[str]
     return {v.value for v in seen.listed()}
 
 
+def listed_values(table: Table, profiles: dict[str, ColumnProfile], column: str) -> set[str] | None:
+    """A column's values when every one is known: as profiled, with the values its source
+    code table defines (value_labels), which a sample of the newest partition may miss."""
+    seen = profiled_values(profiles, column)
+    if seen is None:
+        return None
+    declared = next(
+        (c.value_labels for c in [*table.columns, *table.partition_keys] if c.name == column),
+        {},
+    )
+    return seen | set(declared)
+
+
 def check(result: TableInterpretation, table: Table, profile: TableProfile) -> list[Issue]:
     columns = {c.name: c for c in [*table.columns, *table.partition_keys]}
     profiles = {c.name: c for c in profile.columns}
@@ -401,7 +426,9 @@ def check(result: TableInterpretation, table: Table, profile: TableProfile) -> l
         named = [c for c in metric.filters if known(where, c.column)]
         issues += [
             Issue(where=where, problem=problem)
-            for problem in unseen_values(named, lambda column: profiled_values(profiles, column))
+            for problem in unseen_values(
+                named, lambda column: listed_values(table, profiles, column)
+            )
         ]
     return issues
 
