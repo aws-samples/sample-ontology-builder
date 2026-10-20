@@ -9,6 +9,8 @@ test('shows missing requested explanation beside a correct numerical check', () 
       answer={{
         status: 'answered',
         verdict: 'unverified',
+        passed_by: '',
+        clarification: null,
         diagnostic_ref: '',
         engine: 'agent',
         message: '',

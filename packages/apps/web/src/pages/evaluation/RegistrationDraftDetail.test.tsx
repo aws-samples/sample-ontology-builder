@@ -34,6 +34,7 @@ test('an incomplete draft can be saved again using its returned revision on any 
       source_location: '',
       notes: '',
       archived: false,
+      accepts_clarification: [],
     },
     source_file: '',
     source_location: '',
