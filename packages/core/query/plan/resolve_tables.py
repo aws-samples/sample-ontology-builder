@@ -20,6 +20,7 @@ from core.knowledge.model import (
     KnowledgeSnapshot,
     TableKnowledge,
 )
+from core.knowledge.scope_coverage import scope_key
 from core.knowledge.sql import (
     Inherited,
     JoinDayMismatch,
@@ -28,6 +29,7 @@ from core.knowledge.sql import (
     entity_rules,
     row_rules,
 )
+from core.query.default_filter import default_filters
 from core.query.join_contract import VERSION as JOIN_CONTRACT
 from core.query.join_contract import comparison_supported
 from core.query.join_contract import signature as join_signature
@@ -222,14 +224,49 @@ def _chain_text(start: str, chain: list[JoinKnowledge]) -> str:
     )
 
 
+def scope_orphans(snapshot: KnowledgeSnapshot, defaulted: Iterable[str]) -> frozenset[str]:
+    """The joins whose child rows of an applied default filter's scope (the terms in
+    `defaulted`, QuerySpec.defaulted) were measured to meet no parent (scope_coverage 0)."""
+    applied = set(defaulted)
+    keys = {scope_key(ref) for term, ref in default_filters(snapshot) if term.term in applied}
+    return frozenset(
+        j.id for j in snapshot.joins if any(j.scope_coverage.get(k) == 0 for k in keys)
+    )
+
+
+def with_scope_orphans(snapshot: KnowledgeSnapshot, defaulted: Iterable[str]) -> KnowledgeSnapshot:
+    """The snapshot a spec of these applied defaults is planned on: its paths avoid the
+    joins its scope never meets (join_path). Itself when there are none."""
+    orphans = scope_orphans(snapshot, defaulted)
+    if orphans == snapshot._scope_orphans:
+        return snapshot
+    scoped = snapshot.model_copy()
+    scoped._scope_orphans = orphans
+    return scoped
+
+
 def join_path(snapshot: KnowledgeSnapshot, start: str, goal: str) -> tuple[BoundJoin, ...]:
     """The chain of N:1 joins from `start` to `goal`: the shortest, and among those the
-    one whose weakest join was measured strongest. Two alike: path.ambiguous."""
+    one whose weakest join was measured strongest. Two alike: path.ambiguous. A join the
+    question's applied default filter never meets (with_scope_orphans) is left out while
+    a chain without it reaches `goal`; with none, the chains are as before."""
+    if snapshot._scope_orphans:
+        try:
+            return _join_path(snapshot, start, goal, snapshot._scope_orphans)
+        except ResolveError as error:
+            if error.code != "path.none":
+                raise
+    return _join_path(snapshot, start, goal, frozenset())
+
+
+def _join_path(
+    snapshot: KnowledgeSnapshot, start: str, goal: str, skipped: frozenset[str]
+) -> tuple[BoundJoin, ...]:
     if start == goal:
         return ()
     outgoing: dict[str, list[JoinKnowledge]] = {}
     for join in snapshot.joins:
-        if _followed(join):
+        if _followed(join) and join.id not in skipped:
             outgoing.setdefault(join.child_table, []).append(join)
     distance = {start: 0}
     arriving: dict[str, list[JoinKnowledge]] = {}

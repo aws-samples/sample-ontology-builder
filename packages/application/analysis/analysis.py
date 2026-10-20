@@ -81,6 +81,7 @@ from core.knowledge.merge import replace_source
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.knowledge.row_identity import measure_row_identities
 from core.knowledge.scan_floor import answered, propose_floors
+from core.knowledge.scope_coverage import measure_scope_coverage
 from core.knowledge.semantics import measure_semantics, propose_labels
 from core.knowledge.verify import (
     carry_unverified,
@@ -92,6 +93,7 @@ from core.knowledge.verify import (
     verify_keys,
     verify_metrics,
 )
+from core.query.default_filter import default_filters
 from core.source_context.model import ContextError, Revision
 from core.source_context.project import apply_context, declared_keys, enrich_catalog
 from core.sources.catalog import Catalog, Table
@@ -701,6 +703,7 @@ class Pipeline:
         left -= sum(s.scanned_bytes or 0 for s in scopes)
         identified: dict = {}
         paired: dict = {}
+        scope_covered: dict = {}
         # The project's stored answers the QuerySpec path ran: samples of the scan floor
         # beside the analysis's own reads (scan_floor.py).
         answers = (
@@ -809,6 +812,24 @@ class Pipeline:
                     left - sum(r.scanned_bytes or 0 for r in identities),
                     source_id=run.source_id,
                     done=paired,
+                )
+            # How much of each default filter's scope the joins out of its table meet:
+            # a join its rows never meet is no path for its questions (scope_coverage.py),
+            # read on the knowledge as published (a default filter is a person's term).
+            with report.phase("scope_coverage"):
+                snapshot, covered = measure_scope_coverage(
+                    snapshot,
+                    [ref for _, ref in default_filters(snapshot)],
+                    lambda cap: report.query(every_row(query_factory(source, measuring, cap))),
+                    left
+                    - sum(r.scanned_bytes or 0 for r in identities)
+                    - sum(p.scanned_bytes or 0 for p in pairs),
+                    done=scope_covered,
+                )
+            if covered:
+                log.info(
+                    "publish.scope_coverage %s",
+                    json.dumps([c.model_dump() for c in covered], ensure_ascii=False),
                 )
             unverified = unverified_counts(snapshot, {t.id for t in effective.tables})
             # A label that names metrics of different semantics: distinct labels proposed.

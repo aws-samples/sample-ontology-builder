@@ -60,6 +60,7 @@ from core.query.plan.resolve_tables import (
     bound_column,
     bound_table,
     table_rules,
+    with_scope_orphans,
 )
 from core.query.plan.top_share import bound_share, check_asked, ranked_spec
 from core.query.spec import (
@@ -151,6 +152,8 @@ def resolve(
 ) -> BoundSpec:
     if not spec.answerable:
         raise ResolveError("answer.unanswerable", reason=spec.reason or "답할 수 없는 질문입니다.")
+    # Its applied default filters' scope: paths avoid the joins it never meets.
+    snapshot = with_scope_orphans(snapshot, spec.defaulted)
     if spec.parts:
         # Parts are a question split, never a figure's (answer._split): both at once is two
         # readings of one spec (2026-10-05, customer-018), refused by both compilers alike.

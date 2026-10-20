@@ -416,6 +416,11 @@ class JoinKnowledge(Persisted):
     # as it is on its newest day.
     aligned_on: tuple[str, str] | None = None
     aligned_coverage: float | None = None
+    # Share of the child rows of a default filter's scope (query/default_filter.py) that
+    # found their parent, as measured at publish, by scope (knowledge/scope_coverage.py
+    # scope_key): a join the scope's rows never meet (0) is no path for its questions.
+    # Additive: a release that does not know it keeps it and plans as before.
+    scope_coverage: dict[str, float] = Field(default_factory=dict, exclude_if=lambda v: not v)
 
 
 class CodeDomain(Persisted):
@@ -676,6 +681,10 @@ class KnowledgeSnapshot(Persisted):
     _data_availability: dict[str, dict[str, str]] = PrivateAttr(default_factory=dict)
     # The tables a question's prompt is sent in full (query/linking.Linked); None: all.
     _linked: Any = PrivateAttr(default=None)
+    # The joins a question's applied default filter never meets (JoinKnowledge.
+    # scope_coverage 0), set by the plan for that question: its paths avoid them where
+    # another reaches (query/plan/resolve_tables.join_path). Never stored or sent.
+    _scope_orphans: frozenset[str] = PrivateAttr(default=frozenset())
     shared_axes: list[SharedAxis] = []
     # Identifier columns of two tables with no join between them that hold the same
     # values, measured (the link stage's shared domains): the same subject, named in both.

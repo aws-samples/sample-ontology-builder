@@ -7752,6 +7752,10 @@ export interface components {
             ] | null;
             /** Aligned Coverage */
             aligned_coverage?: number | null;
+            /** Scope Coverage */
+            scope_coverage?: {
+                [key: string]: number;
+            };
         };
         /** JoinRemove */
         JoinRemove: {
