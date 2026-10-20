@@ -87,6 +87,8 @@ export function ReferenceEditor({
   const [expanded, setExpanded] = useState<string | null>(checkKeys[0]);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState('');
+  // Kept as typed: a choice may hold spaces, the list is the text split at commas.
+  const [accepts, setAccepts] = useState(() => (draft.accepts_clarification ?? []).join(', '));
   const readyCount = draft.checks.filter(checkReady).length;
   const nameOf = (kind: EvaluationCheck['kind']) =>
     t(
@@ -190,6 +192,7 @@ export function ReferenceEditor({
               disabled={save.isPending}
               onClick={() => {
                 setDraft(initial);
+                setAccepts((initial.accepts_clarification ?? []).join(', '));
                 setError('');
                 setAdding(false);
                 const keys = initial.checks.map(() => `${prefix}-${counter.current++}`);
@@ -346,6 +349,20 @@ export function ReferenceEditor({
             </div>
           </Dialog>
         </div>
+        <label className="reference-field reference-accepts">
+          {t('editor.acceptsClarification')}
+          <input
+            value={accepts}
+            maxLength={700}
+            placeholder={t('editor.acceptsClarificationPlaceholder')}
+            aria-describedby={`${prefix}-accepts-hint`}
+            onChange={(e) => {
+              setAccepts(e.target.value);
+              field('accepts_clarification', split(e.target.value).filter(Boolean));
+            }}
+          />
+          <small id={`${prefix}-accepts-hint`}>{t('editor.acceptsClarificationHint')}</small>
+        </label>
       </section>
       <details className="reference-settings">
         <summary>

@@ -220,3 +220,23 @@ test('closing and reopening restores only this question’s draft, and explicit 
   rerender(editor(true));
   expect(screen.getByLabelText('질문')).toHaveValue('원래 질문');
 });
+
+test('accepted ask-backs are typed as comma-separated words and saved as a list', async () => {
+  const bodies: Record<string, unknown>[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      bodies.push(body);
+      return Response.json({ ...body, id: 'case', revision: 1 });
+    }),
+  );
+  show({ checks: [{ ...newCheck('rubric'), value: '지역별 매출을 설명한다.' }] });
+  await userEvent.type(screen.getByLabelText('질문'), '매출은?');
+  const accepts = screen.getByLabelText(/^받아들일 되묻기/);
+  await userEvent.type(accepts, '지역, 최근 기간,');
+  expect(accepts).toHaveValue('지역, 최근 기간,');
+  await userEvent.click(screen.getByRole('button', { name: '저장' }));
+  await waitUntil(() => expect(bodies).toHaveLength(1));
+  expect(bodies[0]).toMatchObject({ accepts_clarification: ['지역', '최근 기간'] });
+});

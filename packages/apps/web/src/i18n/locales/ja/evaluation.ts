@@ -219,6 +219,10 @@ export default {
     questionPlaceholder: '例: 先月の国別売上はいくらですか？',
     expectation: 'どんな結果を期待しますか？',
     expectationHint: '回答に含めたい内容や正確な値を決めて、必要な条件を追加してください。',
+    acceptsClarification: '受け入れる聞き返し',
+    acceptsClarificationPlaceholder: '例: 地域, サービス, 期間',
+    acceptsClarificationHint:
+      '質問が決めていない選択肢をカンマ区切りで入力してください。そのいずれかを聞き返す回答も、基準値で答える回答も合格です。',
     behavior: '回答のしかた',
     behaviorHint: '回答するか、不足する内容を質問するか',
     meaning: '回答の内容',
@@ -358,6 +362,8 @@ export default {
     completed: '完了',
     failed: '実行未完了',
   },
+  clarificationGrade: '聞き返しの判定',
+  passedByClarification: '聞き返しで合格',
   verdict: { passed: '合格', failed: '基準未達', unverified: '未検証' },
   change: {
     changed: '値の変化',

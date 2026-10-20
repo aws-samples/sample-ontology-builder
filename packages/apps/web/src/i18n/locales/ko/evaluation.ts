@@ -221,6 +221,10 @@ export default {
     questionPlaceholder: '예: 지난달 국가별 매출은 얼마인가요?',
     expectation: '어떤 결과를 기대하나요?',
     expectationHint: '답변에 담길 내용이나 정확한 값을 정하고, 필요한 조건을 더하세요.',
+    acceptsClarification: '받아들일 되묻기',
+    acceptsClarificationPlaceholder: '예: 지역, 서비스, 기간',
+    acceptsClarificationHint:
+      '질문이 정하지 않은 선택을 쉼표로 적어 주세요. 답변이 이 중 하나를 되물으면 통과하고, 기준 값으로 답해도 통과합니다.',
     behavior: '답변 방식',
     behaviorHint: '답변하거나, 필요한 내용을 되묻는지',
     meaning: '답변 내용',
@@ -363,6 +367,8 @@ export default {
     completed: '완료',
     failed: '실행 미완료',
   },
+  clarificationGrade: '되묻기 판정',
+  passedByClarification: '되묻기로 통과',
   verdict: { passed: '통과', failed: '기준 불충족', unverified: '미검증' },
   change: {
     changed: '값 변경',

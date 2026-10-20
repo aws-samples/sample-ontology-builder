@@ -41,6 +41,7 @@ export function referenceInput(case_: ReferenceCase): ReferenceInput {
     observed_sql: case_.observed_sql,
     origin_document: case_.origin_document,
     source_location: case_.source_location,
+    accepts_clarification: case_.accepts_clarification,
   };
 }
 
