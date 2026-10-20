@@ -12,12 +12,13 @@
   flex-shrink: 0;
 }
 .evaluation-workspace {
+  --evaluation-inset: 24px;
   display: flex;
   flex-direction: column;
   flex: 1;
   min-width: 0;
   min-height: 0;
-  padding: 0 24px 24px;
+  padding: 0 var(--evaluation-inset) var(--evaluation-inset);
   overflow: hidden;
 }
 .evaluation-workspace > :not(.evaluation-tab-content) {
@@ -30,7 +31,10 @@
   overflow: auto;
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
-  padding: 4px;
+  /* The scroll area spans the workspace's inset so its scrollbar sits at the dialog's
+     edge, not inside the content, and focus rings never touch its clipping edge. */
+  margin-inline: calc(-1 * var(--evaluation-inset));
+  padding: 4px var(--evaluation-inset);
   scroll-padding-block: 12px 90px;
 }
 .evaluation-tab-content[data-tab='register'] {
@@ -85,9 +89,7 @@
 .reference-field > input,
 .reference-field > textarea,
 .reference-field > select,
-.evaluation-launch input:not([type='checkbox']),
-.evaluation-launch textarea,
-.evaluation-launch select {
+.evaluation-launch input:not([type='checkbox']) {
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
@@ -172,9 +174,98 @@
 }
 .evaluation-launch {
   display: grid;
+  gap: 16px;
+  margin: 20px 0 4px;
+  padding: 18px 20px 20px;
+  border: 1px solid var(--glass-border);
+  border-radius: 12px;
+  background: rgb(var(--surface-rgb) / 22%);
+}
+.evaluation-launch > header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
   gap: 12px;
-  border-top: 1px solid rgb(var(--glass-edge-rgb) / 15%);
-  padding-top: 20px;
+}
+.evaluation-launch h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.evaluation-launch > header > span {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.evaluation-launch-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 220px);
+  gap: 14px;
+  align-items: end;
+}
+.evaluation-launch .select-control {
+  width: 100%;
+}
+.evaluation-launch .select-control > select,
+.evaluation-launch input:not([type='checkbox']) {
+  height: 42px;
+  padding-block: 0;
+  border-radius: 10px;
+  font-size: 13px;
+}
+.evaluation-launch .select-control > svg {
+  right: 12px;
+}
+.evaluation-launch > footer {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding-top: 14px;
+  border-top: 1px solid rgb(var(--glass-edge-rgb) / 12%);
+}
+.evaluation-launch > footer > .field-hint {
+  flex: 1;
+  margin: 0;
+}
+.evaluation-launch > footer > .button {
+  flex: none;
+}
+.evaluation-launch > .form-error {
+  margin: 0;
+}
+.evaluation-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 16px auto 0;
+  font-size: 12px;
+}
+.evaluation-pager > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid rgb(var(--glass-edge-rgb) / 18%);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.evaluation-pager > button:hover:not(:disabled) {
+  border-color: rgb(87 196 216 / 45%);
+}
+.evaluation-pager > button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.evaluation-pager > span {
+  min-width: 64px;
+  color: var(--muted);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 .evaluation-empty {
   text-align: center;
@@ -288,13 +379,23 @@
 }
 @media (max-width: 700px) {
   .evaluation-workspace {
-    padding: 0 14px 14px;
+    --evaluation-inset: 14px;
   }
   .evaluation-comparison {
     grid-template-columns: 1fr;
   }
   .reference-list > li {
     flex-wrap: wrap;
+  }
+  .evaluation-launch {
+    padding: 16px;
+  }
+  .evaluation-launch-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .evaluation-launch > footer {
+    flex-direction: column;
+    align-items: stretch;
   }
 }
 
@@ -475,9 +576,6 @@
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-.evaluation-budget {
-  max-width: 250px;
 }
 
 /* Reference registration follows a question, then one clear expectation. */
@@ -1151,7 +1249,7 @@
     max-height: calc(100dvh - 24px);
   }
   .dialog.evaluation-dialog > .evaluation-workspace {
-    padding: 0 14px 14px;
+    --evaluation-inset: 14px;
   }
   .reference-criterion-body {
     padding: 0 12px 13px;

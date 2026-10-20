@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, FlaskConical, ListChecks, Plus, Search } from 'lucide-react';
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
@@ -22,6 +22,8 @@ import { questionsApi } from '../../lib/questions';
 import { keys } from '../../lib/query-keys';
 import { useRealtimeQuery } from '../../lib/useRealtime';
 import { liveInterval } from '../../lib/realtime';
+import { EvaluationLaunch, launchDefaults } from './EvaluationLaunch';
+import { EvaluationPager } from './EvaluationPager';
 import { EvaluationResults } from './EvaluationResults';
 import { ReferenceEditor } from './ReferenceEditor';
 import { ReferenceCaseList } from './ReferenceCaseList';
@@ -90,6 +92,8 @@ function EvaluationWorkspace({
   const { t } = useTranslation('evaluation');
   const cache = useQueryClient();
   const [tab, setTab] = useState<'cases' | 'runs' | 'register'>(initialRunId ? 'runs' : 'cases');
+  // The box holds what is typed; the query follows it once typing pauses.
+  const [typed, setTyped] = useState('');
   const [words, setWords] = useState('');
   const [archived, setArchived] = useState(false);
   const [selected, setSelected] = useState<
@@ -97,16 +101,24 @@ function EvaluationWorkspace({
   >(new Map());
   const [cursors, setCursors] = useState(['']);
   const cursor = cursors.at(-1) ?? '';
-  const [scanGiB, setScanGiB] = useState('10');
+  const [launch, setLaunch] = useState(launchDefaults);
   const [editor, setEditor] = useState<ReferenceCase | 'new' | null>(null);
-  const [model, setModel] = useState('');
-  const [candidate, setCandidate] = useState('');
-  const [compare, setCompare] = useState(false);
   const [runId, setRunId] = useState<string | null>(initialRunId ?? null);
   const live = useRealtimeQuery(projectId, 'evaluation', evaluationKeys.runs(projectId));
+  useEffect(() => {
+    const query = typed.trim();
+    if (query === words) return;
+    const timer = setTimeout(() => {
+      setWords(query);
+      setCursors(['']);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [typed, words]);
   const cases = useQuery({
     queryKey: [...evaluationKeys.cases(projectId), words, archived, cursor],
     queryFn: () => evaluationsApi.cases(projectId, { words, archived, before: cursor }),
+    // A new search or page keeps the current list (and the search box) on screen.
+    placeholderData: keepPreviousData,
   });
   const runs = useQuery({
     queryKey: evaluationKeys.runs(projectId),
@@ -153,7 +165,8 @@ function EvaluationWorkspace({
     !cases.isPending &&
     !cases.isError &&
     !(cases.data?.total ?? cases.data?.cases?.length ?? 0) &&
-    !words;
+    !words &&
+    !typed;
   const related = items.filter(
     (c) =>
       !c.archived &&
@@ -166,25 +179,12 @@ function EvaluationWorkspace({
       .includes(words.toLowerCase()),
   );
   const chosen = [...selected.values()];
-  const start = useMutation({
-    mutationFn: () =>
-      evaluationsApi.start(projectId, {
-        case_ids: chosen.map((c) => c.id),
-        case_revisions: Object.fromEntries(chosen.map((c) => [c.id, c.revision])),
-        model_id: model,
-        candidate_model_id: candidate,
-        compare,
-        changes,
-        applies,
-        base_version: snapshot?.version,
-        max_scan_bytes: Math.round(Number(scanGiB) * 1024 ** 3),
-      }),
-    onSuccess: (run) => {
-      setRunId(run.id);
-      setTab('runs');
-      void cache.invalidateQueries({ queryKey: evaluationKeys.all(projectId) });
-    },
-  });
+  const page = cursors.length;
+  const next = cases.data?.next;
+  // The total counts every case, so the page count is an estimate until the last page.
+  const pages = next
+    ? Math.max(page + 1, Math.ceil((cases.data?.total ?? 0) / (cases.data?.cases.length || 1)))
+    : page;
   const archive = useMutation({
     mutationFn: (c: ReferenceCase) => {
       const input = referenceInput(c);
@@ -303,6 +303,7 @@ function EvaluationWorkspace({
                       ].slice(0, 200),
                     ),
                 );
+                setTyped('');
                 setWords('');
                 setCursors(['']);
               }}
@@ -317,11 +318,8 @@ function EvaluationWorkspace({
                       type="search"
                       aria-label={t('search')}
                       placeholder={t('search')}
-                      value={words}
-                      onChange={(e) => {
-                        setWords(e.target.value);
-                        setCursors(['']);
-                      }}
+                      value={typed}
+                      onChange={(e) => setTyped(e.target.value)}
                     />
                   </label>
                   {(cases.data?.total ?? items.length) > 0 && (
@@ -386,90 +384,38 @@ function EvaluationWorkspace({
                 onArchive={(c) => archive.mutate(c)}
                 busy={archive.isPending}
               />
-              {(cursors.length > 1 || cases.data?.next) && (
-                <nav className="decision-pages" aria-label={t('casePages')}>
-                  <button
-                    type="button"
-                    disabled={cursors.length === 1}
-                    onClick={() => setCursors((old) => old.slice(0, -1))}
-                  >
-                    {t('previous')}
-                  </button>
-                  <span>{cursors.length}</span>
-                  <button
-                    type="button"
-                    disabled={!cases.data?.next}
-                    onClick={() => setCursors((old) => [...old, cases.data!.next!])}
-                  >
-                    {t('next')}
-                  </button>
-                </nav>
+              {(page > 1 || next) && (
+                <EvaluationPager
+                  label={t('casePages')}
+                  position={`${page} / ${pages}`}
+                  hasPrevious={page > 1}
+                  hasNext={Boolean(next)}
+                  onPrevious={() => setCursors((old) => old.slice(0, -1))}
+                  onNext={() => next && setCursors((old) => [...old, next])}
+                />
               )}
               {!empty && !cases.isPending && !cases.isError && !shown.length && (
                 <p>{t('noMatch')}</p>
               )}
               {canEdit && (!!items.length || chosen.length > 0) && (
-                <section className="evaluation-launch">
-                  <div className="reference-ranges">
-                    <label>
-                      {t('model')}
-                      <select value={model} onChange={(e) => setModel(e.target.value)}>
-                        <option value="">{t('defaultModel')}</option>
-                        {(options.data?.models ?? []).map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      {t('candidateModel')}
-                      <select value={candidate} onChange={(e) => setCandidate(e.target.value)}>
-                        <option value="">{t('sameModel')}</option>
-                        {(options.data?.models ?? []).map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-                  <label className="reference-checkbox">
-                    <input
-                      type="checkbox"
-                      checked={compare}
-                      onChange={(e) => setCompare(e.target.checked)}
-                    />
-                    {t('compare')}
-                  </label>
-                  <label className="reference-field evaluation-budget">
-                    {t('scanBudget')}
-                    <input
-                      type="number"
-                      min={0.01}
-                      max={100}
-                      step={0.1}
-                      value={scanGiB}
-                      onChange={(e) => setScanGiB(e.target.value)}
-                    />
-                  </label>
-                  <p className="field-hint">{t('live')}</p>
-                  <Button
-                    disabled={
-                      chosen.length === 0 ||
-                      !snapshot ||
-                      start.isPending ||
-                      !(Number(scanGiB) > 0 && Number(scanGiB) <= 100)
-                    }
-                    onClick={() => start.mutate()}
-                  >
-                    {t(start.isPending ? 'starting' : 'run')}
-                  </Button>
-                </section>
+                <EvaluationLaunch
+                  projectId={projectId}
+                  snapshot={snapshot}
+                  chosen={chosen}
+                  changes={changes}
+                  applies={applies}
+                  models={options.data?.models ?? []}
+                  settings={launch}
+                  onSettings={setLaunch}
+                  onStarted={(id) => {
+                    setRunId(id);
+                    setTab('runs');
+                  }}
+                />
               )}
-              {(start.error ?? archive.error) && (
+              {archive.error && (
                 <p role="alert" className="form-error">
-                  {(start.error ?? archive.error)?.message}
+                  {archive.error.message}
                 </p>
               )}
             </>

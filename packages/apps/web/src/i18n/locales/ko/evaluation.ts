@@ -350,6 +350,7 @@ export default {
   candidateModel: '비교할 모델',
   defaultModel: '프로젝트 기본 모델',
   sameModel: '같은 모델',
+  launch: '평가 실행 설정',
   run: '선택한 질문 평가',
   starting: '시작 중…',
   compare: '변경 전후 비교',

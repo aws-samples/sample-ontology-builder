@@ -370,6 +370,7 @@ export default {
   candidateModel: 'Model to compare',
   defaultModel: 'Project default',
   sameModel: 'Same model',
+  launch: 'Run settings',
   run: 'Evaluate selected questions',
   starting: 'Starting…',
   compare: 'Compare before and after',

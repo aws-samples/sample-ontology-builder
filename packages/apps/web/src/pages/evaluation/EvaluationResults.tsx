@@ -11,6 +11,7 @@ import { EvaluationAnswerView } from './EvaluationAnswerView';
 import { useRealtimeQuery } from '../../lib/useRealtime';
 import { liveInterval } from '../../lib/realtime';
 import { EvaluationImprovements } from './EvaluationImprovements';
+import { EvaluationPager } from './EvaluationPager';
 
 export function EvaluationResults({
   projectId,
@@ -275,22 +276,14 @@ export function EvaluationResults({
         </article>
       ))}
       {(offset > 0 || run.next != null) && (
-        <nav className="decision-pages" aria-label={t('resultPages')}>
-          <button
-            type="button"
-            disabled={offset === 0}
-            onClick={() => setOffset((n) => Math.max(0, n - 20))}
-          >
-            {t('previous')}
-          </button>
-          <span>
-            {offset + 1}–{offset + results.length} /{' '}
-            {run.matched ?? sum?.completed ?? results.length}
-          </span>
-          <button type="button" disabled={run.next == null} onClick={() => setOffset(run.next!)}>
-            {t('next')}
-          </button>
-        </nav>
+        <EvaluationPager
+          label={t('resultPages')}
+          position={`${offset + 1}–${offset + results.length} / ${run.matched ?? sum?.completed ?? results.length}`}
+          hasPrevious={offset > 0}
+          hasNext={run.next != null}
+          onPrevious={() => setOffset((n) => Math.max(0, n - 20))}
+          onNext={() => run.next != null && setOffset(run.next)}
+        />
       )}
     </section>
   );

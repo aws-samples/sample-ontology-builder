@@ -112,3 +112,47 @@ test('a viewer can read reference questions but cannot register or start one', a
   expect(screen.queryByRole('button', { name: '기준 질문 등록' })).toBeNull();
   expect(screen.queryByRole('button', { name: '선택한 질문 평가' })).toBeNull();
 });
+
+test('the case search keeps its box focused and whole while the list reloads', async () => {
+  const searched: string[] = [];
+  const reference = (id: string, title: string) => ({
+    id,
+    revision: 1,
+    title,
+    question: title,
+    suite: 'default',
+    archived: false,
+    checks: [{ kind: 'semantic', value: '채널별 수' }],
+  });
+  const all = [reference('a', '결제 사용자 수'), reference('b', '가입 채널 비중')];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.includes('/evaluations/cases')) {
+        const words = new URL(url, 'http://x').searchParams.get('words') ?? '';
+        searched.push(words);
+        // Slower than typing, so a keystroke lands while the list is loading.
+        await new Promise((r) => setTimeout(r, 50));
+        return Response.json({ cases: all.filter((c) => c.title.includes(words)), total: 2 });
+      }
+      if (url.endsWith('/evaluations/runs')) return Response.json({ runs: [] });
+      return Response.json({ models: [] });
+    }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <EvaluationDialog projectId="p" canEdit open onClose={() => {}} />
+    </QueryClientProvider>,
+  );
+  const box = await screen.findByRole('searchbox', { name: '질문·묶음 검색' });
+  await userEvent.type(box, '결제 사용', { delay: 40 });
+  expect(screen.getByRole('searchbox', { name: '질문·묶음 검색' })).toBe(box);
+  expect(box).toHaveFocus();
+  expect(box).toHaveValue('결제 사용');
+  await waitUntil(() => expect(searched.at(-1)).toBe('결제 사용'));
+  await waitUntil(() => expect(screen.queryByText('가입 채널 비중')).toBeNull());
+  expect(screen.getByText('결제 사용자 수')).toBeInTheDocument();
+  expect(box).toHaveFocus();
+  // Typing is debounced: not one request per keystroke.
+  expect(searched.filter((w) => w && w !== '결제 사용').length).toBeLessThan(5);
+});
