@@ -10,7 +10,8 @@ from core.knowledge.model import KnowledgeSnapshot
 # Explicitly observational fields. Unknown fields remain significant, as do keys,
 # join conditions, units, row rules, time semantics and the status of usable metrics.
 _MEASUREMENTS = {
-    "KnowledgeSnapshot": {"version", "created_at", "analysis_runs"},
+    # name_collisions follow from the metrics (name_collisions.py): derived, not decided.
+    "KnowledgeSnapshot": {"version", "created_at", "analysis_runs", "name_collisions"},
     "TableKnowledge": {
         "rows",
         "partition_bytes",

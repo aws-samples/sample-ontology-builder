@@ -31,6 +31,7 @@ from core.knowledge.concepts import derive_concepts
 from core.knowledge.forms import settled
 from core.knowledge.identifiers import FIRST_VERSION_SCOPED, validate_read
 from core.knowledge.model import SNAPSHOT_SCHEMA, STORED, WRITE_SNAPSHOT_SCHEMA, KnowledgeSnapshot
+from core.knowledge.name_collisions import with_name_collisions
 from core.knowledge.ontop import db_metadata
 from core.knowledge.ontop_rows import MAPPING_FORMAT_FILE, mapping_format
 from core.knowledge.publication import requires_review
@@ -336,7 +337,10 @@ def prepare_snapshot(
         2 if snapshot.source_context else 1,
         3 if snapshot.identifier_format == "scoped-v1" else 1,
     )
-    snapshot = settled(derive_concepts(snapshot)).model_copy(
+    # The words naming several metrics defined apart follow from the metrics as they now
+    # are, whoever changed them (an analysis, a person's synonym): asked back at question
+    # time (query/metric_choice.py).
+    snapshot = with_name_collisions(settled(derive_concepts(snapshot))).model_copy(
         update={"schema_version": required_schema}
     )
     if snapshot.identifier_format == "scoped-v1":

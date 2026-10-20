@@ -37,6 +37,7 @@ from core.query.execution_policy import policy
 from core.query.execution_trace import span
 from core.query.grounding import check as grounding_check
 from core.query.intent import IntentError
+from core.query.metric_choice import metric_choice
 from core.query.notes import Note, note, plain, texts
 from core.query.path import (
     Fallthrough,
@@ -773,6 +774,9 @@ def _what_it_asks(
     if asking is None:
         # Of the code sets one name calls, the one the question named (code_set_choice).
         spec, asking = code_set_choice(snapshot, spec, question)
+    if asking is None:
+        # Of the metrics one word names apart, the one the question means (metric_choice).
+        spec, asking = metric_choice(snapshot, spec, question)
     result.spec = spec
     if asking is not None:
         options = grounded_options(asking, snapshot)

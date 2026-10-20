@@ -690,6 +690,13 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
             "definition_pairs": [
                 p for p in snapshot.definition_pairs if set(p.metrics) <= {m.id for m in metrics}
             ],
+            # A word naming several metrics names, to this person, only those they see:
+            # one left of them is no choice to ask about.
+            "name_collisions": [
+                c.model_copy(update={"metrics": kept})
+                for c in snapshot.name_collisions
+                if len(kept := [i for i in c.metrics if i in {m.id for m in metrics}]) > 1
+            ],
             "terms": terms,
             # A family combined only where every member and its identity key is seen: one
             # a member of which is kept from them is another family to them (and asked).
