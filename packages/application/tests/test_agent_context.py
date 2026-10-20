@@ -7,6 +7,8 @@ import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import pytest
+
 from application.questions.agent_choices import asked_back, grounds, grounds_of
 from application.questions.agent_context import compact, gathered, model_result
 from application.questions.agent_loop import WRAP_UP, AgentLoop, ModelReply
@@ -132,16 +134,19 @@ class Script:
     """A model that explores documents after one data question, whatever it is told,
     unless `obeys` the host's request to answer from what it gathered."""
 
-    def __init__(self, obeys=False, asks=True):
-        self.obeys, self.asks, self.requests = obeys, asks, []
+    def __init__(self, obeys=False, asks=True, always_asks=False):
+        self.obeys, self.asks, self.always_asks = obeys, asks, always_asks
+        self.requests, self.told = [], []
 
     async def complete(self, model_id, messages, tools, output_tokens):
         self.requests.append(size(messages))
         told = any(b.get("text") == WRAP_UP for b in messages[-1]["content"])
+        self.told.append(told)
         if told and self.obeys:
             return ModelReply(content=[{"text": "정리한 답입니다."}])
         n = len(self.requests)
-        name = "ask" if n == 1 and self.asks else "list_documents"
+        asks = self.always_asks or (n == 1 and self.asks)
+        name = "ask" if asks else "list_documents"
         return ModelReply(content=[tool_use(name, f"call-{n}", {"question": "q"})])
 
 
@@ -202,18 +207,72 @@ def test_a_model_told_the_context_is_full_answers_in_its_own_words():
     loop, turn = loop_for(model, LIMITS)
     asyncio.run(loop._run(turn))
     assert turn.status == "completed" and turn.text == "정리한 답입니다."
-    assert turn.context_wrap_up
+    assert turn.wrap_up
 
 
-def test_compaction_keeps_a_long_exploration_going_without_wrap_up():
+def test_compaction_keeps_a_long_exploration_going_until_its_last_response():
     model = Script()
     roomy = LIMITS.model_copy(update={"context_bytes": 60_000, "model_calls": 6})
     loop, turn = loop_for(model, roomy)
     asyncio.run(loop._run(turn))
-    # Six responses of exploration fit by compaction; the call limit ends it, not context.
-    assert turn.status == "failed" and "모델 호출 한도" in turn.error
+    # Six responses of exploration fit by compaction; only the last is asked to answer.
     assert len(model.requests) == 6 and max(model.requests) <= roomy.context_bytes
-    assert not turn.context_wrap_up
+    assert model.told == [False] * 5 + [True]
+    # It explored instead: the call limit ends it on the data answer it gathered.
+    assert turn.status == "completed", turn.error
+    assert turn.text.startswith("사용 중인 프로파일은 30개입니다.") and "작업 한도" in turn.text
+
+
+def test_the_last_allowed_response_is_asked_to_answer_in_its_own_words():
+    model = Script(obeys=True)
+    roomy = LIMITS.model_copy(update={"context_bytes": 160_000, "model_calls": 3})
+    loop, turn = loop_for(model, roomy)
+    asyncio.run(loop._run(turn))
+    assert model.told == [False, False, True]
+    assert turn.status == "completed" and turn.text == "정리한 답입니다."
+
+
+@pytest.mark.parametrize(
+    ("limits", "script"),
+    [
+        ({"tool_calls": 3}, {}),
+        ({"asks": 1}, {"always_asks": True}),
+    ],
+)
+def test_past_a_tool_or_data_question_limit_the_turn_answers_from_what_it_gathered(limits, script):
+    model = Script(**script)
+    roomy = LIMITS.model_copy(update={"context_bytes": 160_000, **limits})
+    loop, turn = loop_for(model, roomy)
+    asyncio.run(loop._run(turn))
+    assert turn.status == "completed", turn.error
+    assert turn.text.startswith("사용 중인 프로파일은 30개입니다.") and "작업 한도" in turn.text
+    assert len(turn.calls) <= roomy.tool_calls
+    assert sum(c.name == "ask" for c in turn.calls) <= roomy.asks
+    # Every call in the transcript has its result: a dropped call is never left open.
+    uses = {
+        b["toolUse"]["toolUseId"] for m in turn.messages for b in m["content"] if "toolUse" in b
+    }
+    results = {
+        b["toolResult"]["toolUseId"]
+        for m in turn.messages
+        for b in m["content"]
+        if "toolResult" in b
+    }
+    assert uses == results
+
+
+def test_with_nothing_gathered_the_call_limit_still_fails_the_turn():
+    model = Script(asks=False)
+    roomy = LIMITS.model_copy(update={"context_bytes": 160_000, "model_calls": 3})
+    loop, turn = loop_for(model, roomy)
+    asyncio.run(loop._run(turn))
+    assert turn.status == "failed" and "모델 호출 한도" in turn.error and turn.text == ""
+
+
+def test_a_turn_checkpointed_before_the_rename_keeps_its_wrap_up():
+    _, turn = loop_for(Script(), LIMITS)
+    stored = json.loads(turn.model_dump_json()) | {"context_wrap_up": True}
+    assert AgentTurn.model_validate(stored).wrap_up
 
 
 def test_with_nothing_gathered_the_context_limit_still_fails_the_turn():

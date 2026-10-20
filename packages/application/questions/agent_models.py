@@ -4,7 +4,7 @@ import hashlib
 from datetime import date, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from application.questions.local_time import LOCAL_ZONE
 from application.questions.question_intake import ClarificationReply, QuestionInput
@@ -157,9 +157,14 @@ class AgentTurn(BaseModel):
     answer_check_pending: bool = Field(default=False, exclude_if=lambda v: not v)
     answer_check_call: str = Field(default="", exclude_if=lambda v: not v)
     answer_reference_retries: int = Field(default=0, exclude_if=lambda v: not v)
-    # The transcript could not be brought under its bound by compaction: the next response
-    # answers from what was gathered, with no further tool (agent_context).
-    context_wrap_up: bool = Field(default=False, exclude_if=lambda v: not v)
+    # The turn is at a limit (its context, or the model or tool calls it has left): the
+    # next response answers from what was gathered, with no further tool. Read under its
+    # first name too, which a turn checkpointed by the release before may carry.
+    wrap_up: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("wrap_up", "context_wrap_up"),
+        exclude_if=lambda v: not v,
+    )
     # Legacy readers see scope=EVERYTHING and safely withhold independently granted
     # source answers from scoped readers; current readers recheck the original scope.
     source_scope: AnsweredScope | None = Field(default=None, exclude_if=lambda v: v is None)
