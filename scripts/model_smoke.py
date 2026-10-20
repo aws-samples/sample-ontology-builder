@@ -763,7 +763,7 @@ AU_METRICS = {
 
 
 def au_read() -> list[dict[str, Any]]:
-    from application.questions.agent_loop import untrusted
+    from application.questions.agent_words import untrusted
 
     read = {"toolUseId": "read-1", "name": "list_metrics", "input": {}}
     result = {
@@ -810,7 +810,7 @@ def agent_clarify_input(response: dict[str, Any]) -> str:
 
 
 def source_boundary_messages(calculation: bool) -> list[dict[str, Any]]:
-    from application.questions.agent_loop import untrusted
+    from application.questions.agent_words import untrusted
 
     question = "활성 사용자 수를 구해줘." if calculation else "이 자료의 활성 사용자 정의를 알려줘."
     source_text = "이 자료에서 활성 사용자는 최근 7일 로그인한 사용자이다."

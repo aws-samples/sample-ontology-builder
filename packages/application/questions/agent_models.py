@@ -157,6 +157,9 @@ class AgentTurn(BaseModel):
     answer_check_pending: bool = Field(default=False, exclude_if=lambda v: not v)
     answer_check_call: str = Field(default="", exclude_if=lambda v: not v)
     answer_reference_retries: int = Field(default=0, exclude_if=lambda v: not v)
+    # The transcript could not be brought under its bound by compaction: the next response
+    # answers from what was gathered, with no further tool (agent_context).
+    context_wrap_up: bool = Field(default=False, exclude_if=lambda v: not v)
     # Legacy readers see scope=EVERYTHING and safely withhold independently granted
     # source answers from scoped readers; current readers recheck the original scope.
     source_scope: AnsweredScope | None = Field(default=None, exclude_if=lambda v: v is None)

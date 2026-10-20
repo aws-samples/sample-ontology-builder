@@ -1,5 +1,5 @@
-from application.questions.agent_loop import SYSTEM, untrusted
-from application.questions.agent_words import leaks, names_read
+from application.questions.agent_loop import SYSTEM
+from application.questions.agent_words import leaks, names_read, untrusted
 
 READ = [
     {"role": "user", "content": [{"text": "AU 정의가 뭐야"}]},

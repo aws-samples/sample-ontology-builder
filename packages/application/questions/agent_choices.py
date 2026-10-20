@@ -48,6 +48,16 @@ def _ground(key: str, value: dict[str, Any], out: dict[str, ChoiceGround]) -> No
 
 
 def _walk(value: Any, key: str, out: dict[str, ChoiceGround]) -> None:
+    if key == "kept_refs" and isinstance(value, list):
+        # A compacted result's references (agent_context.compacted), as they were read.
+        for item in value:
+            if isinstance(item, dict):
+                try:
+                    kept = ChoiceGround.model_validate(item)
+                except ValidationError:
+                    continue
+                out.setdefault(kept.ref, kept)
+        return
     if isinstance(value, dict):
         _ground(key, value, out)
         for inner, item in value.items():
@@ -55,6 +65,13 @@ def _walk(value: Any, key: str, out: dict[str, ChoiceGround]) -> None:
     elif isinstance(value, list):
         for item in value:
             _walk(item, key, out)
+
+
+def grounds_of(result: Any) -> dict[str, ChoiceGround]:
+    """The metrics, terms, concepts and documents one tool result names, by id."""
+    found: dict[str, ChoiceGround] = {}
+    _walk(result, "", found)
+    return found
 
 
 def grounds(messages: Iterable[dict[str, Any]]) -> dict[str, ChoiceGround]:
