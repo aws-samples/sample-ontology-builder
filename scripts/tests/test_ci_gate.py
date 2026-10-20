@@ -1,8 +1,11 @@
 """CI's jobs (.gitlab-ci.yml) run what `mise run ci` runs (mise.toml), split, none left out;
 the nightly's run only in a scheduled pipeline."""
 
+import os
 import re
+import shlex
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -52,9 +55,23 @@ def collected(command: str) -> list[str]:
     # The results file is named by the time it ran: $(date ...), spaces inside.
     command = re.sub(r"--junitxml=(\$\([^)]*\)|\S)+", "", command)
     # Each part's command says -q once: one id a line (-qq would print files).
-    command = command.replace("uv run pytest", "uv run pytest --collect-only -p no:cacheprovider")
+    # This interpreter's pytest, not `uv run`'s: in CI a fresh `uv run` may resolve the
+    # environment again first, over the network, and never come back (2026-10-20: every
+    # main pipeline's others part stopped here at its hour). The part's own options alone:
+    # CI's PYTEST_ADDOPTS (-v) would change the lines read.
+    command = command.replace(
+        "uv run pytest",
+        f"{shlex.quote(sys.executable)} -m pytest --collect-only -p no:cacheprovider",
+    )
+    env = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"}
     out = subprocess.run(
-        ["sh", "-c", command], cwd=ROOT, capture_output=True, text=True, check=True
+        ["sh", "-c", command],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+        env=env,
+        timeout=900,  # a collection that never ends fails here, named, not at the job's hour
     ).stdout
     return [line for line in out.splitlines() if "::" in line]
 
