@@ -2,9 +2,10 @@
 
 from collections import defaultdict
 
-from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, TermRef
+from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, TermRef, ValueLabel
+from core.source_context.code_table import merged, split
 from core.source_context.model import BoundContext, Claim, Revision, TermChoice
-from core.sources.catalog import Catalog
+from core.sources.catalog import Catalog, SourceValueLabel
 
 
 def context_source(revision: Revision) -> str:
@@ -86,14 +87,38 @@ def identity_text(identity: dict[str, str]) -> str:
 
 
 def description(claim: Claim) -> str:
+    """The declaration's words, without its code table's entries (value_labels)."""
     return "\n".join(
         text
         for text in [
             f"Declared key (not a measured join): {claim.key_note}" if claim.key_note else "",
-            claim.description,
+            split(claim.description)[0],
         ]
         if text
     )
+
+
+def value_labels(claims: list[Claim]) -> dict[str, ValueLabel]:
+    """The code tables' entries of a column's declarations, by value (code_table). A code
+    the declarations give two meanings has none: binding marks them a conflict, and a
+    person's choice of one leaves only its own."""
+    entries, contradicted = merged([split(claim.description)[1] for claim in claims])
+    return {
+        e.code: ValueLabel(meaning=e.meaning, display=e.display, category=e.category)
+        for e in entries
+        if e.code not in contradicted
+    }
+
+
+def _declared(context: BoundContext) -> dict[tuple[str, str], list[Claim]]:
+    """The approved declarations of each column, in binding order."""
+    found: dict[tuple[str, str], list[Claim]] = defaultdict(list)
+    for binding in context.bindings:
+        if binding.accepted and binding.status == "exact":
+            for target in binding.targets:
+                if target.column:
+                    found[target.table, target.column].append(binding.claim)
+    return found
 
 
 def term_refs(context: BoundContext, choice: TermChoice) -> list[TermRef]:
@@ -115,13 +140,12 @@ def term_refs(context: BoundContext, choice: TermChoice) -> list[TermRef]:
 def enrich_catalog(catalog: Catalog, revision: Revision) -> Catalog:
     """A copy for interpreting, never a rewrite of the captured physical catalog."""
     context = revision.context
-    by_column: dict[tuple[str, str], list[str]] = defaultdict(list)
-    for binding in context.bindings:
-        if not binding.accepted or binding.status != "exact" or not description(binding.claim):
-            continue
-        for target in binding.targets:
-            if target.column:
-                by_column[target.table, target.column].append(description(binding.claim))
+    declared = _declared(context)
+    by_column = {
+        key: [text for claim in claims if (text := description(claim))]
+        for key, claims in declared.items()
+    }
+    labels = {key: value_labels(claims) for key, claims in declared.items()}
     named = identities(context)
     return catalog.model_copy(
         update={
@@ -150,7 +174,13 @@ def enrich_catalog(catalog: Catalog, revision: Revision) -> Catalog:
                                             ]
                                             if text
                                         )
-                                    )
+                                    ),
+                                    "value_labels": {
+                                        code: SourceValueLabel(**label.model_dump())
+                                        for code, label in labels.get(
+                                            (table.qualified_name, column.name), {}
+                                        ).items()
+                                    },
                                 }
                             )
                             for column in table.columns
@@ -166,13 +196,7 @@ def enrich_catalog(catalog: Catalog, revision: Revision) -> Catalog:
 def apply_context(snapshot: KnowledgeSnapshot, revision: Revision) -> KnowledgeSnapshot:
     """Applied before people's recorded edits are replayed, so their corrections win."""
     context = located_context(snapshot, revision.context)
-    columns = {
-        (target.table, target.column): binding.claim
-        for binding in context.bindings
-        if binding.accepted and binding.status == "exact"
-        for target in binding.targets
-        if target.column
-    }
+    columns = _declared(context)
     named = identities(context)
     tables = [
         table.model_copy(
@@ -185,13 +209,29 @@ def apply_context(snapshot: KnowledgeSnapshot, revision: Revision) -> KnowledgeS
                 "columns": [
                     column.model_copy(
                         update={
-                            "description": description(columns[table.id, column.name])
-                            or column.description,
+                            # The last declaration with words of its own, as before code
+                            # tables were read: their entries are value_labels.
+                            "description": next(
+                                (
+                                    text
+                                    for claim in reversed(columns[table.id, column.name])
+                                    if (text := description(claim))
+                                ),
+                                column.description,
+                            ),
                             "synonyms": list(
                                 dict.fromkeys(
-                                    [*column.synonyms, *columns[table.id, column.name].synonyms]
+                                    [
+                                        *column.synonyms,
+                                        *(
+                                            word
+                                            for claim in columns[table.id, column.name]
+                                            for word in claim.synonyms
+                                        ),
+                                    ]
                                 )
                             ),
+                            "value_labels": value_labels(columns[table.id, column.name]),
                         }
                     )
                     if (table.id, column.name) in columns

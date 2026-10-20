@@ -61,6 +61,7 @@ from core.query.read import answer_read
 from core.query.scan_estimate import estimate
 from core.query.tooluse import decoded
 from core.query.trim import TRIM_ORDER, Fitted, fit
+from core.sources.catalog import labels_shown
 from core.sqltree import Names, render
 from core.untrusted import BLOCK
 
@@ -226,6 +227,9 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                             else {}
                         ),
                         **({"code_list": c.code_domain} if c.code_domain else {}),
+                        **(
+                            {"value_labels": labels_shown(c.value_labels)} if c.value_labels else {}
+                        ),
                         **(
                             {"who": f"{c.name}, or {r.instead} where {c.name} = '{r.marker}'"}
                             if (r := row_identity_of(table, c.name))

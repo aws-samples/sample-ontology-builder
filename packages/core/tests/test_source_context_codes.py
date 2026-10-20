@@ -1,0 +1,298 @@
+"""A spec workbook's code table read into each column's value labels (code_table)."""
+
+import io
+import json
+from datetime import UTC, datetime
+
+from openpyxl import Workbook
+
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.source_context.bind import accept, bind
+from core.source_context.code_table import CodeEntry, entry, render, split
+from core.source_context.model import Dataset, MaterialRef, Revision
+from core.source_context.project import apply_context, enrich_catalog
+from core.source_context.schema_sheet import read_schema
+from core.source_context.workbook import read_workbook
+from core.sources.catalog import Catalog, Column, Table
+from core.sources.json_files import prepare_json
+from core.sources.json_lineage import from_manifest
+
+REF = MaterialRef(document_id="doc", purpose="schema", analysis_version=1, sha256="digest")
+CODES = ["컬렉션", "필드", "코드", "설명"]
+FIELDS = ["서비스", "컬렉션", "필드 경로", "타입", "설명"]
+NOW = datetime(2026, 10, 1, tzinfo=UTC)
+
+
+def workbook(sheets):
+    book = Workbook()
+    book.remove(book.active)
+    for title, rows in sheets:
+        sheet = book.create_sheet(title)
+        for row in rows:
+            sheet.append(row)
+    data = io.BytesIO()
+    book.save(data)
+    return data.getvalue()
+
+
+def source(value, name="orders.json"):
+    manifest = prepare_json(io.BytesIO(json.dumps(value).encode()), name, "test", lambda *_: None)
+    names = {t.key: f"db.{t.spec.table_name}" for t in manifest.tables}
+    catalog = {
+        names[t.key]: Table(
+            database="db",
+            name=t.spec.table_name,
+            columns=[Column(name=c.name, type=c.type) for c in t.spec.columns],
+        )
+        for t in manifest.tables
+    }
+    origins = from_manifest(manifest, names, catalog)
+    dataset = Dataset(
+        id="upload",
+        source_id="source",
+        root_table=names[manifest.tables[0].key],
+        tables=list(names.values()),
+        file_name=name,
+    )
+    return dataset, origins, list(catalog.values())
+
+
+ROWS = [{"_id": "one", "status": "DONE", "channel": "W", "note": "x"}]
+CODE_SHEET = (
+    "codes",
+    [
+        CODES,
+        ["orders", "status", "DONE", "처리 완료 (화면 표시 완료됨)"],
+        ["orders", "status", "FAIL", "처리 실패"],
+        ["orders", "status", "WAIT", "대기 중"],
+        ["orders", "channel", "W", "웹"],
+    ],
+)
+FIELD_SHEET = (
+    "fields",
+    [
+        FIELDS,
+        ["Shop", "orders", "_id", "String", "주문 ID"],
+        ["Shop", "orders", "status", "String", "주문 처리 상태"],
+        ["Shop", "orders", "note", "String", "메모"],
+    ],
+)
+
+
+def test_display_labels_are_read_from_the_meaning_and_the_block_round_trips():
+    assert entry("A", "성공 (화면 표시 완료)") == CodeEntry("A", "성공", display="완료")
+    assert entry("B", "Failed [display: Error]") == CodeEntry("B", "Failed", display="Error")
+    assert entry("C", "보류", category="진행 (화면표시: 보류됨)") == CodeEntry(
+        "C", "보류", display="보류됨", category="진행"
+    )
+    assert entry("`x`", "백틱") is None
+    assert entry("", "빈 코드") is None
+    entries = [
+        CodeEntry("A", "성공 = 끝, 완료; 정상", display="완료"),
+        CodeEntry("B b", "실패", category="종료"),
+    ]
+    text = "컬럼 설명\n" + render(entries)
+    assert split(text) == ("컬럼 설명", entries)
+    assert split("문서 코드표: 라는 말만 있는 설명") == ("문서 코드표: 라는 말만 있는 설명", [])
+
+
+def test_a_code_table_s_rows_become_one_declaration_per_field_on_the_dictionary_s_collection():
+    material, prepared = read_schema(workbook([CODE_SHEET, FIELD_SHEET]), REF)
+    # One collection: the code rows name the dictionary's, sheets in either order.
+    assert [c.name for c in material.collections] == ["orders"]
+    by_path = {tuple(c.path): c for c in material.claims}
+    status = by_path[("k:status",)]
+    words, entries = split(status.description)
+    assert words == "주문 처리 상태"
+    assert [(e.code, e.meaning, e.display) for e in entries] == [
+        ("DONE", "처리 완료", "완료됨"),
+        ("FAIL", "처리 실패", ""),
+        ("WAIT", "대기 중", ""),
+    ]
+    channel = by_path[("k:channel",)]
+    assert split(channel.description) == ("", [CodeEntry("W", "웹")])
+    assert channel.citation.sheet == "codes" and channel.citation.cell == "D5"
+    assert prepared.code_rows == {"codes": {2, 3, 4, 5}}
+
+
+def test_the_workbook_reading_counts_every_code_row_as_declared():
+    material, prepared = read_workbook(workbook([CODE_SHEET, FIELD_SHEET]), REF)
+    assert {tuple(c.path) for c in material.claims} >= {("k:status",), ("k:channel",)}
+    titles = {s.index: s.title for s in prepared.segments}
+    assert "codes" in {titles[i] for i in prepared.schema_segments}
+
+
+def test_code_rows_bind_to_their_columns_without_competing_with_the_field_description():
+    dataset, origins, tables = source(ROWS)
+    material, _ = read_schema(workbook([CODE_SHEET, FIELD_SHEET]), REF)
+    context = bind("source", "capture", [material], [dataset], origins)
+    status = {tuple(b.claim.path): b.status for b in context.bindings}
+    assert status[("k:status",)] == "exact"
+    assert status[("k:channel",)] == "exact"
+    context = accept(context, [b.id for b in context.bindings if b.status == "exact"])
+    revision = Revision(
+        id="r" * 64,
+        project_id="project",
+        source_id="source",
+        created_at=NOW,
+        created_by="editor",
+        context=context,
+    )
+    catalog = enrich_catalog(Catalog(captured_at=NOW, databases=["db"], tables=tables), revision)
+    columns = {c.name: c for c in catalog.tables[0].columns}
+    assert columns["status"].description == "주문 처리 상태"
+    assert columns["status"].value_labels["DONE"].display == "완료됨"
+    assert set(columns["channel"].value_labels) == {"W"}
+    assert columns["channel"].description == ""
+
+    snapshot = KnowledgeSnapshot(
+        project_id="project",
+        version=1,
+        created_at=NOW,
+        analysis_runs=[],
+        tables=[
+            TableKnowledge(
+                id=tables[0].qualified_name,
+                source_id="source",
+                database="db",
+                name=tables[0].name,
+                columns=[ColumnKnowledge(name=c.name, type=c.type) for c in tables[0].columns],
+            )
+        ],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[],
+    )
+    applied = apply_context(snapshot, revision)
+    known = {c.name: c for c in applied.tables[0].columns}
+    assert known["status"].description == "주문 처리 상태"
+    assert known["status"].value_labels["FAIL"].meaning == "처리 실패"
+    assert known["channel"].value_labels["W"].meaning == "웹"
+    # Stored as an additive field, read back by a release that keeps unknown fields.
+    stored = {c["name"]: c for c in applied.model_dump(mode="json")["tables"][0]["columns"]}
+    assert stored["status"]["value_labels"]["DONE"] == {
+        "meaning": "처리 완료",
+        "display": "완료됨",
+        "category": "",
+    }
+    assert "value_labels" not in stored["note"]
+
+
+def test_a_code_table_in_another_workbook_binds_where_its_collection_name_was_chosen():
+    dataset, origins, _ = source(ROWS)
+    fields, _ = read_schema(workbook([FIELD_SHEET]), REF)
+    codes, _ = read_schema(
+        workbook([CODE_SHEET]), REF.model_copy(update={"document_id": "codes-doc"})
+    )
+    context = bind("source", "capture", [fields, codes], [dataset], origins)
+    # The code-only collection is no candidate for the dataset: the dictionary's is chosen.
+    assert context.datasets[0].collection_id == fields.collections[0].id
+    found = {(b.material, tuple(b.claim.path)): b.status for b in context.bindings}
+    assert found["codes-doc", ("k:status",)] == "exact"
+    assert found["doc", ("k:status",)] == "exact"
+
+
+def test_two_meanings_of_one_code_are_a_conflict():
+    dataset, origins, _ = source(ROWS)
+    fields, _ = read_schema(workbook([FIELD_SHEET]), REF)
+    first, _ = read_schema(
+        workbook([("codes", [CODES, ["orders", "status", "DONE", "완료"]])]),
+        REF.model_copy(update={"document_id": "a"}),
+    )
+    second, _ = read_schema(
+        workbook([("codes", [CODES, ["orders", "status", "DONE", "취소"]])]),
+        REF.model_copy(update={"document_id": "b"}),
+    )
+    context = bind("source", "capture", [fields, first, second], [dataset], origins)
+    statuses = [b.status for b in context.bindings if b.claim.path == ["k:status"]]
+    assert statuses == ["conflict", "conflict", "conflict"]
+
+
+def labelled():
+    from core.knowledge.model import ValueLabel
+
+    labels = {
+        "DONE": ValueLabel(meaning="처리 완료", display="완료됨"),
+        "FAIL": ValueLabel(meaning="처리 실패"),
+    }
+    table = TableKnowledge(
+        id="db.orders",
+        source_id="source",
+        database="db",
+        name="orders",
+        role="event",
+        columns=[
+            ColumnKnowledge(name="id", type="string", role="identifier"),
+            ColumnKnowledge(name="status", type="string", role="code", value_labels=labels),
+            ColumnKnowledge(name="memo", type="string", role="attribute"),
+        ],
+    )
+    other = TableKnowledge(
+        id="db.visits",
+        source_id="source",
+        database="db",
+        name="visits",
+        columns=[ColumnKnowledge(name="page", type="string", role="dimension")],
+    )
+    return KnowledgeSnapshot(
+        project_id="project",
+        version=1,
+        created_at=NOW,
+        analysis_runs=[],
+        tables=[table, other],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[],
+    )
+
+
+def test_a_question_saying_a_screen_label_finds_the_table_and_keeps_the_column_s_labels():
+    from core.query.linking import Bm25, documents
+    from core.query.prompt_knowledge import detail
+
+    snapshot = labelled()
+    ranked = Bm25(documents(snapshot)).rank("완료됨 주문은 몇 건?")
+    assert ranked[0][0] == "db.orders" and ranked[0][1] > 0
+    shown = detail(snapshot, ["db.orders"], "완료됨 주문은 몇 건?", compact=True)
+    columns = {c.name: c for c in shown.tables[0].columns}
+    assert set(columns["status"].value_labels) == {"DONE", "FAIL"}
+    assert "memo" not in columns
+
+
+def test_answer_prompts_carry_the_labels_and_a_labelled_code_is_checked():
+    from core.query import direct, intent
+    from core.query.code_values import _checked
+
+    snapshot = labelled()
+    [listed] = [
+        c for t in intent.catalog(snapshot)["tables"] for c in t["columns"] if c["name"] == "status"
+    ]
+    assert listed["value_labels"] == {"DONE": "처리 완료 (화면 표시: 완료됨)", "FAIL": "처리 실패"}
+    written = json.dumps(direct.catalog(snapshot), ensure_ascii=False)
+    assert "처리 완료 (화면 표시: 완료됨)" in written
+    assert _checked(snapshot, "db.orders", "status", "FAIL", "")
+    assert not _checked(snapshot, "db.orders", "status", "LOST", "")
+
+
+def test_interpretation_evidence_shows_each_value_s_label():
+    from core.analysis.interpret import evidence
+    from core.analysis.profile import TableProfile
+    from core.sources.catalog import SourceValueLabel as ValueLabel
+
+    table = Table(
+        database="db",
+        name="orders",
+        columns=[
+            Column(
+                name="status",
+                type="string",
+                value_labels={"DONE": ValueLabel(meaning="처리 완료", display="완료됨")},
+            )
+        ],
+    )
+    found = evidence(
+        table, TableProfile(database="db", table="orders", status="profiled", columns=[]), [], {}
+    )
+    assert found["columns"][0]["value_labels"] == {"DONE": "처리 완료 (화면 표시: 완료됨)"}

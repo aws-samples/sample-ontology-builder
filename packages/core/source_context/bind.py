@@ -12,9 +12,11 @@ ambiguous.
 import re
 from collections import defaultdict
 
+from core.source_context.code_table import merged, split
 from core.source_context.match import (
     Matcher,
     aliases,
+    coded_collections,
     collection_name,
     compatible,
     flattened,
@@ -184,6 +186,7 @@ def bind_matched(
     for dataset in selected:
         if dataset.collection_id:
             assigned[dataset.collection_id].append(dataset)
+    _borrow_datasets(materials, all_collections, assigned)
     if any(set(t.collections) - set(all_collections) for t in terms):
         raise ContextError("용어가 자료에 없는 컬렉션을 가리킵니다.")
     bindings = []
@@ -243,12 +246,16 @@ def bind_matched(
                 if target.column:
                     columns[target.table, target.column].append(binding)
     for declarations in columns.values():
+        # A code table's entries are not another description of the column: only the
+        # declarations' own words compete, and codes given two meanings (code_table).
+        own = [split(b.claim.description) for b in declarations]
         meanings = {
-            (b.claim.description.strip(), b.claim.key_note.strip())
-            for b in declarations
-            if b.claim.description or b.claim.key_note
+            (words.strip(), b.claim.key_note.strip())
+            for b, (words, _) in zip(declarations, own, strict=True)
+            if words.strip() or b.claim.key_note.strip()
         }
-        if len(meanings) > 1:
+        _, contradicted = merged([entries for _, entries in own])
+        if len(meanings) > 1 or contradicted:
             for binding in declarations:
                 binding.status = "conflict"
                 binding.reason = "같은 컬럼을 서로 다르게 설명한 자료가 있습니다."
@@ -271,6 +278,32 @@ def bind_matched(
         ],
     )
     return context, matches
+
+
+def _borrow_datasets(
+    materials: list[Material],
+    collections: dict[str, Collection],
+    assigned: dict[str, list[Dataset]],
+) -> None:
+    """A collection only a code table names (match.coded_collections) binds to the
+    datasets chosen for the collections of its name, of its group and service where it
+    names them, when they are of one group and service: codes of a name two services
+    use are not guessed to be either's."""
+    for id in coded_collections(materials):
+        own = collections.get(id)
+        if own is None or assigned.get(id):
+            continue
+        alike = [
+            c
+            for c in collections.values()
+            if c.id != id
+            and assigned.get(c.id)
+            and normalized(c.name) == normalized(own.name)
+            and (not own.group or normalized(c.group) == normalized(own.group))
+            and (not own.service or normalized(c.service) == normalized(own.service))
+        ]
+        if len({(normalized(c.group), normalized(c.service)) for c in alike}) == 1:
+            assigned[id] = [d for c in alike for d in assigned[c.id]]
 
 
 def open_conflicts(bindings: list[Binding]) -> set[str]:

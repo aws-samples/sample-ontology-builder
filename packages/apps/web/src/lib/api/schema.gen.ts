@@ -4632,6 +4632,10 @@ export interface components {
              * @default
              */
             description: string;
+            /** Value Labels */
+            value_labels?: {
+                [key: string]: components["schemas"]["SourceValueLabel"];
+            };
         };
         /** ColumnKnowledge */
         ColumnKnowledge: {
@@ -4731,6 +4735,10 @@ export interface components {
              * @default []
              */
             values: string[];
+            /** Value Labels */
+            value_labels?: {
+                [key: string]: components["schemas"]["ValueLabel"];
+            };
             /**
              * Value Dynamics
              * @default {}
@@ -11098,6 +11106,29 @@ export interface components {
             /** Missing Part */
             missing_part?: ("original" | "analysis") | null;
         };
+        /**
+         * SourceValueLabel
+         * @description What one value of a column means, as a source's code table says it
+         *     (source_context.code_table): its meaning, the label a screen shows for it, and the
+         *     category the table puts it in.
+         */
+        SourceValueLabel: {
+            /**
+             * Meaning
+             * @default
+             */
+            meaning: string;
+            /**
+             * Display
+             * @default
+             */
+            display: string;
+            /**
+             * Category
+             * @default
+             */
+            category: string;
+        };
         /** SourcesPage */
         SourcesPage: {
             /** Sources */
@@ -12247,6 +12278,30 @@ export interface components {
              * @default 0
              */
             pairs: number;
+        };
+        /**
+         * ValueLabel
+         * @description What one value of a column means, as an approved source context's code table says
+         *     it (source_context.code_table): its meaning, the label a screen shows for it, and the
+         *     category the table puts it in. Additive: a release that does not know it reads the
+         *     column without it, as before, and keeps it as it was.
+         */
+        ValueLabel: {
+            /**
+             * Meaning
+             * @default
+             */
+            meaning: string;
+            /**
+             * Display
+             * @default
+             */
+            display: string;
+            /**
+             * Category
+             * @default
+             */
+            category: string;
         };
         /** ValueObservation */
         ValueObservation: {

@@ -20,6 +20,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable
 
+from core.source_context.code_table import codes_only
 from core.source_context.model import (
     Claim,
     Collection,
@@ -323,11 +324,27 @@ def relevant(evidence: CollectionEvidence) -> bool:
     )
 
 
+def coded_collections(materials: list[Material]) -> set[str]:
+    """The collections every declaration of which is a code table's (code_table)."""
+    claims: dict[str, list[Claim]] = defaultdict(list)
+    for material in materials:
+        for claim in material.claims:
+            claims[claim.collection].append(claim)
+    return {
+        id
+        for id, found in claims.items()
+        if found and all(codes_only(c.description, c.key_note) for c in found)
+    }
+
+
 class Matcher:
     """The collections of the materials, indexed once for every dataset of a source."""
 
     def __init__(self, materials: list[Material]) -> None:
-        self.collections = {c.id: c for m in materials for c in m.collections}
+        # A collection only a code table names (code_table.codes_only) is no candidate: its
+        # codes bind where a collection of its name was chosen (bind).
+        coded = coded_collections(materials)
+        self.collections = {c.id: c for m in materials for c in m.collections if c.id not in coded}
         self.claims: dict[str, list[Claim]] = defaultdict(list)
         declaring: dict[tuple[str, ...], set[str]] = defaultdict(set)
         for material in materials:
