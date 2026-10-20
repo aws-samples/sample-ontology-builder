@@ -154,6 +154,12 @@ test-core-b:
 test-others:
   extends: .gate
   cache: [*pnpm-cache, *uv-cache]
+  # Its tests take about 51 minutes on CI's runner (5 locally), past the hour a job is
+  # given; the slowest are listed (--durations) to be made quicker, and any one past ten
+  # minutes has every thread's stack written (faulthandler).
+  timeout: 100 minutes
+  variables:
+    PYTEST_ADDOPTS: "--durations=40 -o faulthandler_timeout=600"
   script:
     # The web's dependencies as the single job had them: the API's tests are about the web
     # app's types and formatting, and one that called its tools would fail only here.

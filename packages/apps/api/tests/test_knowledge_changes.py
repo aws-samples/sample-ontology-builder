@@ -279,6 +279,25 @@ def test_a_change_naming_a_field_the_knowledge_does_not_have_is_refused(
     assert change(updated) == 201
 
 
+def test_a_person_marks_a_term_as_the_default_filter_through_the_changes(
+    client, project_id, as_user
+):
+    def change(*changes):
+        return client.post(
+            f"/projects/{project_id}/knowledge/changes",
+            json={"changes": list(changes), "apply": True},
+            headers=as_user("alice"),
+        )
+
+    assert change({"kind": "term.add", "term": TERM}).status_code == 201
+    loose = [{"table": "game_dw.sales_txn", "column": "guid"}]
+    marked = {"kind": "term.update", "term": "주요 국가", "default_filter": True}
+    refused = change(marked | {"refers": loose})
+    assert refused.status_code == 422 and "term.default_filter_ref" in refused.text
+    held = [loose[0] | {"values": ["g-1"]}]
+    assert change(marked | {"refers": held}).status_code == 201
+
+
 def test_the_api_schema_admits_no_field_the_knowledge_does_not_have(app):
     schemas = app.openapi()["components"]["schemas"]
     for name in ("TermKnowledge", "TermRef"):

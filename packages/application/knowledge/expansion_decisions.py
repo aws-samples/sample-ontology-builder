@@ -243,7 +243,9 @@ class ExpansionDecisions:
                         ),
                         None,
                     )
-                    if local is not None and (local.refers or local.default_scope):
+                    if local is not None and (
+                        local.refers or local.default_scope or local.default_filter
+                    ):
                         if local.meaning.strip() != change.term.meaning.strip():
                             raise ValueError(
                                 "정의가 달라지는 에셋 용어는 "

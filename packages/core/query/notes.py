@@ -257,6 +257,16 @@ KO = {
         "{table}은(는) 같은 모집단을 나눈 테이블 중 하나라, 이 답은 그 일부만 셉니다. "
         "{others}의 행과 합쳐 세는 답이 필요합니다. 하나만 보려면 질문에 그 이름을 넣어 주세요."
     ),
+    # 정의 표 scope.default_filter: a person's default filter, for a question naming no
+    # value of its column (query/default_filter.py).
+    "scope.default_filter": (
+        "질문이 {column}을(를) 말하지 않아, 기본 필터로 정해 둔 '{term}'({values})의 행만 "
+        "셌습니다. 다른 값이나 전체를 보려면 질문에 넣어 주세요."
+    ),
+    "scope.default_filter_unapplied": (
+        "기본 필터로 정해 둔 '{term}'({column}: {values})을(를) 이 답에는 걸지 못해, 다른 "
+        "값의 행까지 셌을 수 있습니다."
+    ),
     # Two definitions of one figure (knowledge/definitions.py): the other one named, never
     # its value (no second query).
     "figure.other_definition": (
