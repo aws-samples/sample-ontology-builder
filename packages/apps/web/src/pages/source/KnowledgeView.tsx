@@ -366,8 +366,13 @@ export function CanonicalKnowledgeView({
   useEffect(() => {
     if (!item && inspector.current) inspector.current.scrollTop = 0;
   }, [opened, item]);
+  // With no applied knowledge, the map stands on the project graph alone once it has
+  // something, or once a filter is set (an empty filter keeps its controls). A project
+  // with nothing at all opens on the start screen and its way into review instead.
+  const unfilteredEmpty = !projectGraph.data?.nodes.length && !origin && perspective === 'business';
+  const sourceOnly = Boolean(unifiedRead) && !unfilteredEmpty;
   const scope = useMemo((): KnowledgeScope | null => {
-    const snapshot = knowledge.data?.snapshot ?? (unifiedRead ? initialKnowledge(projectId) : null);
+    const snapshot = knowledge.data?.snapshot ?? (sourceOnly ? initialKnowledge(projectId) : null);
     if (!snapshot) return null;
     const tables = snapshot.tables.filter((t) => !sourceId || t.source_id === sourceId);
     const ids = new Set(tables.map((t) => t.id));
@@ -401,6 +406,7 @@ export function CanonicalKnowledgeView({
     };
   }, [
     knowledge.data,
+    sourceOnly,
     sourceId,
     documents,
     past,
