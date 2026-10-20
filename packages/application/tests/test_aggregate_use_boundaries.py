@@ -277,7 +277,9 @@ def test_window_sort_definition_is_used_when_only_the_identifier_is_projected(
         "FROM d.users u JOIN d.sales s ON s.uid=u.uid "
         f"ORDER BY {ordering} LIMIT 1) SELECT {projection} FROM totals"
     )
-    _assert_window_answer(sql, [["a"]], monkeypatch)
+    # Until stage-specific predicates can be proved, an outer aggregate whose
+    # population differs from the window must fail closed in either direction.
+    _assert_window_answer(sql, None if projection.startswith("MAX") else [["a"]], monkeypatch)
 
 
 @pytest.mark.parametrize("ordering", ["total DESC", "2 DESC"])
@@ -305,7 +307,7 @@ def test_union_sort_consumes_window_outputs_before_mapping_branch_names(
     expected = [["a"]]
     if sorted_level == "inner":
         expected = [["z"]] if projection.startswith("MAX") else [["a"], ["z"]]
-    _assert_window_answer(sql, expected, monkeypatch)
+    _assert_window_answer(sql, None if projection.startswith("MAX") else expected, monkeypatch)
 
 
 @pytest.mark.parametrize("threshold", [0, 500])
@@ -372,6 +374,71 @@ def test_outer_row_exclusions_cannot_be_pushed_before_the_inner_window(
         assert result.status != "answered" and not calls
 
 
+@pytest.mark.parametrize("prefiltered", ["none", "where", "derived"])
+@pytest.mark.parametrize("wrapped", [False, True])
+@pytest.mark.parametrize("aggregate", ["SUM", "AVG"])
+def test_window_user_exclusions_cannot_reduce_outer_sales_population(
+    prefiltered, wrapped, aggregate, monkeypatch
+):
+    known = policy_knowledge()
+    known.table("d.users").columns[1].exclusion_scope = "row"
+    users = "d.users"
+    if prefiltered == "derived":
+        users = "(SELECT * FROM d.users WHERE test IS NULL OR test <> 'Y')"
+    body = (
+        "SELECT s.amount, COUNT(u.uid) OVER() AS people "
+        f"FROM {users} u JOIN d.sales s ON s.uid=u.uid"
+    )
+    if prefiltered == "where":
+        body += " WHERE u.test IS NULL OR u.test <> 'Y'"
+    ctes = f"totals AS ({body})"
+    source = "totals"
+    if wrapped:
+        ctes += ", renamed AS (SELECT amount, people FROM totals)"
+        source = "renamed"
+    sql = f"WITH {ctes} SELECT {aggregate}(amount) AS revenue FROM {source} WHERE people > 0"
+    reference = (
+        "WITH totals AS (SELECT s.amount, COUNT(u.uid) "
+        "FILTER(WHERE u.test IS NULL OR u.test <> 'Y') OVER() AS people "
+        "FROM d.users u JOIN d.sales s ON s.uid=u.uid) "
+        f"SELECT {aggregate}(amount) FROM totals WHERE people > 0"
+    )
+    with loaded(
+        known,
+        {
+            "d.users": [("a", "N"), ("b", "Y")],
+            "d.sales": [("s1", "a", 10), ("s2", "b", 1000)],
+        },
+    ) as db:
+        assert db.execute(reference).fetchall() == [(1010 if aggregate == "SUM" else 505,)]
+        calls = []
+        run = ScopedSql.sql_runner(runner_for({"s": db}, calls), "p", known)
+        _assert_stage_refused(known, sql, run, calls, monkeypatch)
+
+
+def _assert_stage_refused(known, sql, run, calls, monkeypatch):
+    with pytest.raises(Refused, match=r"rows\.policy_context"):
+        require_row_policies(known, sql)
+    with pytest.raises(Refused, match=r"rows\.policy_context"):
+        protect_row_policies(known, sql)
+    with pytest.raises(Refused, match=r"rows\.policy_context"):
+        run("d.sales", sql)
+    monkeypatch.setattr(
+        direct,
+        "write_sql",
+        lambda *a, **k: (direct.WrittenSql(answerable=True, sql=sql), {}),
+    )
+    result = direct.answer_directly(
+        "매출",
+        known,
+        client=None,
+        model_id="fake",
+        run_sql=run,
+        today=date(2026, 9, 1),
+    )
+    assert result.status != "answered" and not calls
+
+
 def _assert_window_answer(sql, expected, monkeypatch):
     known = sales_knowledge()
     with loaded(
@@ -380,6 +447,9 @@ def _assert_window_answer(sql, expected, monkeypatch):
     ) as db:
         calls = []
         run = ScopedSql.sql_runner(runner_for({"s": db}, calls), "p", known)
+        if expected is None:
+            _assert_stage_refused(known, sql, run, calls, monkeypatch)
+            return
         with pytest.raises(Refused):
             run("d.sales", sql)
         assert not calls
