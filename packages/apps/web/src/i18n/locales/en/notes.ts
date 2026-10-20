@@ -74,6 +74,8 @@ export default {
     lacks: '{{measure}}: counted only subjects without rows in {{other}}{{later}}.',
   },
   measure: {
+    covering_period:
+      '{{metric}}: its data does not cover the whole period (from {{first}}), so {{other}}, counting the same subjects by their last activity, was read.',
     namesake_period:
       '{{metric}}: the question asks over a period, so the figure counted over a period was read (one of the same name counts each day’s state).',
     partition_range:

@@ -71,6 +71,10 @@ KO = {
         "{metric}: 기간을 묻는 질문이라 기간에 걸쳐 센 지표로 읽었습니다(날마다의 상태로 센 같은 "
         "이름의 지표도 있습니다)."
     ),
+    "measure.covering_period": (
+        "{metric}: 이 지표의 데이터가 기간을 다 담지 못해({first}부터) 같은 대상을 마지막 활동 "
+        "시각으로 세는 {other}(으)로 읽었습니다."
+    ),
     "sense.no_time": "{measure}에는 기간을 읽을 시간이 없습니다.",
     "sense.state_newest": (
         "{measure}: 조건이나 기준을 그날 상태로 읽을 표({table})가 행마다 그 행의 날과 이어지지 "
