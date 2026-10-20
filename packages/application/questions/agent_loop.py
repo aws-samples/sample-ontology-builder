@@ -146,9 +146,26 @@ SYSTEM = [
 ]
 log = logging.getLogger(__name__)
 WRAP_UP = (
-    "The context of this turn is nearly full. Answer now from the results already gathered, "
-    "saying what remains unchecked; call no further tool except compose_answer."
+    "This turn is at its limit: its context is nearly full or this is its last response. "
+    "Answer now from the results already gathered, saying what remains unchecked; call no "
+    "further tool except compose_answer."
 )
+# What a turn answered from what it gathered says, by the limit it reached.
+GATHERED_NOTES = {
+    "context": {
+        "ko": "문맥 한도에 도달해, 여기까지 확인한 결과로 답했습니다.",
+        "en": "The context limit was reached; this answer uses the results gathered so far.",
+        "ja": "文脈の上限に達したため、ここまでに確認した結果で回答しました。",
+    },
+    "calls": {
+        "ko": "이번 질문의 작업 한도에 도달해, 여기까지 확인한 결과로 답했습니다.",
+        "en": "This question's work limit was reached; this answer uses the results gathered "
+        "so far.",
+        "ja": "この質問の作業上限に達したため、ここまでに確認した結果で回答しました。",
+    },
+}
+FINAL_TOOLS = frozenset({"compose_answer", "clarify"})
+CONTEXT_FULL = "이번 질문의 문맥 한도에 도달했습니다."
 
 
 @dataclass
@@ -585,7 +602,10 @@ class AgentLoop:
                     break
                 await self.check(turn)
                 if turn.model_calls >= turn.limits.model_calls:
-                    raise TurnLimit("모델 호출 한도에 도달했습니다.")
+                    await self._answer_gathered(turn, "calls", "모델 호출 한도에 도달했습니다.")
+                    break
+                if turn.model_calls + 1 >= turn.limits.model_calls:
+                    turn.wrap_up = True  # the next response is the last one allowed
                 if not await self._within_context(turn, schemas):
                     break
                 turn.model_calls += 1  # survives a lost model response
@@ -607,16 +627,10 @@ class AgentLoop:
                 # Preserve provider continuity blocks in the private transcript. Only text
                 # and tool metadata can reach the display record; never extended reasoning.
                 content = reply.content
-                if turn.context_wrap_up:
-                    # Asked to answer from what it gathered: only a final call may stand.
-                    content = [
-                        b
-                        for b in content
-                        if b.get("toolUse", {}).get("name") in {None, "compose_answer", "clarify"}
-                    ]
-                    if not any("text" in b or "toolUse" in b for b in content):
-                        await self._answer_gathered(turn)
-                        break
+                content, limited = self._admitted(turn, reply.content)
+                if limited:
+                    await self._answer_gathered(turn, *limited)
+                    break
                 turn.completion_ready = False
                 turn.answer_check_pending, turn.answer_check_call = False, ""
                 # Asking the person takes priority over any calculation accidentally
@@ -635,14 +649,12 @@ class AgentLoop:
                     use = block["toolUse"]
                     if any(c.id == use["toolUseId"] for c in turn.calls):
                         raise ValueError("중복된 도구 호출 ID입니다.")
-                    if len(turn.calls) >= turn.limits.tool_calls:
-                        raise TurnLimit("도구 호출 한도에 도달했습니다.")
                     call = ToolCall(id=use["toolUseId"], name=use["name"], arguments=use["input"])
                     if call.name == "ask":
-                        if sum(c.name in {"ask", "reply"} for c in turn.calls) >= turn.limits.asks:
-                            raise TurnLimit("이번 턴의 데이터 질문 한도에 도달했습니다.")
                         call.question_id = turn.question_id_for(call.id)
                     turn.calls.append(call)
+                if len(turn.calls) + 1 >= turn.limits.tool_calls:
+                    turn.wrap_up = True  # one tool call left: the final one
                 await self.checkpoint(turn)
             await self.check(turn)
             turn.status = "completed"
@@ -697,7 +709,7 @@ class AgentLoop:
             compact(turn.messages, used - int(limit * COMPACT_TO), keep_last=False)
         room = left()
         if room < 512:
-            turn.context_wrap_up = True
+            turn.wrap_up = True
             room = 512
         return min(turn.limits.result_bytes, room)
 
@@ -722,7 +734,7 @@ class AgentLoop:
         gathered none."""
         limit = turn.limits.context_bytes
         used = self._context_bytes(turn, schemas)
-        if used <= limit * COMPACT_AT and not turn.context_wrap_up:
+        if used <= limit * COMPACT_AT and not turn.wrap_up:
             return True
         if used > limit * COMPACT_AT:
             target = int(limit * COMPACT_TO)
@@ -730,29 +742,76 @@ class AgentLoop:
             used = self._context_bytes(turn, schemas)
             if used > limit:
                 compact(turn.messages, used - target, keep_last=False)
-                turn.context_wrap_up = True
+                turn.wrap_up = True
                 used = self._context_bytes(turn, schemas)
         if used > limit:
             await self._answer_gathered(turn)
             return False
-        if turn.context_wrap_up and not any(
+        if turn.wrap_up and not any(
             block.get("text") == WRAP_UP for block in turn.messages[-1].get("content", [])
         ):
             turn.messages[-1]["content"].append({"text": WRAP_UP})
         await self.checkpoint(turn)
         return True
 
-    async def _answer_gathered(self, turn: AgentTurn) -> None:
+    def _admitted(
+        self, turn: AgentTurn, content: list[dict[str, Any]]
+    ) -> tuple[list[dict[str, Any]], tuple[str, str] | None]:
+        """The response's blocks the turn may still run, and the limit that leaves it
+        nothing to run (its kind and failure), if one does. Past a tool or data-question
+        limit a call is dropped, not failed; after the host asked it to answer (wrap_up),
+        only a final call stands. A response left with no final call or text has to be
+        answered from what the turn gathered."""
+        kept: list[dict[str, Any]] = []
+        dropped: tuple[str, str] | None = None
+        # Why it was asked to answer: its last response, its last tool call, or its context.
+        told = (
+            ("calls", "모델 호출 한도에 도달했습니다.")
+            if turn.model_calls >= turn.limits.model_calls
+            else ("calls", "도구 호출 한도에 도달했습니다.")
+            if len(turn.calls) + 1 >= turn.limits.tool_calls
+            else ("context", CONTEXT_FULL)
+        )
+        calls = len(turn.calls)
+        asks = sum(c.name in {"ask", "reply"} for c in turn.calls)
+        for block in content:
+            name = block.get("toolUse", {}).get("name")
+            if name is None:
+                kept.append(block)
+                continue
+            if turn.wrap_up and name not in FINAL_TOOLS:
+                dropped = dropped or told
+            elif calls >= turn.limits.tool_calls:
+                dropped = dropped or ("calls", "도구 호출 한도에 도달했습니다.")
+            elif name == "ask" and asks >= turn.limits.asks:
+                dropped = dropped or ("calls", "이번 턴의 데이터 질문 한도에 도달했습니다.")
+            else:
+                kept.append(block)
+                calls += 1
+                asks += name == "ask"
+                continue
+            turn.wrap_up = True
+        if dropped and not any(
+            block.get("toolUse", {}).get("name") in FINAL_TOOLS for block in kept
+        ):
+            # A text beside a dropped call is its preface, not an answer.
+            return kept, dropped
+        if turn.wrap_up and not any("text" in b or "toolUse" in b for b in kept):
+            return kept, told
+        return kept, None
+
+    async def _answer_gathered(
+        self,
+        turn: AgentTurn,
+        limit: str = "context",
+        failure: str = CONTEXT_FULL,
+    ) -> None:
         """The turn's answer when it cannot ask the model again: the data answers it
-        gathered, said as such; with none, the context limit fails the turn."""
+        gathered, said as such; with none, the limit it reached fails the turn."""
         found = gathered(turn.messages)
         if not found:
-            raise TurnLimit("이번 질문의 문맥 한도에 도달했습니다.")
-        notes = {
-            "ko": "문맥 한도에 도달해, 여기까지 확인한 결과로 답했습니다.",
-            "en": "The context limit was reached; this answer uses the results gathered so far.",
-            "ja": "文脈の上限に達したため、ここまでに確認した結果で回答しました。",
-        }
+            raise TurnLimit(failure)
+        notes = GATHERED_NOTES[limit]
         turn.text = "\n\n".join([*found, notes.get(turn.response_language or "ko", notes["ko"])])
         turn.answer_sections = []
         # No repair: another response is what does not fit.
