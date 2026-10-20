@@ -62,6 +62,7 @@ from core.analysis.link_relationships import (
     judge,
     two_own_keys,
     unconfirm_dense_keys,
+    unconfirm_low_cardinality_parents,
     unconfirm_role_references,
     witnesses,
 )
@@ -422,6 +423,7 @@ def discover(
         relationships = _without_redundant_composites(relationships)
         unconfirm_dense_keys(relationships, columns, own)
         unconfirm_role_references(relationships)
+        unconfirm_low_cardinality_parents(relationships, columns, own, provided)
         by_id = {f"{p.database}.{p.table}": p for p in profiles}
 
         def check(rel: Relationship) -> None:
