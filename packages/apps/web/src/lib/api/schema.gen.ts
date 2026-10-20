@@ -8015,6 +8015,8 @@ export interface components {
              * @default []
              */
             definition_pairs: components["schemas"]["DefinitionPair"][];
+            /** Name Collisions */
+            name_collisions?: components["schemas"]["NameCollision"][];
             /**
              * Terms
              * @default []
@@ -8666,6 +8668,20 @@ export interface components {
              * @enum {string}
              */
             kind: "movement" | "dynamics";
+        };
+        /**
+         * NameCollision
+         * @description A word several valid metrics are named by (a label, its alias, or a synonym), of
+         *     one subject but defined apart (other conditions, another aggregation): a question
+         *     saying it is asked which one is meant, never answered from one picked silently
+         *     (knowledge/name_collisions.py, query/metric_choice.py). Found at publish from the
+         *     structure alone; a person's term for the word answers it.
+         */
+        NameCollision: {
+            /** Word */
+            word: string;
+            /** Metrics */
+            metrics: string[];
         };
         /** Note */
         Note: {

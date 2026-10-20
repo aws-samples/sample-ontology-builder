@@ -575,6 +575,17 @@ class DefinitionPair(Persisted):
     decided: str | None = None
 
 
+class NameCollision(Persisted):
+    """A word several valid metrics are named by (a label, its alias, or a synonym), of
+    one subject but defined apart (other conditions, another aggregation): a question
+    saying it is asked which one is meant, never answered from one picked silently
+    (knowledge/name_collisions.py, query/metric_choice.py). Found at publish from the
+    structure alone; a person's term for the word answers it."""
+
+    word: str
+    metrics: list[str]
+
+
 class TermRef(Persisted):
     """What a term points at: a table, a column of it, and optionally some of its values."""
 
@@ -672,6 +683,11 @@ class KnowledgeSnapshot(Persisted):
     metrics: list[MetricKnowledge]
     # Valid metrics counting one entity on two tables, measured per day (definitions.py).
     definition_pairs: list[DefinitionPair] = []
+    # Words several metrics of one subject defined apart are named by (NameCollision).
+    # Additive: a release that does not know it keeps it and answers as before.
+    name_collisions: list[NameCollision] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     terms: list[TermKnowledge] = []
     # Approved source-context revisions. Their runtime interpretation requires schema 2.
     # Empty knowledge retains schema 1 so an unused feature does not raise the rollback floor.

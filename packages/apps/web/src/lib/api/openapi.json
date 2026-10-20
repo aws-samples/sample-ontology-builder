@@ -22517,6 +22517,13 @@
       "title": "Definition Pairs",
       "default": []
      },
+     "name_collisions": {
+      "items": {
+       "$ref": "#/components/schemas/NameCollision"
+      },
+      "type": "array",
+      "title": "Name Collisions"
+     },
      "terms": {
       "items": {
        "$ref": "#/components/schemas/TermKnowledge"
@@ -24135,6 +24142,29 @@
     ],
     "title": "MovementRead",
     "description": "One movement query of an analysis: its table, its bound and what it scanned, and\nhow it ended (`measured`, or the code of why its columns stay unknown)."
+   },
+   "NameCollision": {
+    "properties": {
+     "word": {
+      "type": "string",
+      "title": "Word"
+     },
+     "metrics": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Metrics"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "word",
+     "metrics"
+    ],
+    "title": "NameCollision",
+    "description": "A word several valid metrics are named by (a label, its alias, or a synonym), of\none subject but defined apart (other conditions, another aggregation): a question\nsaying it is asked which one is meant, never answered from one picked silently\n(knowledge/name_collisions.py, query/metric_choice.py). Found at publish from the\nstructure alone; a person's term for the word answers it."
    },
    "Note": {
     "properties": {
