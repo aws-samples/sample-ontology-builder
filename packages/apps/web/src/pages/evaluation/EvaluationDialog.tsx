@@ -25,9 +25,9 @@ import { liveInterval } from '../../lib/realtime';
 import { EvaluationLaunch, launchDefaults } from './EvaluationLaunch';
 import { EvaluationPager } from './EvaluationPager';
 import { EvaluationResults } from './EvaluationResults';
+import { EvaluationRunList, newestFirst } from './EvaluationRunList';
 import { ReferenceEditor } from './ReferenceEditor';
 import { ReferenceCaseList } from './ReferenceCaseList';
-import { locale } from '../../i18n';
 import './evaluation.css';
 
 const EvaluationRegistration = lazy(() => import('./EvaluationRegistration'));
@@ -179,6 +179,8 @@ function EvaluationWorkspace({
       .includes(words.toLowerCase()),
   );
   const chosen = [...selected.values()];
+  // The run shown beside the list: the one picked, else the newest.
+  const openRun = runId ?? newestFirst(runs.data?.runs ?? [])[0]?.id ?? null;
   const page = cursors.length;
   const next = cases.data?.next;
   // The total counts every case, so the page count is an estimate until the last page.
@@ -424,7 +426,7 @@ function EvaluationWorkspace({
           <>
             {runs.isError && <LoadError error={runs.error} onRetry={() => void runs.refetch()} />}
             {runs.isPending && <EvaluationLoading />}
-            {!runs.isPending && !runs.data?.runs.length && !runs.isError && (
+            {!runs.isPending && !runs.data?.runs.length && !runs.isError && !openRun && (
               <section className="evaluation-empty-state">
                 <div className="evaluation-empty-mark">
                   <FlaskConical size={27} aria-hidden="true" />
@@ -432,40 +434,28 @@ function EvaluationWorkspace({
                 <h3>{t('noRuns')}</h3>
               </section>
             )}
-            <div className="evaluation-run-list">
-              {(runs.data?.runs ?? []).map((run) => (
-                <button
-                  key={run.id}
-                  type="button"
-                  aria-label={t('openRun', { id: run.id })}
-                  aria-pressed={runId === run.id}
-                  onClick={() => setRunId(run.id)}
-                >
-                  <strong>
-                    {new Date(run.created_at).toLocaleString(locale())} ·{' '}
-                    {t(`status.${run.status}`)}
-                  </strong>
-                  <span>{t('scope', { version: run.base_version, count: run.cases })}</span>
-                  <span>{t('summary', run)}</span>
-                  {run.compare && <span>{t('changes', run)}</span>}
-                </button>
-              ))}
-            </div>
-            {runId && (
-              <EvaluationResults
-                key={runId}
-                projectId={projectId}
-                runId={runId}
-                models={options.data?.models}
-                canEdit={canEdit}
-                onReference={(id) => {
-                  void evaluationsApi.case(projectId, id).then((value) => {
-                    setEditor(value);
-                    setTab('cases');
-                  });
-                }}
-                onRun={setRunId}
-              />
+            {openRun && (
+              <div className="evaluation-runs">
+                <EvaluationRunList
+                  runs={runs.data?.runs ?? []}
+                  current={openRun}
+                  onOpen={setRunId}
+                />
+                <EvaluationResults
+                  key={openRun}
+                  projectId={projectId}
+                  runId={openRun}
+                  models={options.data?.models}
+                  canEdit={canEdit}
+                  onReference={(id) => {
+                    void evaluationsApi.case(projectId, id).then((value) => {
+                      setEditor(value);
+                      setTab('cases');
+                    });
+                  }}
+                  onRun={setRunId}
+                />
+              </div>
             )}
           </>
         )}
