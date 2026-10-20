@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
@@ -11,6 +11,7 @@ import { EvaluationAnswerView } from './EvaluationAnswerView';
 import { useRealtimeQuery } from '../../lib/useRealtime';
 import { liveInterval } from '../../lib/realtime';
 import { EvaluationImprovements } from './EvaluationImprovements';
+import { EvaluationLoading } from './EvaluationLoading';
 import { EvaluationPager } from './EvaluationPager';
 
 export function EvaluationResults({
@@ -44,6 +45,9 @@ export function EvaluationResults({
   const query = useQuery({
     queryKey: [...evaluationKeys.run(projectId, runId), offset, filter],
     queryFn: () => evaluationsApi.run(projectId, runId, offset, filter),
+    // Another page or filter of this run keeps its header while the results load; the
+    // component is keyed by run, so another run never shows this one's data.
+    placeholderData: keepPreviousData,
     refetchInterval: (q) => {
       const running = q.state.data
         ? ['queued', 'running'].includes(q.state.data.status)
@@ -67,7 +71,9 @@ export function EvaluationResults({
   });
   if (query.isError) return <LoadError error={query.error} onRetry={() => void query.refetch()} />;
   const run = query.data;
-  if (!run) return <p role="status">{t('starting')}</p>;
+  if (!run) return <EvaluationLoading label={t('result')} />;
+  // The previous page's results stand in only for the header; never as this page's.
+  const turning = query.isPlaceholderData;
   const results = run.results ?? [];
   const sum = run.summary;
   const count = sum?.cases ?? run.cases.length;
@@ -190,8 +196,9 @@ export function EvaluationResults({
           </div>
         </section>
       )}
-      {!results.length && run.status === 'completed' && <p>{t('noMatch')}</p>}
-      {results.map((r) => (
+      {turning && <EvaluationLoading label={t('resultPages')} />}
+      {!turning && !results.length && run.status === 'completed' && <p>{t('noMatch')}</p>}
+      {(turning ? [] : results).map((r) => (
         <article key={r.case_id} className="evaluation-case-result">
           <h4>
             {r.title}{' '}
@@ -279,8 +286,8 @@ export function EvaluationResults({
         <EvaluationPager
           label={t('resultPages')}
           position={`${offset + 1}–${offset + results.length} / ${run.matched ?? sum?.completed ?? results.length}`}
-          hasPrevious={offset > 0}
-          hasNext={run.next != null}
+          hasPrevious={!turning && offset > 0}
+          hasNext={!turning && run.next != null}
           onPrevious={() => setOffset((n) => Math.max(0, n - 20))}
           onNext={() => run.next != null && setOffset(run.next)}
         />
