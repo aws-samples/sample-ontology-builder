@@ -4,6 +4,7 @@ the nightly's run only in a scheduled pipeline."""
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tomllib
@@ -50,29 +51,48 @@ def test_ci_jobs_install_with_the_setup_tasks_only():
 
 
 def collected(command: str) -> list[str]:
-    """The test ids a part's pytest command collects (run by the shell, as mise runs it)."""
+    """The test ids a part's pytest command collects, as that part's pytest would."""
     command = command.split("&& ", 1)[-1]
     # The results file is named by the time it ran: $(date ...), spaces inside.
     command = re.sub(r"--junitxml=(\$\([^)]*\)|\S)+", "", command)
-    # Each part's command says -q once: one id a line (-qq would print files).
-    # This interpreter's pytest, not `uv run`'s: in CI a fresh `uv run` may resolve the
-    # environment again first, over the network, and never come back (2026-10-20: every
-    # main pipeline's others part stopped here at its hour). The part's own options alone:
-    # CI's PYTEST_ADDOPTS (-v) would change the lines read.
-    command = command.replace(
-        "uv run pytest",
-        f"{shlex.quote(sys.executable)} -m pytest --collect-only -p no:cacheprovider",
-    )
+    args = shlex.split(command)
+    assert args[:3] == ["uv", "run", "pytest"], command
+    # This interpreter's pytest, run itself (no shell between: a shell killed at the time
+    # limit leaves its pytest holding the pipes, and the wait never ends), in a process
+    # group of its own, with the part's own options alone (CI's PYTEST_ADDOPTS would
+    # change the lines read). One that stalls writes its stack (faulthandler) and fails
+    # here, named, its output shown: since 71d4a77d this collection never ended in CI.
+    argv = [sys.executable, "-m", "pytest", "--collect-only", "-p", "no:cacheprovider"]
+    # The paths the shell would have expanded (test_[a-l]*.py), in its order.
+    given = [
+        part
+        for arg in args[3:]
+        for part in (
+            sorted(str(p.relative_to(ROOT)) for p in ROOT.glob(arg))
+            if not arg.startswith("-") and any(ch in arg for ch in "*?[")
+            else [arg]
+        )
+    ]
+    argv += ["-o", "faulthandler_timeout=240", *given]
     env = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"}
-    out = subprocess.run(
-        ["sh", "-c", command],
+    child = subprocess.Popen(
+        argv,
         cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
         env=env,
-        timeout=900,  # a collection that never ends fails here, named, not at the job's hour
-    ).stdout
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        out, _ = child.communicate(timeout=600)
+    except subprocess.TimeoutExpired:
+        os.killpg(child.pid, signal.SIGKILL)
+        out, _ = child.communicate()
+        raise AssertionError(
+            f"collecting {command!r} did not end in 600 s:\n{out[-12000:]}"
+        ) from None
+    assert child.returncode == 0, out[-4000:]
     return [line for line in out.splitlines() if "::" in line]
 
 
