@@ -27,6 +27,9 @@ _SAME = [
 ]
 
 
+# A group or service value naming several: "A, B", "A; B".
+_LIST = re.compile(r"[,;\uff0c\u3001]")
+
 # A name said with the kind of thing it names ("X 서비스", "X service"): X is the name.
 _KINDS = re.compile(r"^(?P<name>.+?)\s+(?:서비스|그룹|service|group)$", re.IGNORECASE)
 
@@ -131,6 +134,9 @@ def term_alternatives(materials: list[Material]) -> dict[str, list[TermChoice]]:
     }
 
 
+_GROUP_MEANING = "자료가 컬렉션을 묶은 "
+
+
 def group_terms(materials: list[Material], known: set[str]) -> list[TermChoice]:
     """A term for each group and service the materials name their collections by, that no
     documented term (or its synonym) already is: what a question saying the service
@@ -140,13 +146,15 @@ def group_terms(materials: list[Material], known: set[str]) -> list[TermChoice]:
     collections = [c for m in materials for c in m.collections]
     kinds: dict[str, tuple[str, set[str], list[str]]] = {}
     for collection in collections:
-        for kind, value in (("그룹", collection.group), ("서비스", collection.service)):
-            key = normalized(value)
-            if not key or key in known:
-                continue
-            word, named, ids = kinds.setdefault(key, (value.strip(), set(), []))
-            named.add(kind)
-            ids.append(collection.id)
+        for kind, listed in (("그룹", collection.group), ("서비스", collection.service)):
+            # A collection listed under several ("A, B"): a term for each of them.
+            for value in _LIST.split(listed):
+                key = normalized(value)
+                if not key or key in known:
+                    continue
+                word, named, ids = kinds.setdefault(key, (value.strip(), set(), []))
+                named.add(kind)
+                ids.append(collection.id)
     cited = {c.collection: c.citation for m in materials for c in m.claims if c.collection}
     result = []
     for word, named, ids in kinds.values():
@@ -155,7 +163,7 @@ def group_terms(materials: list[Material], known: set[str]) -> list[TermChoice]:
         result.append(
             TermChoice(
                 term=word[:200],
-                meaning=f"자료가 컬렉션을 묶은 {'·'.join(sorted(named))} 이름: {word}"[:4000],
+                meaning=f"{_GROUP_MEANING}{'·'.join(sorted(named))} 이름: {word}"[:4000],
                 synonyms=unique_synonyms(word, name_parts(word))[:30],
                 collections=ids,
                 citation=citation,
@@ -165,7 +173,72 @@ def group_terms(materials: list[Material], known: set[str]) -> list[TermChoice]:
     return result
 
 
-def suggest_terms(materials: list[Material]) -> list[TermChoice]:
+def merged(terms: list[TermChoice]) -> list[TermChoice]:
+    """One term for the suggestions that share a word or a synonym (as confirmation
+    compares them): the first of the best meaning kept, the others' names, synonyms and
+    collections joined to it. A documented definition is better than a group's name, a
+    plain one better than definitions still to choose between, then the more cited."""
+    owner: dict[str, int] = {}
+    parent = list(range(len(terms)))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i, term in enumerate(terms):
+        for word in [term.term, *term.synonyms]:
+            key = normalized(word)
+            if key in owner:
+                parent[root(i)] = root(owner[key])
+            else:
+                owner[key] = i
+    joined: dict[int, list[TermChoice]] = {}
+    for i, term in enumerate(terms):
+        joined.setdefault(root(i), []).append(term)
+    result = []
+    for group in joined.values():
+        if len(group) == 1:
+            result.append(group[0])
+            continue
+        best = min(
+            group,
+            key=lambda t: (
+                t.meaning.startswith(_GROUP_MEANING),
+                OTHER_DEFINITION in t.meaning,
+                -len(t.citations),
+                len(name_parts(t.term)),
+            ),
+        )
+        rest = [t for t in group if t is not best]
+        required = any(t.requirement == "definition_required" for t in group)
+        result.append(
+            best.model_copy(
+                update={
+                    "synonyms": unique_synonyms(
+                        best.term,
+                        [*best.synonyms, *(w for t in rest for w in [t.term, *t.synonyms])],
+                    )[:30],
+                    "collections": list(
+                        dict.fromkeys(c for t in [best, *rest] for c in t.collections)
+                    )[:50]
+                    if OTHER_DEFINITION not in best.meaning
+                    else [],
+                    "requirement": "definition_required" if required else best.requirement,
+                }
+            )
+        )
+    return result
+
+
+def suggest_terms(
+    materials: list[Material], defined: dict[str, str] | None = None
+) -> list[TermChoice]:
+    """The terms a draft starts with. `defined`: the published knowledge's words (terms
+    and synonyms) and their meanings; a suggestion naming one of them with another
+    meaning is left out, as confirmation would refuse it: the knowledge's definition
+    stands, and a person changes it there."""
     result = []
     for name, alternatives in term_alternatives(materials).items():
         if len(alternatives) == 1:
@@ -176,8 +249,16 @@ def suggest_terms(materials: list[Material]) -> list[TermChoice]:
             raise ContextError(f"용어 {name}의 정의·범위가 검토 한도를 초과했습니다.")
         # A question awaiting a definition carries no union of incompatible scopes.
         result.append(TermChoice(term=name, meaning=meaning, requirement="definition_required"))
-    known = {normalized(w) for t in result for w in [t.term, *t.synonyms]}
-    return [*result, *group_terms(materials, known)]
+    taken = {normalized(word): meaning for word, meaning in (defined or {}).items()}
+    known = {normalized(w) for t in result for w in [t.term, *t.synonyms]} | set(taken)
+    return [
+        term
+        for term in merged([*result, *group_terms(materials, known)])
+        if all(
+            taken.get(normalized(word), term.meaning) == term.meaning
+            for word in [term.term, *term.synonyms]
+        )
+    ]
 
 
 def resolve_terms(materials: list[Material], terms: list[TermChoice]) -> list[TermChoice]:

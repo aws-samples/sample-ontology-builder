@@ -8,6 +8,7 @@ from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowle
 from core.query.firewall import DataScope, visible
 from core.query.linking import documents
 from core.query.prompt_knowledge import needed_tables
+from core.source_context.bind import normalized
 from core.source_context.model import (
     BoundContext,
     Citation,
@@ -86,6 +87,50 @@ def test_other_names_by_token_point_where_their_names_do():
     [store] = [t for t in suggest_terms([material(said)]) if t.term == "Store"]
     assert store.collections == ["orders", "carts"]
     assert store.synonyms == ["Shop"]
+
+
+def words_are_unique(terms):
+    """Confirmation's rule: no word, term or synonym, twice (case and spacing aside)."""
+    keys = [normalized(w) for t in terms for w in [t.term, *t.synonyms]]
+    return all(keys) and len(keys) == len(set(keys))
+
+
+def test_a_listed_group_or_service_is_a_term_for_each_part_once():
+    first = Collection(id="a", name="a", service="kme, kc", group="Retail")
+    second = Collection(id="b", name="b", service="KC; KME", group="Retail")
+    found = by_term(suggest_terms([Material(ref=REF, collections=[first, second], claims=[])]))
+    assert set(found) == {"kme", "kc", "Retail"}
+    assert found["kme"].collections == ["a", "b"]
+    assert found["kc"].collections == ["a", "b"]
+    assert found["kme"].synonyms == []
+    assert words_are_unique(found.values())
+
+
+def test_suggestions_sharing_a_word_or_synonym_are_one_term():
+    both = claim("t1", kind="term", term="Shop/Store", description="판매 서비스")
+    one = claim("t2", kind="term", term="store", description="매장 서비스")
+    one = one.model_copy(update={"synonyms": ["Shop"]})
+    terms = suggest_terms([material(both, one)])
+    assert words_are_unique(terms)
+    [term] = [t for t in terms if normalized(t.term) in {"shopstore", "store", "shop"}]
+    # The plainer of two equally cited definitions; the other's names join it.
+    assert term.term == "store" and term.meaning == "매장 서비스"
+    assert {normalized(s) for s in term.synonyms} == {"shop", "shopstore"}
+    assert set(term.collections) == {"orders", "carts"}
+
+
+def test_a_word_the_knowledge_defines_otherwise_is_not_suggested():
+    documented = claim("t", kind="term", term="Billing", description="청구 서비스")
+    defined = {"Shop": "사람이 정한 뜻", "청구": "사람이 정한 다른 뜻", "Retail": "같은 뜻"}
+    documented = documented.model_copy(update={"synonyms": ["청구"]})
+    found = by_term(suggest_terms([material(documented)], defined))
+    # Shop (a service) and Billing (its synonym is defined) are left out; Retail's
+    # generated meaning differs from the knowledge's, so it is left out too.
+    assert set(found) == set()
+    same = {"Billing": "청구 서비스"}
+    found = by_term(suggest_terms([material(documented)], same))
+    assert found["Billing"].meaning == "청구 서비스"
+    assert set(found) == {"Billing", "Shop", "Retail"}
 
 
 def snapshot():
