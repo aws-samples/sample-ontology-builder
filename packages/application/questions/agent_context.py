@@ -10,6 +10,7 @@ is rewritten once from the oldest compacted result, not on every model call.
 """
 
 import json
+from collections.abc import Iterable
 from copy import deepcopy
 from typing import Any
 
@@ -223,3 +224,22 @@ def gathered(messages: list[dict[str, Any]]) -> list[str]:
     for result in tool_results(messages):
         take(result)
     return list(dict.fromkeys(found))
+
+
+def read_anything(messages: list[dict[str, Any]]) -> bool:
+    """Whether the turn's tool results hold anything to answer from: a result that is
+    not an error (a document, a search, a definition or a data answer)."""
+    return any(
+        isinstance(result, dict)
+        and not result.get("tool_error")
+        and result.get("status") not in {"failed", "cancelled"}
+        for result in tool_results(messages)
+    )
+
+
+def sources_read(messages: list[dict[str, Any]], ids: Iterable[str]) -> list[str]:
+    """The names, as tool results gave them, of the documents `ids` the turn read."""
+    labels: dict[str, str] = {}
+    for result in tool_results(messages):
+        _labels(result, labels)
+    return list(dict.fromkeys(labels[id] for id in ids if labels.get(id)))
