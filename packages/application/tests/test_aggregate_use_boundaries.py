@@ -268,13 +268,14 @@ def test_union_window_outputs_are_consumed_by_position(nested, position, monkeyp
 
 
 @pytest.mark.parametrize("ordering", ["total DESC", "2 DESC", "total + 1 DESC"])
+@pytest.mark.parametrize("projection", ["uid", "MAX(uid) AS uid"])
 def test_window_sort_definition_is_used_when_only_the_identifier_is_projected(
-    ordering, monkeypatch
+    ordering, projection, monkeypatch
 ):
     sql = (
         "WITH totals AS (SELECT u.uid, SUM(s.amount) OVER(PARTITION BY u.uid) AS total "
         "FROM d.users u JOIN d.sales s ON s.uid=u.uid "
-        f"ORDER BY {ordering} LIMIT 1) SELECT uid FROM totals"
+        f"ORDER BY {ordering} LIMIT 1) SELECT {projection} FROM totals"
     )
     _assert_window_answer(sql, [["a"]], monkeypatch)
 
@@ -282,8 +283,9 @@ def test_window_sort_definition_is_used_when_only_the_identifier_is_projected(
 @pytest.mark.parametrize("ordering", ["total DESC", "2 DESC"])
 @pytest.mark.parametrize("nested", [False, True])
 @pytest.mark.parametrize("sorted_level", ["outer", "inner"])
+@pytest.mark.parametrize("projection", ["uid", "MAX(uid) AS uid"])
 def test_union_sort_consumes_window_outputs_before_mapping_branch_names(
-    ordering, nested, sorted_level, monkeypatch
+    ordering, nested, sorted_level, projection, monkeypatch
 ):
     def branch(name):
         return (
@@ -299,8 +301,38 @@ def test_union_sort_consumes_window_outputs_before_mapping_branch_names(
         # The enclosing UNION passes only uid to this independently sorted set.
         # Its sort still consumes total, under different branch aliases.
         union = f"({union}) UNION ALL SELECT 'z' AS id, 0 AS unused"
-    sql = f"WITH totals AS ({union}) SELECT uid FROM totals"
-    _assert_window_answer(sql, [["a"], ["z"]] if sorted_level == "inner" else [["a"]], monkeypatch)
+    sql = f"WITH totals AS ({union}) SELECT {projection} FROM totals"
+    expected = [["a"]]
+    if sorted_level == "inner":
+        expected = [["z"]] if projection.startswith("MAX") else [["a"], ["z"]]
+    _assert_window_answer(sql, expected, monkeypatch)
+
+
+def test_inner_window_requirements_do_not_erase_outer_aggregate_exclusions():
+    from test_query_semantics import column
+
+    known = sales_knowledge()
+    known.table("d.users").columns.append(
+        column("test", "string", "code", excludes_rows_when="Y", exclusion_scope="row")
+    )
+    sql = (
+        "WITH totals AS (SELECT u.uid, SUM(s.amount) OVER() AS total "
+        "FROM d.users u JOIN d.sales s ON s.uid=u.uid) "
+        "SELECT MAX(uid) FROM totals WHERE total > 0"
+    )
+    with loaded(
+        known,
+        {
+            "d.users": [("a", "N"), ("b", "Y"), ("c", "N")],
+            "d.sales": [("a", 10, "N"), ("b", 1000, "N"), ("c", 1000, "Y")],
+        },
+    ) as db:
+        calls = []
+        run = ScopedSql.sql_runner(runner_for({"s": db}, calls), "p", known)
+        with pytest.raises(Refused):
+            run("d.sales", sql)
+        protected = protect_row_policies(known, sql)
+        assert run("d.sales", protected).rows == [["a"]]
 
 
 def _assert_window_answer(sql, expected, monkeypatch):
