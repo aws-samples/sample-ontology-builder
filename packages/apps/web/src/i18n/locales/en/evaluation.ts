@@ -238,6 +238,10 @@ export default {
     questionPlaceholder: 'For example: What was last month’s revenue by country?',
     expectation: 'What result do you expect?',
     expectationHint: 'Define the content or value you expect, then add any other conditions.',
+    acceptsClarification: 'Accepted ask-backs',
+    acceptsClarificationPlaceholder: 'e.g. region, service, period',
+    acceptsClarificationHint:
+      'Choices the question leaves open, separated by commas. Asking back about one of them passes, as does answering with the expected value.',
     behavior: 'Response behavior',
     behaviorHint: 'Answer, or ask for missing context',
     meaning: 'Answer content',
@@ -383,6 +387,8 @@ export default {
     completed: 'Completed',
     failed: 'Incomplete run',
   },
+  clarificationGrade: 'Ask-back grade',
+  passedByClarification: 'Passed by asking back',
   verdict: { passed: 'Passed', failed: 'Not met', unverified: 'Unchecked' },
   change: {
     changed: 'Changed values',

@@ -29,6 +29,7 @@ export function EvaluationAnswerView({
       <h5>
         {label} ·{' '}
         <span data-verdict={answer.verdict}>{t(`verdict.${answer.verdict ?? 'unverified'}`)}</span>
+        {answer.passed_by === 'clarification' && <> · {t('passedByClarification')}</>}
       </h5>
       <p className="field-hint">
         {status ? t(`answerStatus.${status}`) : t('verdict.unverified')} ·{' '}
@@ -45,6 +46,16 @@ export function EvaluationAnswerView({
           <strong>{answer.rows?.[0]?.[0] ?? '—'}</strong>
           <span>{answer.columns?.[0]}</span>
         </div>
+      )}
+      {answer.clarification && (
+        <ul className="evaluation-check-results">
+          <li data-verdict={answer.clarification.verdict}>
+            <strong>
+              {t('clarificationGrade')} · {t(`verdict.${answer.clarification.verdict}`)}
+            </strong>
+            {answer.clarification.reason && <small>{answer.clarification.reason}</small>}
+          </li>
+        </ul>
       )}
       <ul className="evaluation-check-results">
         {(answer.checks ?? []).map((c, i) => (

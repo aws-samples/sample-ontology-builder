@@ -64,5 +64,6 @@ export function referenceForSave(draft: ReferenceInput): ReferenceInput {
     tables: draft.tables?.filter(Boolean),
     knowledge_refs: draft.knowledge_refs?.filter(Boolean),
     replies: draft.replies?.filter((r) => r.trim()),
+    accepts_clarification: draft.accepts_clarification?.map((c) => c.trim()).filter(Boolean),
   };
 }
