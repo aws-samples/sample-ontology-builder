@@ -15,8 +15,11 @@ read), and the plan compiles it as any condition; the spec keeps the term
 value when it has a condition on the column, a term or a value of the column its words
 say or its spec used, a breakdown by the column (or by the table the column joins to),
 or asks for all of them ("전체 고객", "every customer"). Then nothing is added: it
-asked for another scope. All of another kind ("전체 지역", alike_tables.all_scopes: every
-member of a family of tables) is not all of the column's: the default still holds.
+asked for another scope, and the answer says the default was lifted
+(scope.default_filter_lifted), never silently. A breakdown is a level that counts (its
+measures) grouped by the column; a list of rows showing the column is no breakdown.
+All of another kind ("전체 지역", alike_tables.all_scopes: every member of a family of
+tables) is not all of the column's: the default still holds.
 
 A path writing its own SQL (Ontop, the model's SQL) is not rewritten here: SQL leaving a
 column the default holds unconditioned (unapplied_defaults) is written again with the
@@ -117,9 +120,16 @@ def _metric_named(snapshot: KnowledgeSnapshot, spec: QuerySpec, ref: TermRef) ->
 
 
 def _broken_down(snapshot: KnowledgeSnapshot, spec: QuerySpec, ref: TermRef) -> bool:
-    """Whether the spec breaks its figures down by the column, or by the table it joins to."""
+    """Whether the spec breaks figures down by the column, or by the table it joins to: a
+    breakdown of a level that counts (its measures, or the inner query's). A list of rows
+    (dimensions, no measure) showing the column is no breakdown across its values: the
+    rows listed are still the asker's (eval 2026-10-20: a device list showing the
+    customer column listed every customer's devices, said nothing)."""
     parents = _parents(snapshot, ref)
-    dimensions = [*spec.dimensions, *(spec.over.dimensions if spec.over else [])]
+    dimensions = [
+        *(spec.dimensions if spec.measures else []),
+        *(spec.over.dimensions if spec.over and spec.over.measures else []),
+    ]
     return any(
         (d.table == ref.table and d.column == ref.column) or d.table in parents for d in dimensions
     )
@@ -266,30 +276,42 @@ def _placed(snapshot: KnowledgeSnapshot, spec: QuerySpec, ref: TermRef) -> Query
     return QuerySpec.model_validate(written)
 
 
+def _decided(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str
+) -> list[tuple[TermKnowledge, TermRef, bool]]:
+    """Each default filter on a table the spec reads, and whether it holds (False: the
+    spec or the question asked for another scope, the default lifted)."""
+    defaults = default_filters(snapshot)
+    if not defaults or not spec.answerable:
+        return []
+    read = set(_read(snapshot, spec, scope_refs=True))
+    decided = []
+    for term, ref in defaults:
+        if ref.table not in read:
+            continue
+        held = [c for c in _conditions(spec) if (c.table, c.column) == (ref.table, ref.column)]
+        lifted = (
+            any(not _own(c, ref) for c in held)
+            or _metric_named(snapshot, spec, ref)
+            or _broken_down(snapshot, spec, ref)
+            or _named_other(snapshot, term, ref, question, spec.used_terms)
+        )
+        decided.append((term, ref, not lifted))
+    return decided
+
+
 def with_default_filters(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None
 ) -> QuerySpec:
     """`spec` with each default filter's condition added on the tables it refers to that
     the spec reads, for a question naming no value of that column (the module's rule);
-    the terms whose condition it holds in `defaulted`. A spec naming none is as it was."""
-    defaults = default_filters(snapshot)
-    if not defaults or not spec.answerable:
-        return spec
-    question = question or ""
-    read = set(_read(snapshot, spec, scope_refs=True))
+    the terms whose condition it holds in `defaulted`. A spec naming none is as it was;
+    what it lifted, lifted_notes says."""
     applied: list[str] = []
-    for term, ref in defaults:
-        if ref.table not in read:
-            continue
-        held = [c for c in _conditions(spec) if (c.table, c.column) == (ref.table, ref.column)]
-        if any(not _own(c, ref) for c in held) or _metric_named(snapshot, spec, ref):
-            continue
-        if _broken_down(snapshot, spec, ref):
-            continue
-        if _named_other(snapshot, term, ref, question, spec.used_terms):
-            continue
-        spec = _placed(snapshot, spec, ref)
-        applied.append(term.term)
+    for term, ref, holds in _decided(snapshot, spec, question or ""):
+        if holds:
+            spec = _placed(snapshot, spec, ref)
+            applied.append(term.term)
     defaulted = list(dict.fromkeys(applied))
     if defaulted == spec.defaulted:
         return spec
@@ -327,6 +349,37 @@ def default_filter_notes(
     return said
 
 
+def lifted_notes(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None) -> list[Note]:
+    """What an answer of `spec` (as the model wrote it, before with_default_filters) says
+    of each default filter on a table it reads that it was not counted with: the question
+    named another value or all of them, or broke the figures down by the column
+    (scope.default_filter_lifted). A lift is never silent."""
+    said: list[Note] = []
+    for term, ref, holds in _decided(snapshot, spec, question or ""):
+        if holds:
+            continue
+        found = note(
+            "scope.default_filter_lifted",
+            term=term.term,
+            column=_column_named(snapshot, ref),
+            values=", ".join(ref.values),
+        )
+        if found not in said:
+            said.append(found)
+    return said
+
+
+def _aggregates(select: exp.Expression | None) -> bool:
+    """Whether a SELECT computes figures (an aggregate among its own columns)."""
+    if not isinstance(select, exp.Select):
+        return False
+    return any(
+        agg.find_ancestor(exp.Select) is select
+        for projection in select.expressions
+        for agg in projection.find_all(exp.AggFunc)
+    )
+
+
 def _sql_held(sql: str, column: str) -> tuple[list[list[str]], bool]:
     """The value lists the SQL holds a column of that name to (= or IN of literals), and
     whether it reads the column any other way in a condition or a grouping (a join on it,
@@ -340,8 +393,10 @@ def _sql_held(sql: str, column: str) -> tuple[list[list[str]], bool]:
     for found in tree.find_all(exp.Column):
         if found.name != column:
             continue
-        if found.find_ancestor(exp.Group) is not None:
-            other = True
+        if (group := found.find_ancestor(exp.Group)) is not None:
+            # A grouping that computes figures breaks them down by the column; one that
+            # only lists rows (no aggregate) shows it, as a column selected.
+            other = other or _aggregates(group.parent)
             continue
         predicate = found.find_ancestor(exp.Predicate)
         if predicate is None:
@@ -367,21 +422,25 @@ def _judged(
     tables: set[str],
     sql: str,
     used_terms: list[str] | None,
-) -> list[tuple[TermKnowledge, TermRef, bool]]:
-    """Each default filter on a table `tables` holds, for a question naming no value of
-    its column, and whether `sql` holds the column to its values; one the SQL reads some
-    other way (another value, a grouping, a NOT) is left out."""
+) -> list[tuple[TermKnowledge, TermRef, str]]:
+    """Each default filter on a table `tables` holds, and how `sql` read its column:
+    "held" to its values, "unapplied" (never conditioned, for a question naming no value
+    of it), or "lifted" (the question named another value or all of them, or the SQL
+    reads the column some other way: another value, a breakdown, a NOT)."""
     judged = []
     for term, ref in default_filters(snapshot):
         if ref.table not in tables:
             continue
         if _named_other(snapshot, term, ref, question or "", list(used_terms or [])):
+            judged.append((term, ref, "lifted"))
             continue
         held, other = _sql_held(sql, ref.column or "")
         if sorted(ref.values) in held:
-            judged.append((term, ref, True))
+            judged.append((term, ref, "held"))
         elif not held and not other:
-            judged.append((term, ref, False))
+            judged.append((term, ref, "unapplied"))
+        else:
+            judged.append((term, ref, "lifted"))
     return judged
 
 
@@ -395,7 +454,9 @@ def unapplied_defaults(
     """The default filters SQL a path wrote leaves out (unapplied_notes' unapplied): on a
     table it reads, for a question naming no value, its column never conditioned."""
     return [
-        (t, r) for t, r, held in _judged(snapshot, question, tables, sql, used_terms) if not held
+        (t, r)
+        for t, r, read in _judged(snapshot, question, tables, sql, used_terms)
+        if read == "unapplied"
     ]
 
 
@@ -428,13 +489,18 @@ def unapplied_notes(
     """For an answer a path wrote its own SQL for (not rewritten here): on each table it
     read that a default filter refers to, for a question naming no value of the column,
     that the default held (scope.default_filter) when the SQL holds the column to its
-    values, else that it was not applied (scope.default_filter_unapplied). Nothing for a
-    question naming a value or all, or SQL reading the column some other way."""
+    values, else that it was not applied (scope.default_filter_unapplied); of a question
+    naming a value or all, or SQL reading the column some other way, that it was lifted
+    (scope.default_filter_lifted), as the spec path says it (lifted_notes)."""
+    codes = {
+        "held": "scope.default_filter",
+        "unapplied": "scope.default_filter_unapplied",
+        "lifted": "scope.default_filter_lifted",
+    }
     said: list[Note] = []
-    for term, ref, held in _judged(snapshot, question, tables, sql, used_terms):
-        code = "scope.default_filter" if held else "scope.default_filter_unapplied"
+    for term, ref, read in _judged(snapshot, question, tables, sql, used_terms):
         found = note(
-            code,
+            codes[read],
             term=term.term,
             column=_column_named(snapshot, ref),
             values=", ".join(ref.values),

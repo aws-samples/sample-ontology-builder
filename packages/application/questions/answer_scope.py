@@ -496,6 +496,7 @@ SAID_NOTES = frozenset(
         "table.default_scope",
         "scope.default_filter",
         "scope.default_filter_unapplied",
+        "scope.default_filter_lifted",
         "metric.read_as",  # the senses of namesake metrics it did not count
         "measure.namesake_period",  # a namesake metric it did not count
         "measure.covering_period",  # the namesake whose data does not cover the period
