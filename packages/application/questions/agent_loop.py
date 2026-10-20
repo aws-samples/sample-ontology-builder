@@ -279,6 +279,10 @@ class AgentLoop:
             return True
         from core.query.execution_trace import fingerprint
 
+        # The checker may checkpoint before its provider call. Keep enough state
+        # to resume this stage even after the tool result slots have been cleared.
+        turn.answer_check_pending = True
+        turn.answer_check_call = call_id
         await self.check(turn)
         digest = fingerprint(turn.text)
         if turn.answer_coverage.get("answer_hash") == digest:
@@ -288,6 +292,9 @@ class AgentLoop:
         else:
             coverage = await self.review_coverage(turn)
             if not coverage:
+                turn.answer_check_pending, turn.answer_check_call = False, ""
+                turn.completion_ready = True
+                await self.checkpoint(turn)
                 return True
             turn.coverage_checks += 1
         coverage["answer_hash"] = digest
@@ -297,9 +304,14 @@ class AgentLoop:
             coverage.get("state") in {"partial", "unverified"}
             and coverage.get("requirements")
             and not getattr(turn, "coverage_repair_attempted", False)
+            and (
+                not hasattr(turn, "limits")
+                or getattr(turn, "model_calls", 0) < turn.limits.model_calls
+            )
         ):
             turn.coverage_repair_attempted = True
             turn.completion_ready = False
+            turn.answer_check_pending, turn.answer_check_call = False, ""
             text = (
                 "Some requested parts remain incomplete. Read or compute only the missing "
                 "parts, keeping the original customer, service and period. Never replace "
@@ -352,6 +364,7 @@ class AgentLoop:
             if missing:
                 turn.text += ": " + "; ".join(missing)
         turn.completion_ready = True
+        turn.answer_check_pending, turn.answer_check_call = False, ""
         await self.checkpoint(turn)
         return True
 
@@ -466,6 +479,12 @@ class AgentLoop:
                     # The final answer and its review were checkpointed together.
                     # Authority/source checks above still run, but no model call is needed.
                     break
+                if turn.answer_check_pending:
+                    turn.model_usd = None  # an interrupted provider call may have been billed
+                    if await self._coverage_ready(turn, turn.answer_check_call):
+                        said(turn)
+                        break
+                    continue
                 if turn.continuation_of and not turn.reply_applied and turn.reply is not None:
                     parent = await asyncio.to_thread(
                         self.service.get, turn.project_id, turn.continuation_of, turn.user
@@ -611,6 +630,7 @@ class AgentLoop:
                 # and tool metadata can reach the display record; never extended reasoning.
                 content = reply.content
                 turn.completion_ready = False
+                turn.answer_check_pending, turn.answer_check_call = False, ""
                 # Asking the person takes priority over any calculation accidentally
                 # proposed alongside it. No data job is admitted before their choice.
                 clarifies = [b for b in content if b.get("toolUse", {}).get("name") == "clarify"]

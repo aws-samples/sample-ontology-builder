@@ -161,22 +161,35 @@ def test_repair_keeps_one_result_for_every_tool_in_the_batch(compose_first):
 
 
 @pytest.mark.parametrize("revoked", [False, True])
-def test_completed_checkpoint_resumes_without_another_model_call_but_rechecks_authority(revoked):
+@pytest.mark.parametrize("stage", ["before_review", "after_review"])
+@pytest.mark.parametrize("budget", [2, 3])
+def test_completed_checkpoint_resumes_without_another_model_call_but_rechecks_authority(
+    revoked, stage, budget
+):
     class ProcessLost(BaseException):
         pass
 
     saved = []
     checks = []
+    provider_calls = []
 
     async def check(turn):
         checks.append(turn.id)
 
     async def checkpoint(turn):
         saved.append(AgentTurn.model_validate_json(turn.model_dump_json()))
-        if turn.completion_ready:
+        if (stage == "after_review" and turn.completion_ready) or (
+            stage == "before_review" and turn.answer_check_pending and not turn.completion_ready
+        ):
             raise ProcessLost()
 
-    async def complete(_):
+    async def complete(turn):
+        if turn.model_calls >= turn.limits.model_calls:
+            return {"state": "unverified", "requirements": []}
+        turn.model_calls += 1
+        # The production coverage callback saves this reservation before calling the provider.
+        await loop.checkpoint(turn)
+        provider_calls.append(turn.id)
         return {"state": "complete", "requirements": []}
 
     async def schemas():
@@ -199,7 +212,7 @@ def test_completed_checkpoint_resumes_without_another_model_call_but_rechecks_au
         scope=AnsweredScope.of(EVERYTHING),
         status="running",
         model_calls=1,
-        limits=AgentLimits(model_calls=1),
+        limits=AgentLimits(model_calls=budget),
         calls=[ToolCall(id="compose", name="compose_answer", arguments={})],
         messages=[
             {
@@ -218,7 +231,11 @@ def test_completed_checkpoint_resumes_without_another_model_call_but_rechecks_au
     with pytest.raises(ProcessLost):
         asyncio.run(loop._tools(turn))
     resumed = saved[-1]
-    assert resumed.completion_ready and resumed.calls[0].result is None
+    assert resumed.completion_ready == (stage == "after_review")
+    assert resumed.answer_check_pending == (stage == "before_review")
+    assert resumed.calls[0].result is None
+    assert resumed.text == "Completed answer"
+    assert resumed.model_calls == 2
 
     async def recheck(turn):
         checks.append(turn.id)
@@ -237,5 +254,9 @@ def test_completed_checkpoint_resumes_without_another_model_call_but_rechecks_au
     asyncio.run(loop._run(resumed))
     assert len(checks) > before
     assert resumed.status == ("failed" if revoked else "completed")
-    assert resumed.text == ("" if revoked else "Completed answer")
-    assert resumed.model_calls == 1
+    assert not resumed.text if revoked else resumed.text.startswith("Completed answer")
+    continued_check = not revoked and stage == "before_review" and budget > 2
+    assert resumed.model_calls == (3 if continued_check else 2)
+    assert len(provider_calls) == (1 if stage == "after_review" or continued_check else 0)
+    if not revoked and stage == "before_review" and budget == 2:
+        assert resumed.answer_coverage["state"] == "unverified"

@@ -154,6 +154,8 @@ class AgentTurn(BaseModel):
     coverage_checks: int = Field(default=0, exclude_if=lambda v: not v)
     coverage_repair_attempted: bool = Field(default=False, exclude_if=lambda v: not v)
     completion_ready: bool = Field(default=False, exclude_if=lambda v: not v)
+    answer_check_pending: bool = Field(default=False, exclude_if=lambda v: not v)
+    answer_check_call: str = Field(default="", exclude_if=lambda v: not v)
     answer_reference_retries: int = Field(default=0, exclude_if=lambda v: not v)
     # Legacy readers see scope=EVERYTHING and safely withhold independently granted
     # source answers from scoped readers; current readers recheck the original scope.

@@ -185,22 +185,20 @@ def _predicates(
     ]
 
 
-def _scan_roles(
-    tree: exp.Expr, tables: dict[str, TableKnowledge]
-) -> tuple[dict[int, set[bool]], set[int]]:
+def _scan_roles(tree: exp.Expr) -> tuple[dict[int, set[bool]], set[int]]:
     """Follow CTE/derived-table uses so a lookup stays a lookup through an identity view."""
     roles: dict[int, set[bool]] = {}
     joined_measures: set[int] = set()
-    seen: set[tuple[int, bool, bool]] = set()
+    seen: set[tuple[int, bool, frozenset[tuple[int, bool]]]] = set()
 
-    def visit(scope: Scope, lookup: bool, measured: bool = False) -> None:
+    def visit(scope: Scope, lookup: bool, assigned: dict[int, bool] | None = None) -> None:
         query = scope.expression
-        aggregates = [
-            a for a in query.find_all(exp.AggFunc) if a.find_ancestor(exp.Select) is query
-        ]
-        lookup = lookup and not aggregates
-        measured = measured and not aggregates
-        key = id(scope), lookup, measured
+        aggregates = _local_aggregates(scope)
+        if aggregates:
+            assigned, ambiguous = _aggregate_roles(scope, aggregates)
+            joined_measures.update(ambiguous)
+            lookup = False
+        key = id(scope), lookup, frozenset((assigned or {}).items())
         if key in seen:
             return
         seen.add(key)
@@ -209,37 +207,32 @@ def _scan_roles(
             root_alias = root.this.alias_or_name if root is not None else ""
             for alias, (_, source) in scope.selected_sources.items():
                 as_lookup = lookup or alias != root_alias
-                known = (
-                    tables.get(f"{source.db}.{source.name}".casefold())
-                    if isinstance(source, exp.Table)
-                    else None
-                )
-                columns = {c.name.casefold() for c in known.columns} if known else None
-                used = alias != root_alias and any(
-                    isinstance(aggregate.this, exp.Star)
-                    or any(
-                        c.table.casefold() == alias.casefold()
-                        or (not c.table and (columns is None or c.name.casefold() in columns))
-                        for c in aggregate.find_all(exp.Column)
-                    )
-                    for aggregate in aggregates
-                )
                 if isinstance(source, Scope):
-                    visit(source, as_lookup, measured or used)
+                    visit(source, as_lookup, assigned)
                 elif isinstance(source, exp.Table):
-                    roles.setdefault(id(source), set()).add(bool(as_lookup))
-                    if measured or used:
-                        joined_measures.add(id(source))
+                    roles.setdefault(id(source), set()).add(
+                        (assigned or {}).get(id(source), bool(as_lookup))
+                    )
         for child in scope.set_operation_scopes:
-            visit(child, lookup, measured)
+            visit(child, lookup, assigned)
         for child in scope.subquery_scopes:
             visit(child, False)
 
     scope = build_scope(tree)
     if scope is not None:
         visit(scope, False)
-        _aggregate_roles(scope, roles, joined_measures)
     return roles, joined_measures
+
+
+def _window_aggregate(aggregate: exp.AggFunc, query: exp.Expr) -> bool:
+    parent = aggregate.parent
+    while parent is not None and parent is not query:
+        if isinstance(parent, exp.AggFunc):
+            return False  # SUM(SUM(x)) OVER: the inner SUM reduces rows
+        if isinstance(parent, exp.Window):
+            return True
+        parent = parent.parent
+    return False
 
 
 def _local_aggregates(scope: Scope) -> list[exp.AggFunc]:
@@ -247,6 +240,7 @@ def _local_aggregates(scope: Scope) -> list[exp.AggFunc]:
         a
         for a in scope.expression.find_all(exp.AggFunc)
         if a.find_ancestor(exp.Select) is scope.expression
+        and not _window_aggregate(a, scope.expression)
     ]
 
 
@@ -315,39 +309,35 @@ def _output_origins(scope: Scope, name: str, trail: frozenset[tuple[int, str]]) 
     return set().union(*(_origins(scope, c, trail) for c in projection.find_all(exp.Column)))
 
 
-def _aggregate_roles(root: Scope, roles: dict[int, set[bool]], joined: set[int]) -> None:
-    assignments: dict[int, set[bool]] = {}
-    measured_together: set[int] = set()
-    for scope in root.traverse():
-        aggregates = _local_aggregates(scope)
-        if not aggregates:
-            continue
-        measured: set[int] = set()
-        for aggregate in aggregates:
-            for column in aggregate.find_all(exp.Column):
-                measured.update(_origins(scope, column))
-        if not measured:
-            continue
-        inputs = set().union(
-            *(
-                _inputs(source)
-                for _, source in scope.selected_sources.values()
-                if isinstance(source, Scope | exp.Table)
-            )
+def _aggregate_roles(
+    scope: Scope, aggregates: list[exp.AggFunc]
+) -> tuple[dict[int, bool], set[int]]:
+    """Each aggregate constrains this use of its input; it cannot erase another use."""
+    inputs = set().union(
+        *(
+            _inputs(source)
+            for _, source in scope.selected_sources.values()
+            if isinstance(source, Scope | exp.Table)
         )
-        for table in inputs:
-            assignments.setdefault(table, set()).add(table not in measured)
-        named = {
-            f"{table.db}.{table.name}".casefold()
-            for table in root.expression.find_all(exp.Table)
-            if id(table) in measured
-        }
-        if len(named) > 1 and not _union_input(scope):
-            measured_together.update(measured)
-        else:
-            joined.difference_update(measured)
-    roles.update(assignments)
-    joined.update(measured_together)
+    )
+    requirements: list[frozenset[int]] = []
+    for aggregate in aggregates:
+        measured: set[int] = set()
+        for column in aggregate.find_all(exp.Column):
+            measured.update(_origins(scope, column))
+        # COUNT(*), COUNT(1), SUM(1), or a count of already aggregated values
+        # still depends on this query's row population.
+        requirements.append(frozenset(measured or inputs))
+    measured = set().union(*requirements)
+    names = {
+        f"{t.db}.{t.name}".casefold()
+        for t in scope.expression.find_all(exp.Table)
+        if id(t) in measured
+    }
+    # CTE sources may lie outside the SELECT's expression.
+    multiple = len(measured) > 1 and (len(names) != 1)
+    ambiguous = len(set(requirements)) > 1 or (multiple and not _union_input(scope))
+    return {table: table not in measured for table in inputs}, measured if ambiguous else set()
 
 
 def _union_input(scope: Scope) -> bool:
@@ -389,7 +379,7 @@ def _missing(
     snapshot: KnowledgeSnapshot, tree: exp.Expr
 ) -> Iterator[tuple[exp.Table, TableKnowledge, bool]]:
     tables = {f"{t.database}.{t.name}".casefold(): t for t in snapshot.tables}
-    roles, joined_measures = _scan_roles(tree, tables)
+    roles, joined_measures = _scan_roles(tree)
     protected: set[int] = set()
     for source in tree.find_all(exp.Table):
         if id(source) in protected:
