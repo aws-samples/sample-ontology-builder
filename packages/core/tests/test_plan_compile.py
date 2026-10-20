@@ -611,6 +611,23 @@ def test_a_period_wholly_before_the_data_s_first_day_is_no_data_never_0():
     assert coverage(date(2026, 6, 1), date(2026, 6, 30), None, None) is None
 
 
+def test_days_along_time_wholly_before_the_data_say_no_data_once():
+    """Along time, a period wholly before the first day is said once, as no data
+    (period.no_data_before), not again as its buckets before the first day; one reaching
+    into the data says those buckets (empty.before_earliest)."""
+    june = _on_key(
+        date(2026, 6, 1), date(2026, 6, 3), measures=[amount()], dimensions=_by_key("day")
+    )
+    found = compiled(june, FROM_JULY_2)
+    assert [n.code for n in found.head] == ["period.no_data_before"]
+    assert _empties(found) == []
+    into = _on_key(
+        date(2026, 6, 30), date(2026, 7, 3), measures=[amount()], dimensions=_by_key("day")
+    )
+    assert "period.no_data_before" not in said(compiled(into, FROM_JULY_2))
+    assert _empties(compiled(into, FROM_JULY_2)) == ["empty.before_earliest"]
+
+
 def test_the_day_read_back_before_the_data_s_first_is_empty_and_said():
     before = Measure(label="전일", derive=Derived(op="previous", of=0))
     asked = _on_key(
