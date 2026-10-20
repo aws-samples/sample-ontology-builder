@@ -296,3 +296,33 @@ def test_interpretation_evidence_shows_each_value_s_label():
         table, TableProfile(database="db", table="orders", status="profiled", columns=[]), [], {}
     )
     assert found["columns"][0]["value_labels"] == {"DONE": "처리 완료 (화면 표시: 완료됨)"}
+
+
+def test_a_glossary_workbook_s_code_tables_are_read_beside_its_statements():
+    from core.source_context.model import Citation, Claim, Material
+    from core.source_context.workbook import with_code_tables
+
+    ref = REF.model_copy(update={"purpose": "glossary"})
+    statement = Claim(
+        id="s",
+        collection="",
+        kind="term",
+        term="주문",
+        description="고객이 낸 구매 요청",
+        citation=Citation(segment=0, quote="주문", start=0, end=2),
+    )
+    read, unread = with_code_tables(
+        Material(ref=ref, claims=[statement]), workbook([CODE_SHEET, FIELD_SHEET])
+    )
+    assert unread == []
+    assert read.claims[0] == statement
+    coded = {tuple(c.path): split(c.description) for c in read.claims[1:]}
+    # Only the code tables: the dictionary's other rows stay the analysis' to read.
+    assert set(coded) == {("k:status",), ("k:channel",)}
+    assert [e.code for e in coded[("k:status",)][1]] == ["DONE", "FAIL", "WAIT"]
+    assert {c.name for c in read.collections} == {"orders"}
+    # A workbook with no code table, or none readable, keeps its statements alone.
+    plain, _ = with_code_tables(Material(ref=ref, claims=[statement]), workbook([FIELD_SHEET]))
+    assert plain.claims == [statement] and plain.collections == []
+    broken, why = with_code_tables(Material(ref=ref, claims=[statement]), b"not a workbook")
+    assert broken.claims == [statement] and why

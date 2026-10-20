@@ -23144,7 +23144,7 @@
      "parser_version": {
       "type": "string",
       "title": "Parser Version",
-      "default": "source-context-1"
+      "default": "source-context-2"
      },
      "name": {
       "type": "string",
