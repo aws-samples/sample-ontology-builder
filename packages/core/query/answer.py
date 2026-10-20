@@ -679,7 +679,7 @@ def _spec_path(
         # NULL is the correct outcome, not evidence of conflicting query conditions.
         # Still review the SQL against the question below; only the empty-result retry
         # and fallback are unnecessary.
-        unavailable = any(n.code == "period.no_data" for n in result.notes)
+        unavailable = any(n.code in _NO_DATA for n in result.notes)
         none = (
             None
             if unavailable
@@ -1102,7 +1102,8 @@ _CONSTANT = (
     "다릅니다. 이 수치의 조건이나 창이 행을 가르지 못하는지(행의 날짜를 그 자신과 비교하는 등) "
     "확인하고 질문이 묻는 계산으로 다시 답하세요."
 )
-_COVERS = frozenset({"period.covered_until", "period.no_data"})
+_NO_DATA = frozenset({"period.no_data", "period.no_data_before"})
+_COVERS = frozenset({"period.covered_until", *_NO_DATA})
 _RELATIVE_DAYS = (
     "질문이 연도와 함께 날짜로 말하지 않은 기간의 날짜를 period에 적었습니다. period에는 질문이 "
     "연도와 함께 말한 날짜만 적고, 그 말을 quote에 질문 그대로 적으세요. 상대로 말한 기간(어제, "

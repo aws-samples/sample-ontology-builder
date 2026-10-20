@@ -182,6 +182,7 @@ def _measured_as_of(
             entry.get(flag) for flag in ("failed", "too_large", "unsized")
         )
         newest_date = table.newest_date
+        earliest_date = table.earliest_date
         if newest_date and not _not_after(newest_date, day):
             newest_date = None
         if measured:
@@ -193,6 +194,10 @@ def _measured_as_of(
                     latest.update(zip(keys, found, strict=True))
             if value := entry.get("date"):
                 newest_date = value if _not_after(value, day) else None
+            # Its oldest day, measured in the same read: where the data's cover begins.
+            first = entry.get("earliest_date")
+            if first and newest_date and first <= newest_date:
+                earliest_date = first
         dated_partition = bool(_partition(latest, keys, day))
         if measured and keys:
             state = "known" if dated_partition else "empty"
@@ -204,7 +209,13 @@ def _measured_as_of(
             state = "unknown"
         availability[table.id] = {"state": state, "as_of": day.isoformat()}
         tables.append(
-            table.model_copy(update={"latest_partition": latest, "newest_date": newest_date})
+            table.model_copy(
+                update={
+                    "latest_partition": latest,
+                    "newest_date": newest_date,
+                    "earliest_date": earliest_date,
+                }
+            )
         )
     result = snapshot.model_copy(update={"tables": tables})
     result._data_availability = availability
@@ -307,6 +318,7 @@ class NewestData(ScopedSql):
                         else t.latest_partition
                     ),
                     newest_date=t.newest_date,
+                    earliest_date=t.earliest_date,
                     too_large=newest.get(t.id, {}).get("too_large"),
                     unsized=bool(newest.get(t.id, {}).get("unsized")),
                     availability=typed_cast(

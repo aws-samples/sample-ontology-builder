@@ -19,13 +19,17 @@ Availability = Literal["known", "empty", "unknown"]
 
 
 class TablePin(BaseModel):
-    """A table's newest data as a question read it: its dated partition, its newest day,
-    and why its newest day was not measured (too large, no profile says its size)."""
+    """A table's newest data as a question read it: its dated partition, its newest day
+    (and its oldest), and why its newest day was not measured (too large, no profile says
+    its size)."""
 
     # None is an unavailable bounded read, not an unpartitioned table ({}).
     # Older readers reject None instead of silently dropping the new availability state.
     latest_partition: dict[str, str] | None = {}
     newest_date: str | None = None
+    # Its oldest day, measured with the newest: where the data's cover begins. None in a
+    # pin kept before it was (the knowledge's then holds).
+    earliest_date: str | None = None
     too_large: int | None = None
     unsized: bool = False
     availability: Availability = "unknown"
@@ -104,6 +108,7 @@ def pinned(snapshot: KnowledgeSnapshot, pins: Pins) -> KnowledgeSnapshot:
             update={
                 "latest_partition": pins.tables[t.id].latest_partition or {},
                 "newest_date": pins.tables[t.id].newest_date,
+                "earliest_date": pins.tables[t.id].earliest_date or t.earliest_date,
             }
         )
         if t.id in pins.tables

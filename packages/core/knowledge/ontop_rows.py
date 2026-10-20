@@ -519,7 +519,12 @@ def pin_for(table: TableKnowledge, asked: TableAsk) -> Pin | None:
         return None
     pin = _read_pin(table, key, partition_pin(table, key, [column], (low, high)))
     covered = (
-        coverage(first, last, _day(table.latest_partition.get(key, "")))
+        coverage(
+            first,
+            last,
+            _day(table.latest_partition.get(key, "")),
+            _day(table.earliest_partition.get(key, "")),
+        )
         if first is not None and last is not None
         else None
     )

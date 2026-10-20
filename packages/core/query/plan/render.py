@@ -123,7 +123,7 @@ def head_of(period: BoundPeriod) -> list[tuple[Note, bool]]:
         if asked
         else (note("period.range", **days), True)
     )
-    covered = coverage(period.start, period.end, period.covered_until)
+    covered = coverage(period.start, period.end, period.covered_until, period.covered_from)
     if covered is not None:
         code, values = covered
         said.append((note(code, **values), False))
@@ -749,17 +749,20 @@ def _one_cover(said: Said, plan: Plan) -> None:
     values are of (period.covered_until) where it is a total, a group's or the whole's. A
     table's newest day other than the period's is its own fact, kept. A period wholly
     after that day along time is said as no data (period.no_data), not again as its
-    buckets after the newest day (live golden f762ce60); a total of it keeps both, the
-    blank value said not to be 0."""
+    buckets after the newest day (live golden f762ce60); one wholly before the first day
+    likewise (period.no_data_before, empty.before_earliest); a total of it keeps both,
+    the blank value said not to be 0."""
     along = any(
         isinstance(n, TimeSpine) or (isinstance(n, GrainKey) and n.grain) for n in walk(plan)
     )
     if along:
         nothing = {n.params["newest"] for n in said.head if n.code == "period.no_data"}
+        before = {n.params["earliest"] for n in said.head if n.code == "period.no_data_before"}
         said.notes = [
             n
             for n in said.notes
             if not (n.code == "empty.after_newest" and n.params["newest"] in nothing)
+            and not (n.code == "empty.before_earliest" and n.params["earliest"] in before)
         ]
     covered = [n for n in said.head if n.code == "period.covered_until"]
     newest = {n.params["newest"] for n in covered}

@@ -47,3 +47,23 @@ def test_a_table_with_no_measured_columns_says_it_too():
     assert covered_said(snap, sql) == [
         note("period.covered_until", start="2026-07-01", newest="2026-07-29")
     ]
+
+
+def test_days_before_the_data_s_first_day_say_none_there():
+    """A period wholly before the first partition is no data, not a 0 (period.no_data_before);
+    one reaching into the data says nothing of its start."""
+    held = SALES.model_copy(
+        update={
+            "latest_partition": {"dt": "2026-07-29"},
+            "earliest_partition": {"dt": "2026-07-02"},
+        }
+    )
+    snap = SNAPSHOT.model_copy(update={"tables": [held]})
+
+    def said(where: str) -> list:
+        return covered_said(snap, f"SELECT SUM(t0.amt) FROM dw.sales AS t0 WHERE {where}")
+
+    assert said("t0.dt BETWEEN '2026-06-01' AND '2026-06-30'") == [
+        note("period.no_data_before", earliest="2026-07-02", start="2026-06-01", end="2026-06-30")
+    ]
+    assert said("t0.dt BETWEEN '2026-06-01' AND '2026-07-10'") == []

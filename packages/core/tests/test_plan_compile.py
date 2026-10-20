@@ -586,6 +586,31 @@ def test_beside_a_figure_of_another_table_a_day_before_the_data_s_first_is_empty
     assert "empty.before_earliest" in said(compiled(asked, FROM_JULY_2))
 
 
+def test_a_period_wholly_before_the_data_s_first_day_is_no_data_never_0():
+    """A year asked before the data begins: no data for that period (period.no_data_before),
+    the figure empty, not 0; the coverage rule read only the newest day before (eval
+    2026-10-20: a count of a year before the data was answered 0)."""
+    from core.knowledge.sql import coverage
+
+    asked = spec(
+        measures=[amount()],
+        filters=[NONE_PAID],
+        period=Period(start=date(2025, 1, 1), end=date(2025, 12, 31), column=ORDERED_ON),
+    )
+    assert answer(asked, FROM_JULY_2, ROWS_FROM_JULY_2) == [(None,)]
+    found = compiled(asked, FROM_JULY_2)
+    assert said(found)[0] == "period.no_data_before"
+    [head] = [n for n in found.head if n.code == "period.no_data_before"]
+    assert head.params == {"earliest": "2026-07-02", "start": "2025-01-01", "end": "2025-12-31"}
+    # Wholly after the newest is as it was; reaching into the data is no "no data".
+    assert coverage(date(2026, 8, 1), date(2026, 8, 2), date(2026, 7, 29), date(2026, 7, 2)) == (
+        "period.no_data",
+        {"newest": "2026-07-29", "start": "2026-08-01", "end": "2026-08-02"},
+    )
+    assert coverage(date(2026, 6, 1), date(2026, 7, 2), date(2026, 7, 29), date(2026, 7, 2)) is None
+    assert coverage(date(2026, 6, 1), date(2026, 6, 30), None, None) is None
+
+
 def test_the_day_read_back_before_the_data_s_first_is_empty_and_said():
     before = Measure(label="전일", derive=Derived(op="previous", of=0))
     asked = _on_key(

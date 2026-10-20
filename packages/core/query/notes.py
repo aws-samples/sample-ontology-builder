@@ -160,6 +160,9 @@ KO = {
     "period.no_data": (
         "요청 기간({start}~{end})에는 데이터가 없습니다. 최신 데이터는 {newest}까지입니다."
     ),
+    "period.no_data_before": (
+        "요청 기간({start}~{end})에는 데이터가 없습니다. 데이터는 {earliest}부터 있습니다."
+    ),
     "period.whole": "기간을 지정하지 않아 전체 기간을 읽었습니다.",
     "period.latest": "기간을 지정하지 않아 최신 데이터({latest}) 기준입니다.",
     "period.late_rows": "{table}: 최근 {n}일은 늦게 들어오는 행이 더 있을 수 있습니다.",
