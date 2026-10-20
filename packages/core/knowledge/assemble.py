@@ -147,14 +147,70 @@ def label_notes(interpretations: dict[str, InterpretationResult]) -> list[str]:
     return notes
 
 
+# A display name is what a person reads, never a machine's token: a column that is the
+# system's own (a leading underscore), a key other tables join on, values that are mostly
+# opaque tokens (a uuid, a hash, a hex digest), or mostly short upper-case codes (a buyer
+# code "BX7", a country code "KR") names nothing a person would read. With none left, no
+# name is published: an id shown as a name is worse than the id shown as the id.
+_UUID = re.compile(r"^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$", re.I)
+_HEX = re.compile(r"^(?:0x)?[0-9a-f]{12,}$", re.I)
+# A long token of letters and digits without a space (a base64 or base32 digest).
+_TOKEN = re.compile(r"^[A-Za-z0-9+/=_\-]{20,}$")
+_SHORT_CODE = re.compile(r"^[A-Z0-9][A-Z0-9_\-.]{0,7}$")
+OPAQUE_SHARE = 0.5
+CODE_SHARE = 0.8
+NAME_VARIED = 0.8
+# A column whose name says it is a name, in the words warehouses use (name, nm, title,
+# label; 명, 이름, 名, 名称): preferred over another as varied.
+_NAME_WORD = re.compile(
+    r"(?:^|[_\s.-])(?:name|nm|title|label|caption|display)(?:$|[_\s.-])|"
+    r"(?:name|title|label)$|명$|이름|名称|名前|名$",
+    re.I,
+)
+
+
+def _opaque(value: str) -> bool:
+    if _UUID.match(value):
+        return True
+    if _HEX.match(value) and any(ch.isdigit() for ch in value):
+        return True
+    return (
+        bool(_TOKEN.match(value))
+        and any(ch.isdigit() for ch in value)
+        and any(ch.isalpha() for ch in value)
+    )
+
+
+def _short_code(value: str) -> bool:
+    return bool(_SHORT_CODE.match(value)) and any(ch.isalpha() for ch in value)
+
+
+def names_nothing_read(name: str, values: list[str]) -> bool:
+    """Whether a column cannot be a display name (above): the system's own, or values
+    mostly opaque tokens or short upper-case codes."""
+    if name.startswith("_"):
+        return True
+    if sum(_opaque(v) for v in values) >= OPAQUE_SHARE * len(values):
+        return True
+    return sum(_short_code(v) for v in values) >= CODE_SHARE * len(values)
+
+
 def label_column(
-    dictionary: TableProfile, code_column: str, condition_columns: set[str]
+    dictionary: TableProfile,
+    code_column: str,
+    condition_columns: set[str],
+    keys: frozenset[str] = frozenset(),
 ) -> str | None:
-    """The column naming each code: text, as varied as the codes, preferably Korean."""
-    best = None
+    """The column naming each code: text, as varied as the codes, preferably one whose
+    name says it is a name, then Korean; never a join key (`keys`: the columns other
+    tables join on), the system's own column, nor opaque tokens or short codes
+    (names_nothing_read)."""
+    found: list[tuple[ColumnProfile, float]] = []
     for column in dictionary.columns:
         if column.name in condition_columns or column.name == code_column:
             continue
+        if column.name in keys:
+            continue  # a key joined on is what is named, not its name
         # Measured once a column: each value asking again was quadratic in the values (2026-10-17:
         # a source's 231 tables took 15 minutes of each publish round, before any read).
         marker = _measured(column)
@@ -163,29 +219,57 @@ def label_column(
             continue
         if dated_share(column) >= DATE_SHARE:
             continue  # a time is when, not what a code is called
-        korean = sum(bool(_HANGUL.search(v)) for v in values) / len(values)
-        rank = (column.distinct, korean)
-        if best is None or rank > best[0]:
-            best = (rank, column.name)
-    return best[1] if best else None
+        if names_nothing_read(column.name, values):
+            continue
+        found.append((column, sum(bool(_HANGUL.search(v)) for v in values) / len(values)))
+    if not found:
+        return None
+    # The most varied, a column called a name first among those about as varied: a name
+    # that groups the codes (fewer values) is no name of each.
+    most = max(column.distinct for column, _ in found)
+
+    def rank(item: tuple[ColumnProfile, float]) -> tuple[bool, bool, int, float]:
+        column, korean = item
+        varied = column.distinct >= NAME_VARIED * most
+        return (varied, varied and bool(_NAME_WORD.search(column.name)), column.distinct, korean)
+
+    return max(found, key=rank)[0].name
 
 
-def name_column(profile: TableProfile, key: str, condition_columns: set[str]) -> str | None:
+def name_column(
+    profile: TableProfile,
+    key: str,
+    condition_columns: set[str],
+    keys: frozenset[str] = frozenset(),
+) -> str | None:
     """The column naming each value of a key: what label_column picks among the columns
     about as varied as the key (a name per key: not a grouping of them, nor free text
     more varied than they are). A key that is part of a composite one (a server within a
     game) is named as varied as the whole key can be."""
     distinct = {c.name: c.distinct for c in profile.columns}
-    keys = distinct.get(key, 0)
-    if not keys:
+    keys_seen = distinct.get(key, 0)
+    if not keys_seen:
         return None
-    whole = keys
+    whole = keys_seen
     for other in condition_columns:
         whole *= max(distinct.get(other, 1), 1)
     fitting = [
-        c for c in profile.columns if c.name == key or 0.8 * keys <= c.distinct <= 1.05 * whole
+        c for c in profile.columns if c.name == key or 0.8 * keys_seen <= c.distinct <= 1.05 * whole
     ]
-    return label_column(profile.model_copy(update={"columns": fitting}), key, condition_columns)
+    return label_column(
+        profile.model_copy(update={"columns": fitting}), key, condition_columns, keys
+    )
+
+
+def join_keys(relationships: list[Relationship]) -> dict[str, frozenset[str]]:
+    """Each table's columns a join is on, on either side: keys, never names."""
+    found: dict[str, set[str]] = defaultdict(set)
+    for rel in relationships:
+        if rel.status != "join":
+            continue
+        found[rel.child_table].update(p.child for p in rel.pairs)
+        found[rel.parent_table].update(p.parent for p in rel.pairs)
+    return {table: frozenset(columns) for table, columns in found.items()}
 
 
 def join_id(rel: Relationship) -> str:
@@ -214,6 +298,7 @@ def assemble(
     code_domains: dict[str, CodeDomain] = {}
     code_of: dict[tuple[str, str], str] = {}  # (table, column) -> domain id
     joins: list[JoinKnowledge] = []
+    keys_of = join_keys(relationships)
     for rel in relationships:
         if rel.status != "join":
             continue
@@ -252,7 +337,12 @@ def assemble(
             code_column = rel.pairs[0].parent
             domain_id = rel.parent_table + ":" + ",".join(f"{c}={v}" for c, v in conditions)
             if domain_id not in code_domains and dictionary is not None:
-                label = label_column(dictionary, code_column, {c for c, _ in conditions})
+                label = label_column(
+                    dictionary,
+                    code_column,
+                    {c for c, _ in conditions},
+                    keys_of.get(rel.parent_table, frozenset()),
+                )
                 code_domains[domain_id] = CodeDomain(
                     id=domain_id,
                     table=rel.parent_table,
@@ -362,7 +452,13 @@ def assemble(
                 column_bytes=profile.column_bytes if profile else {},
                 file_layout=profile.file_layout if profile else None,
                 columns=columns,
-                names=_names(profile, keyed.get(table_id, {}), columns, meaning),
+                names=_names(
+                    profile,
+                    keyed.get(table_id, {}),
+                    columns,
+                    meaning,
+                    keys_of.get(table_id, frozenset()),
+                ),
             )
         )
         if not meaning:
@@ -454,6 +550,7 @@ def _names(
     keyed: dict[str, set[str]],
     columns: list[ColumnKnowledge],
     meaning: object | None,
+    joined_on: frozenset[str] = frozenset(),
 ) -> dict[str, str]:
     """Each key's name column: the keys other tables join to, and the table's own key
     when it is one column."""
@@ -463,7 +560,7 @@ def _names(
     grain = getattr(meaning, "grain_columns", None) or []
     if len(grain) == 1:
         keys.setdefault(grain[0], set())
-    found = {key: name_column(profile, key, beside) for key, beside in keys.items()}
+    found = {key: name_column(profile, key, beside, joined_on) for key, beside in keys.items()}
     return {key: name for key, name in found.items() if name and name != key}
 
 
