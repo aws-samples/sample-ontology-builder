@@ -1,11 +1,69 @@
 """Document term alternatives, keeping each definition's scope and evidence together."""
 
+import re
+
 from pydantic import ValidationError
 
 from core.source_context.bind import normalized
-from core.source_context.model import ContextError, Material, TermChoice
+from core.source_context.model import Collection, ContextError, Material, TermChoice
 
 OTHER_DEFINITION = "\n\n다른 자료의 정의: "
+
+# A term's own spelling of several names: "X/Y", "X, Y", "X (Y)", "X · Y".
+_PARTS = re.compile(r"\s*(?:[/,;·|]|\(|\)|\uff08|\uff09)\s*")
+# A definition saying two names are one: "X와 Y는 같은 …", "X는 Y라고도 한다",
+# "X is also called Y", "X, also known as Y", "X (a.k.a. Y)".
+_SAME = [
+    re.compile(
+        r"(?P<a>[\w.\-]+?)\s*(?:와|과|및|하고)\s*(?P<b>[\w.\-]+?)\s*(?:은|는|이|가)\s*"
+        r"(?:서로\s*)?(?:같은|동일한|동일)"
+    ),
+    re.compile(r"(?P<a>[\w.\-]+?)\s*(?:은|는|을|를)\s*(?P<b>[\w.\-]+?)\s*(?:이)?라고도\s*"),
+    re.compile(
+        r"(?P<a>[\w.\-]+)\s*,?\s*(?:(?:is|are)\s+)?(?:also\s+)?"
+        r"(?:called|named|known\s+as|a\.k\.a\.?|aka)\s+(?P<b>[\w.\-]+)",
+        re.IGNORECASE,
+    ),
+]
+
+
+# A name said with the kind of thing it names ("X 서비스", "X service"): X is the name.
+_KINDS = re.compile(r"^(?P<name>.+?)\s+(?:서비스|그룹|service|group)$", re.IGNORECASE)
+
+
+def name_parts(text: str) -> list[str]:
+    """The names a term spells as one ("X/Y", "X (Y)", "X 서비스"), the whole first."""
+    parts = [p.strip() for p in _PARTS.split(text) if p.strip()]
+    named = [m["name"] for p in parts if (m := _KINDS.match(p))]
+    return list(dict.fromkeys([text.strip(), *parts, *named]))
+
+
+def aliases(term: str, description: str) -> list[str]:
+    """Other names of the term: its own parts, and the names a definition says are the
+    same as one of them (by token: "X/Y" is X, and "X와 Z는 같은 서비스" makes Z one)."""
+    own = name_parts(term)
+    keys = {normalized(p) for p in own}
+    found = own[1:]
+    for pattern in _SAME:
+        for match in pattern.finditer(description):
+            a, b = match["a"].strip(" .-"), match["b"].strip(" .-")
+            if normalized(a) in keys and normalized(b) not in keys:
+                found.append(b)
+            elif normalized(b) in keys and normalized(a) not in keys:
+                found.append(a)
+    return list(dict.fromkeys(word for word in found if len(normalized(word)) >= 2))
+
+
+def scope_targets(words: list[str], collections: list[Collection]) -> list[str]:
+    """The collections a term's names point at: a collection whose name, service or
+    group one of them is (its parts and the names a definition says are the same:
+    aliases, so "X/Y" or "X 서비스" names service X; never a word inside a name)."""
+    keys = {normalized(w) for w in words if normalized(w)}
+    return [
+        c.id
+        for c in collections
+        if keys & {normalized(c.name), normalized(c.service), normalized(c.group)} - {""}
+    ]
 
 
 def unique_synonyms(term: str, synonyms: list[str]) -> list[str]:
@@ -41,23 +99,17 @@ def term_alternatives(materials: list[Material]) -> dict[str, list[TermChoice]]:
             word, definition = normalized(claim.term), normalized(claim.description)
             choices = grouped.setdefault(word, {})
             previous = choices.get(definition)
+            other_names = aliases(claim.term, claim.description)
             targets = [
-                c.id
-                for c in collections.values()
-                if c.id == claim.collection
-                or word
-                in {
-                    normalized(c.name),
-                    normalized(c.service),
-                    normalized(c.group),
-                }
+                *([claim.collection] if claim.collection in collections else []),
+                *scope_targets([claim.term, *other_names], list(collections.values())),
             ]
             citations = list(previous.citations) if previous else []
             if claim.citation not in citations:
                 citations.append(claim.citation)
             name = previous.term if previous else claim.term
             synonyms = unique_synonyms(
-                name, [*(previous.synonyms if previous else []), *claim.synonyms]
+                name, [*(previous.synonyms if previous else []), *claim.synonyms, *other_names]
             )
             targets = list(dict.fromkeys([*(previous.collections if previous else []), *targets]))
             if len(targets) > 50 or len(synonyms) > 30:
@@ -79,6 +131,40 @@ def term_alternatives(materials: list[Material]) -> dict[str, list[TermChoice]]:
     }
 
 
+def group_terms(materials: list[Material], known: set[str]) -> list[TermChoice]:
+    """A term for each group and service the materials name their collections by, that no
+    documented term (or its synonym) already is: what a question saying the service
+    means, its collections (bind: the datasets chosen for them). The meaning names the
+    kind of grouping only, never the collections: a reader who may see some of them is
+    shown those (firewall), and nothing of the rest."""
+    collections = [c for m in materials for c in m.collections]
+    kinds: dict[str, tuple[str, set[str], list[str]]] = {}
+    for collection in collections:
+        for kind, value in (("그룹", collection.group), ("서비스", collection.service)):
+            key = normalized(value)
+            if not key or key in known:
+                continue
+            word, named, ids = kinds.setdefault(key, (value.strip(), set(), []))
+            named.add(kind)
+            ids.append(collection.id)
+    cited = {c.collection: c.citation for m in materials for c in m.claims if c.collection}
+    result = []
+    for word, named, ids in kinds.values():
+        ids = list(dict.fromkeys(ids))[:50]
+        citation = next((cited[i] for i in ids if i in cited), None)
+        result.append(
+            TermChoice(
+                term=word[:200],
+                meaning=f"자료가 컬렉션을 묶은 {'·'.join(sorted(named))} 이름: {word}"[:4000],
+                synonyms=unique_synonyms(word, name_parts(word))[:30],
+                collections=ids,
+                citation=citation,
+                citations=[citation] if citation else [],
+            )
+        )
+    return result
+
+
 def suggest_terms(materials: list[Material]) -> list[TermChoice]:
     result = []
     for name, alternatives in term_alternatives(materials).items():
@@ -90,7 +176,8 @@ def suggest_terms(materials: list[Material]) -> list[TermChoice]:
             raise ContextError(f"용어 {name}의 정의·범위가 검토 한도를 초과했습니다.")
         # A question awaiting a definition carries no union of incompatible scopes.
         result.append(TermChoice(term=name, meaning=meaning, requirement="definition_required"))
-    return result
+    known = {normalized(w) for t in result for w in [t.term, *t.synonyms]}
+    return [*result, *group_terms(materials, known)]
 
 
 def resolve_terms(materials: list[Material], terms: list[TermChoice]) -> list[TermChoice]:

@@ -161,7 +161,8 @@ def test_term_selection_publishes_only_its_definition_scope_and_normalized_synon
         app, client, as_user, project, different=different, narrow=narrow
     )
     assert len(view["term_alternatives"]["Clients"]) == (2 if different else 1)
-    [choice] = view["terms"]
+    # Beside the documented term, one for each service the dictionary groups by.
+    [choice] = [t for t in view["terms"] if t["term"] == "Clients"]
     # An old client sends the former aggregate scope; the server must settle it too.
     choice.update(
         meaning="Definition A",

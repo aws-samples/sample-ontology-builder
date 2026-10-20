@@ -1,0 +1,197 @@
+"""Source-context terms linked to what they name: a group or service to its datasets,
+a term's other names to theirs, a term that is a column's value to that column."""
+
+import sys
+from pathlib import Path
+
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.query.firewall import DataScope, visible
+from core.query.linking import documents
+from core.query.prompt_knowledge import needed_tables
+from core.source_context.model import (
+    BoundContext,
+    Citation,
+    Claim,
+    Collection,
+    Dataset,
+    Material,
+    MaterialRef,
+    Revision,
+    TermChoice,
+)
+from core.source_context.project import apply_context, runtime_view
+from core.source_context.terms import aliases, scope_targets, suggest_terms
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_source_grounding import NOW
+
+REF = MaterialRef(document_id="doc", purpose="schema", analysis_version=1)
+ORDERS = Collection(id="orders", name="orders", service="Shop", group="Retail")
+CARTS = Collection(id="carts", name="carts", service="Shop", group="Retail")
+INVOICES = Collection(id="invoices", name="invoices", service="Billing", group="Retail")
+CITE = Citation(segment=0, quote="q", start=0, end=1)
+
+
+def claim(id, collection="", kind="field", term="", description="", path=()):
+    return Claim(
+        id=id,
+        collection=collection,
+        kind=kind,
+        term=term,
+        description=description,
+        path=list(path),
+        citation=CITE,
+    )
+
+
+def material(*claims):
+    return Material(ref=REF, collections=[ORDERS, CARTS, INVOICES], claims=list(claims))
+
+
+def by_term(terms):
+    return {t.term: t for t in terms}
+
+
+def test_each_group_and_service_is_a_term_referring_to_its_collections():
+    found = by_term(suggest_terms([material(claim("a", "orders", path=["k:id"]))]))
+    assert found["Shop"].collections == ["orders", "carts"]
+    assert found["Billing"].collections == ["invoices"]
+    assert found["Retail"].collections == ["orders", "carts", "invoices"]
+    assert "orders" not in found["Shop"].meaning  # no collection named in the meaning
+    assert found["Shop"].citation == CITE
+
+
+def test_a_documented_term_of_the_service_s_name_is_kept_and_no_second_one_is_added():
+    documented = claim("t", kind="term", term="Shop", description="온라인 판매 서비스")
+    found = [t for t in suggest_terms([material(documented)]) if t.term == "Shop"]
+    assert len(found) == 1
+    assert found[0].meaning == "온라인 판매 서비스"
+    assert found[0].collections == ["orders", "carts"]
+
+
+def test_other_names_by_token_point_where_their_names_do():
+    assert aliases("Shop/Store", "") == ["Shop", "Store"]
+    assert aliases("Store", "Shop과 Store는 같은 서비스이다.") == ["Shop"]
+    assert aliases("Store", "Store is also called Shop.") == ["Shop"]
+    assert aliases("Store", "Store는 Shop이라고도 한다.") == ["Shop"]
+    assert aliases("Store", "Store와 장바구니는 다르다.") == []
+    collections = [ORDERS, CARTS, INVOICES]
+    assert aliases("Shop 서비스", "") == ["Shop"]
+    assert scope_targets(["shop"], collections) == ["orders", "carts"]
+    assert scope_targets(["order"], collections) == []  # a collection's name: exact only
+    # A word inside a term's name is not its name: "Shop 활성" is defined, not Shop.
+    assert scope_targets(["Shop 활성"], collections) == []
+
+    said = claim("t", kind="term", term="Store", description="Shop과 Store는 같은 서비스이다.")
+    [store] = [t for t in suggest_terms([material(said)]) if t.term == "Store"]
+    assert store.collections == ["orders", "carts"]
+    assert store.synonyms == ["Shop"]
+
+
+def snapshot():
+    def table(id, *columns):
+        return TableKnowledge(
+            id=id,
+            source_id="source",
+            database="db",
+            name=id.split(".")[1],
+            columns=[ColumnKnowledge(name="id", type="string", role="identifier"), *columns],
+        )
+
+    return KnowledgeSnapshot(
+        project_id="project",
+        version=1,
+        created_at=NOW,
+        analysis_runs=[],
+        tables=[
+            table(
+                "db.orders",
+                ColumnKnowledge(
+                    name="state", type="string", role="code", values=["UPLOADED", "SHIPPED"]
+                ),
+            ),
+            table("db.carts"),
+            table("db.invoices"),
+        ],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[],
+    )
+
+
+def revision(terms):
+    return Revision(
+        id="r" * 64,
+        project_id="project",
+        source_id="source",
+        created_at=NOW,
+        created_by="editor",
+        context=BoundContext(
+            source_id="source",
+            catalog_key="capture",
+            materials=[],
+            collections=[ORDERS, CARTS, INVOICES],
+            datasets=[
+                Dataset(
+                    id=c.id,
+                    source_id="source",
+                    root_table=f"db.{c.id}",
+                    tables=[f"db.{c.id}"],
+                    collection_id=c.id,
+                )
+                for c in [ORDERS, CARTS, INVOICES]
+            ],
+            bindings=[],
+            terms=terms,
+        ),
+    )
+
+
+def projected(terms):
+    rev = revision(terms)
+    found = apply_context(snapshot(), rev)
+    found._source_context = runtime_view(found, [rev], whole=True)
+    return found, rev
+
+
+SHOP = TermChoice(term="Shop", meaning="판매 서비스", collections=["orders", "carts"])
+UPLOADED = TermChoice(term="uploaded", meaning="업로드를 마친 상태")
+
+
+def test_a_linked_term_roots_its_tables_and_enters_the_link_index():
+    found, _ = projected([SHOP])
+    shop = by_term(found.terms)["Shop"]
+    assert [(r.table, r.column) for r in shop.refers] == [("db.orders", None), ("db.carts", None)]
+    assert needed_tables(found, [], "Shop 주문 수") >= {"db.orders", "db.carts"}
+    index = documents(found)
+    assert "shop" in index["db.carts"] and "shop" not in index["db.invoices"]
+    assert [t["term"] for t in found._source_context["terms"]] == ["Shop"]
+
+
+def test_a_term_that_is_a_column_s_value_refers_to_it_and_labels_it():
+    found, rev = projected([UPLOADED])
+    term = by_term(found.terms)["uploaded"]
+    assert [(r.table, r.column, r.values) for r in term.refers] == [
+        ("db.orders", "state", ["UPLOADED"])
+    ]
+    state = next(c for c in found.table("db.orders").columns if c.name == "state")
+    assert state.value_labels["UPLOADED"].meaning == "업로드를 마친 상태"
+    # The runtime view expects the refers it was written with: the term is shown.
+    assert [t["term"] for t in runtime_view(found, [rev], whole=True)["terms"]] == ["uploaded"]
+    # A term waiting for one definition names no value.
+    waiting = UPLOADED.model_copy(update={"requirement": "definition_required"})
+    found, _ = projected([waiting])
+    assert by_term(found.terms)["uploaded"].refers == []
+
+
+def test_a_scoped_reader_sees_a_linked_term_on_what_they_may_see_only():
+    found, rev = projected([SHOP, UPLOADED])
+    scope = DataScope(tables=frozenset({"db.carts", "db.invoices"}))
+    seen = visible(found, scope)
+    shop = by_term(seen.terms)["Shop"]
+    assert [r.table for r in shop.refers] == ["db.carts"]
+    # A term on a value of a table they may not see is not shown at all.
+    assert "uploaded" not in by_term(seen.terms)
+    view = runtime_view(seen, [rev], whole=False)
+    assert "db.orders" not in str(view)

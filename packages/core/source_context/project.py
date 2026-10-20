@@ -2,9 +2,17 @@
 
 from collections import defaultdict
 
-from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, TermRef, ValueLabel
+from core.knowledge.model import (
+    KnowledgeSnapshot,
+    TableKnowledge,
+    TermKnowledge,
+    TermRef,
+    ValueLabel,
+)
+from core.source_context.bind import normalized
 from core.source_context.code_table import merged, split
 from core.source_context.model import BoundContext, Claim, Revision, TermChoice
+from core.source_context.terms import OTHER_DEFINITION
 from core.sources.catalog import Catalog, SourceValueLabel
 
 
@@ -137,6 +145,53 @@ def term_refs(context: BoundContext, choice: TermChoice) -> list[TermRef]:
     ]
 
 
+# Columns whose values are categories a term may name (linking._CATEGORY_ROLES).
+_VALUE_ROLES = {"code", "dimension", "attribute"}
+# A word held by more columns than this names none of them in particular.
+_VALUE_COLUMNS = 3
+
+
+def value_refs(tables: list[TableKnowledge], choice: TermChoice, source_id: str) -> list[TermRef]:
+    """The columns of the source's tables holding the term's word (or a synonym) as a
+    value, as profiled or as a code table lists it: what the term is on each. A word of
+    one or two letters, a number, or one too many columns hold is no such value; nor is
+    a term still waiting for one definition."""
+    if choice.requirement != "definition" or OTHER_DEFINITION in choice.meaning:
+        return []
+    words = {
+        normalized(w): w
+        for w in [choice.term, *choice.synonyms]
+        if len(normalized(w)) >= 3 and not normalized(w).isdigit()
+    }
+    found = []
+    for table in tables:
+        if table.source_id != source_id:
+            continue
+        for column in table.columns:
+            if column.role not in _VALUE_ROLES:
+                continue
+            held = [
+                value
+                for value in dict.fromkeys([*column.values, *column.value_labels])
+                if normalized(value) in words
+            ]
+            if held:
+                found.append(TermRef(table=table.id, column=column.name, values=held))
+    return found if len(found) <= _VALUE_COLUMNS else []
+
+
+def context_refs(
+    context: BoundContext, choice: TermChoice, tables: list[TableKnowledge], source_id: str
+) -> list[TermRef]:
+    """What a source-context term refers to: its declared columns or collections' tables,
+    and the columns holding it as a value."""
+    known = {t.id for t in tables}
+    return [
+        *(ref for ref in term_refs(context, choice) if ref.table in known),
+        *value_refs(tables, choice, source_id),
+    ]
+
+
 def enrich_catalog(catalog: Catalog, revision: Revision) -> Catalog:
     """A copy for interpreting, never a rewrite of the captured physical catalog."""
     context = revision.context
@@ -242,7 +297,6 @@ def apply_context(snapshot: KnowledgeSnapshot, revision: Revision) -> KnowledgeS
         )
         for table in snapshot.tables
     ]
-    known_tables = {t.id for t in tables}
     # A replaced revision's own definitions can be removed. A person's later edit has
     # another source and is preserved (and replayed after this projection).
     prefix = f"source-context:{revision.source_id}:"
@@ -255,10 +309,18 @@ def apply_context(snapshot: KnowledgeSnapshot, revision: Revision) -> KnowledgeS
     terms = {
         t.term: t for t in snapshot.terms if not t.source.startswith(prefix) or t.term in edited
     }
+    labelled: dict[tuple[str, str], dict[str, ValueLabel]] = defaultdict(dict)
     for choice in context.terms:
         if choice.term in terms:
             continue
-        refs = [ref for ref in term_refs(context, choice) if ref.table in known_tables]
+        refs = context_refs(context, choice, tables, revision.source_id)
+        for ref in refs:
+            for value in ref.values:
+                # The term's meaning, the label of the value it is, where no code table
+                # gave one.
+                labelled[ref.table or "", ref.column or ""].setdefault(
+                    value, ValueLabel(meaning=choice.meaning[:500])
+                )
         terms[choice.term] = TermKnowledge(
             term=choice.term,
             meaning=choice.meaning,
@@ -268,6 +330,27 @@ def apply_context(snapshot: KnowledgeSnapshot, revision: Revision) -> KnowledgeS
             added_by=revision.created_by,
             added_at=revision.created_at,
         )
+    if labelled:
+        tables = [
+            table.model_copy(
+                update={
+                    "columns": [
+                        column.model_copy(
+                            update={
+                                "value_labels": {
+                                    **labelled[table.id, column.name],
+                                    **column.value_labels,
+                                }
+                            }
+                        )
+                        if (table.id, column.name) in labelled
+                        else column
+                        for column in table.columns
+                    ]
+                }
+            )
+            for table in tables
+        ]
     return snapshot.model_copy(
         update={
             "tables": tables,
@@ -316,7 +399,7 @@ def runtime_view(
                 continue
             expected = sorted(
                 (r.table, r.column or "")
-                for r in term_refs(context, choice)
+                for r in context_refs(context, choice, snapshot.tables, revision.source_id)
                 if r.table in visible
                 and (r.column is None or r.column in {c.name for c in visible[r.table].columns})
             )
