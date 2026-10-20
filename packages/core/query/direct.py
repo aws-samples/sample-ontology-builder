@@ -580,7 +580,7 @@ def answer_directly(
                     tokens=tokens,
                 )
             base = next(known[t.lower()] for t in sorted(tables) if t.lower() in known)
-            ensure_sql_available(snapshot, sql)
+            ensure_sql_available(snapshot, sql, snapshot.table(base).source_id)
             found = run_sql(base, sql)
         except DataUnavailable as error:
             return PathAnswer(status="not_answerable", message=str(error), tokens=tokens)

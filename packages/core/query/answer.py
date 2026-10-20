@@ -603,7 +603,9 @@ def _spec_path(
             return _over_budget(result, spec, sized)
         started = time.monotonic()
         try:
-            ensure_sql_available(snapshot, compiled.sql)
+            ensure_sql_available(
+                snapshot, compiled.sql, snapshot.table(compiled.base_table).source_id
+            )
             from core.query.row_policy import certified_sql
 
             # A query applying rules the person may not see comes with the one they may.

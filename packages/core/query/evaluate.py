@@ -89,10 +89,9 @@ def read_only_tables(sql: str) -> set[str]:
     if len(statements) != 1 or not isinstance(statements[0], exp.Query):
         raise NotReadOnly("a gold query must be exactly one SELECT")
     [statement] = statements
-    ctes = {cte.alias_or_name for cte in statement.find_all(exp.CTE)}
-    return {
-        f"{t.db}.{t.name}" for t in statement.find_all(exp.Table) if t.name not in ctes and t.db
-    }
+    # A CTE reference is unqualified. A qualified d.daily remains physical even
+    # when a CTE in this or another scope is also called daily.
+    return {f"{t.db}.{t.name}" for t in statement.find_all(exp.Table) if t.db}
 
 
 # ---------------------------------------------------------------------------------------

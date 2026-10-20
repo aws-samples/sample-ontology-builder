@@ -191,7 +191,7 @@ class ScopedSql:
             columns = source_columns(snapshot, source_id)
             read = guard_sql(checked or sql, columns, scope, plan=plan)
             if not plan:
-                ensure_sql_available(snapshot, sql)
+                ensure_sql_available(snapshot, sql, source_id)
             if selection is not None and selection[1]:
                 conflict = selected_conflict(snapshot, selection[0], set(read), selection[1])
                 if conflict is not None:

@@ -1,11 +1,15 @@
 import asyncio
 import json
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 
 from application.questions.agent_loop import AgentLoop
-from application.questions.agent_models import AgentLimits, ToolCall
+from application.questions.agent_models import AgentLimits, AgentTurn, ToolCall
+from application.questions.question_store import AnsweredScope
+from application.refusals import Refused
+from core.query.firewall import EVERYTHING
 
 
 def test_missing_parts_receive_one_targeted_repair_and_a_completed_review_is_not_repeated():
@@ -154,3 +158,84 @@ def test_repair_keeps_one_result_for_every_tool_in_the_batch(compose_first):
     lookup = next(b["toolResult"] for b in results if b["toolResult"]["toolUseId"] == "lookup")
     assert "original evidence" in lookup["content"][0]["text"]
     assert all(call.result is None for call in calls)
+
+
+@pytest.mark.parametrize("revoked", [False, True])
+def test_completed_checkpoint_resumes_without_another_model_call_but_rechecks_authority(revoked):
+    class ProcessLost(BaseException):
+        pass
+
+    saved = []
+    checks = []
+
+    async def check(turn):
+        checks.append(turn.id)
+
+    async def checkpoint(turn):
+        saved.append(AgentTurn.model_validate_json(turn.model_dump_json()))
+        if turn.completion_ready:
+            raise ProcessLost()
+
+    async def complete(_):
+        return {"state": "complete", "requirements": []}
+
+    async def schemas():
+        return []
+
+    async def execute(turn, call):
+        return {"status": "grounded_answer", "sections": [], "message": "Completed answer"}
+
+    now = datetime.now(UTC)
+    turn = AgentTurn(
+        id="q",
+        project_id="p",
+        user="owner",
+        request_id="request-00000001",
+        conversation_id="c",
+        question="question",
+        model_id="fake",
+        created_at=now,
+        deadline=now + timedelta(minutes=5),
+        scope=AnsweredScope.of(EVERYTHING),
+        status="running",
+        model_calls=1,
+        limits=AgentLimits(model_calls=1),
+        calls=[ToolCall(id="compose", name="compose_answer", arguments={})],
+        messages=[
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "toolUse": {"toolUseId": "compose", "name": "compose_answer", "input": {}},
+                    }
+                ],
+            }
+        ],
+    )
+    loop = object.__new__(AgentLoop)
+    loop.check, loop.checkpoint, loop.review_coverage = check, checkpoint, complete
+    loop.tools = SimpleNamespace(execute=execute, schemas=schemas)
+    with pytest.raises(ProcessLost):
+        asyncio.run(loop._tools(turn))
+    resumed = saved[-1]
+    assert resumed.completion_ready and resumed.calls[0].result is None
+
+    async def recheck(turn):
+        checks.append(turn.id)
+        if revoked:
+            raise Refused(403, "permission changed")
+
+    async def store(turn):
+        saved.append(AgentTurn.model_validate_json(turn.model_dump_json()))
+
+    async def unexpected(*args):
+        pytest.fail("a completed checkpoint called the model again")
+
+    loop.check, loop.checkpoint, loop.response = recheck, store, unexpected
+    loop.service = SimpleNamespace(cancel_children=lambda *_: None)
+    before = len(checks)
+    asyncio.run(loop._run(resumed))
+    assert len(checks) > before
+    assert resumed.status == ("failed" if revoked else "completed")
+    assert resumed.text == ("" if revoked else "Completed answer")
+    assert resumed.model_calls == 1

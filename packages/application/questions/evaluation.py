@@ -16,7 +16,7 @@ from typing import Any
 from pydantic import BaseModel, computed_field
 
 from application.questions.local_time import today_here
-from application.questions.pins import Pins, tables_read
+from application.questions.pins import Pins
 from application.questions.question_runner import QuestionRunner
 from application.questions.result_judging import result_judge
 from application.questions.scoped_sql import Billed
@@ -668,7 +668,7 @@ def _case(
         # Where it failed, kept to read again (its type and frames, never its message).
         log.warning("evaluation.case_failed %s", json.dumps({"case": case.id, **failure_of(error)}))
         return result.model_copy(update={"message": f"{type(error).__name__}: {error}"[:500]})
-    result.pins = pins.only(tables_read(answer.sql, snapshot, answer.read))
+    result.pins = pins.for_answer(answer, snapshot)
     rows = answer.rows if answer.status == "answered" else []
     # The answer with the engine's types for its columns: compared by them, not guessed.
     got = QueryResult(answer.columns, rows, 0, types=tuple(answer.column_types))
