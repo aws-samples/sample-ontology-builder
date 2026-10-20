@@ -140,6 +140,22 @@ def test_a_question_naming_no_customer_is_counted_as_the_default_customer_s_by_h
     assert with_default_filters(known, applied, "서비스 svc-x의 디바이스 수") == applied
 
 
+def test_a_figure_holding_the_column_to_the_default_s_own_value_keeps_the_default_held():
+    # The asker's own value said again is no other scope: the default holds where the
+    # rows are counted, the other figure's too (oracle draw 418, whose hand computation
+    # had read any condition on the column as a lift).
+    own = Measure(table=DEVICES, aggregation="count", label="ours", filters=[OWN])
+    every = Measure(table=DEVICES, aggregation="count", label="n")
+    asked = QuerySpec(answerable=True, measures=[own, every], filters=[SVC_X])
+    known = knowing()
+    applied = with_default_filters(known, asked, "서비스 svc-x의 우리 디바이스 수와 전체 수")
+    assert applied.filters == [SVC_X, OWN] and applied.defaulted == [OURS]
+    by_hand = asked.model_copy(update={"filters": [SVC_X, OWN]})
+    assert counted(known, applied) == counted(known, by_hand) == [(2, 2)]
+    assert counted(known, asked) == [(2, 4)]
+    assert lifted_notes(known, asked, "svc-x 디바이스 수") == []
+
+
 @pytest.mark.parametrize(
     ("question", "spec"),
     [
