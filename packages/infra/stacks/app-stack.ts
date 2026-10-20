@@ -368,8 +368,13 @@ export class AppStack extends Stack {
       role: workerRole,
       logGroup: evaluationLogs,
       timeout: Duration.minutes(15),
-      // The agent path holds a run's shared knowledge, graph and four lanes of answers.
-      memorySize: 4096,
+      // The agent path holds a run's shared knowledge, graph and four lanes of answers: a
+      // fresh wave peaked at 1.5 GB on a 233-table project, and its wave guard hands on at
+      // 85% (evaluation_runner.MEMORY_SHARE). Lambda bills by memory, but these lanes
+      // mostly wait on models, so headroom costs little beside the models.
+      memorySize: 8192,
+      // A timed-out invocation is not run again: the run's own continuation chains its
+      // waves, and its lease expiry records the stop.
       retryAttempts: 0,
       reservedConcurrentExecutions: 2,
     });

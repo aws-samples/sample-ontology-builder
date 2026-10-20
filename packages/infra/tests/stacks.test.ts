@@ -361,7 +361,7 @@ describe('app', () => {
       Handler: 'knoria_evaluation_worker.handler.handler',
       ReservedConcurrentExecutions: 2,
       Timeout: 900,
-      MemorySize: 4096,
+      MemorySize: 8192,
     });
     expect(id).not.toBe(workerId);
     app.hasResourceProperties('AWS::Lambda::EventInvokeConfig', {
