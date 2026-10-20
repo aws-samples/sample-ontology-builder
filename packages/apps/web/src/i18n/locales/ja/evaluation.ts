@@ -345,6 +345,7 @@ export default {
   candidateModel: '比較するモデル',
   defaultModel: 'プロジェクトの既定',
   sameModel: '同じモデル',
+  launch: '実行の設定',
   run: '選択した質問を評価',
   starting: '開始中…',
   compare: '変更前後を比較',
