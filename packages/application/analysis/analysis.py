@@ -67,6 +67,7 @@ from core.analysis.link import discover
 from core.analysis.link_axes import Axis
 from core.analysis.link_columns import DefinedValues, Markers
 from core.analysis.link_relationships import Relationship
+from core.analysis.period_active import with_period_active
 from core.analysis.profile import ScanMeter, TableProfile, partition_filter
 from core.knowledge.assemble import assemble, label_notes
 from core.knowledge.code_sets import by_scope
@@ -514,13 +515,17 @@ class Pipeline:
         profile = TableProfile.model_validate_json(
             self.artifacts.get_json(profile_key(run, table.database, table.name))
         )
+        language = self.languages(run.project_id)[0]
         result = self.interpret_fn(
             table,
             profile,
             prepared.relationships,
             prepared.neighbours,
-            language=self.languages(run.project_id)[0],
+            language=language,
         )
+        # The "active in a period" count an entity table's last-activity column gives,
+        # which the model's one time column per metric leaves out (period_active.py).
+        result = with_period_active(result, table, profile, language)
         # What the table's interpretation cost (each try's call; its prompt is not cached).
         tokens = {"input": result.input_tokens, "output": result.output_tokens}
         cost_metrics.spent(tokens, result.model, engine="analysis")

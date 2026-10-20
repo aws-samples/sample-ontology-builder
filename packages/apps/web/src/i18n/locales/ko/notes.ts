@@ -83,6 +83,8 @@ export default {
     lacks: '{{measure}}: {{other}}에{{later}} 행이 없는 대상만 셌습니다.',
   },
   measure: {
+    covering_period:
+      '{{metric}}: 이 지표의 데이터가 기간을 다 담지 못해({{first}}부터) 같은 대상을 마지막 활동 시각으로 세는 {{other}}(으)로 읽었습니다.',
     namesake_period:
       '{{metric}}: 기간을 묻는 질문이라 기간에 걸쳐 센 지표로 읽었습니다(날마다의 상태로 센 같은 이름의 지표도 있습니다).',
     partition_range:

@@ -74,6 +74,8 @@ export default {
     lacks: '{{measure}}: {{other}}に{{later}}行がない対象だけを数えました。',
   },
   measure: {
+    covering_period:
+      '{{metric}}：この指標のデータが期間をすべて含まないため（{{first}}から）、同じ対象を最終活動時刻で数える{{other}}で読みました。',
     namesake_period:
       '{{metric}}：期間を問う質問のため、期間にわたって数えた指標で読みました（日ごとの状態で数えた同名の指標もあります）。',
     partition_range:
