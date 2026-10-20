@@ -39,6 +39,7 @@ from core.analysis.athena import QueryFailed, QueryResult, retrying
 from core.analysis.link_axes import Axis, shared_axes
 from core.analysis.link_columns import DefinedValues, Markers, candidate_columns
 from core.analysis.link_dates import align
+from core.analysis.link_declared import one_direction
 from core.analysis.link_dictionaries import (
     dictionary_sql,
     dictionary_tables,
@@ -408,6 +409,8 @@ def discover(
             ]
         measure_all(again)
         relationships += again
+        # A key declared on both sides, measured both ways: one direction kept.
+        one_direction(relationships, provided)
         lap(
             "fanout",
             measured=len(relationships),

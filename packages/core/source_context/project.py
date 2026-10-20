@@ -129,6 +129,20 @@ def _declared(context: BoundContext) -> dict[tuple[str, str], list[Claim]]:
     return found
 
 
+def declared_keys(context: BoundContext) -> list[tuple[str, str, str]]:
+    """(table, column, field name) of each accepted field the material declares a key
+    (its key note): the link stage proposes joins between them (analysis/link_declared.py)."""
+    return sorted(
+        {
+            (target.table, target.column, b.claim.physical_name or (b.claim.path or [""])[-1])
+            for b in context.bindings
+            if b.accepted and b.status == "exact" and b.claim.kind == "field" and b.claim.key_note
+            for target in b.targets
+            if target.column
+        }
+    )
+
+
 def term_refs(context: BoundContext, choice: TermChoice) -> list[TermRef]:
     evidence = set(choice.evidence_bindings)
     fields = [
