@@ -56,6 +56,7 @@ from core.source_context.model import (
 )
 from core.source_context.schema_sheet import read_schema
 from core.source_context.terms import OTHER_DEFINITION, resolve_terms, suggest_terms
+from core.source_context.workbook import with_code_tables
 from core.sources.json_files import JsonManifest
 from core.sources.json_lineage import (
     from_catalog,
@@ -344,6 +345,10 @@ class ContextService:
         else:
             analysis = load_analysis(self.files, doc.project_id, doc.id, ref.analysis_version)
             result = with_statements(Material(ref=ref), analysis.statements)
+            if doc.media_type == XLSX:
+                # A workbook's code tables, whatever it was attached as (code_table).
+                result, unread = with_code_tables(result, original)
+                result.warnings = list(dict.fromkeys([*result.warnings, *unread]))
         if not self.project_open(doc.project_id):
             raise ContextChanged(doc.id)
         self.files.put_json(material_key(doc.project_id, result.ref), result.model_dump_json())

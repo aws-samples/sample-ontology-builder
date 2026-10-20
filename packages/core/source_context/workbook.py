@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 from core.documents.spreadsheet import read_spreadsheet
+from core.source_context.code_table import split
 from core.source_context.model import ContextError, Material, MaterialRef
 from core.source_context.schema_sheet import (
     SHEET_LIMITS,
@@ -82,4 +83,33 @@ def read_workbook(
         images=rich.images,
         unread=rich.unread,
         schema_segments=schema_segments,
+    )
+
+
+def with_code_tables(material: Material, data: bytes) -> tuple[Material, list[str]]:
+    """A glossary's or guide's Material with the code tables its workbook holds: the
+    declarations a code table gives its fields (code_table), as a schema reading has
+    them, beside the statements its analysis read. Its other rows stay the analysis'.
+    A workbook that cannot be read as one keeps its statements, and says why."""
+    try:
+        read, _ = read_workbook(data, material.ref, include_references=True)
+    except ContextError as error:
+        return material, [f"코드표를 읽지 못했습니다: {error}"]
+    coded = [claim for claim in read.claims if split(claim.description)[1]]
+    if not coded:
+        return material, []
+    used = {claim.collection for claim in coded}
+    known = {claim.id for claim in material.claims}
+    return (
+        material.model_copy(
+            update={
+                "collections": [
+                    *material.collections,
+                    *(c for c in read.collections if c.id in used),
+                ],
+                "claims": [*material.claims, *(c for c in coded if c.id not in known)],
+                "warnings": list(dict.fromkeys([*material.warnings, *read.warnings])),
+            }
+        ),
+        [],
     )

@@ -854,3 +854,51 @@ def test_an_analysis_that_succeeded_is_not_timed_out_by_the_draft_s_deadline(
     aged(analysis_id="")
     now = read()
     assert now["draft"]["phase"] == "confirmed" and now["draft"]["error"]
+
+
+def test_a_workbook_analysed_before_it_was_attached_as_a_glossary_has_its_code_tables_read(
+    app, client, as_user, project
+):
+    """A spec workbook analysed as an ordinary document, then attached as a glossary: its
+    code tables are read as a schema reading has them, beside its statements."""
+    root = f"/projects/{project}"
+    pipeline = app.state.document_starter._pipeline
+    pipeline.page_fn = lambda _segment, _image: PageAnalysis(summary="코드 명세")
+    empty = {"summary": "코드 명세", "entities": [], "relations": [], "statements": []}
+    pipeline.invoke = lambda _body: {
+        "output": {"message": {"content": [{"toolUse": {"input": empty}}]}}
+    }
+    doc = call(client, as_user, "post", root + "/documents", files=["codes.xlsx"])["uploads"][0][
+        "document"
+    ]
+    book = Workbook()
+    book.active.append(["컬렉션", "필드", "코드", "설명"])
+    book.active.append(["sales_txn", "status", "PAID", "결제 완료 (화면 표시 완료)"])
+    book.active.append(["sales_txn", "status", "VOID", "결제 취소"])
+    data = io.BytesIO()
+    book.save(data)
+    app.state.document_files.write(
+        original_key(app.state.documents.get(project, doc["id"])),
+        data.getvalue(),
+        doc["media_type"],
+    )
+    assert call(client, as_user, "post", root + f"/documents/{doc['id']}/complete")["status"] == (
+        "analyzed"
+    )
+    view = call(
+        client,
+        as_user,
+        "post",
+        root + "/source-context",
+        request_id="glossary-codes",
+        materials=[{"document_id": doc["id"], "purpose": "glossary"}],
+    )
+    service = app.state.source_context
+    draft = service.get(project, view["draft"]["id"])
+    [ref] = draft.material_refs
+    assert ref.parser_version == "source-context-2"
+    material = service.material(project, ref)
+    [coded] = [c for c in material.claims if "문서 코드표:" in c.description]
+    assert coded.path == ["k:status"]
+    assert "`PAID` = 결제 완료 (화면 표시 «완료»)" in coded.description
+    assert [c.name for c in material.collections] == ["sales_txn"]
