@@ -116,7 +116,7 @@ function Result({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSnap
   // A zero aggregate over unloaded days is not zero activity. The availability notice
   // carries this result; its SQL and exact stored rows remain available in the desk.
   if (
-    answer.notes.some((note) => note.code === 'period.no_data') &&
+    answer.notes.some((note) => ['period.no_data', 'period.no_data_before'].includes(note.code)) &&
     answer.rows.every((row) => row.every((value) => value === null || Number(value) === 0))
   )
     return null;
@@ -177,7 +177,7 @@ function Result({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSnap
 function DataAvailability({ answer }: { answer: Answer }) {
   const { t } = useTranslation('notes');
   const notes = answer.notes.filter((note) =>
-    ['period.no_data', 'period.covered_until'].includes(note.code),
+    ['period.no_data', 'period.no_data_before', 'period.covered_until'].includes(note.code),
   );
   if (!notes.length) return null;
   return (

@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from core.analysis.athena import QueryFailed, QueryResult
 from core.bedrock import READING_ANSWER_TOKENS, tokens_of
-from core.knowledge.days import newest_day
+from core.knowledge.days import earliest_day, newest_day
 from core.knowledge.definitions import catalog_marks
 from core.knowledge.identifiers import physical_ids
 from core.knowledge.labels import table_labels
@@ -494,7 +494,7 @@ def covered_said(snapshot: KnowledgeSnapshot, sql: str) -> list[Note]:
         table = by_id.get(read.table)
         if table is None or not read.by_days or read.start is None or read.end is None:
             continue
-        covered = coverage(read.start, read.end, newest_day(table))
+        covered = coverage(read.start, read.end, newest_day(table), earliest_day(table))
         if covered is not None and (n := note(covered[0], **covered[1])) not in said:
             said.append(n)
     return said

@@ -303,3 +303,33 @@ def test_an_old_pin_reader_fails_closed_on_new_empty_availability():
     )
     with pytest.raises(ValidationError):
         OldPin.model_validate_json(empty.model_dump_json())
+
+
+def test_a_frozen_pin_keeps_the_oldest_day_measured_beside_the_newest(monkeypatch):
+    """An evaluation's pins carried a table's newest day only: the oldest, measured in the
+    same read, was lost, and a period before the data began was counted as 0 (eval
+    2026-10-20). Now it is pinned, and a pin kept before it leaves the knowledge's."""
+    known = snapshot([table("d.devices", [column("created", "date", "time")])])
+    reader = object.__new__(NewestData)
+    reader.artifacts = SimpleNamespace(newest_frozen=True, measurement_day=date(2026, 9, 1))
+    measured = {"version": 1, "scanned_bytes": 1, "date": "2026-08-31"}
+    monkeypatch.setattr(
+        reader,
+        "_newest",
+        lambda *_: {"d.devices": {**measured, "earliest_date": "2024-03-01"}},
+    )
+    pins = reader.pin("p", known, date(2026, 9, 1))
+    assert pins.tables["d.devices"].earliest_date == "2024-03-01"
+    current = pinned(known, Pins.model_validate_json(pins.model_dump_json()))
+    assert current.table("d.devices").earliest_date == "2024-03-01"
+    assert current.table("d.devices").newest_date == "2026-08-31"
+    # A pin of before: no oldest day in it; the knowledge's holds.
+    older = Pins.model_validate(
+        {"today": "2026-09-01", "tables": {"d.devices": {"newest_date": "2026-08-31"}}}
+    )
+    held = known.model_copy(
+        update={
+            "tables": [known.table("d.devices").model_copy(update={"earliest_date": "2025-01-01"})]
+        }
+    )
+    assert pinned(held, older).table("d.devices").earliest_date == "2025-01-01"

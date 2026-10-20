@@ -281,11 +281,20 @@ def table_cover(table: TableKnowledge) -> tuple[date | None, date | None]:
     return first, last
 
 
-def coverage(start: date, end: date, until: date | None) -> tuple[str, dict[str, str]] | None:
-    """What an answer over the days [start, end] says of the data's newest day `until`:
-    that it holds none of them yet (period.no_data), or only up to it
-    (period.covered_until); None when it holds every one, or its newest is not known.
-    The one rule the compiler's period and the Ontop path's pin both say it by."""
+def coverage(
+    start: date, end: date, until: date | None, since: date | None = None
+) -> tuple[str, dict[str, str]] | None:
+    """What an answer over the days [start, end] says of the data's newest day `until`
+    and its first day `since`: that it holds none of them, the period wholly before its
+    first day (period.no_data_before) or after its newest (period.no_data), or only up to
+    its newest (period.covered_until); None when it holds every one, or neither end is
+    known. The one rule the compiler's period and the other paths' both say it by."""
+    if since is not None and end < since:
+        return "period.no_data_before", {
+            "earliest": str(since),
+            "start": str(start),
+            "end": str(end),
+        }
     if until is None:
         return None
     if until < start:

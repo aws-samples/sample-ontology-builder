@@ -411,6 +411,7 @@ COMPUTED_NOTES = frozenset(
         "measure.partition_range",
         "measure.bucket_on",
         "period.no_data",
+        "period.no_data_before",
         "period.whole",
         "period.latest",
         "period.late_rows",
