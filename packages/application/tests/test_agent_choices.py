@@ -1,5 +1,6 @@
 from application.questions.agent_choices import asked_back, grounds, taught_term
-from application.questions.agent_loop import person_asked, untrusted
+from application.questions.agent_loop import person_asked
+from application.questions.agent_words import untrusted
 from application.questions.question_intake import ClarificationReply
 
 

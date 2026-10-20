@@ -15,9 +15,10 @@ from mcp_contract.agent import ModelTools
 from mcp_contract.documents import revision, version_revision
 
 from application.documents.document_store import load_analysis
-from application.questions.agent_loop import AgentLoop, AgentModel, untrusted
+from application.questions.agent_loop import AgentLoop, AgentModel
 from application.questions.agent_models import AgentTurn
 from application.questions.agent_service import AgentService
+from application.questions.agent_words import untrusted
 from application.refusals import Refused
 from core.knowledge.proposal_identity import fingerprint
 from knoria_api.agent_intake import AgentBinding

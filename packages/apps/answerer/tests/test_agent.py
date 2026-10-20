@@ -3,8 +3,9 @@ import json
 
 import pytest
 
-from application.questions.agent_loop import ModelReply, untrusted
+from application.questions.agent_loop import ModelReply
 from application.questions.agent_models import AgentLimits
+from application.questions.agent_words import untrusted
 from application.questions.question_store import update
 from core.query.firewall import DataScope
 from knoria_answerer.agent_stream import AgentServices, stream

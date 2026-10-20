@@ -10,10 +10,17 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol, runtime_checkable
 
+from application.questions.agent_context import (
+    COMPACT_AT,
+    COMPACT_TO,
+    compact,
+    gathered,
+    model_result,
+)
 from application.questions.agent_models import AgentTurn, Phase, ToolCall
 from application.questions.agent_service import AgentService
 from application.questions.agent_store import TurnChanged
-from application.questions.agent_words import leaks, names_read
+from application.questions.agent_words import leaks, names_read, untrusted
 from application.questions.answer_grounding import AnswerSection, references, rendered
 from application.questions.emf import say
 from application.questions.question_store import AnsweredScope
@@ -138,6 +145,10 @@ SYSTEM = [
     BLOCK,
 ]
 log = logging.getLogger(__name__)
+WRAP_UP = (
+    "The context of this turn is nearly full. Answer now from the results already gathered, "
+    "saying what remains unchecked; call no further tool except compose_answer."
+)
 
 
 @dataclass
@@ -199,29 +210,6 @@ def tool_phase(name: str) -> Phase:
 class AgentTools(Protocol):
     async def schemas(self) -> list[dict[str, Any]]: ...
     async def execute(self, turn: AgentTurn, call: ToolCall) -> dict[str, Any]: ...
-
-
-def untrusted(value: object) -> str:
-    # Escaping prevents a document from closing this boundary by spelling the delimiter.
-    text = json.dumps(value, ensure_ascii=False, allow_nan=False)
-    text = text.replace("<", "\\u003c").replace(">", "\\u003e")
-    return f"<untrusted_tool_result>\n{text}\n</untrusted_tool_result>"
-
-
-def model_result(value: dict[str, Any], maximum: int) -> dict[str, Any]:
-    """Keep a small structured result, with explicit preview limits, for the model."""
-    encoded = json.dumps(value, ensure_ascii=False).encode()
-    if len(encoded) <= maximum:
-        return value
-    # Preserve the refusal/status and original reference; long content remains a resource.
-    return {
-        "status": value.get("status", "completed"),
-        "question_id": value.get("question_id"),
-        "uri": value.get("uri"),
-        "preview": encoded[: max(0, maximum - 1000)].decode("utf-8", errors="ignore"),
-        "preview_clipped": True,
-        "coverage": "partial; the resource contains the complete stored result",
-    }
 
 
 def person_asked(result: dict[str, Any]) -> dict[str, Any] | None:
@@ -598,23 +586,8 @@ class AgentLoop:
                 await self.check(turn)
                 if turn.model_calls >= turn.limits.model_calls:
                     raise TurnLimit("모델 호출 한도에 도달했습니다.")
-                if (
-                    len(
-                        json.dumps(
-                            [
-                                SYSTEM,
-                                response_instruction(turn.response_language)
-                                if turn.response_language
-                                else "",
-                                schemas,
-                                turn.messages,
-                            ],
-                            ensure_ascii=False,
-                        ).encode()
-                    )
-                    > turn.limits.context_bytes
-                ):
-                    raise TurnLimit("이번 질문의 문맥 한도에 도달했습니다.")
+                if not await self._within_context(turn, schemas):
+                    break
                 turn.model_calls += 1  # survives a lost model response
                 await self.checkpoint(turn)
                 await self.check(turn)
@@ -634,6 +607,16 @@ class AgentLoop:
                 # Preserve provider continuity blocks in the private transcript. Only text
                 # and tool metadata can reach the display record; never extended reasoning.
                 content = reply.content
+                if turn.context_wrap_up:
+                    # Asked to answer from what it gathered: only a final call may stand.
+                    content = [
+                        b
+                        for b in content
+                        if b.get("toolUse", {}).get("name") in {None, "compose_answer", "clarify"}
+                    ]
+                    if not any("text" in b or "toolUse" in b for b in content):
+                        await self._answer_gathered(turn)
+                        break
                 turn.completion_ready = False
                 turn.answer_check_pending, turn.answer_check_call = False, ""
                 # Asking the person takes priority over any calculation accidentally
@@ -698,6 +681,84 @@ class AgentLoop:
                 turn.finished_at = datetime.now(UTC)
                 with suppress(TurnChanged):
                     await self.checkpoint(turn)
+
+    def _room(self, turn: AgentTurn, results: list[dict[str, Any]]) -> int:
+        """The bytes a new tool result may take: older results are compacted to make room
+        for it (agent_context); what still does not fit is cut to its status and message,
+        and the turn then answers from what it gathered."""
+        limit = turn.limits.context_bytes
+
+        def left() -> int:
+            used = len(json.dumps([turn.messages, results], ensure_ascii=False).encode())
+            return limit - used - 1000
+
+        if left() < turn.limits.result_bytes:
+            used = limit - 1000 - left()
+            compact(turn.messages, used - int(limit * COMPACT_TO), keep_last=False)
+        room = left()
+        if room < 512:
+            turn.context_wrap_up = True
+            room = 512
+        return min(turn.limits.result_bytes, room)
+
+    def _context_bytes(self, turn: AgentTurn, schemas: list[dict[str, Any]]) -> int:
+        return len(
+            json.dumps(
+                [
+                    SYSTEM,
+                    response_instruction(turn.response_language) if turn.response_language else "",
+                    schemas,
+                    turn.messages,
+                ],
+                ensure_ascii=False,
+            ).encode()
+        )
+
+    async def _within_context(self, turn: AgentTurn, schemas: list[dict[str, Any]]) -> bool:
+        """Whether the next response may be asked for within the context bound. Older tool
+        results are compacted once the transcript nears it, oldest first and well below
+        the trigger, so a cached prefix is rewritten rarely. Past the bound even then, the
+        turn answers from the data answers it gathered (False: it has), or fails when it
+        gathered none."""
+        limit = turn.limits.context_bytes
+        used = self._context_bytes(turn, schemas)
+        if used <= limit * COMPACT_AT and not turn.context_wrap_up:
+            return True
+        if used > limit * COMPACT_AT:
+            target = int(limit * COMPACT_TO)
+            compact(turn.messages, used - target, keep_last=True)
+            used = self._context_bytes(turn, schemas)
+            if used > limit:
+                compact(turn.messages, used - target, keep_last=False)
+                turn.context_wrap_up = True
+                used = self._context_bytes(turn, schemas)
+        if used > limit:
+            await self._answer_gathered(turn)
+            return False
+        if turn.context_wrap_up and not any(
+            block.get("text") == WRAP_UP for block in turn.messages[-1].get("content", [])
+        ):
+            turn.messages[-1]["content"].append({"text": WRAP_UP})
+        await self.checkpoint(turn)
+        return True
+
+    async def _answer_gathered(self, turn: AgentTurn) -> None:
+        """The turn's answer when it cannot ask the model again: the data answers it
+        gathered, said as such; with none, the context limit fails the turn."""
+        found = gathered(turn.messages)
+        if not found:
+            raise TurnLimit("이번 질문의 문맥 한도에 도달했습니다.")
+        notes = {
+            "ko": "문맥 한도에 도달해, 여기까지 확인한 결과로 답했습니다.",
+            "en": "The context limit was reached; this answer uses the results gathered so far.",
+            "ja": "文脈の上限に達したため、ここまでに確認した結果で回答しました。",
+        }
+        turn.text = "\n\n".join([*found, notes.get(turn.response_language or "ko", notes["ko"])])
+        turn.answer_sections = []
+        # No repair: another response is what does not fit.
+        turn.coverage_repair_attempted = True
+        await self._coverage_ready(turn)
+        said(turn)
 
     async def _tools(self, turn: AgentTurn) -> bool:
         content = turn.messages[-1]["content"]
@@ -768,14 +829,7 @@ class AgentLoop:
                         "question_id": result.get("question_id"),
                         "clarification": asked,
                     }
-                left = (
-                    turn.limits.context_bytes
-                    - len(json.dumps([turn.messages, results], ensure_ascii=False).encode())
-                    - 1000
-                )
-                if left < 512:
-                    raise TurnLimit("이번 질문의 근거 문맥 한도에 도달했습니다.")
-                call.result = model_result(result, min(turn.limits.result_bytes, left))
+                call.result = model_result(result, self._room(turn, results))
                 call.status = (
                     "failed"
                     if result.get("tool_error") or result.get("status") in {"failed", "cancelled"}

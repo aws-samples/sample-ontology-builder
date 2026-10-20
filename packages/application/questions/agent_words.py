@@ -32,6 +32,14 @@ IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.$-]+", re.ASCII)
 RESULT = re.compile(r"^<untrusted_tool_result>\n(.*)\n</untrusted_tool_result>$", re.DOTALL)
 
 
+def untrusted(value: object) -> str:
+    """A tool result as the model reads it, decoded again by `tool_results`."""
+    # Escaping prevents a document from closing this boundary by spelling the delimiter.
+    text = json.dumps(value, ensure_ascii=False, allow_nan=False)
+    text = text.replace("<", "\\u003c").replace(">", "\\u003e")
+    return f"<untrusted_tool_result>\n{text}\n</untrusted_tool_result>"
+
+
 def _names(value: Any, out: set[str]) -> None:
     if isinstance(value, dict):
         # A document's name is what a person calls it, and what the answer cites.

@@ -1,0 +1,264 @@
+"""The agent transcript's size budget (agent_context): results cut by structure and said
+where, older results compacted with their references, and a turn past its bound answered
+from the data answers it gathered rather than failed."""
+
+import asyncio
+import json
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+from application.questions.agent_choices import asked_back, grounds, grounds_of
+from application.questions.agent_context import compact, gathered, model_result
+from application.questions.agent_loop import WRAP_UP, AgentLoop, ModelReply
+from application.questions.agent_models import AgentLimits, AgentTurn
+from application.questions.agent_words import tool_results, untrusted
+from application.questions.question_store import AnsweredScope
+from core.query.firewall import EVERYTHING
+
+
+def documents(count, prefix="doc"):
+    return {
+        "status": "completed",
+        "documents": [
+            {
+                "id": f"{prefix}-{i}",
+                "name": f"안내서 {i}.pdf",
+                "media_type": "application/pdf",
+                "summary": "설명 " * 60,
+            }
+            for i in range(count)
+        ],
+    }
+
+
+def answered(message, rows=300):
+    return {
+        "status": "answered",
+        "question_id": "question-1",
+        "uri": "knoria://projects/p/questions/question-1",
+        "message": message,
+        "columns": ["name", "devices"],
+        "rows": [[f"항목 {i}", str(i)] for i in range(rows)],
+        "sql": "SELECT 1",
+    }
+
+
+def batch(*results, start=0):
+    return {
+        "role": "user",
+        "content": [
+            {"toolResult": {"toolUseId": f"r{start + i}", "content": [{"text": untrusted(r)}]}}
+            for i, r in enumerate(results)
+        ],
+    }
+
+
+def size(value):
+    return len(json.dumps(value, ensure_ascii=False).encode())
+
+
+def test_a_long_list_keeps_its_head_as_data_and_says_where_it_was_cut():
+    full = documents(80)
+    shown = model_result(full, 12_000)
+    assert size(shown) <= 12_000
+    # Still data, not an encoded string: what the model reads keeps its ids.
+    kept = shown["documents"]
+    assert 0 < len(kept) < 80 and kept[0]["id"] == "doc-0"
+    assert shown["host_truncated"]["cuts"] == [{"at": "documents", "kept": len(kept), "of": 80}]
+    # An option of clarify may stand for any document the model was shown.
+    assert set(grounds_of(shown)) == {d["id"] for d in kept}
+    clarify = {
+        "kind": "choice",
+        "term": "자료",
+        "question": "어느 자료인가요?",
+        "options": [{"label": d["name"], "description": "자료", "ref": d["id"]} for d in kept[:2]],
+    }
+    assert not isinstance(asked_back(clarify, [batch(shown)]), str)
+
+
+def test_a_long_text_is_cut_at_its_end_and_a_small_result_is_untouched():
+    long = {"status": "read", "text": "가" * 20_000, "document_id": "doc-1"}
+    shown = model_result(long, 6_000)
+    assert size(shown) <= 6_000 and shown["text"].startswith("가") and shown["text"][-1] == "…"
+    (cut,) = shown["host_truncated"]["cuts"]
+    assert cut["at"] == "text" and cut["of_chars"] == 20_000
+    assert cut["kept_chars"] == len(shown["text"]) - 1
+    assert shown["document_id"] == "doc-1" and shown["status"] == "read"
+    small = {"status": "completed", "items": [1, 2]}
+    assert model_result(small, 6_000) is small
+
+
+def test_a_data_answer_keeps_its_status_resource_and_message_when_its_rows_are_cut():
+    shown = model_result(answered("모두 300개입니다."), 4_000)
+    assert size(shown) <= 4_000
+    assert shown["status"] == "answered" and shown["uri"].endswith("question-1")
+    assert shown["message"] == "모두 300개입니다."
+    assert {"at": "rows", "kept": len(shown["rows"]), "of": 300} in shown["host_truncated"]["cuts"]
+
+
+def test_compaction_starts_from_the_oldest_result_and_keeps_references_and_answers():
+    messages = [
+        {"role": "user", "content": [{"text": "질문"}]},
+        batch(answered("프로파일은 30개입니다."), start=0),
+        batch(model_result(documents(40, "old"), 12_000), start=1),
+        batch(model_result(documents(40, "new"), 12_000), start=2),
+    ]
+    read = grounds(messages)
+    before = size(messages)
+    saved = compact(messages, 1, keep_last=True)
+    # Only as much as asked: the oldest result alone was compacted.
+    first = next(tool_results(messages[1:2]))
+    assert saved > 0 and first["compacted_by_host"] and first["message"] == "프로파일은 30개입니다."
+    assert not next(tool_results(messages[2:3])).get("compacted_by_host")
+    compact(messages, before, keep_last=True)
+    assert not next(tool_results(messages[3:])).get("compacted_by_host")
+    older = next(tool_results(messages[2:3]))
+    assert older["compacted_by_host"] and older["kept_refs"][0]["label"] == "안내서 0.pdf"
+    # A compacted result still grounds the options a later clarify offers.
+    assert grounds(messages) == read
+    assert gathered(messages) == ["프로파일은 30개입니다."]
+    # Compacting again changes nothing: a rewritten prefix stays as it is.
+    compact(messages, before, keep_last=False)
+    settled = json.dumps(messages, ensure_ascii=False)
+    assert compact(messages, before, keep_last=False) == 0
+    assert json.dumps(messages, ensure_ascii=False) == settled
+
+
+def tool_use(name, id, arguments=None):
+    return {"toolUse": {"toolUseId": id, "name": name, "input": arguments or {}}}
+
+
+class Script:
+    """A model that explores documents after one data question, whatever it is told,
+    unless `obeys` the host's request to answer from what it gathered."""
+
+    def __init__(self, obeys=False, asks=True):
+        self.obeys, self.asks, self.requests = obeys, asks, []
+
+    async def complete(self, model_id, messages, tools, output_tokens):
+        self.requests.append(size(messages))
+        told = any(b.get("text") == WRAP_UP for b in messages[-1]["content"])
+        if told and self.obeys:
+            return ModelReply(content=[{"text": "정리한 답입니다."}])
+        n = len(self.requests)
+        name = "ask" if n == 1 and self.asks else "list_documents"
+        return ModelReply(content=[tool_use(name, f"call-{n}", {"question": "q"})])
+
+
+def loop_for(model, limits):
+    async def nothing(*_):
+        pass
+
+    async def schemas():
+        return []
+
+    async def execute(turn, call):
+        if call.name == "ask":
+            return answered("사용 중인 프로파일은 30개입니다.")
+        return documents(60, call.id)
+
+    loop = AgentLoop(
+        SimpleNamespace(cancel_children=lambda *_: None),
+        model,
+        SimpleNamespace(schemas=schemas, execute=execute),
+    )
+    loop.check = nothing
+    loop.checkpoint = nothing
+    now = datetime.now(UTC)
+    turn = AgentTurn(
+        id="t",
+        project_id="p",
+        user="owner",
+        request_id="request-00000001",
+        conversation_id="c",
+        question="사용 중인 프로파일 목록",
+        model_id="fake",
+        created_at=now,
+        deadline=now + timedelta(minutes=5),
+        scope=AnsweredScope.of(EVERYTHING),
+        status="running",
+        limits=limits,
+    )
+    return loop, turn
+
+
+LIMITS = AgentLimits(context_bytes=30_000, result_bytes=12_000, model_calls=12, tool_calls=20)
+
+
+def test_a_turn_past_its_context_answers_from_the_data_answer_it_gathered():
+    model = Script()
+    loop, turn = loop_for(model, LIMITS)
+    asyncio.run(loop._run(turn))
+    assert turn.status == "completed", turn.error
+    assert turn.text.startswith("사용 중인 프로파일은 30개입니다.")
+    assert "문맥 한도" in turn.text
+    # Every request sent stayed within the bound; older results were compacted for it.
+    assert max(model.requests) <= LIMITS.context_bytes
+    assert any(r.get("compacted_by_host") for r in tool_results(turn.messages))
+
+
+def test_a_model_told_the_context_is_full_answers_in_its_own_words():
+    model = Script(obeys=True)
+    loop, turn = loop_for(model, LIMITS)
+    asyncio.run(loop._run(turn))
+    assert turn.status == "completed" and turn.text == "정리한 답입니다."
+    assert turn.context_wrap_up
+
+
+def test_compaction_keeps_a_long_exploration_going_without_wrap_up():
+    model = Script()
+    roomy = LIMITS.model_copy(update={"context_bytes": 60_000, "model_calls": 6})
+    loop, turn = loop_for(model, roomy)
+    asyncio.run(loop._run(turn))
+    # Six responses of exploration fit by compaction; the call limit ends it, not context.
+    assert turn.status == "failed" and "모델 호출 한도" in turn.error
+    assert len(model.requests) == 6 and max(model.requests) <= roomy.context_bytes
+    assert not turn.context_wrap_up
+
+
+def test_with_nothing_gathered_the_context_limit_still_fails_the_turn():
+    model = Script(asks=False)
+    loop, turn = loop_for(model, LIMITS)
+    asyncio.run(loop._run(turn))
+    assert turn.status == "failed" and "문맥 한도" in turn.error and turn.text == ""
+
+
+def test_a_clarify_over_a_shortened_list_is_grounded_and_ends_the_turn():
+    """A long document list was once cut into an encoded preview, which grounds nothing:
+    the agent's clarify was refused and it kept exploring past its context. Its kept
+    entries now ground the options, and the clarify ends the turn."""
+
+    class Asks:
+        def __init__(self):
+            self.requests = []
+
+        async def complete(self, model_id, messages, tools, output_tokens):
+            self.requests.append(size(messages))
+            if len(self.requests) == 1:
+                return ModelReply(content=[tool_use("list_documents", "list")])
+            (shown,) = list(tool_results(messages[-1:]))
+            options = [
+                {"label": d["name"], "description": "자료", "ref": d["id"]}
+                for d in shown["documents"][:2]
+            ]
+            arguments = {"kind": "choice", "term": "이 기능", "question": "어느 자료인가요?"}
+            return ModelReply(
+                content=[tool_use("clarify", "ask", arguments | {"options": options})]
+            )
+
+    model = Asks()
+    loop, turn = loop_for(model, AgentLimits())
+
+    async def execute(turn, call):
+        if call.name == "clarify":
+            asked = asked_back(call.arguments, turn.messages)
+            if isinstance(asked, str):
+                return {"tool_error": True, "message": asked}
+            turn.clarification, turn.choices = asked
+            return {"status": "needs_clarification", "clarification": {"question": "어느?"}}
+        return documents(200, "manual")
+
+    loop.tools.execute = execute
+    asyncio.run(loop._run(turn))
+    assert turn.status == "completed" and turn.clarification is not None
+    assert len(model.requests) == 2 and [c.ref for c in turn.choices] == ["manual-0", "manual-1"]
