@@ -53,6 +53,9 @@ def read_workbook(
         )
         if citation.row is not None and citation.segment in fully_typed:
             declared.setdefault(segment.title, set()).add(citation.row)
+    # Every row of a code table is read, though one row of a field is cited (code_table).
+    for title, rows in declared_reading.code_rows.items():
+        declared.setdefault(title, set()).update(rows)
     schema_segments = []
     for segment in rich.segments:
         if (

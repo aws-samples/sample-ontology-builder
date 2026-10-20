@@ -103,6 +103,17 @@ class ValueDynamics(Persisted):
     pairs: int = 0
 
 
+class ValueLabel(Persisted):
+    """What one value of a column means, as an approved source context's code table says
+    it (source_context.code_table): its meaning, the label a screen shows for it, and the
+    category the table puts it in. Additive: a release that does not know it reads the
+    column without it, as before, and keeps it as it was."""
+
+    meaning: str = ""
+    display: str = ""
+    category: str = ""
+
+
 class ColumnKnowledge(Persisted):
     name: str
     type: str
@@ -162,6 +173,9 @@ class ColumnKnowledge(Persisted):
     # Values seen in the profile sample, most frequent first, for a column with few of
     # them. Lets a question's words ("모바일") meet the stored values ("MOBILE").
     values: list[str] = []
+    # Each value's label, by value, where an approved source context's code table gives
+    # it (ValueLabel): what a question saying the meaning or the screen label means.
+    value_labels: dict[str, ValueLabel] = Field(default_factory=dict, exclude_if=lambda v: not v)
     # Each value's dynamics, measured on a daily snapshot's code column: whether holding
     # it is a state held on or a day's change (ValueDynamics). Empty: not measured.
     value_dynamics: dict[str, ValueDynamics] = {}

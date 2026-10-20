@@ -84,6 +84,13 @@ def _texts_of(
         yield from c.synonyms
         if c.role in _CATEGORY_ROLES:
             yield from c.values
+        # A code table's words for its values (an approved source context's): a question
+        # saying a meaning or a screen label finds the column holding its code.
+        for code, label in c.value_labels.items():
+            yield code
+            yield label.meaning
+            yield label.display
+            yield label.category
         if c.code_domain in codes:
             yield from codes[c.code_domain].values.values()
     for m in metrics:

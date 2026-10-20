@@ -23,6 +23,7 @@ from core.query.data_availability import shown_availability
 from core.query.grounding import catalog_context
 from core.query.spec import QuerySpec
 from core.query.trim import Fitted, fit
+from core.sources.catalog import labels_shown
 from core.untrusted import BLOCK
 
 SYSTEM_ALL = (
@@ -331,6 +332,7 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
                 ),
                 **({"synonyms": c.synonyms} if c.synonyms else {}),
                 **({"code_list": c.code_domain} if c.code_domain else {}),
+                **({"value_labels": labels_shown(c.value_labels)} if c.value_labels else {}),
                 **({"code_sets": s} if (s := sets_of.get(f"{table.id}.{c.name}")) else {}),
                 **(
                     {"values": c.values}

@@ -25,7 +25,7 @@ from core.analysis.profile import ColumnProfile, TableProfile, no_value_marker
 from core.analysis.unseen import unseen_values
 from core.bedrock import LONG_OUTPUT_TOKENS
 from core.languages import LANGUAGE_NAMES
-from core.sources.catalog import Table
+from core.sources.catalog import Table, labels_shown
 from core.untrusted import BLOCK
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -256,6 +256,10 @@ def evidence(
         item: dict[str, Any] = {"name": column.name, "type": column.type}
         if column.description:
             item["source_description"] = column.description
+        if column.value_labels:
+            # What each value means, as the source's code table says: the values a
+            # metric may filter on, whether or not the sample holds them.
+            item["value_labels"] = labels_shown(column.value_labels)
         if column in table.partition_keys:
             item["partition_key"] = True
         if column.name in profiles:

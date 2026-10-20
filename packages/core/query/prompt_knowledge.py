@@ -187,6 +187,23 @@ def detail(
             if relevant_values:
                 important.add(column.name)
                 kept = True
+            # A short code table whole; a long one, the codes the question or its
+            # definitions name (by code, meaning or screen label), as a code list is cut.
+            # A question saying a value's meaning or screen label keeps its column.
+            used = values[f"{table.id}.{column.name}"]
+            said_labels = {
+                code
+                for code, label in column.value_labels.items()
+                if named([code, label.meaning, label.display], question)
+            }
+            labels = {
+                code: label
+                for code, label in column.value_labels.items()
+                if len(column.value_labels) <= 40 or code in used or code in said_labels
+            }
+            if said_labels:
+                important.add(column.name)
+                kept = True
             if compact and not kept:
                 continue
             if column.code_domain:
@@ -198,6 +215,7 @@ def detail(
                         "source_description": column.source_description if kept else "",
                         "synonyms": column.synonyms if kept else [],
                         "values": relevant_values,
+                        "value_labels": labels if kept else {},
                     }
                 )
             )

@@ -8,6 +8,8 @@ from zipfile import BadZipFile, ZipFile
 
 from core.documents.model import Segment
 from core.documents.prepare import Prepared, _table
+from core.source_context.code_table import CODE_HEADERS, CodeEntry, merged, render
+from core.source_context.code_table import entry as code_entry
 from core.source_context.model import (
     Citation,
     Claim,
@@ -95,6 +97,9 @@ class PreparedWorkbook(Prepared):
     # Segments fully covered by typed declarations. A schema row with extra columns
     # (SQL, notes, etc.) still needs document extraction, without duplicating its text.
     schema_segments: list[int] = field(default_factory=list)
+    # The rows of fully typed code-table segments read as entries (code_table), by
+    # sheet: declared, though one row of each field is its declaration's citation.
+    code_rows: dict[str, set[int]] = field(default_factory=dict)
 
 
 def normalized(text: str) -> str:
@@ -144,6 +149,29 @@ def _header(values: list[str]) -> dict[str, int]:
     ):
         return found
     return {}
+
+
+def _code_header(values: list[str]) -> dict[str, int]:
+    """A code table's header: a collection, a field, a code and its meaning (code_table)."""
+    found = {}
+    for index, value in enumerate(values):
+        key = normalized(value)
+        for name in ("group", "service", "database", "collection", "path", "physical"):
+            if key in _HEADERS[name]:
+                found[name] = index
+        for name, aliases in CODE_HEADERS.items():
+            if key in aliases:
+                found[name] = index
+    if {"collection", "code", "meaning"} <= set(found) and ("path" in found or "physical" in found):
+        return found
+    return {}
+
+
+def _fields(values: list[str], header: dict[str, int]) -> dict[str, str]:
+    return {
+        key: values[header[key]] if key in header and header[key] < len(values) else ""
+        for key in (*_HEADERS, *CODE_HEADERS)
+    }
 
 
 def _cell(text: str) -> str:
@@ -207,6 +235,9 @@ def read_schema(
 
     collections: dict[str, Collection] = {}
     claims = []
+    # (group, service, collection, database), path, physical name, the entry, its citation.
+    code_rows: list[tuple[tuple[str, str, str, str], list[str], str, CodeEntry, Citation]] = []
+    coded_rows: dict[str, set[int]] = {}
     segments = []
     schema_segments = []
     warnings = []
@@ -261,11 +292,52 @@ def read_schema(
                 for line in lines:
                     offsets.append(offsets[-1] + len(line))
                 for i, (number, values) in enumerate(batch):
-                    fields = {key: values[header[key]] if key in header else "" for key in _HEADERS}
+                    fields = _fields(values, header)
                     get = fields.__getitem__
 
                     collection_name = get("collection").strip()
                     if not collection_name:
+                        continue
+                    if "code" in header:
+                        path, physical = _field(fields, header, names)
+                        found = code_entry(
+                            get("code"), get("meaning"), get("category"), get("display")
+                        )
+                        if not path or found is None:
+                            continue
+                        column = header["meaning"] if get("meaning").strip() else header["code"]
+                        quote = _cell(values[column])[:200]
+                        row_start = offsets[i + 2]
+                        start = row_start + 2 + sum(len(_cell(v)) + 3 for v in values[:column])
+                        if text[start : start + len(quote)] != quote:
+                            raise ContextError("스키마 항목의 원문 위치를 확인하지 못했습니다.")
+                        identity = (
+                            get("group").strip(),
+                            get("service").strip(),
+                            collection_name,
+                            get("database").strip(),
+                        )
+                        code_rows.append(
+                            (
+                                identity,
+                                path,
+                                physical,
+                                found,
+                                Citation(
+                                    document_id=ref.document_id,
+                                    analysis_version=ref.analysis_version,
+                                    segment=segment.index,
+                                    sheet=title,
+                                    row=number,
+                                    cell=f"{get_column_letter(column + 1)}{number}",
+                                    quote=quote,
+                                    start=start,
+                                    end=start + len(quote),
+                                ),
+                            )
+                        )
+                        if segment.index in schema_segments:
+                            coded_rows.setdefault(title, set()).add(number)
                         continue
                     group, service = get("group").strip(), get("service").strip()
                     database = get("database").strip()
@@ -381,20 +453,24 @@ def read_schema(
                     raise ContextError("스키마 문서의 텍스트가 상한을 넘었습니다.")
                 if not any(v.strip() for v in values):
                     continue
-                found = _header(values)
+                found = _code_header(values) or _header(values)
                 if found:
                     flush(sheet.title, header, names, batch)
                     flush_references(sheet.title, references)
                     header, names = found, values
                     continue
                 values += [""] * max(0, len(names) - len(values))
-                fields = {key: values[header[key]] if key in header else "" for key in _HEADERS}
+                fields = _fields(values, header)
                 path, _ = _field(fields, header, names)
                 is_declaration = fields["collection"].strip() and (
-                    path
-                    or fields["term"].strip()
-                    or fields["description"].strip()
-                    or fields["collection_label"].strip()
+                    (path and fields["code"].strip())
+                    if "code" in header
+                    else (
+                        path
+                        or fields["term"].strip()
+                        or fields["description"].strip()
+                        or fields["collection_label"].strip()
+                    )
                 )
                 if not is_declaration:
                     if include_references:
@@ -416,11 +492,86 @@ def read_schema(
                 )
     finally:
         book.close()
+    claims, code_warnings = _with_codes(ref, collections, claims, code_rows)
+    warnings.extend(code_warnings)
     if not claims and not include_references:
         raise ContextError(
             "테이블명과 컬럼명(또는 컬렉션과 필드 경로)이 있는 스키마 항목을 찾지 못했습니다."
         )
     return (
         Material(ref=ref, collections=list(collections.values()), claims=claims, warnings=warnings),
-        PreparedWorkbook(segments=segments, schema_segments=schema_segments),
+        PreparedWorkbook(segments=segments, schema_segments=schema_segments, code_rows=coded_rows),
     )
+
+
+def _with_codes(
+    ref: MaterialRef,
+    collections: dict[str, Collection],
+    claims: list[Claim],
+    rows: list[tuple[tuple[str, str, str, str], list[str], str, CodeEntry, Citation]],
+) -> tuple[list[Claim], list[str]]:
+    """The code tables' entries on the declarations of their fields.
+
+    A row names its collection as the dictionary does: the workbook's own collection of
+    that name (and of its group and service, where the row gives them) when there is
+    exactly one, wherever its sheet is; otherwise one of the row's own naming, which binds
+    to the datasets a collection of that name was chosen for (bind). A field the
+    dictionary declares keeps its declaration, the entries added to its description, so
+    no second description competes with it."""
+    import json
+
+    warnings = []
+    grouped: dict[tuple[str, tuple[str, ...], str], list[tuple[CodeEntry, Citation]]] = {}
+    for (group, service, name, database), path, physical, found, citation in rows:
+        candidates = [
+            c
+            for c in collections.values()
+            if normalized(c.name) == normalized(name)
+            and (not group or normalized(c.group) == normalized(group))
+            and (not service or normalized(c.service) == normalized(service))
+        ]
+        if len(candidates) == 1:
+            collection_id = candidates[0].id
+        else:
+            identity = (group.casefold(), service.casefold(), name)
+            collection_id = (
+                stable_id(*identity, database.casefold()) if database else stable_id(*identity)
+            )
+            collections.setdefault(
+                collection_id,
+                Collection(
+                    id=collection_id,
+                    group=group,
+                    service=service,
+                    name=name,
+                    description=f"DB: {database}" if database else "",
+                ),
+            )
+        grouped.setdefault((collection_id, tuple(path), physical), []).append((found, citation))
+    declared = {(c.collection, tuple(c.path)): c for c in claims if c.kind == "field"}
+    added = []
+    for (collection_id, path, physical), found in grouped.items():
+        entries, conflicts = merged([[item for item, _ in found]])
+        field = "/".join(p.removeprefix("k:") for p in path)
+        if conflicts:
+            warnings.append(
+                f"{collections[collection_id].name}.{field}: 코드 {len(conflicts)}개의 뜻이 "
+                "행마다 달라 첫 행의 뜻으로 읽었습니다."
+            )
+        block = render(entries)
+        claim = declared.get((collection_id, path))
+        if claim is not None:
+            claim.description = "\n".join(part for part in (claim.description, block) if part)
+            continue
+        added.append(
+            Claim(
+                id=stable_id(ref.document_id, "codes", collection_id, json.dumps(list(path))),
+                collection=collection_id,
+                kind="field",
+                path=list(path),
+                physical_name=physical,
+                description=block,
+                citation=found[0][1],
+            )
+        )
+    return [*claims, *added], warnings

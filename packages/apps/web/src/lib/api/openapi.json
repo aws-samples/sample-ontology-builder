@@ -15212,6 +15212,13 @@
       "type": "string",
       "title": "Description",
       "default": ""
+     },
+     "value_labels": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/SourceValueLabel"
+      },
+      "type": "object",
+      "title": "Value Labels"
      }
     },
     "type": "object",
@@ -15495,6 +15502,13 @@
       "type": "array",
       "title": "Values",
       "default": []
+     },
+     "value_labels": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/ValueLabel"
+      },
+      "type": "object",
+      "title": "Value Labels"
      },
      "value_dynamics": {
       "additionalProperties": {
@@ -29407,6 +29421,28 @@
     ],
     "title": "SourceState"
    },
+   "SourceValueLabel": {
+    "properties": {
+     "meaning": {
+      "type": "string",
+      "title": "Meaning",
+      "default": ""
+     },
+     "display": {
+      "type": "string",
+      "title": "Display",
+      "default": ""
+     },
+     "category": {
+      "type": "string",
+      "title": "Category",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "title": "SourceValueLabel",
+    "description": "What one value of a column means, as a source's code table says it\n(source_context.code_table): its meaning, the label a screen shows for it, and the\ncategory the table puts it in."
+   },
    "SourcesPage": {
     "properties": {
      "sources": {
@@ -31936,6 +31972,29 @@
     ],
     "title": "ValueDynamics",
     "description": "What holding one value of a code column of a daily snapshot is, measured over its\nnewest consecutive days (knowledge/dynamics.py): of the entities holding it on a day,\nthe share that held it the day before. `sticky`: a state held on (a churned user stays\nchurned; Wilson's lower bound at least STICKY); `transition`: a day's change (a return,\nheld the one day; the upper bound at most TRANSITION); `mixed` between; `unknown`:\ntoo few days, or none holding it."
+   },
+   "ValueLabel": {
+    "properties": {
+     "meaning": {
+      "type": "string",
+      "title": "Meaning",
+      "default": ""
+     },
+     "display": {
+      "type": "string",
+      "title": "Display",
+      "default": ""
+     },
+     "category": {
+      "type": "string",
+      "title": "Category",
+      "default": ""
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "title": "ValueLabel",
+    "description": "What one value of a column means, as an approved source context's code table says\nit (source_context.code_table): its meaning, the label a screen shows for it, and the\ncategory the table puts it in. Additive: a release that does not know it reads the\ncolumn without it, as before, and keeps it as it was."
    },
    "ValueObservation": {
     "properties": {

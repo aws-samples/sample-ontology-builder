@@ -158,6 +158,9 @@ def _checked(
 ) -> bool:
     """Whether the knowledge, or the question, ties the value to what it names."""
     found = next(c for c in snapshot.table(table_id).columns if c.name == column)
+    if value in found.value_labels:
+        # The source's code table names it (an approved source context's value labels).
+        return True
     domain = next((d for d in snapshot.code_domains if d.id == found.code_domain), None)
     if domain and (value in domain.values or len(domain.values) >= MAX_DOMAIN_VALUES):
         # In its code list, or a list that may be cut: not the knowledge's to refuse.
