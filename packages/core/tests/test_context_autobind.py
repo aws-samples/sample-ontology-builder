@@ -303,7 +303,8 @@ def test_repeated_terms_keep_all_collections_and_citations_without_repeating_alt
         }
     )
     second = first.model_copy(update={"claims": [second_claim]})
-    [term] = suggest_terms([first, second, second])
+    # Beside the documented term, the services and groups the dictionary names.
+    [term] = [t for t in suggest_terms([first, second, second]) if t.term == "JAI 활성"]
     assert term.collections == [claim.collection, another.id]
     assert term.citations == [claim.citation, second_claim.citation]
     assert term.citation == claim.citation
@@ -320,7 +321,7 @@ def test_repeated_terms_keep_all_collections_and_citations_without_repeating_alt
             ]
         }
     )
-    [conflict] = suggest_terms([first, third, third, second])
+    [conflict] = [t for t in suggest_terms([first, third, third, second]) if t.term == claim.term]
     assert definitions([conflict]) == {claim.term: [claim.description, "다른 뜻"]}
     assert conflict.collections == [] and conflict.citations == []
 
@@ -361,7 +362,7 @@ def test_synonyms_follow_confirmation_normalization_and_preserve_first_spelling(
             ]
         }
     )
-    [choice] = suggest_terms([first, second])
+    [choice] = [t for t in suggest_terms([first, second]) if t.term == claim.term]
     assert choice.synonyms == ["Customer", "Client"]
     words = [choice.term, *choice.synonyms]
     assert len(words) == len({normalized(word) for word in words})
