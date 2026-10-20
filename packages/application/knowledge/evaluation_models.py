@@ -17,6 +17,13 @@ MAX_SCAN_BUDGET = 100 * 1024**3
 CASE_LIMIT = 1000
 PAGE_SIZE = 20
 Name = Annotated[str, StringConstraints(min_length=1, max_length=240)]
+# A choice a question leaves open, in free words ("region", "period"): asking it back is
+# a correct outcome of its case (ReferenceInput.accepts_clarification).
+OpenChoice = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+# Where a case is stored, its accepted ask-backs are kept beside it, never inside it: a
+# release before them (f04fce3e) refuses a case field it does not know (extra="forbid"),
+# and so reads the case without them, graded as it was (adapters/persistence).
+ACCEPTS_CLARIFICATION = "accepts_clarification"
 CheckKind = Literal[
     "status",
     "contains",
@@ -107,6 +114,11 @@ class ReferenceInput(BaseModel):
     source_location: str = Field(default="", max_length=500)
     notes: str = Field(default="", max_length=2000)
     archived: bool = False
+    # The open choices a correct response may ask the person to make instead of answering
+    # (a region, a service, a vague period); empty: an ask-back is graded by `checks`.
+    accepts_clarification: list[OpenChoice] = Field(
+        default=[], max_length=8, exclude_if=lambda v: not v
+    )
 
     @model_validator(mode="after")
     def bounded(self) -> Self:
@@ -139,6 +151,18 @@ class CheckResult(BaseModel):
     score: float | None = None
 
 
+def set_apart(case: dict[str, Any]) -> list[str]:
+    """A stored case's accepted ask-backs, taken out of it (ACCEPTS_CLARIFICATION)."""
+    return list(case.pop(ACCEPTS_CLARIFICATION, None) or [])
+
+
+def put_back(case: dict[str, Any], accepts: list[str] | None) -> dict[str, Any]:
+    """A stored case with the accepted ask-backs kept beside it put back in."""
+    if accepts:
+        case[ACCEPTS_CLARIFICATION] = list(accepts)
+    return case
+
+
 class EvaluationAnswer(BaseModel):
     coverage: dict[str, Any] = Field(default_factory=dict, exclude_if=lambda value: not value)
     diagnostic_ref: str = Field(default="", exclude_if=lambda v: not v)
@@ -158,6 +182,12 @@ class EvaluationAnswer(BaseModel):
     reference_bytes: int = 0
     checks: list[CheckResult] = []
     verdict: Verdict = "unverified"
+    # A passed case: by its answer's checks, or by an ask-back about an open choice the
+    # case accepts (`clarification`, its grade). "" when not passed.
+    passed_by: Literal["", "answer", "clarification"] = Field(
+        default="", exclude_if=lambda v: not v
+    )
+    clarification: CheckResult | None = Field(default=None, exclude_if=lambda v: v is None)
     turns: int = 1
     error: str = ""
     result_digest: str = ""

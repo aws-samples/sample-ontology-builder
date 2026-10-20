@@ -19187,6 +19187,17 @@
       "type": "boolean",
       "title": "Archived",
       "default": false
+     },
+     "accepts_clarification": {
+      "items": {
+       "type": "string",
+       "maxLength": 80,
+       "minLength": 1
+      },
+      "type": "array",
+      "maxItems": 8,
+      "title": "Accepts Clarification",
+      "default": []
      }
     },
     "additionalProperties": false,
@@ -19478,6 +19489,26 @@
       ],
       "title": "Verdict",
       "default": "unverified"
+     },
+     "passed_by": {
+      "type": "string",
+      "enum": [
+       "",
+       "answer",
+       "clarification"
+      ],
+      "title": "Passed By",
+      "default": ""
+     },
+     "clarification": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/CheckResult"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "turns": {
       "type": "integer",
@@ -26654,6 +26685,17 @@
       "title": "Archived",
       "default": false
      },
+     "accepts_clarification": {
+      "items": {
+       "type": "string",
+       "maxLength": 80,
+       "minLength": 1
+      },
+      "type": "array",
+      "maxItems": 8,
+      "title": "Accepts Clarification",
+      "default": []
+     },
      "id": {
       "type": "string",
       "title": "Id"
@@ -26855,6 +26897,17 @@
       "type": "boolean",
       "title": "Archived",
       "default": false
+     },
+     "accepts_clarification": {
+      "items": {
+       "type": "string",
+       "maxLength": 80,
+       "minLength": 1
+      },
+      "type": "array",
+      "maxItems": 8,
+      "title": "Accepts Clarification",
+      "default": []
      }
     },
     "additionalProperties": false,
@@ -31535,6 +31588,17 @@
       "type": "boolean",
       "title": "Archived",
       "default": false
+     },
+     "accepts_clarification": {
+      "items": {
+       "type": "string",
+       "maxLength": 80,
+       "minLength": 1
+      },
+      "type": "array",
+      "maxItems": 8,
+      "title": "Accepts Clarification",
+      "default": []
      },
      "revision": {
       "type": "integer",

@@ -235,3 +235,34 @@ def test_numbers_from_the_omitted_middle_of_a_long_text_are_kept():
     shown = json.loads(view.text)
     assert "7,461" not in shown["content"][0] and "7,461" in shown["numbers_in_omitted_text"]
     assert "가운데" in view.omitted
+
+
+def test_an_accepted_ask_back_is_judged_by_its_grade_alone():
+    from application.knowledge.evaluation_checks import grade_clarification
+    from core.query.spec import Clarification
+
+    asked = Answer(
+        question="매출",
+        status="needs_clarification",
+        knowledge_version=1,
+        message="어느 지역으로 볼까요?",
+        clarification=Clarification(kind="choice", term="매출", question="어느 지역으로 볼까요?"),
+    )
+    seen = []
+
+    def judge(check, question, answer):
+        seen.append(check)
+        return 0.9, "지역을 묻습니다."
+
+    grade = grade_clarification(["지역", "서비스"], "매출", asked, judge)
+    assert grade.verdict == "passed" and grade.reason == "지역을 묻습니다."
+    assert "지역, 서비스" in seen[0].value and seen[0].kind == "rubric"
+    failed = CheckResult(kind="number", required=True, verdict="failed")
+    assert overall([failed], asked.status, grade) == "passed"
+    other = grade_clarification(["기간"], "매출", asked, lambda *_: (0.1, "지역을 묻습니다."))
+    assert overall([failed], asked.status, other) == "failed"
+    unjudged = grade_clarification(["지역"], "매출", asked, None)
+    assert overall([], asked.status, unjudged) == "unverified"
+    # Only an ask-back is judged by it; an answer keeps its checks.
+    assert overall([failed], "answered", grade) == "failed"
+    assert overall([failed], "not_answerable", grade) == "failed"

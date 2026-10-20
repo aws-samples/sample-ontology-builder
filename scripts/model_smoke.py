@@ -49,6 +49,7 @@ from adapters.models.evaluation_diagnosis import ModelDiagnoses, diagnose_cases
 from adapters.models.expansion import SemanticComparison, compare_candidates
 from application.artifacts import InMemoryArtifactStore
 from application.documents.document_store import InMemoryDocumentFiles
+from application.knowledge import evaluation_checks
 from application.knowledge.evaluation_control import EvaluationControl
 from application.knowledge.evaluation_import_models import ImportSession
 from application.knowledge.evaluation_import_service import Registration
@@ -404,8 +405,9 @@ class Path:
     streaming: bool = False
 
 
-def grade_reference(client: Recorder, model: str) -> tuple[float, str]:
-    """Include the registered runner's model deadline/cancellation wrapper."""
+def _registered_grader(client: Recorder, model: str) -> evaluation_checks.Judge:
+    """The grader as a registered run calls it: through its model deadline/cancellation
+    wrapper."""
     store = InMemoryEvaluationRepository()
     run = EvaluationRun(
         id="smoke-run",
@@ -423,7 +425,12 @@ def grade_reference(client: Recorder, model: str) -> tuple[float, str]:
     claimed = store.get_run(run.project_id, run.id)
     assert claimed is not None
     control = EvaluationControl(store, claimed, lambda: 120, lambda _: True)
-    return grading.grader(control.client(lambda: client), model)(
+    return grading.grader(control.client(lambda: client), model)
+
+
+def grade_reference(client: Recorder, model: str) -> tuple[float, str]:
+    """Include the registered runner's model deadline/cancellation wrapper."""
+    return _registered_grader(client, model)(
         EvaluationCheck(kind="rubric", value="환불 요청 기한이 7일이라고 설명한다."),
         "환불은 언제까지 요청할 수 있나요?",
         Answer(
@@ -433,6 +440,27 @@ def grade_reference(client: Recorder, model: str) -> tuple[float, str]:
             message="결제 후 7일 이내에 환불을 요청할 수 있습니다.",
         ),
     )
+
+
+def grade_clarification(client: Recorder, model: str) -> tuple[float, str]:
+    """An ask-back graded against the open choices its case accepts, through the
+    registered runner's wrapper as a run grades it (evaluation_checks.grade_clarification)."""
+    asked = "어느 지역의 매출로 볼까요?"
+    grade = evaluation_checks.grade_clarification(
+        ["지역", "서비스"],
+        "매출은 얼마인가요?",
+        Answer(
+            question="매출은 얼마인가요?",
+            status="needs_clarification",
+            knowledge_version=1,
+            message=asked,
+            clarification=Clarification(kind="choice", term="매출", question=asked),
+        ),
+        _registered_grader(client, model),
+    )
+    if grade.verdict == "unverified":
+        raise AssertionError(grade.reason)
+    return grade.score or 0.0, grade.reason
 
 
 def grade_reference_briefly(client: Recorder, model: str) -> tuple[float, str]:
@@ -1197,6 +1225,12 @@ def paths(model: str) -> list[Path]:
         Path(
             "evaluation.grader",
             grade_reference,
+            tool_input(grading.Grade.model_validate, name="grade_response"),
+            retry=False,
+        ),
+        Path(
+            "evaluation.grader.clarification",
+            grade_clarification,
             tool_input(grading.Grade.model_validate, name="grade_response"),
             retry=False,
         ),

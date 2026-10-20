@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 
 import boto3
@@ -283,3 +284,65 @@ def test_appending_results_is_not_a_second_result_storage_path(repository):
     )
     repository.save_run(captured)
     assert repository.get_run("p", "run1").results == []
+
+
+def test_accepted_ask_backs_are_kept_beside_the_case_where_an_older_reader_does_not_look(
+    repository,
+):
+    """A release before accepts_clarification refuses a case field it does not know: the
+    stored case, run inputs and import draft hold it beside the case, read back whole
+    (scripts/rollback_check.py reads them with that release)."""
+    from adapters.persistence.evaluation_import_store import DynamoImportRepository
+    from application.knowledge.evaluation_import_models import (
+        DraftReference,
+        ImportDraft,
+        ImportSession,
+    )
+
+    accepting = case().model_copy(update={"accepts_clarification": ["지역", "기간"]})
+    repository.save_case(accepting, 0)
+    assert repository.case("p", accepting.id) == accepting
+    assert repository.cases("p") == [accepting]
+    assert repository.case_history("p", accepting.id) == [accepting]
+    captured = run()
+    captured.cases = [accepting]
+    repository.create_run(captured)
+    assert repository.get_run("p", captured.id).cases == [accepting]
+    if isinstance(repository, DynamoEvaluationRepository):
+        table = boto3.resource("dynamodb").Table("evaluation-tests")
+        item = table.get_item(Key={"PK": "PROJECT#p", "SK": f"EVALCASE#{accepting.id}"})["Item"]
+        assert "accepts_clarification" not in json.loads(item["case"])
+        assert item["accepts_clarification"] == ["지역", "기간"]
+        artifacts = repository._artifacts
+        inputs = json.loads(
+            artifacts.get_json(f"{repository._prefix('p', captured.id)}/inputs.json")
+        )
+        assert "accepts_clarification" not in inputs["cases"][0]
+        assert inputs["accepts_clarification"] == {accepting.id: ["지역", "기간"]}
+        imports = DynamoImportRepository("evaluation-tests", artifacts)
+        now = datetime.now(UTC)
+        session = ImportSession(
+            id="import-1",
+            project_id="p",
+            user="editor",
+            created_at=now,
+            updated_at=now,
+            drafts=[
+                ImportDraft(
+                    id="draft-1",
+                    reference=DraftReference(
+                        question="지역별 매출", accepts_clarification=["지역"]
+                    ),
+                )
+            ],
+        )
+        imports.save(session, 0)
+        read = imports.get("p", "import-1")
+        assert read.drafts[0].reference.accepts_clarification == ["지역"]
+        body = json.loads(
+            artifacts.get_json(
+                table.get_item(Key={"PK": "PROJECT#p", "SK": "EVALIMPORT#import-1"})["Item"]["body"]
+            )
+        )
+        assert "accepts_clarification" not in body["drafts"][0]["reference"]
+        assert body["drafts"][0]["accepts_clarification"] == ["지역"]
