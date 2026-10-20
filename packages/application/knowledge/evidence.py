@@ -52,6 +52,9 @@ def meanings(snapshot: KnowledgeSnapshot) -> dict[str, str]:
                 term.meaning.strip(),
                 sorted(r.model_dump_json() for r in term.refers),
                 term.default_scope,
+                # A default filter (2026-10-19) only where set: the digest of every other
+                # term is the one stored before it.
+                *(["default_filter"] if term.default_filter else []),
             ]
         )
     for concept in snapshot.concepts:
@@ -182,12 +185,14 @@ def declares(change: Change, snapshot: KnowledgeSnapshot) -> bool:
                 and sorted(r.model_dump_json() for r in term.refers)
                 == sorted(r.model_dump_json() for r in change.term.refers)
                 and term.default_scope == change.term.default_scope
+                and term.default_filter == change.term.default_filter
             )
         return (
             change.meaning is not None
             and term.meaning.strip() == change.meaning.strip()
             and (change.refers is None or term.refers == change.refers)
             and (change.default_scope is None or term.default_scope == change.default_scope)
+            and (change.default_filter is None or term.default_filter == change.default_filter)
         )
     if change.kind == "concept.add":
         return any(

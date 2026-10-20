@@ -68,7 +68,12 @@ def detail(
         for term in snapshot.terms
         if term.term in required_terms
         or named([term.term, *term.synonyms], question)
-        or (term.default_scope and any(ref.table in keep for ref in term.refers))
+        # A person's default scope or default filter holds over every question reading
+        # its tables, named or not: the model writing SQL must see the condition.
+        or (
+            (term.default_scope or term.default_filter)
+            and any(ref.table in keep for ref in term.refers)
+        )
     ]
     metrics = [
         metric for metric in snapshot.metrics if metric.table in keep and metric.status == "valid"

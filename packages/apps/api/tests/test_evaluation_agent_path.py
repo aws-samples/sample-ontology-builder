@@ -608,3 +608,46 @@ def test_the_agent_s_host_reads_a_running_question_about_once_a_second(
     assert run["status"] == "completed", run
     reads = [r for r in caplog.messages if "knoria.internal" in r and "/questions/question-" in r]
     assert 1 <= len(reads) <= 4, len(reads)
+
+
+def test_a_default_filter_note_of_the_agents_data_question_reaches_the_case_record(
+    client, as_user, app, project, agent_chat, monkeypatch
+):
+    from core.query.notes import note
+
+    unapplied = note(
+        "scope.default_filter_unapplied", term="ours", column="devices.customer", values="c-001"
+    )
+
+    def ask(self, project_id, text, snapshot, *args, **kwargs):
+        return Answer(
+            question=text,
+            status="answered",
+            engine="direct",
+            knowledge_version=snapshot.version,
+            columns=["count"],
+            rows=[["2"]],
+            notes=[unapplied],
+        )
+
+    monkeypatch.setattr(QuestionRunner, "ask", ask)
+    routed = Routed(
+        app.state.evaluation_model_client(),
+        tool("ask", {"question": "How many devices?"}),
+        text("There are 2 devices."),
+    )
+    app.state.evaluation_model_client = lambda: routed
+    run = start(
+        client,
+        as_user,
+        project,
+        [case("How many devices?", [{"kind": "number", "minimum": 2, "maximum": 2}])],
+    )
+    assert run["status"] == "completed", run
+    before = run["results"][0]["before"]
+    assert before["answer_path"] == "agent"
+    diagnostic = checked_artifact(app.state.artifacts, project, run["id"], before["diagnostic_ref"])
+    # The composed answer, graded and recorded last, carries its data question's note.
+    composed = diagnostic["answers"][-1]
+    assert composed["message"] == "There are 2 devices."
+    assert unapplied.code in [n["code"] for n in composed["notes"]]

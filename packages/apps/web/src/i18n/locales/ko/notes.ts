@@ -222,6 +222,12 @@ export default {
     partition_part:
       '{{table}}은(는) 같은 모집단을 나눈 테이블 중 하나라, 이 답은 그 일부만 셉니다. {{others}}의 행과 합쳐 세는 답이 필요합니다. 하나만 보려면 질문에 그 이름을 넣어 주세요.',
   },
+  scope: {
+    default_filter:
+      "질문이 {{column}}을(를) 말하지 않아, 기본 필터로 정해 둔 '{{term}}'({{values}})의 행만 셌습니다. 다른 값이나 전체를 보려면 질문에 넣어 주세요.",
+    default_filter_unapplied:
+      "기본 필터로 정해 둔 '{{term}}'({{column}}: {{values}})을(를) 이 답에는 걸지 못해, 다른 값의 행까지 셌을 수 있습니다.",
+  },
   figure: {
     other_definition:
       '{{metric}}({{table}})과(와) 같은 수치를 다르게 정의한 지표 {{other}}({{other_table}})도 있습니다. 측정한 날들에 둘의 값이 달랐고, 이 프로젝트가 어느 쪽을 뜻하는지는 아직 정해지지 않았습니다.',

@@ -92,6 +92,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+test('a project with no knowledge and an empty unfiltered graph opens on the start screen', async () => {
+  setup(() => read([]));
+  await screen.findByRole('button', { name: '검토할 지식 보기' });
+  expect(screen.queryByRole('combobox', { name: '출처' })).toBeNull();
+});
+
 test('empty source filter preserves controls and can return to the document map', async () => {
   setup((params) => read(params.get('origin') === 'database' ? [] : [source]));
   await screen.findByRole('button', { name: /Customer guide/ });

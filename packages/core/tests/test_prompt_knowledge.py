@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from core.knowledge.model import CodeDomain, MetricKnowledge, TermKnowledge
+from core.knowledge.model import CodeDomain, MetricKnowledge, TermKnowledge, TermRef
 from core.query.prompt_knowledge import detail, needed_tables
 from packages.core.tests.test_query_semantics import column, join, snapshot, table
 
@@ -83,3 +83,32 @@ def test_only_relevant_definitions_and_requested_codes_are_shown_but_execution_s
     assert "100" not in shown.code_domains[0].values
     assert shown._source_context["terms"][0]["available"] is False
     assert known.model_dump_json() == before and len(known.terms) == 701
+
+
+def test_a_default_filter_on_a_shown_table_stays_visible_unnamed():
+    orders = table(
+        "d.orders",
+        [column("id", "string", "identifier"), column("customer", "string", "dimension")],
+    )
+    other = table("d.other", [column("id", "string", "identifier")])
+    known = snapshot([orders, other], [])
+
+    def term(name, refers):
+        return TermKnowledge(
+            term=name,
+            meaning="",
+            refers=refers,
+            default_filter=True,
+            source="approved",
+            added_by="owner",
+            added_at=datetime.now(UTC),
+        )
+
+    known.terms = [
+        term("ours", [TermRef(table=orders.id, column="customer", values=["C1"])]),
+        term("elsewhere", [TermRef(table=other.id, column="id", values=["X"])]),
+    ]
+    shown = detail(known, [orders.id], "how many orders last week")
+    assert [t.term for t in shown.terms] == ["ours"]
+    compact = detail(known, [orders.id], "how many orders last week", compact=True)
+    assert "customer" in {c.name for c in compact.tables[0].columns}

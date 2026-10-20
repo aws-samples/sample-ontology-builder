@@ -647,6 +647,11 @@ class QuerySpec(BaseModel):
     # naming no member (alike_tables.family_choice), never by the model: its schema leaves
     # it out.
     combined: SkipJsonSchema[list[str]] = []
+    # The terms a person set as the asker's default filter (TermKnowledge.default_filter)
+    # whose condition the code added for a question naming no value of their column
+    # (정의 표 scope.default_filter, query/default_filter.py); said by a note. Never the
+    # model's: its schema leaves it out. The conditions themselves are in the spec's own.
+    defaulted: SkipJsonSchema[list[str]] = []
 
     @property
     def limit(self) -> int:
