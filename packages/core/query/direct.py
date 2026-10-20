@@ -50,6 +50,7 @@ from core.knowledge.sql import (
     with_row_rules,
 )
 from core.query.context import converse_within
+from core.query.data_availability import shown_availability
 from core.query.evaluate import NotReadOnly, read_only_tables
 from core.query.grounding import catalog_context
 from core.query.grounding import check as grounding_check
@@ -212,6 +213,7 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 "role": table.role,
                 "newest_data": table.latest_partition
                 or ({"date": table.newest_date} if table.newest_date else None),
+                **shown_availability(snapshot, table.id),
                 "columns": [
                     {
                         "name": c.name,
@@ -523,6 +525,9 @@ def answer_directly(
     periods: tuple[StatedPeriod, ...] = (),
 ) -> PathAnswer:
     """SQL the model writes, run once and, when it fails, written again once."""
+    from core.query.data_availability import DataUnavailable, ensure_sql_available
+    from core.query.row_policy import protect_row_policies
+
     known = physical_ids(snapshot)
     if missing := grounding_check(snapshot, question):
         return PathAnswer(status="not_answerable", message=f"[{missing.code}] {missing.message}")
@@ -565,6 +570,8 @@ def answer_directly(
             tables = read_only_tables(sql)
             if any(t.lower() not in known for t in tables):
                 raise StopIteration("Unknown or ambiguous physical table")
+            sql = protect_row_policies(snapshot, sql)
+            tables = read_only_tables(sql)
             logical = {known[t.lower()] for t in tables}
             if missing := grounding_check(snapshot, question, logical):
                 return PathAnswer(
@@ -573,7 +580,10 @@ def answer_directly(
                     tokens=tokens,
                 )
             base = next(known[t.lower()] for t in sorted(tables) if t.lower() in known)
+            ensure_sql_available(snapshot, sql)
             found = run_sql(base, sql)
+        except DataUnavailable as error:
+            return PathAnswer(status="not_answerable", message=str(error), tokens=tokens)
         except (NotReadOnly, StopIteration) as error:
             last_error = f"읽기 전용 SELECT 한 문장이 아니거나 아는 테이블이 없습니다: {error}"
         except QueryFailed as error:

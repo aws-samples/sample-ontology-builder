@@ -10300,6 +10300,16 @@ export interface components {
              */
             table: string;
             /**
+             * Before Table
+             * @default
+             */
+            before_table: string;
+            /**
+             * After Table
+             * @default
+             */
+            after_table: string;
+            /**
              * Error
              * @default
              */

@@ -200,7 +200,11 @@ def measure(
         log.error("steward: the plan's mistake on a measurement: %s", error)
         return Check(label=label, error=f"[{error.code}] {error.text}")
     try:
-        result = run_sql(compiled.base_table, compiled.sql)
+        from core.query.row_policy import certified_sql
+
+        result = run_sql(
+            compiled.base_table, certified_sql(snapshot, compiled.sql, compiled.base_table)
+        )
     except QueryFailed as error:
         return Check(label=label, sql=compiled.sql, error=str(error))
     own, _ = answer_rows(compiled, result.rows)

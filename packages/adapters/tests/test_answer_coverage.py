@@ -60,6 +60,21 @@ def test_only_procedures_mixed_requests_and_incomplete_calculations_need_the_che
     assert needed(mixed)
 
 
+@pytest.mark.parametrize(
+    "question",
+    [
+        "장비를 연결하기 위해 필요한 준비 사항을 문서에서 찾아줘",
+        "등록의 필수 요건을 알려줘",
+        "사전조건과 준비 사항은?",
+        "What prerequisites are needed before registering a device?",
+        "Find the requirements for device registration",
+        "登録の前提条件と準備は?",
+    ],
+)
+def test_prerequisites_and_preparation_are_checked(question):
+    assert needed(turn(question))
+
+
 def test_a_failed_second_request_is_still_unfinished_without_a_created_question_id():
     asked = turn("Give me the active and inactive device counts")
     asked.calls = [

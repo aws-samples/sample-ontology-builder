@@ -4,12 +4,28 @@ from collections import defaultdict, deque
 from collections.abc import Iterable
 
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
+from core.knowledge.sql import row_rules, with_row_rules
 from core.query.grounding import requirements
 from core.query.linking import Bm25, restricted, said, tokens
 
 
 def named(words: Iterable[str], question: str) -> bool:
     return any(said(word, question.casefold()) for word in words if word.strip())
+
+
+def rule_tables(snapshot: KnowledgeSnapshot, seeds: Iterable[str]) -> set[str]:
+    """Mandatory visible policy dependencies are never optional retrieval neighbours."""
+    known = {table.id: table for table in snapshot.tables}
+    selected = set(seeds) & known.keys()
+    pending = list(selected)
+    while pending:
+        rules = row_rules(snapshot, known[pending.pop()])
+        for rule in rules.inherited:
+            for table in (*rule.read, *rule.marks, rule.parent):
+                if table.id in known and table.id not in selected:
+                    selected.add(table.id)
+                    pending.append(table.id)
+    return selected
 
 
 def needed_tables(snapshot: KnowledgeSnapshot, seeds: Iterable[str], question: str) -> set[str]:
@@ -37,14 +53,15 @@ def needed_tables(snapshot: KnowledgeSnapshot, seeds: Iterable[str], question: s
             for neighbour in sorted(graph[node] - visited):
                 visited.add(neighbour)
                 queue.append((neighbour, (*path, neighbour)))
-    return selected
+    return rule_tables(with_row_rules(snapshot), selected)
 
 
 def detail(
     snapshot: KnowledgeSnapshot, tables: Iterable[str], question: str, *, compact: bool = False
 ) -> KnowledgeSnapshot:
     """Keep relevant definitions, category values and source requirements with schemas."""
-    keep = set(tables)
+    snapshot = with_row_rules(snapshot)
+    keep = rule_tables(snapshot, tables)
     required_terms = {term["term"] for term in requirements(snapshot, question)}
     terms = [
         term
@@ -84,6 +101,7 @@ def detail(
                 selected_metrics.add(dependency)
                 pending.append(dependency)
                 keep.add(by_id[dependency].table)
+    keep = rule_tables(snapshot, keep)
     shown = restricted(snapshot, keep)
     shown.terms = sorted(terms, key=lambda term: term.term)
     shown.metrics = sorted((by_id[id] for id in selected_metrics), key=lambda metric: metric.id)
@@ -95,6 +113,32 @@ def detail(
     ]
     fields: dict[str, set[str]] = defaultdict(set)
     values: dict[str, set[str]] = defaultdict(set)
+    for table in shown.tables:
+        rules = row_rules(snapshot, table)
+        for column, hidden in rules.own:
+            if not hidden:
+                fields[table.id].add(column.name)
+                if column.excludes_rows_when is not None:
+                    values[f"{table.id}.{column.name}"].add(column.excludes_rows_when)
+        for rule in rules.inherited:
+            if rule.hidden:
+                continue
+            for join in (*rule.joins, *rule.partners):
+                for child, parent in join.pairs:
+                    fields[join.child_table].add(child)
+                    fields[join.parent_table].add(parent)
+                for column_name, value in join.parent_conditions:
+                    fields[join.parent_table].add(column_name)
+                    values[f"{join.parent_table}.{column_name}"].add(value)
+                if join.aligned_on:
+                    fields[join.child_table].add(join.aligned_on[0])
+                    fields[join.parent_table].add(join.aligned_on[1])
+            for marked in rule.marks:
+                fields[marked.id].update(marked.key_columns)
+                for column in marked.columns:
+                    if column.excludes_rows_when is not None:
+                        fields[marked.id].add(column.name)
+                        values[f"{marked.id}.{column.name}"].add(column.excludes_rows_when)
     for metric in shown.metrics:
         fields[metric.table].update(c for c in (metric.target_column, metric.time_column) if c)
         for condition in metric.filters:

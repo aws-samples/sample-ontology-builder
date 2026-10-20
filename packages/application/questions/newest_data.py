@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from functools import cache
 from typing import Any
+from typing import cast as typed_cast
 
 from sqlglot import exp
 
@@ -20,7 +21,7 @@ from application.analysis.analysis_store import profile_path
 from application.knowledge.knowledge_store import version_prefix
 from application.questions import local_time
 from application.questions.local_time import LOCAL_ZONE
-from application.questions.pins import Pins, TablePin
+from application.questions.pins import Availability, Pins, TablePin
 from application.questions.scoped_sql import ScopedSql
 from core.analysis.athena import every_row
 from core.analysis.profile import TEMPORAL_PARTITION
@@ -168,6 +169,7 @@ def _measured_as_of(
     on the requested day by clamping a later one.
     """
     tables = []
+    availability = {}
     for table in snapshot.tables:
         entry = newest.get(table.id, {})
         keys = _dated_keys(table)
@@ -191,10 +193,22 @@ def _measured_as_of(
                     latest.update(zip(keys, found, strict=True))
             if value := entry.get("date"):
                 newest_date = value if _not_after(value, day) else None
+        dated_partition = bool(_partition(latest, keys, day))
+        if measured and keys:
+            state = "known" if dated_partition else "empty"
+        elif measured and "scanned_bytes" in entry:
+            state = "known" if newest_date else "empty"
+        elif dated_partition or newest_date or not table.temporal_partition_keys:
+            state = "known"
+        else:
+            state = "unknown"
+        availability[table.id] = {"state": state, "as_of": day.isoformat()}
         tables.append(
             table.model_copy(update={"latest_partition": latest, "newest_date": newest_date})
         )
-    return snapshot.model_copy(update={"tables": tables})
+    result = snapshot.model_copy(update={"tables": tables})
+    result._data_availability = availability
+    return result
 
 
 def _dated_keys(table: TableKnowledge) -> list[str]:
@@ -286,10 +300,19 @@ class NewestData(ScopedSql):
             today=today or local_time.now().astimezone(LOCAL_ZONE).date(),
             tables={
                 t.id: TablePin(
-                    latest_partition=t.latest_partition,
+                    latest_partition=(
+                        None
+                        if seen._data_availability.get(t.id, {}).get("state")
+                        in {"empty", "unknown"}
+                        else t.latest_partition
+                    ),
                     newest_date=t.newest_date,
                     too_large=newest.get(t.id, {}).get("too_large"),
                     unsized=bool(newest.get(t.id, {}).get("unsized")),
+                    availability=typed_cast(
+                        Availability, seen._data_availability.get(t.id, {}).get("state", "unknown")
+                    ),
+                    availability_as_of=frozen_day,
                 )
                 for t in seen.tables
             },
@@ -525,7 +548,7 @@ class NewestData(ScopedSql):
                 .where(exp.LTE(this=day.copy(), expression=cast(string(today.isoformat()), "DATE")))
             )
             try:
-                result = run(table.id, sql)
+                result = run(table.id, sql, measure_data_clock=True)
             except Exception as error:
                 log.warning("newest day of %s not measured: %s", table.id, error)
                 return {"failed": True}

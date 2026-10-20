@@ -32,7 +32,11 @@ class Coverage(BaseModel):
 def needed(turn: Any) -> bool:
     question = turn.question.casefold()
     procedure = re.search(
-        r"절차|방법|단계|procedure|steps|how (?:do|does|can|to)|手順|方法", question
+        r"절차|방법|단계|사전\s*조건|준비(?:\s*해야|\s*사항|\s*요건|\s*조건)?|"
+        r"필수\s*(?:조건|요건)|선행\s*조건|prerequisite|precondition|"
+        r"prepar(?:e|ation)|requirements?\s+(?:before|for)|"
+        r"procedure|steps|how (?:do|does|can|to)|手順|方法|前提条件|事前|準備",
+        question,
     )
     explanation = re.search(r"의미|설명|뜻|explain|meaning|definition|意味|説明", question)
     calculations = [

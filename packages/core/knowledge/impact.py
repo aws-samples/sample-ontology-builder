@@ -156,6 +156,8 @@ class Reread(BaseModel):
     after_sql: str = ""
     # Where both read: the source that runs them.
     table: str = ""
+    before_table: str = ""
+    after_table: str = ""
     error: str = ""
 
 
@@ -217,6 +219,8 @@ def reread(
                 how=how,
                 before_sql=old_sql,
                 after_sql=new_sql,
+                before_table=old_table,
+                after_table=new_table,
                 table=new_table or old_table,
                 error=new_error or old_error,
             )

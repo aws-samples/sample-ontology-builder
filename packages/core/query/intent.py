@@ -19,6 +19,7 @@ from core.knowledge.semantics import (
     shows_dynamics,
 )
 from core.query.context import converse_within
+from core.query.data_availability import shown_availability
 from core.query.grounding import catalog_context
 from core.query.spec import QuerySpec
 from core.query.trim import Fitted, fit
@@ -359,6 +360,7 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
                 "grain": table.grain,
                 "newest_data": table.latest_partition
                 or ({"date": table.newest_date} if table.newest_date else None),
+                **shown_availability(snapshot, table.id),
                 "columns": columns,
             }
         )
