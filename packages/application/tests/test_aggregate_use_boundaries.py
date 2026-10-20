@@ -308,17 +308,39 @@ def test_union_sort_consumes_window_outputs_before_mapping_branch_names(
     _assert_window_answer(sql, expected, monkeypatch)
 
 
-def test_inner_window_requirements_do_not_erase_outer_aggregate_exclusions():
+@pytest.mark.parametrize("threshold", [0, 500])
+@pytest.mark.parametrize("aggregate", ["MAX(uid)", "COUNT(uid)"])
+@pytest.mark.parametrize("prefiltered", ["none", "where", "derived"])
+def test_outer_row_exclusions_cannot_be_pushed_before_the_inner_window(
+    threshold, aggregate, prefiltered, monkeypatch
+):
     from test_query_semantics import column
 
     known = sales_knowledge()
     known.table("d.users").columns.append(
         column("test", "string", "code", excludes_rows_when="Y", exclusion_scope="row")
     )
-    sql = (
+    users, sales = "d.users", "d.sales"
+    if prefiltered == "derived":
+        # Also reject previously rewritten SQL containing protected scan views.
+        users = "(SELECT * FROM d.users WHERE test IS NULL OR test <> 'Y')"
+        sales = "(SELECT * FROM d.sales WHERE cancel IS NULL OR cancel <> 'Y')"
+    inputs = (
         "WITH totals AS (SELECT u.uid, SUM(s.amount) OVER() AS total "
-        "FROM d.users u JOIN d.sales s ON s.uid=u.uid) "
-        "SELECT MAX(uid) FROM totals WHERE total > 0"
+        f"FROM {users} u JOIN {sales} s ON s.uid=u.uid"
+    )
+    if prefiltered == "where":
+        # Finding both predicates in the scan does not prove correct staging.
+        inputs += (
+            " WHERE (u.test IS NULL OR u.test <> 'Y') AND (s.cancel IS NULL OR s.cancel <> 'Y')"
+        )
+    sql = f"{inputs}) SELECT {aggregate} FROM totals WHERE total > {threshold}"
+    staged = (
+        "WITH totals AS (SELECT u.uid, u.test, SUM(s.amount) OVER() AS total "
+        "FROM d.users u JOIN (SELECT * FROM d.sales "
+        "WHERE cancel IS NULL OR cancel <> 'Y') s ON s.uid=u.uid) "
+        f"SELECT {aggregate}, MAX(total) FROM totals WHERE total > {threshold} "
+        "AND (test IS NULL OR test <> 'Y')"
     )
     with loaded(
         known,
@@ -327,12 +349,27 @@ def test_inner_window_requirements_do_not_erase_outer_aggregate_exclusions():
             "d.sales": [("a", 10, "N"), ("b", 1000, "N"), ("c", 1000, "Y")],
         },
     ) as db:
+        assert db.execute(staged).fetchall() == [("a" if aggregate.startswith("MAX") else 1, 1010)]
         calls = []
         run = ScopedSql.sql_runner(runner_for({"s": db}, calls), "p", known)
-        with pytest.raises(Refused):
+        with pytest.raises(Refused, match=r"rows\.policy_context"):
             run("d.sales", sql)
-        protected = protect_row_policies(known, sql)
-        assert run("d.sales", protected).rows == [["a"]]
+        with pytest.raises(Refused, match=r"rows\.policy_context"):
+            protect_row_policies(known, sql)
+        monkeypatch.setattr(
+            direct,
+            "write_sql",
+            lambda *a, **k: (direct.WrittenSql(answerable=True, sql=sql), {}),
+        )
+        result = direct.answer_directly(
+            "매출 합계 조건을 충족하는 사용자",
+            known,
+            client=None,
+            model_id="fake",
+            run_sql=run,
+            today=date(2026, 9, 1),
+        )
+        assert result.status != "answered" and not calls
 
 
 def _assert_window_answer(sql, expected, monkeypatch):

@@ -215,9 +215,17 @@ def _scan_roles(tree: exp.Expr) -> tuple[dict[int, set[bool]], set[int], set[int
         if aggregates:
             local, ambiguous, incompatible = _aggregate_roles(scope, aggregates)
             if assigned is not None and not reducing:
-                # A window consumes input rows without replacing the outer
-                # aggregate's population. Keep both measured-role requirements;
-                # lookup-only is valid only when neither consumer measures it.
+                # An outer row exclusion cannot be pushed into a window that
+                # uses this table only as a lookup: that changes the window's
+                # population. _missing refuses affected row-scoped policies,
+                # even if the SQL already contains their predicates.
+                conflicts.update(
+                    table
+                    for table, lookup_only in assigned.items()
+                    if not lookup_only and local.get(table) is True
+                )
+                # Inner measured inputs still need their exclusions. Adding
+                # those is safe when the outer consumer only looks them up.
                 assigned = {
                     table: assigned.get(table, True) and local.get(table, True)
                     for table in assigned.keys() | local.keys()
