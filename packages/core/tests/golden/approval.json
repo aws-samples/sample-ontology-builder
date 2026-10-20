@@ -37849,7 +37849,17 @@
     "rewrite": true
    },
    "expect": {
-    "head": [],
+    "head": [
+     {
+      "code": "period.no_data_before",
+      "params": {
+       "earliest": "2026-02-10",
+       "start": "2026-01-01",
+       "end": "2026-01-31"
+      },
+      "text": "요청 기간(2026-01-01~2026-01-31)에는 데이터가 없습니다. 데이터는 2026-02-10부터 있습니다."
+     }
+    ],
     "notes": [
      {
       "code": "empty.before_earliest",
