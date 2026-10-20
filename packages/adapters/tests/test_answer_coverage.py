@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from adapters.models.answer_coverage import needed, review_coverage
+from application.questions.agent_words import untrusted
 
 
 def turn(question="How do I register a reseller?"):
@@ -19,10 +20,11 @@ def turn(question="How do I register a reseller?"):
 
 
 class Client:
-    def __init__(self, status="missing", refs=None):
+    def __init__(self, status="missing", refs=None, items=None):
         self.calls = []
         self.status = status
         self.refs = ["policy"] if refs is None else refs
+        self.items = items
 
     def converse(self, **request):
         self.calls.append(request)
@@ -34,8 +36,10 @@ class Client:
                         {
                             "toolUse": {
                                 "input": {
-                                    "requirements": [
+                                    "requirements": self.items
+                                    or [
                                         {
+                                            "asked": "register a reseller",
                                             "requested": "Register the reseller",
                                             "kind": "procedure",
                                             "status": self.status,
@@ -96,3 +100,45 @@ def test_related_procedures_are_not_complete_and_uncited_claims_remain_unverifie
     )
     with pytest.raises(ValueError, match="unknown reference"):
         review_coverage(Client("complete", ["not-read"]), "model", turn(), metered=False)
+
+
+def item(asked, status, requested=None):
+    return {
+        "asked": asked,
+        "requested": requested or asked,
+        "kind": "scope",
+        "status": status,
+        "references": ["policy"],
+    }
+
+
+def test_only_the_persons_requests_are_covered_never_the_answers_own_caveats():
+    """The answer said what it assumed and suggested a narrower follow-up. The judge
+    listed confirming that assumption as a request: it is not the person's, so it is
+    dropped, and the answer is complete on what they asked."""
+    asked = turn("How many devices failed for the blue account?")
+    caveat = item("the blue account is customer 1", "uncertain", "Confirm the account mapping")
+    client = Client(
+        items=[item("How many devices failed for the blue account", "complete"), caveat]
+    )
+    result = review_coverage(client, "model", asked, metered=False)
+    assert result["state"] == "complete"
+    assert [r["asked"] for r in result["requirements"]] == [
+        "How many devices failed for the blue account"
+    ]
+    # Quoted with other spacing, case or punctuation, a request is still the person's.
+    loose = Client(items=[item("devices  FAILED, for the blue account", "missing")])
+    assert review_coverage(loose, "model", asked, metered=False)["state"] == "partial"
+    # Nothing quoted from the question: no judgement rather than an invented gap.
+    invented = Client(items=[caveat])
+    assert "state" not in review_coverage(invented, "model", asked, metered=False)
+    assert "never requirements" in str(client.calls[0]["system"])
+
+
+def test_a_reply_to_an_ask_back_is_the_persons_words_too():
+    asked = turn("How many devices failed?")
+    choice = {"original_question": "How many devices failed?", "asked": "Which region?"}
+    choice["user_clarification"] = {"label": "Northern region", "description": "the north"}
+    asked.messages = [{"role": "user", "content": [{"text": untrusted(choice)}]}]
+    client = Client(items=[item("Northern region", "missing")])
+    assert review_coverage(client, "model", asked, metered=False)["state"] == "partial"
