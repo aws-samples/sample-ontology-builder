@@ -29,6 +29,37 @@ const summary = (i: number, patch: Record<string, unknown> = {}) => ({
   ...patch,
 });
 
+const answer = {
+  status: 'answered',
+  verdict: 'passed',
+  passed_by: 'answer',
+  clarification: null,
+  diagnostic_ref: '',
+  engine: 'agent',
+  message: '채널별 결제 사용자 수는 웹 120, 앱 340, 매장 45입니다.',
+  sql: '',
+  row_lower_bound: 1,
+  truncated: false,
+  elapsed_ms: 1800,
+  billed_bytes: 0,
+  reference_bytes: 0,
+  turns: 1,
+  error: '',
+  result_digest: '',
+  evidence_mode: 'base',
+  answer_path: 'agent',
+  documents: [],
+  columns: [],
+  rows: [],
+  checks: [],
+};
+const results = Array.from({ length: 12 }, (_, i) => ({
+  case_id: `case-${i}`,
+  title: `지난주 채널별 결제 사용자 수 ${i}`,
+  revision: 1,
+  before: answer,
+}));
+
 for (const width of [1440, 390]) {
   test(`runs list newest first, the newest open beside or below it at ${width}px`, async ({
     page,
@@ -56,8 +87,8 @@ for (const width of [1440, 390]) {
           json: {
             ...sum,
             summary: sum,
-            cases: [],
-            results: [],
+            cases: results.map((r) => ({ id: r.case_id, title: r.title, question: r.title })),
+            results,
             today: '2026-10-20',
             matched: 0,
           },
@@ -91,6 +122,31 @@ for (const width of [1440, 390]) {
       const content = dialog.locator('.evaluation-tab-content');
       expect(await content.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
       await page.screenshot({ path: `../../../docs/local/ui-review/evaluation-runs-${width}.png` });
+
+      if (width >= 1000) {
+        // Wide: the two panes scroll apart; reading a long run leaves the list in place.
+        const pane = dialog.locator('.evaluation-run-detail');
+        await expect(detail.getByText(results[11].title)).toBeAttached();
+        const before = await list.evaluate((el) => ({
+          top: el.scrollTop,
+          y: el.getBoundingClientRect().y,
+        }));
+        expect(await pane.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+        await pane.hover();
+        await page.mouse.wheel(0, 1500);
+        await expect.poll(() => pane.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+        expect(
+          await list.evaluate((el) => ({ top: el.scrollTop, y: el.getBoundingClientRect().y })),
+        ).toEqual(before);
+        expect(await content.evaluate((el) => el.scrollTop)).toBe(0);
+        await page.screenshot({
+          path: `../../../docs/local/ui-review/evaluation-runs-${width}-scrolled.png`,
+        });
+        // Another run opens at its top.
+        await rows.nth(2).getByRole('button').click();
+        await expect(detail.getByText(results[0].title)).toBeVisible();
+        expect(await pane.evaluate((el) => el.scrollTop)).toBe(0);
+      }
 
       // Another run opens in the same place; the pager reaches the oldest.
       await rows.nth(1).getByRole('button').click();

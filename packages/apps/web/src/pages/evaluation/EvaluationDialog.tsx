@@ -1,11 +1,10 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, FlaskConical, ListChecks, Plus, Search } from 'lucide-react';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { LoadError } from '../../components/LoadError';
-import { LoaderMark } from '../../components/LoaderMark';
 import {
   evaluationKeys,
   evaluationsApi,
@@ -23,6 +22,7 @@ import { keys } from '../../lib/query-keys';
 import { useRealtimeQuery } from '../../lib/useRealtime';
 import { liveInterval } from '../../lib/realtime';
 import { EvaluationLaunch, launchDefaults } from './EvaluationLaunch';
+import { EvaluationLoading } from './EvaluationLoading';
 import { EvaluationPager } from './EvaluationPager';
 import { EvaluationResults } from './EvaluationResults';
 import { EvaluationRunList, newestFirst } from './EvaluationRunList';
@@ -31,16 +31,6 @@ import { ReferenceCaseList } from './ReferenceCaseList';
 import './evaluation.css';
 
 const EvaluationRegistration = lazy(() => import('./EvaluationRegistration'));
-
-function EvaluationLoading() {
-  const { t } = useTranslation();
-  return (
-    <div className="evaluation-loading" role="status">
-      <LoaderMark />
-      <span>{t('loading')}</span>
-    </div>
-  );
-}
 
 export type EvaluationContext = {
   projectId: string;
@@ -181,6 +171,11 @@ function EvaluationWorkspace({
   const chosen = [...selected.values()];
   // The run shown beside the list: the one picked, else the newest.
   const openRun = runId ?? newestFirst(runs.data?.runs ?? [])[0]?.id ?? null;
+  // Another run starts at the top of its own pane, not where the last one was read.
+  const detail = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (detail.current) detail.current.scrollTop = 0;
+  }, [openRun]);
   const page = cursors.length;
   const next = cases.data?.next;
   // The total counts every case, so the page count is an estimate until the last page.
@@ -425,7 +420,7 @@ function EvaluationWorkspace({
         {tab === 'runs' && (
           <>
             {runs.isError && <LoadError error={runs.error} onRetry={() => void runs.refetch()} />}
-            {runs.isPending && <EvaluationLoading />}
+            {runs.isPending && !openRun && <EvaluationLoading />}
             {!runs.isPending && !runs.data?.runs.length && !runs.isError && !openRun && (
               <section className="evaluation-empty-state">
                 <div className="evaluation-empty-mark">
@@ -436,25 +431,31 @@ function EvaluationWorkspace({
             )}
             {openRun && (
               <div className="evaluation-runs">
-                <EvaluationRunList
-                  runs={runs.data?.runs ?? []}
-                  current={openRun}
-                  onOpen={setRunId}
-                />
-                <EvaluationResults
-                  key={openRun}
-                  projectId={projectId}
-                  runId={openRun}
-                  models={options.data?.models}
-                  canEdit={canEdit}
-                  onReference={(id) => {
-                    void evaluationsApi.case(projectId, id).then((value) => {
-                      setEditor(value);
-                      setTab('cases');
-                    });
-                  }}
-                  onRun={setRunId}
-                />
+                {runs.isPending ? (
+                  <EvaluationLoading label={t('runList')} />
+                ) : (
+                  <EvaluationRunList
+                    runs={runs.data?.runs ?? []}
+                    current={openRun}
+                    onOpen={setRunId}
+                  />
+                )}
+                <div className="evaluation-run-detail" ref={detail}>
+                  <EvaluationResults
+                    key={openRun}
+                    projectId={projectId}
+                    runId={openRun}
+                    models={options.data?.models}
+                    canEdit={canEdit}
+                    onReference={(id) => {
+                      void evaluationsApi.case(projectId, id).then((value) => {
+                        setEditor(value);
+                        setTab('cases');
+                      });
+                    }}
+                    onRun={setRunId}
+                  />
+                </div>
               </div>
             )}
           </>

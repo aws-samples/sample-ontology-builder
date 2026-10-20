@@ -280,14 +280,31 @@
 .evaluation-runs > * {
   min-width: 0;
 }
-.evaluation-runs > .evaluation-results > header {
+.evaluation-run-detail > .evaluation-results > header {
   margin-top: 0;
 }
+/* Wide: the run list and the open run scroll on their own, each the dialog's height,
+   so reading a long run never carries the list and its pager away. Narrow: one scroll. */
 @media (min-width: 1000px) {
+  .evaluation-tab-content[data-tab='runs']:has(> .evaluation-runs) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    scrollbar-gutter: auto;
+  }
   .evaluation-runs {
+    flex: 1;
+    min-height: 0;
     grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
-    align-items: start;
-    gap: 28px;
+    grid-template-rows: minmax(0, 1fr);
+    gap: 24px;
+  }
+  .evaluation-runs > * {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    /* Room for focus rings and the pane's own scrollbar. */
+    padding: 4px 8px 12px 4px;
   }
 }
 .evaluation-run-list > ul {
