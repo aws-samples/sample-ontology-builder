@@ -180,6 +180,7 @@ def _snapshot() -> Any:
         KnowledgeSnapshot,
         MetricComputation,
         MetricKnowledge,
+        NameCollision,
         PartitionLag,
         SharedAxis,
         TableKnowledge,
@@ -334,6 +335,9 @@ def _snapshot() -> Any:
                 coverage=0.98,
                 # Known to a newer tree only, dropped by one that does not know it.
                 parent_unique=True,
+                # Known to a newer tree only (2026-10-21): the share of a default filter's
+                # scope the join meets (knowledge/scope_coverage.py).
+                scope_coverage={"game.users.country=KR": 0.0},
             ),
             JoinKnowledge(
                 id="daily_users_users",
@@ -420,6 +424,11 @@ def _snapshot() -> Any:
                 target_column="user_id",
                 time_column="paid_at",
             ),
+        ],
+        # Known to a newer tree only (2026-10-21): a word naming metrics defined apart
+        # (knowledge/name_collisions.py).
+        name_collisions=[
+            NameCollision(word="결제", metrics=["game.payments.payers", "game.payments.revenue"])
         ],
         terms=[
             TermKnowledge(
