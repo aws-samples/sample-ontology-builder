@@ -229,6 +229,7 @@ Review each changed case, its inputs and the actual calculation before using `--
 | period.late_rows | b256c7339606a074 |
 | period.latest | 4c40992ad2214ebd |
 | period.no_data | 0925fee2ef524b9f |
+| period.no_data_before | 392a6b7eeee8af19 |
 | period.on | 0770e7442b4bdbeb |
 | period.range | 0770e7442b4bdbeb |
 | period.read_back | d7247ec4ad2c12b5 |
@@ -393,3 +394,11 @@ rule, their gains and uses as rows of one change table), read against the defini
   of its own (aos, a platform no one paid on), over the 1단계 payments: its rows are the
   payers either counts, said `over.population_any` ("…중 하나라도 있는…") where one figure
   says `over.population`; was plan.unplanned.
+
+## Re-recorded for a period wholly before the data (period.no_data_before)
+
+- 392a6b7eeee8af19: a sum over January of a table whose data begins 2026-02-10. The
+  coverage rule read only the newest day; the head now says no data for the period
+  (`period.no_data_before`, earliest 2026-02-10). A total keeps its blank-value note
+  (`empty.before_earliest`) as a total after the newest day keeps both. Explain and SQL
+  unchanged.
