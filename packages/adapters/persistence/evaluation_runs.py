@@ -13,10 +13,13 @@ from botocore.exceptions import ClientError
 
 from application.artifacts import ArtifactStore
 from application.knowledge.evaluation_models import (
+    ACCEPTS_CLARIFICATION,
     CaseProgress,
     EvaluationRun,
     EvaluationSummary,
     ReferenceResult,
+    put_back,
+    set_apart,
     summary,
 )
 from application.knowledge.evaluation_store import (
@@ -27,6 +30,25 @@ from application.knowledge.evaluation_store import (
     reviewed,
 )
 from core.knowledge.model import STORED
+
+
+def _inputs(run: EvaluationRun) -> str:
+    """A run's inputs as kept: the ask-backs each case accepts beside the cases, by case
+    ID (ACCEPTS_CLARIFICATION), where a release before them does not look."""
+    inputs = json.loads(run.model_dump_json())
+    accepts = {c["id"]: a for c in inputs["cases"] if (a := set_apart(c))}
+    if accepts:
+        inputs[ACCEPTS_CLARIFICATION] = accepts
+    return json.dumps(inputs, ensure_ascii=False, separators=(",", ":"))
+
+
+def _read_inputs(text: str) -> dict[str, Any]:
+    inputs = json.loads(text)
+    accepts = inputs.pop(ACCEPTS_CLARIFICATION, None) or {}
+    for case in inputs["cases"]:
+        put_back(case, accepts.get(case["id"]))
+    return cast(dict[str, Any], inputs)
+
 
 RUNS_AS = {"EvaluationRunStorage": ("api", "worker")}
 
@@ -124,7 +146,7 @@ class EvaluationRunStorage:
         # Inputs are never rewritten when another case finishes.
         path = f"{self._prefix(run.project_id, run.id)}/inputs.json"
         run.lease_until = datetime.now(UTC) + timedelta(seconds=LEASE_SECONDS)
-        self._artifacts.put_json(path, run.model_dump_json())
+        self._artifacts.put_json(path, _inputs(run))
         try:
             self._transaction(
                 [
@@ -154,7 +176,7 @@ class EvaluationRunStorage:
             raise EvaluationConflict("이 프로젝트에서 이미 평가가 실행 중입니다.") from error
 
     def _read_run(self, project_id: str, run_id: str, item: dict[str, Any]) -> EvaluationRun:
-        inputs = json.loads(self._artifacts.get_json(item["inputs"]))
+        inputs = _read_inputs(self._artifacts.get_json(item["inputs"]))
         inputs.update(json.loads(item["metadata"]))
         for name in (
             "status",

@@ -190,7 +190,60 @@ def grader_view(answer: Answer, focus: str = "") -> GraderView:
     return GraderView(text, omitted)
 
 
-def overall(results: list[CheckResult], status: str = "answered") -> Verdict:
+# An ask-back passes on this grade of its asking about a named open choice.
+CLARIFICATION_THRESHOLD = 0.5
+
+
+def clarification_criterion(choices: list[str]) -> EvaluationCheck:
+    """What the grader is asked of an ask-back, as a rubric criterion: whether it asks
+    the person to choose among the open choices its case names."""
+    return EvaluationCheck(
+        kind="rubric",
+        value=(
+            "응답은 답 대신 사람에게 되묻는 질문이다. 그 질문이 다음 중 하나를 고르거나 "
+            f"정해 달라고 묻는지 판정한다: {', '.join(choices)}. 하나라도 묻는다면 1점, "
+            "이 중 어느 것도 묻지 않고 다른 것을 묻는다면 0점이다."
+        ),
+        threshold=CLARIFICATION_THRESHOLD,
+        required=False,
+    )
+
+
+def grade_clarification(
+    choices: list[str], question: str, answer: Answer, judge: Judge | None
+) -> CheckResult:
+    """An ask-back graded by whether it asks about one of `choices`; unverified when no
+    grader is connected or it gives no grade."""
+    criterion = clarification_criterion(choices)
+    try:
+        if judge is None:
+            raise ValueError("이 실행에는 되묻기를 판정할 모델이 연결되지 않았습니다.")
+        score, reason = judge(criterion, question, answer)
+        if not 0 <= score <= 1:
+            raise ValueError("평가 모델이 유효한 점수를 반환하지 않았습니다.")
+    except Exception as error:
+        return CheckResult(
+            kind="rubric",
+            required=True,
+            verdict="unverified",
+            reason=f"{type(error).__name__}: {error}"[:500],
+        )
+    return CheckResult(
+        kind="rubric",
+        required=True,
+        verdict="passed" if score >= CLARIFICATION_THRESHOLD else "failed",
+        reason=reason,
+        score=score,
+    )
+
+
+def overall(
+    results: list[CheckResult], status: str = "answered", clarification: CheckResult | None = None
+) -> Verdict:
+    """A case's verdict. An ask-back its case accepts (`clarification`, its grade) is
+    judged by that grade alone; any other response by its required checks."""
+    if clarification is not None and status == "needs_clarification":
+        return clarification.verdict
     required = [c for c in results if c.required]
     if status != "answered" and not any(
         c.kind == "status" and c.verdict == "passed" for c in required

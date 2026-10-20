@@ -1,15 +1,40 @@
 """Versioned reference cases; registry limits are reserved in the same transaction."""
 
+import json
 from typing import Any
 
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from adapters.persistence.evaluation_runs import EvaluationRunStorage
-from application.knowledge.evaluation_models import CASE_LIMIT, PAGE_SIZE, ReferenceCase
+from application.knowledge.evaluation_models import (
+    ACCEPTS_CLARIFICATION,
+    CASE_LIMIT,
+    PAGE_SIZE,
+    ReferenceCase,
+    put_back,
+    set_apart,
+)
 from application.knowledge.evaluation_store import EvaluationConflict, matches
 
 RUNS_AS = {"DynamoEvaluationRepository": ("api", "worker")}
+
+
+def _case(item: dict[str, Any]) -> ReferenceCase:
+    """A stored case, with the ask-backs it accepts kept beside it (ACCEPTS_CLARIFICATION)."""
+    return ReferenceCase.model_validate(
+        put_back(json.loads(item["case"]), item.get(ACCEPTS_CLARIFICATION))
+    )
+
+
+def _record(case: ReferenceCase) -> dict[str, Any]:
+    body = case.model_dump(mode="json")
+    accepts = set_apart(body)
+    record: dict[str, Any] = {
+        "case": json.dumps(body, ensure_ascii=False, separators=(",", ":")),
+        "revision": case.revision,
+    }
+    return record | ({ACCEPTS_CLARIFICATION: accepts} if accepts else {})
 
 
 class DynamoEvaluationRepository(EvaluationRunStorage):
@@ -24,9 +49,7 @@ class DynamoEvaluationRepository(EvaluationRunStorage):
         return int(record["n"])
 
     def cases(self, project_id: str) -> list[ReferenceCase]:
-        return [
-            ReferenceCase.model_validate_json(i["case"]) for i in self._list(project_id, "EVALCASE")
-        ]
+        return [_case(i) for i in self._list(project_id, "EVALCASE")]
 
     def case_page(
         self, project_id: str, before: str = "", words: str = "", archived: bool = False
@@ -44,7 +67,7 @@ class DynamoEvaluationRepository(EvaluationRunStorage):
         while True:
             page = self._table.query(**query)
             for item in page["Items"]:
-                case = ReferenceCase.model_validate_json(item["case"])
+                case = _case(item)
                 if matches(case, words, archived):
                     found.append(case)
                 if len(found) > PAGE_SIZE:
@@ -55,7 +78,7 @@ class DynamoEvaluationRepository(EvaluationRunStorage):
 
     def case(self, project_id: str, case_id: str) -> ReferenceCase | None:
         item = self._get(project_id, "EVALCASE", case_id)
-        return ReferenceCase.model_validate_json(item["case"]) if item else None
+        return _case(item) if item else None
 
     def _ensure_count(self, project_id: str) -> None:
         if self._get(project_id, "EVALMETA", "cases"):
@@ -89,7 +112,7 @@ class DynamoEvaluationRepository(EvaluationRunStorage):
                 "ConditionExpression": "revision = :revision",
                 "ExpressionAttributeValues": {":revision": expected_revision},
             }
-        record = {"case": case.model_dump_json(), "revision": case.revision}
+        record = _record(case)
         actions: list[dict[str, Any]] = [
             {
                 "Update": {
@@ -151,4 +174,4 @@ class DynamoEvaluationRepository(EvaluationRunStorage):
             ScanIndexForward=False,
             Limit=PAGE_SIZE,
         )
-        return [ReferenceCase.model_validate_json(i["case"]) for i in page["Items"]]
+        return [_case(i) for i in page["Items"]]

@@ -1,6 +1,7 @@
 """Immutable registration bodies and a conditional pointer; no operational knowledge writes."""
 
 import builtins
+import json
 from typing import Any
 from uuid import uuid4
 
@@ -10,9 +11,27 @@ from botocore.exceptions import ClientError
 
 from application.artifacts import ArtifactStore
 from application.knowledge.evaluation_import_models import ImportSession
+from application.knowledge.evaluation_models import ACCEPTS_CLARIFICATION, put_back, set_apart
 from application.knowledge.evaluation_store import EvaluationConflict
 
 RUNS_AS = {"DynamoImportRepository": ("api", "evaluator")}
+
+
+def _body(session: ImportSession) -> str:
+    """A session as kept: each draft's accepted ask-backs beside its reference, on the
+    draft (ACCEPTS_CLARIFICATION), where a release before them does not look."""
+    body = json.loads(session.model_dump_json())
+    for draft in body["drafts"]:
+        if accepts := set_apart(draft["reference"]):
+            draft[ACCEPTS_CLARIFICATION] = accepts
+    return json.dumps(body, ensure_ascii=False, separators=(",", ":"))
+
+
+def _session(text: str) -> ImportSession:
+    body = json.loads(text)
+    for draft in body["drafts"]:
+        put_back(draft["reference"], draft.pop(ACCEPTS_CLARIFICATION, None))
+    return ImportSession.model_validate(body)
 
 
 class DynamoImportRepository:
@@ -26,11 +45,7 @@ class DynamoImportRepository:
 
     def get(self, project_id: str, id: str) -> ImportSession | None:
         item = self._table.get_item(Key=self._key(project_id, id), ConsistentRead=True).get("Item")
-        return (
-            ImportSession.model_validate_json(self._artifacts.get_json(item["body"]))
-            if item
-            else None
-        )
+        return _session(self._artifacts.get_json(item["body"])) if item else None
 
     def save(self, session: ImportSession, expected: int) -> None:
         path = (
@@ -38,7 +53,7 @@ class DynamoImportRepository:
             f"{session.id}/bodies/{uuid4().hex}.json"
         )
         saved = session.model_copy(update={"revision": expected + 1})
-        self._artifacts.put_json(path, saved.model_dump_json())
+        self._artifacts.put_json(path, _body(saved))
         condition: dict[str, Any] = {"ConditionExpression": "attribute_not_exists(PK)"}
         if expected:
             condition = {
@@ -78,9 +93,7 @@ class DynamoImportRepository:
             page = self._table.query(**params)
             for item in page["Items"]:
                 if item["user"] == user:
-                    found.append(
-                        ImportSession.model_validate_json(self._artifacts.get_json(item["body"]))
-                    )
+                    found.append(_session(self._artifacts.get_json(item["body"])))
                     if len(found) == 20:
                         break
             if "LastEvaluatedKey" not in page:

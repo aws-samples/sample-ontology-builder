@@ -15,7 +15,12 @@ from typing import Any, Literal, Protocol
 from application.documents.counted_client import Counted
 from application.knowledge.change_store import InMemoryChangeRepository
 from application.knowledge.evaluation_capture import capture_case, observed_answer, record_actual
-from application.knowledge.evaluation_checks import Judge, check_answer, overall
+from application.knowledge.evaluation_checks import (
+    Judge,
+    check_answer,
+    grade_clarification,
+    overall,
+)
 from application.knowledge.evaluation_control import (
     MODEL_SECONDS,
     BudgetExhausted,
@@ -495,8 +500,20 @@ def _graded(
         for c in case.checks
     ]
     control.check()
+    # An ask-back about an open choice the case names is a correct outcome of its own.
+    clarification = (
+        grade_clarification(
+            case.accepts_clarification,
+            case.question,
+            answer,
+            judged if judge else None,
+        )
+        if answer.status == "needs_clarification" and case.accepts_clarification
+        else None
+    )
+    control.check()
     columns, rows = preview(actual)
-    verdict = overall(checks, answer.status)
+    verdict = overall(checks, answer.status, clarification)
     if (
         verdict == "passed"
         and answer.status == "answered"
@@ -517,6 +534,12 @@ def _graded(
         billed_bytes=billed.bytes,
         checks=checks,
         verdict=verdict,
+        passed_by=(
+            ("clarification" if clarification is not None else "answer")
+            if verdict == "passed"
+            else ""
+        ),
+        clarification=clarification,
         turns=spent.turns,
         result_digest=answer_digest(answer, actual),
         evidence_mode=evidence_mode,

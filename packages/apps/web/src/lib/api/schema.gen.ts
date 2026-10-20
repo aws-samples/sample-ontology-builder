@@ -6522,6 +6522,11 @@ export interface components {
              * @default false
              */
             archived: boolean;
+            /**
+             * Accepts Clarification
+             * @default []
+             */
+            accepts_clarification: string[];
         };
         /** DraftView */
         DraftView: {
@@ -6714,6 +6719,13 @@ export interface components {
              * @enum {string}
              */
             verdict: "passed" | "failed" | "unverified";
+            /**
+             * Passed By
+             * @default
+             * @enum {string}
+             */
+            passed_by: "" | "answer" | "clarification";
+            clarification?: components["schemas"]["CheckResult"] | null;
             /**
              * Turns
              * @default 1
@@ -9854,6 +9866,11 @@ export interface components {
              * @default false
              */
             archived: boolean;
+            /**
+             * Accepts Clarification
+             * @default []
+             */
+            accepts_clarification: string[];
             /** Id */
             id: string;
             /** Project Id */
@@ -9970,6 +9987,11 @@ export interface components {
              * @default false
              */
             archived: boolean;
+            /**
+             * Accepts Clarification
+             * @default []
+             */
+            accepts_clarification: string[];
         };
         /** ReferenceResult */
         ReferenceResult: {
@@ -12061,6 +12083,11 @@ export interface components {
              * @default false
              */
             archived: boolean;
+            /**
+             * Accepts Clarification
+             * @default []
+             */
+            accepts_clarification: string[];
             /** Revision */
             revision: number;
         };
