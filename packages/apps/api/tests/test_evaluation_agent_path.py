@@ -177,6 +177,7 @@ def test_a_case_needing_a_document_is_answered_from_its_evidence(
         coverage={
             "requirements": [
                 {
+                    "asked": "the precondition for enrollment",
                     "requested": "Enrollment prerequisite",
                     "kind": "procedure",
                     "status": "complete",
@@ -436,6 +437,7 @@ def test_the_evaluation_worker_answers_an_agent_path_run_with_its_agent(
         coverage={
             "requirements": [
                 {
+                    "asked": "the precondition for enrollment",
                     "requested": "Enrollment prerequisite",
                     "kind": "procedure",
                     "status": "complete",

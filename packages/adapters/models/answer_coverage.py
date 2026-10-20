@@ -7,6 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from application.questions import cost_metrics
+from application.questions.agent_words import RESULT
 from application.questions.answer_grounding import references
 from core.bedrock import tokens_of, usd
 from core.query.context import converse_within
@@ -15,6 +16,14 @@ from core.untrusted import BLOCK
 
 class Requirement(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    asked: str = Field(
+        min_length=1,
+        max_length=300,
+        description=(
+            "The words of the person's question this request comes from, copied exactly. "
+            "Never words from the answer"
+        ),
+    )
     requested: str = Field(min_length=1, max_length=300)
     kind: Literal["quantity", "scope", "explanation", "procedure", "list"]
     status: Literal["complete", "missing", "uncertain"]
@@ -25,6 +34,36 @@ class Requirement(BaseModel):
 class Coverage(BaseModel):
     model_config = ConfigDict(extra="forbid")
     requirements: list[Requirement] = Field(min_length=1, max_length=12)
+
+
+def _plain(text: str) -> str:
+    """Text compared as words alone: case, spacing and punctuation set aside."""
+    return "".join(ch for ch in text.casefold() if ch.isalnum())
+
+
+def from_question(question: str, item: Requirement) -> bool:
+    """Whether a requirement is the person's: its quoted words are in their question.
+    A caveat, assumption or suggestion of the answer is never a request of theirs."""
+    asked = _plain(item.asked)
+    return bool(asked) and asked in _plain(question)
+
+
+def person_words(turn: Any) -> str:
+    """What the person said in this turn: the question, and their answer to an ask-back
+    when the turn continues from one (agent_loop inserts it as `user_clarification`)."""
+    said = [str(turn.question)]
+    first = turn.messages[0] if turn.messages else {}
+    for block in first.get("content", []) if first.get("role") == "user" else []:
+        matched = RESULT.match(str(block.get("text", "")))
+        if not matched:
+            continue
+        try:
+            value = json.loads(matched.group(1))
+        except ValueError:
+            continue
+        if isinstance(value, dict) and isinstance(value.get("user_clarification"), dict):
+            said.extend(str(v) for v in value["user_clarification"].values())
+    return "\n".join(said)
 
 
 def needed(turn: Any) -> bool:
@@ -121,6 +160,13 @@ def review_coverage(
                     "Check whether the answer fulfills every part of the ORIGINAL question, not "
                     "whether it contains related words. Separate quantities, requested scopes, "
                     "explanations and procedures, including conditional prerequisites. "
+                    "Take requirements from the person's question alone, and quote in asked the "
+                    "exact words of the question each comes from. The answer's own caveats, "
+                    "stated assumptions, limits, open points and suggested follow-ups are never "
+                    "requirements: do not add one to confirm an interpretation the answer made. "
+                    "A part answered from evidence for what the person named, under a reading "
+                    "the answer states openly, is complete: its own caveat does not lower it. "
+                    "Whether that reading is right is correctness, which is checked elsewhere. "
                     "A successful "
                     "last calculation does not complete earlier missing requirements. A corrected "
                     "successful calculation may supersede an earlier failure for the "
@@ -158,6 +204,11 @@ def review_coverage(
     result = Coverage.model_validate(tool.get("input"))
     if any(id not in known for item in result.requirements for id in item.references):
         raise ValueError("Coverage cites an unknown reference")
+    # Only the person's requests are covered (from_question); none left: no judgement.
+    said = person_words(turn)
+    result.requirements = [item for item in result.requirements if from_question(said, item)]
+    if not result.requirements:
+        return {"tokens": tokens, "usd": usd(tokens, model_id)}
     for item in result.requirements:
         if item.status == "complete" and not item.references:
             item.status = "uncertain"
