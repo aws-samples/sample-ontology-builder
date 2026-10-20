@@ -53,7 +53,10 @@ one missing or extra; period; ranks; other. An answer whose notes say the reader
 still compute the figure asked from it does not answer. The rules the project applies
 (read_as.rules_applied: rows a rule excludes, a parent's rule a table inherits) are the
 project's own definition, never a condition the SQL adds, and rows they leave out are
-not a difference; a measure that names a published metric computes it as the project
+not a difference. The asker's default scope (read_as.default_scope: a column held to
+the values a person set as the project's default filter, for a question naming no value
+of it) is how this project's people ask, never a condition the SQL adds: do not doubt
+it. A measure that names a published metric computes it as the project
 defined it: do not doubt the column or filters it uses. Do not judge the data's values,
 naming, rounding, ordering or style; a reasonable reading of an open question answers
 it.
@@ -135,6 +138,27 @@ def _shown(spec: QuerySpec, metrics: dict[str, MetricKnowledge]) -> str:
     return "; ".join(said)
 
 
+def same_column(said: str, named: str) -> bool:
+    """Whether a column said (database.table.column, or its tail, quoted or not) is the
+    one named: their common tail is the same."""
+    a, b = _dotted(said), _dotted(named)
+    tail = min(len(a), len(b))
+    return bool(said) and a[-tail:] == b[-tail:]
+
+
+def _dotted(name: str) -> list[str]:
+    return [part.strip('"`[] ').lower() for part in name.split(".")]
+
+
+def _of_default_scope(found: Review, read: dict[str, Any]) -> bool:
+    """Whether a doubt is only of the asker's default scope (read_as.default_scope): an
+    extra condition on a column the default filter held. The scope is the project's own,
+    told to the reviewer; a doubt of it alone is not one, whatever the reviewer said."""
+    return found.kind == "condition_extra" and any(
+        same_column(found.column, scope["column"]) for scope in read.get("default_scope") or []
+    )
+
+
 def rules_applied(read: Read | None) -> list[dict[str, str]]:
     """The rules an answer applied, as the reviewer is told them: a table's rows a rule
     excludes, a parent's rule a table inherits, and one the person may not see, unnamed."""
@@ -150,7 +174,10 @@ def rules_applied(read: Read | None) -> list[dict[str, str]]:
 
 
 def read_of(
-    spec: QuerySpec, snapshot: KnowledgeSnapshot, read_by: Read | None = None
+    spec: QuerySpec,
+    snapshot: KnowledgeSnapshot,
+    read_by: Read | None = None,
+    default_scope: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """How a QuerySpec read the question, for the reader, with the definitions of the
     published metrics it names: a metric id is not a column, and what it sums is the
@@ -192,6 +219,9 @@ def read_of(
         ]
     if rules := rules_applied(read_by):
         read["rules_applied"] = rules
+    read.pop("defaulted", None)  # said as the scope itself, below
+    if default_scope:
+        read["default_scope"] = default_scope
     return read
 
 
@@ -237,5 +267,8 @@ def review(
         return Review(answers=True), tokens
     if not found.answers and not found.problem.strip():
         # A doubt that names nothing is not one.
+        return Review(answers=True), tokens
+    if not found.answers and _of_default_scope(found, read):
+        log.info("review doubted the default scope only: %s", found.column)
         return Review(answers=True), tokens
     return found, tokens

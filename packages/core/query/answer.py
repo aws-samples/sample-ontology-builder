@@ -27,6 +27,8 @@ from core.query.default_filter import (
     default_filter_notes,
     lifted_notes,
     required_conditions,
+    spec_scope,
+    sql_scope,
     unapplied_defaults,
     unapplied_notes,
     with_default_filters,
@@ -55,7 +57,14 @@ from core.query.read import Read, answer_read
 from core.query.refusals import KO
 from core.query.relative_days import as_written, days_not_stated, resolved
 from core.query.retry_policy import SelectionMismatch, semantic_failure
-from core.query.review import REFUSED_KINDS, Review, read_of, review, rules_applied
+from core.query.review import (
+    REFUSED_KINDS,
+    Review,
+    read_of,
+    review,
+    rules_applied,
+    same_column,
+)
 from core.query.scan_estimate import (
     QUESTION_SCAN_BUDGET_BYTES,
     Estimate,
@@ -885,7 +894,7 @@ def _reviewed(
     started = time.monotonic()
     verdict, used = review(
         question,
-        read_of(spec, snapshot, found.read),
+        read_of(spec, snapshot, found.read, spec_scope(snapshot, spec)),
         result.sql,
         texts(result.notes),
         found.columns,
@@ -1149,17 +1158,7 @@ def _not_a_rule(column: str, read: Read | None) -> bool:
         return False
     if any(rule.how == "hidden" for rule in read.rules):
         return False
-    said = _dotted(column)
-    for rule in read.rules:
-        named = _dotted(f"{rule.table}.{rule.column}")
-        tail = min(len(said), len(named))
-        if said[-tail:] == named[-tail:]:
-            return False
-    return True
-
-
-def _dotted(name: str) -> list[str]:
-    return [part.strip('"`[] ').lower() for part in name.split(".")]
+    return not any(same_column(column, f"{rule.table}.{rule.column}") for rule in read.rules)
 
 
 def _gated(answer: Answer, doubt: Fallthrough | None) -> Answer:
@@ -1536,8 +1535,10 @@ def _cascade(
             doubt = None
             if check:
                 step("review")
-                doubt, used = _later_doubt(question, path, got, cut, client, model_id)
-                tokens = {k: tokens.get(k, 0) + used.get(k, 0) for k in {*tokens, *used}}
+                read = _tables_of(got.read) if got.read is not None else set()
+                scope = sql_scope(snapshot, question, read, got.sql, used)
+                doubt, spent = _later_doubt(question, path, got, cut, scope, client, model_id)
+                tokens = {k: tokens.get(k, 0) + spent.get(k, 0) for k in {*tokens, *spent}}
             if doubt is None:
                 return by(path, got, cut)
             passed.append(doubt)
@@ -1594,17 +1595,20 @@ def _later_doubt(
     path: Path,
     got: PathAnswer,
     cut: list[Note],
+    default_scope: list[dict[str, Any]],
     client: Any,
     model_id: str,
 ) -> tuple[Fallthrough | None, dict[str, int]]:
-    """A later path's answer read against the question (review): its doubt, None when it
-    answers, and the review's tokens."""
+    """A later path's answer read against the question (review), told the default filters
+    its SQL holds (default_filter.sql_scope): its doubt, None when it answers, and the
+    review's tokens."""
     verdict, used = review(
         question,
         {
             "path": path.engine,
             **({"sparql": got.source} if got.source else {}),
             **({"rules_applied": r} if (r := rules_applied(got.read)) else {}),
+            **({"default_scope": default_scope} if default_scope else {}),
         },
         got.sql,
         [*got.notes, *texts(cut)],

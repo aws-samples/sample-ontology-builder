@@ -499,3 +499,94 @@ def test_ontop_sql_leaving_the_default_out_passes_to_the_direct_path():
     given, _, _ = _direct("svc-x 디바이스 수", ontop=ontop)
     assert (given.status, given.engine, given.rows) == ("answered", "ontop", [["4"]])
     assert _codes(given) == ["scope.default_filter_unapplied"]
+
+
+# The reviewer (review.py) is told the asker's default scope, and a doubt of that scope
+# alone is not one: a correct answer is never turned away for an "extra condition".
+SCOPE_DOUBT = {
+    "answers": False,
+    "problem": "질문에 없는 고객 조건이 추가됨",
+    "kind": "condition_extra",
+    "column": "dw.devices.customer_id",
+}
+
+
+class Reviewed:
+    """A model writing one spec, then reviewing with each verdict in turn."""
+
+    def __init__(self, spec: QuerySpec, *verdicts: dict):
+        self.spec = spec.model_dump(mode="json", exclude={"defaulted", "combined"})
+        self.verdicts, self.reviews = list(verdicts), []
+
+    def converse(self, **request):
+        if request["toolConfig"]["tools"][0]["toolSpec"]["name"] == "record_review":
+            self.reviews.append(request)
+            said = self.verdicts.pop(0) if self.verdicts else {"answers": True}
+        else:
+            said = self.spec
+        return {
+            "output": {"message": {"content": [{"toolUse": {"input": said}}]}},
+            "usage": {"inputTokens": 10, "outputTokens": 5},
+        }
+
+
+def _reviewed_answer(model: Reviewed, later=()):
+    from core.query.answer import answer
+
+    return answer(
+        "svc-x 디바이스 수", knowing(), client=model, model_id="m",
+        run_sql=lambda *_: QueryResult(["n"], [["2"]], 0), today=T,
+        later=list(later), check=True,
+    )  # fmt: skip
+
+
+def test_the_reviewer_is_told_the_default_scope_and_a_doubt_of_it_alone_is_ignored():
+    import json
+
+    from core.query.review import SYSTEM
+
+    model = Reviewed(devices(), SCOPE_DOUBT, SCOPE_DOUBT)
+    given = _reviewed_answer(model)
+    assert (given.status, given.engine, given.fallthrough) == ("answered", "queryspec", [])
+    [reviewed] = model.reviews  # one review, the doubt ignored: no reading again
+    told = json.loads(reviewed["messages"][0]["content"][0]["text"])["read_as"]
+    assert told["default_scope"] == [
+        {"term": OURS, "column": "dw.devices.customer_id", "values": ["c-001"]}
+    ]
+    assert "defaulted" not in told and "default_scope" in SYSTEM
+    # Its tail (the column alone, quoted as SQL writes it) is the same column.
+    tail = SCOPE_DOUBT | {"column": '"customer_id"'}
+    assert _reviewed_answer(Reviewed(devices(), tail)).fallthrough == []
+
+
+def test_a_doubt_of_another_condition_still_counts_beside_the_default_scope():
+    other = SCOPE_DOUBT | {"column": "dw.devices.state", "problem": "상태 조건이 추가됨"}
+    model = Reviewed(devices(), other)
+    given = _reviewed_answer(model)
+    assert len(model.reviews) == 2  # doubted: read again, reviewed again
+    assert given.status == "answered"
+    # A reading counted with no default is told none.
+    from core.query.review import read_of
+
+    assert "default_scope" not in read_of(devices(), knowing())
+
+
+def test_a_later_path_s_sql_holding_the_default_is_reviewed_with_it_too():
+    import json
+
+    from core.query.path import Path as LaterPath
+    from core.query.read import answer_read
+
+    known = knowing()
+    held = PathAnswer(
+        status="answered", sql=HELD, columns=["n"], rows=[["2"]],
+        read=answer_read(known, HELD, None),
+    )  # fmt: skip
+    unplanned = QuerySpec(answerable=False, unsupported="재집계", reason="표현 못 함")
+    model = Reviewed(unplanned, SCOPE_DOUBT)
+    given = _reviewed_answer(model, [LaterPath("ontop", lambda *_: held)])
+    assert (given.status, given.engine) == ("answered", "ontop"), given.message
+    assert "doubted" not in [f.kind for f in given.fallthrough]
+    [reviewed] = model.reviews
+    told = json.loads(reviewed["messages"][0]["content"][0]["text"])["read_as"]
+    assert told["default_scope"][0]["column"] == "dw.devices.customer_id"
