@@ -3,7 +3,7 @@ it reads, what it says, and how it explains itself (COMPILER-DESIGN.md §2.2-§2
 
 import sys
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
@@ -716,3 +716,51 @@ def test_a_period_past_the_data_s_newest_day_is_said_once_by_the_answer_s_time_a
     codes = [n.code for n in [*found.head, *found.notes]]
     cover = [c for c in codes if c in ("empty.after_newest", "period.covered_until")]
     assert cover == [said]
+
+
+# Days on a time-of-day column (정의 표 filter, §2.3): whole days, as a period reads them.
+SEEN = "dw.seen"
+SEEN_KNOWN = snapshot(
+    [
+        table(
+            SEEN,
+            [column("device_id", "string", "identifier"), column("seen_at", "timestamp", "time")],
+        )
+    ]
+)
+SEEN_ROWS = {
+    SEEN: [
+        ("a", datetime(2026, 9, 29, 23, 59)),
+        ("b", datetime(2026, 9, 30, 0, 0)),
+        ("c", datetime(2026, 9, 30, 18, 30)),  # the last day's evening: BETWEEN left it out
+        ("d", datetime(2026, 10, 1, 0, 0)),
+    ]
+}
+
+
+def _seen(op: str, value) -> list[tuple]:
+    asked = spec(
+        measures=[Measure(table=SEEN, aggregation="count", label="n")],
+        filters=[Condition(table=SEEN, column="seen_at", op=op, value=value)],
+    )
+    return answer(asked, SEEN_KNOWN, SEEN_ROWS)
+
+
+@pytest.mark.parametrize(
+    ("op", "value", "n"),
+    [
+        ("between", ["2026-09-01", "2026-09-30"], 3),  # a, b, c: all of the 30th
+        ("<=", "2026-09-30", 3),
+        (">", "2026-09-29", 3),  # b, c, d: from the 30th
+        ("=", "2026-09-30", 2),  # b, c: every instant of the day
+        ("in", ["2026-09-29", "2026-10-01"], 2),  # a, d
+        ("!=", "2026-09-30", 2),  # a, d
+        ("<", "2026-09-30", 1),
+        (">=", "2026-09-30", 3),
+        # A value with a time of day is the instant it says.
+        ("between", ["2026-09-01 00:00:00", "2026-09-30 00:00:00"], 2),
+        ("<=", "2026-09-30 12:00:00", 2),
+    ],
+)  # fmt: skip
+def test_days_on_a_timestamp_column_are_whole_days_never_their_midnight(op, value, n):
+    assert _seen(op, value) == [(n,)]

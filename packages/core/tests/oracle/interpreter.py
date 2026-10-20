@@ -657,6 +657,33 @@ def _like(pattern: str) -> re.Pattern:
     return re.compile("^" + "".join(out) + "$", re.DOTALL)
 
 
+def _day_holds(op: str, col: ColumnKnowledge, value: Any, literal: Any) -> bool | None:
+    """§2.3: days (YYYY-MM-DD) on a time-of-day column are whole days: the row's day is
+    compared with them (`<= d` holds all of day d, `= d` every instant of it). None: not
+    such a condition."""
+    if not col.type.lower().startswith(("timestamp", "datetime")):
+        return None
+    if op not in ("=", "in", "between", "<", "<=", ">", ">="):
+        return None
+    texts = literal if isinstance(literal, list) else [literal]
+    if not texts or not all(isinstance(t, str) and _ISO_DAY.fullmatch(t) for t in texts):
+        return None
+    days = [date.fromisoformat(t) for t in texts]
+    if value is None:
+        return False
+    d = day(value)
+    if d is None:
+        return False
+    if op in ("=", "in"):
+        return d in days
+    if op == "between":
+        if len(days) != 2:
+            raise Undefined("filter.between", "between takes [low, high]")
+        return days[0] <= d <= days[1]
+    ops = {"<": d < days[0], "<=": d <= days[0], ">": d > days[0], ">=": d >= days[0]}
+    return ops[op]
+
+
 def holds(
     op: str, col: ColumnKnowledge, value: Any, literal: Any, readings: frozenset = NO_READINGS
 ) -> bool:
@@ -671,6 +698,8 @@ def holds(
         return value is None
     if op == "is not null":
         return value is not None
+    if (whole := _day_holds(op, col, value, literal)) is not None:
+        return whole
     if op in ("=", "in"):
         values = literal if isinstance(literal, list) else [literal]
         if value is None:

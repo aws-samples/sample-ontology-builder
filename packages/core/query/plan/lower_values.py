@@ -4,7 +4,8 @@ the rows of a period, a time bucket, and a predicate as §2.3 reads it: the comp
 (`!=`, `not in`, `not like`) keep NULL rows.
 """
 
-from datetime import date
+import re
+from datetime import date, timedelta
 
 from sqlglot import exp
 
@@ -92,6 +93,8 @@ def compare(p: BoundPredicate, ref: exp.Expr) -> exp.Expr:
             exp.or_(exp.Is(this=ref.copy(), expression=exp.Null()), exp.not_(exp.paren(positive)))
         )
     kind = p.column.type
+    if (whole := _whole_days(p, ref)) is not None:
+        return whole
     if p.op == "between":
         low, high = (typed(kind, v) for v in p.values)
         return exp.Between(this=ref.copy(), low=low, high=high)
@@ -103,6 +106,44 @@ def compare(p: BoundPredicate, ref: exp.Expr) -> exp.Expr:
     return ops[p.op](this=ref.copy(), expression=typed(kind, p.values[0]))
 
 
+_INSTANTS = ("timestamp", "datetime")
+
+
+def _whole_days(p: BoundPredicate, ref: exp.Expr) -> exp.Expr | None:
+    """§2.3: a condition of days (YYYY-MM-DD) on a time-of-day column reads whole days,
+    as a period does (in_period): `= d` is [d, d+1), `between a and b` [a, b+1), `<= d`
+    before d+1, `> d` from d+1; `<` and `>=` are at d's midnight already. A day as an
+    instant (its 00:00) left the last day's rows out (eval 2026-10-20). None: not such
+    a condition (a value with a time of day is the instant it says)."""
+    if not p.column.type.lower().startswith(_INSTANTS) or p.op not in _DAY_OPS:
+        return None
+    if not p.values or not all(_DAY.fullmatch(v) for v in p.values):
+        return None
+    try:
+        days = [date.fromisoformat(v) for v in p.values]
+    except ValueError:
+        return None
+
+    def at(day: date) -> exp.Expr:
+        return cast(string(f"{day} 00:00:00"), "TIMESTAMP")
+
+    def within(start: date, end: date) -> exp.Expr:
+        return exp.and_(
+            exp.GTE(this=ref.copy(), expression=at(start)),
+            exp.LT(this=ref.copy(), expression=at(end + timedelta(days=1))),
+        )
+
+    if p.op == "between":
+        return exp.paren(within(days[0], days[1]))
+    if p.op in ("=", "in"):
+        return exp.paren(exp.or_(*(exp.paren(within(d, d)) for d in days)))
+    if p.op == "<=":
+        return exp.LT(this=ref.copy(), expression=at(days[0] + timedelta(days=1)))
+    return exp.GTE(this=ref.copy(), expression=at(days[0] + timedelta(days=1)))  # ">"
+
+
+_DAY_OPS = ("between", "=", "in", "<=", ">")
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _UNIT_SECONDS = {"day": 86400, "hour": 3600, "minute": 60}
 
 
