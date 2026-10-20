@@ -42,6 +42,7 @@ _MEASUREMENTS = {
         "proposed_exclusion_scope_by",
     },
     "MetricKnowledge": {"proposed", "proposed_by", "unverified", "problems"},
+    "JoinKnowledge": {"scope_coverage"},
     "ConceptBinding": {"coverage"},
     "ConceptRelation": {"coverage"},
     "JoinVerification": {"measured_at"},

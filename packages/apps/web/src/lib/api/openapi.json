@@ -21989,6 +21989,13 @@
        }
       ],
       "title": "Aligned Coverage"
+     },
+     "scope_coverage": {
+      "additionalProperties": {
+       "type": "number"
+      },
+      "type": "object",
+      "title": "Scope Coverage"
      }
     },
     "additionalProperties": false,
