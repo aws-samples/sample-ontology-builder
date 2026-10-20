@@ -25,6 +25,7 @@ from core.query.code_set_choice import code_set_choice
 from core.query.context import ContextTooLarge, ModelBusy
 from core.query.default_filter import (
     default_filter_notes,
+    lifted_notes,
     required_conditions,
     unapplied_defaults,
     unapplied_notes,
@@ -571,7 +572,8 @@ def _spec_path(
         # scope.default_filter): its condition added, compiled as the spec's own.
         undefaulted, spec = spec, with_default_filters(snapshot, spec, question)
         result.spec = spec
-        scoped: list[Note] = []
+        # One the question (or the spec's breakdown) lifted is said, never silent.
+        scoped: list[Note] = lifted_notes(snapshot, undefaulted, question)
         with span("spec.validate", correction=bool(failed)):
             made = _compiled(snapshot, spec, question, today, sense_read=reading.read)
             if made.ready is None and spec.defaulted:
@@ -580,7 +582,7 @@ def _spec_path(
                 plain = _compiled(snapshot, undefaulted, question, today, sense_read=reading.read)
                 if plain.ready is not None:
                     unapplied = "scope.default_filter_unapplied"
-                    scoped = default_filter_notes(snapshot, spec, unapplied)
+                    scoped = [*scoped, *default_filter_notes(snapshot, spec, unapplied)]
                     made, spec = plain, undefaulted
                     result.spec = spec
         if made.crash and result.plan_crash is None:

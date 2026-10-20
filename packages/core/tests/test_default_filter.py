@@ -22,6 +22,7 @@ from core.knowledge.edit import EditError, TermAdd, TermUpdate, apply_change
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, TermRef
 from core.query.default_filter import (
     default_filter_notes,
+    lifted_notes,
     unapplied_notes,
     with_default_filters,
 )
@@ -153,6 +154,45 @@ def test_a_question_naming_no_customer_is_counted_as_the_default_customer_s_by_h
 )  # fmt: skip
 def test_a_question_naming_another_customer_or_all_of_them_is_counted_as_it_asks(question, spec):
     assert with_default_filters(knowing(), spec, question) == spec
+    # Lifted, and said so: never a silent change of scope.
+    [said] = lifted_notes(knowing(), spec, question)
+    assert said.code == "scope.default_filter_lifted" and said.params["term"] == OURS
+
+
+def test_a_row_list_showing_the_customer_column_is_still_the_default_customer_s_by_hand():
+    # Listing devices with their customer is no breakdown across customers: no figure is
+    # counted per customer, so the rows listed are the asker's (d1, d2), not all four.
+    shown = [
+        Dimension(table=DEVICES, column="device_id", label="디바이스"),
+        BY_CUSTOMER,
+    ]
+    listed = QuerySpec(answerable=True, dimensions=shown, filters=[SVC_X])
+    known = knowing()
+    applied = with_default_filters(known, listed, "svc-x 디바이스 목록")
+    assert applied.filters == [SVC_X, OWN] and applied.defaulted == [OURS]
+    assert counted(known, applied) == [("d1", "c-001"), ("d2", "c-001")]
+    assert len(counted(known, listed)) == 4
+    assert lifted_notes(known, listed, "svc-x 디바이스 목록") == []
+    # The same columns with a figure counted per customer is a breakdown: lifted, said.
+    per_customer = devices(dimensions=[BY_CUSTOMER])
+    assert with_default_filters(known, per_customer, "svc-x 디바이스 수") == per_customer
+    [said] = lifted_notes(known, per_customer, "svc-x 디바이스 수")
+    assert said.code == "scope.default_filter_lifted"
+
+
+def test_a_breakdown_of_an_inner_query_by_the_customer_lifts_the_default():
+    inner = QuerySpec(
+        answerable=True,
+        over=InnerQuery(
+            measures=[Measure(table=DEVICES, aggregation="count", label="n")],
+            dimensions=[BY_CUSTOMER],
+        ),
+        measures=[Measure(table="over", aggregation="max", column="m0", label="n")],
+    )
+    assert with_default_filters(knowing(), inner, "디바이스가 가장 많은 수") == inner
+    assert [n.code for n in lifted_notes(knowing(), inner, "디바이스가 가장 많은 수")] == [
+        "scope.default_filter_lifted"
+    ]
 
 
 def test_another_term_of_the_column_names_its_customer_and_a_term_not_marked_never_applies():
@@ -221,9 +261,23 @@ def test_a_path_writing_its_own_sql_says_whether_it_held_the_column_to_the_defau
         "scope.default_filter"
     ]
     other = loose + " AND \"customer_id\" NOT IN ('c-001')"
-    assert unapplied_notes(known, "svc-x 디바이스 수", tables, other) == []
-    assert unapplied_notes(known, "전체 고객사 svc-x 디바이스 수", tables, loose) == []
+    lifted = ["scope.default_filter_lifted"]
+    assert [n.code for n in unapplied_notes(known, "svc-x 디바이스 수", tables, other)] == lifted
+    assert [
+        n.code for n in unapplied_notes(known, "전체 고객사 svc-x 디바이스 수", tables, loose)
+    ] == lifted
     assert unapplied_notes(knowing(ours(marked=False)), "svc-x 디바이스 수", tables, loose) == []
+
+
+def test_sql_listing_rows_by_the_customer_column_leaves_it_unconditioned_not_broken_down():
+    known = knowing()
+    tables = {DEVICES}
+    listed = 'SELECT "device_id", "customer_id" FROM "dw"."devices" GROUP BY 1, "customer_id"'
+    [said] = unapplied_notes(known, "svc-x 디바이스 목록", tables, listed)
+    assert said.code == "scope.default_filter_unapplied"
+    per_customer = 'SELECT "customer_id", count(*) FROM "dw"."devices" GROUP BY "customer_id"'
+    [said] = unapplied_notes(known, "svc-x 디바이스 수", tables, per_customer)
+    assert said.code == "scope.default_filter_lifted"
 
 
 def test_through_the_answer_the_spec_path_counts_the_default_and_says_so():
@@ -246,6 +300,26 @@ def test_through_the_answer_the_spec_path_counts_the_default_and_says_so():
     assert given.spec.defaulted == [OURS] and OWN in given.spec.filters
     assert "scope.default_filter" in [n.code for n in given.notes]
     assert "customer_id" in ran[-1]
+
+
+def test_through_the_answer_a_breakdown_by_customer_is_counted_unscoped_and_says_so():
+    from test_query import FakeModel
+
+    from core.query.answer import answer
+
+    written = devices(dimensions=[BY_CUSTOMER]).model_dump(
+        mode="json", exclude={"defaulted", "combined"}
+    )
+
+    def run_sql(table_id, sql, *checked):
+        return QueryResult(["d0", "n"], [["c-001", "2"], ["c-002", "2"]], 0)
+
+    given = answer(
+        "svc-x 디바이스 수", knowing(), client=FakeModel(written), model_id="m",
+        run_sql=run_sql, today=T,
+    )  # fmt: skip
+    assert given.status == "answered", given.message
+    assert given.spec.defaulted == [] and _codes(given) == ["scope.default_filter_lifted"]
 
 
 def _taught(term: TermKnowledge) -> KnowledgeSnapshot:
@@ -397,7 +471,7 @@ def test_direct_sql_written_unfiltered_twice_says_the_default_was_not_applied(qu
 def test_a_named_customer_or_all_customers_leaves_direct_sql_as_written(question):
     given, _, ran = _direct(question, LOOSE, HELD)
     assert given.status == "answered" and ran == [LOOSE], given.message
-    assert _codes(given) == []
+    assert _codes(given) == ["scope.default_filter_lifted"]
 
 
 def test_a_join_on_the_column_is_no_condition_on_it():

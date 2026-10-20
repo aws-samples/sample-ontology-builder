@@ -229,6 +229,8 @@ export default {
       "질문이 {{column}}을(를) 말하지 않아, 기본 필터로 정해 둔 '{{term}}'({{values}})의 행만 셌습니다. 다른 값이나 전체를 보려면 질문에 넣어 주세요.",
     default_filter_unapplied:
       "기본 필터로 정해 둔 '{{term}}'({{column}}: {{values}})을(를) 이 답에는 걸지 못해, 다른 값의 행까지 셌을 수 있습니다.",
+    default_filter_lifted:
+      "질문이 {{column}}의 다른 값이나 전체, 또는 그 값별로 나눠 묻는 것으로 보고, 기본 필터로 정해 둔 '{{term}}'({{values}})을(를) 걸지 않았습니다.",
   },
   figure: {
     other_definition:

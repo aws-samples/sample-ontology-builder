@@ -271,6 +271,10 @@ KO = {
         "기본 필터로 정해 둔 '{term}'({column}: {values})을(를) 이 답에는 걸지 못해, 다른 "
         "값의 행까지 셌을 수 있습니다."
     ),
+    "scope.default_filter_lifted": (
+        "질문이 {column}의 다른 값이나 전체, 또는 그 값별로 나눠 묻는 것으로 보고, 기본 필터로 "
+        "정해 둔 '{term}'({values})을(를) 걸지 않았습니다."
+    ),
     # Two definitions of one figure (knowledge/definitions.py): the other one named, never
     # its value (no second query).
     "figure.other_definition": (

@@ -224,6 +224,8 @@ export default {
       "The question did not name a {{column}}, so only the rows of '{{term}}' ({{values}}), set as the default filter, were counted. Name another value, or ask for all, to count those.",
     default_filter_unapplied:
       "The default filter '{{term}}' ({{column}}: {{values}}) could not be applied to this answer, so rows of other values may be counted.",
+    default_filter_lifted:
+      "The question was read as asking for another {{column}}, all of them, or a breakdown by it, so the default filter '{{term}}' ({{values}}) was not applied.",
   },
   figure: {
     other_definition:
