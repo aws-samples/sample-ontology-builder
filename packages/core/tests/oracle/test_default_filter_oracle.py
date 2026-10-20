@@ -67,9 +67,22 @@ def _counted(snapshot, level: dict) -> set[str]:
     return found
 
 
+def _another_value(condition: dict, ref: TermRef) -> bool:
+    """Whether a condition on the refer's column asks for another scope: anything but the
+    column held (= or in, no code set) to exactly the refer's values. One holding it to
+    them is the asker's own scope said again, not another: the default still holds
+    everywhere its table's rows are counted (draw 418: a figure's own iOS condition, the
+    default iOS)."""
+    value = condition["value"]
+    values = sorted(value if isinstance(value, list) else [value])
+    own = condition["op"] in ("=", "in") and condition.get("code_set") is None
+    return not (own and values == sorted(ref.values))
+
+
 def _by_hand(snapshot, spec: QuerySpec, refs: list[TermRef]) -> QuerySpec:
     """The drawn spec with each refer's condition written by hand where its table's rows
-    are counted, for a refer whose column the spec reads in no condition or breakdown."""
+    are counted, for a refer whose column the spec reads in no condition holding another
+    value and no breakdown of a level that counts (a row list showing it is none)."""
     written = spec.model_dump(mode="json")
     level = written["over"] if written.get("over") else written
     places = [
@@ -81,14 +94,19 @@ def _by_hand(snapshot, spec: QuerySpec, refs: list[TermRef]) -> QuerySpec:
     places += [d["rows_in"] for d in written["dimensions"] if d.get("rows_in")]
     if written.get("during"):
         places.append(written["during"])
-    named = {(c["table"], c["column"]) for c in _conditions(written)}
-    named |= {(d["table"], d["column"]) for d in [*written["dimensions"], *level["dimensions"]]}
+    conditions = _conditions(written)
+    breakdowns = [
+        *(written["dimensions"] if written["measures"] else []),
+        *(level["dimensions"] if level is not written and level["measures"] else []),
+    ]
+    named = {(d["table"], d["column"]) for d in breakdowns}
     metrics = {m.id: m for m in snapshot.metrics}
     counted = [m.get("metric") for m in [*written["measures"], *level["measures"]]]
     for metric in (metrics[i] for i in counted if i in metrics):
         named |= {(metric.table, f.column) for f in metric.filters}  # "iOS 매출" names it
     for ref in refs:
-        if (ref.table, ref.column) in named:
+        on_it = [c for c in conditions if (c["table"], c["column"]) == (ref.table, ref.column)]
+        if (ref.table, ref.column) in named or any(_another_value(c, ref) for c in on_it):
             continue
         values = list(ref.values)
         condition = {"table": ref.table, "column": ref.column, "op": "in", "value": values}

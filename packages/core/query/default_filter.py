@@ -12,9 +12,11 @@ the condition is added where the rows of that table are counted (the spec's cond
 the inner query's under `over`, a rows_in's or a during's own for the other table they
 read), and the plan compiles it as any condition; the spec keeps the term
 (QuerySpec.defaulted), which a note says (scope.default_filter). The question names a
-value when it has a condition on the column, a term or a value of the column its words
-say or its spec used, a breakdown by the column (or by the table the column joins to),
-or asks for all of them ("전체 고객", "every customer"). Then nothing is added: it
+value when it has a condition on the column holding it to another value (one holding it
+to the default's own values is the asker's scope said again: the default still holds), a
+term or a value of the column its words say or its spec used, a breakdown by the column
+(or by the table the column joins to), or asks for all of them ("전체 고객", "every
+customer"). Then nothing is added: it
 asked for another scope, and the answer says the default was lifted
 (scope.default_filter_lifted), never silently. A breakdown is a level that counts (its
 measures) grouped by the column; a list of rows showing the column is no breakdown.
