@@ -6,11 +6,22 @@ test('document knowledge joins the existing DB map and inspector', async ({ page
   const { id } = await (await request.post('/api/projects', { data: { name } })).json();
   try {
     await page.setViewportSize({ width: 1440, height: 1000 });
+    // The layout worker is held until the loader is measured: a fixed delay elapsed
+    // before the measuring on CI's slower runners, the loader gone and the test waiting
+    // on it until its timeout.
     await page.addInitScript(() => {
       const Native = window.Worker;
+      const held: (() => void)[] = [];
+      let holding = true;
+      (window as unknown as { releaseLayout: () => void }).releaseLayout = () => {
+        holding = false;
+        held.splice(0).forEach((send) => send());
+      };
       window.Worker = class extends Native {
         postMessage(message: unknown, transfer: Transferable[] = []) {
-          setTimeout(() => super.postMessage(message, transfer), 700);
+          const send = () => super.postMessage(message, transfer);
+          if (holding) held.push(send);
+          else send();
         }
       };
     });
@@ -98,6 +109,7 @@ test('document knowledge joins the existing DB map and inspector', async ({ page
     expect(
       Math.abs(loaderBox.y + loaderBox.height / 2 - canvasBox.y - canvasBox.height / 2),
     ).toBeLessThan(35);
+    await page.evaluate(() => (window as unknown as { releaseLayout: () => void }).releaseLayout());
     const refresh = (await dialog.getByRole('button', { name: '새 자료 반영' }).boundingBox())!;
     const origin = dialog.getByRole('combobox', { name: '출처' });
     const filter = (await origin.locator('..').boundingBox())!;
