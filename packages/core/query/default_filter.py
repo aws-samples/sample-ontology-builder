@@ -349,6 +349,38 @@ def default_filter_notes(
     return said
 
 
+def _scope_said(term: TermKnowledge, ref: TermRef) -> dict[str, Any]:
+    return {"term": term.term, "column": f"{ref.table}.{ref.column}", "values": list(ref.values)}
+
+
+def spec_scope(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[dict[str, Any]]:
+    """The default filters `spec` was counted with (its defaulted terms, on the tables it
+    reads), as the reviewer is told them: the asker's scope, not a condition it added."""
+    if not spec.defaulted:
+        return []
+    read = set(_read(snapshot, spec, scope_refs=True))
+    return [
+        _scope_said(term, ref)
+        for term, ref in default_filters(snapshot)
+        if term.term in spec.defaulted and ref.table in read
+    ]
+
+
+def sql_scope(
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    tables: set[str],
+    sql: str,
+    used_terms: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """The default filters SQL a path wrote holds (unapplied_notes' held), as spec_scope."""
+    return [
+        _scope_said(term, ref)
+        for term, ref, read in _judged(snapshot, question, tables, sql, used_terms)
+        if read == "held"
+    ]
+
+
 def lifted_notes(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None) -> list[Note]:
     """What an answer of `spec` (as the model wrote it, before with_default_filters) says
     of each default filter on a table it reads that it was not counted with: the question
