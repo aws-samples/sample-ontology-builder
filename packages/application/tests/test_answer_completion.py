@@ -5,8 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from application.questions.agent_loop import AgentLoop
+from application.questions.agent_loop import AgentLoop, StopTurn
 from application.questions.agent_models import AgentLimits, AgentTurn, ToolCall
+from application.questions.agent_store import TurnChanged
 from application.questions.question_store import AnsweredScope
 from application.refusals import Refused
 from core.query.firewall import EVERYTHING
@@ -160,7 +161,7 @@ def test_repair_keeps_one_result_for_every_tool_in_the_batch(compose_first):
     assert all(call.result is None for call in calls)
 
 
-@pytest.mark.parametrize("revoked", [False, True])
+@pytest.mark.parametrize("revoked", [False, "permission", "cancel", "changed"])
 @pytest.mark.parametrize("stage", ["before_review", "after_review"])
 @pytest.mark.parametrize("budget", [2, 3])
 def test_completed_checkpoint_resumes_without_another_model_call_but_rechecks_authority(
@@ -211,6 +212,7 @@ def test_completed_checkpoint_resumes_without_another_model_call_but_rechecks_au
         deadline=now + timedelta(minutes=5),
         scope=AnsweredScope.of(EVERYTHING),
         status="running",
+        model_usd=0.1,
         model_calls=1,
         limits=AgentLimits(model_calls=budget),
         calls=[ToolCall(id="compose", name="compose_answer", arguments={})],
@@ -239,8 +241,12 @@ def test_completed_checkpoint_resumes_without_another_model_call_but_rechecks_au
 
     async def recheck(turn):
         checks.append(turn.id)
-        if revoked:
+        if revoked == "permission":
             raise Refused(403, "permission changed")
+        if revoked == "cancel":
+            raise StopTurn()
+        if revoked == "changed":
+            raise TurnChanged()
 
     async def store(turn):
         saved.append(AgentTurn.model_validate_json(turn.model_dump_json()))
@@ -249,12 +255,22 @@ def test_completed_checkpoint_resumes_without_another_model_call_but_rechecks_au
         pytest.fail("a completed checkpoint called the model again")
 
     loop.check, loop.checkpoint, loop.response = recheck, store, unexpected
-    loop.service = SimpleNamespace(cancel_children=lambda *_: None)
+    latest = resumed.model_copy(deep=True)
+    latest.cancel_requested = True
+    loop.service = SimpleNamespace(
+        cancel_children=lambda *_: None,
+        turns=SimpleNamespace(get=lambda *_: latest),
+    )
     before = len(checks)
     asyncio.run(loop._run(resumed))
     assert len(checks) > before
-    assert resumed.status == ("failed" if revoked else "completed")
-    assert not resumed.text if revoked else resumed.text.startswith("Completed answer")
+    final = saved[-1]
+    expected = (
+        "cancelled" if revoked in {"cancel", "changed"} else ("failed" if revoked else "completed")
+    )
+    assert final.status == expected
+    assert not final.text if revoked else final.text.startswith("Completed answer")
+    assert final.model_usd == (None if stage == "before_review" else 0.1)
     continued_check = not revoked and stage == "before_review" and budget > 2
     assert resumed.model_calls == (3 if continued_check else 2)
     assert len(provider_calls) == (1 if stage == "after_review" or continued_check else 0)

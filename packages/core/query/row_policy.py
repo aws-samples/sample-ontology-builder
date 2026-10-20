@@ -185,20 +185,29 @@ def _predicates(
     ]
 
 
-def _scan_roles(tree: exp.Expr) -> tuple[dict[int, set[bool]], set[int]]:
+def _scan_roles(tree: exp.Expr) -> tuple[dict[int, set[bool]], set[int], set[int]]:
     """Follow CTE/derived-table uses so a lookup stays a lookup through an identity view."""
     roles: dict[int, set[bool]] = {}
     joined_measures: set[int] = set()
-    seen: set[tuple[int, bool, frozenset[tuple[int, bool]]]] = set()
+    conflicts: set[int] = set()
+    seen: set[tuple[int, bool, frozenset[tuple[int, bool]], frozenset[str] | None]] = set()
 
-    def visit(scope: Scope, lookup: bool, assigned: dict[int, bool] | None = None) -> None:
+    def visit(
+        scope: Scope,
+        lookup: bool,
+        assigned: dict[int, bool] | None = None,
+        outputs: frozenset[str] | None = None,
+    ) -> None:
         query = scope.expression
         aggregates = _local_aggregates(scope)
+        if aggregates or assigned is None:
+            aggregates.extend(_used_window_aggregates(scope, outputs))
         if aggregates:
-            assigned, ambiguous = _aggregate_roles(scope, aggregates)
+            assigned, ambiguous, incompatible = _aggregate_roles(scope, aggregates)
             joined_measures.update(ambiguous)
+            conflicts.update(incompatible)
             lookup = False
-        key = id(scope), lookup, frozenset((assigned or {}).items())
+        key = id(scope), lookup, frozenset((assigned or {}).items()), outputs
         if key in seen:
             return
         seen.add(key)
@@ -208,20 +217,21 @@ def _scan_roles(tree: exp.Expr) -> tuple[dict[int, set[bool]], set[int]]:
             for alias, (_, source) in scope.selected_sources.items():
                 as_lookup = lookup or alias != root_alias
                 if isinstance(source, Scope):
-                    visit(source, as_lookup, assigned)
+                    used = frozenset(c.name.casefold() for c in scope.columns if c.table == alias)
+                    visit(source, as_lookup, assigned, used)
                 elif isinstance(source, exp.Table):
                     roles.setdefault(id(source), set()).add(
                         (assigned or {}).get(id(source), bool(as_lookup))
                     )
         for child in scope.set_operation_scopes:
-            visit(child, lookup, assigned)
+            visit(child, lookup, assigned, outputs)
         for child in scope.subquery_scopes:
             visit(child, False)
 
     scope = build_scope(tree)
     if scope is not None:
         visit(scope, False)
-    return roles, joined_measures
+    return roles, joined_measures, conflicts
 
 
 def _window_aggregate(aggregate: exp.AggFunc, query: exp.Expr) -> bool:
@@ -242,6 +252,27 @@ def _local_aggregates(scope: Scope) -> list[exp.AggFunc]:
         if a.find_ancestor(exp.Select) is scope.expression
         and not _window_aggregate(a, scope.expression)
     ]
+
+
+def _used_window_aggregates(scope: Scope, outputs: frozenset[str] | None) -> list[exp.AggFunc]:
+    """A window reads a population without forming a reducing boundary."""
+    query = scope.expression
+    if not isinstance(query, exp.Select):
+        return []
+    expressions = [
+        p for p in query.selects if outputs is None or p.alias_or_name.casefold() in outputs
+    ]
+    expressions.extend(
+        value for name in ("order", "qualify") if (value := query.args.get(name)) is not None
+    )
+    return list(
+        {
+            id(a): a
+            for expression in expressions
+            for a in expression.find_all(exp.AggFunc)
+            if a.find_ancestor(exp.Select) is query and _window_aggregate(a, query)
+        }.values()
+    )
 
 
 def _inputs(source: Scope | exp.Table, seen: frozenset[int] = frozenset()) -> set[int]:
@@ -311,7 +342,7 @@ def _output_origins(scope: Scope, name: str, trail: frozenset[tuple[int, str]]) 
 
 def _aggregate_roles(
     scope: Scope, aggregates: list[exp.AggFunc]
-) -> tuple[dict[int, bool], set[int]]:
+) -> tuple[dict[int, bool], set[int], set[int]]:
     """Each aggregate constrains this use of its input; it cannot erase another use."""
     inputs = set().union(
         *(
@@ -336,8 +367,13 @@ def _aggregate_roles(
     }
     # CTE sources may lie outside the SELECT's expression.
     multiple = len(measured) > 1 and (len(names) != 1)
-    ambiguous = len(set(requirements)) > 1 or (multiple and not _union_input(scope))
-    return {table: table not in measured for table in inputs}, measured if ambiguous else set()
+    conflict = measured - requirements[0].intersection(*requirements[1:])
+    ambiguous = multiple and not _union_input(scope)
+    return (
+        {table: table not in measured for table in inputs},
+        measured if ambiguous else set(),
+        conflict,
+    )
 
 
 def _union_input(scope: Scope) -> bool:
@@ -379,7 +415,7 @@ def _missing(
     snapshot: KnowledgeSnapshot, tree: exp.Expr
 ) -> Iterator[tuple[exp.Table, TableKnowledge, bool]]:
     tables = {f"{t.database}.{t.name}".casefold(): t for t in snapshot.tables}
-    roles, joined_measures = _scan_roles(tree)
+    roles, joined_measures, conflicts = _scan_roles(tree)
     protected: set[int] = set()
     for source in tree.find_all(exp.Table):
         if id(source) in protected:
@@ -392,9 +428,8 @@ def _missing(
             raise Refused("볼 수 없는 규칙이 있는 테이블은 직접 쓴 SQL로 읽지 않습니다.")
         uses = roles.get(id(source), {False})
         lookup = uses == {True}
-        if (id(source) in joined_measures or len(uses) > 1) and any(
-            rule_scope(table, c) == "row" for c, _ in rules.own
-        ):
+        row_scoped = any(rule_scope(table, c) == "row" for c, _ in rules.own)
+        if (id(source) in conflicts or len(uses) > 1) and row_scoped:
             raise Refused(
                 "[rows.policy_context] 집계별 제외 범위를 검증하려면 질문으로 조회해 주세요."
             )
@@ -419,6 +454,10 @@ def _missing(
             for part in found:
                 protected.update(id(node) for node in part.walk())
             continue
+        if id(source) in joined_measures and row_scoped:
+            raise Refused(
+                "[rows.policy_context] 집계별 제외 범위를 검증하려면 질문으로 조회해 주세요."
+            )
         yield source, table, lookup
 
 
