@@ -2505,9 +2505,11 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         assert got is not None and got.status == "answered" and got.answer is not None
         plan = written["plan"]
         assert got.answer.columns == plan["columns"]
-        assert [n.code for n in got.answer.notes] == plan["note_codes"]
-        lost = _lost(_stored(f"QUESTION#{PLAN_QUESTION}", "question"), got, beside="answer.notes.")
         unknown = sorted(set(plan["note_codes"]) - CODES)
+        # A code this release lacks is read as its stored words (Note's "text" fallback).
+        read_as = ["text" if code in unknown else code for code in plan["note_codes"]]
+        assert [n.code for n in got.answer.notes] in (plan["note_codes"], read_as)
+        lost = _lost(_stored(f"QUESTION#{PLAN_QUESTION}", "question"), got, beside="answer.notes.")
         return (
             f"{len(got.answer.columns)} columns, {len(plan['note_codes'])} notes as stored"
             + (f"; codes this release lacks: {', '.join(unknown)}" if unknown else "")
