@@ -902,3 +902,90 @@ def test_a_workbook_analysed_before_it_was_attached_as_a_glossary_has_its_code_t
     assert coded.path == ["k:status"]
     assert "`PAID` = 결제 완료 (화면 표시 «완료»)" in coded.description
     assert [c.name for c in material.collections] == ["sales_txn"]
+
+
+def test_a_draft_of_suggested_terms_only_passes_confirmation(app, client, as_user, project):
+    """Suggestions a person need not edit: listed services split, terms sharing a name
+    joined, and none the knowledge already defines otherwise."""
+    from core.source_context.model import Claim
+
+    root = f"/projects/{project}"
+    taught = [
+        {
+            "kind": "term.add",
+            "term": {
+                "term": word,
+                "meaning": f"사람이 정한 {word}",
+                "source": "business",
+                "added_by": "alice",
+                "added_at": "2026-10-01T00:00:00Z",
+            },
+        }
+        for word in ("Alpha", "Gamma")
+    ]
+    impact = call(client, as_user, "post", root + "/knowledge/impact", changes=taught, run=False)
+    call(
+        client,
+        as_user,
+        "post",
+        root + "/knowledge/changes",
+        changes=taught,
+        apply=True,
+        base_version=impact["base_version"],
+        impact_token=impact["impact_token"],
+    )
+    view = attach(app, client, as_user, project)
+    service = app.state.source_context
+    draft = service.get(project, view["draft"]["id"])
+    [ref] = draft.material_refs
+    material = service.material(project, ref)
+    citation = material.claims[0].citation
+    listed = ["alpha, beta", "BETA, Alpha"]
+    collections = [
+        c.model_copy(update={"service": listed[i % 2], "group": "Gamma"})
+        for i, c in enumerate(material.collections)
+    ]
+    claims = [
+        Claim(
+            id="term-pair",
+            collection="",
+            kind="term",
+            term="DE/DF",
+            description="두 이름의 같은 서비스",
+            citation=citation,
+        ),
+        Claim(
+            id="term-one",
+            collection="",
+            kind="term",
+            term="DF",
+            description="같은 서비스의 다른 설명",
+            synonyms=["DE"],
+            citation=citation.model_copy(update={"segment": 1}),
+        ),
+    ]
+    service.files.put_json(
+        material_key(project, ref),
+        material.model_copy(
+            update={"collections": collections, "claims": [*material.claims, *claims]}
+        ).model_dump_json(),
+    )
+    call(
+        client,
+        as_user,
+        "post",
+        root + "/sources",
+        name="Sales",
+        config=CONFIG,
+        context_draft_id=draft.id,
+    )
+    path = root + f"/source-context/{draft.id}"
+    view = client.get(path, headers=as_user("alice")).json()
+    terms = {t["term"]: t for t in view["terms"]}
+    assert "Alpha" not in terms and "alpha" not in terms and "Gamma" not in terms
+    assert "beta" in terms and terms["beta"]["synonyms"] == []
+    assert len(terms["beta"]["collections"]) == 2
+    [joined] = [t for t in terms.values() if t["term"] in {"DE/DF", "DF"}]
+    assert {s.casefold() for s in joined["synonyms"]} == {"de", "de/df"}
+    confirmed = call(client, as_user, "post", path + "/confirm", version=view["draft"]["version"])
+    assert confirmed["draft"]["phase"] == "confirmed"

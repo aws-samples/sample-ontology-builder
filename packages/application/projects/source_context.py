@@ -541,7 +541,11 @@ class ContextService:
             ids = {d.id for d in datasets}
             choices = [c for c in self.person_choices(draft, before) if c.dataset in ids]
         if terms is None:
-            terms = before.terms if before else suggest_terms(materials)
+            terms = (
+                before.terms
+                if before
+                else suggest_terms(materials, self._defined(draft.project_id, source.id))
+            )
         terms = resolve_terms(materials, terms)
         context, matched = bind_matched(
             source.id,
@@ -556,6 +560,20 @@ class ContextService:
             context = carry_resolved(before, context)
         context = accept(context, carried_acceptance(before, context))
         return self._write_body(draft, source, context, choices, matched)
+
+    def _defined(self, project: str, source: str) -> dict[str, str]:
+        """The published knowledge's words and their meanings, as confirmation compares a
+        draft's terms with them: all but those this source's own context published."""
+        active = self.knowledge.active(project)
+        if active is None:
+            return {}
+        own = f"source-context:{source}:"
+        return {
+            word: term.meaning
+            for term in load_snapshot(self.artifacts, active).terms
+            if not term.source.startswith(own)
+            for word in [term.term, *term.synonyms]
+        }
 
     def matches(self, draft: ContextDraft) -> ContextMatches | None:
         """How the draft's datasets were chosen; None for a body bound before this was kept,
