@@ -66,6 +66,7 @@ from core.analysis.lag import measure_lags
 from core.analysis.link import discover
 from core.analysis.link_axes import Axis
 from core.analysis.link_columns import DefinedValues, Markers
+from core.analysis.link_declared import declared_candidates
 from core.analysis.link_relationships import Relationship
 from core.analysis.period_active import with_period_active
 from core.analysis.profile import ScanMeter, TableProfile, partition_filter
@@ -92,7 +93,7 @@ from core.knowledge.verify import (
     verify_metrics,
 )
 from core.source_context.model import ContextError, Revision
-from core.source_context.project import apply_context, enrich_catalog
+from core.source_context.project import apply_context, declared_keys, enrich_catalog
 from core.sources.catalog import Catalog, Table
 from core.sources.value_definitions import defined_code
 from core.sources.value_definitions import defined_values as source_values
@@ -386,6 +387,9 @@ class Pipeline:
             save_every_s=None,
             incremental=True,
         )
+        context = self.context_for_run(run) if self.context_for_run else None
+        # Keys the source's material declares: proposed as candidates, measured as any.
+        declared = declared_candidates(declared_keys(context.context), profiles) if context else []
         try:
             with report.phase("link"):
                 markers, defined_values = self._link_values(run.project_id, run.source_id, catalog)
@@ -396,7 +400,7 @@ class Pipeline:
                     report.query(every_row(reads.factory(self.query_factory)(source, consume))),
                     markers=markers,
                     defined_values=defined_values,
-                    provided=structural_links(source, self.artifacts, profiles),
+                    provided=[*structural_links(source, self.artifacts, profiles), *declared],
                 )
         except RoundPaused:
             reads.save()
@@ -423,7 +427,6 @@ class Pipeline:
             ),
         )
         counts: dict[str, int] = {}
-        context = self.context_for_run(run) if self.context_for_run else None
         table_inputs.write(
             self.artifacts,
             run,
