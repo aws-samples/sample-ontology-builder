@@ -143,3 +143,109 @@ def test_a_reducing_aggregate_inside_a_window_keeps_its_own_population():
         },
     ) as db:
         assert db.execute(protected).fetchone()[0] == 10
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_final_window_sum_applies_the_measured_tables_exclusions(wrapped, monkeypatch):
+    known = sales_knowledge()
+    sql = "SELECT SUM(s.amount) OVER() AS total FROM d.users u LEFT JOIN d.sales s ON s.uid=u.uid"
+    if wrapped:
+        sql = f"WITH totals AS ({sql}) SELECT total FROM totals"
+    with loaded(
+        known,
+        {"d.users": [("a",), ("b",)], "d.sales": [("a", 10, "N"), ("b", 1000, "Y")]},
+    ) as db:
+        assert {r[0] for r in db.execute(sql).fetchall()} == {1010}
+        calls = []
+        run = ScopedSql.sql_runner(runner_for({"s": db}, calls), "p", known)
+        with pytest.raises(Refused):
+            run("d.sales", sql)
+        monkeypatch.setattr(
+            direct,
+            "write_sql",
+            lambda *a, **k: (direct.WrittenSql(answerable=True, sql=sql), {}),
+        )
+        result = direct.answer_directly(
+            "매출 합계",
+            known,
+            client=None,
+            model_id="fake",
+            run_sql=run,
+            today=date(2026, 9, 1),
+        )
+        assert result.status == "answered"
+        assert {float(r[0]) for r in result.rows} == {10}
+
+
+@pytest.mark.parametrize("count", ["COUNT(*)", "COUNT(1)"])
+def test_a_single_count_with_proved_exclusions_passes_direct_and_sparql(count, monkeypatch):
+    from application.questions.paths import sparql_path
+
+    known = sales_knowledge()
+    sql = (
+        f"SELECT {count} AS total FROM d.users u JOIN d.sales s ON s.uid=u.uid "
+        "WHERE s.cancel <> 'Y' OR s.cancel IS NULL"
+    )
+
+    class Model:
+        def converse(self, **kwargs):
+            return {
+                "output": {
+                    "message": {
+                        "content": [
+                            {
+                                "toolUse": {
+                                    "input": {
+                                        "answerable": True,
+                                        "sparql": "SELECT (COUNT(*) AS ?total) WHERE { ?s ?p ?o }",
+                                    }
+                                }
+                            }
+                        ]
+                    }
+                },
+                "usage": {"inputTokens": 1, "outputTokens": 1},
+            }
+
+    with loaded(
+        known,
+        {"d.users": [("a",), ("b",)], "d.sales": [("a", 10, "N"), ("b", 1000, "Y")]},
+    ) as db:
+        calls = []
+        run = ScopedSql.sql_runner(runner_for({"s": db}, calls), "p", known)
+        assert protect_row_policies(known, sql) == sql
+        require_row_policies(known, sql)
+        monkeypatch.setattr(
+            direct,
+            "write_sql",
+            lambda *a, **k: (direct.WrittenSql(answerable=True, sql=sql), {}),
+        )
+        result = direct.answer_directly(
+            "매출 건수",
+            known,
+            client=None,
+            model_id="fake",
+            run_sql=run,
+            today=date(2026, 9, 1),
+        )
+        assert result.status == "answered" and float(result.rows[0][0]) == 1
+        path = sparql_path(
+            project_id="p",
+            client=Model(),
+            model_id="fake",
+            today=date(2026, 9, 1),
+            translate=lambda *a: {"sql": sql},
+            run_sql=lambda _: run,
+        )
+        result = path("매출 건수", known)
+        assert result.status == "answered" and float(result.rows[0][0]) == 1
+
+
+def test_window_and_reducing_aggregates_cannot_hide_conflicting_populations():
+    known = sales_knowledge()
+    sql = (
+        "SELECT s.amount, SUM(s.amount) OVER() AS total, COUNT(u.uid) AS users "
+        "FROM d.users u LEFT JOIN d.sales s ON s.uid=u.uid GROUP BY s.amount"
+    )
+    with pytest.raises(Refused, match=r"rows\.policy_context"):
+        protect_row_policies(known, sql)

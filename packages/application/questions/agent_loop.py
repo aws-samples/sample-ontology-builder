@@ -457,6 +457,11 @@ class AgentLoop:
                         log.exception("agent.trace_missing turn=%s", turn.id)
 
     async def _run(self, turn: AgentTurn) -> None:
+        # A checkpoint reserved this call but did not record its outcome. Preserve
+        # possible billing even when cancellation/authority checks stop the resume.
+        interrupted_review = turn.answer_check_pending
+        if interrupted_review:
+            turn.model_usd = None
         try:
             schemas = await self.tools.schemas()
             turn.advance("understand")
@@ -668,6 +673,8 @@ class AgentLoop:
             if latest is None or latest.lease != turn.lease or not latest.cancel_requested:
                 return
             turn = latest
+            if interrupted_review:
+                turn.model_usd = None
             turn.status, turn.text = "cancelled", ""
         except Exception:
             log.exception("agent.turn_failed turn=%s", turn.id)
