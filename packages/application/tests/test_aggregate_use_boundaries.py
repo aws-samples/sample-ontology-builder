@@ -279,6 +279,30 @@ def test_window_sort_definition_is_used_when_only_the_identifier_is_projected(
     _assert_window_answer(sql, [["a"]], monkeypatch)
 
 
+@pytest.mark.parametrize("ordering", ["total DESC", "2 DESC"])
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("sorted_level", ["outer", "inner"])
+def test_union_sort_consumes_window_outputs_before_mapping_branch_names(
+    ordering, nested, sorted_level, monkeypatch
+):
+    def branch(name):
+        return (
+            f"SELECT u.uid, SUM(s.amount) OVER(PARTITION BY u.uid) AS {name} "
+            "FROM d.users u JOIN d.sales s ON s.uid=u.uid"
+        )
+
+    branches = [branch("total"), branch("other")]
+    if nested:
+        branches[1] = f"SELECT * FROM ({branches[1]} UNION ALL {branch('third')}) AS more"
+    union = " UNION ALL ".join(branches) + f" ORDER BY {ordering} LIMIT 1"
+    if sorted_level == "inner":
+        # The enclosing UNION passes only uid to this independently sorted set.
+        # Its sort still consumes total, under different branch aliases.
+        union = f"({union}) UNION ALL SELECT 'z' AS id, 0 AS unused"
+    sql = f"WITH totals AS ({union}) SELECT uid FROM totals"
+    _assert_window_answer(sql, [["a"], ["z"]] if sorted_level == "inner" else [["a"]], monkeypatch)
+
+
 def _assert_window_answer(sql, expected, monkeypatch):
     known = sales_knowledge()
     with loaded(
