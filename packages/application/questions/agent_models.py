@@ -160,6 +160,9 @@ class AgentTurn(BaseModel):
     # The turn is at a limit (its context, or the model or tool calls it has left): the
     # next response answers from what was gathered, with no further tool. Read under its
     # first name too, which a turn checkpointed by the release before may carry.
+    # The host's final compose: "due" when the next response is made to call
+    # compose_answer (the model ignored wrap_up), "sent" once it was asked.
+    final_compose: Literal["", "due", "sent"] = Field(default="", exclude_if=lambda v: not v)
     wrap_up: bool = Field(
         default=False,
         validation_alias=AliasChoices("wrap_up", "context_wrap_up"),

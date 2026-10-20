@@ -62,6 +62,7 @@ from core.knowledge.identifiers import on_source, physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.answer import Answer
 from core.query.evaluate import read_only_tables
+from core.query.execution_trace import annotate, span
 from core.query.firewall import EVERYTHING, DataScope
 from core.query.path import Path
 from core.query.terms import term_from_text
@@ -318,12 +319,19 @@ def _answer_case(
             changed = candidate and bool(run.changes)
             control.check(MODEL_SECONDS)
             started = time.monotonic()
-            got = agent(
-                CaseRunner.of(runner, snapshot, pins, changed=changed),
-                run,
-                case.question,
-                list(case.replies),
-            )
+            # The case's own trace: the agent's turns keep their spans as child traces.
+            with span("evaluation.agent"):
+                got = agent(
+                    CaseRunner.of(runner, snapshot, pins, changed=changed),
+                    run,
+                    case.question,
+                    list(case.replies),
+                )
+                annotate(
+                    answer_status=got.answer.status,
+                    turns=got.turns,
+                    error=got.answer.message[:300] if got.answer.status == "failed" else None,
+                )
             spent.elapsed += int((time.monotonic() - started) * 1000)
             billed.add(got.billed_bytes)
             spent.turns = got.turns

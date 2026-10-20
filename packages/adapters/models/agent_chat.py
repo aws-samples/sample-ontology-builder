@@ -44,16 +44,22 @@ class ClaudeAgentModel:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
         output_tokens: int,
+        *,
+        forced: str | None = None,
     ) -> ModelReply:
+        """`forced`: the tool the response must call (the host's final compose). The 5.5
+        models refuse a forced tool choice; the client (forced_tool.ForcedToolAsOutput)
+        asks it as they take it, and answers as the call."""
         if model_id not in self.allowed:
             raise ValueError("허용된 Claude 모델만 사용할 수 있습니다.")
+        choice = {"tool": {"name": forced}} if forced else {"auto": {}}
         response = await asyncio.to_thread(
             self._invoke,
             {
                 "modelId": model_id,
                 "system": SYSTEM,
                 "messages": messages,
-                "toolConfig": {"tools": tools, "toolChoice": {"auto": {}}},
+                "toolConfig": {"tools": tools, "toolChoice": choice},
                 "inferenceConfig": {"maxTokens": output_tokens},
             },
         )

@@ -16,6 +16,8 @@ from application.questions.agent_context import (
     compact,
     gathered,
     model_result,
+    read_anything,
+    sources_read,
 )
 from application.questions.agent_models import AgentTurn, Phase, ToolCall
 from application.questions.agent_service import AgentService
@@ -164,7 +166,23 @@ GATHERED_NOTES = {
         "ja": "この質問の作業上限に達したため、ここまでに確認した結果で回答しました。",
     },
 }
+# A turn that read documents but could not compose from them says which it read.
+READ_NOTES = {
+    "ko": "답을 정리하지 못했습니다. 이 질문에서 확인한 자료는 다음과 같습니다.",
+    "en": "The answer could not be composed. The documents this question read are:",
+    "ja": "回答をまとめられませんでした。この質問で確認した資料は次のとおりです。",
+}
 FINAL_TOOLS = frozenset({"compose_answer", "clarify"})
+# Model calls kept back from the agent's own choices for the host's final compose.
+RESERVED = 1
+
+
+def reserved(schemas: list[dict[str, Any]]) -> int:
+    """The model calls kept for a final compose: none when no compose tool is offered."""
+    offered = any(s.get("toolSpec", {}).get("name") == "compose_answer" for s in schemas)
+    return RESERVED if offered else 0
+
+
 CONTEXT_FULL = "이번 질문의 문맥 한도에 도달했습니다."
 
 
@@ -184,6 +202,21 @@ class AgentModel(Protocol):
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
         output_tokens: int,
+    ) -> ModelReply: ...
+
+
+@runtime_checkable
+class ComposingAgentModel(Protocol):
+    """A model that can be made to answer by one named tool (the host's final compose)."""
+
+    async def complete(
+        self,
+        model_id: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        output_tokens: int,
+        *,
+        forced: str | None = None,
     ) -> ModelReply: ...
 
 
@@ -378,7 +411,9 @@ class AgentLoop:
         if self.changed:
             await self.changed(turn)
 
-    async def response(self, turn: AgentTurn, schemas: list[dict[str, Any]]) -> ModelReply:
+    async def response(
+        self, turn: AgentTurn, schemas: list[dict[str, Any]], forced: str | None = None
+    ) -> ModelReply:
         turn.draft = ""
         if not turn.calls:
             turn.advance("understand")
@@ -409,7 +444,16 @@ class AgentLoop:
             model = model.with_language(turn.response_language)
         from core.query.execution_trace import span
 
-        with span("agent.model", call=turn.model_calls + 1):
+        with span("agent.model", call=turn.model_calls, forced=forced or None):
+            if forced is not None and isinstance(model, ComposingAgentModel):
+                # Not streamed: the forced call's text is its JSON input, never shown.
+                return await model.complete(
+                    turn.model_id,
+                    turn.messages,
+                    schemas,
+                    turn.limits.output_tokens,
+                    forced=forced,
+                )
             if isinstance(model, StreamingAgentModel):
                 return await model.stream(
                     turn.model_id, turn.messages, schemas, turn.limits.output_tokens, text
@@ -437,7 +481,7 @@ class AgentLoop:
             await self.validate_sources(turn)
 
     async def run(self, turn: AgentTurn) -> None:
-        from core.query.execution_trace import Trace, span, tracing
+        from core.query.execution_trace import Trace, annotate, span, tracing
 
         trace = Trace(
             {
@@ -454,6 +498,16 @@ class AgentLoop:
             try:
                 with span("agent"):
                     await self._run(turn)
+                    # The turn's own outcome: its span completes even when the turn fails.
+                    annotate(
+                        turn_status=turn.status,
+                        turn_error=turn.error or None,
+                        model_calls=turn.model_calls,
+                        tool_calls=len(turn.calls),
+                        tools=[call.name for call in turn.calls],
+                        wrap_up=turn.wrap_up or None,
+                        final_compose=turn.final_compose or None,
+                    )
             finally:
                 if self.record_trace:
                     try:
@@ -604,14 +658,18 @@ class AgentLoop:
                 if turn.model_calls >= turn.limits.model_calls:
                     await self._answer_gathered(turn, "calls", "모델 호출 한도에 도달했습니다.")
                     break
-                if turn.model_calls + 1 >= turn.limits.model_calls:
-                    turn.wrap_up = True  # the next response is the last one allowed
+                if turn.model_calls + reserved(schemas) + 1 >= turn.limits.model_calls:
+                    # The next response is the last before the one kept for a final compose.
+                    turn.wrap_up = True
                 if not await self._within_context(turn, schemas):
                     break
+                forced = "compose_answer" if turn.final_compose == "due" else None
+                if forced:
+                    turn.final_compose = "sent"
                 turn.model_calls += 1  # survives a lost model response
                 await self.checkpoint(turn)
                 await self.check(turn)
-                reply = await self.response(turn, schemas)
+                reply = await self.response(turn, schemas, forced)
                 await self.check(turn)
                 turn.input_tokens += reply.input_tokens
                 turn.output_tokens += reply.output_tokens
@@ -627,8 +685,14 @@ class AgentLoop:
                 # Preserve provider continuity blocks in the private transcript. Only text
                 # and tool metadata can reach the display record; never extended reasoning.
                 content = reply.content
-                content, limited = self._admitted(turn, reply.content)
+                content, limited = self._admitted(turn, reply.content, reserved(schemas))
                 if limited:
+                    if self._can_compose(turn, schemas):
+                        # It ignored the request to answer: one last response, made to
+                        # compose from what the turn read. The ignored response is dropped.
+                        turn.final_compose = "due"
+                        await self.checkpoint(turn)
+                        continue
                     await self._answer_gathered(turn, *limited)
                     break
                 turn.completion_ready = False
@@ -755,7 +819,7 @@ class AgentLoop:
         return True
 
     def _admitted(
-        self, turn: AgentTurn, content: list[dict[str, Any]]
+        self, turn: AgentTurn, content: list[dict[str, Any]], kept_back: int = 0
     ) -> tuple[list[dict[str, Any]], tuple[str, str] | None]:
         """The response's blocks the turn may still run, and the limit that leaves it
         nothing to run (its kind and failure), if one does. Past a tool or data-question
@@ -764,10 +828,10 @@ class AgentLoop:
         answered from what the turn gathered."""
         kept: list[dict[str, Any]] = []
         dropped: tuple[str, str] | None = None
-        # Why it was asked to answer: its last response, its last tool call, or its context.
+        # Why it was asked to answer: its last responses, its last tool call, or its context.
         told = (
             ("calls", "모델 호출 한도에 도달했습니다.")
-            if turn.model_calls >= turn.limits.model_calls
+            if turn.model_calls + kept_back >= turn.limits.model_calls
             else ("calls", "도구 호출 한도에 도달했습니다.")
             if len(turn.calls) + 1 >= turn.limits.tool_calls
             else ("context", CONTEXT_FULL)
@@ -781,7 +845,9 @@ class AgentLoop:
                 continue
             if turn.wrap_up and name not in FINAL_TOOLS:
                 dropped = dropped or told
-            elif calls >= turn.limits.tool_calls:
+            elif calls >= turn.limits.tool_calls and not (
+                name == "compose_answer" and turn.final_compose == "sent"
+            ):
                 dropped = dropped or ("calls", "도구 호출 한도에 도달했습니다.")
             elif name == "ask" and asks >= turn.limits.asks:
                 dropped = dropped or ("calls", "이번 턴의 데이터 질문 한도에 도달했습니다.")
@@ -800,6 +866,16 @@ class AgentLoop:
             return kept, told
         return kept, None
 
+    def _can_compose(self, turn: AgentTurn, schemas: list[dict[str, Any]]) -> bool:
+        """Whether the turn may still be made to compose its answer: once, with a model
+        call left, a compose tool offered, and something read to compose from."""
+        return (
+            not turn.final_compose
+            and turn.model_calls < turn.limits.model_calls
+            and reserved(schemas) > 0
+            and read_anything(turn.messages)
+        )
+
     async def _answer_gathered(
         self,
         turn: AgentTurn,
@@ -809,10 +885,16 @@ class AgentLoop:
         """The turn's answer when it cannot ask the model again: the data answers it
         gathered, said as such; with none, the limit it reached fails the turn."""
         found = gathered(turn.messages)
+        language = turn.response_language or "ko"
         if not found:
-            raise TurnLimit(failure)
+            # No data answer, but documents read: say which, rather than nothing.
+            names = sources_read(turn.messages, turn.source_revisions)
+            if not names:
+                raise TurnLimit(failure)
+            said_read = READ_NOTES.get(language, READ_NOTES["ko"])
+            found = [said_read + "\n" + "\n".join(f"- {name}" for name in names[:12])]
         notes = GATHERED_NOTES[limit]
-        turn.text = "\n\n".join([*found, notes.get(turn.response_language or "ko", notes["ko"])])
+        turn.text = "\n\n".join([*found, notes.get(language, notes["ko"])])
         turn.answer_sections = []
         # No repair: another response is what does not fit.
         turn.coverage_repair_attempted = True

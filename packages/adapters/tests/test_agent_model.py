@@ -55,3 +55,56 @@ def test_language_clones_do_not_leak_preferences_between_agent_turns():
     assert all(
         "interface language" not in block.get("text", "") for block in client.requests[2]["system"]
     )
+
+
+def test_a_forced_compose_reaches_a_55_model_as_it_takes_one_and_reads_as_the_call():
+    """Sonnet 5.5 refuses a forced tool choice: the host's final compose is asked through
+    ForcedToolAsOutput, as structured output or a told call, and read as compose_answer."""
+    import json
+
+    from mcp_contract.agent import model_schemas
+
+    from adapters.models.forced_tool import ForcedToolAsOutput
+
+    compose = model_schemas([])["compose_answer"]
+    answer = {"sections": [{"text": "답", "references": ["doc-1"]}]}
+
+    class Provider:
+        def __init__(self):
+            self.requests = []
+
+        def converse(self, **request):
+            self.requests.append(request)
+            if "outputConfig" in request:
+                content = [{"text": json.dumps(answer)}]
+            else:
+                content = [
+                    {"toolUse": {"toolUseId": "c", "name": "compose_answer", "input": answer}}
+                ]
+            return {
+                "output": {"message": {"content": content}},
+                "usage": {},
+                "stopReason": "end_turn",
+            }
+
+    provider = Provider()
+    model = ClaudeAgentModel(("global.anthropic.claude-sonnet-5-5",), ForcedToolAsOutput(provider))
+    history = [
+        {"role": "user", "content": [{"text": "질문"}]},
+        {
+            "role": "assistant",
+            "content": [{"toolUse": {"toolUseId": "s", "name": "search", "input": {}}}],
+        },
+        {
+            "role": "user",
+            "content": [{"toolResult": {"toolUseId": "s", "content": [{"text": "x"}]}}],
+        },
+    ]
+    reply = asyncio.run(
+        model.complete(model.allowed[0], history, [compose], 512, forced="compose_answer")
+    )
+    (sent,) = provider.requests
+    choice = (sent.get("toolConfig") or {}).get("toolChoice", {})
+    assert "tool" not in choice and "any" not in choice
+    (call,) = [b["toolUse"] for b in reply.content if "toolUse" in b]
+    assert call["name"] == "compose_answer" and call["input"] == answer

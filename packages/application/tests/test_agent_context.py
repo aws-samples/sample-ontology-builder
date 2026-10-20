@@ -321,3 +321,102 @@ def test_a_clarify_over_a_shortened_list_is_grounded_and_ends_the_turn():
     asyncio.run(loop._run(turn))
     assert turn.status == "completed" and turn.clarification is not None
     assert len(model.requests) == 2 and [c.ref for c in turn.choices] == ["manual-0", "manual-1"]
+
+
+COMPOSE = {"toolSpec": {"name": "compose_answer", "inputSchema": {"json": {"type": "object"}}}}
+
+
+class Reader:
+    """A document reader that ignores the host's request to answer: it searches again.
+    `composes`: whether a response made to call compose_answer does."""
+
+    def __init__(self, composes=True):
+        self.composes, self.forced, self.told = composes, [], []
+
+    async def complete(self, model_id, messages, tools, output_tokens, *, forced=None):
+        self.forced.append(forced)
+        self.told.append(any(b.get("text") == WRAP_UP for b in messages[-1]["content"]))
+        n = len(self.forced)
+        if forced and self.composes:
+            return ModelReply(content=[tool_use("compose_answer", f"compose-{n}", {"s": 1})])
+        return ModelReply(content=[tool_use("search_documents", f"call-{n}", {"query": "q"})])
+
+
+def reader_loop(model, limits, *, found=True):
+    loop, turn = loop_for(model, limits)
+
+    async def schemas():
+        return [COMPOSE]
+
+    async def execute(turn, call):
+        if call.name == "compose_answer":
+            return {"status": "grounded_answer", "sections": [], "message": "자료로 정리한 답."}
+        if not found:
+            return {"tool_error": True, "message": "검색하지 못했습니다."}
+        id = f"guide-{call.id}"
+        turn.source_revisions[id] = {"analysis_version": 1}
+        return {"status": "completed", "matches": [{"document_id": id, "document_name": "안내서"}]}
+
+    loop.tools = SimpleNamespace(schemas=schemas, execute=execute)
+    return loop, turn
+
+
+READER = AgentLimits(context_bytes=160_000, model_calls=8, tool_calls=4)
+
+
+def test_a_reader_that_ignores_the_request_to_answer_is_made_to_compose_once():
+    model = Reader()
+    loop, turn = reader_loop(model, READER)
+    asyncio.run(loop._run(turn))
+    assert turn.status == "completed", turn.error
+    assert turn.text == "자료로 정리한 답." and turn.final_compose == "sent"
+    # Asked once, as the last response, after it ignored the request to answer.
+    assert model.forced[:-1] == [None] * (len(model.forced) - 1)
+    assert model.forced[-1] == "compose_answer" and model.told[-2]
+    # The ignored call never entered the transcript; every call there has its result.
+    uses = {
+        b["toolUse"]["toolUseId"] for m in turn.messages for b in m["content"] if "toolUse" in b
+    }
+    results = {
+        b["toolResult"]["toolUseId"]
+        for m in turn.messages
+        for b in m["content"]
+        if "toolResult" in b
+    }
+    assert uses == results and len(turn.calls) <= READER.tool_calls
+
+
+def test_the_last_model_call_is_kept_for_the_final_compose():
+    model = Reader()
+    loop, turn = reader_loop(model, READER.model_copy(update={"model_calls": 3, "tool_calls": 12}))
+    asyncio.run(loop._run(turn))
+    assert model.forced == [None, None, "compose_answer"] and model.told == [False, True, True]
+    assert turn.status == "completed" and turn.text == "자료로 정리한 답."
+
+
+def test_a_compose_refused_again_names_the_documents_it_read():
+    model = Reader(composes=False)
+    loop, turn = reader_loop(model, READER)
+    asyncio.run(loop._run(turn))
+    assert turn.status == "completed", turn.error
+    assert "확인한 자료" in turn.text and "- 안내서" in turn.text and "작업 한도" in turn.text
+    assert model.forced.count("compose_answer") == 1
+
+
+def test_a_turn_that_read_nothing_still_fails_on_its_limit():
+    model = Reader()
+    loop, turn = reader_loop(model, READER, found=False)
+    asyncio.run(loop._run(turn))
+    assert turn.status == "failed" and "도구 호출 한도" in turn.error
+    assert "compose_answer" not in model.forced
+
+
+def test_the_agent_span_says_how_the_turn_ended():
+    traces = []
+    model = Reader()
+    loop, turn = reader_loop(model, READER, found=False)
+    loop.record_trace = traces.append
+    asyncio.run(loop.run(turn))
+    (agent,) = [s for s in traces[0].spans if s["kind"] == "agent"]
+    assert agent["turn_status"] == "failed" and "도구 호출 한도" in agent["turn_error"]
+    assert agent["tool_calls"] == len(turn.calls) and agent["tools"][0] == "search_documents"
