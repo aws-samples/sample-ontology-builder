@@ -232,6 +232,7 @@ def _meet(
         tables=tables,
         breakdown=tuple(d.label for d in spec.dimensions),
         axes=spec.axes,
+        shares=spec.shares,
         shifts=tuple(b.period.shift if b.period else None for b, _ in parts),
     )
 

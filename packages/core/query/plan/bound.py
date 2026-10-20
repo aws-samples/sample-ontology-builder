@@ -545,6 +545,9 @@ class BoundSpec:
     # A breakdown or a condition read on another table's column of the same values (a
     # shared axis the analysis measured): (the asked column, the column read, values).
     axes: tuple[tuple[str, str, int], ...] = ()
+    # Of a drill-across: the conditions that are one default filter's shares, each on a
+    # table it refers to ("filters[i]" paths), each part holding its own (scope.default_filter).
+    shares: tuple[tuple[str, ...], ...] = ()
     # The question's windows: every figure's rows within days of another date.
     windows: tuple[BoundWindow, ...] = ()
     # The counted rows inside another table's periods (정의 표 during).

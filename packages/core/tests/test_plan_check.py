@@ -391,6 +391,14 @@ def test_i3_the_parts_a_drill_across_meets_are_alike_but_for_their_tables():
     asked = next(n for n in walk(plan) if isinstance(n, Filter) and "filters[0]" in n.source)
     unasked = _anywhere(plan, asked, asked.input)
     bug("bug.meet", check_i3, unasked, said={"detail": "question's conditions"})
+    # A default filter's shares (Meet.shares, one condition read on each part's table)
+    # are one condition to I3; two conditions that are no shares of one are still two.
+    [meet] = [n for n in walk(plan) if isinstance(n, Meet)]
+    own = next(n for n in walk(meet.parts[1]) if isinstance(n, Filter) and n.source == asked.source)
+    split = _anywhere(plan, own, replace(own, source=("filters[1]",)))
+    bug("bug.meet", check_i3, split, said={"detail": "question's conditions"})
+    [apart] = [n for n in walk(split) if isinstance(n, Meet)]
+    check_i3(_anywhere(split, apart, replace(apart, shares=(("filters[0]", "filters[1]"),))))
     # A moved figure's part counts the question's period moved as it names (shift.period).
     moved = amount().model_copy(update={"period_shift": "previous", "label": "전월"})
     _, plan = derived_plan(

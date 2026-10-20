@@ -23,6 +23,7 @@ from core.knowledge.model import (
     KnowledgeSnapshot,
     TableKnowledge,
 )
+from core.query.default_filter import defaulted_by
 from core.query.over_columns import as_inner_columns
 from core.query.plan.bound import (
     Additivity,
@@ -600,6 +601,23 @@ def _axis_named(snapshot: KnowledgeSnapshot, table: str, column: str) -> str:
     return f"{table_label(snapshot, table)}.{found.label if found and found.label else column}"
 
 
+def _holds_own_default(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, table: str, condition: Condition
+) -> bool:
+    """Whether `condition`, which a part on `table` cannot read, is a default filter's
+    (scope.default_filter) whose term the part holds on a table of its own reach: the
+    asker's scope split across the tables it refers to (a family's members, each with
+    its own customer column), each part held to its own share of it. Any other condition
+    out of reach is refused (across.unreachable), never dropped."""
+    term = defaulted_by(snapshot, spec, condition)
+    return term is not None and any(
+        other is not condition
+        and defaulted_by(snapshot, spec, other) == term
+        and _read_as(snapshot, table, other.table, other.column) is not None
+        for other in spec.filters
+    )
+
+
 def _part_spec(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
@@ -646,6 +664,8 @@ def _part_spec(
     filters, paths = [], []
     for i, c in enumerate(spec.filters):
         found = _read_as(snapshot, table, c.table, c.column)
+        if found is None and _holds_own_default(snapshot, spec, table, c):
+            continue  # another table's share of the asker's scope: that table's part holds it
         if found is None:
             raise Unsupported(
                 "across.unreachable",
@@ -738,4 +758,15 @@ def _met(
         compare=_compare(spec, measures.values()),
         parts=tuple(parts),
         axes=tuple(dict.fromkeys(axes)),
+        shares=_shares(snapshot, spec),
     )
+
+
+def _shares(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[tuple[str, ...], ...]:
+    """The spec's conditions that are one default filter's shares (two or more tables it
+    refers to, each its own column), as paths: one condition to the parts (I3)."""
+    found: dict[str, list[str]] = {}
+    for i, c in enumerate(spec.filters):
+        if (term := defaulted_by(snapshot, spec, c)) is not None:
+            found.setdefault(term, []).append(f"filters[{i}]")
+    return tuple(tuple(paths) for paths in found.values() if len(paths) > 1)

@@ -705,6 +705,9 @@ class Meet(Part):
     tables: tuple[str, ...] = ()  # the tables met, as named (for the note)
     breakdown: tuple[str, ...] = ()  # the breakdown's labels (for the note)
     axes: tuple[tuple[str, str, int], ...] = ()
+    # The question's conditions that are one default filter's shares, a part's each
+    # (BoundSpec.shares): one condition as I3 reads the parts alike.
+    shares: tuple[tuple[str, ...], ...] = ()
     # Each part's move of the question's period (정의 표 shift.period), None: not moved.
     shifts: tuple[Shift | None, ...] = ()
 

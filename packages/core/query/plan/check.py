@@ -346,15 +346,17 @@ def check_i3(plan: Part) -> None:
         for shift, period in read.items():
             if shift is not None and base is not None and period != shifted_period(*base, shift):
                 raise PlanBug("bug.meet", detail="periods, moved")
-        asked = [_asked_conditions(s) for s in shown]
+        asked = [_asked_conditions(s, meet.shares) for s in shown]
         if any(a != asked[0] for a in asked[1:]):
             raise PlanBug("bug.meet", detail="question's conditions")
 
 
-def _asked_conditions(part: Part) -> frozenset[str]:
-    """The question's conditions a part's rows are kept by (each read on its table)."""
+def _asked_conditions(part: Part, shares: tuple[tuple[str, ...], ...] = ()) -> frozenset[str]:
+    """The question's conditions a part's rows are kept by (each read on its table), a
+    default filter's share on its table read as the default's (its first share's path)."""
+    one = {path: group[0] for group in shares for path in group}
     return frozenset(
-        path
+        one.get(path, path)
         for n in walk(part)
         if isinstance(n, Filter) and n.scope == "row"
         for path in n.source

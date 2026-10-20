@@ -21,7 +21,11 @@ asked for another scope, and the answer says the default was lifted
 (scope.default_filter_lifted), never silently. A breakdown is a level that counts (its
 measures) grouped by the column; a list of rows showing the column is no breakdown.
 All of another kind ("전체 지역", alike_tables.all_scopes: every member of a family of
-tables) is not all of the column's: the default still holds.
+tables) is not all of the column's: the default still holds. Figures of several such
+tables aggregated apart (a family's members, each with its own column) are each held to
+their own table's share (plan/resolve._part_spec); a spec the plan refuses only with the
+default is never answered without it (answer.py: a later path, or a refusal that says
+so, scope.default_filter_unreached).
 
 A path writing its own SQL (Ontop, the model's SQL) is not rewritten here: SQL leaving a
 column the default holds unconditioned (unapplied_defaults) is written again with the
@@ -318,6 +322,19 @@ def with_default_filters(
     if defaulted == spec.defaulted:
         return spec
     return spec.model_copy(update={"defaulted": defaulted})
+
+
+def defaulted_by(snapshot: KnowledgeSnapshot, spec: QuerySpec, condition: Condition) -> str | None:
+    """The default term whose condition `condition` is (one with_default_filters added:
+    a term of spec.defaulted, its refer's column held to its values), else None."""
+    for term, ref in default_filters(snapshot):
+        if (
+            term.term in spec.defaulted
+            and (ref.table, ref.column) == (condition.table, condition.column)
+            and _own(condition, ref)
+        ):
+            return term.term
+    return None
 
 
 def _column_named(snapshot: KnowledgeSnapshot, ref: TermRef) -> str:
