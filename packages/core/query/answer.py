@@ -585,15 +585,28 @@ def _spec_path(
         scoped: list[Note] = lifted_notes(snapshot, undefaulted, question)
         with span("spec.validate", correction=bool(failed)):
             made = _compiled(snapshot, spec, question, today, sense_read=reading.read)
-            if made.ready is None and spec.defaulted:
-                # Refused with the default's condition and not without it (a figure of a
-                # table that cannot reach the column): answered without it, said so.
+            refused_by_default = False
+            if made.ready is None and not made.ended and spec.defaulted:
                 plain = _compiled(snapshot, undefaulted, question, today, sense_read=reading.read)
-                if plain.ready is not None:
-                    unapplied = "scope.default_filter_unapplied"
-                    scoped = [*scoped, *default_filter_notes(snapshot, spec, unapplied)]
-                    made, spec = plain, undefaulted
-                    result.spec = spec
+                refused_by_default = plain.ready is not None
+        if refused_by_default:
+            # Refused with the default's condition and not without it (a figure of a table
+            # that cannot reach the column): never answered without it. The model's spec
+            # holds no default to write again; a later path is asked with it required
+            # (direct.py), and none answering, the refusal says why (eval 2026-10-20:
+            # unscoped figures were answered, five notes the only sign).
+            if doubted:
+                return doubted
+            assert made.refusal is not None
+            result.spec = spec
+            unreached = default_filter_notes(snapshot, spec, "scope.default_filter_unreached")
+            reason = " ".join([made.said, *(n.text for n in unreached)])
+            refused = result.model_copy(
+                update={"message": reason, "refusal": made.refusal, "notes": unreached}
+            )
+            return refused, _fell(DEFAULT_UNAPPLIED, reason).model_copy(
+                update={"code": made.refusal.code}
+            )
         if made.crash and result.plan_crash is None:
             result.plan_crash = made.crash  # one record per question, its first crash
         compiled = made.ready

@@ -606,3 +606,213 @@ def test_a_later_path_s_sql_holding_the_default_is_reviewed_with_it_too():
     [reviewed] = model.reviews
     told = json.loads(reviewed["messages"][0]["content"][0]["text"])["read_as"]
     assert told["default_scope"][0]["column"] == "dw.devices.customer_id"
+
+
+# One population split across tables (a region per table), each with its own customer
+# column: the default refers each, and each table's figure is counted held to its own
+# share (resolve._part_spec), never refused for a sibling's column, never unscoped.
+#
+# Hand computations (c-001 the default customer):
+#     region a: a1 c-001 svc-x, a2 c-001 svc-y, a3 c-002 svc-x   -> 2 (all: 3)
+#     region b: b1 c-001 svc-x, b2 c-002 svc-x, b3 c-001 svc-y, b4 c-001 svc-x -> 3 (all: 4)
+#     by tier (svc-x gold, svc-y free): a gold 1, free 1; b gold 2, free 1
+REGION_A, REGION_B = "dw.devices_a", "dw.devices_b"
+
+
+def _region(id_: str):
+    return table(
+        id_,
+        [
+            column("device_id", "string", "identifier"),
+            column("customer_id", "string", "identifier", label="고객사"),
+            column("service", "string", "code", label="서비스"),
+        ],
+        role="dimension",
+        key_columns=["device_id"],
+        key_verified=True,
+    )
+
+
+def _regions(term: TermKnowledge | None = None) -> KnowledgeSnapshot:
+    services = next(t for t in _tables() if t.id == SERVICES)
+    return snapshot(
+        [_region(REGION_A), _region(REGION_B), services],
+        [
+            join(REGION_A, SERVICES, ("service", "service")),
+            join(REGION_B, SERVICES, ("service", "service")),
+        ],
+        terms=[term or ours(refers=[_refer(REGION_A), _refer(REGION_B)])],
+    )
+
+
+def _refer(id_: str) -> TermRef:
+    return TermRef(table=id_, column="customer_id", values=["c-001"])
+
+
+REGION_ROWS = {
+    REGION_A: [("a1", "c-001", "svc-x"), ("a2", "c-001", "svc-y"), ("a3", "c-002", "svc-x")],
+    REGION_B: [
+        ("b1", "c-001", "svc-x"),
+        ("b2", "c-002", "svc-x"),
+        ("b3", "c-001", "svc-y"),
+        ("b4", "c-001", "svc-x"),
+    ],
+    SERVICES: ROWS[SERVICES],
+}
+BY_TIER = Dimension(table=SERVICES, column="tier", label="등급")
+
+
+def _each_region(*dimensions: Dimension) -> QuerySpec:
+    return QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table=REGION_A, aggregation="count", label="a"),
+            Measure(table=REGION_B, aggregation="count", label="b"),
+        ],
+        dimensions=list(dimensions),
+    )
+
+
+def _region_counted(known: KnowledgeSnapshot, spec: QuerySpec) -> list[tuple]:
+    compiled = compile_plan(known, spec, today_is=T)
+    ran = [list(r) for r in _ran(loaded(known, REGION_ROWS), compiled.sql)]
+    own, _ = answer_rows(compiled, ran)
+    return sorted(tuple(_plain(v) for v in r) for r in own)
+
+
+def _held(id_: str) -> Condition:
+    return Condition(table=id_, column="customer_id", op="=", value="c-001")
+
+
+def _alone(spec: QuerySpec, i: int) -> QuerySpec:
+    """The spec's i-th region counted alone, its condition written by hand."""
+    m = spec.measures[i]
+    return spec.model_copy(update={"measures": [m], "filters": [_held(m.table or "")]})
+
+
+@pytest.mark.parametrize(
+    ("dimensions", "scoped", "unscoped"),
+    [
+        ((), [(2, 3)], [(3, 4)]),
+        ((BY_TIER,), [("free", 1, 1), ("gold", 1, 2)], [("free", 1, 1), ("gold", 2, 3)]),
+    ],
+)
+def test_each_table_of_a_split_population_is_held_to_its_own_default_by_hand(
+    dimensions, scoped, unscoped
+):
+    known = _regions()
+    asked = _each_region(*dimensions)
+    applied = with_default_filters(known, asked, "지역별 디바이스 수")
+    assert applied.defaulted == [OURS]
+    assert [(c.table, c.value) for c in applied.filters] == [
+        (REGION_A, "c-001"),
+        (REGION_B, "c-001"),
+    ]
+    # Each part reads its own region's customer column: the hand computation, and each
+    # region counted alone with its condition written by hand.
+    assert _region_counted(known, applied) == scoped
+    alone = [_region_counted(known, _alone(asked, i)) for i in (0, 1)]
+    assert [(*a, b[-1]) for a, b in zip(*alone, strict=True)] == scoped
+    assert _region_counted(known, asked) == unscoped
+
+
+def test_a_table_out_of_reach_of_the_default_is_still_refused_not_dropped():
+    from core.query.plan import PlanRefusal
+
+    # Only region a's customer is the default: region b holds no share of its own, so a
+    # condition on a's column it cannot read is refused, as any condition out of reach.
+    known = _regions(ours(refers=[_refer(REGION_A)]))
+    applied = with_default_filters(known, _each_region(), "지역별 디바이스 수")
+    assert [c.table for c in applied.filters] == [REGION_A]
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(known, applied, today_is=T)
+    assert refused.value.code == "across.unreachable"
+    # Region b's own condition of another kind is no share of the default: still refused.
+    service = Condition(table=REGION_B, column="service", op="=", value="svc-x")
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(
+            known, applied.model_copy(update={"filters": [*applied.filters, service]}), today_is=T
+        )
+    assert refused.value.code == "across.unreachable"
+    # A condition a person wrote (not a default) on a sibling's column: refused as before.
+    held = _each_region().model_copy(update={"filters": [_held(REGION_A), _held(REGION_B)]})
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(_regions(), held, today_is=T)
+    assert refused.value.code == "across.unreachable"
+
+
+def test_through_the_answer_a_figure_the_default_cannot_reach_is_never_answered_unscoped():
+    from test_query import FakeModel
+
+    from core.query.answer import DEFAULT_UNAPPLIED, answer
+
+    known = _regions(ours(refers=[_refer(REGION_A)]))
+    written = _each_region().model_dump(mode="json", exclude={"defaulted", "combined"})
+    ran: list[str] = []
+
+    def run_sql(table_id, sql, *checked):
+        ran.append(sql)
+        return QueryResult(["a", "b"], [["3", "4"]], 0)
+
+    given = answer(
+        "지역별 디바이스 수", known, client=FakeModel(written), model_id="m",
+        run_sql=run_sql, today=T,
+    )  # fmt: skip
+    assert given.status != "answered" and ran == []  # the unscoped SQL never ran
+    assert given.refusal is not None and given.refusal.code == "across.unreachable"
+    [fell] = given.fallthrough
+    assert (fell.kind, fell.code) == (DEFAULT_UNAPPLIED, "across.unreachable")
+    assert _codes(given) == ["scope.default_filter_unreached"]
+    assert OURS in given.message
+
+
+def test_a_spec_refused_by_its_default_passes_to_a_later_path_that_holds_it():
+    known = _regions(ours(refers=[_refer(REGION_A)]))
+    written = _each_region().model_dump(mode="json", exclude={"defaulted", "combined"})
+    loose = 'SELECT count(*) FROM "dw"."devices_a"'
+    held = loose + " WHERE \"customer_id\" = 'c-001'"
+    given, _, ran = _spec_then_direct(known, written, loose, held)
+    assert (given.status, given.engine) == ("answered", "direct"), given.message
+    assert ran == [held]
+    assert given.fallthrough[0].kind == "scope.default_filter_unapplied"
+    assert _codes(given) == ["scope.default_filter"]
+
+
+def _spec_then_direct(known, written, *sqls):
+    """The spec path given `written`, then the direct path writing each SQL in turn."""
+    from core.query.answer import answer
+    from core.query.direct import answer_directly
+    from core.query.path import Path as LaterPath
+
+    model, ran = WritingAfter(written, *sqls), []
+
+    def run_sql(table_id, sql, *checked):
+        ran.append(sql)
+        return QueryResult(["n"], [["2"]], 0)
+
+    def direct(q, seen, periods):
+        return answer_directly(q, seen, client=model, model_id="m", run_sql=run_sql, today=T)
+
+    given = answer(
+        "지역 a 디바이스 수", known, client=model, model_id="m", run_sql=run_sql, today=T,
+        later=[LaterPath("direct", direct)],
+    )  # fmt: skip
+    return given, model, ran
+
+
+class WritingAfter(Writing):
+    """Writing whose spec path is given a spec of its own."""
+
+    def __init__(self, written: dict, *sqls: str):
+        super().__init__(*sqls)
+        self.written = written
+
+    def converse(self, **request):
+        names = {t["toolSpec"]["name"] for t in request.get("toolConfig", {}).get("tools", [])}
+        if any("sql" in n for n in names):
+            return super().converse(**request)
+        self.calls.append(request)
+        return {
+            "output": {"message": {"content": [{"toolUse": {"input": self.written}}]}},
+            "usage": {"inputTokens": 10, "outputTokens": 5},
+        }

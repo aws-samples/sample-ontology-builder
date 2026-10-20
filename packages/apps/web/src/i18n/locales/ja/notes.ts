@@ -219,6 +219,8 @@ export default {
       '質問が{{column}}を指定していないため、デフォルトフィルターとして設定された「{{term}}」({{values}})の行だけを数えました。ほかの値や全体を見るには質問に含めてください。',
     default_filter_unapplied:
       'デフォルトフィルター「{{term}}」({{column}}: {{values}})をこの回答には適用できず、ほかの値の行も数えている可能性があります。',
+    default_filter_unreached:
+      'デフォルトフィルター「{{term}}」({{column}}: {{values}})をこの質問のすべての数値に適用できないため、適用しないままでは回答しませんでした。',
     default_filter_lifted:
       '質問が{{column}}のほかの値や全体、またはその値ごとの内訳を求めていると読み、デフォルトフィルター「{{term}}」({{values}})は適用しませんでした。',
   },
