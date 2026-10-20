@@ -2,16 +2,15 @@
 
 import builtins
 import logging
-import resource
-import sys
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, fields, replace
 from datetime import UTC, date, datetime
 from threading import Lock
 from typing import Any, Literal, Protocol
 
+from application import process_memory
 from application.documents.counted_client import Counted
 from application.knowledge.change_store import InMemoryChangeRepository
 from application.knowledge.evaluation_capture import capture_case, observed_answer, record_actual
@@ -23,6 +22,7 @@ from application.knowledge.evaluation_checks import (
 )
 from application.knowledge.evaluation_control import (
     MODEL_SECONDS,
+    WRITE_SECONDS,
     BudgetExhausted,
     EvaluationControl,
     PauseEvaluation,
@@ -73,6 +73,13 @@ RUN_SECONDS = 600  # local runs; Lambda supplies its actual remaining time
 # Cases answered at once, and how many one invocation answers before it hands on.
 CASE_LANES = 4
 PAUSE_AFTER = 4
+# The share of the function's memory past which no wave begins, and a running one is
+# handed on (its state written) instead of thrashing into the timeout.
+MEMORY_SHARE = 0.85
+# How often a wave's thread looks at its deadline and memory, and how long its answers
+# are given to hand on once told to.
+JOIN_POLL_SECONDS = 2.0
+PAUSE_GRACE_SECONDS = 20.0
 
 # What an evaluation's answers cost is said under (cost_metrics); its grades under
 # adapters.models.evaluation's.
@@ -549,10 +556,46 @@ def _graded(
     )
 
 
-def _peak_mb() -> int:
-    """The process's peak resident memory (ru_maxrss: KiB on Linux, bytes on macOS)."""
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return int(peak / (1024 * 1024 if sys.platform == "darwin" else 1024))
+def over_memory_limit() -> bool:
+    """Whether this process holds more of its function's memory than a wave may begin
+    or go on with (MEMORY_SHARE)."""
+    return process_memory.share_used() >= MEMORY_SHARE
+
+
+def _join(
+    futures: list[Future[ReferenceResult]],
+    control: EvaluationControl,
+    over_memory: Callable[[], bool],
+) -> bool:
+    """Wait for a wave's cases, at most until its state must be written: True, all of
+    them ended. Its answers' own checks stop them before the deadline, but only when
+    they reach one: a lane in a long read, or a process thrashing near its memory
+    limit, reaches none (eval-20261020133620: silent for 800 s, then timed out, the
+    run left "running" until its lease expired). On the deadline's write margin, or
+    the memory guard, the answers are told to hand on (control.pause); those that have
+    not, PAUSE_GRACE_SECONDS later or at the margin, are left: their writes carry the
+    run's lease, which the written state ends."""
+    pending = set(futures)
+    paused_at: float | None = None
+    while pending:
+        _, pending = wait(pending, timeout=JOIN_POLL_SECONDS)
+        if not pending:
+            return True
+        at_margin = control.remaining_s() <= WRITE_SECONDS
+        if paused_at is None and (at_margin or over_memory()):
+            log.warning(
+                "evaluation.wave_paused run=%s reason=%s rss_mb=%d",
+                control.run.id,
+                "deadline" if at_margin else "memory",
+                process_memory.resident_mb(),
+            )
+            control.pause()
+            paused_at = time.monotonic()
+        elif paused_at is not None and (
+            at_margin or time.monotonic() - paused_at >= PAUSE_GRACE_SECONDS
+        ):
+            return False
+    return True
 
 
 def outcome(old: EvaluationAnswer, new: EvaluationAnswer | None) -> ChangeOutcome:
@@ -577,9 +620,11 @@ def execute(
     remaining_s: Callable[[], float] | None = None,
     agent: AgentAnswers | None = None,
     diagnostic_cleanup: Callable[[str], object] | None = None,
+    over_memory: Callable[[], bool] = over_memory_limit,
 ) -> None:
     """`agent`: how the first-screen agent answers a case, for a run recorded on the agent
-    path (answer_path); a run on it without one fails before it answers any case."""
+    path (answer_path); a run on it without one fails before it answers any case.
+    `over_memory`: whether the process is past what a wave may use (MEMORY_SHARE)."""
     if not store.claim_run(project_id, run_id):
         return
     run = store.get_run(project_id, run_id)
@@ -682,11 +727,21 @@ def execute(
         while pending:
             if continuation is not None and processed >= PAUSE_AFTER:
                 raise PauseEvaluation()
+            # A wave begun near the memory limit thrashes past the deadline: hand on.
+            if processed and over_memory():
+                raise PauseEvaluation()
             wave, pending = pending[:CASE_LANES], pending[CASE_LANES:]
-            with ThreadPoolExecutor(max_workers=len(wave)) as lanes:
+            lanes = ThreadPoolExecutor(max_workers=len(wave))
+            try:
                 futures = [lanes.submit(judged_case, case) for case in wave]
-            failure: BaseException | None = None
+                joined = _join(futures, control, over_memory)
+            finally:
+                # Never wait on a lane past the guard: the run's state is written first.
+                lanes.shutdown(wait=False, cancel_futures=True)
+            failure: BaseException | None = None if joined else PauseEvaluation()
             for future in futures:
+                if not future.done():
+                    continue
                 error = future.exception()
                 if error is not None:
                     failure = failure or error
@@ -699,13 +754,14 @@ def execute(
             # The worker's peak memory after each wave: a worker killed for memory says
             # nothing itself (eval-20261019025614), its last wave's line does.
             log.info(
-                "evaluation.wave run=%s path=%s cases=%d done=%d of=%d peak_mb=%d",
+                "evaluation.wave run=%s path=%s cases=%d done=%d of=%d peak_mb=%d rss_mb=%d",
                 run.id,
                 answer_path(run),
                 len(wave),
                 len(run.results),
                 len(run.cases),
-                _peak_mb(),
+                process_memory.peak_mb(),
+                process_memory.resident_mb(),
             )
             if failure is not None:
                 raise failure

@@ -78,6 +78,8 @@ class EvaluationControl:
         self._lock = threading.RLock()
         self._checked_at = -1.0
         self._stopped = False
+        # Set by the invocation's own thread (pause): every later check hands on.
+        self._paused = False
         # Whether a query was refused for the run's spent budget: a refusal an answer's
         # own run caught (an agent's data question ends cancelled) still ends the run.
         self.exhausted = False
@@ -141,9 +143,14 @@ class EvaluationControl:
                 self.run.model_spent_micros += math.ceil(cost * 1_000_000)
             self.store.budget(self.run)
 
+    def pause(self) -> None:
+        """Hand the run on at every answer's next check: its invocation ends, its state
+        written (the wave's deadline or memory guard, evaluation_runner)."""
+        self._paused = True
+
     def check(self, minimum_s: float = 0) -> None:
         # Provider calls use a bounded client. Start none that cannot leave a write margin.
-        if self.remaining_s() <= WRITE_SECONDS + minimum_s:
+        if self._paused or self.remaining_s() <= WRITE_SECONDS + minimum_s:
             raise PauseEvaluation()
         now = time.monotonic()
         if now - self._checked_at >= 0.5:

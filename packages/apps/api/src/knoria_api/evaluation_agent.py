@@ -54,8 +54,6 @@ log = logging.getLogger(__name__)
 # the questions they waited on (eval-20261019025614: 17,007 reads in 22 minutes, a
 # question read 2 to 10 times a second); a second is nothing beside a question's 30 s+.
 POLL_SECONDS = 1.0
-# Runs whose shared reads (RunReads) a backend keeps: a run's base and candidate.
-KEPT_RUNS = 2
 
 
 class PinnedKnowledge:
@@ -227,11 +225,21 @@ class EvaluationAgent:
                     max_workers=CASE_LANES, thread_name_prefix="evaluation-ask"
                 ),
             )
+            # One run's reads alone (its base and candidate): another's are let go.
+            for kept in [k for k in self._runs if k[:2] != key[:2]]:
+                self._runs.pop(kept).pool.shutdown(wait=False)
             self._runs[key] = found
-            while len(self._runs) > KEPT_RUNS:
-                _, dropped = self._runs.popitem(last=False)
-                dropped.pool.shutdown(wait=False)
             return found
+
+    def release(self) -> None:
+        """Let go of every run's shared reads: their graph, snapshots, pages and threads.
+        Called as each invocation of the evaluation worker ends: what one wave read is
+        not held by its warm container for the next wave, which may run anywhere (held,
+        eval-20261020133620 started its first wave at 2955 MB and timed out at 4094)."""
+        with self._lock:
+            runs, self._runs = list(self._runs.values()), OrderedDict()
+        for reads in runs:
+            reads.pool.shutdown(wait=False, cancel_futures=True)
 
     def _private(
         self,

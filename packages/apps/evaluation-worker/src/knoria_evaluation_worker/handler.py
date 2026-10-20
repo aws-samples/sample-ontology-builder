@@ -44,6 +44,11 @@ class Agent:
     ) -> AgentAnswered:
         return _agent()(runner, run, question, replies)
 
+    def release(self) -> None:
+        """The agent's run reads let go, where a run has built it (EvaluationAgent)."""
+        if _agent.cache_info().currsize:
+            _agent().release()
+
 
 analysis_worker.answer_with_agent(Agent())
 

@@ -65,6 +65,7 @@ from adapters.warehouse.athena import run_query
 from adapters.warehouse.csv_warehouse import AwsCsvWarehouse
 from adapters.warehouse.project_deletion import athena_executions, glue_dropper, glue_existence
 from adapters.warehouse.source_catalog import BotoAthenaGlueConnector
+from application import process_memory
 from application.analysis.analysis import Pipeline
 from application.documents.collections import Collections
 from application.documents.document_pipeline import DocumentPipeline
@@ -528,21 +529,27 @@ def _evaluate_registered(
         message = "평가를 요청한 사용자의 프로젝트 권한을 확인하지 못했습니다."
         store.fail_queued(project_id, run_id, message)
         return {"failed": message}
-    execute(
-        store,
-        runner,
-        project_id,
-        run_id,
-        grader(runner.model_client, run.judge_model_id or run.model_id),
-        evaluation_starter(
-            settings.evaluation_function_name or os.environ.get("AWS_LAMBDA_FUNCTION_NAME", "")
+    try:
+        execute(
+            store,
+            runner,
+            project_id,
+            run_id,
+            grader(runner.model_client, run.judge_model_id or run.model_id),
+            evaluation_starter(
+                settings.evaluation_function_name or os.environ.get("AWS_LAMBDA_FUNCTION_NAME", "")
+            )
+            if settings.evaluation_function_name or os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
+            else None,
+            remaining_s=remaining_s,
+            agent=_AGENT if path == "agent" else None,
+            diagnostic_cleanup=S3Prefixes(settings.artifact_bucket).delete_prefix,
         )
-        if settings.evaluation_function_name or os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
-        else None,
-        remaining_s=remaining_s,
-        agent=_AGENT if path == "agent" else None,
-        diagnostic_cleanup=S3Prefixes(settings.artifact_bucket).delete_prefix,
-    )
+    finally:
+        # Nothing of this invocation's run is kept by the warm container for the next.
+        if path == "agent" and hasattr(_AGENT, "release"):
+            _AGENT.release()
+        process_memory.release()
     return {"run_id": run_id}
 
 
