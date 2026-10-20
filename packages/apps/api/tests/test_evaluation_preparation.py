@@ -103,8 +103,8 @@ def test_resumed_waves_share_the_run_clock_but_not_a_changed_data_basis(
     ("measured", "expected"),
     [
         ({"partition": {"day": "20260831"}}, {"day": "20260831"}),
-        ({}, {}),
-        ({"failed": True}, {}),
+        ({}, None),
+        ({"failed": True}, None),
     ],
 )
 def test_a_pinned_partition_uses_the_actual_past_measurement_not_an_invented_day(

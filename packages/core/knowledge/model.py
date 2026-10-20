@@ -640,6 +640,7 @@ class KnowledgeSnapshot(Persisted):
     # knowledge one person sees (firewall.visible): figures leave those rows out even
     # where the rule reads what the person may not see. Never stored or sent.
     _row_rules: dict[str, Any] | None = PrivateAttr(default=None)
+    _data_availability: dict[str, dict[str, str]] = PrivateAttr(default_factory=dict)
     # The tables a question's prompt is sent in full (query/linking.Linked); None: all.
     _linked: Any = PrivateAttr(default=None)
     shared_axes: list[SharedAxis] = []

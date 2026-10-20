@@ -296,8 +296,9 @@ class AgentLoop:
         if (
             coverage.get("state") in {"partial", "unverified"}
             and coverage.get("requirements")
-            and turn.coverage_checks == 1
+            and not getattr(turn, "coverage_repair_attempted", False)
         ):
+            turn.coverage_repair_attempted = True
             text = (
                 "Some requested parts remain incomplete. Read or compute only the missing "
                 "parts, keeping the original customer, service and period. Never replace "
@@ -317,7 +318,21 @@ class AgentLoop:
                 if call_id
                 else [{"text": text}]
             )
-            turn.messages.append({"role": "user", "content": content})
+            batch = turn.messages[-1] if turn.messages else {}
+            if (
+                call_id
+                and batch.get("role") == "user"
+                and any(
+                    block.get("toolResult", {}).get("toolUseId") == call_id
+                    for block in batch.get("content", [])
+                )
+            ):
+                batch["content"] = [
+                    content[0] if block.get("toolResult", {}).get("toolUseId") == call_id else block
+                    for block in batch["content"]
+                ]
+            else:
+                turn.messages.append({"role": "user", "content": content})
             turn.text = ""
             await self.checkpoint(turn)
             return False
@@ -696,6 +711,7 @@ class AgentLoop:
             said(turn)
             return False
         results: list[dict[str, Any]] = []
+        grounded: tuple[str, dict[str, Any]] | None = None
         for use in uses:
             await self.check(turn)
             call = next(c for c in turn.calls if c.id == use["toolUseId"])
@@ -742,12 +758,7 @@ class AgentLoop:
             if call.result and call.result.get("status") == "cancelled":
                 raise StopTurn()
             if call.result and call.result.get("status") == "grounded_answer":
-                turn.answer_sections = call.result["sections"]
-                turn.text = call.result["message"]
-                if not await self._coverage_ready(turn, call.id):
-                    return True
-                said(turn)
-                return False
+                grounded = call.id, call.result
             results.append(
                 {
                     "toolResult": {
@@ -760,5 +771,13 @@ class AgentLoop:
         turn.messages.append({"role": "user", "content": results})
         for use in uses:
             next(c for c in turn.calls if c.id == use["toolUseId"]).result = None
+        if grounded:
+            call_id, result = grounded
+            turn.answer_sections = result["sections"]
+            turn.text = result["message"]
+            if not await self._coverage_ready(turn, call_id):
+                return True
+            said(turn)
+            return False
         await self.checkpoint(turn)
         return True

@@ -26,7 +26,9 @@ from application.questions.question_store import QuestionRepository
 from core.analysis.athena import QueryResult
 from core.knowledge.edit import Change, EditError, apply_changes
 from core.knowledge.impact import Asked, Reached, Reread, reached, reread
+from core.knowledge.model import KnowledgeSnapshot
 from core.query.evaluate import same_result
+from core.query.row_policy import certified_sql
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.errors import coded
 from knoria_api.knowledge import Knowledge
@@ -121,10 +123,22 @@ def _asked(questions: QuestionRepository, project_id: str) -> list[Asked]:
     return list(found.values())
 
 
-def _compare(run: Callable[..., QueryResult], reading: Reread) -> Compared:
+def _compare(
+    run_before: Callable[..., QueryResult],
+    run_after: Callable[..., QueryResult],
+    reading: Reread,
+    before_snapshot: KnowledgeSnapshot,
+    after_snapshot: KnowledgeSnapshot,
+) -> Compared:
     try:
-        before = run(reading.table, reading.before_sql)
-        after = run(reading.table, reading.after_sql)
+        before_table = reading.before_table or reading.table
+        after_table = reading.after_table or reading.table
+        before = run_before(
+            before_table, certified_sql(before_snapshot, reading.before_sql, before_table)
+        )
+        after = run_after(
+            after_table, certified_sql(after_snapshot, reading.after_sql, after_table)
+        )
     except Exception as error:
         log.exception("_compare failed")
         return Compared(error=f"{type(error).__name__}: {error}"[:300])
@@ -178,9 +192,12 @@ def impact(
 
     if body.run:
         to_run = [r for r in differing if r.how == "changes"][:COMPARED]
-        run = runner.sql_runner(project_id, after)
+        run_before = runner.sql_runner(project_id, before)
+        run_after = runner.sql_runner(project_id, after)
         pool = ThreadPoolExecutor(max_workers=COMPARED)
-        futures = {pool.submit(_compare, run, r): r for r in to_run}
+        futures = {
+            pool.submit(_compare, run_before, run_after, r, before, after): r for r in to_run
+        }
         done, _ = wait(futures, timeout=BUDGET_S)
         for future, r in futures.items():
             r.compared = (

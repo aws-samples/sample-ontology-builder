@@ -550,6 +550,103 @@ def agent_turn(client: Any, model_id: str) -> Any:
     )
 
 
+def agent_repair_batch(client: Any, model_id: str) -> Any:
+    """The real loop's repair message preserves both tool results before Converse."""
+    from adapters.models.agent_chat import ClaudeAgentModel
+    from application.questions.agent_loop import AgentLoop
+    from application.questions.agent_models import AgentLimits, ToolCall
+
+    schemas = agent_tools()
+
+    async def nothing(*_: Any) -> None:
+        pass
+
+    async def incomplete(_: Any) -> dict[str, Any]:
+        return {
+            "state": "partial",
+            "requirements": [
+                {"requested": "등록 전에 필요한 라이선스와 계정", "status": "missing"},
+            ],
+        }
+
+    async def execute(_: Any, call: ToolCall) -> dict[str, Any]:
+        if call.id == "compose":
+            return {
+                "status": "grounded_answer",
+                "sections": [],
+                "message": "기기 ID를 업로드합니다.",
+            }
+        return {
+            "document_id": "policy",
+            "analysis_version": 1,
+            "text": "등록 전에 라이선스와 활성 계정이 필요합니다.",
+        }
+
+    turn = SimpleNamespace(
+        question="단말 등록 전에 준비해야 할 사전 조건을 문서에서 찾아줘",
+        calls=[
+            ToolCall(
+                id="lookup",
+                name="get_document_evidence",
+                arguments={
+                    "document_id": "policy",
+                    "segment_index": 0,
+                },
+            ),
+            ToolCall(
+                id="compose",
+                name="compose_answer",
+                arguments={
+                    "sections": [
+                        {"text": "기기 ID를 업로드합니다.", "references": ["policy"]},
+                    ]
+                },
+            ),
+        ],
+        question_ids=[],
+        limits=AgentLimits(),
+        text="",
+        clarification=None,
+        answer_coverage={},
+        coverage_checks=0,
+        coverage_repair_attempted=False,
+        response_language="ko",
+        advance=lambda *_: None,
+    )
+    turn.messages = [
+        {"role": "user", "content": [{"text": turn.question}]},
+        {
+            "role": "assistant",
+            "content": [
+                {"toolUse": {"toolUseId": c.id, "name": c.name, "input": c.arguments}}
+                for c in turn.calls
+            ],
+        },
+    ]
+
+    async def run() -> Any:
+        loop: Any = object.__new__(AgentLoop)
+        loop.check, loop.checkpoint, loop.review_coverage = nothing, nothing, incomplete
+        loop.tools = cast(Any, SimpleNamespace(execute=execute))
+        assert await loop._tools(turn)
+        assert {b["toolResult"]["toolUseId"] for b in turn.messages[-1]["content"]} == {
+            "lookup",
+            "compose",
+        }
+        return await ClaudeAgentModel((model_id,), client=client).complete(
+            model_id, turn.messages, schemas, 1024
+        )
+
+    return asyncio.run(run())
+
+
+def incomplete_coverage(value: Any) -> Coverage:
+    result = Coverage.model_validate(value)
+    if all(item.status == "complete" for item in result.requirements):
+        raise ValueError("A device upload answer does not cover enrollment prerequisites")
+    return result
+
+
 def agent_streamed(client: Any, model_id: str) -> Any:
     """The first-screen model's actual ConverseStream request, including tool schemas."""
     from adapters.models.agent_streaming import StreamingClaudeAgentModel
@@ -872,8 +969,8 @@ def paths(model: str) -> list[Path]:
                 c,
                 m,
                 SimpleNamespace(
-                    question="How do I register a reseller before device enrollment?",
-                    text="The reseller uploads device identifiers.",
+                    question="단말 등록 전에 준비해야 할 사전 조건을 문서에서 찾아줘",
+                    text="기기 ID를 업로드합니다.",
                     messages=[
                         {
                             "role": "user",
@@ -884,8 +981,8 @@ def paths(model: str) -> list[Path]:
                                         "content": [
                                             {
                                                 "text": (
-                                                    "policy: Add the reseller identifier "
-                                                    "in the portal before enrollment."
+                                                    "policy: A valid license and an active "
+                                                    "account are required before device enrollment."
                                                 )
                                             }
                                         ],
@@ -902,7 +999,7 @@ def paths(model: str) -> list[Path]:
                 ),
                 metered=False,
             ),
-            tool_input(Coverage.model_validate),
+            tool_input(incomplete_coverage),
         ),
         Path(
             "sparql.to_sparql",
@@ -995,6 +1092,7 @@ def paths(model: str) -> list[Path]:
             tool_input(translate.Translated.model_validate, name="record_forms"),
         ),
         Path("agent_chat.complete", agent_turn, agent_tool_input),
+        Path("agent_chat.coverage_repair", agent_repair_batch, agent_tool_input, retry=False),
         Path("agent_chat.stream", agent_streamed, agent_tool_input, retry=False, streaming=True),
         Path("agent_chat.complete (en)", agent_turn_in("en"), agent_tool_input),
         Path(

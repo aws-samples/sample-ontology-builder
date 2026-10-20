@@ -21,6 +21,11 @@ def repair_for(snapshot: KnowledgeSnapshot, answer: Any) -> Repair:
         *(failure.code or failure.kind for failure in answer.fallthrough),
         answer.refusal.code if answer.refusal else "",
     }
+    if any(code.startswith("data.") for code in codes) or any(
+        marker in (answer.message or "")
+        for marker in ("[data.empty_at_reference]", "[data.unknown_at_reference]")
+    ):
+        return Repair(terminal=True)
     if codes & {
         "grounding.source_unavailable",
         "grounding.definition_required",

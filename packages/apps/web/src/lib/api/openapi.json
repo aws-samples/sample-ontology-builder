@@ -27603,6 +27603,16 @@
       "title": "Table",
       "default": ""
      },
+     "before_table": {
+      "type": "string",
+      "title": "Before Table",
+      "default": ""
+     },
+     "after_table": {
+      "type": "string",
+      "title": "After Table",
+      "default": ""
+     },
      "error": {
       "type": "string",
       "title": "Error",

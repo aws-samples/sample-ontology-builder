@@ -546,6 +546,19 @@ def _spec_path(
         spec, ended = _what_it_asks(result, spec, snapshot, question, chosen, split, part)
         if ended is not None:
             return ended
+        from core.query.alike_tables import _read as spec_tables
+        from core.query.data_availability import (
+            DataUnavailable,
+            ensure_available,
+            ensure_sql_available,
+        )
+
+        try:
+            ensure_available(snapshot, spec_tables(snapshot, spec, scope_refs=True))
+        except DataUnavailable as error:
+            return result.model_copy(
+                update={"status": "not_answerable", "message": str(error), "sql": ""}
+            ), None
         with span("spec.validate", correction=bool(failed)):
             made = _compiled(snapshot, spec, question, today, sense_read=reading.read)
         if made.crash and result.plan_crash is None:
@@ -590,9 +603,20 @@ def _spec_path(
             return _over_budget(result, spec, sized)
         started = time.monotonic()
         try:
+            ensure_sql_available(snapshot, compiled.sql)
+            from core.query.row_policy import certified_sql
+
             # A query applying rules the person may not see comes with the one they may.
             checked = [compiled.checked_sql] if compiled.checked_sql else []
-            rows = run_sql(compiled.base_table, compiled.sql, *checked)
+            rows = run_sql(
+                compiled.base_table,
+                certified_sql(snapshot, compiled.sql, compiled.base_table),
+                *checked,
+            )
+        except DataUnavailable as error:
+            return result.model_copy(
+                update={"status": "not_answerable", "message": str(error), "sql": ""}
+            ), None
         except ScanStopped as error:
             # Stopped by the scan cap: not a failure to read again or pass on (a later
             # path scans as much), but the answer, said with what it read and spent.
@@ -621,7 +645,11 @@ def _spec_path(
         # Still review the SQL against the question below; only the empty-result retry
         # and fallback are unnecessary.
         unavailable = any(n.code == "period.no_data" for n in result.notes)
-        none = None if unavailable else _picked_none(compiled, rows, len(spec.measures), run_sql)
+        none = (
+            None
+            if unavailable
+            else _picked_none(compiled, rows, len(spec.measures), run_sql, snapshot)
+        )
         if none:
             # A date picked among no row leaves every row without one: not an answer of
             # empty values, but a spec to read again with the conditions that chose none.
@@ -1150,6 +1178,7 @@ def _picked_none(
     ran: QueryResult,
     measures: int,
     run_sql: Callable[..., QueryResult],
+    snapshot: KnowledgeSnapshot | None = None,
 ) -> str | None:
     """Why no date could be picked, when the answer's rows say nothing of some figure (no
     rows, or it is empty or 0 in all of them) and a date it picks among another table's
@@ -1164,7 +1193,14 @@ def _picked_none(
     for point in compiled.points:
         checked = [point.checked_sql] if point.checked_sql else []
         try:
-            found = run_sql(point.table, point.sql, *checked, **limit)
+            from core.query.row_policy import certified_sql
+
+            sql = (
+                certified_sql(snapshot, point.sql, point.table)
+                if snapshot is not None
+                else point.sql
+            )
+            found = run_sql(point.table, sql, *checked, **limit)
         except QueryFailed:
             log.warning("point check failed: %s", point.table)
             continue

@@ -26,12 +26,14 @@ from application.questions.calculation_reuse import current_reuse, deterministic
 from application.settings import get_settings
 from core.analysis.athena import QueryFailed, QueryResult
 from core.knowledge.model import KnowledgeSnapshot
-from core.knowledge.sql import hidden_rule_reads, row_rules
+from core.knowledge.sql import hidden_rule_reads, row_rules, with_row_rules
 from core.query.alike_tables import execution_selection, selected_conflict
+from core.query.data_availability import ensure_sql_available
 from core.query.execution_trace import fingerprint, in_context, span
 from core.query.firewall import EVERYTHING, DataScope, Refused, guard_sql, source_columns
 from core.query.retry_policy import SelectionMismatch
 from core.query.row_cap import at_most
+from core.query.row_policy import has_row_policies, require_row_policies
 from core.query.spec import ROWS_SHOWN
 from core.sources import scope_policy
 from core.sources.athena_glue import AthenaGlueConfig
@@ -150,6 +152,9 @@ class ScopedSql:
         steward wrote. What each query was billed, answered or not, is added to
         `billed`. `stop`: the question they run for; stopped by its asker, a query is not
         begun, and one running is stopped (Cancelled, its scan billed)."""
+        policies = has_row_policies(snapshot)
+        if policies:
+            snapshot = with_row_rules(snapshot)
         scope = scope.translated(snapshot.table_aliases)
         stopping = {"stop": stop} if stop is not None else {}
         reuse = current_reuse()
@@ -177,6 +182,7 @@ class ScopedSql:
             *,
             max_scanned_bytes: int | None = None,
             plan: bool = False,
+            measure_data_clock: bool = False,
         ) -> QueryResult:
             source_id = snapshot.table(table).source_id
             source = self.sources.get(project_id, source_id)
@@ -184,11 +190,17 @@ class ScopedSql:
                 raise LookupError(f"{table}의 소스 {source_id}가 없습니다.")
             columns = source_columns(snapshot, source_id)
             read = guard_sql(checked or sql, columns, scope, plan=plan)
+            if not plan:
+                ensure_sql_available(snapshot, sql)
             if selection is not None and selection[1]:
                 conflict = selected_conflict(snapshot, selection[0], set(read), selection[1])
                 if conflict is not None:
                     raise SelectionMismatch()
-            if checked is None and any(row_rules(snapshot, snapshot.table(t)).hidden for t in read):
+            if (
+                checked is None
+                and policies
+                and any(row_rules(snapshot, snapshot.table(t)).hidden for t in read)
+            ):
                 # SQL written for this person (by a model, a steward) cannot leave out the
                 # rows a rule they may not see excludes: it does not run over that table.
                 raise Refused(
@@ -199,6 +211,8 @@ class ScopedSql:
                 # `checked` is `sql` without the row rules the person may not see: what
                 # they asked is theirs to read; the rules may read those columns too.
                 guard_sql(sql, *_with_rules(snapshot, source_id, columns, scope), plan=plan)
+            elif not plan and not measure_data_clock:
+                require_row_policies(snapshot, sql, source_id)
 
             def execute() -> QueryResult:
                 if self.scoped_query is not None:

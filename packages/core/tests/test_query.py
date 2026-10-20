@@ -2093,7 +2093,7 @@ def test_sql_the_model_writes_is_run_through_the_runner_and_written_again_once()
     assert any("sum(" in m["sql"].lower() for m in catalog(SNAPSHOT)["metrics"])
 
 
-def test_sql_that_reads_a_table_but_not_its_rule_says_so():
+def test_sql_that_omits_a_rule_is_protected_before_execution():
     from core.knowledge.model import ColumnKnowledge
 
     sales = SNAPSHOT.tables[0].model_copy(
@@ -2116,7 +2116,8 @@ def test_sql_that_reads_a_table_but_not_its_rule_says_so():
         run_sql=lambda *_: QueryResult(columns=["매출"], rows=[["1"]], scanned_bytes=0),
         today=PATH_DAY,
     )
-    assert any("test_yn" in n or "규칙" in n for n in got.notes)
+    assert "test_yn" in got.sql and "'Y'" in got.sql and "WHERE" in got.sql
+    assert not any("SQL에 보이지 않습니다" in n for n in got.notes)
 
 
 def test_a_share_within_the_only_breakdown_is_sent_back_and_a_cut_answer_says_so():

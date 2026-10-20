@@ -3,7 +3,7 @@ a replay): the day and each table's newest data as they were then.
 """
 
 from datetime import date
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -12,15 +12,21 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.query.evaluate import NotReadOnly, read_only_tables
 from core.query.read import Read
 
+Availability = Literal["known", "empty", "unknown"]
+
 
 class TablePin(BaseModel):
     """A table's newest data as a question read it: its dated partition, its newest day,
     and why its newest day was not measured (too large, no profile says its size)."""
 
-    latest_partition: dict[str, str] = {}
+    # None is an unavailable bounded read, not an unpartitioned table ({}).
+    # Older readers reject None instead of silently dropping the new availability state.
+    latest_partition: dict[str, str] | None = {}
     newest_date: str | None = None
     too_large: int | None = None
     unsized: bool = False
+    availability: Availability = "unknown"
+    availability_as_of: date | None = None
 
 
 class Pins(BaseModel):
@@ -73,7 +79,7 @@ def pinned(snapshot: KnowledgeSnapshot, pins: Pins) -> KnowledgeSnapshot:
     tables = [
         t.model_copy(
             update={
-                "latest_partition": pins.tables[t.id].latest_partition,
+                "latest_partition": pins.tables[t.id].latest_partition or {},
                 "newest_date": pins.tables[t.id].newest_date,
             }
         )
@@ -81,4 +87,10 @@ def pinned(snapshot: KnowledgeSnapshot, pins: Pins) -> KnowledgeSnapshot:
         else t
         for t in snapshot.tables
     ]
-    return snapshot.model_copy(update={"tables": tables})
+    result = snapshot.model_copy(update={"tables": tables})
+    result._data_availability = {
+        table: {"state": pin.availability, "as_of": pin.availability_as_of.isoformat()}
+        for table, pin in pins.tables.items()
+        if pin.availability_as_of is not None
+    }
+    return result

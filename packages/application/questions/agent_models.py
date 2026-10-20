@@ -152,6 +152,7 @@ class AgentTurn(BaseModel):
     answer_sections: list[dict[str, Any]] = Field(default_factory=list, exclude_if=lambda v: not v)
     answer_coverage: dict[str, Any] = Field(default_factory=dict, exclude_if=lambda v: not v)
     coverage_checks: int = Field(default=0, exclude_if=lambda v: not v)
+    coverage_repair_attempted: bool = Field(default=False, exclude_if=lambda v: not v)
     answer_reference_retries: int = Field(default=0, exclude_if=lambda v: not v)
     # Legacy readers see scope=EVERYTHING and safely withhold independently granted
     # source answers from scoped readers; current readers recheck the original scope.

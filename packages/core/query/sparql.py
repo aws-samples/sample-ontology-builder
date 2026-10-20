@@ -47,6 +47,7 @@ from core.knowledge.semantics import (
 )
 from core.knowledge.sql import date_form, entity_rules, is_time, row_rules
 from core.query.context import converse_within
+from core.query.data_availability import shown_availability
 from core.query.grounding import catalog_context
 from core.query.notes import Note, note, texts
 from core.query.path import StatedPeriod
@@ -232,6 +233,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 "class": str(table_class(snapshot, table.id)),
                 "label": shown_labels[table.id],
                 "role": table.role,
+                **shown_availability(snapshot, table.id),
                 **(
                     {"partition": table.temporal_partition_keys[0], "newest": latest}
                     if table.temporal_partition_keys

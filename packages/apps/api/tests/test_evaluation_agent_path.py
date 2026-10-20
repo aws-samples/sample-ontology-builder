@@ -36,12 +36,29 @@ class Routed:
     offer compose_answer) answered from `script`, every other (the engine's, a grade's)
     by `engine`."""
 
-    def __init__(self, engine, *script):
+    def __init__(self, engine, *script, coverage=None):
         self.engine, self.script = engine, list(script)
         self.agent_requests: list[dict] = []
+        self.coverage = coverage
+        self.coverage_requests = []
 
     def converse(self, **request):
         names = {t["toolSpec"]["name"] for t in request.get("toolConfig", {}).get("tools", [])}
+        if "record_answer_coverage" in names and self.coverage is not None:
+            self.coverage_requests.append(request)
+            return {
+                "output": {
+                    "message": {
+                        "role": "assistant",
+                        "content": tool(
+                            "record_answer_coverage",
+                            self.coverage,
+                        ),
+                    }
+                },
+                "usage": {"inputTokens": 10, "outputTokens": 5},
+                "stopReason": "tool_use",
+            }
         if "compose_answer" not in names:
             return self.engine.converse(**request)
         self.agent_requests.append(json.loads(json.dumps(request, default=str)))
@@ -157,6 +174,17 @@ def test_a_case_needing_a_document_is_answered_from_its_evidence(
         app.state.evaluation_model_client(),
         tool("get_document_evidence", {"document_id": document.id, "segment_index": 0}),
         text("The license comes first: it must be issued before enrollment."),
+        coverage={
+            "requirements": [
+                {
+                    "requested": "Enrollment prerequisite",
+                    "kind": "procedure",
+                    "status": "complete",
+                    "references": [document.id],
+                    "reason": "The cited policy requires a license first.",
+                }
+            ]
+        },
     )
     app.state.evaluation_model_client = lambda: routed
     run = start(
@@ -176,6 +204,8 @@ def test_a_case_needing_a_document_is_answered_from_its_evidence(
     before = result["before"]
     assert before["answer_path"] == "agent"
     assert before["verdict"] == "passed", before
+    assert len(routed.coverage_requests) == 1
+    assert before["coverage"]["state"] == "complete"
     assert before["documents"] == [document.id]
     assert "license" in before["message"]
     diagnostic = checked_artifact(app.state.artifacts, project, run["id"], before["diagnostic_ref"])
@@ -403,6 +433,17 @@ def test_the_evaluation_worker_answers_an_agent_path_run_with_its_agent(
         app.state.evaluation_model_client(),
         tool("get_document_evidence", {"document_id": document.id, "segment_index": 0}),
         text("The license comes first."),
+        coverage={
+            "requirements": [
+                {
+                    "requested": "Enrollment prerequisite",
+                    "kind": "procedure",
+                    "status": "complete",
+                    "references": [document.id],
+                    "reason": "The cited policy requires a license first.",
+                }
+            ]
+        },
     )
     app.state.evaluation_model_client = lambda: routed
     app.state.evaluation_start = lambda *_: None
