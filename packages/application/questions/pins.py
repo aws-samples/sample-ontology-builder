@@ -3,7 +3,7 @@ a replay): the day and each table's newest data as they were then.
 """
 
 from datetime import date
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel
 
@@ -11,6 +11,9 @@ from core.knowledge.identifiers import physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.evaluate import NotReadOnly, read_only_tables
 from core.query.read import Read
+
+if TYPE_CHECKING:
+    from core.query.answer import Answer
 
 Availability = Literal["known", "empty", "unknown"]
 
@@ -41,6 +44,26 @@ class Pins(BaseModel):
         return self.model_copy(
             update={"tables": {t: p for t, p in self.tables.items() if t in tables}}
         )
+
+    def for_answer(self, answer: Answer, snapshot: KnowledgeSnapshot) -> Pins:
+        """Keep execution pins and the negative availability evidence of a refusal.
+
+        No SQL is emitted on refusal. Retain explicit spec dependencies and conservatively
+        all measured unavailable pins, including an inherited rule's unqueried source.
+        These are a decision's data clock, not a claim that those tables were queried.
+        """
+        needed = tables_read(answer.sql, snapshot, answer.read)
+        if answer.status != "answered":
+            if answer.spec is not None:
+                from core.query.alike_tables import _read
+
+                needed.update(_read(snapshot, answer.spec, scope_refs=True))
+            needed.update(
+                table
+                for table, pin in self.tables.items()
+                if pin.availability_as_of is not None and pin.availability in {"empty", "unknown"}
+            )
+        return self.only(needed)
 
     def unmeasured(self) -> dict[str, dict[str, Any]]:
         """As `_newest` says it, for the notes of an answer read with these pins."""

@@ -199,6 +199,8 @@ def test_a_replay_reads_the_data_clock_the_evaluation_kept_and_an_old_report_say
                 "newest_date": None,
                 "too_large": None,
                 "unsized": False,
+                "availability": "unknown",
+                "availability_as_of": None,
             }
         },
     }

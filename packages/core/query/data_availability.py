@@ -32,12 +32,13 @@ def shown_availability(snapshot: KnowledgeSnapshot, table: str) -> dict[str, Any
     return {"data_availability": value} if value.get("state") in {"empty", "unknown"} else {}
 
 
-def ensure_sql_available(snapshot: KnowledgeSnapshot, sql: str) -> None:
+def ensure_sql_available(snapshot: KnowledgeSnapshot, sql: str, source_id: str) -> None:
     if not snapshot._data_availability:
         return
     locations = {
         f"{table.database}.{table.name}".casefold(): table.id
         for table in execution_tables(snapshot).values()
+        if table.source_id == source_id
     }
     ensure_available(
         snapshot, (locations.get(table.casefold(), "") for table in read_only_tables(sql))

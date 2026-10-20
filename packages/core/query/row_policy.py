@@ -1,10 +1,11 @@
 """Mandatory scan predicates, generated from the same approved rules as the compiler."""
 
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, cast
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import Scope, build_scope
 
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
@@ -108,6 +109,8 @@ def _parts(node: exp.Expr | None) -> list[exp.Expr]:
 
 def _key(node: Any) -> Any:
     if isinstance(node, exp.Paren):
+        return _key(node.this)
+    if isinstance(node, exp.Alias) and isinstance(node.this, exp.Literal):
         return _key(node.this)
     if isinstance(node, exp.And):
         return ("and", tuple(sorted((_key(p) for p in _parts(node)), key=repr)))
@@ -235,7 +238,151 @@ def _scan_roles(
     scope = build_scope(tree)
     if scope is not None:
         visit(scope, False)
+        _aggregate_roles(scope, roles, joined_measures)
     return roles, joined_measures
+
+
+def _local_aggregates(scope: Scope) -> list[exp.AggFunc]:
+    return [
+        a
+        for a in scope.expression.find_all(exp.AggFunc)
+        if a.find_ancestor(exp.Select) is scope.expression
+    ]
+
+
+def _inputs(source: Scope | exp.Table, seen: frozenset[int] = frozenset()) -> set[int]:
+    if isinstance(source, exp.Table):
+        return {id(source)}
+    if id(source) in seen or _local_aggregates(source):
+        return set()  # an already aggregated value has its own population
+    seen = seen | {id(source)}
+    if isinstance(source.expression, exp.SetOperation):
+        return set().union(*(_inputs(s, seen) for s in source.set_operation_scopes))
+    return set().union(
+        *(
+            _inputs(s, seen)
+            for _, s in source.selected_sources.values()
+            if isinstance(s, Scope | exp.Table)
+        )
+    )
+
+
+def _origins(
+    scope: Scope, column: exp.Column, trail: frozenset[tuple[int, str]] = frozenset()
+) -> set[int]:
+    """A bound output reference, through aliases, expressions and UNION positions."""
+    at: Scope | None = scope
+    while at is not None and column.table not in at.sources:
+        at = at.parent
+    if at is None:
+        raise Refused("[rows.policy_context] 집계 컬럼의 원본을 확인하지 못했습니다.")
+    source = at.sources[column.table]
+    if isinstance(source, exp.Table):
+        return {id(source)}
+    if not isinstance(source, Scope):
+        raise Refused("[rows.policy_context] 집계 컬럼의 원본을 확인하지 못했습니다.")
+    return _output_origins(source, column.name, trail)
+
+
+def _output_origins(scope: Scope, name: str, trail: frozenset[tuple[int, str]]) -> set[int]:
+    key = id(scope), name.casefold()
+    if key in trail:
+        raise Refused("[rows.policy_context] 재귀 집계의 제외 범위를 확인하지 못했습니다.")
+    if _local_aggregates(scope):
+        return set()
+    trail = trail | {key}
+    query = scope.expression
+    if isinstance(query, exp.SetOperation):
+        names = [n.casefold() for n in query.named_selects]
+        if name.casefold() not in names:
+            raise Refused("[rows.policy_context] 집계 출력의 위치를 확인하지 못했습니다.")
+        position = names.index(name.casefold())
+        found = set()
+        for branch in scope.set_operation_scopes:
+            if not isinstance(branch.expression, exp.Query):
+                raise Refused("[rows.policy_context] 집계 출력의 위치를 확인하지 못했습니다.")
+            found.update(_output_origins(branch, branch.expression.named_selects[position], trail))
+        return found
+    if not isinstance(query, exp.Select):
+        raise Refused("[rows.policy_context] 집계 컬럼의 원본을 확인하지 못했습니다.")
+    projection = next(
+        (p for p in query.selects if p.alias_or_name.casefold() == name.casefold()), None
+    )
+    if projection is None:
+        raise Refused("[rows.policy_context] 집계 컬럼의 원본을 확인하지 못했습니다.")
+    if any(isinstance(n, exp.Query) for n in projection.walk()):
+        raise Refused("[rows.policy_context] 중첩 집계의 제외 범위를 확인하지 못했습니다.")
+    return set().union(*(_origins(scope, c, trail) for c in projection.find_all(exp.Column)))
+
+
+def _aggregate_roles(root: Scope, roles: dict[int, set[bool]], joined: set[int]) -> None:
+    assignments: dict[int, set[bool]] = {}
+    measured_together: set[int] = set()
+    for scope in root.traverse():
+        aggregates = _local_aggregates(scope)
+        if not aggregates:
+            continue
+        measured: set[int] = set()
+        for aggregate in aggregates:
+            for column in aggregate.find_all(exp.Column):
+                measured.update(_origins(scope, column))
+        if not measured:
+            continue
+        inputs = set().union(
+            *(
+                _inputs(source)
+                for _, source in scope.selected_sources.values()
+                if isinstance(source, Scope | exp.Table)
+            )
+        )
+        for table in inputs:
+            assignments.setdefault(table, set()).add(table not in measured)
+        named = {
+            f"{table.db}.{table.name}".casefold()
+            for table in root.expression.find_all(exp.Table)
+            if id(table) in measured
+        }
+        if len(named) > 1 and not _union_input(scope):
+            measured_together.update(measured)
+        else:
+            joined.difference_update(measured)
+    roles.update(assignments)
+    joined.update(measured_together)
+
+
+def _union_input(scope: Scope) -> bool:
+    seen = set()
+    while id(scope) not in seen:
+        seen.add(id(scope))
+        if isinstance(scope.expression, exp.SetOperation):
+            return True
+        if scope.expression.args.get("joins") or len(scope.selected_sources) != 1:
+            return False
+        source = next(iter(scope.selected_sources.values()))[1]
+        if not isinstance(source, Scope):
+            return False
+        scope = source
+    return False
+
+
+def _bound_tree(snapshot: KnowledgeSnapshot, sql: str) -> exp.Expr:
+    schema: dict[str, dict[str, dict[str, str]]] = {}
+    for table in snapshot.tables:
+        schema.setdefault(table.database, {})[table.name] = {
+            c.name: "VARCHAR" for c in table.columns
+        }
+    try:
+        return qualify(
+            sqlglot.parse_one(sql, dialect="trino"),
+            schema=cast(dict[str, object], schema),
+            dialect="trino",
+            validate_qualify_columns=True,
+            expand_stars=True,
+            quote_identifiers=False,
+            identify=False,
+        )
+    except (sqlglot.errors.SqlglotError, KeyError, ValueError) as error:
+        raise Refused("SQL의 컬럼 참조 범위를 확인하지 못했습니다.") from error
 
 
 def _missing(
@@ -301,7 +448,7 @@ def require_row_policies(
         snapshot = snapshot.model_copy(
             update={"tables": [t for t in snapshot.tables if t.source_id == source_id]}
         )
-    if next(_missing(snapshot, sqlglot.parse_one(sql, dialect="trino")), None) is not None:
+    if next(_missing(snapshot, _bound_tree(snapshot, sql)), None) is not None:
         raise Refused(
             "[rows.policy_missing] 필수 행 제외 규칙을 확인하지 못한 SQL은 실행하지 않습니다."
         )
@@ -313,7 +460,7 @@ def protect_row_policies(snapshot: KnowledgeSnapshot, sql: str) -> str:
         return sql
     snapshot = with_row_rules(snapshot)
     guard_sql(sql, source_columns(snapshot))
-    tree = sqlglot.parse_one(sql, dialect="trino")
+    tree = _bound_tree(snapshot, sql)
     missing = list(_missing(snapshot, tree))
     if not missing:
         return sql
@@ -321,16 +468,6 @@ def protect_row_policies(snapshot: KnowledgeSnapshot, sql: str) -> str:
         alias = "__policy_row"
         physical = source.copy()
         physical.set("alias", exp.TableAlias(this=exp.to_identifier(alias)))
-        owner = source.find_ancestor(exp.Select)
-        if owner is not None and not source.alias:
-            for column in owner.find_all(exp.Column):
-                if (
-                    column.find_ancestor(exp.Select) is owner
-                    and column.db.casefold() == source.db.casefold()
-                    and column.table.casefold() == source.name.casefold()
-                ):
-                    column.set("db", None)
-                    column.set("catalog", None)
         select = exp.select(*(exp.column(c.name, table=alias, quoted=True) for c in table.columns))
         select = select.from_(physical).where(all_of(_predicates(snapshot, table, alias, lookup)))
         source.replace(

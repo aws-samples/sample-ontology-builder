@@ -299,6 +299,7 @@ class AgentLoop:
             and not getattr(turn, "coverage_repair_attempted", False)
         ):
             turn.coverage_repair_attempted = True
+            turn.completion_ready = False
             text = (
                 "Some requested parts remain incomplete. Read or compute only the missing "
                 "parts, keeping the original customer, service and period. Never replace "
@@ -350,6 +351,7 @@ class AgentLoop:
             turn.text += "\n\n" + labels.get(turn.response_language or "ko", labels["ko"])
             if missing:
                 turn.text += ": " + "; ".join(missing)
+        turn.completion_ready = True
         await self.checkpoint(turn)
         return True
 
@@ -460,6 +462,10 @@ class AgentLoop:
             # that response's pending tools before asking the model again.
             while True:
                 await self.check(turn)
+                if turn.completion_ready:
+                    # The final answer and its review were checkpointed together.
+                    # Authority/source checks above still run, but no model call is needed.
+                    break
                 if turn.continuation_of and not turn.reply_applied and turn.reply is not None:
                     parent = await asyncio.to_thread(
                         self.service.get, turn.project_id, turn.continuation_of, turn.user
@@ -604,6 +610,7 @@ class AgentLoop:
                 # Preserve provider continuity blocks in the private transcript. Only text
                 # and tool metadata can reach the display record; never extended reasoning.
                 content = reply.content
+                turn.completion_ready = False
                 # Asking the person takes priority over any calculation accidentally
                 # proposed alongside it. No data job is admitted before their choice.
                 clarifies = [b for b in content if b.get("toolUse", {}).get("name") == "clarify"]

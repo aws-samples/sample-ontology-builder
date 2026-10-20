@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 
 from pydantic import BaseModel
 
-from application.questions.pins import Pins, tables_read
+from application.questions.pins import Pins
 from application.questions.question_runner import QuestionRunner
 from core.query.intent import catalog
 from core.query.shapes import SHAPES, write_probes
@@ -88,7 +88,7 @@ def probe(
             rows=len(found.rows),
             spec=found.spec,
             spec_hash=spec_hash(found.spec) if found.spec else "",
-            pins=pins.only(tables_read(found.sql, snapshot, found.read)),
+            pins=pins.for_answer(found, snapshot),
         )
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
