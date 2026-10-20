@@ -6,6 +6,7 @@ unconfirmed (part of link).
 """
 
 from collections import defaultdict
+from collections.abc import Sequence
 from typing import Literal
 
 from pydantic import BaseModel
@@ -127,7 +128,17 @@ DENSE_KEYS_UNNAMED = "link.dense_keys_unnamed"
 ROLE_REFERENCE = "link.role_reference"
 
 
-UNCONFIRMED = frozenset({DENSE_KEYS, DENSE_KEYS_UNNAMED, ROLE_REFERENCE})
+# A join inferred onto a parent of fewer than LOW_CARDINALITY keys from values alone: a
+# column of two or three codes (Y/N, 0/1, A/B) holds a small parent's keys whatever it
+# means, so holding them ties nothing. Kept with why, unconfirmed, unless something
+# beside the values says it refers there: the importer declared it, it is one group of a
+# dictionary's codes (parent conditions), or its name points at the parent key
+# (link_keys.names_agree: game_id -> games.game_id).
+LOW_CARDINALITY_PARENT = "link.low_cardinality_parent"
+LOW_CARDINALITY = 20
+
+
+UNCONFIRMED = frozenset({DENSE_KEYS, DENSE_KEYS_UNNAMED, ROLE_REFERENCE, LOW_CARDINALITY_PARENT})
 
 
 def confirmed(rel: Relationship) -> bool:
@@ -218,6 +229,39 @@ def unconfirm_dense_keys(
             if own_number(rel.child_table, child) and own_number(rel.parent_table, parent)
             else DENSE_KEYS_UNNAMED
         )
+
+
+def unconfirm_low_cardinality_parents(
+    relationships: list[Relationship],
+    columns: list[Column],
+    own: frozenset[str],
+    declared: Sequence[Relationship] = (),
+) -> None:
+    """Every single-pair join onto a parent key of fewer than LOW_CARDINALITY values is
+    left unconfirmed (LOW_CARDINALITY_PARENT), its measurement kept, unless declared,
+    a dictionary group's, or named for the parent key."""
+    by = {(c.table_id, c.name): c for c in columns}
+    said = {
+        (d.child_table, d.parent_table, tuple((p.child, p.parent) for p in d.pairs))
+        for d in declared
+    }
+    for rel in relationships:
+        m = rel.measurement
+        if rel.status != "join" or len(rel.pairs) != 1 or rel.parent_conditions or m is None:
+            continue
+        [pair] = rel.pairs
+        if (rel.child_table, rel.parent_table, ((pair.child, pair.parent),)) in said:
+            continue
+        keys = m.parent_rows - (m.parent_duplicate_keys or 0)
+        if keys >= LOW_CARDINALITY:
+            continue
+        child, parent = (
+            by.get((rel.child_table, pair.child)),
+            by.get((rel.parent_table, pair.parent)),
+        )
+        if child is not None and parent is not None and names_agree(child, parent, own):
+            continue
+        rel.status, rel.why = "shared_domain", LOW_CARDINALITY_PARENT
 
 
 def _role_of(child: str, parent: str) -> bool:

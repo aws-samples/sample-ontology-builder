@@ -1355,3 +1355,74 @@ def test_groups_holding_a_childs_codes_alike_are_chosen_between_the_same_way_eve
         assert _markets(order, [market]) == [("market_cd", [("svc", "S1")])]
         named = [market, column("svc_id", ["S2"], counts=[15])]
         assert ("market_cd", [("svc", "S2")]) in _markets(order, named)
+
+
+def _low_cardinality_case(child_name, parent_name, parent_keys):
+    from core.analysis.link_keys import row_numbers
+
+    keys = [str(i) for i in range(parent_keys)]
+    parent = table("tiers", [column(parent_name, keys), column("title", keys)], rows=parent_keys)
+    child = table("orders", [column(child_name, keys[:2], counts=[50, 50])], rows=100)
+    columns = candidate_columns([parent, child])
+    rel = Relationship(
+        child_table="db.orders",
+        parent_table="db.tiers",
+        pairs=[Pair(child=child_name, parent=parent_name)],
+        evidence=[],
+    )
+    values = [100, parent_keys, 100, 2, 100, 1, 50, 0, 1, 0]
+    judge(rel, Measurement(**dict(zip(MEASURED, values, strict=True))))
+    assert rel.status == "join"
+    return rel, columns, row_numbers(columns)
+
+
+MEASURED = [
+    "child_rows",
+    "parent_rows",
+    "child_matched_rows",
+    "parent_matched_rows",
+    "joined_rows",
+    "max_parent_rows_per_child_key",
+    "max_child_rows_per_parent_key",
+    "child_null_key_rows",
+    "max_rows_per_parent_key",
+    "parent_duplicate_keys",
+]
+
+
+def test_a_join_inferred_onto_a_parent_of_few_keys_is_left_unconfirmed():
+    from core.analysis.link_relationships import (
+        LOW_CARDINALITY_PARENT,
+        confirmed,
+        unconfirm_low_cardinality_parents,
+    )
+
+    # A two-valued flag holds a three-row table's keys: values alone tie nothing.
+    rel, columns, own = _low_cardinality_case("is_gift", "tier_no", 3)
+    unconfirm_low_cardinality_parents([rel], columns, own)
+    assert (rel.status, rel.why) == ("shared_domain", LOW_CARDINALITY_PARENT)
+    assert not confirmed(rel) and rel.measurement is not None
+
+
+def test_a_join_onto_few_keys_stands_when_named_declared_or_the_parent_is_large():
+    from core.analysis.link_relationships import LOW_CARDINALITY, unconfirm_low_cardinality_parents
+
+    # Its name points at the parent key.
+    rel, columns, own = _low_cardinality_case("tier_no", "tier_no", 3)
+    unconfirm_low_cardinality_parents([rel], columns, own)
+    assert rel.status == "join"
+    # Declared by the importer.
+    rel, columns, own = _low_cardinality_case("is_gift", "tier_no", 3)
+    unconfirm_low_cardinality_parents([rel], columns, own, [rel.model_copy()])
+    assert rel.status == "join"
+    # A dictionary's group of codes.
+    rel, columns, own = _low_cardinality_case("is_gift", "tier_no", 3)
+    from core.analysis.link_relationships import Condition
+
+    rel.parent_conditions = [Condition(column="title", value="0")]
+    unconfirm_low_cardinality_parents([rel], columns, own)
+    assert rel.status == "join"
+    # A parent of as many keys as LOW_CARDINALITY: not a few codes.
+    rel, columns, own = _low_cardinality_case("is_gift", "tier_no", LOW_CARDINALITY)
+    unconfirm_low_cardinality_parents([rel], columns, own)
+    assert rel.status == "join"
