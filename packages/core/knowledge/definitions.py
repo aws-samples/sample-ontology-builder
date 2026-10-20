@@ -20,6 +20,10 @@ days both tables hold, each counted on its own date with its rules (an across qu
 within what the analysis' semantics budget has left; tables of no known newest day are
 counted over all their rows when both are small (WHOLE_ROWS, as a CSV upload is), and not
 at all otherwise.
+
+Two rates of one table over one numerator, one over the outcomes it counts among (the
+successes over the finished ones) and one over every row, are such a pair too
+(outcome_rate_pairs): found from their computations, measured the same way.
 """
 
 import logging
@@ -89,6 +93,53 @@ def candidate_pairs(snapshot: KnowledgeSnapshot) -> list[tuple[MetricKnowledge, 
         and namesakes(a, b)
         and _one_entity(snapshot, a, b)
     ]
+
+
+def _conditions(m: MetricKnowledge) -> set[str]:
+    return {f.model_dump_json() for f in m.filters}
+
+
+def outcome_rate_pairs(
+    snapshot: KnowledgeSnapshot,
+) -> list[tuple[MetricKnowledge, MetricKnowledge]]:
+    """Two rates of one table over one numerator: one over the rows of the outcomes it
+    counts among (a success rate over the finished ones: interpret, analysis/outcomes),
+    one over fewer conditions (over every row). Two definitions of one figure, as two
+    counts on two tables are; by id order."""
+    valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
+    rates = sorted(
+        (m for m in valid.values() if m.divide_by in valid and m.divide_by != m.id),
+        key=lambda m: m.id,
+    )
+    pairs = []
+    for a, b in combinations(rates, 2):
+        if a.table != b.table or a.divide_by == b.divide_by:
+            continue
+        if (a.aggregation, a.target_column, _conditions(a), a.time_column) != (
+            b.aggregation,
+            b.target_column,
+            _conditions(b),
+            b.time_column,
+        ):
+            continue
+        over_a, over_b = valid[a.divide_by], valid[b.divide_by]  # type: ignore[index]
+        if (over_a.aggregation, over_a.target_column) != (
+            over_b.aggregation,
+            over_b.target_column,
+        ):
+            continue
+        narrow, wide = sorted([over_a, over_b], key=lambda m: -len(m.filters))
+        extra = [f for f in narrow.filters if f.model_dump_json() not in _conditions(wide)]
+        # The narrower denominator: the wider one's conditions and more, each on a column
+        # the numerator's conditions name (the outcome column).
+        numerator = {f.column for f in a.filters}
+        if (
+            _conditions(wide) < _conditions(narrow)
+            and extra
+            and all(f.column in numerator for f in extra)
+        ):
+            pairs.append((a, b))
+    return pairs
 
 
 def measured_pair(
@@ -216,7 +267,7 @@ def measure_definition_pairs(
         pairs.append(pair.model_copy(update={"decided": decided}))
         reads.append(read)
 
-    for pair in candidate_pairs(snapshot):
+    for pair in [*candidate_pairs(snapshot), *outcome_rate_pairs(snapshot)]:
         ids = (pair[0].id, pair[1].id)
         if sources.get(pair[0].table) != source_id:
             continue
