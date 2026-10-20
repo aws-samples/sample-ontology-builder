@@ -224,7 +224,22 @@ def _scan_roles(tree: exp.Expr) -> tuple[dict[int, set[bool]], set[int], set[int
                         (assigned or {}).get(id(source), bool(as_lookup))
                     )
         for child in scope.set_operation_scopes:
-            visit(child, lookup, assigned, outputs)
+            branch_outputs = outputs
+            if outputs is not None:
+                # Set operations name their result from the first branch; other
+                # branches expose the same slots under their own output names.
+                if not isinstance(query, exp.Query) or not isinstance(child.expression, exp.Query):
+                    raise Refused("[rows.policy_context] 집계 출력의 위치를 확인하지 못했습니다.")
+                names = [name.casefold() for name in query.named_selects]
+                branch_names = child.expression.named_selects
+                if not outputs.issubset(names) or len(branch_names) != len(names):
+                    raise Refused("[rows.policy_context] 집계 출력의 위치를 확인하지 못했습니다.")
+                branch_outputs = frozenset(
+                    branch_names[position].casefold()
+                    for position, name in enumerate(names)
+                    if name in outputs
+                )
+            visit(child, lookup, assigned, branch_outputs)
         for child in scope.subquery_scopes:
             visit(child, False)
 
@@ -265,6 +280,18 @@ def _used_window_aggregates(scope: Scope, outputs: frozenset[str] | None) -> lis
     expressions.extend(
         value for name in ("order", "qualify") if (value := query.args.get(name)) is not None
     )
+    # ORDER BY may keep a SELECT alias after qualification. It consumes that
+    # definition even when the caller projects only another output (ORDER/LIMIT).
+    definitions = {p.alias_or_name.casefold(): p for p in query.selects}
+    included = {id(expression) for expression in expressions}
+    for expression in expressions:
+        for column in expression.find_all(exp.Column):
+            if column.table or column.find_ancestor(exp.Select) is not query:
+                continue
+            definition = definitions.get(column.name.casefold())
+            if definition is not None and id(definition) not in included:
+                expressions.append(definition)
+                included.add(id(definition))
     return list(
         {
             id(a): a

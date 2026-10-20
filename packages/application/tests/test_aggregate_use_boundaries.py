@@ -249,3 +249,60 @@ def test_window_and_reducing_aggregates_cannot_hide_conflicting_populations():
     )
     with pytest.raises(Refused, match=r"rows\.policy_context"):
         protect_row_policies(known, sql)
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("position", [0, 1])
+def test_union_window_outputs_are_consumed_by_position(nested, position, monkeypatch):
+    def branch(name):
+        columns = [f"SUM(s.amount) OVER() AS {name}", "'unused' AS label"]
+        if position:
+            columns.reverse()
+        return f"SELECT {', '.join(columns)} FROM d.users u JOIN d.sales s ON s.uid=u.uid"
+
+    branches = [branch("total"), branch("other")]
+    if nested:
+        branches[1] = f"({branches[1]} UNION ALL {branch('third')})"
+    sql = f"WITH totals AS ({' UNION ALL '.join(branches)}) SELECT total FROM totals"
+    _assert_window_answer(sql, [["10.0"]] * (3 if nested else 2), monkeypatch)
+
+
+@pytest.mark.parametrize("ordering", ["total DESC", "2 DESC", "total + 1 DESC"])
+def test_window_sort_definition_is_used_when_only_the_identifier_is_projected(
+    ordering, monkeypatch
+):
+    sql = (
+        "WITH totals AS (SELECT u.uid, SUM(s.amount) OVER(PARTITION BY u.uid) AS total "
+        "FROM d.users u JOIN d.sales s ON s.uid=u.uid "
+        f"ORDER BY {ordering} LIMIT 1) SELECT uid FROM totals"
+    )
+    _assert_window_answer(sql, [["a"]], monkeypatch)
+
+
+def _assert_window_answer(sql, expected, monkeypatch):
+    known = sales_knowledge()
+    with loaded(
+        known,
+        {"d.users": [("a",), ("b",)], "d.sales": [("a", 10, "N"), ("b", 1000, "Y")]},
+    ) as db:
+        calls = []
+        run = ScopedSql.sql_runner(runner_for({"s": db}, calls), "p", known)
+        with pytest.raises(Refused):
+            run("d.sales", sql)
+        assert not calls
+        protected = protect_row_policies(known, sql)
+        assert run("d.sales", protected).rows == expected
+        monkeypatch.setattr(
+            direct,
+            "write_sql",
+            lambda *a, **k: (direct.WrittenSql(answerable=True, sql=sql), {}),
+        )
+        result = direct.answer_directly(
+            "매출",
+            known,
+            client=None,
+            model_id="fake",
+            run_sql=run,
+            today=date(2026, 9, 1),
+        )
+        assert result.status == "answered" and result.rows == expected
