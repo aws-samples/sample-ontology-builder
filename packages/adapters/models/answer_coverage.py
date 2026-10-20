@@ -12,8 +12,6 @@ from core.bedrock import tokens_of, usd
 from core.query.context import converse_within
 from core.untrusted import BLOCK
 
-RUNS_AS = {"review_coverage": ("api", "answerer", "worker")}
-
 
 class Requirement(BaseModel):
     model_config = ConfigDict(extra="forbid")
