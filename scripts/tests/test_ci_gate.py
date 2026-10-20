@@ -4,7 +4,6 @@ the nightly's run only in a scheduled pipeline."""
 import os
 import re
 import shlex
-import signal
 import subprocess
 import sys
 import tomllib
@@ -12,7 +11,6 @@ from collections.abc import Callable
 from fnmatch import fnmatch
 from pathlib import Path
 
-import pytest
 import yaml
 
 ROOT = Path(__file__).parents[2]
@@ -53,32 +51,21 @@ def test_ci_jobs_install_with_the_setup_tasks_only():
     assert installs == leaves("ci-setup")
 
 
-def collected() -> list[str]:
-    """Every test id the root run (`uv run pytest`) collects, collected once.
-
-    This interpreter's pytest, run itself in a process group of its own (a shell killed at
-    the time limit leaves its pytest holding the pipes), with CI's PYTEST_ADDOPTS left out
-    (-v would change the lines read). Once, not once a part: on CI's runner a collection
-    of the whole tree takes minutes, and four of them outlasted the job (since 71d4a77d)."""
-    argv = [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"]
-    env = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"}
-    child = subprocess.Popen(
-        argv,
-        cwd=ROOT,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        start_new_session=True,
-    )
-    try:
-        out, _ = child.communicate(timeout=1800)
-    except subprocess.TimeoutExpired:
-        os.killpg(child.pid, signal.SIGKILL)
-        out, _ = child.communicate()
-        raise AssertionError(f"collecting the root run did not end:\n{out[-12000:]}") from None
-    assert child.returncode == 0, out[-4000:]
-    return [line for line in out.splitlines() if "::" in line]
+def tree_test_files() -> list[str]:
+    """Every test module the root run (`uv run pytest`) would collect, found by pytest's
+    own rules (python_files, the norecursedirs pyproject.toml gives) without importing
+    one: the parts are split by path, so a file is the unit each must hold once. Found,
+    not collected: a collection of the whole tree outlasts CI's runner (2026-10-20)."""
+    config = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["pytest"]
+    skip = config["ini_options"]["norecursedirs"]
+    found = []
+    for folder, dirs, names in os.walk(ROOT):
+        dirs[:] = sorted(d for d in dirs if not any(fnmatch(d, n) for n in skip))
+        rel = os.path.relpath(folder, ROOT)
+        for name in sorted(names):
+            if fnmatch(name, "test_*.py") or fnmatch(name, "*_test.py"):
+                found.append(name if rel == "." else f"{rel}/{name}")
+    return found
 
 
 def selects(command: str) -> Callable[[str], bool]:
@@ -109,19 +96,15 @@ def selects(command: str) -> Callable[[str], bool]:
     return runs
 
 
-@pytest.mark.skipif(
-    bool(os.environ.get("CI")),
-    reason="a collection of the whole tree outlasts CI's runner (30 min and more, 2026-10-20);"
-    " the commit hooks and local runs hold the parts to it",
-)
 def test_the_python_parts_are_the_root_run_each_test_once():
     parts = ["test-core-a", "test-core-b", "test-others"]
     assert leaves("test") == {*parts, "test-js"}
     picks = {part: selects(steps(part)[0]) for part in parts}
-    for test in collected():
-        path = test.split("::", 1)[0]
+    found = tree_test_files()
+    assert len(found) > 100, found  # the walk found the tree's tests, not none
+    for path in found:
         holding = [part for part, runs in picks.items() if runs(path)]
-        assert len(holding) == 1, f"{test} runs in {holding or 'no part'}"
+        assert len(holding) == 1, f"{path} runs in {holding or 'no part'}"
 
 
 # The nightly (a pipeline schedule of main, docs/RUNBOOK.md): oracle 10k and the full
@@ -204,7 +187,6 @@ def test_a_scheduled_pipeline_is_no_verdict_of_the_gate(monkeypatch, capsys):
     """ci_status reads main's pipelines; the nightly's (source schedule) run none of the
     gate's jobs, so neither its success nor its failure is a commit's verdict."""
     import json
-    import sys
 
     sys.path.insert(0, str(ROOT / "scripts"))
     import ci_status
@@ -226,3 +208,24 @@ def test_a_scheduled_pipeline_is_no_verdict_of_the_gate(monkeypatch, capsys):
     assert capsys.readouterr().out == "success c\n"
     assert ci_status.main(["green", "a"]) == 1
     assert ci_status.main(["green", "c"]) == 0
+
+
+def test_a_file_no_part_runs_or_two_parts_run_is_found():
+    """The reading of a part's command the check above stands on: paths, globs, --ignore
+    and --ignore-glob, as the shell and pytest would read them."""
+    a = selects("uv run pytest -q pkg/tests/oracle pkg/tests/test_[a-l]*.py")
+    b = selects(
+        "uv run pytest -q pkg/tests --ignore=pkg/tests/oracle"
+        " --ignore-glob='pkg/tests/test_[a-l]*.py'"
+    )
+    rest = selects("uv run pytest -q --ignore=pkg/tests")
+    held = lambda path: [n for n, runs in {"a": a, "b": b, "rest": rest}.items() if runs(path)]  # noqa: E731
+    assert held("pkg/tests/test_alpha.py") == ["a"]
+    assert held("pkg/tests/oracle/test_cells.py") == ["a"]
+    assert held("pkg/tests/test_zeta.py") == ["b"]
+    assert held("apps/api/tests/test_api.py") == ["rest"]
+    loose = selects("uv run pytest -q pkg/tests")
+    assert [
+        n for n, runs in {"loose": loose, "a": a}.items() if runs("pkg/tests/test_alpha.py")
+    ] == ["loose", "a"]
+    assert not any(runs("pkg/tests/test_zeta.py") for runs in (a, rest))
