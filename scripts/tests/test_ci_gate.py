@@ -8,6 +8,8 @@ import signal
 import subprocess
 import sys
 import tomllib
+from collections.abc import Callable
+from fnmatch import fnmatch
 from pathlib import Path
 
 import yaml
@@ -50,30 +52,14 @@ def test_ci_jobs_install_with_the_setup_tasks_only():
     assert installs == leaves("ci-setup")
 
 
-def collected(command: str) -> list[str]:
-    """The test ids a part's pytest command collects, as that part's pytest would."""
-    command = command.split("&& ", 1)[-1]
-    # The results file is named by the time it ran: $(date ...), spaces inside.
-    command = re.sub(r"--junitxml=(\$\([^)]*\)|\S)+", "", command)
-    args = shlex.split(command)
-    assert args[:3] == ["uv", "run", "pytest"], command
-    # This interpreter's pytest, run itself (no shell between: a shell killed at the time
-    # limit leaves its pytest holding the pipes, and the wait never ends), in a process
-    # group of its own, with the part's own options alone (CI's PYTEST_ADDOPTS would
-    # change the lines read). One that stalls writes its stack (faulthandler) and fails
-    # here, named, its output shown: since 71d4a77d this collection never ended in CI.
-    argv = [sys.executable, "-m", "pytest", "--collect-only", "-p", "no:cacheprovider"]
-    # The paths the shell would have expanded (test_[a-l]*.py), in its order.
-    given = [
-        part
-        for arg in args[3:]
-        for part in (
-            sorted(str(p.relative_to(ROOT)) for p in ROOT.glob(arg))
-            if not arg.startswith("-") and any(ch in arg for ch in "*?[")
-            else [arg]
-        )
-    ]
-    argv += ["-o", "faulthandler_timeout=240", *given]
+def collected() -> list[str]:
+    """Every test id the root run (`uv run pytest`) collects, collected once.
+
+    This interpreter's pytest, run itself in a process group of its own (a shell killed at
+    the time limit leaves its pytest holding the pipes), with CI's PYTEST_ADDOPTS left out
+    (-v would change the lines read). Once, not once a part: on CI's runner a collection
+    of the whole tree takes minutes, and four of them outlasted the job (since 71d4a77d)."""
+    argv = [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"]
     env = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"}
     child = subprocess.Popen(
         argv,
@@ -85,24 +71,51 @@ def collected(command: str) -> list[str]:
         start_new_session=True,
     )
     try:
-        out, _ = child.communicate(timeout=600)
+        out, _ = child.communicate(timeout=1800)
     except subprocess.TimeoutExpired:
         os.killpg(child.pid, signal.SIGKILL)
         out, _ = child.communicate()
-        raise AssertionError(
-            f"collecting {command!r} did not end in 600 s:\n{out[-12000:]}"
-        ) from None
+        raise AssertionError(f"collecting the root run did not end:\n{out[-12000:]}") from None
     assert child.returncode == 0, out[-4000:]
     return [line for line in out.splitlines() if "::" in line]
+
+
+def selects(command: str) -> Callable[[str], bool]:
+    """Whether a part's pytest command (its paths, --ignore and --ignore-glob) runs the
+    test file `path`: what the part would collect, read off the command."""
+    command = command.split("&& ", 1)[-1]
+    # The results file is named by the time it ran: $(date ...), spaces inside.
+    command = re.sub(r"--junitxml=(\$\([^)]*\)|\S)+", "", command)
+    args = shlex.split(command)
+    assert args[:3] == ["uv", "run", "pytest"], command
+    paths, ignored, globbed = [], [], []
+    for arg in args[3:]:
+        if arg.startswith("--ignore-glob="):
+            globbed.append(arg.split("=", 1)[1])
+        elif arg.startswith("--ignore="):
+            ignored.append(arg.split("=", 1)[1].rstrip("/"))
+        elif not arg.startswith("-"):
+            paths.append(arg.rstrip("/"))
+
+    def under(path: str, root: str) -> bool:
+        return path == root or path.startswith(root + "/")
+
+    def runs(path: str) -> bool:
+        if any(under(path, i) for i in ignored) or any(fnmatch(path, g) for g in globbed):
+            return False
+        return not paths or any(under(path, p) or fnmatch(path, p) for p in paths)
+
+    return runs
 
 
 def test_the_python_parts_are_the_root_run_each_test_once():
     parts = ["test-core-a", "test-core-b", "test-others"]
     assert leaves("test") == {*parts, "test-js"}
-    each = [test for part in parts for test in collected(steps(part)[0])]
-    whole = collected("uv run pytest -q")
-    assert len(each) == len(set(each)), "a test runs in two parts"
-    assert sorted(each) == sorted(whole)
+    picks = {part: selects(steps(part)[0]) for part in parts}
+    for test in collected():
+        path = test.split("::", 1)[0]
+        holding = [part for part, runs in picks.items() if runs(path)]
+        assert len(holding) == 1, f"{test} runs in {holding or 'no part'}"
 
 
 # The nightly (a pipeline schedule of main, docs/RUNBOOK.md): oracle 10k and the full
