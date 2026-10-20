@@ -266,3 +266,44 @@ def test_an_accepted_ask_back_is_judged_by_its_grade_alone():
     # Only an ask-back is judged by it; an answer keeps its checks.
     assert overall([failed], "answered", grade) == "failed"
     assert overall([failed], "not_answerable", grade) == "failed"
+
+
+def test_an_ask_back_is_graded_by_the_choice_it_asks_with_the_options_shown():
+    """Graded by meaning, the grader reads the options the person would choose from: an
+    ask-back naming its choice by another word, or only by its options, still asks it."""
+    from application.knowledge.evaluation_checks import (
+        clarification_criterion,
+        grade_clarification,
+    )
+    from core.query.spec import Clarification, Option
+
+    criterion = clarification_criterion(["지역", "서비스"])
+    assert "뜻으로" in criterion.value and "선택지" in criterion.value
+    assert not criterion.required
+    question = "어느 제품으로 볼까요?"
+    asked = Answer(
+        question="사용량",
+        status="needs_clarification",
+        knowledge_version=1,
+        message=question,
+        clarification=Clarification(
+            kind="choice",
+            term="사용량",
+            question=question,
+            options=[
+                Option(label="알파", description="첫째 서비스의 단말"),
+                Option(label="베타", description=""),
+            ],
+        ),
+    )
+    shown = []
+
+    def judge(check, question, answer):
+        shown.append(answer.message)
+        return 1.0, "서비스를 고르게 합니다."
+
+    grade = grade_clarification(["서비스"], "사용량", asked, judge)
+    assert grade.verdict == "passed" and grade.required
+    assert shown == [f"{question}\n\n선택지:\n- 알파: 첫째 서비스의 단말\n- 베타"]
+    # The graded answer itself is unchanged.
+    assert asked.message == question

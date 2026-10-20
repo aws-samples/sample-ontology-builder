@@ -196,17 +196,34 @@ CLARIFICATION_THRESHOLD = 0.5
 
 def clarification_criterion(choices: list[str]) -> EvaluationCheck:
     """What the grader is asked of an ask-back, as a rubric criterion: whether it asks
-    the person to choose among the open choices its case names."""
+    the person to choose among the open choices its case names. Judged by meaning: a
+    choice may be named by another word, or shown by the options it offers."""
     return EvaluationCheck(
         kind="rubric",
         value=(
-            "응답은 답 대신 사람에게 되묻는 질문이다. 그 질문이 다음 중 하나를 고르거나 "
-            f"정해 달라고 묻는지 판정한다: {', '.join(choices)}. 하나라도 묻는다면 1점, "
-            "이 중 어느 것도 묻지 않고 다른 것을 묻는다면 0점이다."
+            "응답은 답 대신 사람에게 되묻는 질문이다. 그 질문이 사람에게 다음 기준 중 하나를 "
+            f"고르거나 정해 달라고 묻는지 판정한다: {', '.join(choices)}. "
+            "단어가 아니라 뜻으로 판정한다. 같은 기준을 다른 말로 부르거나(예: 서비스를 제품·"
+            "솔루션·플랫폼·앱으로, 지역을 국가·권역·리전·데이터센터로, 기간을 날짜 범위·월·주·"
+            "기준일로), 이름을 쓰지 않고 그 기준의 값들을 선택지로 보여 주어도(예: 서비스 이름들, "
+            "지역 이름들, 날짜 범위들) 그 기준을 묻는 것이다. 질문과 선택지가 함께 보여 주는 "
+            "고를 대상이 이 기준 중 하나라면 1점, 이 중 어느 것도 아닌 다른 것(예: 계산 방식, "
+            "지표의 정의, 출력 형식)을 묻는다면 0점이다."
         ),
         threshold=CLARIFICATION_THRESHOLD,
         required=False,
     )
+
+
+def _with_options(answer: Answer) -> Answer:
+    """The ask-back as the person reads it: its words and the options they choose from."""
+    asked = answer.clarification
+    if asked is None or not asked.options:
+        return answer
+    listed = "\n".join(
+        f"- {o.label}" + (f": {o.description}" if o.description else "") for o in asked.options
+    )
+    return answer.model_copy(update={"message": f"{answer.message}\n\n선택지:\n{listed}"})
 
 
 def grade_clarification(
@@ -218,7 +235,7 @@ def grade_clarification(
     try:
         if judge is None:
             raise ValueError("이 실행에는 되묻기를 판정할 모델이 연결되지 않았습니다.")
-        score, reason = judge(criterion, question, answer)
+        score, reason = judge(criterion, question, _with_options(answer))
         if not 0 <= score <= 1:
             raise ValueError("평가 모델이 유효한 점수를 반환하지 않았습니다.")
     except Exception as error:
