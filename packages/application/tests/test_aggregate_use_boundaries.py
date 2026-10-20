@@ -1,0 +1,145 @@
+import sys
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from application.questions.scoped_sql import ScopedSql
+from core.query import direct
+from core.query.firewall import Refused
+from core.query.row_policy import protect_row_policies, require_row_policies
+from packages.application.tests.test_query_policy_boundaries import policy_knowledge
+from packages.application.tests.test_review_execution_boundaries import runner_for, sales_knowledge
+
+sys.path.insert(0, str(Path(__file__).parents[2] / "core" / "tests"))
+from test_query_semantics import loaded
+
+
+@pytest.mark.parametrize("count", ["COUNT(*)", "COUNT(1)", "COUNT(DISTINCT 1)"])
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_a_row_count_is_not_erased_by_a_column_aggregate(count, wrapped, monkeypatch):
+    known = policy_knowledge()
+    known.table("d.users").columns[1].exclusion_scope = "row"
+    sql = (
+        f"SELECT {count} AS users, SUM(s.amount) AS sales "
+        "FROM d.users u LEFT JOIN d.sales s ON s.uid=u.uid"
+    )
+    if wrapped:
+        sql = (
+            "WITH inputs AS (SELECT u.uid, s.amount FROM d.users u "
+            "LEFT JOIN d.sales s ON s.uid=u.uid) "
+            f"SELECT {count} AS users, SUM(amount) AS sales FROM inputs"
+        )
+    with loaded(
+        known,
+        {
+            "d.users": [("normal", "N"), ("test", "Y")],
+            "d.sales": [("a", "normal", 10), ("b", "test", 1000)],
+        },
+    ) as db:
+        db.execute(sql).fetchall()  # valid SQL, but its aggregates need different row policies
+        calls = []
+        run = ScopedSql.sql_runner(runner_for({"s": db}, calls), "p", known)
+        with pytest.raises(Refused):
+            run("d.users", sql)
+        monkeypatch.setattr(
+            direct,
+            "write_sql",
+            lambda *a, **k: (
+                direct.WrittenSql(answerable=True, sql=sql),
+                {},
+            ),
+        )
+        result = direct.answer_directly(
+            "사용자 수와 매출",
+            known,
+            client=None,
+            model_id="fake",
+            run_sql=run,
+            today=date(2026, 9, 1),
+        )
+        assert result.status != "answered" and not calls
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_every_use_of_a_reused_cte_keeps_its_row_role(reverse):
+    known = sales_knowledge()
+    uses = [
+        "SELECT amount AS value FROM pooled",
+        "SELECT COUNT(u.uid) AS value FROM d.users u LEFT JOIN pooled s ON s.uid=u.uid",
+    ]
+    if reverse:
+        uses.reverse()
+    sql = "WITH pooled AS (SELECT uid, amount FROM d.sales) " + " UNION ALL ".join(uses)
+    with loaded(
+        known,
+        {
+            "d.users": [("a",), ("b",)],
+            "d.sales": [("a", 10, "N"), ("b", 1000, "Y")],
+        },
+    ) as db:
+        assert any(row[0] == 1000 for row in db.execute(sql).fetchall())
+        with pytest.raises(Refused):
+            require_row_policies(known, sql)
+        with pytest.raises(Refused):
+            protect_row_policies(known, sql)
+
+
+@pytest.mark.parametrize(
+    "window", ["MAX(u.uid) OVER()", "COUNT(*) OVER()", "ROW_NUMBER() OVER(ORDER BY u.uid)"]
+)
+def test_a_window_does_not_hide_the_lineage_of_an_unaggregated_projection(window, monkeypatch):
+    known = sales_knowledge()
+    sql = (
+        f"WITH inputs AS (SELECT s.amount, {window} AS window_value "
+        "FROM d.users u LEFT JOIN d.sales s ON s.uid=u.uid) "
+        "SELECT SUM(amount) AS total FROM inputs"
+    )
+    with loaded(
+        known,
+        {
+            "d.users": [("a",), ("b",)],
+            "d.sales": [("a", 10, "N"), ("b", 1000, "Y")],
+        },
+    ) as db:
+        assert db.execute(sql).fetchone()[0] == 1010
+        calls = []
+        run = ScopedSql.sql_runner(runner_for({"s": db}, calls), "p", known)
+        with pytest.raises(Refused):
+            run("d.sales", sql)
+        monkeypatch.setattr(
+            direct,
+            "write_sql",
+            lambda *a, **k: (
+                direct.WrittenSql(answerable=True, sql=sql),
+                {},
+            ),
+        )
+        result = direct.answer_directly(
+            "매출",
+            known,
+            client=None,
+            model_id="fake",
+            run_sql=run,
+            today=date(2026, 9, 1),
+        )
+        assert result.status == "answered" and float(result.rows[0][0]) == 10
+        assert len(calls) == 1
+
+
+def test_a_reducing_aggregate_inside_a_window_keeps_its_own_population():
+    known = sales_knowledge()
+    sql = (
+        "WITH grouped AS (SELECT uid, SUM(amount) AS subtotal, "
+        "SUM(SUM(amount)) OVER() AS total FROM d.sales GROUP BY uid) "
+        "SELECT SUM(subtotal) FROM grouped"
+    )
+    protected = protect_row_policies(known, sql)
+    with loaded(
+        known,
+        {
+            "d.users": [("a",), ("b",)],
+            "d.sales": [("a", 10, "N"), ("b", 1000, "Y")],
+        },
+    ) as db:
+        assert db.execute(protected).fetchone()[0] == 10
