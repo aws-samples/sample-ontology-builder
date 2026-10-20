@@ -49,6 +49,101 @@ def test_a_key_within_a_composite_one_is_named_as_varied_as_the_whole():
     assert name_column(servers, "server_cd", set()) is None
 
 
+def _members(*extra):
+    return TableProfile(
+        database="d",
+        table="member",
+        status="profiled",
+        columns=[column("member_id", [f"m{i}" for i in range(6)]), *extra],
+    )
+
+
+def test_a_system_column_is_never_a_display_name():
+    record = column("_record_id", [f"r-{i}" for i in range(6)])
+    assert name_column(_members(record), "member_id", set()) is None
+    title = column("member_title", ["가람", "나래", "다솜", "라온", "마루", "바다"])
+    assert name_column(_members(record, title), "member_id", set()) == "member_title"
+
+
+def test_a_column_of_opaque_tokens_is_never_a_display_name():
+    uuids = column("ref", [f"{i:08x}-1a2b-4c3d-8e9f-0a1b2c3d4e5{i}" for i in range(6)])
+    digests = column("sig", [f"{i}f3a9c0b7e1d2a4c6b8{i}" for i in range(6)])
+    assert name_column(_members(uuids), "member_id", set()) is None
+    assert name_column(_members(digests), "member_id", set()) is None
+
+
+def test_a_column_of_short_upper_case_codes_is_never_a_display_name():
+    codes = column("buyer", ["BX7", "QA1", "ZZ9", "KR", "MX2", "TT"])
+    assert name_column(_members(codes), "member_id", set()) is None
+    mixed = column("member_label", ["Blue Fox", "Quiet Ash", "Zed", "Kiro", "Max", "Tao"])
+    assert name_column(_members(codes, mixed), "member_id", set()) == "member_label"
+
+
+def test_a_join_key_is_never_a_display_name():
+    other_key = column("team_key", ["가", "나", "다", "라", "마", "바"])
+    profile = _members(other_key)
+    assert name_column(profile, "member_id", set()) == "team_key"
+    assert name_column(profile, "member_id", set(), frozenset({"team_key"})) is None
+
+
+def test_a_column_called_a_name_is_preferred_among_those_as_varied():
+    from core.knowledge.assemble import label_column
+
+    note = column("memo_text", ["가 하나", "나 둘", "다 셋", "라 넷", "마 다섯", "바 여섯"])
+    name = column("display_nm", ["가람", "나래", "다솜", "라온", "마루", "바다"])
+    assert name_column(_members(note, name), "member_id", set()) == "display_nm"
+    # A name grouping the keys (fewer values) is no name of each.
+    grouping = column("group_name", ["가", "나"])
+    assert label_column(_members(note, grouping), "member_id", set()) == "memo_text"
+
+
+def test_assembled_names_skip_the_keys_other_tables_join_on():
+    from datetime import UTC, datetime
+
+    from core.analysis.link_relationships import Pair, Relationship
+    from core.knowledge.assemble import assemble
+    from core.sources.catalog import Catalog, Column, Table
+
+    profile = _members(column("team_key", ["가", "나", "다", "라", "마", "바"]))
+    member = Table(
+        database="d",
+        name="member",
+        columns=[Column(name=c.name, type="string") for c in profile.columns],
+    )
+    team = Table(database="d", name="team", columns=[Column(name="team_key", type="string")])
+    orders = Table(database="d", name="orders", columns=[Column(name="member_id", type="string")])
+
+    def joined(child, parent, column):
+        return Relationship(
+            child_table=child,
+            parent_table=parent,
+            pairs=[Pair(child=column, parent=column)],
+            evidence=[],
+            status="join",
+        )
+
+    def names(relationships):
+        snapshot = assemble(
+            project_id="p",
+            version=1,
+            source_id="s",
+            run_id="r",
+            catalog=Catalog(
+                captured_at=datetime.now(UTC), databases=["d"], tables=[member, team, orders]
+            ),
+            profiles={"d.member": profile},
+            relationships=relationships,
+            interpretations={},
+        )
+        return next(t for t in snapshot.tables if t.id == "d.member").names
+
+    # Orders join to a member: its key is named, by the text as varied as it is...
+    assert names([joined("d.orders", "d.member", "member_id")]) == {"member_id": "team_key"}
+    # ...unless that text is itself a key a join is on: then no name, never a key.
+    both = [joined("d.orders", "d.member", "member_id"), joined("d.member", "d.team", "team_key")]
+    assert names(both) == {}
+
+
 def assembled(profile, columns, partition_keys=()):
     """The knowledge assembled from one table's catalog and profile, nothing interpreted."""
     from datetime import UTC, datetime
