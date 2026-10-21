@@ -15,6 +15,8 @@ as before. The plan skips a chain through a join of 0 for the question's applied
 default when another chain reaches the table (query/plan/resolve_tables.join_path).
 """
 
+import hashlib
+import math
 from collections.abc import Callable
 
 from pydantic import BaseModel
@@ -24,6 +26,10 @@ from core.analysis.athena import QueryFailed, QueryResult
 from core.knowledge.model import JoinKnowledge, KnowledgeSnapshot, TableKnowledge, TermRef
 from core.knowledge.read_budget import ReadBudget
 from core.knowledge.sql import newest_partition
+
+# Why a join's coverage was not measured when the publish's time for its measurements was
+# spent (application/analysis/publish_measures.py).
+TIME_SPENT = "scope_coverage.over_time"
 
 
 def scope_key(ref: TermRef) -> str:
@@ -69,13 +75,23 @@ def coverage_query(snapshot: KnowledgeSnapshot, join: JoinKnowledge, ref: TermRe
     )
 
 
+def coverage_key(snapshot: KnowledgeSnapshot, join: JoinKnowledge, scope: str) -> str:
+    """A join's coverage under a scope as what is measured of it is kept (`done`): the
+    join, the scope, and what the join and its tables are."""
+    digest = hashlib.sha256()
+    for part in (join, snapshot.table(join.child_table), snapshot.table(join.parent_table)):
+        digest.update(part.model_dump_json().encode())
+    return f"{join.id}|{scope}|{digest.hexdigest()[:16]}"
+
+
 class ScopeCoverageRead(BaseModel):
     """One join's coverage under one scope: what it scanned and how it ended."""
 
     join: str
     scope: str
     scanned_bytes: int | None = None
-    outcome: str = "measured"  # measured | scope_coverage.over_budget | .failed | .empty
+    # measured | scope_coverage.over_budget | .over_time | .failed | .empty
+    outcome: str = "measured"
     reason: str = ""
 
 
@@ -84,11 +100,14 @@ def measure_scope_coverage(
     defaults: list[TermRef],
     query_within: Callable[[int], Callable[[str], QueryResult]],
     budget_bytes: int,
-    done: dict[tuple[str, str], tuple[float | None, ScopeCoverageRead]] | None = None,
+    done: dict[str, tuple[float | None, ScopeCoverageRead]] | None = None,
+    time_left: Callable[[], float] = lambda: math.inf,
 ) -> tuple[KnowledgeSnapshot, list[ScopeCoverageRead]]:
     """Each join out of a default filter's table with its coverage under that scope
-    (module docstring); `done` holds what an earlier try of this publish measured, by
-    (join, scope), so a retried publish asks nothing again."""
+    (module docstring); `done` holds what an earlier try or round of this publish
+    measured, by coverage_key, so a retried or resumed publish asks nothing again.
+    `time_left`: what the measurements may still take; at none, a join not yet measured
+    is not (TIME_SPENT), planned as before."""
     done = {} if done is None else done
     budget = ReadBudget(budget_bytes, query_within)
     tables = {t.id: t for t in snapshot.tables}
@@ -102,9 +121,13 @@ def measure_scope_coverage(
         for join in snapshot.joins:
             if join.child_table != table.id or join.parent_table not in tables:
                 continue
-            if (join.id, key) not in done:
-                done[join.id, key] = _measured(snapshot, join, ref, key, budget)
-            share, read = done[join.id, key]
+            kept = coverage_key(snapshot, join, key)
+            if kept in done:
+                share, read = done[kept]
+            elif time_left() <= 0:
+                share, read = None, ScopeCoverageRead(join=join.id, scope=key, outcome=TIME_SPENT)
+            else:
+                share, read = done[kept] = _measured(snapshot, join, ref, key, budget)
             reads.append(read)
             if share is not None:
                 measured.setdefault(join.id, {})[key] = share

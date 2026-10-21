@@ -26,7 +26,9 @@ successes over the finished ones) and one over every row, are such a pair too
 (outcome_rate_pairs): found from their computations, measured the same way.
 """
 
+import hashlib
 import logging
+import math
 from collections.abc import Callable
 from datetime import timedelta
 from itertools import combinations
@@ -56,6 +58,9 @@ DAYS = 14
 # Tables of no known newest day (no dated partition, no measured date) counted whole, by
 # day, when each holds no more rows than this: never a large table read whole.
 WHOLE_ROWS = 5_000_000
+# Why a pair was not measured when the publish's time for its measurements was spent
+# (application/analysis/publish_measures.py): said on its read, beside pair.over_budget.
+TIME_SPENT = "publish.measure_time_spent"
 
 
 def _counts_one(m: MetricKnowledge) -> bool:
@@ -140,6 +145,17 @@ def outcome_rate_pairs(
         ):
             pairs.append((a, b))
     return pairs
+
+
+def pair_key(snapshot: KnowledgeSnapshot, pair: tuple[MetricKnowledge, MetricKnowledge]) -> str:
+    """A pair as what is measured of it is kept (`done`): its two metrics, and what they
+    and their tables are, so a pair redefined in between (an edit applied) is measured
+    again."""
+    a, b = pair
+    digest = hashlib.sha256()
+    for part in (a, b, snapshot.table(a.table), snapshot.table(b.table)):
+        digest.update(part.model_dump_json().encode())
+    return f"{a.id}|{b.id}|{digest.hexdigest()[:16]}"
 
 
 def measured_pair(
@@ -233,7 +249,8 @@ def measure_definition_pairs(
     budget_bytes: int,
     *,
     source_id: str,
-    done: dict[tuple[str, str], tuple[DefinitionPair, PairRead]] | None = None,
+    done: dict[str, tuple[DefinitionPair, PairRead]] | None = None,
+    time_left: Callable[[], float] = lambda: math.inf,
 ) -> tuple[KnowledgeSnapshot, list[PairRead]]:
     """Every candidate pair of `source_id`'s tables on the knowledge as published (merged,
     corrections replayed), each measured in one query stopped past what `budget_bytes`
@@ -241,7 +258,10 @@ def measure_definition_pairs(
     A pair not measured keeps what the version before
     measured of the same two metrics, said; a person's decision stays with its pair;
     another source's pairs stay as they were. `done`: pairs already measured by this
-    analysis (a publish tried again over a newer version), not asked again."""
+    analysis (a publish tried again over a newer version, or resumed in another round),
+    by pair_key, not asked again. `time_left`: what the measurements may still take; at
+    none, a pair not yet measured is not (pair.over_budget, TIME_SPENT), its query not
+    even compiled (seconds of the plan's checks on a large project)."""
     done = {} if done is None else done
     sources = {t.id: t.source_id for t in snapshot.tables}
     owners = {metric.id: metric.table for metric in snapshot.metrics}
@@ -271,13 +291,21 @@ def measure_definition_pairs(
         ids = (pair[0].id, pair[1].id)
         if sources.get(pair[0].table) != source_id:
             continue
-        if ids in done:
-            keep(*done[ids])
+        key = pair_key(snapshot, pair)
+        if key in done:
+            keep(*done[key])
             continue
         unmeasured = DefinitionPair(metrics=ids)
+        if time_left() <= 0:
+            keep(
+                unmeasured,
+                PairRead(metrics=ids, outcome="pair.over_budget", reason=TIME_SPENT),
+            )
+            continue
         query = pair_query(snapshot, pair)
         if query is None:
-            keep(unmeasured, PairRead(metrics=ids, outcome="pair.unmeasurable"))
+            done[key] = (unmeasured, PairRead(metrics=ids, outcome="pair.unmeasurable"))
+            keep(*done[key])
             continue
         sql, read = query
         bound = upper_bound(snapshot, sql)
@@ -302,12 +330,12 @@ def measure_definition_pairs(
                     "reason": str(error)[:300],
                 }
             )
-            done[ids] = (unmeasured, failed)
+            done[key] = (unmeasured, failed)
             keep(unmeasured, failed)
             continue
         measured = asked.model_copy(update={"scanned_bytes": result.scanned_bytes})
-        done[ids] = (measured_pair(pair, read(result.rows)), measured)
-        keep(*done[ids])
+        done[key] = (measured_pair(pair, read(result.rows)), measured)
+        keep(*done[key])
     return snapshot.model_copy(update={"definition_pairs": [*kept, *pairs]}), reads
 
 

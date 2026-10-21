@@ -289,3 +289,31 @@ def test_the_worker_tells_a_publish_what_is_left_of_its_invocation(monkeypatch):
 
     analysis_worker.handler({"action": "publish", "run_id": "r"}, context)
     assert told == [123.0]
+
+
+def test_definition_pairs_measured_before_a_round_paused_are_resumed_not_measured_again(
+    app, client, as_user, monkeypatch
+):
+    # 2026-10-20: each resumed round compiled every pair measured before it again, and had
+    # less time for new reads than the one before (1827, 43, 11, 4, 2): never finished.
+    from application.analysis import analysis
+    from core.knowledge.definitions import PairRead
+    from core.knowledge.model import DefinitionPair
+
+    seen: list[tuple[list[str], bool]] = []
+
+    def paired(snapshot, query_within, budget, *, source_id, done, time_left):
+        seen.append((sorted(done), time_left() > 0))
+        if not done:
+            done["a|b|x"] = (
+                DefinitionPair(metrics=("a", "b")),
+                PairRead(metrics=("a", "b"), outcome="pair.unmeasurable"),
+            )
+            raise RoundPaused
+        return snapshot, [r for _, r in done.values()]
+
+    monkeypatch.setattr(analysis, "measure_definition_pairs", paired)
+    run = only_run(app, connected(client, as_user, "pairs"))
+
+    assert seen == [([], True), (["a|b|x"], True)]
+    assert run.status == "succeeded"
