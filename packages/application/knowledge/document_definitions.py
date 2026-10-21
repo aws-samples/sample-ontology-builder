@@ -44,6 +44,7 @@ from core.knowledge.definitions import WHOLE_ROWS
 from core.knowledge.document_definitions import (
     DocumentDefinition,
     metrics_named,
+    shares_head,
     still_held,
     terms_against,
     terms_named,
@@ -143,7 +144,15 @@ def compared(
             }
         )
     outcomes = {}
-    for m in [*named, *rivals(snapshot, structure, [n.id for n in named])]:
+    # Beside the metrics the word names, those of the same table, function and
+    # conditions whose names read as the same word (its head): never just another
+    # column of that table (a tax or a freight sum is no reading of 구매 금액).
+    readings = [
+        m
+        for m in rivals(snapshot, structure, [n.id for n in named])
+        if shares_head(snapshot, definition.word, m)
+    ]
+    for m in [*named, *readings]:
         found = compare(structure, m, snapshot)
         if found.outcome == "measure":
             figures, why = _measured(snapshot, structure, m, comparer)
