@@ -98,6 +98,9 @@ HELD = "held"
 # A linked question's statuses that may be its tables' fault: linked once more, wider.
 _LINKING_MISSES = {"not_answerable", "needs_clarification", "failed"}
 
+# How long a project's document definitions read for its questions are kept (_definitions).
+DEFINITIONS_KEPT_S = 30.0
+
 # What a stopped question says (its error, its answer's message), in the person's words.
 CANCELLED = "질문을 중지했습니다."
 
@@ -160,6 +163,11 @@ class QuestionRunner(TermLearning, NewestData):
     # (application/knowledge/document_definitions.pending): a whole-data reader's
     # question saying one is asked which it means. None here: none read.
     definitions: Callable[[str], list[DocumentDefinition]] | None = None
+    # Each project's read of them, kept DEFINITIONS_KEPT_S: a question reads its knowledge
+    # more than once (a part, a later path, a reply), not the registry each time.
+    _definitions_read: dict[str, tuple[float, list[DocumentDefinition]]] = field(
+        default_factory=dict, repr=False
+    )
     # Whether its runs are said in the operational metrics (each answer's cost and time,
     # cost_metrics and answer_metrics); off: its owner says them (a private evaluation
     # counts every model call of an answer and says it once, as evaluation).
@@ -733,8 +741,13 @@ class QuestionRunner(TermLearning, NewestData):
         """The pending definitions; none when they cannot be read (the question is
         answered as it was before them, and the miss is logged)."""
         assert self.definitions is not None
+        kept = self._definitions_read.get(project_id)
+        if kept is not None and time.monotonic() - kept[0] < DEFINITIONS_KEPT_S:
+            return kept[1]
         try:
-            return self.definitions(project_id)
+            found = self.definitions(project_id)
+            self._definitions_read[project_id] = (time.monotonic(), found)
+            return found
         except Exception:
             log.exception("question.document_definitions_unread project=%s", project_id)
             return []

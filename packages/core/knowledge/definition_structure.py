@@ -295,16 +295,26 @@ def within(
     )
 
 
-def _value(value: str | list[str]) -> str | tuple[str, ...]:
-    if isinstance(value, list):
-        return tuple(sorted(v.strip().casefold() for v in value))
-    return value.strip().casefold()
+def _one(value: str) -> str:
+    """A literal as it means: trimmed, case folded, a number as its value ('4.0' is 4)."""
+    text = value.strip().casefold()
+    try:
+        number = float(text)
+    except ValueError:
+        return text
+    return f"{number:g}" if number == number else text
 
 
 def _condition(table: str, column: str, op: str, value: str | list[str]) -> tuple[Any, ...]:
-    if op == "in" and isinstance(value, list) and len(value) == 1:
-        op, value = "=", value[0]
-    return (table, column, op, _value(value))
+    """A condition as it means: one value of a list is that value, `in`/`not in` of one
+    value are `=`/`!=`, a list's order is not its meaning."""
+    values = [value] if isinstance(value, str) else list(value)
+    if op in ("in", "not in", "=", "!=") and len(values) == 1:
+        op = {"in": "=", "not in": "!="}.get(op, op)
+        return (table, column, op, _one(values[0]))
+    if isinstance(value, str):
+        return (table, column, op, _one(value))
+    return (table, column, op, tuple(sorted(_one(v) for v in values)))
 
 
 def _conditions_of(definition: StructuredDefinition) -> set[tuple[Any, ...]]:
@@ -412,6 +422,18 @@ def rivals(
         and _metric_conditions(m) == ours
         and m.divide_by is None
     ]
+
+
+def measurable(definition: StructuredDefinition) -> bool:
+    """Whether the definition is counted whole as a metric of its table (as_metric): every
+    condition on that table, none of another row or table. One that is not stays pending:
+    measured without a condition, it would be another figure."""
+    return (
+        definition.table is not None
+        and all(c.table == definition.table for c in definition.conditions)
+        and not definition.comparisons
+        and not definition.related_rows
+    )
 
 
 def as_metric(definition: StructuredDefinition, like: MetricKnowledge) -> MetricKnowledge:

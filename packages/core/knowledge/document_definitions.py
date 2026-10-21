@@ -113,6 +113,61 @@ def named(word: str, name: str, canon: Canon = _compact) -> bool:
     return long.startswith(short) and long[len(short) :] in _ENDINGS
 
 
+# What may follow a word in a question and leave it the word: a particle, a count's or
+# a grouping ending (공급사는, 공급사별, 이슈 건수). Anything else joined to it makes another
+# word (반품률, 이탈리아).
+_PARTICLES = (
+    "은|는|이|가|을|를|의|에|에서|에게|로|으로|와|과|도|만|별|들|마다|당|이란|란|이라|라|"
+    "부터|까지|보다|처럼|수|건|건수|개수|s|es"
+)
+_WORD_EDGE = r"[0-9a-z가-힣]"
+
+
+def _variants(snapshot: KnowledgeSnapshot, word: str) -> set[str]:
+    """The word as it may be said: itself, without its count's ending, and with a word of
+    it written as another name of one concept (활성 공급사, 활성 공급업체)."""
+    parts = _norm(word).split()
+    found = {" ".join(parts)}
+    if len(parts) > 1 and _compact(parts[-1]) in _ENDINGS:
+        found.add(" ".join(parts[:-1]))  # 품질 이슈 건: 품질 이슈
+    elif parts and (cut := stem(_compact(parts[-1]))) != _compact(parts[-1]):
+        found.add(" ".join([*parts[:-1], cut]))
+    owners: dict[str, set[str]] = {}
+    for c in snapshot.concepts:
+        for written in {c.name, c.label, *c.synonyms}:
+            owners.setdefault(_norm(written), set()).add(c.name)
+    names: dict[str, set[str]] = {}
+    for c in snapshot.concepts:
+        names[c.name] = {
+            _norm(w) for w in {c.name, c.label, *c.synonyms} if len(owners[_norm(w)]) == 1
+        }
+    for base in list(found):
+        tokens = base.split()
+        for i, token in enumerate(tokens):
+            for written in names.values():
+                if token in written:
+                    found |= {" ".join([*tokens[:i], other, *tokens[i + 1 :]]) for other in written}
+    return {f for f in found if f.strip()}
+
+
+def said_at(
+    snapshot: KnowledgeSnapshot, word: str, question: str, *, exact: bool = False
+) -> tuple[int, int] | None:
+    """Where the question says `word` as a word of its own (its variants, or itself
+    alone when `exact`; a particle after it allowed, a letter of another word not;
+    spacing either way): the longest such span, or None."""
+    asked = _norm(question)
+    best: tuple[int, int] | None = None
+    for variant in {_norm(word)} if exact else _variants(snapshot, word):
+        # Spacing either way: a compound written as one or in words (구매금액, 구매 금액).
+        spaced = r"\s*".join(re.escape(ch) for ch in _compact(variant))
+        pattern = rf"(?<!{_WORD_EDGE}){spaced}(?:{_PARTICLES})?(?!{_WORD_EDGE})"
+        for hit in re.finditer(pattern, asked):
+            if best is None or hit.end() - hit.start() > best[1] - best[0]:
+                best = (hit.start(), hit.end())
+    return best
+
+
 def metrics_named(
     snapshot: KnowledgeSnapshot, word: str, canon: Canon | None = None
 ) -> list[MetricKnowledge]:
@@ -194,6 +249,21 @@ def still_held(
             )
         ]
         pending = [i for i in d.pending if i in by_id]
+        # An equivalent metric edited since is compared again: now different by structure,
+        # it is a conflict (one measured equal stays: its structure was never its own).
+        equivalent = [i for i in d.equivalent if i in by_id]
+        if structure is not None:
+            now = [
+                i
+                for i in equivalent
+                if compare(structure, by_id[i], snapshot).outcome == "different"
+            ]
+            metrics = list(dict.fromkeys([*metrics, *now]))
+            equivalent = [i for i in equivalent if i not in now]
         if metrics or pending or d.terms or d.usable:
-            kept.append(d.model_copy(update={"metrics": metrics, "pending": pending}))
+            kept.append(
+                d.model_copy(
+                    update={"metrics": metrics, "pending": pending, "equivalent": equivalent}
+                )
+            )
     return kept
