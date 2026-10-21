@@ -1994,9 +1994,9 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     """The answer (_answer), said of the data as it is measured, whichever path gave it:
     the dates its words claim as the data's newest or first day are the measured ones
     (data_dates: a sentence claiming another is dropped); a period wholly outside the data
-    is said in words (period.no_data), never a blank figure or a 0, which it is not known
-    to be; and a relative period past the data's newest day is counted once more up to
-    that day, said apart and labelled (period.data_clock)."""
+    is not answerable, said in words (period.no_data), never a blank figure or a 0, which
+    it is not known to be; and a relative period past the data's newest day is counted
+    once more up to that day, said apart and labelled (period.data_clock)."""
     # Whether a relative period past the data's newest day is counted to it too (another
     # pass of the paths): the question runner's, not every caller's (a replay, a test).
     to_the_data = bool(options.pop("count_to_the_data", False))
@@ -2028,7 +2028,10 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         if counted is not None:
             notes.append(counted)
             said.append(counted.text)
-        update |= {"rows": [], "message": " ".join(said)}
+        # No figure is known for days the data does not hold: not answerable, in the
+        # note's words, on every path (eval No 49: answered with the note alone was
+        # graded as an answer); a recount to the data's newest day is said beside it.
+        update |= {"status": "not_answerable", "rows": [], "message": " ".join(said)}
     return given.model_copy(update=update)
 
 

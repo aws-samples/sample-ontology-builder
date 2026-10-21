@@ -71,6 +71,8 @@ def test_a_period_wholly_after_the_data_is_said_in_words_on_every_path(monkeypat
     )
     found = answering.answer("활성 공급사는 몇 곳?", snapshot([]))
     assert found.rows == []  # no blank cell, no 0 it is not known to be
+    # Not answerable, in the note's words, whichever path (I review fix 3, No 49).
+    assert found.status == "not_answerable"
     assert found.message == (
         "요청 기간(2026-04-21~2026-10-20)에는 데이터가 없습니다. "
         "최신 데이터는 2025-09-21까지입니다."
@@ -85,7 +87,23 @@ def test_a_period_within_the_data_keeps_its_zero(monkeypatch):
     from test_query_semantics import snapshot
 
     monkeypatch.setattr(answering, "_answer", lambda *a, **k: given([["0"]], [RELATIVE]))
-    assert answering.answer("활성 공급사는 몇 곳?", snapshot([])).rows == [["0"]]
+    kept = answering.answer("활성 공급사는 몇 곳?", snapshot([]))
+    assert kept.rows == [["0"]] and kept.status == "answered"
+
+
+def test_a_period_partly_within_the_data_stays_answered(monkeypatch):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_query_semantics import snapshot
+
+    covered = note("period.covered_until", start="2025-04-21", newest="2025-09-21")
+    monkeypatch.setattr(
+        answering, "_answer", lambda *a, **k: given([["12"]], [covered, RELATIVE], "queryspec")
+    )
+    found = answering.answer("활성 공급사는 몇 곳?", snapshot([]))
+    assert found.status == "answered" and found.rows == [["12"]]
 
 
 @pytest.mark.parametrize("sense", ["unstated", "period"])
@@ -132,6 +150,7 @@ def test_the_relative_period_is_counted_to_the_datas_newest_day_too(sense):
         today=date(2026, 10, 22), check=False, count_to_the_data=True,
     )  # fmt: skip
     assert found.rows == [] and len(model.calls) == 1 and len(ran) == 2
+    assert found.status == "not_answerable"  # the recount said beside, kept
     [clock] = [n for n in found.notes if n.code == "period.data_clock"]
     assert clock.params["newest"] == "2025-09-21" and clock.params["end"] == "2025-09-21"
     assert found.message.startswith("요청 기간(2026-04-22~2026-10-21)에는 데이터가 없습니다.")
