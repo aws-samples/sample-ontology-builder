@@ -512,6 +512,10 @@ def _period(
     if asked is None:
         return None
     covered = _covered_until(counted)
+    if covered is not None and covered > today:
+        # A partition past today (9999-12-31, a common sentinel) holds no data through
+        # that day: coverage is said up to today at most (review 2026-10-22, F30).
+        covered = today
     clock = today
     if isinstance(asked, RelativePeriod):
         clock = clock_from(asked, today, question)
