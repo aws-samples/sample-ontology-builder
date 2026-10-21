@@ -284,6 +284,9 @@ KO = {
     "service.each": (
         "질문이 서비스를 말하지 않아 {services} 각각의 값을 나란히 보였습니다(합치지 않았습니다)."
     ),
+    "clarify.options_agree": (
+        "'{term}'을(를) {options} 중 어느 뜻으로 읽어도 이 질문의 답은 같아 묻지 않고 답했습니다."
+    ),
     "service.registry": (
         "서비스를 정하지 않아 모든 서비스를 모은 등록 대장({table}) 기준으로 셌습니다."
     ),

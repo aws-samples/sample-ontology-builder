@@ -38,7 +38,11 @@ from core.query.spec import Clarification, Option, QuerySpec, RelativePeriod
 
 _IDENT = r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*"
 # A word of code: a name, dotted or not, not inside another word.
-_TOKEN = re.compile(rf"(?<![A-Za-z0-9_.]){_IDENT}(?![A-Za-z0-9_])")
+# A word joined to another by a dash is a value's part ("license-name-0002"), no name.
+_TOKEN = re.compile(rf"(?<![A-Za-z0-9_.\-]){_IDENT}(?![A-Za-z0-9_\-])")
+# A value written as such: quoted, or an identifier with digits joined by dashes. Never
+# said in other words.
+_LITERAL = re.compile(r"'[^'\n]*'|\"[^\"\n]*\"|(?<![\w-])[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+(?![\w-])")
 _PAREN = re.compile(r"\(([^()]*)\)")
 _CALL = re.compile(rf"(?<![A-Za-z0-9_.])({_IDENT})\(([^()]*)\)")
 # What a gloss may hold besides names: values given to them, numbers, and the joints.
@@ -264,6 +268,14 @@ def _by_labels(text: str, labels: dict[str, str]) -> str:
     sentence's own, so only a name written as code (a dot or an underscore in it) is a
     name there; a gloss is names wherever it is."""
     text = plain(text)
+    # Literal values kept aside as they are, put back after the names are said.
+    kept: list[str] = []
+
+    def keep(match: re.Match[str]) -> str:
+        kept.append(match.group(0))
+        return f"\x00{len(kept) - 1}\x00"
+
+    text = _LITERAL.sub(keep, text)
     english = _language(text) == "en"
     beside = re.sub(r"\s", "", _PAREN.sub("", text))
 
@@ -300,7 +312,8 @@ def _by_labels(text: str, labels: dict[str, str]) -> str:
     said = re.sub(r"([^\s(]+(?: [^\s(]+)*)\s?\(\1\)", r"\1", said)
     said = re.sub(r"\(\s*\)", "", said)
     said = re.sub(r"\s{2,}", " ", said)
-    return re.sub(r"\s+([,.)])", r"\1", said).strip()
+    said = re.sub(r"\s+([,.)])", r"\1", said).strip()
+    return re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], said)
 
 
 def _referred(snapshot: KnowledgeSnapshot, refs: list[TermRef]) -> str:
