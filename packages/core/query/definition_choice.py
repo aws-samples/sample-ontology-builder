@@ -15,6 +15,7 @@ comparison is pending: then the answer says a document defines the word too
 (document_definition_notes).
 """
 
+import json
 from collections import defaultdict
 
 from core.knowledge.document_definitions import DocumentDefinition, canonical
@@ -106,7 +107,12 @@ def definition_choice(
         # is no option: what it means is not known).
         confirmed = [d for d in held if d.metrics]
         written = confirmed[0].word.strip()
-        meanings = list({_norm(d.meaning): d for d in confirmed}.values())[:_DOCUMENTS_SHOWN]
+        # One option per definition: two read as one structure are one.
+        distinct: dict[str, DocumentDefinition] = {}
+        for d in confirmed:
+            key = json.dumps(d.structure, sort_keys=True) if d.structure else _norm(d.meaning)
+            distinct.setdefault(key, d)
+        meanings = list(distinct.values())[:_DOCUMENTS_SHOWN]
         # One option per answer: metrics of one structure are one.
         by_structure: dict[tuple[object, ...], MetricKnowledge] = {}
         for m in computed:

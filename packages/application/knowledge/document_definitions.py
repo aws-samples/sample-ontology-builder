@@ -21,6 +21,7 @@ Additive records only: a release before this reads the case as it read any regis
 case, and the context's need as any analysis decision's.
 """
 
+import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -43,6 +44,7 @@ from core.knowledge.definition_structure import (
 from core.knowledge.definitions import WHOLE_ROWS
 from core.knowledge.document_definitions import (
     DocumentDefinition,
+    canonical,
     metrics_named,
     shares_head,
     still_held,
@@ -170,6 +172,34 @@ def compared(
             "structure": structure.model_dump(mode="json"),
         }
     )
+
+
+def one_per_structure(
+    snapshot: KnowledgeSnapshot, found: list[DocumentDefinition]
+) -> list[DocumentDefinition]:
+    """A document's definitions of one word read as one structure, as one: the same
+    definition said twice in other words ("집계한다", "집계합니다") is one alternative,
+    cited where each is said, not two. One not read as a structure stays as it is."""
+    canon = canonical(snapshot)
+    kept: list[DocumentDefinition] = []
+    by_key: dict[tuple[str, str], int] = {}
+    for d in found:
+        if d.structure is None:
+            kept.append(d)
+            continue
+        key = (canon(d.word), json.dumps(d.structure, sort_keys=True))
+        if key not in by_key:
+            by_key[key] = len(kept)
+            kept.append(d)
+            continue
+        first = kept[by_key[key]]
+        kept[by_key[key]] = first.model_copy(
+            update={
+                "citations": list(dict.fromkeys([*first.citations, *d.citations])),
+                "quotes": list(dict.fromkeys([*first.quotes, *d.quotes]))[:3],
+            }
+        )
+    return kept
 
 
 def _measured(
@@ -341,9 +371,9 @@ def register(
     ids = []
     carded: set[str] = set()
     kept: set[str] = set()
+    if current is not None:
+        found = one_per_structure(current, [compared(current, d, comparer) for d in found])
     for definition in found:
-        if current is not None:
-            definition = compared(current, definition, comparer)
         metrics, terms = definition.metrics, definition.terms
         change = TermAdd(
             term=TermKnowledge(

@@ -170,6 +170,7 @@ ACTIVE_TEXT = (
 )
 PREFERRED_TEXT = "우선 공급사(Preferred Vendor)는 구매 시스템에서 우선 공급사 표시가 된 공급사이다."
 AMOUNT_TEXT = "구매 실적 보고의 구매금액은 세금과 운임을 뺀 소계(Subtotal) 기준으로 집계한다."
+AMOUNT_AGAIN = AMOUNT_TEXT.replace("집계한다", "집계합니다")
 ORDER_TEXT = "승인 기준 구매오더 금액은 총액(Total Due)으로, 품목 소계에 세금과 운임을 더한다."
 
 VENDORS = {
@@ -191,6 +192,9 @@ STRUCTURES = {
         ],
     ),
     AMOUNT_TEXT: StructuredDefinition(
+        mapped=True, table=HEADER, aggregation="sum", column="sub_total"
+    ),
+    AMOUNT_AGAIN: StructuredDefinition(
         mapped=True, table=HEADER, aggregation="sum", column="sub_total"
     ),
     ORDER_TEXT: StructuredDefinition(
@@ -252,7 +256,13 @@ def registered():
     intake = ExpansionIntake(registry, "observe", InMemoryIdentifierRepository(), versions)
     intake.document(
         document("policy", "01-purchasing-approval-policy.pdf"),
-        read("policy", ("구매금액", AMOUNT_TEXT), ("구매오더 금액", ORDER_TEXT)),
+        read(
+            "policy",
+            ("구매금액", AMOUNT_TEXT),
+            ("구매오더 금액", ORDER_TEXT),
+            # The same definition said again in other words: one alternative.
+            ("구매금액", AMOUNT_AGAIN),
+        ),
         comparer=COMPARER,
     )
     intake.document(
@@ -274,6 +284,10 @@ def test_cards_are_made_only_where_the_answers_differ():
     [active] = cards["활성 공급사"]
     assert active["metrics"] == [ACTIVE.id]
     [amount] = cards["구매금액"]
+    assert amount["citations"] == [
+        "document:policy#analysis-1/segment-0",
+        "document:policy#analysis-1/segment-2",
+    ]
     # The lines' sum measured equal to the subtotal; the total due measured apart.
     assert amount["metrics"] == [TOTAL.id]
     assert sorted(amount["equivalent"]) == sorted([LINES.id, SUBTOTAL.id])
