@@ -20,8 +20,10 @@ import linkbench
 from core.analysis import link
 from core.analysis.link_declared import commented_candidates, referred
 from core.analysis.link_dictionaries import (
+    audit_stamp,
     counts_quantities,
     is_dictionary,
+    measure_named,
     plain_keys_over_groups,
     records_events,
 )
@@ -356,3 +358,80 @@ def test_a_code_domain_naming_none_of_its_codes_nor_listing_them_is_not_made():
     assert [j.parent_conditions for j in snapshot.joins] == [[("kind", "1")]]
     [fact] = [t for t in snapshot.tables if t.name == "fact"]
     assert fact.columns[0].code_domain is None
+
+
+def games_items(*, games_bought: int):
+    """Items numbered 1..1500 in each of four games (keyed by game and item, a name for
+    each), and purchases of 200 of them, of one game or of all four, with a quantity
+    and the coins paid (numbers the item ids hold too)."""
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA tpch")
+    db.execute(
+        "CREATE TABLE tpch.item AS SELECT CAST(g AS BIGINT) AS game_id, CAST(i AS BIGINT) "
+        "AS item_id, 'item ' || g || '-' || i AS item_name "
+        "FROM range(1, 5) a(g), range(1, 1501) b(i)"
+    )
+    game = "2" if games_bought == 1 else f"1 + hash(p, 'g') % {games_bought}"
+    quantities = "[1, 2, 5, 10, 20, 50, 100, 200, 500, 1000]"
+    db.execute(
+        f"CREATE TABLE tpch.purchase AS SELECT p AS purchase_id, CAST({game} AS BIGINT) "
+        "AS game_id, CAST(1 + (hash(p, 'i') % 200) * 7 AS BIGINT) AS item_id, "
+        f"CAST({quantities}[1 + (hash(p, 'q') % 10)::BIGINT] AS BIGINT) AS item_qty, "
+        "CAST(1 + (hash(p, 'c') % 200) * 7 AS BIGINT) AS paid_amount, "
+        "TIMESTAMP '2026-01-01' + INTERVAL (p) MINUTE AS bought_at FROM range(1, 20001) t(p)"
+    )
+    return db
+
+
+def test_item_ids_repeated_per_game_join_the_items_of_the_game_the_purchases_hold():
+    # One game's purchases (game_id 2 alone): the items of game 2, though every game
+    # numbers its items 1..N alike and the ids are of every width.
+    result, _, _ = linked(games_items(games_bought=1))
+    [scoped] = [r for r in result.relationships if r.parent_conditions]
+    assert (scoped.status, scoped.pairs, scoped.parent_conditions) == (
+        "join",
+        [Pair(child="item_id", parent="item_id")],
+        [Condition(column="game_id", value="2", data_type="bigint")],
+    )
+    assert result.ambiguous_domains == []
+    # Columns named for a quantity or an amount are never items, whatever game their
+    # table holds, even where their numbers are the game's item ids.
+    assert not any(
+        p.child in ("item_qty", "paid_amount") for r in result.relationships for p in r.pairs
+    )
+    # Every game's purchases: the game and the item together.
+    result, _, _ = linked(games_items(games_bought=4))
+    joins = [
+        sorted((p.child, p.parent) for p in r.pairs)
+        for r in result.relationships
+        if r.status == "join" and r.parent_table == "tpch.item"
+    ]
+    assert joins == [[("game_id", "game_id"), ("item_id", "item_id")]]
+
+
+def test_a_large_code_list_stamped_row_by_row_is_still_a_dictionary():
+    """5,000 codes of 50 groups, each row stamped when written (created_at): a list, its
+    groups read; a table of the same stamps under a name of its own is events."""
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA tpch")
+    db.execute(
+        "CREATE TABLE tpch.common_code AS SELECT 'G' || g AS group_cd, 'C' || c AS code, "
+        "'name ' || g || '-' || c AS code_name, TIMESTAMP '2020-01-01' + "
+        "INTERVAL (g * 100 + c) HOUR AS created_at FROM range(1, 51) a(g), range(1, 101) b(c)"
+    )
+    db.execute(
+        "CREATE TABLE tpch.member AS SELECT m AS member_id, 'C' || (1 + m % 7) AS grade_cd, "
+        "'G7' AS code_group FROM range(1, 20001) t(m)"
+    )
+    profiles = {p.table: p for p in linkbench.profiles(db)}
+    assert is_dictionary(profiles["common_code"])
+    result, _, _ = linked(db)
+    [scoped] = [r for r in result.relationships if r.parent_conditions]
+    assert scoped.pairs == [Pair(child="grade_cd", parent="code")]
+    assert [c.column for c in scoped.parent_conditions] == ["group_cd"]
+
+    db.execute("ALTER TABLE tpch.common_code RENAME COLUMN created_at TO shipped_at")
+    assert records_events(next(p for p in linkbench.profiles(db) if p.table == "common_code"))
+    assert audit_stamp("created_at") and audit_stamp("upd_dttm") and audit_stamp("REG_DT")
+    assert audit_stamp("lastModifiedAt") and not audit_stamp("ordered_at")
+    assert measure_named("item_qty") and measure_named("구매수량") and not measure_named("item_id")

@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 
 from core.analysis.link_columns import (
     DATE_SHARE,
+    UNIQUE_SHARE,
     Column,
     DefinedValues,
     Markers,
@@ -101,12 +102,44 @@ def _dated(column: ColumnProfile) -> bool:
     return kind.startswith(("date", "timestamp")) or dated_share(column) >= DATE_SHARE
 
 
+# A row's own bookkeeping, not what it records: when it was written or last changed
+# (created_at, upd_dttm, reg_dt, lastModified). A code list edited row by row stamps
+# each row so.
+_AUDIT = re.compile(
+    r"(?:^|_)(?:create[sd]?|creation|update[sd]?|modif(?:y|ied)|mod|upd|reg|regist(?:er(?:ed)?)?"
+    r"|ins(?:ert(?:ed)?)?|last_?(?:modified|updated|changed)|load(?:ed)?|etl|chg|change[sd]?)"
+    r"_?(?:at|on|by_?dt|dt|dttm|date|datetime|time|ts|tm|timestamp|ymd|ymdhms)?$"
+)
+
+
+def _snake(name: str) -> str:
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).lower()
+
+
+def audit_stamp(name: str) -> bool:
+    return bool(_AUDIT.search(_snake(name)))
+
+
+def _code_like(column: ColumnProfile) -> bool:
+    """A key-like column whose values repeat across the rows: codes of several groups."""
+    return (
+        _key_like(column)
+        and not _dated(column)
+        and 2 <= column.distinct < UNIQUE_SHARE * column.non_null
+    )
+
+
 def records_events(table: TableProfile) -> bool:
-    """Whether the table's rows are events, each of its own moment (EVENT_ROWS)."""
+    """Whether the table's rows are events, each of its own moment (EVENT_ROWS): a column
+    of many moments, other than an audit stamp (created_at) of a table holding codes
+    (a common code list of 5,000 rows edited one row at a time is still a list)."""
     if (table.partition_rows or 0) < EVENT_ROWS:
         return False
+    codes = any(_code_like(c) for c in table.columns)
     return any(
-        _dated(c) and c.distinct >= max(EVENT_MOMENTS, EVENT_MOMENT_SHARE * c.non_null)
+        _dated(c)
+        and c.distinct >= max(EVENT_MOMENTS, EVENT_MOMENT_SHARE * c.non_null)
+        and not (codes and audit_stamp(c.name))
         for c in table.columns
     )
 
@@ -137,6 +170,34 @@ def short_numbers(values: Iterable[str]) -> bool:
     return all(
         v.lstrip("-").isdigit() and len(v.lstrip("-")) <= SHORT_NUMBER_DIGITS for v in values
     )
+
+
+# A column named for an amount or a count: never codes, whatever its table holds.
+_MEASURE = re.compile(
+    r"(?:^|_)(?:qty|quantity|quantities|amount|amt|count|cnt|price|cost|sum|total)(?:_|$)"
+    r"|수량|금액|개수|가격"
+)
+
+
+def measure_named(name: str) -> bool:
+    return bool(_MEASURE.search(_snake(name)))
+
+
+# Each table's columns holding one value alone (a game's purchases: game_id 2), by
+# lowercased name: which group of a dictionary its codes are of, when the group's scope
+# is such a column (Fixed).
+Fixed = dict[str, dict[str, str]]
+
+
+def fixed_values(profiles: Iterable[TableProfile]) -> Fixed:
+    return {
+        f"{p.database}.{p.table}": {
+            c.name.lower(): c.values[0].value
+            for c in p.columns
+            if c.distinct == 1 and c.values_complete and len(c.values) == 1
+        }
+        for p in profiles
+    }
 
 
 def counts_quantities(values: Iterable[str]) -> bool:
@@ -188,6 +249,7 @@ def group_of(
     markers: Markers | None = None,
     *,
     defined_values: DefinedValues | None = None,
+    fixed: Fixed | None = None,
 ) -> Condition | None:
     """The group of a dictionary a key into it belongs to, when the key repeats across
     its groups (a country code of two games' lists) but not within one: a column fixed
@@ -205,7 +267,11 @@ def group_of(
     if any(c not in by_name or not by_name[c].values for c in child_ids):
         return None
     children = [by_name[c] for c in child_ids]
-    if any(counts_quantities(child.values) for child in children):
+    own = (fixed or {}).get(rel.child_table, {})
+    # Numbers of varying width are a count or an amount unless the child's table names
+    # the group itself (an item id 1..N of the game its purchases hold): tested below.
+    quantities = any(counts_quantities(child.values) for child in children)
+    if quantities and any(measure_named(p.child) for p in rel.pairs):
         return None
     partition_keys = set(dictionary.partition.last if dictionary.partition else {})
     found: list[tuple[tuple[float, int, int], Condition]] = []
@@ -238,6 +304,8 @@ def group_of(
             preference = (held, int(column.name in partition_keys), -len(members))
             found.append((preference, Condition(column=column.name, value=value)))
     found.sort(key=lambda f: f[0], reverse=True)
+    if quantities:
+        found = [f for f in found if own.get(f[1].column.lower()) == f[1].value]
     if not found:
         return None
     # Two groups holding the child's values alike are not chosen between: which the
@@ -256,6 +324,13 @@ def _members(rows: list[list[str | None]], index: int, value: str) -> frozenset[
 GroupKey = tuple[tuple[int, ...], tuple[str, ...], int]
 
 
+def _owned(names: list[str], key: GroupKey, own: dict[str, str]) -> bool:
+    """Whether a child's table holds the group's scope, each column alone at its value
+    (a game's purchases, game_id 2, of the items of game 2)."""
+    scope, scope_values, _ = key
+    return all(own.get(names[i].lower()) == v for i, v in zip(scope, scope_values, strict=True))
+
+
 def scoped_candidates(
     columns: list[Column],
     dictionary: TableProfile,
@@ -266,6 +341,7 @@ def scoped_candidates(
     held: dict[str, set[str]] | None = None,
     *,
     defined_values: DefinedValues | None = None,
+    fixed: Fixed | None = None,
 ) -> list[Relationship]:
     """Child domains that are the codes of one group of a dictionary table.
 
@@ -371,11 +447,15 @@ def scoped_candidates(
     for child in columns:
         if child.table_id == table_id or not child.complete or len(child.values) < 2:
             continue
-        if counts_quantities(child.values):
+        quantities = counts_quantities(child.values)
+        if quantities and measure_named(child.name):
             continue
         if (str(child), table_id) in joined:
             continue
+        own = (fixed or {}).get(child.table_id, {})
+
         best = None
+        mine = None
         shares: list[tuple[float, dict[str, int]]] = []
         short = short_numbers(child.values)
         sharing = Counter(key for value in child.values for key in holding.get(value, ()))
@@ -390,7 +470,18 @@ def scoped_candidates(
                 rank = (share, preference(key[0]), -len(group))
                 if best is None or rank > best[0]:
                     best = (rank, key, shared, share)
-        if best and all(v.lstrip("-").isdigit() for v in child.values):
+                if _owned(names, key, own) and (mine is None or rank > mine[0]):
+                    mine = (rank, key, shared, share)
+        if mine is not None:
+            # The child's own table says which group its codes are of: no rival guessed
+            # between (ids 1..N of every game's items alike), and numbers of any width
+            # are that group's ids.
+            best = mine
+        elif quantities:
+            # Numbers of varying width no table names the group of: a count or an
+            # amount, or a sequence of the child's own (5, 40, 1200), not codes.
+            continue
+        elif best and all(v.lstrip("-").isdigit() for v in child.values):
             # A rival reads another row than the picked group for a value the column holds
             # (another label): a group reading the same rows (the same group named by its
             # id or its name, a level of a hierarchy over or under it) is no rival.
