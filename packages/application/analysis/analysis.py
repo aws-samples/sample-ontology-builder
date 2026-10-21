@@ -28,6 +28,7 @@ from application.analysis.analysis_store import (
 )
 from application.analysis.deadlines import START_FAILED
 from application.analysis.progress import ProgressRepository, Reporter
+from application.analysis.publish_measures import PublishMeasures, publish_measures_key
 from application.analysis.round_reads import (
     Factory,
     RoundPaused,
@@ -598,14 +599,30 @@ class Pipeline:
             remaining_s=remaining_s,
             incremental=True,
         )
+        # What the definition pairs and scope coverage found in the rounds before, and the
+        # time they may still take (publish_measures.py).
+        measures = PublishMeasures(
+            self.artifacts, publish_measures_key(run), resumed=round_ > 0, round_=round_
+        )
         try:
-            published = self._publish(event, run, reads.factory(self.query_factory), report)
+            published = self._publish(
+                event, run, reads.factory(self.query_factory), report, measures
+            )
         except RoundPaused:
             reads.save()
+            measures.save()
             log.info(
                 "publish.paused %s",
                 json.dumps(
-                    {"run": run.id, "round": round_, "kept": reads.kept, "made": reads.made}
+                    {
+                        "run": run.id,
+                        "round": round_,
+                        "kept": reads.kept,
+                        "made": reads.made,
+                        "pairs": len(measures.pairs),
+                        "coverage": len(measures.coverage),
+                        "measure_s": round(measures.spent_s),
+                    }
                 ),
             )
             return {"continue": True, "round": round_ + 1}
@@ -613,7 +630,12 @@ class Pipeline:
         return {**published, "continue": False, "round": round_}
 
     def _publish(
-        self, event: dict[str, Any], run: AnalysisRun, query_factory: Factory, report: Reporter
+        self,
+        event: dict[str, Any],
+        run: AnalysisRun,
+        query_factory: Factory,
+        report: Reporter,
+        measures: PublishMeasures,
     ) -> dict[str, Any]:
         source = self.sources.get(run.project_id, run.source_id)
         catalog = load_catalog(self.artifacts, run.catalog_key)
@@ -702,8 +724,6 @@ class Pipeline:
         # as published (below), each measured once whatever the publish tries.
         left -= sum(s.scanned_bytes or 0 for s in scopes)
         identified: dict = {}
-        paired: dict = {}
-        scope_covered: dict = {}
         # The project's stored answers the QuerySpec path ran: samples of the scan floor
         # beside the analysis's own reads (scan_floor.py).
         answers = (
@@ -805,18 +825,19 @@ class Pipeline:
             # one figure written twice or two definitions of it, for a person to decide
             # (definitions.py), nominated on the knowledge as published: people's labels
             # and synonyms name most namesakes, and the fresh analysis holds none of them.
-            with report.phase("definition_pairs"):
+            with report.phase("definition_pairs"), measures.measuring():
                 snapshot, pairs = measure_definition_pairs(
                     snapshot,
                     lambda cap: report.query(every_row(query_factory(source, measuring, cap))),
                     left - sum(r.scanned_bytes or 0 for r in identities),
                     source_id=run.source_id,
-                    done=paired,
+                    done=measures.pairs,
+                    time_left=measures.time_left,
                 )
             # How much of each default filter's scope the joins out of its table meet:
             # a join its rows never meet is no path for its questions (scope_coverage.py),
             # read on the knowledge as published (a default filter is a person's term).
-            with report.phase("scope_coverage"):
+            with report.phase("scope_coverage"), measures.measuring():
                 snapshot, covered = measure_scope_coverage(
                     snapshot,
                     [ref for _, ref in default_filters(snapshot)],
@@ -824,7 +845,8 @@ class Pipeline:
                     left
                     - sum(r.scanned_bytes or 0 for r in identities)
                     - sum(p.scanned_bytes or 0 for p in pairs),
-                    done=scope_covered,
+                    done=measures.coverage,
+                    time_left=measures.time_left,
                 )
             if covered:
                 log.info(

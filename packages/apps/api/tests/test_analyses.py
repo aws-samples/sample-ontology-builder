@@ -443,7 +443,7 @@ def test_definition_pairs_are_measured_within_what_the_row_identities_left(
 
     caps, read_on = [], []
 
-    def paired(snapshot, query_within, budget, *, source_id, done):
+    def paired(snapshot, query_within, budget, *, source_id, done, time_left):
         caps.append(budget)
         read_on.append((snapshot.edits, source_id))
         source_queries.result = QueryResult([], [], 7)

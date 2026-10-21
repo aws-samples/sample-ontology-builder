@@ -17,7 +17,7 @@ from core.knowledge.model import (
     TermKnowledge,
     TermRef,
 )
-from core.knowledge.scope_coverage import measure_scope_coverage, scope_key
+from core.knowledge.scope_coverage import TIME_SPENT, measure_scope_coverage, scope_key
 from core.query.plan import PlanRefusal
 from core.query.plan.resolve_tables import join_path, with_scope_orphans
 
@@ -202,3 +202,21 @@ def test_a_question_counted_under_its_default_reads_by_the_chain_its_scope_meets
     ).sql
     assert '"team"' in plain and '"site"' not in plain
     assert '"site"' in scoped and '"team"' not in scoped
+
+
+def test_a_join_past_the_publish_s_time_is_skipped_and_said_one_measured_before_kept():
+    within, sent = engine()
+    known = snapshot(join("member", "team", "team"), join("member", "site", "site"), terms=[OURS])
+    done: dict = {}
+    measure_scope_coverage(known, [SCOPE], within, 10_000, done=done)
+    assert len(sent) == 2
+    # A later round, the time spent: what was measured is kept, nothing read again.
+    measured, reads = measure_scope_coverage(
+        known, [SCOPE], within, 10_000, done=done, time_left=lambda: 0.0
+    )
+    assert len(sent) == 2 and [r.outcome for r in reads] == ["measured", "measured"]
+    assert {j.id: j.scope_coverage for j in measured.joins}["d.member->d.site:site"] == {KEY: 1.0}
+    # Not measured before: skipped, said, planned as before.
+    skipped, reads = measure_scope_coverage(known, [SCOPE], within, 10_000, time_left=lambda: 0.0)
+    assert len(sent) == 2 and [r.outcome for r in reads] == [TIME_SPENT, TIME_SPENT]
+    assert all(j.scope_coverage == {} for j in skipped.joins)

@@ -11,6 +11,7 @@ import pytest
 from core.analysis.athena import QueryResult, ScanStopped
 from core.knowledge.definitions import (
     DAYS,
+    TIME_SPENT,
     candidate_pairs,
     measure_definition_pairs,
 )
@@ -165,6 +166,60 @@ def test_a_pair_past_the_budget_or_stopped_is_kept_unmeasured_and_said():
     after, reads = measure_definition_pairs(known, stopped, 100, source_id="s")
     assert [(r.outcome, r.scanned_bytes) for r in reads] == [("pair.failed", 70)]
     assert after.definition_pairs[0].agree is None
+
+
+def test_a_pair_measured_in_an_earlier_round_is_neither_compiled_nor_read_again(monkeypatch):
+    # 2026-10-20: every resumed round compiled every pair measured before it again (seconds
+    # each on a large project) and the publish never finished.
+    import core.knowledge.definitions as definitions
+
+    rows = {
+        "g.events": [("p1", "view", date(2026, 7, 2))],
+        "g.daily": [("p1", 3.0, date(2026, 7, 2))],
+    }
+    known = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY)
+    db = loaded(known, rows)
+    asked = []
+
+    def query_within(cap):
+        def run(sql):
+            asked.append(sql)
+            return QueryResult([], [[_plain(v) for v in r] for r in _ran(db, sql)], 40)
+
+        return run
+
+    done: dict = {}
+    first, reads = measure_definition_pairs(known, query_within, 100, source_id="s", done=done)
+    assert len(asked) == 1 and len(done) == 1
+    compiled = []
+    original = definitions.pair_query
+    monkeypatch.setattr(definitions, "pair_query", lambda *a: compiled.append(a) or original(*a))
+    again, again_reads = measure_definition_pairs(
+        known, query_within, 100, source_id="s", done=done
+    )
+    assert compiled == [] and len(asked) == 1
+    assert again.definition_pairs == first.definition_pairs and again_reads == reads
+    # A pair redefined in between (an edit) is another pair: measured again.
+    edited = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY.model_copy(update={"description": "x"}))
+    measure_definition_pairs(edited, query_within, 100, source_id="s", done=done)
+    assert len(compiled) == 1 and len(asked) == 2
+
+
+def test_a_pair_past_the_publish_s_time_is_skipped_and_said_not_compiled(monkeypatch):
+    import core.knowledge.definitions as definitions
+
+    monkeypatch.setattr(definitions, "pair_query", lambda *a: pytest.fail("compiled"))
+    known = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY)
+    after, reads = measure_definition_pairs(
+        known,
+        lambda cap: pytest.fail("read"),  # type: ignore[arg-type,return-value]
+        100,
+        source_id="s",
+        time_left=lambda: 0.0,
+    )
+    assert [(r.outcome, r.reason) for r in reads] == [("pair.over_budget", TIME_SPENT)]
+    [pair] = after.definition_pairs
+    assert (pair.agree, pair.days) == (None, [])
 
 
 def test_a_pair_whose_bound_is_past_what_is_left_or_not_known_runs_and_is_noted():
