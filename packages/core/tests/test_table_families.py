@@ -490,3 +490,25 @@ def test_every_member_apart_is_one_figure_each_labelled_and_never_a_total():
     )
     _, asked = family_choice(knowing(), by, "어제 NRU")
     assert all(len(o.refers) == 1 for o in asked.options)
+
+
+def test_families_read_again_are_the_caller_s_tables_and_an_edited_table_is_read_anew():
+    # Read several times a compile (2026-10-21: 2.7 s of a pair's 3.4 s on 233 tables),
+    # the families of one list of tables are worked out once; a table edited is another.
+    tables = [master(g) for g in GAMES]
+    first = table_families(tables)
+    relabelled = [t.model_copy(update={"label": "other"}) for t in tables]
+    again = table_families(relabelled)
+    assert [[id(t) for t in f] for f in again] == [[id(t) for t in relabelled]]
+    assert [[t.id for t in f] for f in again] == [[t.id for t in f] for f in first]
+    retyped = [tables[0].model_copy(update={"columns": columns(20, kind="bigint")}), *tables[1:]]
+    assert [sorted(t.id for t in f) for f in table_families(retyped)] == [
+        ["dw.bravo_user_mst", "dw.charlie_user_mst"]
+    ]
+    unrolled = [tables[0].model_copy(update={"role": "fact"}), *tables[1:]]
+    assert len(table_families(unrolled)[0]) == 2
+    # Edited in place (a model is mutable), still read anew.
+    tables[1].columns = columns(20, kind="date")
+    assert [sorted(t.id for t in f) for f in table_families(tables)] == [
+        ["dw.alpha_user_mst", "dw.charlie_user_mst"]
+    ]
