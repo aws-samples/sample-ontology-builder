@@ -65,6 +65,35 @@ def test_the_only_chain_the_applied_scope_never_meets_is_refused_as_the_data_s()
     ]
 
 
+def test_the_refusal_names_both_tables_by_their_labels_and_every_join_left_unmet():
+    labelled = known(coverage=0.0)
+    labelled = labelled.model_copy(
+        update={
+            "tables": [
+                t.model_copy(update={"label": "티켓"}) if t.id == TICKETS else t
+                for t in labelled.tables
+            ]
+        }
+    )
+    with pytest.raises(PlanRefusal) as refused:
+        join_path(labelled, TICKETS, DEVICES)
+    assert refused.value.params == {
+        "start": TICKETS,
+        "goal": DEVICES,
+        "start_label": "티켓",
+        "goal_label": DEVICES,  # no label: its id
+        "joins": f"{TICKETS}->{DEVICES}",
+    }
+    # Two joins of the chain unmet: both named.
+    services = join(DEVICES, "dw.services", ("service", "service")).model_copy(
+        update={"coverage": 0.0}
+    )
+    chained = labelled.model_copy(update={"joins": [*labelled.joins, services]})
+    with pytest.raises(PlanRefusal) as refused:
+        join_path(chained, TICKETS, "dw.services")
+    assert refused.value.params["joins"] == f"{TICKETS}->{DEVICES}, {DEVICES}->dw.services"
+
+
 def test_a_join_no_row_finds_its_parent_by_is_no_path_whatever_the_scope():
     with pytest.raises(PlanRefusal) as refused:
         join_path(known(coverage=0.0), TICKETS, DEVICES)
