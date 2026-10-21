@@ -16,6 +16,7 @@ own.
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.default_filter import defaulted_by
 from core.query.notes import Note, note
+from core.query.plan.resolve_tables import _reaches
 from core.query.spec import Measure, QuerySpec
 
 
@@ -25,6 +26,23 @@ def _counted_on(snapshot: KnowledgeSnapshot, measure: Measure) -> str | None:
         metric = next((m for m in snapshot.metrics if m.id == measure.metric), None)
         return metric.table if metric else None
     return measure.table
+
+
+def _borrowed(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    still: set[str | None],
+    term: str,
+    table: str,
+) -> bool:
+    """Whether a part left, holding no share of `term` on its own table, reaches `table`'s
+    share through its joins: it holds the asker's scope through it (resolve), which is
+    then kept, never dropped with the figures left out (F27, 2026-10-22: that part was
+    answered unscoped)."""
+    own = {c.table for c in spec.filters if defaulted_by(snapshot, spec, c) == term}
+    return any(
+        left is not None and left not in own and _reaches(snapshot, left, table) for left in still
+    )
 
 
 def without_figures(
@@ -56,9 +74,12 @@ def without_figures(
         return None
     filters = []
     for c in spec.filters:
-        if c.table not in gone:
+        term = defaulted_by(snapshot, spec, c)
+        if c.table not in gone or (
+            term is not None and _borrowed(snapshot, spec, still, term, c.table)
+        ):
             filters.append(c)
-        elif defaulted_by(snapshot, spec, c) is None:
+        elif term is None:
             return None
     combined = [t for t in spec.combined if t not in gone]
     return spec.model_copy(update={"measures": left, "filters": filters, "combined": combined})

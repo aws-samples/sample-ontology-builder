@@ -38,6 +38,17 @@ SVC_X_TICKETS = QuerySpec(
     measures=[Measure(table=TICKETS, aggregation="count", label="n")],
     filters=[Condition(table=DEVICES, column="service", op="=", value="svc-x")],
 )
+# The same counted under the default: its condition held on tickets, where the scope's
+# coverage was measured (a defaulted term holds its condition, default_filter.placed_refs).
+SCOPED_SVC_X_TICKETS = SVC_X_TICKETS.model_copy(
+    update={
+        "defaulted": [OURS],
+        "filters": [
+            *SVC_X_TICKETS.filters,
+            Condition(table=TICKETS, column="customer_id", op="=", value="c-001"),
+        ],
+    }
+)
 JOINED = (
     'SELECT count(*) AS n FROM "dw"."tickets" t JOIN "dw"."devices" d '
     'ON t."device_id" = d."device_id" WHERE t."customer_id" = \'c-001\' '
@@ -48,7 +59,7 @@ JOINED = (
 def unmet_refused():
     """(spec, knowledge) each refused as the data's (test_plan_check's every code)."""
     return [
-        (SVC_X_TICKETS.model_copy(update={"defaulted": [OURS]}), known(scope=ORPHANED)),
+        (SCOPED_SVC_X_TICKETS, known(scope=ORPHANED)),
         (SVC_X_TICKETS, known(coverage=0.0)),
     ]
 
@@ -104,7 +115,7 @@ def test_a_join_no_row_finds_its_parent_by_is_no_path_whatever_the_scope():
 
 
 def test_a_spec_counted_under_its_default_along_an_orphan_join_is_refused_by_the_plan():
-    spec = SVC_X_TICKETS.model_copy(update={"defaulted": [OURS]})
+    spec = SCOPED_SVC_X_TICKETS
     with pytest.raises(PlanRefusal) as refused:
         compile_plan(known(scope=ORPHANED), spec, today_is=T)
     assert refused.value.code in DATA_UNMET

@@ -29,7 +29,7 @@ from core.knowledge.sql import (
     entity_rules,
     row_rules,
 )
-from core.query.default_filter import default_filters
+from core.query.default_filter import default_filters, placed_refs
 from core.query.join_contract import VERSION as JOIN_CONTRACT
 from core.query.join_contract import comparison_supported
 from core.query.join_contract import signature as join_signature
@@ -224,11 +224,24 @@ def _chain_text(start: str, chain: list[JoinKnowledge]) -> str:
     )
 
 
-def scope_orphans(snapshot: KnowledgeSnapshot, defaulted: Iterable[str]) -> frozenset[str]:
-    """The joins whose child rows of an applied default filter's scope (the terms in
-    `defaulted`, QuerySpec.defaulted) were measured to meet no parent (scope_coverage 0)."""
+def scope_orphans(
+    snapshot: KnowledgeSnapshot,
+    defaulted: Iterable[str],
+    held_on: frozenset[str] | None = None,
+) -> frozenset[str]:
+    """The joins whose rows of an applied default filter's scope (the terms in
+    `defaulted`, QuerySpec.defaulted) were measured to meet none across the join
+    (scope_coverage 0). `held_on`: the tables the spec holds the default's condition on;
+    a refer's key counts only when its table is one, the side its coverage was measured
+    for (F21, 2026-10-22: a part holding its own share was refused for the other side's
+    share, which another part holds apart, measured to meet nothing). None: every
+    refer's (SQL a path wrote, whose conditions are not the spec's)."""
     applied = set(defaulted)
-    keys = {scope_key(ref) for term, ref in default_filters(snapshot) if term.term in applied}
+    keys = {
+        scope_key(ref)
+        for term, ref in default_filters(snapshot)
+        if term.term in applied and (held_on is None or ref.table in held_on)
+    }
     return frozenset(
         j.id for j in snapshot.joins if any(j.scope_coverage.get(k) == 0 for k in keys)
     )
@@ -246,10 +259,20 @@ def dead_joins(snapshot: KnowledgeSnapshot, defaulted: Iterable[str]) -> frozens
     return scope_orphans(snapshot, defaulted) | unmet_joins(snapshot)
 
 
-def with_scope_orphans(snapshot: KnowledgeSnapshot, defaulted: Iterable[str]) -> KnowledgeSnapshot:
-    """The snapshot a spec of these applied defaults is planned on: its paths avoid the
-    joins its scope never meets (join_path). Itself when there are none."""
-    orphans = scope_orphans(snapshot, defaulted)
+def held_on(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> frozenset[str]:
+    """The tables `spec` holds a default filter's condition on (placed_refs)."""
+    return frozenset(ref.table or "" for _, ref in placed_refs(snapshot, spec))
+
+
+def with_scope_orphans(
+    snapshot: KnowledgeSnapshot,
+    defaulted: Iterable[str],
+    held: frozenset[str] | None = None,
+) -> KnowledgeSnapshot:
+    """The snapshot a spec of these applied defaults, held on `held` (held_on; a part's
+    own spec for a part), is planned on: its paths avoid the joins the scope it holds
+    never meets (join_path). Itself when they are the ones it has."""
+    orphans = scope_orphans(snapshot, defaulted, held)
     if orphans == snapshot._scope_orphans:
         return snapshot
     scoped = snapshot.model_copy()

@@ -58,8 +58,20 @@ _ALL_BEFORE = (
     r"\b(?:all|every|each|across)\s+(?:the\s+|our\s+|of\s+the\s+)?",
     r"(?:全|すべての|全ての|各)\s*",
 )
+# After the kind's word; English "per"/"by" ("count per customer", "by customer") say the
+# same as 별/마다, written before it (the English pattern of _ALL_AFTER, placed before).
 _ALL_AFTER = (r"\s*(?:전체|모두|전부|별|마다)", r"(?:全体|ごと|別)")
-_NEGATIVE = ("아니", "제외", "빼고", "not ", "except", "excluding", "without", "以外", "除")
+_ALL_BY = (r"\b(?:per|by)\s+(?:each\s+|the\s+)?",)
+# Negations, by where they stand to what they turn away: Korean and Japanese after it
+# ("우리 회사 제외", "우리 회사가 아닌"), English before it ("except our company"). Read only
+# within NEAR characters of the words they turn (F5, 2026-10-22: a negation of another
+# column anywhere in the question lifted the default, or kept it under "all").
+_NEGATIVE_AFTER = ("아니", "아닌", "제외", "빼고", "말고", "以外", "除")
+_NEGATIVE_BEFORE = ("not ", "except", "excluding", "without", "other than")
+NEAR = 8
+# A test of the column's nulls holds no value and names none other (F11): the default
+# neither lifted nor held by it, as SQL reading it so is read (_sql_held).
+_NULL_TESTS = frozenset({"is null", "is not null"})
 
 
 def default_filters(snapshot: KnowledgeSnapshot) -> list[tuple[TermKnowledge, TermRef]]:
@@ -152,19 +164,42 @@ def _kinds(snapshot: KnowledgeSnapshot, ref: TermRef) -> list[str]:
     )
 
 
+def negated_near(words: str, start: int, end: int) -> bool:
+    """Whether the words at words[start:end] are turned away: a negation written after
+    them (Korean, Japanese) or before them (English), within NEAR characters."""
+    after = words[end : end + NEAR + max(len(n) for n in _NEGATIVE_AFTER)]
+    before = words[max(0, start - NEAR - max(len(n) for n in _NEGATIVE_BEFORE)) : start]
+    return any(n in after for n in _NEGATIVE_AFTER) or any(n in before for n in _NEGATIVE_BEFORE)
+
+
 def _asks_all(snapshot: KnowledgeSnapshot, ref: TermRef, words: str) -> bool:
     """Whether the question asks of every value of the column ("전체 고객", "고객별",
-    "every customer", "全顧客"). Every region or member of a family (all_scopes) is not
-    every customer: a question summing the regions' tables is still asked as the
-    customer's (eval 2026-10-19: the direct path summed them unfiltered, said nothing)."""
-    if any(n in words for n in _NEGATIVE):
-        return False
+    "every customer", "per customer", "全顧客"), not turned away where it says so. Every
+    region or member of a family (all_scopes) is not every customer: a question summing
+    the regions' tables is still asked as the customer's (eval 2026-10-19: the direct
+    path summed them unfiltered, said nothing)."""
     for kind in _kinds(snapshot, ref):
         word = re.escape(kind)
-        if any(re.search(before + word, words) for before in _ALL_BEFORE):
-            return True
-        if any(re.search(word + r"\w*" + after, words) for after in _ALL_AFTER):
-            return True
+        patterns = [
+            *(before + word for before in (*_ALL_BEFORE, *_ALL_BY)),
+            *(word + r"\w*" + after for after in _ALL_AFTER),
+        ]
+        for pattern in patterns:
+            for found in re.finditer(pattern, words):
+                if not negated_near(words, found.start(), found.end()):
+                    return True
+    return False
+
+
+def _said_turned(term: TermKnowledge, words: str) -> bool:
+    """Whether the default's own word is said and turned away near it ("우리 회사 제외")."""
+    for name in [term.term, *term.synonyms]:
+        name = name.strip().lower()
+        if not name:
+            continue
+        for found in re.finditer(re.escape(name), words):
+            if negated_near(words, found.start(), found.end()):
+                return True
     return False
 
 
@@ -207,7 +242,7 @@ def _named_other(
     column = next(c for c in table.columns if c.name == ref.column)
     if any(_value_said(v, words, question) for v in column.values if v not in ref.values):
         return True
-    if _said(term, words, question) and any(n in words for n in _NEGATIVE):
+    if _said(term, words, question) and _said_turned(term, words):
         return True  # "우리 회사 제외": the default's own word, turned away
     return _asks_all(snapshot, ref, words)
 
@@ -257,29 +292,59 @@ def _rows_ins(written: dict[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
-def _placed(snapshot: KnowledgeSnapshot, spec: QuerySpec, ref: TermRef) -> QuerySpec:
-    """`spec` with the default's condition where the rows of its table are counted, each
-    place once (one holding it already is left as it is)."""
-    condition = _condition(ref)
-    shown = json.loads(condition.model_dump_json())
-    written = json.loads(spec.model_dump_json())
+def _places(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, written: dict[str, Any], ref: TermRef
+) -> list[dict[str, Any]]:
+    """Where in `written` (spec as JSON) the rows of the default's table are counted: the
+    level that counts them (the spec, or its inner query), else each figure whose own
+    conditions read the table; each rows_in and during of it. The one set of places a
+    default is both decided by and placed at (F3, 2026-10-22: decided on what the spec
+    reads, placed on its levels only, a figure's own condition on the table was noted
+    scoped and counted unscoped)."""
+    found: list[dict[str, Any]] = []
+    level, at = (spec.over, written["over"]) if spec.over is not None else (spec, written)
+    if level is not None and ref.table in _level_tables(snapshot, level):
+        found.append(at)
+    elif level is not None:
+        found += [
+            at["measures"][i]
+            for i, m in enumerate(level.measures)
+            if any(c.table == ref.table for c in m.filters)
+        ]
+    found += [r for r in _rows_ins(written) if r.get("table") == ref.table]
+    if written.get("during") and written["during"].get("table") == ref.table:
+        found.append(written["during"])
+    return found
 
-    def add(where: dict[str, Any]) -> None:
+
+def _placed(snapshot: KnowledgeSnapshot, spec: QuerySpec, ref: TermRef) -> QuerySpec:
+    """`spec` with the default's condition at each of its places (_places), each once (one
+    holding it already is left as it is)."""
+    shown = json.loads(_condition(ref).model_dump_json())
+    written = json.loads(spec.model_dump_json())
+    for where in _places(snapshot, spec, written, ref):
         held = [Condition.model_validate(c) for c in where.get("filters") or []]
         if not any((c.table, c.column) == (ref.table, ref.column) and _own(c, ref) for c in held):
             where["filters"] = [*(where.get("filters") or []), shown]
-
-    if spec.over is not None:
-        if ref.table in _level_tables(snapshot, spec.over):
-            add(written["over"])
-    elif ref.table in _level_tables(snapshot, spec):
-        add(written)
-    for rows_in in _rows_ins(written):
-        if rows_in.get("table") == ref.table:
-            add(rows_in)
-    if written.get("during") and written["during"].get("table") == ref.table:
-        add(written["during"])
     return QuerySpec.model_validate(written)
+
+
+def _has_place(snapshot: KnowledgeSnapshot, spec: QuerySpec, ref: TermRef) -> bool:
+    return bool(_places(snapshot, spec, json.loads(spec.model_dump_json()), ref))
+
+
+def placed_refs(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec
+) -> list[tuple[TermKnowledge, TermRef]]:
+    """The refers of `spec`'s defaulted terms whose condition it holds somewhere: what it
+    was counted with, and so all an answer says it was (default_filter_notes)."""
+    held = _conditions(spec)
+    return [
+        (term, ref)
+        for term, ref in default_filters(snapshot)
+        if term.term in spec.defaulted
+        and any((c.table, c.column) == (ref.table, ref.column) and _own(c, ref) for c in held)
+    ]
 
 
 def _decided(
@@ -293,9 +358,13 @@ def _decided(
     read = set(_read(snapshot, spec, scope_refs=True))
     decided = []
     for term, ref in defaults:
-        if ref.table not in read:
+        if ref.table not in read or not _has_place(snapshot, spec, ref):
             continue
-        held = [c for c in _conditions(spec) if (c.table, c.column) == (ref.table, ref.column)]
+        held = [
+            c
+            for c in _conditions(spec)
+            if (c.table, c.column) == (ref.table, ref.column) and c.op not in _NULL_TESTS
+        ]
         lifted = (
             any(not _own(c, ref) for c in held)
             or _metric_named(snapshot, spec, ref)
@@ -303,7 +372,17 @@ def _decided(
             or _named_other(snapshot, term, ref, question, spec.used_terms)
         )
         decided.append((term, ref, not lifted))
-    return decided
+    return _per_term(decided)
+
+
+def _per_term(
+    decided: list[tuple[TermKnowledge, TermRef, bool]],
+) -> list[tuple[TermKnowledge, TermRef, bool]]:
+    """A term lifted on any of its columns is lifted on all: the asker named another
+    scope of that one term (F4, 2026-10-22: a breakdown by one table's customer column
+    left the other table held to the asker's customer, one row of the breakdown)."""
+    lifted = {term.term for term, _, holds in decided if not holds}
+    return [(term, ref, holds and term.term not in lifted) for term, ref, holds in decided]
 
 
 def with_default_filters(
@@ -318,7 +397,13 @@ def with_default_filters(
         if holds:
             spec = _placed(snapshot, spec, ref)
             applied.append(term.term)
-    defaulted = list(dict.fromkeys(applied))
+    # Only a term whose condition the spec holds is said to be applied: decided at its
+    # places, placed at them, so a term noted is a term placed.
+    placed = {
+        term.term
+        for term, _ in placed_refs(snapshot, spec.model_copy(update={"defaulted": applied}))
+    }
+    defaulted = [t for t in dict.fromkeys(applied) if t in placed]
     if defaulted == spec.defaulted:
         return spec
     return spec.model_copy(update={"defaulted": defaulted})
@@ -353,18 +438,13 @@ def default_filter_notes(
     was not applied."""
     if not spec.defaulted:
         return []
-    read = set(_read(snapshot, spec, scope_refs=True))
     said: list[Note] = []
-    for term, ref in default_filters(snapshot):
-        if term.term in spec.defaulted and ref.table in read:
-            found = note(
-                code,
-                term=term.term,
-                column=_column_named(snapshot, ref),
-                values=", ".join(ref.values),
-            )
-            if found not in said:
-                said.append(found)
+    for term, ref in placed_refs(snapshot, spec):
+        found = note(
+            code, term=term.term, column=_column_named(snapshot, ref), values=", ".join(ref.values)
+        )
+        if found not in said:
+            said.append(found)
     return said
 
 
@@ -375,14 +455,7 @@ def _scope_said(term: TermKnowledge, ref: TermRef) -> dict[str, Any]:
 def spec_scope(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[dict[str, Any]]:
     """The default filters `spec` was counted with (its defaulted terms, on the tables it
     reads), as the reviewer is told them: the asker's scope, not a condition it added."""
-    if not spec.defaulted:
-        return []
-    read = set(_read(snapshot, spec, scope_refs=True))
-    return [
-        _scope_said(term, ref)
-        for term, ref in default_filters(snapshot)
-        if term.term in spec.defaulted and ref.table in read
-    ]
+    return [_scope_said(term, ref) for term, ref in placed_refs(snapshot, spec)]
 
 
 def sql_scope(
@@ -492,7 +565,9 @@ def _judged(
             judged.append((term, ref, "unapplied"))
         else:
             judged.append((term, ref, "lifted"))
-    return judged
+    # A term lifted on one of its columns is lifted on all (_per_term).
+    lifted = {term.term for term, _, read in judged if read == "lifted"}
+    return [(t, r, "lifted" if t.term in lifted else read) for t, r, read in judged]
 
 
 def unapplied_defaults(
