@@ -215,6 +215,8 @@ export default {
       '{{step}}: written as a day only, so a row on the day of the step before counts as after it.',
   },
   table: {
+    picked_by_value:
+      "Read {{table}}: the {{column}} value '{{value}}' is in this table only, not in {{others}}.",
     alike:
       'Other tables share its name or its structure: {{others}}. This answer is from {{table}}.',
     each: 'These are the values of {{tables}} each, not summed, as picked earlier.',

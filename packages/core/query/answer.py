@@ -18,6 +18,7 @@ from core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from core.documents.evidence import DocumentEvidence
 from core.knowledge.forms import asked_in
 from core.knowledge.identifiers import canonical_tables, on_source, physical_ids
+from core.knowledge.labels import note_names
 from core.knowledge.model import KnowledgeSnapshot
 from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
@@ -94,6 +95,7 @@ from core.query.shown_reason import shown_clarification, shown_reason
 from core.query.sparql import CONSTRUCT_MISSING, construct_refusal
 from core.query.spec import ROWS_SHOWN, Clarification, QuerySpec
 from core.query.terms import grounded_options
+from core.query.value_probe import Probe, holds, literals, probing
 from core.sources.athena_glue import SourceUnreachable
 from core.stopping import Stopped
 from core.stopping import check as check_stopped
@@ -605,13 +607,19 @@ def _spec_path(
                 return result.model_copy(update={"status": "not_answerable"}), _fell(
                     "scope.already_resolved", scope
                 )
-        spec, ended = _what_it_asks(result, spec, snapshot, question, chosen, split, part)
+        # A value the question names, found in the table that holds it (value_probe).
+        probe = probing(snapshot, run_sql)
         service_said: list[Note] = []
+        spec, ended = _what_it_asks(
+            result, spec, snapshot, question, chosen, split, part, probe, service_said
+        )
         if ended is None:
             # One service's table of several the question did not pick (service_choice):
             # every service apart, or asked back.
-            spec, ended, said_of_service = _service_asks(result, spec, snapshot, question, chosen)
-            service_said = [said_of_service] if said_of_service else []
+            spec, ended, said_of_service = _service_asks(
+                result, spec, snapshot, question, chosen, probe
+            )
+            service_said += [said_of_service] if said_of_service else []
         if ended is not None:
             return ended
         from core.query.alike_tables import _read as spec_tables
@@ -828,6 +836,8 @@ def _what_it_asks(
     chosen: Sequence[str],
     split: bool,
     part: bool,
+    probe: Probe | None = None,
+    said: list[Note] | None = None,
 ) -> tuple[QuerySpec, tuple[Answer, Fallthrough | None] | None]:
     """What a spec read and settled asks for before any SQL: a reply (a greeting), its
     parts, a question back, a refusal, the answer then (no path after tries but a refusal
@@ -869,7 +879,7 @@ def _what_it_asks(
         return spec, (refused, _fell("shape", said, shape="definition.column_comparison"))
     # A table one of a family (one per game) the question did not pick: the member it
     # names, else the family's default, else asked back; never one picked silently.
-    spec, asking = family_choice(snapshot, spec, question, chosen)
+    spec, asking = family_choice(snapshot, spec, question, chosen, probe=probe, said=said)
     if asking is None:
         # Of the code sets one name calls, the one the question named (code_set_choice).
         spec, asking = code_set_choice(snapshot, spec, question)
@@ -901,13 +911,44 @@ def _service_asks(
     snapshot: KnowledgeSnapshot,
     question: str,
     chosen: Sequence[str],
+    probe: Probe | None = None,
 ) -> tuple[QuerySpec, tuple[Answer, Fallthrough | None] | None, Note | None]:
     """service_choice for a settled spec: the spec to compile and what it says, or the
-    question asked back."""
+    question asked back. Before asking, a value the question quotes or writes as an id
+    is looked for in each service's table (value_probe): held by one, that one; by
+    none, said so; else asked."""
     spec, asking, said = service_choice(snapshot, spec, question, chosen, person_words())
     result.spec = spec
     if asking is None:
         return spec, None, said
+    held = _held_by(snapshot, spec, question, asking, probe)
+    if held is not None and held[0]:
+        [table], column, value = held[0], held[1], held[2]
+        spec, again, said = service_choice(
+            snapshot, spec, question, [*chosen, table], person_words()
+        )
+        result.spec = spec
+        if again is None:
+            return (
+                spec,
+                None,
+                note(
+                    "table.picked_by_value",
+                    table=note_names(snapshot)[table],
+                    others=", ".join(
+                        o.label for o in asking.options if table not in {r.table for r in o.refers}
+                    ),
+                    column=column,
+                    value=value,
+                ),
+            )
+    elif held is not None:
+        value = held[2]
+        said_none = (
+            f"'{value}'은(는) {', '.join(o.label for o in asking.options)} 어디에도 없습니다."
+        )
+        refused = result.model_copy(update={"status": "not_answerable", "message": said_none})
+        return spec, (refused, _fell("not_answerable", said_none)), None
     options = grounded_options(asking, snapshot, SERVICE_OPTIONS)
     asked = result.model_copy(
         update={
@@ -917,6 +958,36 @@ def _service_asks(
         }
     )
     return spec, (asked, None), None
+
+
+def _held_by(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    question: str,
+    asking: Clarification,
+    probe: Probe | None,
+) -> tuple[list[str], str, str] | None:
+    """For a value the question quotes or writes as an id that the spec compares a column
+    with: the option tables holding it, measured (one, or none), with the column and the
+    value; None when no such value, or not every option measured, or several hold it."""
+    if probe is None:
+        return None
+    said = set(literals(question))
+    if not said:
+        return None
+    tables = [r.table for o in asking.options for r in o.refers if r.table]
+    for c in [*spec.filters, *(f for m in spec.measures for f in m.filters)]:
+        values = c.value if isinstance(c.value, list) else [c.value]
+        if c.op not in ("=", "in") or not (set(values) & said):
+            continue
+        value = next(v for v in values if v in said)
+        held = {t: holds(snapshot, t, c.column, value, probe) for t in dict.fromkeys(tables)}
+        if not held or None in held.values():
+            continue
+        yes = [t for t, h in held.items() if h]
+        if len(yes) <= 1:
+            return yes, c.column, value
+    return None
 
 
 def _shown(

@@ -209,6 +209,8 @@ export default {
     same_day: '{{step}}: 日付だけのため、前の段階と同じ日なら後に行ったものとして数えました。',
   },
   table: {
+    picked_by_value:
+      "{{table}} を読みました: {{column}} の値 '{{value}}' は {{others}} にはなく、このテーブルにだけあります。",
     alike:
       '名前または構造が同じテーブル {{others}} もあります。この答えは {{table}} によるものです。',
     each: '{{tables}} それぞれの値です(先に選んだとおり合計していません)。',
