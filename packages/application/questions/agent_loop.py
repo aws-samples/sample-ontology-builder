@@ -27,6 +27,7 @@ from application.questions.answer_grounding import AnswerSection, references, re
 from application.questions.emf import say
 from application.questions.question_store import AnsweredScope
 from application.refusals import Refused
+from core.query.data_dates import checked
 from core.query.firewall import EVERYTHING
 from core.response_language import ResponseLanguage, response_instruction
 from core.untrusted import BLOCK
@@ -184,6 +185,32 @@ def reserved(schemas: list[dict[str, Any]]) -> int:
 
 
 CONTEXT_FULL = "이번 질문의 문맥 한도에 도달했습니다."
+
+
+# The keys a tool's result says the data's ends by (an answer's notes: period.no_data,
+# period.covered_until, period.no_data_before).
+_ENDS = ("newest", "earliest", "covered_until", "covered_from")
+
+
+def measured_in(turn: AgentTurn) -> set[str]:
+    """The data's first and newest days the turn's tool results say, as measured."""
+    from core.query.data_dates import days
+
+    found: list[str] = []
+
+    def walk(value: Any) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key in _ENDS and isinstance(item, str):
+                    found.append(item)
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    for call in turn.calls:
+        walk(call.result)
+    return days(found)
 
 
 @dataclass
@@ -942,6 +969,8 @@ class AgentLoop:
                 turn.text = rendered(sections, turn.response_language or "ko")
             else:
                 turn.text = text
+            # The data's dates the words claim are those the tools' results measured.
+            turn.text = checked(turn.text, measured_in(turn))
             if not await self._coverage_ready(turn):
                 return True
             said(turn)

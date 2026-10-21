@@ -223,7 +223,9 @@ def test_yesterday_without_loaded_data_keeps_the_empty_result_and_still_reviews_
         check=True,
         later=[LaterPath("direct", lambda *args: later.append(args))],
     )
-    assert found.status == "answered" and found.rows == [[None]]
+    # Said in words, not a blank figure nor a 0 it is not known to be (2026-10-21).
+    assert found.status == "answered" and found.rows == []
+    assert found.message.startswith("요청 기간(2026-10-10~2026-10-10)에는 데이터가 없습니다.")
     assert found.spec.period == Period(start=D(2026, 10, 10), end=D(2026, 10, 10))
     assert len(model.calls) == len(queries) == len(reviewed) == 1
     assert later == [] and found.fallthrough == []
