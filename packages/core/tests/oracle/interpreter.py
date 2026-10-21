@@ -88,7 +88,8 @@ LAST_DAY_AGGREGATIONS = frozenset({"count"})
 #   figure of a table's own rows: an event table's is over the period, a daily snapshot's
 #   is the day's state (a condition read as entries: over the period). The figure's own
 #   sense asked is read; another refused (sense.event_period, sense.snapshot_state), and
-#   a sense asked of figures none of which has one is refused (sense.no_time). Over a
+#   a sense asked of figures none of which has one is refused (sense.no_time), but a
+#   period over what happened stated on a figure table's own date is read (D29). Over a
 #   period, a snapshot's figure is read when (a) a time bucket of a day splits it by its
 #   day (its table's day, or another figure table's time), (b) it counts distinct values,
 #   or (c) it is a count along another of its dates (D28). A sense read is counted as the
@@ -2336,6 +2337,17 @@ def _read_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
         if entered:
             own = "period"  # a day's entries are what happened that day
         if own is None:
+            # D29 (I review fix 4) A figure of a table's own rows, over a period the
+            # question states on that table's own date: the rows dated in it.
+            stated = spec.period or spec.period_relative
+            on = stated.column if stated is not None else None
+            own_dates = {
+                c.name
+                for c in t.columns
+                if c.role == "time" or c.type.lower().startswith(("date", "timestamp"))
+            }
+            if asked == "period" and on is not None and on.table == t.id and on.column in own_dates:
+                read = True
             continue
         a_day = (
             own == "period"

@@ -62,6 +62,7 @@ export default {
   },
   sense: {
     no_time: '{{measure}}には期間を読む時間がありません。',
+    own_date: '{{measure}}：{{column}}が期間内の行を数えました。',
     event_period:
       '{{measure}}：出来事を持つ表の値なので、期間中に起きたこととしてのみ数えます。{{sense}}の基準で数えた指標はありません。',
     state_newest:

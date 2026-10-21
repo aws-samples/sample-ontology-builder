@@ -98,6 +98,20 @@ def _own_sense(snapshot: KnowledgeSnapshot, table_id: str | None) -> str | None:
     return None
 
 
+def _own_date(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure) -> str | None:
+    """The label of the counted table's own date a period over what happened is stated
+    on, for a figure of its own rows (no metric); None otherwise."""
+    asked = spec.period or spec.period_relative
+    on = asked.column if asked is not None else None
+    if spec.time_sense != "period" or measure.metric or on is None or on.table != measure.table:
+        return None
+    table = next((t for t in snapshot.tables if t.id == measure.table), None)
+    column = next((c for c in table.columns if c.name == on.column), None) if table else None
+    if column is None or not _dated(column):
+        return None
+    return column.label or column.name
+
+
 def _dated(column: ColumnKnowledge) -> bool:
     return column.role == "time" or column.type.lower().startswith(("date", "timestamp"))
 
@@ -507,6 +521,12 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
                 code = "sense.snapshot_state" if own == "day_state" else "sense.event_period"
                 said = note(code, measure=measure.label, sense=_SAID[_SENSE[spec.time_sense]])
                 return SenseReading(spec, refused=said.text, code=said.code)
+            elif own is None and (dated := _own_date(snapshot, spec, measure)) is not None:
+                # A count of a table's own rows (the subjects themselves) over a period the
+                # question states on that table's own date (the day a subject enrolled):
+                # the rows dated in it (I review 2026-10-22, fix 4).
+                read.append(index)
+                notes.append(note("sense.own_date", measure=measure.label, column=dated))
             measures.append(measure)
             continue
         read.append(index)

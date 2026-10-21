@@ -71,6 +71,7 @@ export default {
   },
   sense: {
     no_time: '{{measure}}에는 기간을 읽을 시간이 없습니다.',
+    own_date: '{{measure}}: {{column}}이(가) 기간 안인 행을 셌습니다.',
     event_period:
       '{{measure}}: 일어난 일을 담은 표의 값이라 기간 동안 일어난 것으로만 셉니다. {{sense}} 기준으로 센 지표는 없습니다.',
     state_newest:
