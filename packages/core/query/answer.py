@@ -2156,7 +2156,14 @@ def _to_the_data(
     shifted = spec.model_copy(
         update={"period": Period(start=start, end=end, column=spec.period.column)}
     )
-    compiled = _compiled(snapshot, shifted, question, newest + timedelta(days=1))
+    # Read in time as the answer was (by_sense: the measures its time sense settled), so
+    # the plan consumes the spec as it did.
+    reading = by_sense(snapshot, shifted)
+    if reading.refused:
+        return None
+    compiled = _compiled(
+        snapshot, reading.spec, question, newest + timedelta(days=1), sense_read=reading.read
+    )
     ready = compiled.ready
     if ready is None or any(n.code in _NO_DATA for n in ready.notes):
         return None

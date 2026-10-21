@@ -88,7 +88,8 @@ def test_a_period_within_the_data_keeps_its_zero(monkeypatch):
     assert answering.answer("활성 공급사는 몇 곳?", snapshot([])).rows == [["0"]]
 
 
-def test_the_relative_period_is_counted_to_the_datas_newest_day_too():
+@pytest.mark.parametrize("sense", ["unstated", "period"])
+def test_the_relative_period_is_counted_to_the_datas_newest_day_too(sense):
     """The same spec, its last six months found back from the data's newest day: compiled
     and run again, no model call; said apart, labelled."""
     import sys
@@ -114,6 +115,9 @@ def test_the_relative_period_is_counted_to_the_datas_newest_day_too():
                     label="주문 수")
         ],
         period_relative=RelativePeriod(relative="last_n_months", n=6),
+        # A spec its time sense read (2026-10-22: recompiled bare, the plan refused it as
+        # a field it did not consume, and no figure came).
+        time_sense=sense,
     )  # fmt: skip
     model = FakeModel(spec.model_dump(mode="json"))
     ran: list[str] = []
