@@ -53,6 +53,7 @@ from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowled
 from core.knowledge.proposal_identity import fingerprint, prose, source_family, word
 from core.knowledge.registration import DecisionNeed, classify
 from core.query.metric_choice import metric_conditions
+from core.query.scan_estimate import upper_bound
 
 log = logging.getLogger(__name__)
 
@@ -61,6 +62,9 @@ CONTEXT = "DECISION_CONTEXT#"
 # A definition whose comparison with its metrics is pending: by document, then candidate.
 PENDING = "DOCUMENT_DEFINITION_PENDING#"
 CLASS = "REGISTRATION_CLASS#"
+# What a definition's measuring query may scan at most, by default (a question's limit is
+# 20 GiB; a measurement is two figures over whole tables, read once per definition).
+MEASURE_SCAN_BYTES = 2 * 1024**3
 # The distinct definitions one document's analysis registers at most: each is one
 # registry transaction. The rest stay in the document's source knowledge (logged).
 MOST_DEFINITIONS = 100
@@ -106,8 +110,11 @@ class Comparer:
     call), `measure` counts two figures over the same rows (None: nothing measured)."""
 
     structure: Callable[[KnowledgeSnapshot, list[str], str, str], StructuredDefinition | None]
-    # (the source's id, the SQL): its result.
-    measure: Callable[[str, str], QueryResult] | None = None
+    # (the source's id, the SQL, the most it may scan): its result.
+    measure: Callable[[str, str, int], QueryResult] | None = None
+    # What one measuring query may scan at most: one whose bound (scan_estimate.
+    # upper_bound) is past it, or not known, is not run; the comparison stays pending.
+    scan_limit_bytes: int = MEASURE_SCAN_BYTES
 
 
 def compared(
@@ -139,7 +146,10 @@ def compared(
     for m in [*named, *rivals(snapshot, structure, [n.id for n in named])]:
         found = compare(structure, m, snapshot)
         if found.outcome == "measure":
-            found = measured(found, _measured(snapshot, structure, m, comparer))
+            figures, why = _measured(snapshot, structure, m, comparer)
+            found = measured(found, figures)
+            if figures is None:
+                found = found.model_copy(update={"reason": f"{found.reason}: {why}"})
         outcomes[m.id] = found
     return definition.model_copy(
         update={
@@ -158,26 +168,32 @@ def _measured(
     structure: StructuredDefinition,
     metric: MetricKnowledge,
     comparer: Comparer | None,
-) -> tuple[float, float] | None:
+) -> tuple[tuple[float, float] | None, str]:
+    """The two figures over the same rows, or none and why not."""
     if comparer is None or comparer.measure is None:
-        return None
+        return None, "측정 수단 없음"
     tables = {t.id: t for t in snapshot.tables}
     ours, theirs = tables.get(structure.table or ""), tables.get(metric.table)
     # Counted whole (every row each reads): only tables of one source, each small
     # enough to read whole (definitions.WHOLE_ROWS), as a definition pair is.
     if ours is None or theirs is None or ours.source_id != theirs.source_id:
-        return None
+        return None, "다른 소스의 테이블"
     if any(t.rows is None or t.rows > WHOLE_ROWS for t in (ours, theirs)):
-        return None
+        return None, "행 수를 모르거나 큰 테이블"
     query = measurement(snapshot, as_metric(structure, metric), metric)
     if query is None:
-        return None
+        return None, "계산할 수 없는 정의"
     sql, read = query
+    bound = upper_bound(snapshot, sql)
+    if bound is None:
+        return None, "읽을 양을 미리 알 수 없음"
+    if bound > comparer.scan_limit_bytes:
+        return None, f"읽을 양이 한도를 넘음 ({bound:,} > {comparer.scan_limit_bytes:,} bytes)"
     try:
-        return read(comparer.measure(ours.source_id, sql).rows)
+        return read(comparer.measure(ours.source_id, sql, comparer.scan_limit_bytes).rows), ""
     except Exception:
         log.exception("document.definition_unmeasured", extra={"metric": metric.id})
-        return None
+        return None, "측정 실패"
 
 
 def _need(

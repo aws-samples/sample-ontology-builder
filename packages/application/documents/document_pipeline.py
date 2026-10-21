@@ -1165,11 +1165,12 @@ class DocumentPipeline:
             client = self._counted(document)
             return structured(client, self.model_id, snapshot, tables, word, meaning)
 
-        def measure(source_id: str, sql: str) -> QueryResult:
+        def measure(source_id: str, sql: str, cap: int) -> QueryResult:
             source = self.sources.get(document.project_id, source_id) if self.sources else None
             if source is None:
                 raise LookupError(f"소스 {source_id}가 없습니다.")
-            return self.query_factory(source, lambda _: None)(sql)
+            # Stopped past `cap` by the engine too, beside the bound checked before it.
+            return self.query_factory(source, lambda _: None, cap)(sql)
 
         return Comparer(structure=structure, measure=measure)
 

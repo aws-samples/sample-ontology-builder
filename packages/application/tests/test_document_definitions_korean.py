@@ -95,6 +95,7 @@ def knowledge() -> KnowledgeSnapshot:
         database, name = id_.split(".")
         return TableKnowledge(
             id=id_, database=database, name=name, label=label, source_id="s", rows=4012,
+            partition_bytes=50_000,
             columns=[
                 ColumnKnowledge(
                     name=c,
@@ -191,7 +192,7 @@ STRUCTURES = {
 }
 
 
-def on_the_data(_source: str, sql: str) -> QueryResult:
+def on_the_data(_source: str, sql: str, _cap: int) -> QueryResult:
     """Every order's subtotal is its lines' sum; its total due is about 10% more."""
     figure = {"sub_total": 1000.0, "line_total": 1000.0, "total_due": 1100.0}
     found = [figure[c] for c in sorted((c for c in figure if c in sql), key=sql.find)]
@@ -303,3 +304,37 @@ def test_acceptance_questions_ask_only_where_a_definition_changes_the_answer():
     )
     assert asked("구매오더 금액이 5만 달러 이상인 대기 건", waiting) is None
     assert asked("우선 공급사는 몇 곳?", spec(Measure(metric=PREFERRED.id, label="n"))) is None
+
+
+def test_a_measuring_query_past_its_cap_or_of_no_known_bound_is_not_run():
+    from dataclasses import replace
+
+    ran: list[str] = []
+
+    def counted(source, sql, cap):
+        ran.append(sql)
+        return on_the_data(source, sql, cap)
+
+    def amount_card(comparer, data):
+        artifacts, versions = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
+        publish_version(artifacts, versions, data, origin="t", applied="automatic", replaces=None)
+        registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
+        ExpansionIntake(registry, "observe", InMemoryIdentifierRepository(), versions).document(
+            document("policy", "01.pdf"),
+            read("policy", ("구매금액", AMOUNT_TEXT)),
+            comparer=comparer,
+        )
+        return {d.word: d for d in pending(registry.records, "p")}["구매금액"]
+
+    tight = replace(COMPARER, measure=counted, scan_limit_bytes=10_000)
+    held = amount_card(tight, knowledge())
+    assert ran == [] and held.metrics == [] and LINES.id in held.pending
+    assert "한도를 넘음" in held.reasons[LINES.id]
+    unsized = knowledge()
+    for t in unsized.tables:
+        t.partition_bytes = None
+    held = amount_card(replace(COMPARER, measure=counted), unsized)
+    assert ran == [] and "미리 알 수 없음" in held.reasons[LINES.id]
+    # Within the cap, run with it.
+    assert amount_card(replace(COMPARER, measure=counted), knowledge()).metrics == [TOTAL.id]
+    assert ran
