@@ -210,3 +210,38 @@ def test_a_log_joins_both_device_tables_one_row_to_one_on_another_key():
         ("kdms_devices", "id"),
         ("kfm_devices", "id"),
     ]
+
+
+def test_lookups_coded_into_two_groups_of_one_dictionary_are_not_one_subject():
+    """A status and a region lookup, each key the codes of its own group of one common
+    code table: the groups are two lists, and a column holding both lookups' keys has
+    two unrelated parents, not one subject (review F9)."""
+    from core.analysis.link_relationships import (
+        PARENTS_ALIKE,
+        Condition,
+        Pair,
+        Relationship,
+        one_parent_per_column,
+    )
+
+    def rel(child_t, child, parent_t, parent, group=None):
+        return Relationship(
+            child_table=child_t,
+            parent_table=parent_t,
+            pairs=[Pair(child=child, parent=parent)],
+            evidence=[],
+            status="join",
+            cardinality="N:1",
+            parent_conditions=[Condition(column="grp_cd", value=group)] if group else [],
+        )
+
+    status = rel("db.orders", "ref_cd", "db.status", "status_cd")
+    region = rel("db.orders", "ref_cd", "db.region", "region_cd")
+    rels = [
+        status,
+        region,
+        rel("db.status", "status_cd", "db.tb_code", "cd", "STATUS"),
+        rel("db.region", "region_cd", "db.tb_code", "cd", "REGION"),
+    ]
+    one_parent_per_column(rels, [], frozenset({"id"}))
+    assert [(r.status, r.why) for r in (status, region)] == [("shared_domain", PARENTS_ALIKE)] * 2

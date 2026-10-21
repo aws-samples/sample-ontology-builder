@@ -312,9 +312,13 @@ def one_parent_per_column(
     joins = [r for r in relationships if r.status == "join" and len(r.pairs) == 1]
     # What each key refers to, before any is unconfirmed here: a subject's tables are
     # the keys referring up to one key (a snapshot's deviceid to the device table's id).
+    # A join within one group of a dictionary (a status code and a region code, each the
+    # codes of its group of one common-code table) ties no subjects: the groups are
+    # different lists, whatever table holds them.
     up: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
     for r in joins:
-        up[(r.child_table, r.pairs[0].child)].add((r.parent_table, r.pairs[0].parent))
+        if not r.parent_conditions:
+            up[(r.child_table, r.pairs[0].child)].add((r.parent_table, r.pairs[0].parent))
 
     # Tables joined one row to one by a confirmed join, on any column: one subject's.
     twins: dict[str, set[str]] = defaultdict(set)

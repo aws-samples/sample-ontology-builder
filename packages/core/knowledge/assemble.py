@@ -31,6 +31,7 @@ from core.knowledge.model import (
 )
 from core.source_context.project import comment_value_labels
 from core.sources.catalog import Catalog
+from core.sources.comment_codes import profiled
 from core.sources.value_definitions import defined_code
 
 MAX_DOMAIN_VALUES = 500
@@ -436,7 +437,9 @@ def assemble(
                     values=_observed_values(profile, column.name),
                     # The code list its catalog comment carries; a source context's code
                     # table, applied after, wins code by code (apply_context).
-                    value_labels=comment_value_labels(column.description),
+                    value_labels=comment_value_labels(
+                        column.description, *profiled(profile, column.name)
+                    ),
                 )
             )
         tables.append(

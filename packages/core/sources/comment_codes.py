@@ -16,8 +16,13 @@ no entry; a code given two labels is none.
 
 import re
 import unicodedata
+from collections.abc import Collection, Mapping
+from typing import TYPE_CHECKING
 
 from core.sources.catalog import Catalog, Column, SourceValueLabel
+
+if TYPE_CHECKING:
+    from core.analysis.profile import TableProfile
 
 # Entries per comment; a longer list is a list of ids, not codes (code_table.MAX_CODES).
 MAX_CODES = 400
@@ -67,8 +72,17 @@ def _entries(text: str, pattern: re.Pattern[str]) -> dict[str, str]:
     return {code: label for code, label in found.items() if code not in contradicted}
 
 
-def comment_labels(comment: str) -> dict[str, SourceValueLabel]:
-    """Each code the comment lists, with its label; empty where it lists none."""
+def comment_labels(
+    comment: str, observed: Collection[str] | None = None, complete: bool = False
+) -> dict[str, SourceValueLabel]:
+    """Each code the comment lists, with its label; empty where it lists none.
+
+    `observed`: the column's profiled values, where a profile is at hand. A comment's
+    "Key: value" lines read alike to a code list ("Format: YYYY-MM-DD; Source: CRM",
+    "Unit: KRW; Scale: 1000"): only codes the column holds are kept. `complete`: the
+    values are all it holds, and a listed code it does not hold is dropped; a sample
+    of them keeps the list whole where it holds one of its codes, and none where it
+    holds none (2026-10-22 review F33)."""
     text = unicodedata.normalize("NFKC", comment or "")
     if not text.strip():
         return {}
@@ -79,26 +93,50 @@ def comment_labels(comment: str) -> dict[str, SourceValueLabel]:
             best = found
     if len(best) < 2:
         return {}
+    if observed is not None:
+        held = set(observed)
+        if not held & set(best):
+            return {}
+        if complete:
+            best = {code: label for code, label in best.items() if code in held}
     return {code: SourceValueLabel(meaning=label) for code, label in list(best.items())[:MAX_CODES]}
 
 
-def _labelled(column: Column) -> Column:
-    labels = comment_labels(column.description)
+def profiled(profile: TableProfile | None, column: str) -> tuple[set[str] | None, bool]:
+    """The values a column's profile holds and whether they are all of them (comment_labels'
+    `observed` and `complete`); (None, False) without a profile of it."""
+    found = next((c for c in profile.columns if c.name == column), None) if profile else None
+    if found is None:
+        return None, False
+    return {v.value for v in found.listed()}, found.values_complete
+
+
+def _labelled(column: Column, profile: TableProfile | None = None) -> Column:
+    labels = comment_labels(column.description, *profiled(profile, column.name))
     if not labels:
         return column
     return column.model_copy(update={"value_labels": {**labels, **column.value_labels}})
 
 
-def with_comment_labels(catalog: Catalog) -> Catalog:
+def with_comment_labels(
+    catalog: Catalog, profiles: Mapping[str, TableProfile] | None = None
+) -> Catalog:
     """A copy for interpreting, its columns carrying the labels their comments list
-    (beneath any a code table gave), never a rewrite of the captured catalog."""
+    (beneath any a code table gave), never a rewrite of the captured catalog.
+    `profiles`, by table id: each column's list kept to the codes it holds."""
+    by_id = profiles or {}
     return catalog.model_copy(
         update={
             "tables": [
                 table.model_copy(
                     update={
-                        "columns": [_labelled(c) for c in table.columns],
-                        "partition_keys": [_labelled(c) for c in table.partition_keys],
+                        "columns": [
+                            _labelled(c, by_id.get(table.qualified_name)) for c in table.columns
+                        ],
+                        "partition_keys": [
+                            _labelled(c, by_id.get(table.qualified_name))
+                            for c in table.partition_keys
+                        ],
                     }
                 )
                 for table in catalog.tables

@@ -27,7 +27,7 @@ from collections.abc import Iterable, Sequence
 from itertools import combinations
 
 from core.analysis.link_relationships import Pair, Relationship
-from core.analysis.profile import TableProfile
+from core.analysis.profile import ColumnProfile, TableProfile
 from core.query.join_contract import comparison_supported
 from core.sources.catalog import Table
 from core.sources.json_files import PARENT_ID, ROW_ID
@@ -101,36 +101,48 @@ _REFERENCE = (
     rf"|(?P<dotted>{_NAME}(?:\.{_NAME}){{1,2}})"
 )
 _SAYS_REFERS = [
-    re.compile(rf"\b(?:foreign\s*key|fk)\b\s*(?:to|->|→|:|=)?\s*(?:{_REFERENCE})", re.I),
-    re.compile(rf"\breferences?\b\s*:?\s*(?:{_REFERENCE})", re.I),
-    re.compile(rf"(?:{_REFERENCE})\s*(?:을|를|의)?\s*참조"),
-    # A table alone ("Foreign key to StateProvince table"): its key of the child's name.
+    # A table alone ("Foreign key to StateProvince table", "FK to Purchasing.Vendor
+    # table"): read first, or its schema would be read as the table and the table as
+    # the column.
     re.compile(
         rf"\b(?:foreign\s*key|fk)\b\s*(?:to|->|→|:|=)?\s*(?:the\s+)?"
         rf"(?P<only>{_NAME}(?:\.{_NAME})?)\s+table\b",
         re.I,
     ),
+    re.compile(rf"\b(?:foreign\s*key|fk)\b\s*(?:to|->|→|:|=)?\s*(?:{_REFERENCE})", re.I),
+    re.compile(rf"\breferences?\b\s*:?\s*(?:{_REFERENCE})", re.I),
+    re.compile(rf"(?:{_REFERENCE})\s*(?:을|를|의)?\s*참조"),
 ]
 
+Reading = tuple[str | None, str, str | None]
 
-def referred(comment: str) -> tuple[str | None, str, str | None] | None:
-    """(qualifier, table, column) a column's comment says it refers to, or None. The
-    qualifier is a database or a schema (None: not said); the column None where the
-    comment names the table alone."""
+
+def readings(comment: str) -> list[Reading]:
+    """Each (qualifier, table, column) a column's comment may say it refers to, the
+    likelier first. The qualifier is a database or a schema (None: not said); the
+    column None where the comment names the table alone. Two dotted names read both
+    ways: table.column, then schema.table (Purchasing.Vendor) named alone."""
     for pattern in _SAYS_REFERS:
         found = pattern.search(comment)
         if found is None:
             continue
         groups = found.groupdict()
-        column: str | None
         if groups.get("only"):
-            where, column = groups["only"].split("."), None
-        elif groups.get("dotted"):
+            where = groups["only"].split(".")
+            return [((where[0] if len(where) == 2 else None), where[-1], None)]
+        if groups.get("dotted"):
             *where, column = groups["dotted"].split(".")
-        else:
-            where, column = groups["table"].split("."), groups["column"]
-        return (where[0] if len(where) == 2 else None), where[-1], column
-    return None
+            first: Reading = ((where[0] if len(where) == 2 else None), where[-1], column)
+            return [first, (where[0], column, None)] if len(where) == 1 else [first]
+        where = groups["table"].split(".")
+        return [((where[0] if len(where) == 2 else None), where[-1], groups["column"])]
+    return []
+
+
+def referred(comment: str) -> Reading | None:
+    """The likelier of `readings`, or None."""
+    found = readings(comment)
+    return found[0] if found else None
 
 
 def _snake(name: str) -> str:
@@ -147,7 +159,8 @@ def _named(
     holding the table, or the schema's name before the table's (Purchasing.Vendor:
     purchasing_vendor, over a vendor table beside it). Then the table's name alone,
     CamelCase or snake_case (Vendor, vendor); failing that, the only table ending in it
-    (purchasing_vendor for Vendor). `home`, the commented table's database, comes first
+    (purchasing_vendor for Vendor), where no qualifier is said. `home`, the commented
+    table's database, comes first
     within each. None: no table, or two alike."""
     wanted = _norm(name)
     said = _norm(qualifier) if qualifier else ""
@@ -162,7 +175,9 @@ def _named(
             )
         ],
         [p for p in profiles if _norm(p.table) == wanted],
-        [p for p in profiles if p.table.lower().endswith(f"_{_snake(name)}")],
+        # A table ending in the name (purchasing_vendor for Vendor), only where no
+        # schema was said: one said is not another's (Sales.Vendor, not purchasing_).
+        [p for p in profiles if not said and p.table.lower().endswith(f"_{_snake(name)}")],
     ]
     for tier in tiers:
         tier = [p for p in tier if p.database == home] or tier
@@ -171,14 +186,31 @@ def _named(
     return None
 
 
+def _resolved(
+    reading: Reading, child: str, profiles: Sequence[TableProfile], home: str
+) -> tuple[TableProfile, ColumnProfile] | None:
+    """The table and column a reading names among the profiles: the column named (as
+    _norm compares names: BusinessEntityID is business_entity_id; Shift.ID, shift_id),
+    or for a table named alone its column of the child's name or the table's id. A
+    column named that the table lacks is no declaration: never guessed (2026-10-22, a
+    child's own name found in a table a schema's name ended: store_sales.vendor_id)."""
+    qualifier, name, parent_column = reading
+    parent = _named(qualifier, name, profiles, home)
+    if parent is None:
+        return None
+    by_norm = {_norm(c.name): c for c in parent.columns}
+    asked = [parent_column, name + parent_column] if parent_column else [child, name + "id"]
+    match = next((by_norm[_norm(a)] for a in asked if _norm(a) in by_norm), None)
+    return (parent, match) if match is not None else None
+
+
 def commented_candidates(
     tables: Iterable[Table], profiles: Sequence[TableProfile]
 ) -> list[Relationship]:
     """The candidates the catalog's column comments propose (module docstring): toward the
     profiled table the comment names (_named), on its column of the name (as _norm
-    compares names: BusinessEntityID is business_entity_id; Shift.ID, shift_id; else the
-    child's own name; a table named alone, its column of the child's name or the
-    table's id), of a comparable type."""
+    compares names: _resolved), the first of the comment's readings that names one, of a
+    comparable type."""
     profiled = {f"{p.database}.{p.table}": p for p in profiles}
     found: list[Relationship] = []
     for table in tables:
@@ -188,24 +220,19 @@ def commented_candidates(
             continue
         child_types = {c.name: c.type for c in child.columns}
         for column in [*table.columns, *table.partition_keys]:
-            said = referred(column.description) if column.description else None
-            if said is None or column.name not in child_types:
+            if not column.description or column.name not in child_types:
                 continue
-            qualifier, name, parent_column = said
-            parent = _named(qualifier, name, profiles, table.database)
-            if parent is None:
-                continue
-            by_norm = {_norm(c.name): c for c in parent.columns}
-            # The column named; else as the warehouse may have renamed it (a copy's
-            # territory_id for SalesTerritoryID): the child's own name.
-            asked = (
-                [parent_column, name + parent_column, column.name]
-                if parent_column
-                else [column.name, name + "id"]
+            resolved = next(
+                (
+                    hit
+                    for reading in readings(column.description)
+                    if (hit := _resolved(reading, column.name, profiles, table.database))
+                ),
+                None,
             )
-            match = next((by_norm[_norm(a)] for a in asked if _norm(a) in by_norm), None)
-            if match is None:
+            if resolved is None:
                 continue
+            parent, match = resolved
             parent_id = f"{parent.database}.{parent.table}"
             if (parent_id, match.name) == (child_id, column.name):
                 continue
