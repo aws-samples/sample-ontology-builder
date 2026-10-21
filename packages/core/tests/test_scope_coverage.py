@@ -91,7 +91,8 @@ def engine():
         ],
     )
     db.execute("CREATE TABLE d.team (team VARCHAR, region VARCHAR)")
-    db.executemany("INSERT INTO d.team VALUES (?, ?)", [("t1", "r1"), ("t2", "r2")])
+    # t3 is no member's team.
+    db.executemany("INSERT INTO d.team VALUES (?, ?)", [("t1", "r1"), ("t2", "r2"), ("t3", "r3")])
     db.execute("CREATE TABLE d.site (site VARCHAR, region VARCHAR)")
     db.executemany("INSERT INTO d.site VALUES (?, ?)", [("s1", "r1"), ("s2", "r2")])
     sent = []
@@ -145,6 +146,62 @@ def test_a_join_not_measured_keeps_no_figure_for_the_scope():
     nobody = TermRef(table="d.member", column="org", values=["none"])
     empty, reads = measure_scope_coverage(known, [nobody], within, 10_000)
     assert empty.joins[0].scope_coverage == {} and reads[0].outcome == "scope_coverage.empty"
+
+
+# A scope held on a join's parent: the teams of a region, reached by members' rows or not.
+def on_team(region):
+    return TermRef(table="d.team", column="region", values=[region])
+
+
+def test_a_join_into_a_default_filters_table_is_measured_on_the_scope_s_parent_rows():
+    within, sent = engine()
+    known = snapshot(join("member", "team", "team"))
+    measured, reads = measure_scope_coverage(
+        known, [on_team("r3"), on_team("r1"), on_team("r9")], within, 10_000
+    )
+    # No member's row holds a team of r3; every team of r1 is some member's; r9 has none.
+    assert measured.joins[0].scope_coverage == {
+        scope_key(on_team("r3")): 0.0,
+        scope_key(on_team("r1")): 1.0,
+    }
+    assert [r.outcome for r in reads] == ["measured", "measured", "scope_coverage.empty"]
+    assert all("LEFT JOIN c" in q for q in sent)
+    # A retried publish asks nothing again, the parent side as the child's.
+    done: dict = {}
+    measure_scope_coverage(known, [on_team("r3")], within, 10_000, done=done)
+    measure_scope_coverage(known, [on_team("r3")], within, 10_000, done=done)
+    assert len(sent) == 4
+
+
+def test_the_joins_out_of_a_scope_s_table_are_measured_before_those_into_one():
+    within, _ = engine()
+    known = snapshot(join("member", "team", "team"))
+    left = iter([1.0, 0.0])
+    _, reads = measure_scope_coverage(
+        known, [on_team("r3"), SCOPE], within, 10_000, time_left=lambda: next(left)
+    )
+    assert [(r.scope, r.outcome) for r in reads] == [
+        (KEY, "measured"),
+        (scope_key(on_team("r3")), TIME_SPENT),
+    ]
+
+
+def test_a_chain_into_a_scope_no_child_row_reaches_is_refused_as_the_data_s():
+    team_scope = on_team("r3")
+    region = TermKnowledge(
+        term="우리 권역",
+        meaning="r3 권역의 팀",
+        refers=[team_scope],
+        default_filter=True,
+        source="test",
+        added_by="u",
+        added_at=datetime.now(UTC),
+    )
+    known = snapshot(join("member", "team", "team", 1.0, {scope_key(team_scope): 0.0}))
+    scoped = with_scope_orphans(known.model_copy(update={"terms": [region]}), [region.term])
+    with pytest.raises(PlanRefusal) as refused:
+        join_path(scoped, "d.member", "d.team")
+    assert refused.value.code == "data.join_unmet_scope"
 
 
 # member reaches region two ways: by its team, which its scope's rows never find, or by

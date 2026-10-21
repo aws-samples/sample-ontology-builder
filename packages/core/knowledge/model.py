@@ -424,7 +424,8 @@ class JoinKnowledge(Persisted):
     aligned_on: tuple[str, str] | None = None
     aligned_coverage: float | None = None
     # Share of the child rows of a default filter's scope (query/default_filter.py) that
-    # found their parent, as measured at publish, by scope (knowledge/scope_coverage.py
+    # found their parent, or, of a scope held on the parent, of its parent rows some child
+    # row reaches, as measured at publish, by scope (knowledge/scope_coverage.py
     # scope_key): a join the scope's rows never meet (0) is no path for its questions.
     # Additive: a release that does not know it keeps it and plans as before.
     scope_coverage: dict[str, float] = Field(default_factory=dict, exclude_if=lambda v: not v)
