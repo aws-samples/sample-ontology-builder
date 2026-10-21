@@ -307,6 +307,11 @@ KO = {
         "문서 '{document}'에도 '{word}'의 정의가 있습니다: {definition} 데이터의 지표와 "
         "같은지 아직 비교하지 못해, 지표의 정의로 답했습니다."
     ),
+    # A document's definition a question was read with, of no metric's word (query/
+    # definition_choice.used_definition_notes).
+    "figure.document_definition_used": (
+        "'{word}'은(는) 문서 '{document}'의 정의(자료 기준, 미승인)로 셌습니다: {definition}"
+    ),
     "figure.project_definition": (
         "이 프로젝트의 정의는 {project}({project_table})입니다. 이 답은 다른 정의인 "
         "{metric}({table})으로 셌습니다."

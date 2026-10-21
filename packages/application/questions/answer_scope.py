@@ -492,6 +492,7 @@ SAID_NOTES = frozenset(
         "source.unreachable",  # the error's words
         # Knowledge beside what was read.
         "figure.document_definition",
+        "figure.document_definition_used",
         "figure.other_definition",
         "figure.project_definition",
         "table.alike",

@@ -30,6 +30,7 @@ from core.documents.model import (
     Evidence,
 )
 from core.knowledge.definition_structure import (
+    ColumnComparison,
     DefinedCondition,
     RelatedRows,
     StructuredDefinition,
@@ -138,7 +139,14 @@ def knowledge() -> KnowledgeSnapshot:
                 "freight",
                 "order_date",
             ),
-            table(DETAIL, "구매 주문 상세", "purchase_order_id", "line_total"),
+            table(
+                DETAIL,
+                "구매 주문 상세",
+                "purchase_order_id",
+                "line_total",
+                "order_qty",
+                "rejected_qty",
+            ),
         ],
         joins=[
             join(HEADER, VENDOR, ("vendor_id", "business_entity_id")),
@@ -171,6 +179,10 @@ ACTIVE_TEXT = (
 PREFERRED_TEXT = "우선 공급사(Preferred Vendor)는 구매 시스템에서 우선 공급사 표시가 된 공급사이다."
 AMOUNT_TEXT = "구매 실적 보고의 구매금액은 세금과 운임을 뺀 소계(Subtotal) 기준으로 집계한다."
 AMOUNT_AGAIN = AMOUNT_TEXT.replace("집계한다", "집계합니다")
+QUALITY_TEXT = (
+    "입고 시 불합격 수량(Rejected Quantity)이 발주 수량의 5%를 넘는 구매오더 품목은 품질 이슈 "
+    "건으로 분류한다."
+)
 ORDER_TEXT = "승인 기준 구매오더 금액은 총액(Total Due)으로, 품목 소계에 세금과 운임을 더한다."
 
 VENDORS = {
@@ -196,6 +208,16 @@ STRUCTURES = {
     ),
     AMOUNT_AGAIN: StructuredDefinition(
         mapped=True, table=HEADER, aggregation="sum", column="sub_total"
+    ),
+    QUALITY_TEXT: StructuredDefinition(
+        mapped=True,
+        table=DETAIL,
+        aggregation="count",
+        comparisons=[
+            ColumnComparison(
+                table=DETAIL, column="rejected_qty", op=">", factor=0.05, other="order_qty"
+            )
+        ],
     ),
     ORDER_TEXT: StructuredDefinition(
         mapped=True, table=HEADER, aggregation="sum", column="total_due"
@@ -267,7 +289,12 @@ def registered():
     )
     intake.document(
         document("rating", "02-vendor-rating-standard.pdf"),
-        read("rating", ("활성 공급사", ACTIVE_TEXT), ("우선 공급사", PREFERRED_TEXT)),
+        read(
+            "rating",
+            ("활성 공급사", ACTIVE_TEXT),
+            ("우선 공급사", PREFERRED_TEXT),
+            ("품질 이슈 건", QUALITY_TEXT),
+        ),
         comparer=COMPARER,
     )
     return registry
@@ -367,3 +394,23 @@ def test_a_measuring_query_past_its_cap_or_of_no_known_bound_is_not_run():
     # Within the cap, run with it.
     assert amount_card(replace(COMPARER, measure=counted), knowledge()).metrics == [TOTAL.id]
     assert ran
+
+
+def test_a_rule_no_metric_holds_is_the_documents_definition_a_question_is_read_with():
+    from application.questions.conversation_state import with_document_terms
+    from core.query.definition_choice import needs_another_path
+
+    registry = registered()
+    held = {d.word: d for d in pending(registry.records, "p")}
+    quality = held["품질 이슈 건"]
+    assert quality.usable and quality.metrics == [] and quality.pending == []
+    # No card: nothing in the data defines it otherwise.
+    cards = [r for r in registry.records.page("p", CONTEXT)[0] if "definition" in r.data]
+    assert "품질 이슈 건" not in {r.data["definition"]["word"] for r in cards}
+    data = knowledge()
+    data._document_definitions = list(held.values())
+    read = with_document_terms(data, "품질 이슈 공급사")
+    [term] = [t for t in read.terms if t.term == "품질 이슈 건"]
+    assert "rejected_qty > 0.05 * order_qty" in term.meaning and "자료 기준" in term.meaning
+    assert needs_another_path(read, "품질 이슈 공급사")
+    assert with_document_terms(data, "활성 공급사는 몇 곳?").terms == []

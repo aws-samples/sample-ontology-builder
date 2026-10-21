@@ -25,6 +25,7 @@ from application.questions.conversation_state import (
     chosen_of,
     defined_in_conversation,
     history_of,
+    with_document_terms,
 )
 from application.questions.evidence import Evidence, partial_note
 from application.questions.execution_trace import keep as keep_trace
@@ -534,6 +535,8 @@ class QuestionRunner(TermLearning, NewestData):
         # A definition the person picked earlier in it, of a word a document defines
         # otherwise than the data: the conversation's choice (not asked again in it).
         snapshot = defined_in_conversation(turns, question, snapshot)
+        # A document's definition of a word the question says that no metric holds.
+        snapshot = with_document_terms(snapshot, question.question)
 
         # The path now trying and its step, for the person watching the question run, and
         # the paths tried before it that did not answer.

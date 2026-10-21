@@ -231,6 +231,8 @@ export default {
       '質問が{{column}}のほかの値や全体、またはその値ごとの内訳を求めていると読み、デフォルトフィルター「{{term}}」({{values}})は適用しませんでした。',
   },
   figure: {
+    document_definition_used:
+      "'{{word}}' は文書 '{{document}}' の定義(資料基準、未承認)で数えました: {{definition}}",
     document_definition:
       "文書 '{{document}}' にも '{{word}}' の定義があります: {{definition}} データの指標と同じかまだ比較できていないため、指標の定義で答えました。",
     other_definition:

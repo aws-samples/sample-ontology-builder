@@ -17,9 +17,11 @@ comparison is pending: then the answer says a document defines the word too
 
 import json
 from collections import defaultdict
+from datetime import UTC, datetime
 
-from core.knowledge.document_definitions import DocumentDefinition, canonical
-from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
+from core.knowledge.definition_structure import StructuredDefinition, described
+from core.knowledge.document_definitions import DocumentDefinition, canonical, stem
+from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TermRef
 from core.knowledge.name_collisions import names_of
 from core.knowledge.semantics import _norm
 from core.query.metric_choice import metric_option
@@ -72,7 +74,15 @@ def _held_by_word(
         return []
     canon = canonical(snapshot)
     asked = canon(question)
-    defined = {canon(w) for t in snapshot.terms for w in [t.term, *t.synonyms] if w.strip()}
+    # A person's word defines it; a document's read in as a term (document_terms) does not
+    # stand for one.
+    defined = {
+        canon(w)
+        for t in snapshot.terms
+        if not t.source.startswith("document:")
+        for w in [t.term, *t.synonyms]
+        if w.strip()
+    }
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     by_word: dict[str, list[DocumentDefinition]] = defaultdict(list)
     for d in definitions:
@@ -80,7 +90,7 @@ def _held_by_word(
     found = []
     for word, held in by_word.items():
         named = [valid[i] for d in held for i in [*d.metrics, *d.pending] if i in valid]
-        said_as = [word, *(canon(n) for m in named for n in names_of(m))]
+        said_as = [word, stem(word), *(canon(n) for m in named for n in names_of(m))]
         if word not in defined and any(w and w in asked for w in said_as):
             found.append((word, held))
     return found
@@ -156,3 +166,66 @@ def document_definition_notes(
                 if found not in said:
                     said.append(found)
     return said
+
+
+def _usable(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefinition]:
+    """The documents' usable definitions (of no metric's word, read whole onto the
+    catalog) of the words the question says, one per word."""
+    found = []
+    for _, held in _held_by_word(snapshot, question):
+        usable = [d for d in held if d.usable and d.structure]
+        if usable:
+            found.append(usable[0])
+    return found
+
+
+def document_terms(snapshot: KnowledgeSnapshot, question: str) -> list[TermKnowledge]:
+    """The documents' definitions a question saying their words is read with, as terms
+    of that question only: source-based, not approved (자료 기준, 미승인), each its
+    document's words and the structure it was read as (what the paths count by)."""
+    terms = []
+    for d in _usable(snapshot, question):
+        structure = StructuredDefinition.model_validate(d.structure)
+        name = d.document_name or d.document_id
+        columns = {c.column for c in structure.conditions} | {
+            x for c in structure.comparisons for x in (c.column, c.other)
+        }
+        terms.append(
+            TermKnowledge(
+                term=d.word,
+                meaning=(
+                    f"자료 기준(미승인), 문서 '{name}'의 정의: {d.meaning} "
+                    f"[카탈로그로: {described(snapshot, structure)}]"
+                ),
+                refers=[TermRef(table=structure.table, column=c) for c in sorted(columns)]
+                or [TermRef(table=structure.table)],
+                source=f"document:{d.document_id}",
+                added_by="document",
+                added_at=datetime.now(UTC),
+            )
+        )
+    return terms
+
+
+def needs_another_path(snapshot: KnowledgeSnapshot, question: str) -> bool:
+    """Whether a document definition the question is read with compares a column with
+    another of its row (a share of it): no QuerySpec condition says that, so the spec
+    path does not answer with one of its own; a later path writing SQL does."""
+    return any(
+        StructuredDefinition.model_validate(d.structure).comparisons
+        for d in _usable(snapshot, question)
+    )
+
+
+def used_definition_notes(snapshot: KnowledgeSnapshot, question: str) -> list[Note]:
+    """What an answer read with a document's definition says: whose, and that it is the
+    document's, not approved (figure.document_definition_used)."""
+    return [
+        note(
+            "figure.document_definition_used",
+            word=d.word,
+            document=d.document_name or d.document_id,
+            definition=d.meaning[:200],
+        )
+        for d in _usable(snapshot, question)
+    ]

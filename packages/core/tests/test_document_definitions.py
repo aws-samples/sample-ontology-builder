@@ -294,3 +294,97 @@ def test_through_the_answer_the_question_is_asked_back_before_any_sql():
     assert noted.status == "answered", noted.message
     assert "figure.document_definition" in {n.code for n in noted.notes}
     assert asked(known(), "활성 공급사는 몇 곳이야?", counted(ACTIVE.id)).status == "answered"
+
+
+# "불합격 수량이 발주 수량의 5%를 넘는 구매오더 품목은 품질 이슈 건": a classification
+# of no metric's word, read as a comparison of two columns of a line.
+QUALITY = table(
+    "shop.po_line",
+    [
+        column("line_id", "string", "identifier"),
+        column("order_qty", "double", "measure", label="발주 수량"),
+        column("rejected_qty", "double", "measure", label="불합격 수량"),
+    ],
+)
+
+
+def quality_held() -> DocumentDefinition:
+    from core.knowledge.definition_structure import ColumnComparison
+
+    structure = StructuredDefinition(
+        mapped=True,
+        table="shop.po_line",
+        aggregation="count",
+        comparisons=[
+            ColumnComparison(
+                table="shop.po_line", column="rejected_qty", op=">", factor=0.05, other="order_qty"
+            )
+        ],
+    )
+    return DocumentDefinition(
+        word="품질 이슈 건",
+        meaning="입고 시 불합격 수량이 발주 수량의 5%를 넘는 구매오더 품목",
+        document_id="doc",
+        document_name="공급사 평가 기준.pdf",
+        usable=True,
+        structure=structure.model_dump(mode="json"),
+    )
+
+
+def test_a_rule_of_no_metric_is_read_as_the_documents_term_and_said():
+    from core.query.definition_choice import (
+        document_terms,
+        needs_another_path,
+        used_definition_notes,
+    )
+
+    data = with_held(snapshot([QUALITY]), quality_held())
+    [term] = document_terms(data, "품질 이슈가 있는 구매 상세 건은?")
+    assert term.term == "품질 이슈 건" and term.meaning.startswith("자료 기준(미승인)")
+    assert "rejected_qty(불합격 수량) > 0.05 * order_qty(발주 수량)" in term.meaning
+    assert {(r.table, r.column) for r in term.refers} == {
+        ("shop.po_line", "order_qty"),
+        ("shop.po_line", "rejected_qty"),
+    }
+    assert term.source == "document:doc"
+    # No condition of a spec compares two columns: a later path, writing SQL, answers.
+    assert needs_another_path(data, "품질 이슈가 있는 구매 상세 건은?")
+    assert not needs_another_path(data, "구매 상세 건은?")
+    [said] = used_definition_notes(data, "품질 이슈 건 몇 개?")
+    assert said.code == "figure.document_definition_used" and "미승인" in said.text
+    # Read in as a term of the question, it still stands for the document's definition.
+    read_in = data.model_copy(update={"terms": [term]})
+    assert needs_another_path(read_in, "품질 이슈 건 몇 개?")
+
+
+def test_through_the_answer_the_spec_path_hands_the_rule_to_a_later_path():
+    from test_query import FakeModel
+
+    from core.analysis.athena import QueryResult
+    from core.query.answer import answer
+
+    data = with_held(snapshot([QUALITY]), quality_held())
+    approximated = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="shop.po_line", column="line_id", aggregation="count", label="n")],
+    )
+    found = answer(
+        "품질 이슈 건 몇 개?", data, client=FakeModel(approximated.model_dump(mode="json")),
+        model_id="m", run_sql=lambda *a: QueryResult(["m0"], [["1"]], 0), today=date(2026, 10, 21),
+    )  # fmt: skip
+    assert found.sql == ""  # never the spec's approximation (every line)
+    assert any(f.shape == "definition.column_comparison" for f in found.fallthrough)
+
+
+def test_a_comparison_names_only_columns_the_catalog_has():
+    from core.knowledge.definition_structure import ColumnComparison
+
+    guessed = StructuredDefinition(
+        mapped=True,
+        table="shop.po_line",
+        aggregation="count",
+        comparisons=[
+            ColumnComparison(table="shop.po_line", column="rejected_qty", op=">", other="received")
+        ],
+    )
+    assert not within(snapshot([QUALITY]), ["shop.po_line"], guessed).mapped

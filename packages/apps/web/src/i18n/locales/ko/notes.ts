@@ -243,6 +243,8 @@ export default {
       "질문이 {{column}}의 다른 값이나 전체, 또는 그 값별로 나눠 묻는 것으로 보고, 기본 필터로 정해 둔 '{{term}}'({{values}})을(를) 걸지 않았습니다.",
   },
   figure: {
+    document_definition_used:
+      "'{{word}}'은(는) 문서 '{{document}}'의 정의(자료 기준, 미승인)로 셌습니다: {{definition}}",
     document_definition:
       "문서 '{{document}}'에도 '{{word}}'의 정의가 있습니다: {{definition}} 데이터의 지표와 같은지 아직 비교하지 못해, 지표의 정의로 답했습니다.",
     other_definition:

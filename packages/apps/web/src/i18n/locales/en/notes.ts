@@ -237,6 +237,8 @@ export default {
       "The question was read as asking for another {{column}}, all of them, or a breakdown by it, so the default filter '{{term}}' ({{values}}) was not applied.",
   },
   figure: {
+    document_definition_used:
+      "'{{word}}' was counted by the definition in the document '{{document}}' (source-based, not approved): {{definition}}",
     document_definition:
       "The document '{{document}}' defines '{{word}}' too: {{definition}} Whether it is the same as the data's metric is not compared yet, so the metric's definition was used.",
     other_definition:
