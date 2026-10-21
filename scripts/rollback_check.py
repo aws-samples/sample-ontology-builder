@@ -265,6 +265,8 @@ def _snapshot() -> Any:
                 ],
                 grain="유저 1명",
                 grain_columns=["user_id"],
+                # Known to a newer tree only: what its rows are in time (2026-10-21).
+                time_character="current_state",
                 key_columns=["user_id"],
                 key_verified=True,
                 unique_sets=[["user_id"]],

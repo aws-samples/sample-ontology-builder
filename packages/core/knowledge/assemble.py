@@ -15,6 +15,7 @@ from core.analysis.profile import (
     no_value_marker,
     out_of_shape,
 )
+from core.analysis.time_character import time_character
 from core.knowledge.code_sets import code_sets
 from core.knowledge.labels import a_name, distinct_table_labels
 from core.knowledge.model import (
@@ -441,6 +442,9 @@ def assemble(
                 role=meaning.role if meaning else "other",
                 grain=meaning.grain if meaning else "",
                 grain_columns=meaning.grain_columns if meaning else [],
+                time_character=time_character(
+                    meaning, source_table, profile, pin.temporal_keys if pin else []
+                ),
                 temporal_partition_keys=pin.temporal_keys if pin else [],
                 latest_partition=pin.values if pin else {},
                 earliest_partition={k: pin.first[k] for k in pin.values if k in pin.first}

@@ -29948,6 +29948,22 @@
       "title": "Grain Columns",
       "default": []
      },
+     "time_character": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "event",
+         "current_state",
+         "periodic"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Time Character"
+     },
      "temporal_partition_keys": {
       "items": {
        "type": "string"

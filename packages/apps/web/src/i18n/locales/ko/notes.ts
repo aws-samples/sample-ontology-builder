@@ -83,6 +83,10 @@ export default {
     lacks: '{{measure}}: {{other}}에{{later}} 행이 없는 대상만 셌습니다.',
   },
   measure: {
+    history_period:
+      '{{metric}}: 마지막 활동 시각만 남은 현재 상태로는 지난 기간을 다 셀 수 없어, 같은 대상의 활동 이력을 담은 {{other}}(으)로 읽었습니다.',
+    last_activity_past:
+      '{{metric}}: 현재 상태의 마지막 활동 시각({{as_of}} 기준)으로 셌습니다. 그 기간에 활동한 뒤 다시 활동한 대상은 빠지므로 실제보다 적을 수 있습니다(기간을 담은 활동 이력이 없습니다).',
     covering_period:
       '{{metric}}: 이 지표의 데이터가 기간을 다 담지 못해({{first}}부터) 같은 대상을 마지막 활동 시각으로 세는 {{other}}(으)로 읽었습니다.',
     namesake_period:
