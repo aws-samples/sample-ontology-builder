@@ -44,7 +44,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from core.knowledge.labels import name_words, note_names
-from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, TermRef
+from core.knowledge.model import KnowledgeSnapshot, TableKnowledge, TermKnowledge, TermRef
 from core.query.alike_tables import EACH, _each_spec, _mentioned, _read
 from core.query.notes import Note, note
 from core.query.spec import Clarification, Option, QuerySpec
@@ -130,6 +130,15 @@ def _identity(snapshot: KnowledgeSnapshot) -> dict[str, set[str]]:
     return found
 
 
+def _alike(a: TableKnowledge, b: TableKnowledge) -> bool:
+    """Alike in structure: two or more columns of one name, half of the smaller table's
+    own (structural _ columns aside)."""
+    mine = {_plain(c.name) for c in a.columns if not c.name.startswith("_")}
+    theirs = {_plain(c.name) for c in b.columns if not c.name.startswith("_")}
+    shared = len(mine & theirs)
+    return shared >= 2 and shared * 2 >= min(len(mine), len(theirs))
+
+
 def _twins(
     snapshot: KnowledgeSnapshot,
     table_id: str,
@@ -138,18 +147,23 @@ def _twins(
 ) -> dict[str, list[str]] | None:
     """For a table of a service with twins in others: service name -> its tables of the
     concept (the read table's own service first). None: no twin, or no service. A twin
-    holds the same concept as rows, has the same role, and shares no service term."""
+    has the same role, shares no service term, and holds the same concept as rows; a
+    table whose rows are no concept (an event log) has twins alike in structure (_alike)."""
     held = {t.term: {r.table for r in t.refers} for t in terms}
-    concepts = identity.get(table_id)
-    if not concepts or not any(table_id in tables for tables in held.values()):
+    if not any(table_id in tables for tables in held.values()):
         return None
-    role = snapshot.table(table_id).role
+    concepts = identity.get(table_id)
+    table = snapshot.table(table_id)
     others = [
         t.id
         for t in snapshot.tables
         if t.id != table_id
-        and t.role == role
-        and identity.get(t.id, set()) & concepts
+        and t.role == table.role
+        and (
+            bool(identity.get(t.id, set()) & concepts)
+            if concepts
+            else not identity.get(t.id) and _alike(table, t)
+        )
         and any(t.id in tables for tables in held.values())
         and not any(table_id in tables and t.id in tables for tables in held.values())
     ]
@@ -218,6 +232,25 @@ def _word_said(word: str, words: str, original: str) -> bool:
     return re.search(rf"(?<![a-z0-9_]){re.escape(word)}(?![a-z0-9_])", words) is not None
 
 
+def _said(service: Service, words: str, original: str) -> list[str]:
+    return [w.lower() for w in service.words if _word_said(w.lower(), words, original)]
+
+
+def _named_services(services: list[Service], words: str, original: str) -> list[Service]:
+    """The services the words name, the longest name winning: "Zeno Manage" names that
+    service, not also the one called "Zeno" its first word is."""
+    said = {s.name: _said(s, words, original) for s in services}
+    longer = [w for ws in said.values() for w in ws]
+    return [
+        s
+        for s in services
+        if said[s.name]
+        and not all(
+            any(w != x and w in x for x in longer if x not in said[s.name]) for w in said[s.name]
+        )
+    ]
+
+
 def _picked(
     snapshot: KnowledgeSnapshot,
     services: list[Service],
@@ -226,35 +259,58 @@ def _picked(
     original: str,
     used: Sequence[str],
     chosen: Sequence[str],
-    beside: list[set[str]],
+    beside: list[str],
 ) -> list[Service]:
     """The services the question picks (the module's rule): the ones it names; else the
-    one a term it says or used, a default term or an earlier pick decides; else the one
-    read, when a table read beside it belongs to that service alone (`beside`: each such
-    table's service terms) and none other."""
-    named = [s for s in services if _named(s, words, original)]
+    ones the terms it says or used refer to, every one of them (two: a conflict, asked);
+    else the one read, when a default term refers to it; else the latest earlier pick;
+    else the one read, when a table read beside it (`beside`) belongs to it alone and no
+    other service has a table of that role."""
+    named = _named_services(services, words, original)
     if named:
         return named
 
-    def one(tables: set[str]) -> list[Service]:
-        hit = [s for s in services if s.tables & tables]
-        return hit if len(hit) == 1 else []
+    def hits(tables: set[str]) -> list[Service]:
+        return [s for s in services if s.tables & tables]
 
+    termed: list[Service] = []
     for term in snapshot.terms:
         said = term.term in used or any(
             w.strip() and _mentioned(w.lower(), words, original)
             for w in [term.term, *term.synonyms]
         )
-        if (said or term.default_scope or term.default_filter) and (
-            hit := one({r.table for r in term.refers if r.table})
-        ):
-            return hit
+        if said:
+            termed += [
+                s for s in hits({r.table for r in term.refers if r.table}) if s not in termed
+            ]
+    if termed:
+        return termed
+    for term in snapshot.terms:
+        # A default is the asker's own scope on the table read: it confirms that service,
+        # never moves a question to another.
+        if (term.default_scope or term.default_filter) and hits(
+            {r.table for r in term.refers if r.table}
+        ) == [mine]:
+            return [mine]
     for pick in reversed(chosen):
         picked = set(pick.removeprefix(EACH).split(",")) if pick.startswith(EACH) else {pick}
-        if hit := one(picked):
+        if len(hit := hits(picked)) == 1:
             return hit
-    if any(holders and holders <= set(mine.words) for holders in beside):
-        return [mine]
+    terms = _scope_terms(snapshot)
+    for table in beside:
+        holders = {t.term for t in terms if any(r.table == table for r in t.refers)}
+        if not holders or not holders <= set(mine.words):
+            continue
+        role = snapshot.table(table).role
+        elsewhere = {
+            r.table
+            for t in terms
+            if t.term not in holders
+            for r in t.refers
+            if r.table and r.table not in mine.tables
+        }
+        if not any(t.role == role for t in snapshot.tables if t.id in elsewhere):
+            return [mine]
     return []
 
 
@@ -412,12 +468,9 @@ def _decide(
     identity = _identity(snapshot)
     found = {t: _twins(snapshot, t, terms, identity) for t in sorted(tables)}
     every = {x for twins in found.values() if twins for ts in twins.values() for x in ts}
-    # Tables read with no twin anywhere: the service terms holding each.
-    beside = [
-        {term.term for term in terms if any(r.table == t for r in term.refers)}
-        for t, twins in found.items()
-        if twins is None and t not in every
-    ]
+    # Tables read with no twin anywhere.
+    beside = [t for t, twins in found.items() if twins is None and t not in every]
+    said: list[Note] = []
     for table_id, twins in found.items():
         if twins is None:
             continue
@@ -431,30 +484,54 @@ def _decide(
             # The calculation's words picked it; the person's may not have.
             theirs = _picked(snapshot, services, mine, person.lower(), person, (), chosen, beside)
             if theirs != [mine] and not _all_asked(person.lower()):
-                return note(
-                    "service.assumed",
-                    service=mine.name,
-                    others=", ".join(s.name for s in services if s is not mine),
-                    concept=concept or note_names(snapshot)[table_id],
+                said.append(
+                    note(
+                        "service.assumed",
+                        service=mine.name,
+                        others=", ".join(s.name for s in services if s is not mine),
+                        concept=concept or note_names(snapshot)[table_id],
+                    )
                 )
         if picked == [mine]:
             continue
         if picked:
-            # The ones the question named: each a button, whatever it holds.
-            return Unpicked(table_id, services, picked, True)
+            # The ones the question named: each a button, whatever it holds; never one
+            # alone (the one read beside another named is the choice then).
+            options = picked if len(picked) > 1 else [*picked, mine]
+            return Unpicked(table_id, services, options, True)
         # Only the services holding every column the answer reads of it can answer.
         read = (columns or {}).get(table_id, set())
         able = [mine] + [
             a for s in services if s is not mine if (a := _able(snapshot, s, table_id, read))
         ]
         if len(able) == 1:
-            return note(
-                "service.only",
-                service=mine.name,
-                others=", ".join(s.name for s in services if s is not mine),
+            said.append(
+                note(
+                    "service.only",
+                    service=mine.name,
+                    others=", ".join(s.name for s in services if s is not mine),
+                )
             )
+            continue
         return Unpicked(table_id, able, able, False)
-    return None
+    # Every table read decided before anything is said.
+    return said[0] if said else None
+
+
+def _held_per_figure(spec: QuerySpec, table_id: str) -> QuerySpec:
+    """`spec` with its conditions on `table_id` moved into each figure of it (a figure's
+    own conditions count the same rows), so the figure can be read of a twin."""
+    moved = [f for f in spec.filters if f.table == table_id]
+    if not moved:
+        return spec
+    return spec.model_copy(
+        update={
+            "filters": [f for f in spec.filters if f.table != table_id],
+            "measures": [
+                m.model_copy(update={"filters": [*m.filters, *moved]}) for m in spec.measures
+            ],
+        }
+    )
 
 
 def service_choice(
@@ -482,9 +559,27 @@ def service_choice(
     if decided is None or isinstance(decided, Note):
         return spec, None, decided
     shown = note_names(snapshot)
-    if not decided.named and all(len(s.tables) == 1 for s in decided.services):
+    own = {
+        r.table
+        for t in _scope_terms(snapshot)
+        if decided.table in {r.table for r in t.refers}
+        for r in t.refers
+    }
+    if (
+        not decided.named
+        and all(len(s.tables) == 1 for s in decided.services)
+        # Nothing else of its service read beside it: another service's figure would be
+        # read with this one's table.
+        and not (tables - {decided.table}) & own
+    ):
         names = {t: s.name for s in decided.services for t in s.tables}
         apart = _each_spec(snapshot, spec, decided.table, list(names), names)
+        if apart is None and _all_asked((question or "").lower()):
+            # Every service asked for: the conditions on the table read are each
+            # service's figure's own, so each counts its own rows by them.
+            apart = _each_spec(
+                snapshot, _held_per_figure(spec, decided.table), decided.table, list(names), names
+            )
         if apart is not None:
             each = ", ".join(s.name for s in decided.services)
             return apart, None, note("service.each", services=each)
