@@ -100,7 +100,7 @@ from core.query.shown_values import (
     no_value_notes,
 )
 from core.query.sparql import CONSTRUCT_MISSING, construct_refusal
-from core.query.spec import ROWS_SHOWN, Clarification, QuerySpec
+from core.query.spec import ROWS_SHOWN, Clarification, Condition, Option, QuerySpec
 from core.query.terms import grounded_options
 from core.query.value_probe import Probe, holds, literals, probing
 from core.sources.athena_glue import SourceUnreachable
@@ -1745,14 +1745,62 @@ def _columns_read(
 AGREE_OPTIONS = 3
 
 
+# A full answer run per reading (no spec edit says it) is measured only within this.
+AGREE_FULL_SECONDS = 20.0
+
+
+def _edited(snapshot: KnowledgeSnapshot, spec: QuerySpec, option: Option) -> QuerySpec | None:
+    """The spec read as the option says, by an edit of it alone (no model): another
+    metric (one valid metric id its meaning names), another member or twin of a table it
+    reads (a table alone it refers to), or a term bound (a column of a table it reads,
+    held to the values it refers to). None: no edit says it."""
+    if not spec.measures:
+        return None
+    base = spec.model_copy(update={"answerable": True, "clarify": None})
+    valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
+    named = [i for i in valid if i in (option.meaning or "")]
+    if len(named) == 1 and len(base.measures) == 1 and base.measures[0].metric:
+        [m] = base.measures
+        return base.model_copy(update={"measures": [m.model_copy(update={"metric": named[0]})]})
+    refs = [r for r in option.refers if r.table]
+    if not refs:
+        return None
+    from core.query.alike_tables import _read, _retarget
+
+    read = _read(snapshot, base, scope_refs=True)
+    if all(not r.column for r in refs) and len(refs) == 1:
+        [ref] = refs
+        if ref.table in read:
+            return base
+        families = [{t.id for t in f} for f in table_families(snapshot.tables)]
+        old = next((t for t in read if any({t, ref.table} <= f for f in families)), None)
+        return _retarget(snapshot, base, old, ref.table) if old else None
+    held = [r for r in refs if r.column and r.values and r.table in read]
+    if len(held) != len(refs):
+        return None
+    return base.model_copy(
+        update={
+            "filters": [
+                *base.filters,
+                *(
+                    Condition(table=r.table or "", column=r.column or "", op="in", value=r.values)
+                    for r in held
+                ),
+            ]
+        }
+    )
+
+
 def _options_agree(
     question: str, snapshot: KnowledgeSnapshot, given: Answer, options: dict[str, Any]
 ) -> Answer | None:
     """For a question the spec asked back itself (its own clarify, a reading of a word),
-    the answer when every option reads the same rows: each option's answer measured as
-    if the person had picked it (answered), each within its own caps; the first, said
-    (clarify.options_agree). None when one is not answered, they differ, or there are
-    too many to measure."""
+    the answer when every option reads the same rows, the first said
+    (clarify.options_agree). Each reading is the spec edited as it says (_edited),
+    compiled and run with no model call; only when no edit says one is it answered in
+    full as if picked, and then only within AGREE_FULL_SECONDS overall. Each run keeps
+    its own scan caps. None when one is not answered, they differ, there are too many,
+    or the time is spent. Logged: clarify.options_compared."""
     asked = given.clarification
     if (
         given.status != "needs_clarification"
@@ -1763,18 +1811,46 @@ def _options_agree(
         or not 2 <= len(asked.options) <= AGREE_OPTIONS
     ):
         return None
-    found = []
-    for option in asked.options:
-        meaning = option.meaning or " ".join(p for p in (option.label, option.description) if p)
-        picked = [*(options.get("answered") or []), {"term": asked.term, "meaning": meaning}]
-        got = answer(question, snapshot, **{**options, "answered": picked, "agree": False})
+    from core.query.engines import ReplayEngine
+
+    started = time.monotonic()
+    edits = [_edited(snapshot, given.spec, o) for o in asked.options]
+    found: list[Answer] = []
+    full = 0
+    outcome = "agree"
+    for option, edit in zip(asked.options, edits, strict=True):
+        if edit is not None:
+            got = answer(
+                question, snapshot,
+                **{**options, "engine": ReplayEngine(edit), "later": (), "check": False,
+                   "agree": False},
+            )  # fmt: skip
+        elif time.monotonic() - started < AGREE_FULL_SECONDS:
+            full += 1
+            meaning = option.meaning or " ".join(p for p in (option.label, option.description) if p)
+            picked = [*(options.get("answered") or []), {"term": asked.term, "meaning": meaning}]
+            got = answer(question, snapshot, **{**options, "answered": picked, "agree": False})
+        else:
+            outcome = "out_of_time"
+            break
         if got.status != "answered":
-            return None
+            outcome = "unanswered"
+            break
         found.append(got)
-    rows = [sorted(map(tuple, f.rows)) for f in found]
-    if any(len(f.columns) != len(found[0].columns) for f in found) or any(
-        r != rows[0] for r in rows
-    ):
+    if outcome == "agree" and time.monotonic() - started > AGREE_FULL_SECONDS and full:
+        outcome = "out_of_time"
+    if outcome == "agree":
+        rows = [sorted(map(tuple, f.rows)) for f in found]
+        if any(len(f.columns) != len(found[0].columns) for f in found) or any(
+            r != rows[0] for r in rows
+        ):
+            outcome = "differ"
+    log.info(
+        "clarify.options_compared options=%d edited=%d full=%d outcome=%s elapsed_ms=%d",
+        len(asked.options), len(asked.options) - edits.count(None), full, outcome,
+        int((time.monotonic() - started) * 1000),
+    )  # fmt: skip
+    if outcome != "agree":
         return None
     first = found[0]
     agreed = note(

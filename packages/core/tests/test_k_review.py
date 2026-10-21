@@ -146,3 +146,52 @@ def test_a_literal_value_in_a_question_back_is_never_rewritten():
     )  # fmt: skip
     shown = shown_clarification(asked, QuerySpec(answerable=False), known_)
     assert "license-name-0002" in shown.question and "라이선스-" not in shown.question
+
+
+class Asks(FakeModel):
+    """Asks back with a spec of its own reading and two readings, each a metric."""
+
+    def __init__(self, options: list[dict]) -> None:
+        super().__init__(
+            {
+                "answerable": False,
+                "measures": [{"metric": ALL.id, "label": "기기 수"}],
+                "clarify": {
+                    "kind": "choice", "term": "쓰는 기기", "question": "어느 뜻인가요?",
+                    "options": options,
+                },
+            }
+        )  # fmt: skip
+
+
+def test_readings_a_spec_edit_says_are_compared_with_no_model_call_and_logged(caplog):
+    """Bounded fix 7: a reading naming another metric is the spec with that metric,
+    compiled and run directly: one model call in all, logged with its time."""
+    model = Asks(
+        [
+            {"label": "켜진 기기", "meaning": f"켜진 기기({ON.id})"},
+            {"label": "등록된 기기", "meaning": f"등록된 기기({ALL.id})"},
+        ]
+    )
+    with caplog.at_level("INFO", logger="core.query.answer"):
+        got = answer(
+            "쓰는 기기 몇 대야", known(ON, ALL), client=model, model_id="m",
+            run_sql=lambda *a: QueryResult(["m0"], [["30"]], 0), today=date(2026, 7, 30),
+        )  # fmt: skip
+    assert got.status == "answered" and "clarify.options_agree" in {n.code for n in got.notes}
+    assert len(model.calls) == 1
+    [logged] = [r.getMessage() for r in caplog.records if "clarify.options_compared" in r.message]
+    assert "edited=2 full=0 outcome=agree" in logged and "elapsed_ms=" in logged
+
+
+def test_a_reading_no_edit_says_is_answered_in_full_only_within_the_time(monkeypatch):
+    """Bounded fix 7: with no time left for a full answer run, it is asked back."""
+    import core.query.answer as answering
+
+    monkeypatch.setattr(answering, "AGREE_FULL_SECONDS", 0.0)
+    model = Readings()
+    got = answer(
+        "쓰는 기기 몇 대야", known(ON, ALL), client=model, model_id="m",
+        run_sql=lambda *a: QueryResult(["m0"], [["30"]], 0), today=date(2026, 7, 30),
+    )  # fmt: skip
+    assert got.status == "needs_clarification" and len(model.calls) == 1
