@@ -235,6 +235,7 @@ def test_widening_keeps_the_first_attempt_time_and_clarifications_do_not_widen(
     import application.questions.question_runner as running
     from core.query import linking
     from core.query.answer import Answer
+    from core.query.path import Fallthrough
 
     connect(client, project_id, as_user)
     runner = app.state.question_runner
@@ -248,6 +249,8 @@ def test_widening_keeps_the_first_attempt_time_and_clarifications_do_not_widen(
         return linking.Linked(frozenset(t.id for t in tables), linking.tier0(known), picks[-1])
 
     monkeypatch.setattr(linking, "link", link)
+    # The spec said what it needs is not among the tables it was shown: a miss to widen.
+    missing = Fallthrough(engine="queryspec", kind="not_answerable", reason="열이 없습니다")
     attempts = iter(
         [
             Answer(
@@ -256,6 +259,7 @@ def test_widening_keeps_the_first_attempt_time_and_clarifications_do_not_widen(
                 knowledge_version=1,
                 elapsed_ms={"intent": 1200, "query": 500},
                 tokens={"input": 7},
+                fallthrough=[missing],
             ),
             Answer(
                 question="q",
@@ -278,6 +282,150 @@ def test_widening_keeps_the_first_attempt_time_and_clarifications_do_not_widen(
     )
     assert runner.ask(project_id, "q", snapshot).status == "needs_clarification"
     assert len(picks) == 1
+
+
+def _retrying(app, client, project_id, as_user, monkeypatch, *answers, fits=None):
+    """A runner whose first linking picks one table and its wider one every table, and
+    whose answers are `answers` in turn: what each linking and each attempt was given."""
+    import application.questions.question_runner as running
+    from core.query import linking
+
+    connect(client, project_id, as_user)
+    runner = app.state.question_runner
+    snapshot = runner.snapshot(project_id)
+    monkeypatch.setattr(linking, "needed", lambda _: True)
+    picks, sent = [], []
+
+    def link(text, known, *args, **kwargs):
+        picks.append(kwargs.get("most", linking.MOST))
+        tables = [t.id for t in (known.tables[:1] if len(picks) == 1 else known.tables)]
+        return linking.Linked(
+            frozenset(tables), linking.tier0(known), picks[-1], question=text, ranked=tuple(tables)
+        )
+
+    monkeypatch.setattr(linking, "link", link)
+    given = iter(answers)
+
+    def answered(text, known, **kwargs):
+        sent.append(known._linked)
+        return next(given)
+
+    monkeypatch.setattr(running, "answer", answered)
+    if fits is not None:
+        monkeypatch.setattr(type(runner), "_fits", lambda self: fits)
+    return runner.ask(project_id, "q", snapshot), picks, sent, snapshot
+
+
+def _attempt(status="not_answerable", *failures, sql="", message=""):
+    from core.query.answer import Answer
+    from core.query.path import Fallthrough
+
+    return Answer(
+        question="q",
+        status=status,
+        knowledge_version=1,
+        sql=sql,
+        message=message,
+        fallthrough=[
+            Fallthrough(engine=engine, kind=kind, reason=kind, sql=ran)
+            for engine, kind, ran in failures
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    "failures",
+    [
+        # Run, doubted by the review, read again; Ontop failed; the direct SQL empty.
+        [("queryspec", "doubted", "SELECT 1"), ("ontop", "failed", ""), ("direct", "empty", "S")],
+        # Run, its figures empty.
+        [("queryspec", "empty", "SELECT 1")],
+    ],
+)
+def test_a_run_doubted_or_empty_is_not_linked_wider(
+    app, client, project_id, as_user, monkeypatch, failures
+):
+    first = _attempt("not_answerable", *failures, sql="SELECT 1", message="검토가 의심")
+    got, picks, sent, _ = _retrying(app, client, project_id, as_user, monkeypatch, first)
+    assert len(picks) == 1 and len(sent) == 1
+    assert got.message == "검토가 의심" and got.sql == "SELECT 1"
+    assert "linking.miss" not in [f.kind for f in got.fallthrough]
+
+
+def test_a_real_miss_is_linked_wider_within_the_retry_budget(
+    app, client, project_id, as_user, monkeypatch
+):
+    from core.query import trim
+    from core.query.replanning import RETRY_MARGIN_TOKENS
+
+    missed = _attempt("not_answerable", ("queryspec", "not_answerable", ""))
+    got, _, sent, snapshot = _retrying(
+        app, client, project_id, as_user, monkeypatch, missed, _attempt("answered")
+    )
+    assert got.status == "answered" and len(sent) == 2
+    assert sent[1].tables == {t.id for t in snapshot.tables} > sent[0].tables
+    # The retry's prompts are fitted with room under the hard limit; the first's are not.
+    assert sent[0].budget is None
+    assert sent[1].budget == trim.TARGET_TOKENS - RETRY_MARGIN_TOKENS
+
+
+def test_an_oversize_expansion_is_trimmed_to_what_fits(
+    app, client, project_id, as_user, monkeypatch
+):
+    """The wider tables past the budget are left out; what fits being what was asked
+    before, it is not asked again (replanning's own tests trim a larger expansion)."""
+    from core.query.context import ContextTooLarge
+
+    def one_table(shown):
+        if len(shown._linked.tables) > 1:
+            raise ContextTooLarge("intent", 2, 1)
+
+    missed = _attempt("not_answerable", ("direct", "not_answerable", ""))
+    got, _, sent, snapshot = _retrying(
+        app, client, project_id, as_user, monkeypatch, missed, fits=(one_table,)
+    )
+    assert len(snapshot.tables) > 1 and len(sent) == 1 and len(sent[0].tables) == 1
+    reason = next(f.reason for f in got.fallthrough if f.kind == "linking.miss")
+    assert "한도 안에 드는 것이 처음 물은 테이블과 같아" in reason
+
+
+def test_an_expansion_that_cannot_fit_is_not_asked_and_says_why(
+    app, client, project_id, as_user, monkeypatch
+):
+    from core.query.context import ContextTooLarge
+
+    def nothing(shown):
+        raise ContextTooLarge("intent", 2, 1)
+
+    missed = _attempt("not_answerable", ("queryspec", "not_answerable", ""), message="열이 없음")
+    got, _, sent, _ = _retrying(
+        app, client, project_id, as_user, monkeypatch, missed, fits=(nothing,)
+    )
+    assert len(sent) == 1 and got.message == "열이 없음"
+    over = next(f for f in got.fallthrough if f.engine == "linking")
+    assert over.kind == "linking.over_budget" and "다시 묻지 않았습니다" in over.reason
+
+
+def test_a_retry_refused_before_any_sql_does_not_replace_a_first_run(
+    app, client, project_id, as_user, monkeypatch
+):
+    first = _attempt(
+        "not_answerable",
+        ("queryspec", "doubted", "SELECT 1"),
+        ("direct", "not_answerable", ""),
+        sql="SELECT 1",
+        message="검토가 의심",
+    )
+    too_large = "[context.too_large] intent: 한도를 넘어 이 경로로 묻지 않았습니다."
+    retry = _attempt("failed", ("queryspec", "context.too_large", ""), message=too_large)
+    got, _, sent, _ = _retrying(app, client, project_id, as_user, monkeypatch, first, retry)
+    assert len(sent) == 2
+    # The first attempt's run and reasons stand; the retry's failure is said after them.
+    assert got.status == "not_answerable" and got.sql == "SELECT 1"
+    assert got.message == "검토가 의심"
+    kinds = [f.kind for f in got.fallthrough]
+    assert kinds == ["doubted", "not_answerable", "context.too_large", "linking.miss"]
+    assert too_large in got.fallthrough[-1].reason
 
 
 def test_a_question_back_the_knowledge_decides_is_asked_before_the_tables_are_linked(

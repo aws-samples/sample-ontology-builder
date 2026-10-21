@@ -859,15 +859,19 @@ class QuestionRunner(TermLearning, NewestData):
             or (found.refusal is not None and found.refusal.code == "scope.selection_mismatch")
             or any(f.code == "scope.selection_mismatch" for f in found.fallthrough)
         )
-        from core.query.replanning import repair_for
+        from core.query.replanning import repair_for, within_budget
 
         repair = repair_for(snapshot, found)
-        if found.status in _LINKING_MISSES and not (
-            policy().flow and (choice_failure or repair.terminal)
-        ):
+        flow = policy().flow
+        if found.status in _LINKING_MISSES and flow and repair.kept and not choice_failure:
+            # Not a gap in the knowledge (replanning.py): its SQL ran and was doubted or
+            # came back empty, or no path said anything of the tables. Wider tables would
+            # only make the prompt larger; the first answer stands with its reasons.
+            log.info("linking.kept %s", json.dumps({"why": repair.kept, "status": found.status}))
+        elif found.status in _LINKING_MISSES and not (flow and (choice_failure or repair.terminal)):
             check_stopped(stopped)
             with span("search.tables", attempt=2, reason="catalog_miss"):
-                if policy().flow and repair.codes:
+                if flow and repair.codes:
                     from core.query.prompt_knowledge import needed_tables
 
                     wider = replace(
@@ -877,26 +881,40 @@ class QuestionRunner(TermLearning, NewestData):
                         ),
                         tokens={},
                         repair=repair.codes,
+                        ranked=tuple(sorted(repair.tables - tables.tables)),
                     )
                 else:
                     wider = linking.link(
                         text, snapshot, client, self.model_id, most=2 * linking.MOST
                     )
             spent.append(wider.tokens)
-            # A repeated selection gives the same model the same input and no new
-            # evidence. Keep the first result and all its timings instead.
-            if not policy().flow or wider.tables != tables.tables or wider.repair:
-                found = asked(linking.linked(snapshot, wider))
-                spent.append(found.tokens)
-            if found.status in _LINKING_MISSES:
-                said = {"most": wider.most, "status": found.status}
-                log.warning("linking.miss %s", json.dumps(said))
-                missed = Fallthrough(
+            first, picked = found, len(wider.tables)
+            budget = _retry_budget()
+            bounded = (
+                within_budget(snapshot, tables, wider, self._fits(), budget) if flow else (wider, 0)
+            )
+            if bounded is None:
+                # Not even the tables asked before fit with room to spare: asked again,
+                # the prompt would be refused before the model, so it is not asked.
+                over = Fallthrough(
                     engine="linking",
-                    kind="linking.miss",
-                    reason=f"{len(wider.tables)}개 테이블로도 답하지 못했습니다.",
+                    kind="linking.over_budget",
+                    reason=(
+                        f"테이블 {len(tables.tables)}개로 답하지 못해 {picked}개로 넓혀 다시 "
+                        f"물으려 했지만, 질문에 싣는 지식이 재시도 한도(약 {budget:,} 토큰) "
+                        "안에 들지 않아 다시 묻지 않았습니다. 첫 시도의 결과입니다."
+                    ),
                 )
-                found = found.model_copy(update={"fallthrough": [*found.fallthrough, missed]})
+                found = found.model_copy(update={"fallthrough": [*found.fallthrough, over]})
+            else:
+                wider, left_out = bounded
+                # A repeated selection gives the same model the same input and no new
+                # evidence. Keep the first result and all its timings instead.
+                if not flow or wider.tables != tables.tables or wider.repair:
+                    found = asked(linking.linked(snapshot, wider))
+                    spent.append(found.tokens)
+                if found.status in _LINKING_MISSES:
+                    found = _retry_missed(first, found, wider, picked, left_out)
         tokens = {k: sum(s.get(k, 0) for s in spent) for k in {k for s in spent for k in s}}
         elapsed = {
             key: sum(a.elapsed_ms.get(key, 0) for a in attempts)
@@ -904,6 +922,17 @@ class QuestionRunner(TermLearning, NewestData):
         }
         found = found.model_copy(update={"tokens": tokens, "elapsed_ms": elapsed})
         return unmeasured(found)
+
+    def _fits(self) -> tuple[Callable[[KnowledgeSnapshot], object], ...]:
+        """Each path's catalog as it is fitted to its prompt (trim.fit), for the paths this
+        runner asks: a widened retry is sent only as all of them fit (within_budget)."""
+        from core.query import direct, intent, sparql
+
+        return (
+            intent.fitted_catalog,
+            *((direct.fitted_catalog,) if self.direct else ()),
+            *((sparql.fitted_vocabulary,) if self.translate is not None else ()),
+        )
 
     def later(
         self,
@@ -969,6 +998,52 @@ class QuestionRunner(TermLearning, NewestData):
 
             paths.append(Path("direct", shown(direct)))
         return paths
+
+
+def _retry_budget() -> int:
+    """The tokens a widened retry's prompts are fitted toward (replanning.py)."""
+    from core.query import trim
+    from core.query.replanning import RETRY_MARGIN_TOKENS
+
+    return trim.TARGET_TOKENS - RETRY_MARGIN_TOKENS
+
+
+def _ran(found: Answer) -> bool:
+    """Whether any path of `found` ran SQL (kept on the answer or on a fall-through)."""
+    return bool(found.sql) or any(f.sql for f in found.fallthrough)
+
+
+def _retry_missed(
+    first: Answer, retry: Answer, wider: linking.Linked, picked: int, left_out: int
+) -> Answer:
+    """A widened retry that did not answer either, said as such: which attempt failed and
+    why. A retry that ran nothing (refused before any SQL) does not replace a first
+    attempt whose SQL ran: that answer, its SQL and its reasons stand, the retry's after."""
+    said = {"most": wider.most, "status": retry.status, "left_out": left_out}
+    log.warning("linking.miss %s", json.dumps(said))
+    within = f"후보 {picked}개 중 한도 안에 드는 것만" if left_out else ""
+    if retry is first:
+        # Nothing new to send: the tables that fit are those it was asked with.
+        reason = (
+            f"넓힌 후보(테이블 {picked}개) 중 한도 안에 드는 것이 처음 물은 테이블과 같아 "
+            "다시 묻지 않았습니다."
+            if left_out
+            else f"넓힌 후보(테이블 {picked}개)가 처음 물은 테이블과 같아 다시 묻지 않았습니다."
+        )
+    else:
+        why = f": {retry.message.splitlines()[0]}" if retry.message else ""
+        tables = f"테이블 {len(wider.tables)}개" + (f", {within}" if within else "")
+        reason = f"넓힌 재시도({tables})도 답하지 못했습니다{why}"
+    missed = Fallthrough(engine="linking", kind="linking.miss", reason=reason)
+    if (
+        retry is not first
+        and retry.status != "needs_clarification"
+        and _ran(first)
+        and not _ran(retry)
+    ):
+        kept = [*first.fallthrough, *retry.fallthrough, missed]
+        return first.model_copy(update={"fallthrough": kept})
+    return retry.model_copy(update={"fallthrough": [*retry.fallthrough, missed]})
 
 
 def _stopped(question: Question, finished: dict[str, Any]) -> dict[str, Any]:

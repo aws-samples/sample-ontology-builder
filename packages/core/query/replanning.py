@@ -1,12 +1,43 @@
-"""Server-classified repairs: add missing knowledge, not an unchanged full retry."""
+"""Server-classified repairs: add missing knowledge, not an unchanged full retry.
 
-from dataclasses import dataclass
+A question its linked tables did not answer is linked wider once (question_runner) only
+when the failure says the tables shown lack something: a path said what it needs is not
+there (answerable false, the LINKED prompt's instruction for a missing field or
+resource), or the compiler named a table, column, metric or path it does not know. A
+failure of how the question was expressed over the tables it had (its SQL ran and the
+review doubted it, its figures came back empty, a model or engine error) is not a gap
+in the knowledge: the cascade has already read it again with the doubt and written it
+on the later paths (answer.py), so the first answer stands. The widened tables are kept
+within the budget (within_budget), the least relevant left out first.
+"""
+
+import json
+import logging
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
 from typing import Any
 
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.partitions import confirmed
 from core.query.alike_tables import _read
+from core.query.context import ContextTooLarge
 from core.query.evaluate import read_only_tables
+
+log = logging.getLogger(__name__)
+
+# Refusals saying the knowledge shown lacks what the question names (refusals.PLAN): the
+# compiler checks against the whole view, so the model named something it was not shown.
+MISSING = frozenset(
+    {"table.unknown", "column.unknown", "metric.unknown", "path.none", "across.unreachable"}
+)
+# A path saying it cannot answer from the tables it was shown (answer.py, _ran's kinds).
+SAID_MISSING = "not_answerable"
+# A path's SQL that ran and was doubted, or read nothing (answer.py's kinds), and review
+# refusals (refusals.REVIEW): the expression's failure, read again on the same tables.
+EXPRESSED = frozenset({"doubted", "empty", "picked_none", "constant_figure"})
+# What a widened retry's prompt is fitted toward: under trim.TARGET_TOKENS by room for
+# what it holds beside the catalog (the question, the conversation, examples, failures).
+RETRY_MARGIN_TOKENS = 10_000
 
 
 @dataclass(frozen=True)
@@ -14,6 +45,12 @@ class Repair:
     codes: tuple[str, ...] = ()
     tables: frozenset[str] = frozenset()
     terminal: bool = False
+    # Whether wider linking may mend it: a miss (MISSING, SAID_MISSING) or a structural
+    # repair naming the tables it needs (codes).
+    widen: bool = False
+    # Why it does not widen, when not terminal: "expressed" (a run doubted or empty),
+    # "failed" (no path said anything of the knowledge).
+    kept: str = ""
 
 
 def repair_for(snapshot: KnowledgeSnapshot, answer: Any) -> Repair:
@@ -60,13 +97,73 @@ def repair_for(snapshot: KnowledgeSnapshot, answer: Any) -> Repair:
     if "family.partial" in codes or "family.joins_differ" in codes:
         for table_id in tuple(needed):
             needed.update(families.get(table_id, ()))
-    return Repair(
-        codes=tuple(
-            sorted(
-                code
-                for code in codes
-                if code.startswith(("family.", "path.", "column.", "metric.", "scope.already"))
-            )
-        ),
-        tables=frozenset(needed & known),
+    structural = tuple(
+        sorted(
+            code
+            for code in codes
+            if code.startswith(("family.", "path.", "column.", "metric.", "scope.already"))
+        )
     )
+    missed = bool(codes & MISSING) or any(
+        failure.kind == SAID_MISSING for failure in answer.fallthrough
+    )
+    expressed = bool(codes & EXPRESSED) or any(code.startswith("review.") for code in codes)
+    widen = missed or bool(structural)
+    return Repair(
+        codes=structural,
+        tables=frozenset(needed & known),
+        widen=widen,
+        kept="" if widen else ("expressed" if expressed else "failed"),
+    )
+
+
+def within_budget(
+    snapshot: KnowledgeSnapshot,
+    first: Any,
+    wider: Any,
+    fits: Sequence[Callable[[KnowledgeSnapshot], object]],
+    budget: int,
+) -> tuple[Any, int] | None:
+    """`wider` (linking.Linked) cut to what each of `fits` (a path's fitted catalog) sends
+    within `budget` tokens: every table of `first` (what the question was sent before),
+    and of the tables it adds, the most relevant (wider.ranked, then the rest by id) as
+    many as fit, each with the tables joining it in (prompt_knowledge.needed_tables).
+    With how many of the added seeds were left out; None when not even `first`'s
+    tables fit."""
+    from core.query import linking
+    from core.query.prompt_knowledge import needed_tables
+
+    order = [t for t in wider.ranked if t in wider.tables]
+    added = [t for t in [*order, *sorted(wider.tables - set(order))] if t not in first.tables]
+
+    def taking(count: int) -> Any:
+        tables = needed_tables(snapshot, first.tables | set(added[:count]), wider.question)
+        return replace(wider, tables=frozenset(tables), budget=budget)
+
+    def fitted(candidate: Any) -> bool:
+        shown = linking.linked(snapshot, candidate)
+        try:
+            for fit in fits:
+                fit(shown)
+        except ContextTooLarge:
+            return False
+        return True
+
+    whole = taking(len(added))
+    if fitted(whole):
+        return whole, 0
+    low, high = 0, len(added) - 1  # the most added seeds that fit, if any
+    if not fitted(taking(0)):
+        said = {"first": len(first.tables), "wider": len(wider.tables), "budget": budget}
+        log.warning("linking.retry_over_budget %s", json.dumps(said))
+        return None
+    while low < high:
+        middle = (low + high + 1) // 2
+        if fitted(taking(middle)):
+            low = middle
+        else:
+            high = middle - 1
+    kept = taking(low)
+    said = {"tables": len(kept.tables), "of": len(wider.tables), "left_out": len(added) - low}
+    log.warning("linking.retry_trimmed %s", json.dumps(said))
+    return kept, len(added) - low
