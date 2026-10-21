@@ -20,7 +20,7 @@ from sqlglot.tokens import TokenType
 from core.analysis.athena import QueryFailed
 from core.knowledge.identifiers import binding_key
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
-from core.knowledge.sql import Inherited, TableRules, entity_rules, row_rules
+from core.knowledge.sql import Inherited, TableRules, entity_rules, row_rules, with_row_rules
 from core.query.sql_reads import Condition, Range, conditions_of, joins_of, ranges_of
 
 # Statements that change something, wherever they appear in the tree.
@@ -764,10 +764,12 @@ def _rules_seen(whole: KnowledgeSnapshot, seen: dict[str, TableKnowledge]) -> di
         return replace(i, hidden=not read)
 
     found = {}
+    # Every table's rules over one entity graph, not one graph a table.
+    ruled = with_row_rules(whole)
     for table in whole.tables:
         if table.id not in seen:
             continue
-        rules = row_rules(whole, table)
+        rules = row_rules(ruled, table)
         own = tuple((c, not shows(table.id, c.name)) for c, _ in rules.own)
         inherited = tuple(marked(i) for i in rules.inherited)
         found[table.id] = TableRules(own, inherited)
