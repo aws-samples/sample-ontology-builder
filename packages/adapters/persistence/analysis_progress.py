@@ -134,5 +134,8 @@ class DynamoProgressRepository:
             & Key("SK").begins_with(self._key(project_id, run_id, "STEP#")["SK"]),
             ConsistentRead=True,
         )
-        found = {s.phase: s for s in map(AnalysisStepProgress.model_validate, page["Items"])}
+        # A step of a phase this release does not know (a later release's) is not shown,
+        # never a failed read.
+        known = [item for item in page["Items"] if item.get("phase") in PHASES]
+        found = {s.phase: s for s in map(AnalysisStepProgress.model_validate, known)}
         return [found[phase] for phase in PHASES if phase in found]

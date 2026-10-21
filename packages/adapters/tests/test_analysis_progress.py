@@ -118,3 +118,30 @@ def test_an_observation_failure_does_not_fail_or_repeat_a_query():
         answer = report.query(lambda sql: called.append(sql) or QueryResult([], [], 0))("SELECT 1")
     assert answer.rows == []
     assert called == ["SELECT 1"]
+
+
+def test_a_phase_not_yet_written_is_not_written_and_one_not_known_is_not_read(progress):
+    # scope_coverage (2026-10-21) is read by this release and written from the next: a
+    # release before it fails reading a step of a phase it does not know.
+    from application.analysis.progress import UNWRITTEN
+
+    report = Reporter(progress, "p", "r")
+    with report.phase("definition_pairs"):
+        pass
+    with report.phase("scope_coverage"):
+        report.query(lambda sql: QueryResult([], [], 0))("SELECT 1")
+    assert "scope_coverage" in UNWRITTEN
+    assert [s.phase for s in progress.steps("p", "r")] == ["definition_pairs"]
+    if isinstance(progress, DynamoProgressRepository):
+        # A later release's phase: not shown, never a failed read.
+        progress._table.put_item(
+            Item={
+                **progress._key("p", "r", "STEP#later"),
+                "phase": "later",
+                "unit": "queries",
+                "state": "running",
+                "revision": 1,
+                "updated_at": "2026-10-21T00:00:00+00:00",
+            }
+        )
+        assert [s.phase for s in progress.steps("p", "r")] == ["definition_pairs"]

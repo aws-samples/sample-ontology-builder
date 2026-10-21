@@ -35,6 +35,7 @@ Phase = Literal[
     "row_identities",
     "verify_changes",
     "definition_pairs",
+    "scope_coverage",
     "publish",
 ]
 PHASES: tuple[Phase, ...] = (
@@ -52,8 +53,13 @@ PHASES: tuple[Phase, ...] = (
     "row_identities",
     "verify_changes",
     "definition_pairs",
+    "scope_coverage",
     "publish",
 )
+# Phases this release reads and does not yet write: a release before it fails reading a
+# step of a phase it does not know (its AnalysisStepProgress.phase). Written from the
+# release after this one is deployed (2026-10-21: scope_coverage); emptied then.
+UNWRITTEN: frozenset[Phase] = frozenset({"scope_coverage"})
 Unit = Literal["tables", "queries", "version"]
 UnitState = Literal["running", "failed", "completed"]
 State = Literal["running", "waiting", "completed", "failed"]
@@ -162,7 +168,7 @@ class Reporter:
         self.current: Phase = "assemble"
 
     def _call(self, method: str, *args: object) -> None:
-        if self.repo is not None:
+        if self.repo is not None and args[0] not in UNWRITTEN:
             try:
                 getattr(self.repo, method)(self.project_id, self.run_id, *args)
             except Exception:

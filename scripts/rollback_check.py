@@ -1403,6 +1403,7 @@ def _write() -> dict[str, Any]:
     from project_graph_rollback_fixture import write as write_project_graph
 
     return {
+        "analysis_progress": _analysis_progress(),
         "evaluation_improvements": write_improvements(TABLE, artifacts, AT),
         "evaluation_cases": write_cases(TABLE, artifacts, AT),
         "project_graph": write_project_graph(TABLE, BUCKET, AT, artifacts),
@@ -1418,6 +1419,20 @@ def _write() -> dict[str, Any]:
         "evaluation": evaluation,
         "plan": {"columns": planned.columns, "note_codes": [n.code for n in planned.notes]},
     }
+
+
+def _analysis_progress() -> list[str]:
+    """Every phase's step as a run's Reporter writes it (those it does not yet write left
+    out: progress.UNWRITTEN), a query of each recorded: the phases written."""
+    from adapters.persistence.analysis_progress import DynamoProgressRepository
+    from application.analysis.progress import PHASES, UNWRITTEN, Reporter
+
+    report = Reporter(DynamoProgressRepository(TABLE), PROJECT, RUN)
+    for phase in PHASES:
+        report.begin(phase)
+        report.record(phase, "SELECT 1", "completed")
+        report.finish(phase)
+    return [p for p in PHASES if p not in UNWRITTEN]
 
 
 def _expansion_fixture() -> dict[str, Any]:
@@ -2891,6 +2906,15 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         lost = _lost(json.dumps(linked["relationships"][0]), found[0])
         return f"{len(found)} relationships{lost}"
 
+    def analysis_progress() -> str:
+        from adapters.persistence.analysis_progress import DynamoProgressRepository
+
+        steps = DynamoProgressRepository(TABLE).steps(PROJECT, RUN)
+        read = [s.phase for s in steps]
+        missing = sorted(set(written["analysis_progress"]) - set(read))
+        assert not missing, f"steps not read: {missing}"
+        return f"{len(read)} steps"
+
     def interpretation() -> str:
         run = DynamoAnalysisRepository(TABLE).get(PROJECT, RUN)
         assert run is not None
@@ -3082,6 +3106,11 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ("table profile", table_profile),
         ("relationships", relationships),
         ("interpretation", interpretation),
+        *(
+            [("analysis progress steps", analysis_progress)]
+            if written.get("analysis_progress")
+            else []
+        ),
         ("newest.json", newest),
         *(
             [("scoped identifier candidate", identifier_snapshot)]
