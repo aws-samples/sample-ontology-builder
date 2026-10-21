@@ -211,3 +211,25 @@ def test_one_column_joined_to_several_parents_keeps_the_declared_or_named_and_no
     ]
     one_parent_per_column(rels, [], frozenset({"id"}))
     assert {(r.status, r.why) for r in rels} == {("shared_domain", PARENTS_ALIKE)}
+
+
+def test_a_schema_the_comment_names_beats_a_table_of_the_bare_name():
+    """Purchasing.Vendor names purchasing_vendor, the orders' vendors, not a vendor table
+    beside it of other entities (whose ids the orders do not hold: a wrong pick joins
+    nothing)."""
+    db = entities(vendor_table="purchasing_vendor", order_column="supplier_ref")
+    db.execute(
+        "CREATE TABLE tpch.vendor AS SELECT CAST(i AS INTEGER) AS business_entity_id, "
+        "'other ' || i AS name FROM range(1001, 1101) t(i)"
+    )
+    comment = "Foreign key to Purchasing.Vendor.BusinessEntityID."
+    result, provided = linked(db, {("purchase_order_header", "supplier_ref"): comment})
+    assert [r.parent_table for r in provided] == ["tpch.purchasing_vendor"]
+    assert of_order(result, "supplier_ref") == [
+        ("join", "purchasing_vendor", "business_entity_id", [], 1.0)
+    ]
+    # Unqualified, the bare name is the table named.
+    result, provided = linked(
+        db, {("purchase_order_header", "supplier_ref"): "Foreign key to Vendor.BusinessEntityID."}
+    )
+    assert [r.parent_table for r in provided] == ["tpch.vendor"]
