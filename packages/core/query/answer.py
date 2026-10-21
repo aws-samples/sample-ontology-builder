@@ -1919,11 +1919,13 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     if given.status == "answered" and empty is not None:
         said = [empty.text]
         relative = next((n for n in notes if n.code == "period.relative"), None)
-        counted = (
-            _to_the_data(question, snapshot, options, given, empty, relative)
-            if to_the_data and relative is not None and empty.code == "period.no_data"
-            else None
-        )
+        counted = None
+        if to_the_data and empty.code == "period.no_data":
+            counted = (
+                _to_the_data(question, snapshot, options, given, empty, relative)
+                if relative is not None and given.engine == "queryspec"
+                else _sql_to_the_data(snapshot, options, given, empty)
+            )
         if counted is not None:
             notes.append(counted)
             said.append(counted.text)
@@ -1931,46 +1933,123 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     return given.model_copy(update=update)
 
 
-def _read_cover(snapshot: KnowledgeSnapshot, given: Answer) -> list[Note]:
-    """What a path's SQL (its read: the conditions it put on each table) says of the
-    data's cover: a date range on a table's time column wholly before its first day or
-    after its newest (period.no_data_before, period.no_data). One note at most."""
-    from datetime import timedelta
+@dataclass(frozen=True)
+class _ReadRange:
+    """A plain date range a path's SQL put on a table's time column (its read)."""
 
-    from core.knowledge.sql import coverage, table_cover
+    table: str
+    column: str
+    start: date
+    end: date
+    # The literals the SQL compares the column with, as written.
+    low: str
+    high: str
+
+
+def _read_ranges(snapshot: KnowledgeSnapshot, given: Answer) -> list[_ReadRange]:
+    """The date ranges of the read on a time column of a table the knowledge has: a
+    lower and an upper bound, each one literal."""
+    from datetime import timedelta
 
     if given.read is None:
         return []
-    ranges: dict[tuple[str, str], list[date | None]] = {}
+    bounds: dict[tuple[str, str], dict[str, tuple[date, str]]] = {}
     for f in given.read.filters:
-        if f.op not in (">=", ">", "<", "<=") or not f.values:
+        if f.op not in (">=", ">", "<", "<=") or len(f.values) != 1:
             continue
+        literal = str(f.values[0])
         try:
-            day = date.fromisoformat(str(f.values[0])[:10])
+            day = date.fromisoformat(literal[:10])
         except ValueError:
             continue
-        at = ranges.setdefault((f.table, f.column), [None, None])
+        side = bounds.setdefault((f.table, f.column), {})
         if f.op in (">=", ">"):
-            at[0] = day
+            side["low"] = (day, literal)
         else:
             # "< next midnight" holds the day before; "<= day" holds the day.
-            whole = f.op == "<" and str(f.values[0])[10:].strip(" T0:.") == ""
-            at[1] = day - timedelta(days=1) if whole else day
+            whole = f.op == "<" and literal[10:].strip(" T0:.") == ""
+            side["high"] = (day - timedelta(days=1) if whole else day, literal)
     tables = {t.id: t for t in snapshot.tables}
-    for (table_id, column), (start, end) in ranges.items():
+    found = []
+    for (table_id, column), side in bounds.items():
         table = tables.get(table_id)
-        if table is None or start is None or end is None:
+        if table is None or "low" not in side or "high" not in side:
             continue
         timed = {c.name for c in table.columns if c.role == "time"} | set(
             table.temporal_partition_keys
         )
-        if column not in timed:
-            continue
-        since, until = table_cover(table)
-        covered = coverage(start, end, until, since)
+        if column in timed:
+            (start, low), (end, high) = side["low"], side["high"]
+            found.append(_ReadRange(table_id, column, start, end, low, high))
+    return found
+
+
+def _read_cover(snapshot: KnowledgeSnapshot, given: Answer) -> list[Note]:
+    """What a path's SQL (its read: the conditions it put on each table) says of the
+    data's cover: a date range on a table's time column wholly before its first day or
+    after its newest (period.no_data_before, period.no_data). One note at most."""
+    from core.knowledge.sql import coverage, table_cover
+
+    tables = {t.id: t for t in snapshot.tables}
+    for r in _read_ranges(snapshot, given):
+        since, until = table_cover(tables[r.table])
+        covered = coverage(r.start, r.end, until, since)
         if covered is not None and covered[0] in _NO_DATA:
             return [note(covered[0], **covered[1])]
     return []
+
+
+def _sql_to_the_data(
+    snapshot: KnowledgeSnapshot, options: dict[str, Any], given: Answer, empty: Note
+) -> Note | None:
+    """A later path's SQL run once more with its date range moved to end at the data's
+    newest day (the same length), its literals alone rewritten: one figure (a row), said
+    as such; else nothing. Only a plain range (two literals the SQL holds once each) on
+    a time column whose newest day is measured."""
+
+    from datetime import timedelta
+
+    from core.knowledge.sql import table_cover
+
+    run_sql = options.get("run_sql")
+    if run_sql is None or given.engine == "queryspec":
+        return None
+    newest = date.fromisoformat(str(empty.params["newest"]))
+    tables = {t.id: t for t in snapshot.tables}
+    for r in _read_ranges(snapshot, given):
+        if table_cover(tables[r.table])[1] != newest or r.end <= newest:
+            continue
+        quoted = [f"'{r.low}'", f"'{r.high}'"]
+        if any(given.sql.count(q) != 1 for q in quoted) or r.low == r.high:
+            continue
+        back = r.end - newest
+
+        def moved(literal: str, back: timedelta = back) -> str:
+            day = date.fromisoformat(literal[:10]) - back
+            return f"'{day.isoformat()}{literal[10:]}'"
+
+        sql = given.sql.replace(quoted[0], moved(r.low)).replace(quoted[1], moved(r.high))
+        try:
+            found = run_sql(r.table, sql)
+        except Exception:
+            log.exception("answer.data_clock_unread")
+            return None
+        if len(found.rows) != 1:
+            return None
+        figure = ", ".join(
+            f"{c} {v}" for c, v in zip(given.columns, found.rows[0], strict=False) if v is not None
+        )
+        if not figure:
+            return None
+        return note(
+            "period.data_clock",
+            newest=str(newest),
+            asked=note("text", text="같은 길이의 기간"),
+            start=str(r.start - back),
+            end=str(newest),
+            figure=figure,
+        )
+    return None
 
 
 def _to_the_data(
