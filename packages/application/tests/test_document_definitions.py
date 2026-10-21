@@ -1,0 +1,239 @@
+"""A published document's definitions become term candidates with their citations; one
+conflicting with a metric becomes one decision card, read by questions while undecided
+(application/knowledge/document_definitions.py). Two synthetic documents."""
+
+import json
+from datetime import UTC, datetime
+
+import pytest
+
+from application.artifacts import InMemoryArtifactStore
+from application.knowledge.document_definitions import CLASS, CONTEXT, pending
+from application.knowledge.expansion_intake import ExpansionIntake
+from application.knowledge.expansion_registry import ExpansionRegistry
+from application.knowledge.expansion_store import InMemoryExpansionRepository
+from application.knowledge.identifier_store import InMemoryIdentifierRepository
+from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
+from core.analysis.interpret import Filter
+from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
+from core.knowledge.model import (
+    ColumnKnowledge,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    TableKnowledge,
+)
+
+NOW = datetime(2026, 10, 21, tzinfo=UTC)
+PROJECT = "p"
+ACTIVE = MetricKnowledge(
+    id="shop.vendor.active_vendors",
+    name="active_vendors",
+    label="Active vendors",
+    table="shop.vendor",
+    aggregation="count_distinct",
+    target_column="vendor_id",
+    filters=[Filter(column="active_flag", op="=", value="Y")],
+    time_column=None,
+)
+AMOUNT = MetricKnowledge(
+    id="shop.purchase.purchase_amount",
+    name="purchase_amount",
+    label="Purchase amount",
+    table="shop.purchase",
+    aggregation="sum",
+    target_column="subtotal",
+    time_column=None,
+)
+POLICY = "A vendor with at least one approved purchase order in the last 90 days"
+CONTRACT = "A vendor whose supply contract is in force"
+
+
+def knowledge_snapshot() -> KnowledgeSnapshot:
+    def table(name, *columns):
+        return TableKnowledge(
+            id=f"shop.{name}",
+            database="shop",
+            name=name,
+            source_id="s",
+            columns=[ColumnKnowledge(name=c, type="string") for c in columns],
+        )
+
+    return KnowledgeSnapshot(
+        project_id=PROJECT,
+        version=1,
+        created_at=NOW,
+        analysis_runs=[],
+        tables=[table("vendor", "vendor_id", "active_flag"), table("purchase", "subtotal")],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[ACTIVE, AMOUNT],
+    )
+
+
+def document(id_: str, name: str) -> Document:
+    return Document(
+        id=id_,
+        project_id=PROJECT,
+        name=name,
+        media_type="application/pdf",
+        uploaded_by="alice",
+        uploaded_at=NOW,
+        status="analyzed",
+        analysis_version=1,
+        sha256=id_ * 8,
+    )
+
+
+def analysis(id_: str, *said: tuple[str, str, str]) -> DocumentAnalysis:
+    return DocumentAnalysis(
+        project_id=PROJECT,
+        document_id=id_,
+        version=1,
+        created_at=NOW,
+        model="synthetic",
+        prompt_version="1",
+        knowledge_version=1,
+        statements=[
+            DocumentStatement(
+                id=f"s{i}",
+                kind=kind,
+                term=term,
+                text=text,
+                evidence=Evidence(segment=i, quote=text, start=0, end=len(text)),
+            )
+            for i, (kind, term, text) in enumerate(said)
+        ],
+    )
+
+
+@pytest.fixture
+def intake():
+    artifacts = InMemoryArtifactStore()
+    knowledge = InMemoryKnowledgeRepository()
+    publish_version(
+        artifacts,
+        knowledge,
+        knowledge_snapshot(),
+        origin="test",
+        applied="automatic",
+        replaces=None,
+    )
+    registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
+    return ExpansionIntake(
+        registry, identifiers=InMemoryIdentifierRepository(), knowledge=knowledge
+    )
+
+
+POLICY_DOC = document("doc-policy", "Purchasing policy.pdf")
+POLICY_READ = analysis(
+    "doc-policy",
+    ("definition", "Active vendor", POLICY),
+    ("definition", "Active vendor", POLICY),  # said twice: one definition, two citations
+    ("metric", "Purchase amount", "The subtotal of an order, before tax"),
+)
+BANDS_DOC = document("doc-bands", "Approval bands.pdf")
+BANDS_READ = analysis(
+    "doc-bands",
+    ("rule", "", "Orders over 5,000 need a director's approval"),
+    ("definition", "Approval band", "The amount range a role may approve"),
+    ("definition", "active  Vendor", CONTRACT),  # the same word, written otherwise
+)
+
+
+def classes(registry: ExpansionRegistry) -> dict[str, str]:
+    found = {}
+    for case in registry.cases(PROJECT, limit=100)[0]:
+        row = registry.records.get(PROJECT, CLASS + case.id)
+        found[case.target] = row.data["disposition"] if row else "none"
+    return found
+
+
+def test_definitions_become_candidates_and_one_conflict_one_card_with_both_documents(intake):
+    registry = intake.registry
+    first = intake.document(POLICY_DOC, POLICY_READ)
+    second = intake.document(BANDS_DOC, BANDS_READ)
+    assert len(first) == 2 and len(second) == 2  # each distinct definition, once
+    # One case per word: the two documents' "active vendor" are alternatives of one.
+    assert classes(registry) == {
+        "active vendor": "decision",
+        "purchase amount": "source",
+        "approval band": "source",
+    }
+    contexts = registry.records.page(PROJECT, CONTEXT)[0]
+    cards = [row for row in contexts if "definition" in row.data]
+    assert [row.data["definition"]["word"] for row in cards] == ["Active vendor"]
+    held = [d for row in cards for d in row.data["definition"]["alternatives"]]
+    assert {(d["document_id"], d["meaning"]) for d in held} == {
+        ("doc-policy", POLICY),
+        ("doc-bands", CONTRACT),
+    }
+    policy = next(d for d in held if d["document_id"] == "doc-policy")
+    assert policy["metrics"] == [ACTIVE.id]
+    assert policy["citations"] == [
+        "document:doc-policy#analysis-1/segment-0",
+        "document:doc-policy#analysis-1/segment-1",
+    ]
+    need = cards[0].data["need"]
+    assert POLICY in need["reason"] and "active_flag = Y" in need["reason"]
+    assert cards[0].data["disposition"] == "decision"
+    # The candidate keeps the document's citations as its evidence.
+    candidate = registry.candidate(PROJECT, policy["candidate_id"])
+    [support] = registry.supports(PROJECT, candidate.id)[0]
+    references = json.loads(registry.artifacts.get_json(support.references_key))
+    assert references == policy["citations"]
+    # Questions read both while undecided.
+    assert {d.meaning for d in pending(registry.records, PROJECT)} == {POLICY, CONTRACT}
+
+
+def test_the_same_word_from_two_documents_is_one_card(intake):
+    intake.document(POLICY_DOC, POLICY_READ)
+    intake.document(BANDS_DOC, BANDS_READ)
+    cards = [
+        row for row in intake.registry.records.page(PROJECT, CONTEXT)[0] if "definition" in row.data
+    ]
+    assert len(cards) == 1
+    assert len(cards[0].data["definition"]["alternatives"]) == 2
+
+
+def test_an_unchanged_reanalysis_writes_no_new_candidate_or_card(intake):
+    registry = intake.registry
+    ids = intake.document(POLICY_DOC, POLICY_READ)
+    [card] = [r for r in registry.records.page(PROJECT, CONTEXT)[0] if "definition" in r.data]
+    again = POLICY_READ.model_copy(update={"version": 2})
+    assert intake.document(POLICY_DOC.model_copy(update={"analysis_version": 2}), again) == ids
+    [after] = [r for r in registry.records.page(PROJECT, CONTEXT)[0] if "definition" in r.data]
+    # The same decision (its premise unchanged), cited at the analysis now published.
+    assert after.data["decision_key"] == card.data["decision_key"]
+    [cited] = after.data["definition"]["alternatives"]
+    assert all("#analysis-2/" in c for c in cited["citations"])
+    assert len(registry.records.page(PROJECT, "CANDIDATE#")[0]) == 2
+
+
+def test_a_decided_or_deleted_definition_is_no_longer_pending(intake):
+    from application.knowledge.expansion_models import Candidate
+
+    registry = intake.registry
+    intake.document(POLICY_DOC, POLICY_READ)
+    intake.document(BANDS_DOC, BANDS_READ)
+    gone = {"doc-bands"}
+    assert [
+        d.document_id
+        for d in pending(registry.records, PROJECT, usable=lambda _p, d: d not in gone)
+    ] == ["doc-policy"]
+    [held] = pending(registry.records, PROJECT, usable=lambda _p, d: d == "doc-policy")
+    row = registry.records.get(PROJECT, "CANDIDATE#" + held.candidate_id)
+    rejected = Candidate.model_validate(row.data).model_copy(update={"status": "rejected"})
+    registry.records.transact(
+        PROJECT, {row.key: row.revision}, {row.key: rejected.model_dump(mode="json")}
+    )
+    assert [d.document_id for d in pending(registry.records, PROJECT)] == ["doc-bands"]
+
+
+def test_a_document_only_project_registers_source_candidates_and_no_card():
+    registry = ExpansionRegistry(InMemoryExpansionRepository(), InMemoryArtifactStore())
+    ids = ExpansionIntake(registry).document(POLICY_DOC, POLICY_READ)
+    assert len(ids) == 2
+    assert set(classes(registry).values()) == {"source"}
+    assert [r for r in registry.records.page(PROJECT, CONTEXT)[0]] == []
+    assert pending(registry.records, PROJECT) == []

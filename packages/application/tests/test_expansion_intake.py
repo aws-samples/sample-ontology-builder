@@ -4,6 +4,7 @@ from application.artifacts import InMemoryArtifactStore
 from application.knowledge.expansion_intake import ExpansionIntake
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import InMemoryExpansionRepository
+from application.knowledge.registration_review import classification
 from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
 
 
@@ -41,12 +42,16 @@ def test_document_replay_keeps_one_publication_observation_without_creating_appr
     registry = ExpansionRegistry(InMemoryExpansionRepository(), InMemoryArtifactStore())
     intake = ExpansionIntake(registry)
     first = intake.document(document, analysis)
-    assert first == []
-    assert intake.document(document, analysis) == []
-    assert registry.cases("project")[0] == []
-    assert registry.records.page("project", "CANDIDATE#")[0] == []
+    # Its one definition, said 300 times: one source candidate, no review task.
+    assert len(first) == 1
+    assert intake.document(document, analysis) == first
+    [case] = registry.cases("project")[0]
+    assert classification(registry, "project", case) == "source"
+    assert len(registry.records.page("project", "CANDIDATE#")[0]) == 1
     observations, following = registry.records.page("project", "OBSERVATION#")
-    assert len(observations) == 1 and following is None
+    # The publication's receipt, and its definition's.
+    assert len(observations) == 2 and following is None
+    observations = [o for o in observations if o.data["observation"]["kind"] == "source_knowledge"]
     import json
 
     payload = json.loads(

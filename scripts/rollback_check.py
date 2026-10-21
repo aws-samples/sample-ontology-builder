@@ -1410,6 +1410,7 @@ def _write() -> dict[str, Any]:
         "evaluation_cases": write_cases(TABLE, artifacts, AT),
         "project_graph": write_project_graph(TABLE, BUCKET, AT, artifacts),
         "expansion": _expansion_fixture(),
+        "document_definitions": _document_definition_fixture(),
         "identifiers": identifiers,
         "first_scoped": _first_scoped_fixture(),
         "source_checks": source_checks,
@@ -1477,6 +1478,99 @@ def _expansion_fixture() -> dict[str, Any]:
         "changes": decision.changesets,
         "candidate": candidate.id,
         "review_basis": candidate.review_basis,
+    }
+
+
+def _document_definition_fixture() -> dict[str, Any]:
+    """A document's definitions as they publish (2026-10-21, document_definitions.register):
+    one of a word a metric defines otherwise (its term candidate, its case classified a
+    decision, the card's context with the definition beside its need), one of no metric's
+    word (a source candidate, classified so)."""
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.expansion_store import DynamoExpansionRepository
+    from application.knowledge.document_definitions import register
+    from application.knowledge.expansion_registry import ExpansionRegistry
+    from core.analysis.interpret import Filter
+    from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
+    from core.knowledge.model import (
+        ColumnKnowledge,
+        KnowledgeSnapshot,
+        MetricKnowledge,
+        TableKnowledge,
+    )
+
+    project = PROJECT + "-definitions"
+    registry = ExpansionRegistry(DynamoExpansionRepository(TABLE), S3ArtifactStore(BUCKET))
+    known = KnowledgeSnapshot(
+        project_id=project,
+        version=1,
+        created_at=AT,
+        analysis_runs=[],
+        tables=[
+            TableKnowledge(
+                id="shop.vendor",
+                source_id=SOURCE,
+                database="shop",
+                name="vendor",
+                columns=[
+                    ColumnKnowledge(name="vendor_id", type="string"),
+                    ColumnKnowledge(name="active_flag", type="string"),
+                ],
+            )
+        ],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[
+            MetricKnowledge(
+                id="shop.vendor.active_vendors",
+                name="active_vendors",
+                label="Active vendors",
+                table="shop.vendor",
+                aggregation="count_distinct",
+                target_column="vendor_id",
+                filters=[Filter(column="active_flag", op="=", value="Y")],
+                time_column=None,
+            )
+        ],
+    )
+    said = [
+        ("Active vendor", "A vendor with an approved purchase order in the last 90 days"),
+        ("Approval band", "The amount range a role may approve"),
+    ]
+    document = Document(
+        id="document-definitions",
+        project_id=project,
+        name="Purchasing policy.pdf",
+        media_type="application/pdf",
+        uploaded_by=USER,
+        uploaded_at=AT,
+        status="analyzed",
+        analysis_version=1,
+    )
+    analysis = DocumentAnalysis(
+        project_id=project,
+        document_id=document.id,
+        version=1,
+        created_at=AT,
+        model="rollback",
+        prompt_version="1",
+        statements=[
+            DocumentStatement(
+                id=f"s{i}",
+                kind="definition",
+                term=term,
+                text=text,
+                evidence=Evidence(segment=i, quote=text, start=0, end=len(text)),
+            )
+            for i, (term, text) in enumerate(said)
+        ],
+    )
+    conflict, plain = register(registry, document, analysis, known)
+    return {
+        "project": project,
+        "decision": [conflict, registry.candidate(project, conflict).case_id],
+        "source": [plain, registry.candidate(project, plain).case_id],
     }
 
 
@@ -3029,6 +3123,39 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
             assert read.model_dump().get("review_basis") == data["review_basis"]
         return "prepared review drafts are not exposed as legacy pending changes"
 
+    def document_definitions() -> str:
+        from adapters.persistence.artifacts import S3ArtifactStore
+        from adapters.persistence.expansion_store import DynamoExpansionRepository
+        from application.knowledge.expansion_models import Candidate, ReviewCase
+        from application.knowledge.expansion_registry import ExpansionRegistry
+        from core.knowledge.registration import DecisionNeed
+
+        data = written["document_definitions"]
+        project = data["project"]
+        repo = DynamoExpansionRepository(TABLE)
+        for candidate_id, case_id in (data["decision"], data["source"]):
+            row = repo.get(project, "CANDIDATE#" + candidate_id)
+            assert row is not None and Candidate.model_validate(row.data).status == "open"
+            case = repo.get(project, "CASE#" + case_id)
+            assert case is not None and ReviewCase.model_validate(case.data).state == "open"
+        context = repo.get(project, "DECISION_CONTEXT#" + data["decision"][1])
+        assert context is not None and context.data["disposition"] == "decision"
+        need = DecisionNeed.model_validate(context.data["need"])
+        assert need.affected and len(need.alternatives) >= 2
+        assert repo.get(project, "DECISION_CONTEXT#" + data["source"][1]) is None
+        try:
+            from application.knowledge.registration_review import classification
+        except ModuleNotFoundError:
+            return "candidates, cases and the card's need read; no registry classes there"
+        registry = ExpansionRegistry(repo, S3ArtifactStore(BUCKET))
+        classes = [
+            classification(registry, project, registry.review(project, case_id))
+            for _, case_id in (data["decision"], data["source"])
+        ]
+        # The conflict stays a decision, the plain definition out of the review list.
+        assert classes == ["decision", "source"], classes
+        return "conflict a decision with its need, plain definition a source candidate"
+
     def improvement_review() -> str:
         from evaluation_improvement_rollback_fixture import read
 
@@ -3080,6 +3207,11 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         *(
             [("private review drafts stay private", private_review)]
             if written.get("expansion")
+            else []
+        ),
+        *(
+            [("document definitions: candidates and card", document_definitions)]
+            if written.get("document_definitions")
             else []
         ),
         ("verified query", verified_query),

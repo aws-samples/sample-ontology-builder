@@ -26,6 +26,8 @@ from application.analysis.analysis import QueryFactory, ScopedQuery
 from application.analysis.deadlines import Overdue, question
 from application.documents.collection_store import VisibleDocuments
 from application.documents.source_knowledge import usable_claim_documents
+from application.knowledge.document_definitions import pending as pending_definitions
+from application.knowledge.document_definitions import usable_documents
 from application.questions.evidence import with_evidence
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import Question
@@ -44,6 +46,8 @@ def deployed_runner(
     member's held to their session policy (None: the firewall's alone). `start_part`: how
     a part of a split question is started as a run of its own."""
     artifacts = S3ArtifactStore(settings.artifact_bucket)
+    expansion = DynamoExpansionReader(settings.table_name)
+    documents = DynamoDocumentRepository(settings.table_name)
     return QuestionRunner(
         # Read as the API reads it: a question past its deadline is not answered.
         questions=Overdue(
@@ -64,6 +68,9 @@ def deployed_runner(
             else None
         ),
         verified=DynamoVerifiedRepository(settings.table_name),
+        definitions=partial(
+            pending_definitions, expansion, usable=usable_documents(documents, expansion)
+        ),
         spec_engine=settings.spec_engine,
         split_questions=settings.split_questions,
         start_part=start_part,
@@ -73,10 +80,10 @@ def deployed_runner(
             graph_evidence(
                 settings.graph_reader_function_name,
                 VisibleDocuments(
-                    DynamoDocumentRepository(settings.table_name),
+                    documents,
                     DynamoCollectionReader(settings.table_name),
                 ),
-                claims=partial(usable_claim_documents, DynamoExpansionReader(settings.table_name)),
+                claims=partial(usable_claim_documents, expansion),
             )
             if settings.graph_reader_function_name
             else None

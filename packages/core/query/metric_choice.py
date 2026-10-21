@@ -90,7 +90,7 @@ def _word(collision: NameCollision, members: list[MetricKnowledge]) -> str:
     return collision.word
 
 
-def _conditions(snapshot: KnowledgeSnapshot, m: MetricKnowledge) -> str:
+def metric_conditions(snapshot: KnowledgeSnapshot, m: MetricKnowledge) -> str:
     def value(v: str | list[str]) -> str:
         return ", ".join(v) if isinstance(v, list) else v
 
@@ -99,9 +99,9 @@ def _conditions(snapshot: KnowledgeSnapshot, m: MetricKnowledge) -> str:
     )
 
 
-def _option(snapshot: KnowledgeSnapshot, word: str, m: MetricKnowledge) -> Option:
+def metric_option(snapshot: KnowledgeSnapshot, word: str, m: MetricKnowledge) -> Option:
     where = table_label(snapshot, m.table)
-    conditions = _conditions(snapshot, m)
+    conditions = metric_conditions(snapshot, m)
     label = f"{m.label} ({where})"
     refers = [
         TermRef(
@@ -125,7 +125,7 @@ def _ask(
     snapshot: KnowledgeSnapshot, collision: NameCollision, members: list[MetricKnowledge]
 ) -> Clarification:
     word = _word(collision, members)
-    options = [_option(snapshot, word, m) for m in members]
+    options = [metric_option(snapshot, word, m) for m in members]
     return Clarification(
         kind="choice",
         term=word,
