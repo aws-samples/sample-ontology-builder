@@ -80,9 +80,13 @@ class StatedPeriod:
     said: str  # the question's words for it, as the intent named its kind ("어제")
     start: date
     end: date
+    # The date column its days are on ("database.table.column"), when the QuerySpec path
+    # chose one: a later path holds that column to them, not another date (2026-10-22).
+    column: str = ""
 
     def payload(self) -> dict[str, str]:
-        return {"said": self.said, "start": self.start.isoformat(), "end": self.end.isoformat()}
+        said = {"said": self.said, "start": self.start.isoformat(), "end": self.end.isoformat()}
+        return said | ({"column": self.column} if self.column else {})
 
 
 def stated_periods(notes: Iterable[Note]) -> tuple[StatedPeriod, ...]:

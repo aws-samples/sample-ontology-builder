@@ -141,6 +141,7 @@ export default {
     lacks: '{{other}}에{{later}} 행이 없는 {{subject}}만 셌습니다.',
   },
   period: {
+    recent_default: "기간 길이 없이 '최근'이라고 해서 최근 {{days}}일로 읽었습니다.",
     range: '{{start}}~{{end}} 기준입니다.',
     relative: '{{asked}}({{start}}~{{end}}) 기준입니다.',
     covered_until: '데이터가 {{newest}}까지만 있어 {{start}}~{{newest}}의 값입니다.',

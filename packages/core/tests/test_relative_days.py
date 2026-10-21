@@ -472,3 +472,85 @@ def test_a_month_by_name_with_a_stale_hint_says_the_part_held_on_the_measured_da
     assert found.spec.period == Period(start=D(2026, 7, 1), end=D(2026, 7, 31))
     covered = [n.text for n in found.notes if n.code == "period.covered_until"]
     assert covered == ["데이터가 2026-07-29까지만 있어 2026-07-01~2026-07-29의 값입니다."]
+
+
+ON_PAID = Period(
+    start=D(2026, 7, 1),
+    end=D(2026, 7, 15),
+    quote="2026년 7월 1일~15일",
+    column={"table": "dw.sales", "column": "payment_time"},
+)
+
+
+def _held_on(column: str):
+    """A later path whose SQL holds `column` to the period's days."""
+    told: list = []
+
+    def later(text, snapshot, periods):
+        told.append(periods)
+        return PathAnswer(
+            status="answered",
+            sql=(
+                f"SELECT country_cd, SUM(amt) FROM dw.sales WHERE {column} >= '2026-07-01' "
+                f"AND {column} < '2026-07-16' GROUP BY 1"
+            ),
+            columns=["국가", "매출"],
+            rows=[["KR", "10"]],
+        )
+
+    return later, told
+
+
+def test_a_later_path_holds_the_period_on_the_column_the_question_s_spec_stated():
+    """The spec stated its period on the payment time; a later path holding the partition
+    day to those days instead passes to the next, which holds the column it was told;
+    the answer says the column its SQL read (2026-10-22: Ontop's due date against an
+    explanation of order dates, 51 vendors for 52)."""
+    wrong, told_wrong = _held_on("base_dt")
+    right, told_right = _held_on("payment_time")
+    found = answer(
+        "2026년 7월 1일~15일 국가별 매출",
+        SNAPSHOT,
+        client=FakeModel(by_country(period=ON_PAID).model_dump(mode="json")),
+        model_id="m",
+        run_sql=_empty,
+        today=D(2026, 9, 24),
+        later=[LaterPath("ontop", wrong), LaterPath("direct", right)],
+    )
+    [(stated,)] = told_wrong
+    assert told_right == told_wrong  # the next path is told the same column
+    assert stated.column == "dw.sales.payment_time" and stated.payload()["column"]
+    assert (stated.start, stated.end) == (D(2026, 7, 1), D(2026, 7, 15))
+    assert found.engine == "direct" and found.rows == [["KR", "10"]]
+    assert ("ontop", "period.column_differs") in [(f.engine, f.kind) for f in found.fallthrough]
+    on = [n.text for n in found.notes if n.code == "period.on"]
+    assert on and "payment_time" in on[0]
+    # The last path holding another column is kept, its column said, not the stated one.
+    kept = answer(
+        "2026년 7월 1일~15일 국가별 매출",
+        SNAPSHOT,
+        client=FakeModel(by_country(period=ON_PAID).model_dump(mode="json")),
+        model_id="m",
+        run_sql=_empty,
+        today=D(2026, 9, 24),
+        later=[LaterPath("direct", _held_on("base_dt")[0])],
+    )
+    assert kept.engine == "direct"
+    assert [n.text for n in kept.notes if n.code == "period.on"] == [
+        "기간은 base_dt 기준으로 셌습니다."
+    ]
+
+
+def test_the_period_columns_are_read_off_the_sql_that_ran():
+    from core.query.period_columns import period_columns
+
+    ontop = (
+        'SELECT r3."name" FROM (SELECT t0."due_date" AS "due_date" FROM d.detail AS t0) AS r1 '
+        "WHERE (CAST(REPLACE(CAST(r1.\"due_date\" AS VARCHAR), 'T', ' ') AS TIMESTAMP) >= "
+        "CAST('2025-04-01 00:00:00' AS TIMESTAMP)) AND (CAST(r1.\"due_date\" AS TIMESTAMP) < "
+        "CAST('2025-07-01 00:00:00' AS TIMESTAMP)) AND r1.\"qty\" > 5"
+    )
+    assert period_columns(ontop, D(2025, 4, 1), D(2025, 6, 30)) == {"due_date"}
+    between = "SELECT 1 FROM t WHERE order_date BETWEEN DATE '2025-04-01' AND DATE '2025-06-30'"
+    assert period_columns(between, D(2025, 4, 1), D(2025, 6, 30)) == {"order_date"}
+    assert period_columns("SELECT 1", D(2025, 4, 1), D(2025, 6, 30)) == set()

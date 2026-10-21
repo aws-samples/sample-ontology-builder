@@ -115,17 +115,50 @@ def _asked_now(r: RelativePeriod) -> Note:
     return note(f"relative.{r.relative}")
 
 
+# "최근" said with no length (최근 주문, recent orders): one reading, the last RECENT_DAYS
+# days, said in a note, so that runs do not read it as 7 days one time and 30 the next
+# (K review 2026-10-22, fix 3; No 44). A length said in words or digits is its own.
+RECENT_DAYS = 30
+_COUNTED = r"(?:\d+|[일이삼사오육칠팔구십백]+|한|두|세|네|몇|하루|이틀|사흘|일주일|보름)"
+_BARE_RECENT = re.compile(
+    rf"(?<!가장\s)(?<!가장)최근(?!\s*{_COUNTED})|\brecent(?:ly)?\b(?!\s+\d)", re.IGNORECASE
+)
+_LENGTH = re.compile(
+    rf"최근\s*{_COUNTED}|\b(?:last|past|recent)\s+\d+\s*(?:days?|weeks?|months?|years?)\b",
+    re.IGNORECASE,
+)
+
+
+def bare_recent(spec: QuerySpec, question: str | None) -> tuple[QuerySpec, list[Note]]:
+    """`spec` with a relative period of the last days or months read as the last
+    RECENT_DAYS days when the question says "최근" (recent) with no length, and the note
+    saying so; as it was otherwise."""
+    r = spec.period_relative
+    if (
+        r is None
+        or r.relative not in ("last_n_days", "last_n_months")
+        or not question
+        or not _BARE_RECENT.search(question)
+        or _LENGTH.search(question)
+    ):
+        return spec, []
+    fixed = r.model_copy(update={"relative": "last_n_days", "n": RECENT_DAYS})
+    said = note("period.recent_default", days=str(RECENT_DAYS))
+    return spec.model_copy(update={"period_relative": fixed}), [said]
+
+
 def resolved(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date, question: str | None = None
 ) -> tuple[QuerySpec, list[Note]]:
     """The spec with its relative period as the days it is, and the note saying them. A
     period said from a stated day (정의 표 period.from_day) is found from that day, the
     question's words naming it (`question`) as a stated period's are."""
+    spec, recent = bare_recent(spec, question)
     r = spec.period_relative
     if r is None:
         return spec, []
     start, end = relative_days(r, clock_from(r, clock_of(r, snapshot, spec, today), question))
-    said = [note("period.relative", asked=_asked(r), start=str(start), end=str(end))]
+    said = [*recent, note("period.relative", asked=_asked(r), start=str(start), end=str(end))]
     if covered := coverage(start, end, data_clock(snapshot, spec, today)):
         # A requested period past the data's newest day: the part it holds (the one cover
         # note, knowledge.sql.coverage), kept unless the compiler says its own (answer).

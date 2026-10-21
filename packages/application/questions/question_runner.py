@@ -846,8 +846,9 @@ class QuestionRunner(TermLearning, NewestData):
                     chosen=chosen,
                     fresh=fresh,
                     stopped=stopped,
-                    # A relative period past the data's newest day, counted to it too.
-                    count_to_the_data=pins is None,
+                    # A relative period past the data's newest day, counted to it too: under
+                    # pins as well, by the pinned newest days (K review fix 3).
+                    count_to_the_data=True,
                 )
                 attempt["outcome"] = found.status
                 attempt["failures"] = [
