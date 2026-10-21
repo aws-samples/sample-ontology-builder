@@ -32018,7 +32018,7 @@
     "additionalProperties": false,
     "type": "object",
     "title": "ValueLabel",
-    "description": "What one value of a column means, as an approved source context's code table says\nit (source_context.code_table): its meaning, the label a screen shows for it, and the\ncategory the table puts it in. Additive: a release that does not know it reads the\ncolumn without it, as before, and keeps it as it was."
+    "description": "What one value of a column means, as an approved source context's code table says\nit (source_context.code_table), or the code list of the column's catalog comment\n(sources.comment_codes): its meaning, the label a screen shows for it, and the\ncategory the table puts it in. Additive: a release that does not know it reads the\ncolumn without it, as before, and keeps it as it was."
    },
    "ValueObservation": {
     "properties": {

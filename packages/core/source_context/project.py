@@ -14,6 +14,7 @@ from core.source_context.code_table import merged, split
 from core.source_context.model import BoundContext, Claim, Revision, TermChoice
 from core.source_context.terms import OTHER_DEFINITION
 from core.sources.catalog import Catalog, SourceValueLabel
+from core.sources.comment_codes import comment_labels, with_comment_labels
 
 
 def context_source(revision: Revision) -> str:
@@ -115,6 +116,13 @@ def value_labels(claims: list[Claim]) -> dict[str, ValueLabel]:
         e.code: ValueLabel(meaning=e.meaning, display=e.display, category=e.category)
         for e in entries
         if e.code not in contradicted
+    }
+
+
+def comment_value_labels(comment: str) -> dict[str, ValueLabel]:
+    """The code list a catalog comment carries, as knowledge labels (comment_codes)."""
+    return {
+        code: ValueLabel(**label.model_dump()) for code, label in comment_labels(comment).items()
     }
 
 
@@ -244,11 +252,16 @@ def enrich_catalog(catalog: Catalog, revision: Revision) -> Catalog:
                                             if text
                                         )
                                     ),
+                                    # A code table's entry over the comment's, code
+                                    # by code (comment_codes).
                                     "value_labels": {
-                                        code: SourceValueLabel(**label.model_dump())
-                                        for code, label in labels.get(
-                                            (table.qualified_name, column.name), {}
-                                        ).items()
+                                        **column.value_labels,
+                                        **{
+                                            code: SourceValueLabel(**label.model_dump())
+                                            for code, label in labels.get(
+                                                (table.qualified_name, column.name), {}
+                                            ).items()
+                                        },
                                     },
                                 }
                             )
@@ -260,6 +273,13 @@ def enrich_catalog(catalog: Catalog, revision: Revision) -> Catalog:
             ],
         }
     )
+
+
+def interpreted_catalog(catalog: Catalog, revision: Revision | None) -> Catalog:
+    """The copy an analysis interprets: each column's comment code list as its labels,
+    and an approved source context's words and code tables over them."""
+    labelled = with_comment_labels(catalog)
+    return enrich_catalog(labelled, revision) if revision else labelled
 
 
 def apply_context(snapshot: KnowledgeSnapshot, revision: Revision) -> KnowledgeSnapshot:
@@ -300,7 +320,12 @@ def apply_context(snapshot: KnowledgeSnapshot, revision: Revision) -> KnowledgeS
                                     ]
                                 )
                             ),
-                            "value_labels": value_labels(columns[table.id, column.name]),
+                            # The catalog comment's list beneath, a code table's
+                            # entry winning code by code (comment_codes).
+                            "value_labels": {
+                                **comment_value_labels(column.source_description),
+                                **value_labels(columns[table.id, column.name]),
+                            },
                         }
                     )
                     if (table.id, column.name) in columns

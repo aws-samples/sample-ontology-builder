@@ -625,3 +625,74 @@ def test_without_a_collection_column_a_field_path_names_its_collection_first():
         ("Shop", "k:status", "unavailable", "원본 경로와 일치하는 컬럼이 없습니다."),
         ("Shop", "k:status", "unavailable", "이 컬렉션에 연결된 데이터셋이 없습니다."),
     ]
+
+
+def test_a_code_table_wins_over_the_catalog_comment_s_code_list_code_by_code():
+    from core.source_context.project import interpreted_catalog
+
+    comment = "DONE = Done; LOST = Lost in transit"
+    dataset, origins, tables = source(ROWS)
+    tables = [
+        t.model_copy(
+            update={
+                "columns": [
+                    c.model_copy(update={"description": comment}) if c.name == "status" else c
+                    for c in t.columns
+                ]
+            }
+        )
+        for t in tables
+    ]
+    material, _ = read_schema(workbook([CODE_SHEET, FIELD_SHEET]), REF)
+    context = bind("source", "capture", [material], [dataset], origins)
+    context = accept(context, [b.id for b in context.bindings if b.status == "exact"])
+    revision = Revision(
+        id="r" * 64,
+        project_id="project",
+        source_id="source",
+        created_at=NOW,
+        created_by="editor",
+        context=context,
+    )
+    catalog = interpreted_catalog(
+        Catalog(captured_at=NOW, databases=["db"], tables=tables), revision
+    )
+    status = {c.name: c for c in catalog.tables[0].columns}["status"]
+    assert {code: label.meaning for code, label in status.value_labels.items()} == {
+        "DONE": "처리 완료",
+        "LOST": "Lost in transit",
+        "FAIL": "처리 실패",
+        "WAIT": "대기 중",
+    }
+
+    snapshot = KnowledgeSnapshot(
+        project_id="project",
+        version=1,
+        created_at=NOW,
+        analysis_runs=[],
+        tables=[
+            TableKnowledge(
+                id=tables[0].qualified_name,
+                source_id="source",
+                database="db",
+                name=tables[0].name,
+                columns=[
+                    ColumnKnowledge(name=c.name, type=c.type, source_description=c.description)
+                    for c in tables[0].columns
+                ],
+            )
+        ],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[],
+    )
+    applied = apply_context(snapshot, revision)
+    known = {c.name: c for c in applied.tables[0].columns}["status"]
+    assert {code: label.meaning for code, label in known.value_labels.items()} == {
+        "DONE": "처리 완료",
+        "LOST": "Lost in transit",
+        "FAIL": "처리 실패",
+        "WAIT": "대기 중",
+    }
+    assert known.value_labels["DONE"].display == "완료됨"

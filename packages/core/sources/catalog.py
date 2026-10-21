@@ -41,8 +41,9 @@ class Column(BaseModel):
     name: str
     type: str
     description: str = ""
-    # Each value's label, by value: only on the copy an analysis interprets
-    # (source_context.project.enrich_catalog), never on a captured catalog.
+    # Each value's label, by value: only on the copy an analysis interprets (its comment's
+    # code list, a context's code table over it: source_context.project.interpreted_catalog),
+    # never on a captured catalog.
     value_labels: dict[str, SourceValueLabel] = Field(
         default_factory=dict, exclude_if=lambda v: not v
     )
