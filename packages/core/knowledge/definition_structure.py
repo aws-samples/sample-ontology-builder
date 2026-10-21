@@ -1,0 +1,409 @@
+"""A document's definition of a figure as a structure of the catalog, compared with a
+metric's (knowledge/document_definitions.py).
+
+Words do not tell two definitions apart: "우선 공급사 표시가 된 공급사" is the metric's
+`preferred_vendor_status = true` in other words, and "활성 공급사" adds a condition the
+metric does not have. So the document's definition is read once onto the catalog of the
+metric's subject (its table and the tables joined to it), by the model, as a structure
+in a strict schema: the table whose rows it counts or adds up, the function and column,
+the conditions (column, op, value as the catalog holds it), and the rows of another table
+it requires within a period. Then it is compared with each metric it may mean, by
+structure alone:
+
+- equivalent: one table, function, column and conditions. Nothing to decide.
+- different: a condition added or changed, a related row required, another function.
+  A confirmed conflict: decided by a person, asked back meanwhile.
+- measure: one function and conditions over another column or table (a header's
+  subtotal, its lines' totals summed). Both are counted on the data over the same rows
+  (measurement); equal, equivalent with that said; else different, by how much.
+- pending: the definition does not map whole onto the catalog (a part of it the catalog
+  holds no column for). Never decided from words: kept apart, said beside an answer,
+  never asked.
+- unrelated: of another table, not joined to the metric's: another subject the word
+  names too (a marketplace's sellers, the suppliers). No conflict.
+"""
+
+import json
+from collections.abc import Callable, Sequence
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+from core.analysis.interpret import Aggregation, Filter, FilterOp
+from core.bedrock import SHORT_ANSWER_TOKENS
+from core.knowledge.model import MODEL, KnowledgeSnapshot, MetricKnowledge, TableKnowledge
+from core.query.context import converse_within
+from core.untrusted import BLOCK
+
+# The tables a definition is read against at most: its metrics' and those joined to them.
+MOST_TABLES = 12
+# Values of a column shown to the model at most (the catalog's own, to write as they are).
+MOST_VALUES = 20
+# How close two measured figures are to be one (a sum's float error, a cent).
+TOLERANCE = 0.005
+
+Outcome = Literal["equivalent", "different", "measure", "pending", "unrelated"]
+
+SYSTEM = """You read one business document's definition of a figure onto a data catalog.
+Record it through `record_definition` as a structure of the catalog, as the definition
+itself says, never as a column's name suggests:
+- table, aggregation, column: the table whose rows the figure counts or adds up, the
+  function (count_distinct of an identifier for a number of things; sum of an amount
+  column), and the column.
+- conditions: each condition the definition puts on those rows, as a column of the
+  catalog, an operator and the value as the catalog writes it (one of its values when
+  they are listed). A flag described in words ("marked as preferred", "사용 상태") is
+  that column = its value.
+- related_rows: a requirement that rows of another table exist for it ("at least one
+  purchase order in the last 6 months"): that table, its conditions, and within_days
+  with the time column it is counted on.
+What the definition says the figure is used for or reported in ("used for approval",
+"승인 기준", "in the monthly report") is no condition on its rows; nor is a description
+of how it is made up ("the subtotal plus tax and freight") when a column holds it.
+Use only the tables and columns given. When any part of the definition has no column
+to say it with, set mapped false and write that part, in the document's words, in
+unmapped; never leave a part out to make it fit."""
+
+
+class DefinedCondition(BaseModel):
+    table: str = Field(description="database.table of the catalog")
+    column: str
+    op: FilterOp
+    value: str | list[str] = Field(description="as the catalog writes it")
+
+
+class RelatedRows(BaseModel):
+    table: str = Field(description="database.table whose rows must exist")
+    conditions: list[DefinedCondition] = []
+    within_days: int | None = Field(
+        default=None, description="the period those rows fall in, in days; null: any time"
+    )
+    time_column: str | None = Field(default=None, description="its column the period is on")
+
+
+class StructuredDefinition(BaseModel):
+    mapped: bool = Field(description="true only when every part maps onto the catalog")
+    unmapped: list[str] = Field(default=[], description="the parts with no column to say them")
+    table: str | None = Field(default=None, description="database.table counted or added up")
+    aggregation: Aggregation | None = None
+    column: str | None = Field(default=None, description="null: rows counted")
+    conditions: list[DefinedCondition] = []
+    related_rows: list[RelatedRows] = []
+
+
+class Comparison(BaseModel):
+    """How one metric compares with the document's definition."""
+
+    metric: str
+    outcome: Outcome
+    # Why, in the person's words (Korean), for the card and the note.
+    reason: str = ""
+    # Measured over the same rows: the document's figure, then the metric's.
+    measured: tuple[float, float] | None = None
+
+
+def _columns(table: TableKnowledge) -> list[dict[str, Any]]:
+    return [
+        {
+            "name": c.name,
+            "type": c.type,
+            **({"label": c.label} if c.label else {}),
+            **({"role": c.role} if c.role else {}),
+            **({"values": c.values[:MOST_VALUES]} if c.values else {}),
+        }
+        for c in table.columns
+    ]
+
+
+def catalog_slice(snapshot: KnowledgeSnapshot, metrics: Sequence[MetricKnowledge]) -> list[str]:
+    """The tables a definition of these metrics' figure is read against: theirs, then
+    those joined to them, MOST_TABLES at most."""
+    ids = list(dict.fromkeys(m.table for m in metrics))
+    for j in snapshot.joins:
+        for a, b in ((j.child_table, j.parent_table), (j.parent_table, j.child_table)):
+            if a in ids[: len(metrics)] and b not in ids:
+                ids.append(b)
+    known = {t.id for t in snapshot.tables}
+    return [i for i in ids if i in known][:MOST_TABLES]
+
+
+def catalog_text(snapshot: KnowledgeSnapshot, tables: Sequence[str]) -> str:
+    by_id = {t.id: t for t in snapshot.tables}
+    shown = [
+        {
+            "table": i,
+            **({"label": by_id[i].label} if by_id[i].label else {}),
+            "columns": _columns(by_id[i]),
+        }
+        for i in tables
+    ]
+    joins = [
+        {"child": f"{j.child_table}", "parent": j.parent_table, "pairs": j.pairs}
+        for j in snapshot.joins
+        if j.child_table in tables and j.parent_table in tables
+    ]
+    return json.dumps({"tables": shown, "joins": joins}, ensure_ascii=False)
+
+
+def tool_spec() -> dict[str, Any]:
+    schema = StructuredDefinition.model_json_schema()
+    schema.pop("title", None)
+    return {
+        "toolSpec": {
+            "name": "record_definition",
+            "description": "Record the document's definition as a structure of the catalog.",
+            "inputSchema": {"json": schema},
+        }
+    }
+
+
+def structured(
+    client: Any,
+    model_id: str,
+    snapshot: KnowledgeSnapshot,
+    tables: Sequence[str],
+    word: str,
+    meaning: str,
+) -> StructuredDefinition | None:
+    """The document's definition read onto the catalog of `tables` (one model call), held
+    to it (within); None when the model records none."""
+    response = converse_within(
+        client,
+        "definitions",
+        modelId=model_id,
+        system=[
+            {"text": SYSTEM},
+            BLOCK,
+            {"text": catalog_text(snapshot, tables)},
+            {"cachePoint": {"type": "default"}},
+        ],
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {"text": json.dumps({"word": word, "definition": meaning}, ensure_ascii=False)}
+                ],
+            }
+        ],
+        toolConfig={
+            "tools": [tool_spec()],
+            "toolChoice": {"tool": {"name": "record_definition"}},
+        },
+        inferenceConfig={"maxTokens": SHORT_ANSWER_TOKENS},
+    )
+    blocks = response["output"]["message"]["content"]
+    call = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
+    if call is None:
+        return None
+    return within(
+        snapshot, tables, StructuredDefinition.model_validate(call["input"], context=MODEL)
+    )
+
+
+def within(
+    snapshot: KnowledgeSnapshot, tables: Sequence[str], found: StructuredDefinition
+) -> StructuredDefinition:
+    """`found` held to the catalog it was read against: a table or column it does not
+    have makes the definition one not mapped (never matched by a guess)."""
+    columns = {t.id: {c.name for c in t.columns} for t in snapshot.tables if t.id in tables}
+    missing = []
+
+    def has(table: str | None, column: str | None) -> bool:
+        return table in columns and (column is None or column in columns[table])
+
+    if found.table is not None and not has(found.table, found.column):
+        missing.append(f"{found.table}.{found.column or ''}")
+    for c in [*found.conditions, *(c for r in found.related_rows for c in r.conditions)]:
+        if not has(c.table, c.column):
+            missing.append(f"{c.table}.{c.column}")
+    for r in found.related_rows:
+        if not has(r.table, r.time_column):
+            missing.append(f"{r.table}.{r.time_column or ''}")
+    if not missing:
+        return found
+    return found.model_copy(
+        update={
+            "mapped": False,
+            "unmapped": [*found.unmapped, *(f"없는 컬럼 {m}" for m in missing)],
+        }
+    )
+
+
+def _value(value: str | list[str]) -> str | tuple[str, ...]:
+    if isinstance(value, list):
+        return tuple(sorted(v.strip().casefold() for v in value))
+    return value.strip().casefold()
+
+
+def _condition(table: str, column: str, op: str, value: str | list[str]) -> tuple[Any, ...]:
+    if op == "in" and isinstance(value, list) and len(value) == 1:
+        op, value = "=", value[0]
+    return (table, column, op, _value(value))
+
+
+def _conditions_of(definition: StructuredDefinition) -> set[tuple[Any, ...]]:
+    return {_condition(c.table, c.column, c.op, c.value) for c in definition.conditions}
+
+
+def _metric_conditions(metric: MetricKnowledge) -> set[tuple[Any, ...]]:
+    return {_condition(metric.table, f.column, f.op, f.value) for f in metric.filters}
+
+
+def _said(conditions: set[tuple[Any, ...]]) -> str:
+    def value(v: Any) -> str:
+        return ", ".join(v) if isinstance(v, tuple) else str(v)
+
+    return ", ".join(f"{c} {op} {value(v)}" for _, c, op, v in sorted(conditions, key=str))
+
+
+def compare(
+    definition: StructuredDefinition,
+    metric: MetricKnowledge,
+    snapshot: KnowledgeSnapshot | None = None,
+) -> Comparison:
+    """The metric against the document's definition, by structure (module docstring).
+    `snapshot`: whose joins say whether two tables are of one subject (one joined to the
+    other); without it, any two are."""
+    if not definition.mapped or definition.table is None or definition.aggregation is None:
+        parts = ", ".join(definition.unmapped) or "정의를 카탈로그로 옮기지 못함"
+        return Comparison(metric=metric.id, outcome="pending", reason=f"비교 보류: {parts}")
+    if (
+        snapshot is not None
+        and definition.table != metric.table
+        and not any(
+            {j.child_table, j.parent_table} == {definition.table, metric.table}
+            for j in snapshot.joins
+        )
+    ):
+        return Comparison(
+            metric=metric.id, outcome="unrelated", reason=f"다른 대상: {definition.table}"
+        )
+    ours, theirs = _conditions_of(definition), _metric_conditions(metric)
+    if definition.related_rows:
+        required = "; ".join(
+            f"{r.table}의 행"
+            + (f" (최근 {r.within_days}일, {r.time_column})" if r.within_days else "")
+            for r in definition.related_rows
+        )
+        return Comparison(
+            metric=metric.id, outcome="different", reason=f"문서는 조건을 더합니다: {required}"
+        )
+    if ours != theirs:
+        added, dropped = ours - theirs, theirs - ours
+        said = []
+        if added:
+            said.append(f"문서에만 있는 조건: {_said(added)}")
+        if dropped:
+            said.append(f"지표에만 있는 조건: {_said(dropped)}")
+        return Comparison(metric=metric.id, outcome="different", reason=" / ".join(said))
+    if definition.aggregation != metric.aggregation:
+        return Comparison(
+            metric=metric.id,
+            outcome="different",
+            reason=f"집계가 다릅니다: 문서 {definition.aggregation}, 지표 {metric.aggregation}",
+        )
+    if (definition.table, definition.column) == (metric.table, metric.target_column):
+        return Comparison(metric=metric.id, outcome="equivalent", reason="정의가 같습니다")
+    return Comparison(
+        metric=metric.id,
+        outcome="measure",
+        reason=(
+            f"같은 조건의 다른 컬럼: 문서 {definition.table}.{definition.column}, "
+            f"지표 {metric.table}.{metric.target_column}"
+        ),
+    )
+
+
+def rivals(
+    snapshot: KnowledgeSnapshot, definition: StructuredDefinition, named: Sequence[str]
+) -> list[MetricKnowledge]:
+    """The metrics a question saying the word may be answered with besides those it
+    names: of the definition's table, its function and its conditions, whatever their
+    column (a header's subtotal and its total due). Compared too, so a figure the data
+    answers the word with otherwise is not missed, nor one that is its own."""
+    if not definition.mapped or definition.table is None or definition.related_rows:
+        return []
+    ours = _conditions_of(definition)
+    return [
+        m
+        for m in snapshot.metrics
+        if m.status == "valid"
+        and m.id not in named
+        and m.table == definition.table
+        and m.aggregation == definition.aggregation
+        and _metric_conditions(m) == ours
+        and m.divide_by is None
+    ]
+
+
+def as_metric(definition: StructuredDefinition, like: MetricKnowledge) -> MetricKnowledge:
+    """The document's definition as a metric of the catalog, to be counted as the metric
+    `like` is (its time column where it is of the same table)."""
+    assert definition.table is not None and definition.aggregation is not None
+    return MetricKnowledge(
+        id=f"{definition.table}.document_definition",
+        name="document_definition",
+        label="document definition",
+        table=definition.table,
+        aggregation=definition.aggregation,
+        target_column=definition.column,
+        filters=[
+            Filter(column=c.column, op=c.op, value=c.value)
+            for c in definition.conditions
+            if c.table == definition.table
+        ],
+        time_column=like.time_column if like.table == definition.table else None,
+    )
+
+
+def measured(comparison: Comparison, figures: tuple[float, float] | None) -> Comparison:
+    """A comparison to measure as the data answered it: equal figures, equivalent (said
+    so); others, different by how much; not measured, pending."""
+    if figures is None:
+        return comparison.model_copy(
+            update={"outcome": "pending", "reason": comparison.reason + " (측정하지 못함)"}
+        )
+    ours, theirs = figures
+    if abs(ours - theirs) <= max(TOLERANCE, 1e-9 * max(abs(ours), abs(theirs))):
+        return comparison.model_copy(
+            update={
+                "outcome": "equivalent",
+                "measured": figures,
+                "reason": f"데이터로 측정해 같습니다 ({ours:,.2f})",
+            }
+        )
+    return comparison.model_copy(
+        update={
+            "outcome": "different",
+            "measured": figures,
+            "reason": f"데이터로 측정해 다릅니다: 문서 {ours:,.2f}, 지표 {theirs:,.2f}",
+        }
+    )
+
+
+def measurement(
+    snapshot: KnowledgeSnapshot, ours: MetricKnowledge, theirs: MetricKnowledge
+) -> tuple[str, Callable[[list[list[Any]]], tuple[float, float] | None]] | None:
+    """The plan compiler's SQL counting the document's definition (as_metric) and the
+    metric over every row each reads, with their rules, as a question asking both would;
+    and how its row reads as the two figures. None when the plan will not count them."""
+    from core.query.plan import PlanBug, PlanRefusal, answer_rows, compile_plan
+    from core.query.spec import Measure, QuerySpec
+
+    both = snapshot.model_copy(update={"metrics": [*snapshot.metrics, ours]})
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric=ours.id, label="a"), Measure(metric=theirs.id, label="b")],
+    )
+    try:
+        compiled = compile_plan(both, spec)
+    except PlanRefusal, PlanBug:
+        return None
+
+    def read(rows: list[list[Any]]) -> tuple[float, float] | None:
+        own, _ = answer_rows(compiled, rows)
+        if len(own) != 1 or None in own[0][-2:] or "" in own[0][-2:]:
+            return None
+        return float(own[0][-2]), float(own[0][-1])
+
+    return compiled.sql, read

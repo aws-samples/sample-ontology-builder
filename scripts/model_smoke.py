@@ -67,7 +67,7 @@ from core.documents import extract, overview, page_tools, pages, reading
 from core.documents.bundle_reading import read_bundle_document
 from core.documents.model import Segment
 from core.documents.prepare import prepare
-from core.knowledge import translate
+from core.knowledge import definition_structure, translate
 from core.knowledge.model import (
     ColumnKnowledge,
     Concept,
@@ -958,6 +958,31 @@ def agent_tool_input(response: dict[str, Any]) -> str:
     return f"{tool['name']}: {errors[0].message}"[:600] if errors else ""
 
 
+def vendor_catalog() -> KnowledgeSnapshot:
+    """Two synthetic tables a document's definition is read onto (definition_structure)."""
+
+    def table(name: str, *columns: tuple[str, str]) -> TableKnowledge:
+        return TableKnowledge(
+            id=f"shop.{name}", source_id="s", database="shop", name=name,
+            columns=[ColumnKnowledge(name=n, type=t) for n, t in columns],
+        )  # fmt: skip
+
+    return KnowledgeSnapshot(
+        project_id="smoke",
+        version=1,
+        created_at=datetime.now(UTC),
+        analysis_runs=[],
+        tables=[
+            table("vendor", ("vendor_id", "string"), ("active_flag", "boolean")),
+            table("purchase_order", ("vendor_id", "string"), ("order_date", "date")),
+        ],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[],
+    )
+
+
 def paths(model: str) -> list[Path]:
     spec = QuerySpec(
         answerable=True,
@@ -1202,6 +1227,22 @@ def paths(model: str) -> list[Path]:
                 invoke=overview.bedrock_overview(c, m),
             ),
             tool_input(overview.OverviewDraft.model_validate, name="record_overview"),
+        ),
+        Path(
+            "definition_structure.structured",
+            lambda c, m: definition_structure.structured(
+                c,
+                m,
+                vendor_catalog(),
+                ["shop.vendor", "shop.purchase_order"],
+                "활성 공급사",
+                "활성 공급사는 사용 상태(Active)이고 최근 6개월 이내 발주가 1건 이상 있는 "
+                "공급사다.",
+            ),
+            tool_input(
+                definition_structure.StructuredDefinition.model_validate,
+                name="record_definition",
+            ),
         ),
         Path(
             "page_tools.read_region",

@@ -11,6 +11,7 @@ from test_document_definitions import (
     ACTIVE,
     BANDS_DOC,
     BANDS_READ,
+    COMPARER,
     CONTRACT,
     POLICY,
     POLICY_DOC,
@@ -26,13 +27,18 @@ from knoria_api.auth import Principal
 from knoria_api.mcp_bridge import project_client
 
 
-def seeded(app, client, as_user) -> str:
+def seeded(app, client, as_user, *, proposals: bool = False) -> str:
     project = client.post("/projects", json={"name": "Vendors"}, headers=as_user("alice")).json()[
         "id"
     ]
     app.state.projects.add_member(project, "bob", Role.VIEWER)
     app.state.projects.set_scope(project, "bob", DataScope(tables=frozenset({"shop.purchase"})))
     known = knowledge_snapshot().model_copy(update={"project_id": project})
+    if proposals:
+        # Two calculation alternatives not yet judged, beside the document's conflict.
+        vendor = known.tables[0]
+        vendor.columns[1].proposed_exclusion = "N"
+        known.tables[1].columns[0].proposed_exclusion = "0"
     publish_version(
         app.state.artifacts, app.state.knowledge, known, origin="test", applied="automatic",
         replaces=None,
@@ -47,7 +53,9 @@ def seeded(app, client, as_user) -> str:
     for document, analysis in ((POLICY_DOC, POLICY_READ), (BANDS_DOC, BANDS_READ)):
         document = document.model_copy(update={"project_id": project})
         app.state.documents.put(document)
-        intake.document(document, analysis.model_copy(update={"project_id": project}))
+        intake.document(
+            document, analysis.model_copy(update={"project_id": project}), comparer=COMPARER
+        )
     return project
 
 
@@ -61,7 +69,8 @@ def test_the_card_shows_both_definitions_cited_and_questions_read_them(app, clie
         card["kind"] == "registry" and card["title"] == "'Active vendor'을(를) 어떤 정의로 볼까요?"
     )
     shown = card["definitions"]
-    assert {d["meaning"] for d in shown["documents"]} == {POLICY, CONTRACT}
+    # The contract's definition maps onto no column: pending, not on the card.
+    assert {d["meaning"] for d in shown["documents"]} == {POLICY}
     assert all(d["citations"] for d in shown["documents"])
     assert shown["data"] == [
         {"metric": ACTIVE.id, "label": "Active vendors", "conditions": "active_flag = Y"}
@@ -72,7 +81,10 @@ def test_the_card_shows_both_definitions_cited_and_questions_read_them(app, clie
     assert [c["target"] for c in cases.json()["items"]] == ["active vendor"]
 
     pending = client.get(root + "/definitions", headers=as_user("alice")).json()
-    assert {d["meaning"] for d in pending["items"]} == {POLICY, CONTRACT}
+    assert {d["meaning"]: d["metrics"] for d in pending["items"]} == {
+        POLICY: [ACTIVE.id],
+        CONTRACT: [],
+    }
     assert client.get(root + "/definitions", headers=as_user("bob")).status_code == 403
     # A question of a whole-data member reads them; one kept to part of the data does not.
     runner = app.state.question_runner
@@ -88,7 +100,8 @@ def test_the_agent_knowledge_tool_sees_the_pending_definition(app, client, as_us
             return await tools.call("list_metrics", query=query)
 
     found = asyncio.run(listed("alice", "active"))
-    assert {d["meaning"] for d in found["pending_definitions"]} == {POLICY, CONTRACT}
+    # Confirmed conflicts only: the pending one asks nothing.
+    assert {d["meaning"] for d in found["pending_definitions"]} == {POLICY}
     assert found["pending_definitions"][0]["metrics"] == [ACTIVE.id]
     assert "Do not choose one" in found["pending_definitions_rule"]
     # Another word: none; a member kept to part of the data: none, the metrics as before.
@@ -123,8 +136,8 @@ def test_a_question_asks_which_definition_and_the_pick_holds_in_its_conversation
     clarification = asked["answer"]["clarification"]
     assert clarification["kind"] == "choice" and clarification["term"] == "Active vendor"
     labels = [o["label"] for o in clarification["options"]]
-    assert labels[:2] == ["문서의 정의 (Purchasing policy.pdf)", "문서의 정의 (Approval bands.pdf)"]
-    assert labels[2].startswith("Active vendors")
+    assert labels[0] == "문서의 정의 (Purchasing policy.pdf)"
+    assert labels[1].startswith("Active vendors") and len(labels) == 2
     assert asked["answer"]["sql"] == ""
     # Picked for this question only (not kept): the conversation's choice, no knowledge.
     model.spec = REFUSED
@@ -183,3 +196,43 @@ def test_a_pick_kept_for_everyone_waits_as_a_change_and_once_applied_settles_the
     assert asking(client, as_user, project, "carol", "active vendors")["status"] != (
         "needs_clarification"
     )
+
+
+def test_the_box_puts_a_card_a_question_was_asked_back_on_first_then_conflicts(
+    app, client, as_user, model
+):
+    project = seeded(app, client, as_user, proposals=True)
+    root = f"/projects/{project}/knowledge/decisions"
+
+    def home():
+        return client.get(root, headers=as_user("alice")).json()["items"]
+
+    first = home()
+    assert len(first) == 3 and "definitions" in first[0] and not first[0]["blocked"]
+    assert [i["kind"] for i in first[1:]] == ["proposals", "proposals"]
+    model.spec = {"answerable": True, "measures": [{"metric": ACTIVE.id, "label": "n"}]}
+    asked = client.post(
+        f"/projects/{project}/questions",
+        json={"question": "How many active vendors?"},
+        headers=as_user("alice"),
+    ).json()
+    assert asked["status"] == "needs_clarification"
+    [blocked, *_] = home()
+    assert blocked["blocked"] and blocked["definitions"]["word"] == "Active vendor"
+
+
+def test_the_order_is_blocked_then_confirmed_conflicts_then_the_rest_by_rank():
+    from knoria_api.knowledge_decisions import _order
+
+    items = [
+        {"id": "definition_pair:a", "priority": 1},
+        {"id": "exclusion:b", "priority": 2},
+        {"id": "case-c", "priority": 2, "definitions": {"word": "c"}},
+        {"id": "case-d", "priority": 2, "definitions": {"word": "d"}, "blocked": True},
+    ]
+    assert [i["id"] for i in sorted(items, key=_order)] == [
+        "case-d",
+        "case-c",
+        "definition_pair:a",
+        "exclusion:b",
+    ]

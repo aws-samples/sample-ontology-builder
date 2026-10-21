@@ -51,8 +51,10 @@ async def pending_definitions(api: Api, project_id: str, query: str) -> list[dic
             key: item.get(key)
             for key in ("word", "meaning", "document_id", "document_name", "citations", "metrics")
         }
-        for item in body.get("items", [])[:20]
-    ]
+        for item in body.get("items", [])
+        # Confirmed conflicts only: one pending of its comparison asks nothing.
+        if item.get("metrics")
+    ][:20]
 
 
 async def source_context(

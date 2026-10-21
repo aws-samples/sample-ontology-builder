@@ -1,18 +1,35 @@
-"""A document's definition of a word a metric defines otherwise: found by the linker's
-word matching (knowledge/document_definitions.py) and, while undecided, asked back when
-a question says the word (query/definition_choice.py). Synthetic tables and documents."""
+"""A document's definition of a word compared with a metric by structure
+(knowledge/definition_structure.py), and, while a confirmed conflict is undecided, asked
+back when a question computes the conflicting figure (query/definition_choice.py).
+Synthetic tables and documents."""
 
 import sys
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_query_semantics import column, snapshot, table
+from test_query_semantics import column, join, snapshot, table
 
 from core.analysis.interpret import Filter
-from core.knowledge.document_definitions import DocumentDefinition, conflicts, named
-from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge
-from core.query.definition_choice import definition_choice
+from core.knowledge.definition_structure import (
+    DefinedCondition,
+    RelatedRows,
+    StructuredDefinition,
+    as_metric,
+    compare,
+    measured,
+    measurement,
+    rivals,
+    within,
+)
+from core.knowledge.document_definitions import (
+    DocumentDefinition,
+    canonical,
+    named,
+    still_held,
+)
+from core.knowledge.model import Concept, KnowledgeSnapshot, MetricKnowledge
+from core.query.definition_choice import definition_choice, document_definition_notes
 from core.query.spec import Measure, QuerySpec
 from core.query.terms import term_from_option
 
@@ -20,165 +37,169 @@ VENDOR = table(
     "shop.vendor",
     [
         column("vendor_id", "string", "identifier"),
-        column("active_flag", "string", "code", values=["Y", "N"], label="활성 여부"),
+        column("active_flag", "string", "code", values=["true", "false"]),
+        column("preferred", "string", "code", values=["true", "false"]),
     ],
     role="dimension",
     grain_columns=["vendor_id"],
-    label="거래처",
+    label="공급업체",
 )
-ORDERS = table(
-    "shop.purchase",
+HEADER = table(
+    "shop.po_header",
     [
-        column("order_id", "string", "identifier"),
-        column("subtotal", "double", "measure", label="공급가"),
-        column("total_amount", "double", "measure", label="합계 금액"),
+        column("po_id", "string", "identifier"),
+        column("vendor_id", "string", "identifier"),
+        column("status", "string", "code", values=["1", "2", "3", "4"]),
+        column("sub_total", "double", "measure", label="소계"),
+        column("total_due", "double", "measure", label="총액"),
+        column("order_date", "date", "time"),
     ],
-    label="구매",
+    grain_columns=["po_id"],
 )
-# A marketplace's sellers: another subject some documents call vendors too.
-SELLER = table(
-    "market.seller",
-    [column("seller_id", "string", "identifier")],
-    role="dimension",
-    grain_columns=["seller_id"],
-    label="판매자",
+DETAIL = table(
+    "shop.po_detail",
+    [column("po_id", "string", "identifier"), column("line_total", "double", "measure")],
 )
-ACTIVE = MetricKnowledge(
-    id="shop.vendor.active_vendors",
-    name="active_vendors",
-    label="활성 거래처 수",
-    synonyms=["active vendors"],
-    table="shop.vendor",
-    aggregation="count_distinct",
-    target_column="vendor_id",
-    filters=[Filter(column="active_flag", op="=", value="Y")],
-    time_column=None,
+
+
+def metric(table_id, name, label, aggregation, target, filters=(), synonyms=()):
+    return MetricKnowledge(
+        id=f"{table_id}.{name}",
+        name=name,
+        label=label,
+        synonyms=list(synonyms),
+        table=table_id,
+        aggregation=aggregation,
+        target_column=target,
+        filters=list(filters),
+        time_column=None,
+    )
+
+
+TRUE = "true"
+ACTIVE = metric(
+    "shop.vendor", "active", "활성 공급업체 수", "count_distinct", "vendor_id",
+    [Filter(column="active_flag", op="=", value=TRUE)],
+)  # fmt: skip
+PREFERRED = metric(
+    "shop.vendor", "preferred", "우선 공급업체 수", "count_distinct", "vendor_id",
+    [Filter(column="preferred", op="=", value=TRUE)],
+)  # fmt: skip
+LINES = metric(
+    "shop.po_detail", "lines", "총 구매 금액", "sum", "line_total", synonyms=["구매 금액 합계"]
 )
-VENDORS = ACTIVE.model_copy(
-    update={
-        "id": "shop.vendor.vendors",
-        "name": "vendors",
-        "label": "거래처 수",
-        "synonyms": [],
-        "filters": [],
+TOTAL_DUE = metric("shop.po_header", "total_due", "총 결제 금액", "sum", "total_due")
+TOTAL_DUE_TOO = metric("shop.po_header", "total_due_2", "구매 총액", "sum", "total_due")
+SUBTOTAL = metric("shop.po_header", "subtotal", "소계 합계", "sum", "sub_total")
+
+
+def known(*metrics: MetricKnowledge) -> KnowledgeSnapshot:
+    found = snapshot(
+        [VENDOR, HEADER, DETAIL],
+        joins=[
+            join("shop.po_header", "shop.vendor", ("vendor_id", "vendor_id")),
+            join("shop.po_detail", "shop.po_header", ("po_id", "po_id")),
+        ],
+        metrics=list(metrics or (ACTIVE, PREFERRED, LINES, TOTAL_DUE, TOTAL_DUE_TOO, SUBTOTAL)),
+    )
+    vendor = Concept(
+        name="vendor", label="공급업체", synonyms=["공급사"], identifiers=["shop.vendor.vendor_id"]
+    )
+    return found.model_copy(update={"concepts": [vendor]})
+
+
+def cond(table_id, col, value, op="="):
+    return DefinedCondition(table=table_id, column=col, op=op, value=value)
+
+
+VENDORS_COUNTED = {"table": "shop.vendor", "aggregation": "count_distinct", "column": "vendor_id"}
+# "우선 공급사 표시가 된 공급사": the same flag, in words.
+PREFERRED_DOC = StructuredDefinition(
+    mapped=True, **VENDORS_COUNTED, conditions=[cond("shop.vendor", "preferred", "TRUE")]
+)
+# "사용 상태(Active)이고 최근 6개월 이내 발주가 1건 이상": a condition the metric lacks.
+ACTIVE_DOC = StructuredDefinition(
+    mapped=True,
+    **VENDORS_COUNTED,
+    conditions=[cond("shop.vendor", "active_flag", TRUE)],
+    related_rows=[RelatedRows(table="shop.po_header", within_days=180, time_column="order_date")],
+)
+SUBTOTAL_DOC = StructuredDefinition(
+    mapped=True, table="shop.po_header", aggregation="sum", column="sub_total"
+)
+
+
+def test_a_word_is_matched_as_the_knowledge_names_its_subject():
+    canon = canonical(known())
+    assert named("활성 공급사", "활성 공급업체 수", canon)  # one concept's synonyms, a count
+    assert named("Active vendor", "active vendors")
+    assert not named("활성 공급사", "활성 공급업체 비율", canon)  # another figure of them
+    assert not named("공급사", "활성 공급업체 수", canon)  # a word before it
+
+
+def test_the_same_definition_in_other_words_is_equivalent():
+    assert compare(PREFERRED_DOC, PREFERRED).outcome == "equivalent"
+
+
+def test_a_condition_added_or_changed_or_another_function_is_different():
+    found = compare(ACTIVE_DOC, ACTIVE)
+    assert found.outcome == "different" and "최근 180일" in found.reason
+    changed = PREFERRED_DOC.model_copy(
+        update={"conditions": [cond("shop.vendor", "preferred", "false")]}
+    )
+    assert compare(changed, PREFERRED).outcome == "different"
+    rows = PREFERRED_DOC.model_copy(update={"aggregation": "count"})
+    assert compare(rows, PREFERRED).outcome == "different"
+
+
+def test_a_definition_not_mapped_whole_is_pending_and_never_matched_by_a_guess():
+    unmapped = StructuredDefinition(mapped=False, unmapped=["신용 심사 통과"], **VENDORS_COUNTED)
+    assert compare(unmapped, ACTIVE).outcome == "pending"
+    guessed = StructuredDefinition(
+        mapped=True, **VENDORS_COUNTED, conditions=[cond("shop.vendor", "credit_ok", TRUE)]
+    )
+    held = within(known(), ["shop.vendor"], guessed)
+    assert not held.mapped and compare(held, ACTIVE).outcome == "pending"
+
+
+def test_one_function_and_conditions_over_another_column_is_measured():
+    assert compare(SUBTOTAL_DOC, LINES).outcome == "measure"
+    assert compare(SUBTOTAL_DOC, SUBTOTAL).outcome == "equivalent"
+    # The figures a question may answer the word with besides those it names.
+    assert {m.id for m in rivals(known(), SUBTOTAL_DOC, [LINES.id])} == {
+        TOTAL_DUE.id,
+        TOTAL_DUE_TOO.id,
+        SUBTOTAL.id,
     }
-)
-AMOUNT = MetricKnowledge(
-    id="shop.purchase.purchase_amount",
-    name="purchase_amount",
-    label="구매 금액",
-    synonyms=["purchase amount"],
-    table="shop.purchase",
-    aggregation="sum",
-    target_column="subtotal",
-    time_column=None,
-)
-DOCUMENT = "최근 90일 안에 승인된 발주가 1건 이상 있는 거래처"
+    equal = measured(compare(SUBTOTAL_DOC, LINES), (455_589.8, 455_589.8))
+    assert equal.outcome == "equivalent" and "같습니다" in equal.reason
+    apart = measured(compare(SUBTOTAL_DOC, TOTAL_DUE), (455_589.8, 503_426.7))
+    assert apart.outcome == "different" and apart.measured == (455_589.8, 503_426.7)
+    assert measured(compare(SUBTOTAL_DOC, LINES), None).outcome == "pending"
 
 
-def known(**extra) -> KnowledgeSnapshot:
-    from core.knowledge.model import Concept, ConceptBinding
-
-    concepts = [
-        Concept(
-            name="vendor",
-            label="거래처",
-            bindings=[ConceptBinding(table="shop.vendor", columns=["vendor_id"], identity=True)],
-        ),
-        Concept(
-            name="seller",
-            label="판매자",
-            bindings=[ConceptBinding(table="market.seller", columns=["seller_id"], identity=True)],
-        ),
-    ]
-    return snapshot([VENDOR, ORDERS, SELLER], metrics=[ACTIVE, VENDORS, AMOUNT]).model_copy(
-        update={"concepts": concepts, **extra}
-    )
+def test_the_two_figures_are_counted_by_the_plan_over_every_row():
+    found = measurement(known(), as_metric(SUBTOTAL_DOC, LINES), LINES)
+    assert found is not None
+    sql, read = found
+    assert 'SUM(t0."sub_total")' in sql and 'SUM(t1."line_total")' in sql
+    assert read([["10.5", "10.5"]]) == (10.5, 10.5)
 
 
-def held(word="활성 거래처", meaning=DOCUMENT) -> DocumentDefinition:
-    return DocumentDefinition(
-        word=word,
-        meaning=meaning,
-        document_id="doc-policy",
-        document_name="구매 규정.pdf",
-        citations=["document:doc-policy#analysis-1/segment-2"],
+def held(**update) -> DocumentDefinition:
+    base = DocumentDefinition(
+        word="활성 공급사",
+        meaning="사용 상태이고 최근 6개월 이내 발주가 있는 공급사",
+        document_id="doc",
+        document_name="공급사 평가 기준.pdf",
         metrics=[ACTIVE.id],
+        structure=ACTIVE_DOC.model_dump(mode="json"),
     )
+    return base.model_copy(update=update)
 
 
-def test_a_word_is_matched_as_the_linker_matches_it():
-    assert named("활성 거래처", "활성 거래처 수")  # a counter left over
-    assert named("Active vendor", "active vendors")  # a plural
-    assert not named("거래처", "활성 거래처 수")  # another word, not an ending
-    assert not named("ke", "make")  # a short Latin word only as a word of its own
-
-
-def test_a_definition_the_metric_does_not_state_conflicts_and_one_it_states_does_not():
-    data = known()
-    # The data counts the flag; the document counts recent approved orders.
-    assert conflicts(data, "활성 거래처", DOCUMENT) == ([ACTIVE.id], [])
-    # The document says the flag and its value: the metric's own definition.
-    assert conflicts(data, "활성 거래처", "활성 여부(active_flag)가 Y인 거래처") == ([], [])
-    # The amount adds up the subtotal, as the document says; another column conflicts.
-    assert conflicts(data, "구매 금액", "세금 전 공급가(subtotal)의 합") == ([], [])
-    total = data.model_copy(
-        update={"metrics": [AMOUNT.model_copy(update={"target_column": "total_amount"})]}
-    )
-    assert conflicts(total, "purchase amount", "the subtotal before tax") == ([AMOUNT.id], [])
-    # No metric of the word: nothing to decide.
-    assert conflicts(data, "승인 구간", "500만 원 이상은 본부장 승인") == ([], [])
-    # A plain count states nothing to compare: a definition of the entity never conflicts.
-    assert conflicts(data, "거래처", "물품을 사는 회사") == ([], [])
-    assert conflicts(data, "거래처 수", "등록된 회사 수") == ([], [])
-
-
-def test_a_persons_term_of_another_meaning_conflicts():
-    from core.knowledge.model import TermRef
-
-    term = TermKnowledge(
-        term="활성 거래처",
-        meaning="계약 중인 거래처",
-        refers=[TermRef(table="shop.vendor")],
-        source="conversation:c",
-        added_by="u",
-        added_at=datetime.now(UTC),
-    )
-    data = known(terms=[term])
-    assert conflicts(data, "활성 거래처", DOCUMENT)[1] == ["활성 거래처"]
-    assert conflicts(data, "활성 거래처", "계약 중인 거래처")[1] == []
-    # A term of another subject (the sellers) is no other definition of this one.
-    sellers = term.model_copy(update={"refers": [TermRef(table="market.seller")]})
-    assert conflicts(known(terms=[sellers]), "활성 거래처", DOCUMENT)[1] == []
-
-
-def test_like_is_compared_with_like_a_word_of_another_subject_or_period_is_no_conflict():
-    data = known()
-    # The statement names a seller (its entity linked to the marketplace's concept): the
-    # same word, another subject. And one the knowledge does not have at all.
-    selling = "이번 달 상품을 1개 이상 등록한 마켓 판매자"
-    assert conflicts(data, "활성 거래처", selling, ["seller"]) == ([], [])
-    # A concept the knowledge does not have (the document itself, a policy) tells
-    # nothing of the subject: the word does ("거래처", the suppliers).
-    assert conflicts(data, "활성 거래처", selling, ["document"]) == ([ACTIVE.id], [])
-    # Linked to the suppliers' concept: one subject, another scope.
-    assert conflicts(data, "활성 거래처", DOCUMENT, ["vendor"]) == ([ACTIVE.id], [])
-    # A word naming no subject itself: what its text says decides (the suppliers here).
-    other = data.model_copy(
-        update={"metrics": [ACTIVE.model_copy(update={"synonyms": ["활성 파트너"]})]}
-    )
-    assert conflicts(other, "활성 파트너", DOCUMENT) == ([ACTIVE.id], [])
-    assert conflicts(other, "활성 파트너", selling) == ([], [])  # the sellers'
-    # Another period grain: a monthly figure is not the daily one.
-    daily = data.model_copy(
-        update={"metrics": [ACTIVE.model_copy(update={"description": "일간 활성 거래처"})]}
-    )
-    assert conflicts(daily, "활성 거래처", "월간 발주가 있는 거래처") == ([], [])
-    assert conflicts(daily, "활성 거래처", "하루 동안 발주가 있는 거래처") == ([ACTIVE.id], [])
-
-
-def counted(metric_id=ACTIVE.id) -> QuerySpec:
-    return QuerySpec(answerable=True, measures=[Measure(metric=metric_id, label="거래처 수")])
+def counted(metric_id) -> QuerySpec:
+    return QuerySpec(answerable=True, measures=[Measure(metric=metric_id, label="값")])
 
 
 def with_held(data: KnowledgeSnapshot, *definitions: DocumentDefinition) -> KnowledgeSnapshot:
@@ -186,40 +207,69 @@ def with_held(data: KnowledgeSnapshot, *definitions: DocumentDefinition) -> Know
     return data
 
 
-def test_a_question_saying_the_word_is_asked_which_definition_and_the_choice_is_learned():
+def test_a_confirmed_conflict_is_asked_and_the_choice_is_learned():
     data = with_held(known(), held())
-    asking = definition_choice(data, counted(), "활성 거래처 몇 곳이야?")
-    assert asking is not None and asking.kind == "choice" and asking.term == "활성 거래처"
-    document, metric = asking.options
-    assert document.label == "문서의 정의 (구매 규정.pdf)" and DOCUMENT in document.meaning
-    assert metric.label.startswith("활성 거래처 수")
-    assert [(r.table, r.column, r.values) for r in metric.refers] == [
-        ("shop.vendor", "active_flag", ["Y"])
-    ]
-    # The person picks the document's: a term of the word, which the question reads again.
+    asking = definition_choice(data, counted(ACTIVE.id), "활성 공급사는 몇 곳이야?")
+    assert asking is not None and asking.kind == "choice" and asking.term == "활성 공급사"
+    document, data_option = asking.options
+    assert document.label == "문서의 정의 (공급사 평가 기준.pdf)"
+    assert data_option.label.startswith("활성 공급업체 수")
     term = term_from_option(asking, document, source="conversation:c", added_by="alice")
-    assert term.term == "활성 거래처" and DOCUMENT in term.meaning
     taught = data.model_copy(update={"terms": [term]})
-    assert taught._document_definitions  # still undecided for everyone else
-    assert definition_choice(taught, counted(), "활성 거래처 몇 곳이야?") is None
+    assert definition_choice(taught, counted(ACTIVE.id), "활성 공급사는 몇 곳이야?") is None
 
 
-def test_not_asked_without_the_word_or_the_metric_or_once_decided():
-    data = with_held(known(), held())
-    assert definition_choice(data, counted(), "거래처 몇 곳이야?") is None
-    # The spec reads neither the metric nor its table: the word decided nothing.
-    assert definition_choice(data, counted(AMOUNT.id), "활성 거래처 구매 금액") is None
-    # Decided (adopted or rejected): no longer held, so not asked.
-    assert definition_choice(known(), counted(), "활성 거래처 몇 곳이야?") is None
+def test_options_differ_in_their_answers():
+    # 구매 금액: the document's 소계 is the lines' sum (measured equal); 총액 is apart,
+    # written as two metrics of one structure.
+    amount = held(
+        word="구매 금액",
+        meaning="세금·운임을 뺀 소계",
+        metrics=[TOTAL_DUE.id, TOTAL_DUE_TOO.id],
+        equivalent=[LINES.id, SUBTOTAL.id],
+        structure=SUBTOTAL_DOC.model_dump(mode="json"),
+    )
+    data = with_held(known(), amount)
+    both = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(metric=TOTAL_DUE.id, label="a"),
+            Measure(metric=TOTAL_DUE_TOO.id, label="b"),
+        ],
+    )
+    asking = definition_choice(data, both, "2025년 7월 공급사별 구매 금액 상위 5곳")
+    assert asking is not None
+    labels = [o.label.split(" (")[0] for o in asking.options]
+    assert labels == ["문서의 정의", "총 결제 금액"]
+    assert "총 구매 금액" in asking.options[0].description  # said with the document's
+    # A spec computing the document's figure (the lines' sum, the subtotal) answers.
+    assert definition_choice(data, counted(LINES.id), "구매 금액 상위 5곳") is None
+    by_column = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="shop.po_header", column="total_due", aggregation="sum", label="a")
+        ],
+    )
+    assert definition_choice(data, by_column, "구매 금액 상위 5곳") is not None
 
 
-def test_the_held_definitions_ride_with_the_snapshot_a_question_reads():
-    from core.query.firewall import EVERYTHING, visible
+def test_an_equivalent_or_pending_definition_answers_and_a_pending_one_says_so():
+    equivalent = held(word="우선 공급사", metrics=[], equivalent=[PREFERRED.id])
+    pending = held(metrics=[], pending=[ACTIVE.id], structure=None)
+    data = with_held(known(), equivalent, pending)
+    assert definition_choice(data, counted(PREFERRED.id), "우선 공급사는 몇 곳?") is None
+    assert definition_choice(data, counted(ACTIVE.id), "활성 공급사는 몇 곳?") is None
+    [said] = document_definition_notes(data, counted(ACTIVE.id), "활성 공급사는 몇 곳?")
+    assert said.code == "figure.document_definition" and "공급사 평가 기준.pdf" in said.text
+    assert document_definition_notes(data, counted(PREFERRED.id), "우선 공급사는 몇 곳?") == []
 
-    data = with_held(known(), held())
-    assert visible(data, EVERYTHING)._document_definitions == [held()]
-    assert data.model_copy(update={"version": 2})._document_definitions == [held()]
-    assert "document_definitions" not in data.model_dump_json()
+
+def test_a_metric_changed_to_the_documents_definition_holds_it_no_longer():
+    data = known()
+    assert [d.metrics for d in still_held(data, [held()])] == [[ACTIVE.id]]
+    assert still_held(data.model_copy(update={"metrics": [PREFERRED]}), [held()]) == []
+    preferred = held(metrics=[PREFERRED.id], structure=PREFERRED_DOC.model_dump(mode="json"))
+    assert still_held(data, [preferred]) == []  # by structure, the same
 
 
 def test_through_the_answer_the_question_is_asked_back_before_any_sql():
@@ -230,18 +280,17 @@ def test_through_the_answer_the_question_is_asked_back_before_any_sql():
 
     ran: list[str] = []
 
-    def asked(data: KnowledgeSnapshot, question: str):
+    def asked(data: KnowledgeSnapshot, question: str, spec: QuerySpec):
         return answer(
-            question, data, client=FakeModel(counted().model_dump(mode="json")), model_id="m",
+            question, data, client=FakeModel(spec.model_dump(mode="json")), model_id="m",
             run_sql=lambda sql, *a: ran.append(sql) or QueryResult(["m0"], [["100"]], 0),
             today=date(2026, 10, 21),
         )  # fmt: skip
 
-    back = asked(with_held(known(), held()), "활성 거래처 몇 곳이야?")
+    back = asked(with_held(known(), held()), "활성 공급사는 몇 곳이야?", counted(ACTIVE.id))
     assert back.status == "needs_clarification" and back.sql == "" and ran == []
-    assert [o.label.split(" (")[0] for o in back.clarification.options] == [
-        "문서의 정의",
-        "활성 거래처 수",
-    ]
-    # Without a held definition the data's answers, as before.
-    assert asked(known(), "활성 거래처 몇 곳이야?").status == "answered"
+    pending = held(metrics=[], pending=[ACTIVE.id], structure=None)
+    noted = asked(with_held(known(), pending), "활성 공급사는 몇 곳이야?", counted(ACTIVE.id))
+    assert noted.status == "answered", noted.message
+    assert "figure.document_definition" in {n.code for n in noted.notes}
+    assert asked(known(), "활성 공급사는 몇 곳이야?", counted(ACTIVE.id)).status == "answered"

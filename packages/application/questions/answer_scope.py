@@ -491,6 +491,7 @@ SAID_NOTES = frozenset(
         "answer.retried",  # the model's reason, as it was stored before kinds
         "source.unreachable",  # the error's words
         # Knowledge beside what was read.
+        "figure.document_definition",
         "figure.other_definition",
         "figure.project_definition",
         "table.alike",

@@ -264,7 +264,7 @@ def test_observe_boundary_does_not_fail_document_processing_but_review_does():
     from application.knowledge.expansion_intake import observe_document
     from application.knowledge.expansion_store import ExpansionConflict
 
-    def busy(*args):
+    def busy(*args, **kwargs):
         raise ExpansionConflict("busy")
 
     doc = SimpleNamespace(project_id="p", id="doc")

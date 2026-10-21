@@ -1537,6 +1537,8 @@ def _document_definition_fixture() -> dict[str, Any]:
     said = [
         ("Active vendor", "A vendor with an approved purchase order in the last 90 days"),
         ("Approval band", "The amount range a role may approve"),
+        # Read onto no structure: its comparison pending, kept apart (no card).
+        ("Active vendors count", "Vendors the credit committee rated good this quarter"),
     ]
     document = Document(
         id="document-definitions",
@@ -1566,11 +1568,29 @@ def _document_definition_fixture() -> dict[str, Any]:
             for i, (term, text) in enumerate(said)
         ],
     )
-    conflict, plain = register(registry, document, analysis, known)
+    from application.knowledge.document_definitions import Comparer
+    from core.knowledge.definition_structure import RelatedRows, StructuredDefinition
+
+    # As the model reads the definition onto the catalog: a condition the metric lacks.
+    read_as = StructuredDefinition(
+        mapped=True,
+        table="shop.vendor",
+        aggregation="count_distinct",
+        column="vendor_id",
+        related_rows=[RelatedRows(table="shop.vendor")],
+    )
+    conflict, plain, waiting = register(
+        registry,
+        document,
+        analysis,
+        known,
+        Comparer(structure=lambda _s, _t, word, _m: read_as if word == "Active vendor" else None),
+    )
     return {
         "project": project,
         "decision": [conflict, registry.candidate(project, conflict).case_id],
         "source": [plain, registry.candidate(project, plain).case_id],
+        "pending": waiting,
     }
 
 
@@ -3143,6 +3163,10 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         need = DecisionNeed.model_validate(context.data["need"])
         assert need.affected and len(need.alternatives) >= 2
         assert repo.get(project, "DECISION_CONTEXT#" + data["source"][1]) is None
+        # The pending comparison's row (2026-10-21) is one the release before never reads;
+        # its candidate is an open candidate as any other.
+        waiting = repo.get(project, "CANDIDATE#" + data.get("pending", data["source"][0]))
+        assert waiting is not None and Candidate.model_validate(waiting.data).status == "open"
         try:
             from application.knowledge.registration_review import classification
         except ModuleNotFoundError:

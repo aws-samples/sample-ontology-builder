@@ -237,6 +237,8 @@ export default {
       "The question was read as asking for another {{column}}, all of them, or a breakdown by it, so the default filter '{{term}}' ({{values}}) was not applied.",
   },
   figure: {
+    document_definition:
+      "The document '{{document}}' defines '{{word}}' too: {{definition}} Whether it is the same as the data's metric is not compared yet, so the metric's definition was used.",
     other_definition:
       '{{metric}} ({{table}}) has another definition of the same figure: {{other}} ({{other_table}}). Their values differed on the days measured, and which one this project means is not decided yet.',
     project_definition:
