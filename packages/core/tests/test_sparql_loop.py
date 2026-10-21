@@ -112,15 +112,15 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
     # (with 6.1's terse-join contract, 6.2c's relative periods and "A / B", 6.2's code
     # set rule, the lifecycle rule (STICKY), the time breakdown asked only when the
     # question asks one, a population picked first, the top percents of subjects, and
-    # the question's calendar reference day instead of the data clock, each
-    # measured by prompt-ab).
+    # the question's calendar reference day instead of the data clock, an ask-back
+    # option saying the words it leaves unread, each measured by prompt-ab).
     # Every rule written (SYSTEM_ALL); knowledge showing no dynamics and no code set is
     # sent it without those two (test_prompt_rules_shown).
     assert COVERED in sparql.SYSTEM and COVERED not in intent.SYSTEM
     assert "Write the period the question asks" in intent.SYSTEM
     assert (
         hashlib.sha256(intent.SYSTEM_ALL.encode()).hexdigest()
-        == "9880973cbd99317e7084425a44a799083f17c97135a2171c9d96736e0cbc8673"
+        == "3af6ae5120c2f60121e30c12b98d91dc3f99aa2933949e90f040577f28779e32"
     )
 
 

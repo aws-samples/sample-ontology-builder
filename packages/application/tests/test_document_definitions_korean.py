@@ -11,6 +11,7 @@ as the model would read it) and compared by structure, measured where two may ag
   A question computing the total due is answered.
 Synthetic tables and wording."""
 
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from application.artifacts import InMemoryArtifactStore
@@ -455,3 +456,61 @@ def test_a_documents_code_list_is_kept_usable_and_labels_the_column_cited():
     from application.questions.conversation_state import with_document_terms
 
     assert with_document_terms(labelled, "구매오더 상태별 건수").terms == []
+
+
+BAND_RULE = (
+    "구매오더 총액이 50,000달러 이상이면 구매본부장이 승인하며, "
+    "추가 절차로 재무팀 사전 검토를 거친다."
+)
+SCHEDULE_RULE = "구매기획팀은 장기 대기 건을 매월 첫째 주에 구매본부장에게 보고한다."
+
+
+def test_a_condition_to_assignee_rule_is_the_documents_definition_of_what_it_assigns():
+    """A rule of no word ("총액 5만 달러 이상이면 구매본부장이 승인") is read for the class
+    it assigns by its condition: a usable definition of "구매본부장 승인", read on the
+    tables the document's own definitions are on; a rule assigning nothing is no
+    definition. A question saying the word is read with it."""
+    from application.questions.conversation_state import with_document_terms
+
+    seen: list[list[str]] = []
+
+    def structure(_snapshot, tables, word, meaning):
+        if word:
+            return STRUCTURES.get(meaning)
+        seen.append(list(tables))
+        if meaning == BAND_RULE:
+            return StructuredDefinition(
+                mapped=True, table=HEADER, aggregation="count", assigns="구매본부장 승인",
+                conditions=[
+                    DefinedCondition(table=HEADER, column="total_due", op=">=", value="50000")
+                ],
+            )  # fmt: skip
+        return StructuredDefinition(mapped=False, unmapped=[meaning])
+
+    artifacts, versions = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
+    publish_version(
+        artifacts, versions, knowledge(), origin="t", applied="automatic", replaces=None
+    )
+    registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
+    analysis = read("policy", ("구매오더 금액", ORDER_TEXT), ("", BAND_RULE), ("", SCHEDULE_RULE))
+    for s in analysis.statements[1:]:
+        s.kind = "rule"
+    ExpansionIntake(registry, "observe", InMemoryIdentifierRepository(), versions).document(
+        document("policy", "01-purchasing-approval-policy.pdf"),
+        analysis,
+        comparer=replace(COMPARER, structure=structure),
+    )
+    held = {d.word: d for d in pending(registry.records, "p")}
+    assert "" not in held and SCHEDULE_RULE not in {d.meaning for d in held.values()}
+    band = held["구매본부장 승인"]
+    assert band.usable and band.citations and band.meaning == BAND_RULE
+    # Read on the table the document's own definition (구매오더 금액) is on, first.
+    assert all(tables[0] == HEADER for tables in seen)
+    data = knowledge()
+    data._document_definitions = list(held.values())
+    [term] = [
+        t
+        for t in with_document_terms(data, "구매본부장 승인 대기 건").terms
+        if t.term == "구매본부장 승인"
+    ]
+    assert "total_due >= 50000" in term.meaning and "자료 기준" in term.meaning

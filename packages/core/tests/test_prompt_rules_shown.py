@@ -33,9 +33,10 @@ PLAIN = snapshot(
 # intent's with the top percents of subjects (over.top_share; prompt-ab N=5 on the customer
 # question it is for, N=3 on it and nine others with their gold, N=5 on the fixture);
 # all three with the calendar reference day (2026-10-11, prompt-ab; intent's final schema
-# measured N=3 on the fixture).
+# measured N=3 on the fixture); intent's with an ask-back option saying the words it leaves
+# unread (2026-10-22, prompt-ab N=3 on the fixture).
 BEFORE = {
-    intent: "95c46faf16931e069f9bbb0a1c2769f71ae1dfb9437c4f11bbef172733ca2140",
+    intent: "e54e2a645627dc779f85a9c84e8c13dfb689c9bbe648e2ac7b09fe2aa05bf82d",
     sparql: "03c9b6bc5bf2ba64030de006fad3246e7fbc58632ab8446d9600769d2da1812d",
     direct: "a3576db042f6a9950896dc03e23f18366d09ee4c4e1ccb2b557e1f1c69d713ed",
 }

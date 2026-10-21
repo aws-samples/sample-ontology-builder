@@ -62,6 +62,13 @@ itself says, never as a column's name suggests:
 - code_labels: where the definition lists what a column's codes mean ("상태코드는
   1=승인 대기, 2=승인"), each code as the catalog writes it and its meaning. A list of
   codes alone is mapped (no figure: table, no aggregation).
+- assigns: given a rule and no word ("구매오더 총액이 5만 달러 이상이면 구매본부장이
+  승인한다"), the class or the assignee the rule puts the rows meeting its conditions in,
+  a short noun phrase in the document's words ("구매본부장 승인"); those rows are the
+  figure (count of the table the rule is about, under its conditions). What the rule
+  says follows for those rows (a further review, a procedure after it) is no condition
+  on them and is left out. A rule assigning no class or assignee by conditions (a
+  procedure or a schedule alone) has no assigns: mapped false, its words in unmapped.
 - related_rows: a requirement that rows of another table exist for it ("at least one
   purchase order in the last 6 months"): that table, its conditions, and within_days
   with the time column it is counted on.
@@ -121,6 +128,11 @@ class StructuredDefinition(BaseModel):
     related_rows: list[RelatedRows] = []
     # What a column's codes mean, where the definition lists them.
     code_labels: list[CodeLabel] = []
+    # Of a rule read with no word: the class or assignee it puts its rows in.
+    assigns: str = Field(
+        default="",
+        description="of a rule with no word: the class or assignee it assigns, its words",
+    )
 
 
 class Comparison(BaseModel):
