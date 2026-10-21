@@ -296,3 +296,22 @@ def test_one_condition_spelled_as_an_equality_or_a_list_of_one_is_no_collision()
         filters=[Filter(column="state", op="in", value=["on"])],
     )
     assert name_collisions(known(ON, listed)) == []
+
+
+def test_numbers_close_together_are_two_conditions():
+    """2026-10-22 review (4): conditions compare exact values, never a float's formatting."""
+    over = metric(
+        "d.gadget",
+        "big_gadgets",
+        "큰 기기 수",
+        synonyms=["등록 기기"],
+        filters=[Filter(column="size", op=">=", value="1000001")],
+    )
+    other = metric(
+        "d.gadget",
+        "big_gadgets_2",
+        "큰 기기 수",
+        synonyms=["등록 기기"],
+        filters=[Filter(column="size", op=">=", value="1000002")],
+    )
+    assert [c.metrics for c in name_collisions(known(over, other))] != []

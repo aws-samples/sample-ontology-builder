@@ -388,3 +388,42 @@ def test_a_comparison_names_only_columns_the_catalog_has():
         ],
     )
     assert not within(snapshot([QUALITY]), ["shop.po_line"], guessed).mapped
+
+
+def test_numbers_are_compared_by_their_exact_value():
+    """2026-10-22 review (4): 1000001 and 1000002, both formatted 1e+06 through a float,
+    were said to be one definition while the data counts 2 rows and 1."""
+    from core.analysis.interpret import Filter
+    from core.knowledge.definition_structure import (
+        DefinedCondition,
+        StructuredDefinition,
+        compare,
+    )
+    from core.knowledge.model import MetricKnowledge
+
+    def high(value):
+        return MetricKnowledge(
+            id="m",
+            name="high",
+            label="High",
+            table="shop.orders",
+            aggregation="count",
+            target_column=None,
+            time_column=None,
+            filters=[Filter(column="amount", op=">=", value=value)],
+        )
+
+    def document(value):
+        return StructuredDefinition(
+            mapped=True,
+            table="shop.orders",
+            aggregation="count",
+            conditions=[
+                DefinedCondition(table="shop.orders", column="amount", op=">=", value=value)
+            ],
+        )
+
+    assert compare(document("1000002"), high("1000001")).outcome != "equivalent"
+    # The same value written otherwise is still one.
+    assert compare(document("1e6"), high("1000000.0")).outcome == "equivalent"
+    assert compare(document("4.0"), high("4")).outcome == "equivalent"

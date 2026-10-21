@@ -32,6 +32,7 @@ from pydantic import BaseModel, Field
 from core.analysis.interpret import Aggregation, Filter, FilterOp
 from core.bedrock import SHORT_ANSWER_TOKENS
 from core.knowledge.model import MODEL, KnowledgeSnapshot, MetricKnowledge, TableKnowledge
+from core.literals import exact_literal
 from core.query.context import converse_within
 from core.untrusted import BLOCK
 
@@ -313,13 +314,9 @@ def within(
 
 
 def _one(value: str) -> str:
-    """A literal as it means: trimmed, case folded, a number as its value ('4.0' is 4)."""
-    text = value.strip().casefold()
-    try:
-        number = float(text)
-    except ValueError:
-        return text
-    return f"{number:g}" if number == number else text
+    """A literal as it means: trimmed, case folded, a number by its exact value ('4.0' is
+    4; 1000001 is not 1000002: core.literals)."""
+    return exact_literal(value)
 
 
 def _condition(table: str, column: str, op: str, value: str | list[str]) -> tuple[Any, ...]:
