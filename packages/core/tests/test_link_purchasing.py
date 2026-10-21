@@ -22,6 +22,7 @@ from core.analysis.link_declared import commented_candidates, referred
 from core.analysis.link_dictionaries import (
     audit_stamp,
     counts_quantities,
+    fixed_values,
     is_dictionary,
     measure_named,
     plain_keys_over_groups,
@@ -360,10 +361,12 @@ def test_a_code_domain_naming_none_of_its_codes_nor_listing_them_is_not_made():
     assert fact.columns[0].code_domain is None
 
 
-def games_items(*, games_bought: int):
+def games_items(*, games_bought: int, others: int = 0, repeated: tuple[int, int] | None = None):
     """Items numbered 1..1500 in each of four games (keyed by game and item, a name for
     each), and purchases of 200 of them, of one game or of all four, with a quantity
-    and the coins paid (numbers the item ids hold too)."""
+    and the coins paid (numbers the item ids hold too). `others`: of one game's, the
+    last purchases of game 3 instead, too few for a sample to see. `repeated`: (game,
+    item) listed twice among the items."""
     db = duckdb.connect()
     db.execute("CREATE SCHEMA tpch")
     db.execute(
@@ -371,7 +374,13 @@ def games_items(*, games_bought: int):
         "AS item_id, 'item ' || g || '-' || i AS item_name "
         "FROM range(1, 5) a(g), range(1, 1501) b(i)"
     )
-    game = "2" if games_bought == 1 else f"1 + hash(p, 'g') % {games_bought}"
+    if repeated:
+        db.execute(f"INSERT INTO tpch.item VALUES ({repeated[0]}, {repeated[1]}, 'again')")
+    game = (
+        f"CASE WHEN p > {20000 - others} THEN 3 ELSE 2 END"
+        if games_bought == 1
+        else f"1 + hash(p, 'g') % {games_bought}"
+    )
     quantities = "[1, 2, 5, 10, 20, 50, 100, 200, 500, 1000]"
     db.execute(
         f"CREATE TABLE tpch.purchase AS SELECT p AS purchase_id, CAST({game} AS BIGINT) "
@@ -435,3 +444,29 @@ def test_a_large_code_list_stamped_row_by_row_is_still_a_dictionary():
     assert audit_stamp("created_at") and audit_stamp("upd_dttm") and audit_stamp("REG_DT")
     assert audit_stamp("lastModifiedAt") and not audit_stamp("ordered_at")
     assert measure_named("item_qty") and measure_named("구매수량") and not measure_named("item_id")
+
+
+def test_a_column_is_one_value_only_as_the_whole_table_holds_it_not_as_its_sample():
+    db = games_items(games_bought=1, others=3)
+    purchase = next(p for p in linkbench.profiles(db) if p.table == "purchase")
+    game = next(c for c in purchase.columns if c.name == "game_id")
+    assert purchase.sample_percent < 100 and game.distinct == 1  # the sample saw game 2
+    result, _, _ = linked(db)
+    assert [r for r in result.relationships if r.parent_conditions] == []
+    # Offline, nothing measured: a sample is no evidence of the whole.
+    assert fixed_values([purchase]) == {}
+    whole = purchase.model_copy(update={"sample_percent": 100.0, "sample_rows": 20000})
+    assert fixed_values([whole]) == {"tpch.purchase": {"game_id": "2"}}
+
+
+def test_a_key_repeated_in_the_parent_within_its_scope_or_as_a_pair_never_joins_n_to_1():
+    # The pair (game 3, item 8) twice: purchases of every game do not join on the pair.
+    result, _, _ = linked(games_items(games_bought=4, repeated=(3, 8)))
+    to_items = [r for r in result.relationships if r.parent_table == "tpch.item"]
+    assert to_items and not any(r.status == "join" for r in to_items)
+    assert all(r.cardinality != "N:1" for r in to_items)
+    # Item 8 twice in game 2: one game's purchases do not take game 2's items.
+    result, _, _ = linked(games_items(games_bought=1, repeated=(2, 8)))
+    assert not any(
+        r.status == "join" and r.parent_table == "tpch.item" for r in result.relationships
+    )
