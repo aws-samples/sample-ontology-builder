@@ -152,16 +152,21 @@ def _snake(name: str) -> str:
 
 
 def _named(
-    qualifier: str | None, name: str, profiles: Sequence[TableProfile], home: str
+    qualifier: str | None,
+    name: str,
+    profiles: Sequence[TableProfile],
+    home: str,
+    *,
+    exact: bool = False,
 ) -> TableProfile | None:
     """The one profiled table a comment's (qualifier, table) names, however the warehouse
     writes it. A qualifier said is matched first, whole: a database of that name
     holding the table, or the schema's name before the table's (Purchasing.Vendor:
     purchasing_vendor, over a vendor table beside it). Then the table's name alone,
     CamelCase or snake_case (Vendor, vendor); failing that, the only table ending in it
-    (purchasing_vendor for Vendor), where no qualifier is said. `home`, the commented
-    table's database, comes first
-    within each. None: no table, or two alike."""
+    (purchasing_vendor for Vendor), where no qualifier is said and not `exact`. `home`,
+    the commented table's database, comes first within each. None: no table, or two
+    alike."""
     wanted = _norm(name)
     said = _norm(qualifier) if qualifier else ""
     tiers = [
@@ -177,7 +182,11 @@ def _named(
         [p for p in profiles if _norm(p.table) == wanted],
         # A table ending in the name (purchasing_vendor for Vendor), only where no
         # schema was said: one said is not another's (Sales.Vendor, not purchasing_).
-        [p for p in profiles if not said and p.table.lower().endswith(f"_{_snake(name)}")],
+        [
+            p
+            for p in profiles
+            if not said and not exact and p.table.lower().endswith(f"_{_snake(name)}")
+        ],
     ]
     for tier in tiers:
         tier = [p for p in tier if p.database == home] or tier
@@ -246,6 +255,55 @@ def commented_candidates(
                     evidence=[],
                 )
             )
+    return found
+
+
+def commented_peers(
+    tables: Iterable[Table], profiles: Sequence[TableProfile]
+) -> list[Relationship]:
+    """Where a comment names a table the profiles hold but a column it lacks (a key the
+    copy renamed: SalesTerritoryID as territory_id), the child's column against that
+    table's column of the child's name, else its row key (id, _record_id, the table's
+    name and id): a peer candidate, measured and judged on its values as any, never a
+    declared parent (commented_candidates proposes none for it)."""
+    profiled = {f"{p.database}.{p.table}": p for p in profiles}
+    found: list[Relationship] = []
+    for table in tables:
+        child_id = f"{table.database}.{table.name}"
+        child = profiled.get(child_id)
+        if child is None:
+            continue
+        child_types = {c.name: c.type for c in child.columns}
+        for column in [*table.columns, *table.partition_keys]:
+            if not column.description or column.name not in child_types:
+                continue
+            said = readings(column.description)
+            if any(_resolved(r, column.name, profiles, table.database) for r in said):
+                continue  # declared: commented_candidates proposes it
+            for qualifier, name, parent_column in said:
+                # The table as named, not one its name ends (store_sales for Sales).
+                parent = _named(qualifier, name, profiles, table.database, exact=True)
+                if parent is None or parent_column is None:
+                    continue
+                by_norm = {_norm(c.name): c for c in parent.columns}
+                asked = [column.name, "id", ROW_ID, name + "id"]
+                match = next((by_norm[_norm(a)] for a in asked if _norm(a) in by_norm), None)
+                parent_id = f"{parent.database}.{parent.table}"
+                if (
+                    match is None
+                    or (parent_id, match.name) == (child_id, column.name)
+                    or not comparison_supported(child_types[column.name], match.type)
+                ):
+                    continue
+                found.append(
+                    Relationship(
+                        child_table=child_id,
+                        parent_table=parent_id,
+                        pairs=[Pair(child=column.name, parent=match.name)],
+                        evidence=[],
+                    )
+                )
+                break
     return found
 
 

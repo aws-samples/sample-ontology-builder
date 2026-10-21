@@ -69,7 +69,11 @@ from core.analysis.lag import measure_lags
 from core.analysis.link import discover
 from core.analysis.link_axes import Axis
 from core.analysis.link_columns import DefinedValues, Markers
-from core.analysis.link_declared import commented_candidates, declared_candidates
+from core.analysis.link_declared import (
+    commented_candidates,
+    commented_peers,
+    declared_candidates,
+)
 from core.analysis.link_relationships import Relationship
 from core.analysis.period_active import with_period_active
 from core.analysis.profile import ScanMeter, TableProfile, partition_filter
@@ -404,6 +408,8 @@ class Pipeline:
         # Keys the source's material declares: peers proposed both ways, measured as any;
         # which side is the parent they do not say.
         peers = declared_candidates(declared_keys(context.context), profiles) if context else []
+        # A comment naming a table but a column it lacks (a renamed key): a peer only.
+        peers += commented_peers(catalog.tables, profiles)
         # Joins that say their parent: the catalog's column comments ("Foreign key to
         # vendor.vendor_id") and the source's structure.
         directed = [
