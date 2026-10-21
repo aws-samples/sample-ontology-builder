@@ -23,9 +23,11 @@ def test_a_date_claimed_as_the_datas_end_must_be_measured():
         "주문이 없습니다. 다른 기간을 보세요."
     )
     assert checked(wrong, MEASURED) == "해당 기간에 주문이 없습니다. 다른 기간을 보세요."
-    assert claims("The latest order date is 2025.10.21.") == {"2025-10-21"}
+    assert claims("The data's latest order date is 2025.10.21.") == {"2025-10-21"}
     assert claims("데이터는 2011년 4월 16일부터 있습니다.") == {"2011-04-16"}
-    assert checked("The newest data is 2025-09-21.", MEASURED) == "The newest data is 2025-09-21."
+    assert checked("The data's newest day is 2025-09-21.", MEASURED) == (
+        "The data's newest day is 2025-09-21."
+    )
 
 
 NO_DATA = note("period.no_data", newest="2025-09-21", start="2026-04-21", end="2026-10-20")

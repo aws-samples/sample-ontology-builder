@@ -20,7 +20,7 @@ from collections import defaultdict
 from datetime import UTC, datetime
 
 from core.knowledge.definition_structure import StructuredDefinition, described
-from core.knowledge.document_definitions import DocumentDefinition, canonical, stem
+from core.knowledge.document_definitions import DocumentDefinition, canonical, said_at
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TermRef
 from core.knowledge.name_collisions import names_of
 from core.knowledge.semantics import _norm
@@ -73,7 +73,6 @@ def _held_by_word(
     if not definitions or not question:
         return []
     canon = canonical(snapshot)
-    asked = canon(question)
     # A person's word defines it; a document's read in as a term (document_terms) does not
     # stand for one.
     defined = {
@@ -87,13 +86,33 @@ def _held_by_word(
     by_word: dict[str, list[DocumentDefinition]] = defaultdict(list)
     for d in definitions:
         by_word[canon(d.word)].append(d)
-    found = []
+    spans = []
     for word, held in by_word.items():
+        if word in defined:
+            continue
         named = [valid[i] for d in held for i in [*d.metrics, *d.pending] if i in valid]
-        said_as = [word, stem(word), *(canon(n) for m in named for n in names_of(m))]
-        if word not in defined and any(w and w in asked for w in said_as):
-            found.append((word, held))
-    return found
+        # Said as a word of the question (said_at: at its edges, a particle after it), or
+        # as a name of a metric it is held against.
+        own = said_at(snapshot, held[0].word, question)
+        by_name = [
+            at
+            for n in (n for m in named for n in names_of(m))
+            if (at := said_at(snapshot, n, question, exact=True)) is not None
+        ]
+        if own is not None:
+            spans.append((own, True, word, held))
+        elif by_name:
+            spans.append((max(by_name, key=lambda a: a[1] - a[0]), False, word, held))
+
+    def beaten(at: tuple[int, int], mine: bool) -> bool:
+        """Said inside another word's span (품질 이슈 in 품질 이슈 건), or on the same one
+        that another says as its own word."""
+        return any(
+            o[0] <= at[0] and at[1] <= o[1] and (o != at or (theirs and not mine))
+            for o, theirs, _, _ in spans
+        )
+
+    return [(word, held) for at, mine, word, held in spans if not beaten(at, mine)]
 
 
 def definition_choice(

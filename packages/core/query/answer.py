@@ -1944,7 +1944,7 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         # compiler's is (knowledge.sql.coverage), the one rule.
         notes.extend(_read_cover(snapshot, given))
     empty = next((n for n in notes if n.code in _NO_DATA), None)
-    if given.status == "answered" and empty is not None:
+    if given.status == "answered" and empty is not None and _none_known(snapshot, given):
         said = [empty.text]
         relative = next((n for n in notes if n.code == "period.relative"), None)
         counted = None
@@ -1959,6 +1959,33 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
             said.append(counted.text)
         update |= {"rows": [], "message": " ".join(said)}
     return given.model_copy(update=update)
+
+
+def _none_known(snapshot: KnowledgeSnapshot, given: Answer) -> bool:
+    """Whether no figure of the answer is known: decided per figure. A figure of a table
+    that holds its period (another table's, a shifted period's) has its value; a figure
+    of none is blank (the compiler's NULL), or a 0 a later path's SQL counted over days
+    its table does not hold. Only when every figure is so is the answer its no-data
+    words alone; else its rows stay beside the note."""
+    from core.knowledge.sql import coverage, table_cover
+
+    if given.engine == "queryspec" and given.spec is not None:
+        width = len(given.spec.measures)
+        return all(v in (None, "") for row in given.rows for v in row[-width:] if width)
+    ranges = _read_ranges(snapshot, given)
+    if not ranges:
+        return True  # the path's own period said no data: its figures are of it
+    tables = {t.id: t for t in snapshot.tables}
+    return all(
+        (
+            c := coverage(
+                r.start, r.end, table_cover(tables[r.table])[1], table_cover(tables[r.table])[0]
+            )
+        )
+        is not None
+        and c[0] in _NO_DATA
+        for r in ranges
+    )
 
 
 @dataclass(frozen=True)
@@ -2080,6 +2107,21 @@ def _sql_to_the_data(
     return None
 
 
+def _data_clock(kind: Any, newest: date, question: str) -> tuple[date, date]:
+    """The days of relative period `kind` found as if asked the day after the data's
+    newest (a period that ends the day before today: yesterday, the last N days), or on
+    that day where the period holds today itself (today, this week, this month): ending
+    on the newest day either way, never after it."""
+    from datetime import timedelta
+
+    from core.query.plan.periods import clock_from, relative_days
+
+    start, end = relative_days(kind, clock_from(kind, newest + timedelta(days=1), question))
+    if end > newest:
+        start, end = relative_days(kind, clock_from(kind, newest, question))
+    return start, end
+
+
 def _to_the_data(
     question: str,
     snapshot: KnowledgeSnapshot,
@@ -2094,7 +2136,6 @@ def _to_the_data(
     the one asked, over the days the data holds)."""
     from datetime import timedelta
 
-    from core.query.plan.periods import clock_from, relative_days
     from core.query.row_policy import certified_sql
     from core.query.spec import Period, RelativePeriod
 
@@ -2109,7 +2150,7 @@ def _to_the_data(
         kind = RelativePeriod.model_validate(
             {"relative": asked.code.removeprefix("relative."), **asked.params}
         )
-        start, end = relative_days(kind, clock_from(kind, newest + timedelta(days=1), question))
+        start, end = _data_clock(kind, newest, question)
     except Exception:
         return None
     shifted = spec.model_copy(

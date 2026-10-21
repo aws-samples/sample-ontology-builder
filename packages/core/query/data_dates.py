@@ -16,14 +16,27 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.sql import table_cover
 
 _DATE = re.compile(r"(\d{4})\s*(?:-|\.|/|년\s*)\s*(\d{1,2})\s*(?:-|\.|/|월\s*)\s*(\d{1,2})\s*일?")
-# Words saying a date is how far the data goes: its newest or its first day.
-_ENDS = re.compile(
-    r"최신|최근\s*데이터|마지막|가장\s*(늦은|최근|이른)|까지만|부터\s*있|처음|"
-    r"latest|newest|most\s+recent|last\s+(?:data|date|order|record)|earliest|first\s+(?:data|date)|"
-    r"up\s+to|until|through",
-    re.IGNORECASE,
+# A phrase about the data itself saying how far it goes: the data (데이터, 자료, data) and
+# its newest or first day, before the date ("데이터의 최신 주문일은 …", "the data's latest
+# date is …"), or after it ("… 까지의 데이터", "data … up to"). An answer's own period
+# ("from … until …") and its rows' dates are not about the data's ends.
+_DATA = r"(?:데이터|자료|\bdata(?:set)?\b)"
+_END = (
+    r"(?:최신|최초|가장\s*(?:늦은|이른|최근)|마지막|처음|\blatest\b|\bnewest\b|"
+    r"\bmost\s+recent\b|\bearliest\b|\bfirst\b|\blast\b)"
 )
-_SENTENCE = re.compile(r"(?<=[.!?。])\s+|(?<=다\.)\s*|\n+")
+_BEFORE = re.compile(rf"{_DATA}[^\n.。!?]{{0,24}}{_END}[^\n.。!?]{{0,20}}$", re.IGNORECASE)
+_AFTER = re.compile(
+    rf"^[^\n.。!?]{{0,6}}(?:까지|부터|until|through|to)[^\n.。!?]{{0,12}}{_DATA}", re.IGNORECASE
+)
+# The data before the date and its reach after it ("데이터는 2025-09-21까지만", "data runs
+# until …").
+_NEAR_DATA = re.compile(rf"{_DATA}[^\n.。!?]{{0,12}}$", re.IGNORECASE)
+_REACH = re.compile(
+    r"^\s*(?:까지|부터|일까지|일부터)|^[^\n.。!?]{0,3}\b(?:until|through)\b", re.IGNORECASE
+)
+# Where a clause ends or starts, within a line: a sentence's end, a comma, "이며/이고".
+_CLAUSE_END = re.compile(r"[.。!?](?=\s|$)|,|\uff0c|이며|이고|\n")
 
 
 def days(dates: Iterable[str]) -> set[str]:
@@ -45,33 +58,59 @@ def measured_days(snapshot: KnowledgeSnapshot) -> set[str]:
     return found
 
 
-# How near a date the words saying it is the data's end are read: before it (the noun
-# phrase "최신 구매 주문일은"), and after it ("까지만", "부터").
-_BEFORE, _AFTER = 24, 8
+def _claimed(text: str, hit: re.Match[str]) -> bool:
+    """Whether the date at `hit` is said as the data's newest or first day."""
+    line_start = text.rfind("\n", 0, hit.start()) + 1
+    before, after = text[line_start : hit.start()], text[hit.end() : hit.end() + 40]
+    return bool(
+        _BEFORE.search(before)
+        or _AFTER.search(after)
+        or (_NEAR_DATA.search(before) and _REACH.search(after))
+    )
 
 
-def claims(sentence: str) -> set[str]:
-    """The dates a sentence says are the data's newest or first day: those with such
-    words just before or after them."""
-    found = set()
-    for hit in _DATE.finditer(sentence):
-        near = (
-            sentence[max(0, hit.start() - _BEFORE) : hit.start()]
-            + " "
-            + sentence[hit.end() : hit.end() + _AFTER]
-        )
-        if _ENDS.search(near):
-            found |= days([hit.group(0)])
-    return found
+def claims(text: str) -> set[str]:
+    """The dates `text` says are the data's newest or first day (a phrase about the
+    data itself)."""
+    return {d for hit in _DATE.finditer(text) if _claimed(text, hit) for d in days([hit.group(0)])}
+
+
+def _clause(text: str, at: int) -> tuple[int, int]:
+    """The clause holding position `at`: from the last clause end before it to the next
+    one after it (the sentence's end kept with the clause), within its line."""
+    start = 0
+    for found in _CLAUSE_END.finditer(text, 0, at):
+        start = found.end()
+    after = _CLAUSE_END.search(text, at)
+    end = len(text) if after is None else after.end() if after.group(0) != "\n" else after.start()
+    return start, end
 
 
 def checked(text: str, measured: set[str]) -> str:
-    """`text` without the sentences claiming a date as the data's newest or earliest that
-    is not one measured; the rest as it is."""
+    """`text` without the clauses claiming a date as the data's newest or first day that
+    is not one measured (`measured`: the tables' covers, the answer's own period and the
+    dates its rows hold); every other word, line and mark as it was."""
     if not text or not _DATE.search(text):
         return text
-    parts = _SENTENCE.split(text)
-    kept = [p for p in parts if not (claims(p) - measured)]
-    if len(kept) == len(parts):
+    cut: list[tuple[int, int]] = []
+    for hit in _DATE.finditer(text):
+        if _claimed(text, hit) and not days([hit.group(0)]) <= measured:
+            cut.append(_clause(text, hit.start()))
+    if not cut:
         return text
-    return " ".join(p.strip() for p in kept if p.strip())
+    out, last = [], 0
+    for start, end in sorted(set(cut)):
+        if start < last:
+            continue
+        out.append(text[last:start])
+        last = end
+    out.append(text[last:])
+    kept = "".join(out)
+    lines = []
+    for line in kept.split("\n"):
+        # A clause taken out leaves its joining spaces, a dangling comma or connector.
+        line = re.sub(r"\s{2,}", " ", line).rstrip()
+        line = re.sub(r"\s*[,\uff0c]$", ".", line)
+        line = re.sub(r"(이며|이고)$", "입니다.", line)
+        lines.append(line)
+    return "\n".join(lines)

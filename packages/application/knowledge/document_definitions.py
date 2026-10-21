@@ -37,6 +37,7 @@ from core.knowledge.definition_structure import (
     as_metric,
     catalog_slice,
     compare,
+    measurable,
     measured,
     measurement,
     rivals,
@@ -246,6 +247,8 @@ def _measured(
         return None, "다른 소스의 테이블"
     if any(t.rows is None or t.rows > WHOLE_ROWS for t in (ours, theirs)):
         return None, "행 수를 모르거나 큰 테이블"
+    if not measurable(structure):
+        return None, "다른 테이블의 조건이 있어 같은 조건으로 셀 수 없음"
     query = measurement(snapshot, as_metric(structure, metric), metric)
     if query is None:
         return None, "계산할 수 없는 정의"
@@ -589,7 +592,9 @@ def card_view(snapshot: KnowledgeSnapshot | None, context: dict[str, Any]) -> di
     """What a card shows of its definitions beside its need: each document's, cited, and
     each metric's of the data as the active knowledge defines it now; None for a card of
     another kind."""
-    held = still_held(snapshot, _held(context))
+    # A card is of a conflict: one whose conflicting metrics and terms are gone (deleted,
+    # edited to the document's) is shown no more, whatever it is pending of.
+    held = [d for d in still_held(snapshot, _held(context)) if d.metrics or d.terms]
     if not held:
         return None
     metrics = {m.id: m for m in snapshot.metrics} if snapshot else {}
