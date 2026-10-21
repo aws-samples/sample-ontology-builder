@@ -6,6 +6,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from functools import wraps
 from threading import RLock
+from typing import Any
 
 from application.knowledge.expansion_basis import (
     matches_current,
@@ -30,9 +31,9 @@ RECEIPT_WRITERS = 16
 RECEIPT_RESERVE_S = 60.0
 
 
-def observe_document(intake, document, analysis):
+def observe_document(intake, document, analysis, comparer=None):
     try:
-        return intake.document(document, analysis)
+        return intake.document(document, analysis, comparer=comparer)
     except Exception as error:
         if getattr(intake, "mode", "observe") == "review":
             raise
@@ -148,7 +149,9 @@ class ExpansionIntake:
             )
         return candidate
 
-    def document(self, document: Document, analysis: DocumentAnalysis) -> list[str]:
+    def document(
+        self, document: Document, analysis: DocumentAnalysis, comparer: Any = None
+    ) -> list[str]:
         """One immutable publication observation, not one review case per noun; and
         the document's definitions as candidates (document_definitions.register): a
         decision only where one conflicts with the knowledge's.
@@ -199,7 +202,9 @@ class ExpansionIntake:
         # Its definitions: source candidates, and a decision where the data's differ.
         from application.knowledge.document_definitions import register
 
-        return register(self.registry, document, analysis, self._stored_snapshot(document))
+        return register(
+            self.registry, document, analysis, self._stored_snapshot(document), comparer
+        )
 
     def _stored_snapshot(self, document: Document):
         """The active knowledge as stored (its metric ids those questions read); None

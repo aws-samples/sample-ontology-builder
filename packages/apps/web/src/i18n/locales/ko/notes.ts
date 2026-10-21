@@ -243,6 +243,8 @@ export default {
       "질문이 {{column}}의 다른 값이나 전체, 또는 그 값별로 나눠 묻는 것으로 보고, 기본 필터로 정해 둔 '{{term}}'({{values}})을(를) 걸지 않았습니다.",
   },
   figure: {
+    document_definition:
+      "문서 '{{document}}'에도 '{{word}}'의 정의가 있습니다: {{definition}} 데이터의 지표와 같은지 아직 비교하지 못해, 지표의 정의로 답했습니다.",
     other_definition:
       '{{metric}}({{table}})과(와) 같은 수치를 다르게 정의한 지표 {{other}}({{other_table}})도 있습니다. 측정한 날들에 둘의 값이 달랐고, 이 프로젝트가 어느 쪽을 뜻하는지는 아직 정해지지 않았습니다.',
     project_definition:

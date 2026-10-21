@@ -1139,7 +1139,7 @@ class DocumentPipeline:
         if self.expansion is not None:
             from application.knowledge.expansion_intake import observe_document
 
-            observe_document(self.expansion, document, analysis)
+            observe_document(self.expansion, document, analysis, self._comparer(document))
         if self.retire_index:
             try:
                 self.retire_index(document, analysis.version)
@@ -1153,6 +1153,25 @@ class DocumentPipeline:
             except Exception:
                 # The context workflow can retry; a published document stays published.
                 log.exception("document context preparation could not be notified")
+
+    def _comparer(self, document: Document) -> Any:
+        """How the document's definitions are compared with the metrics: read onto the
+        catalog by the document's model (its cost the document's), measured on the
+        tables' source."""
+        from application.knowledge.document_definitions import Comparer
+        from core.knowledge.definition_structure import structured
+
+        def structure(snapshot: KnowledgeSnapshot, tables: list[str], word: str, meaning: str):
+            client = self._counted(document)
+            return structured(client, self.model_id, snapshot, tables, word, meaning)
+
+        def measure(source_id: str, sql: str) -> QueryResult:
+            source = self.sources.get(document.project_id, source_id) if self.sources else None
+            if source is None:
+                raise LookupError(f"소스 {source_id}가 없습니다.")
+            return self.query_factory(source, lambda _: None)(sql)
+
+        return Comparer(structure=structure, measure=measure)
 
     def _publish_compatibility_content(self, document: Document) -> None:
         """Old readers can read the latest result; new readers pin its immutable version."""

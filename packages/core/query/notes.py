@@ -301,6 +301,12 @@ KO = {
         "있습니다. 측정한 날들에 둘의 값이 달랐고, 이 프로젝트가 어느 쪽을 뜻하는지는 아직 "
         "정해지지 않았습니다."
     ),
+    # A document's definition of a word the answer says, its comparison with the metric
+    # pending (query/definition_choice.definition_notes).
+    "figure.document_definition": (
+        "문서 '{document}'에도 '{word}'의 정의가 있습니다: {definition} 데이터의 지표와 "
+        "같은지 아직 비교하지 못해, 지표의 정의로 답했습니다."
+    ),
     "figure.project_definition": (
         "이 프로젝트의 정의는 {project}({project_table})입니다. 이 답은 다른 정의인 "
         "{metric}({table})으로 셌습니다."

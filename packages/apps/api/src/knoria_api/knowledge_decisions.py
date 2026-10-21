@@ -1,7 +1,8 @@
 """Independent decisions and their affected scope, not raw candidate/column counts."""
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -18,7 +19,8 @@ from application.knowledge.expansion_store import Row
 from application.knowledge.knowledge_store import KnowledgeVersion, load_snapshot
 from application.knowledge.registration_review import case_view
 from application.projects.access import Role, require_whole_data
-from core.knowledge.document_definitions import still_held, terms_named
+from core.knowledge.document_definitions import canonical, still_held, terms_named
+from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from core.knowledge.registration import snapshot_decisions
 from knoria_api.auth import CurrentPrincipal
@@ -105,7 +107,11 @@ def all_decisions(
                 ),
             }
         )
-    items.sort(key=lambda item: (item["priority"], item["id"]))
+    blocked = _blocked_words(state, project_id, snapshot)
+    for item in items:
+        word = (item.get("definitions") or {}).get("word")
+        item["blocked"] = bool(word and _canon(snapshot)(word) in blocked)
+    items.sort(key=_order)
 
     def with_state(item: dict[str, Any]) -> dict[str, Any]:
         stored = state.expansion_records.get(project_id, "DECISION_STATE#" + item["id"])
@@ -120,6 +126,39 @@ def all_decisions(
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         return list(pool.map(with_state, items)), active
+
+
+# The newest questions read for the cards they were asked back on, and how recent.
+RECENT_QUESTIONS = 100
+BLOCKED_WITHIN = timedelta(days=14)
+
+
+def _canon(snapshot: KnowledgeSnapshot | None) -> Callable[[str], str]:
+    return canonical(snapshot) if snapshot is not None else (lambda w: "".join(w.split()).lower())
+
+
+def _blocked_words(state: Any, project_id: str, snapshot: KnowledgeSnapshot | None) -> set[str]:
+    """The words recent questions were asked back on and not answered past: a card of one
+    holds a person's question up now."""
+    questions = getattr(state, "questions", None)
+    if questions is None:
+        return set()
+    canon = _canon(snapshot)
+    since = datetime.now(UTC) - BLOCKED_WITHIN
+    found = set()
+    for q in questions.list(project_id, RECENT_QUESTIONS):
+        clarification = q.answer.clarification if q.answer else None
+        if clarification is not None and q.asked_at >= since:
+            found.add(canon(clarification.term))
+    return found
+
+
+def _order(item: dict[str, Any]) -> tuple[int, int, str]:
+    """First the cards a recent question was asked back on; then the conflicts of a
+    document's definition with the data's, confirmed; then the rest as each is ranked
+    (the calculation alternatives not yet judged among them)."""
+    group = 0 if item.get("blocked") else 1 if item.get("definitions") else 2
+    return group, item["priority"], item["id"]
 
 
 @router.get("")

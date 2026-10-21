@@ -4,12 +4,16 @@ definition the data defines otherwise needs (core/knowledge/document_definitions
 Each distinct definition a document states (a statement of kind definition or metric,
 with its word) is registered once as a term candidate of the registry, with its
 citations: the source knowledge any reader can find and adopt, never a review task of
-its own (REGISTRATION_CLASS source). Only a definition of a word the knowledge defines
-otherwise (a metric whose conditions or column the document does not state, a person's
-term of another meaning) is a decision: its case is classified so, and its
-DECISION_CONTEXT carries the need (the decision box's card) with both definitions and
-the document's citations. One case per word: a second document's definition of it is
-another alternative of the same card, not a second card.
+its own (REGISTRATION_CLASS source). Each is compared with the metrics its word names,
+and those of its subject a question may answer it with (definition_structure: read onto
+the catalog by the model, then compared by structure, measured where two structures
+may agree). Only a confirmed difference (a metric defined otherwise; or a person's term
+of another meaning) is a decision: its case is classified so, and its DECISION_CONTEXT
+carries the need (the decision box's card) with both definitions and the document's
+citations. One case per word: a second document's definition of it is another
+alternative of the same card, not a second card. A definition whose comparison is
+pending (it does not map onto the catalog whole) is kept apart (PENDING): no card, a
+note beside an answer.
 
 Questions read the definitions still undecided (pending): a whole-data reader is asked
 which definition a word means until the card is decided (query/definition_choice.py).
@@ -19,22 +23,33 @@ case, and the context's need as any analysis decision's.
 
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from application.knowledge.expansion_models import Candidate, ReviewCase
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import ExpansionConflict, ExpansionRepository
+from core.analysis.athena import QueryResult
 from core.documents.model import Document, DocumentAnalysis
+from core.knowledge.definition_structure import (
+    StructuredDefinition,
+    as_metric,
+    catalog_slice,
+    compare,
+    measured,
+    measurement,
+    rivals,
+)
+from core.knowledge.definitions import WHOLE_ROWS
 from core.knowledge.document_definitions import (
     DocumentDefinition,
-    canonical,
-    conflicts,
-    defined_in_text,
+    metrics_named,
     still_held,
+    terms_against,
     terms_named,
 )
 from core.knowledge.edit import TermAdd
-from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
+from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge
 from core.knowledge.proposal_identity import fingerprint, prose, source_family, word
 from core.knowledge.registration import DecisionNeed, classify
 from core.query.metric_choice import metric_conditions
@@ -43,6 +58,8 @@ log = logging.getLogger(__name__)
 
 EXTRACTOR = "document-definitions-v1"
 CONTEXT = "DECISION_CONTEXT#"
+# A definition whose comparison with its metrics is pending: by document, then candidate.
+PENDING = "DOCUMENT_DEFINITION_PENDING#"
 CLASS = "REGISTRATION_CLASS#"
 # The distinct definitions one document's analysis registers at most: each is one
 # registry transaction. The rest stay in the document's source knowledge (logged).
@@ -82,25 +99,85 @@ def definitions_of(document: Document, analysis: DocumentAnalysis) -> list[Docum
     return list(found.values())
 
 
-def with_text_definitions(
-    snapshot: KnowledgeSnapshot, found: list[DocumentDefinition]
-) -> list[DocumentDefinition]:
-    """`found`, and after each the metrics' names its text itself defines beside its own
-    word (core defined_in_text: "…주문 금액은 총액이며, 실적 보고의 구매 금액은 소계로
-    집계한다" defines 구매 금액 too), each with the words defining it, cited where the
-    statement is."""
-    canon = canonical(snapshot)
-    known = {(canon(d.word), prose(d.meaning)) for d in found}
-    out = []
-    for d in found:
-        out.append(d)
-        for written, clause in defined_in_text(snapshot, d.meaning):
-            key = (canon(written), prose(clause))
-            if canon(written) == canon(d.word) or key in known:
-                continue
-            known.add(key)
-            out.append(d.model_copy(update={"word": " ".join(written.split()), "meaning": clause}))
-    return out
+@dataclass
+class Comparer:
+    """How a definition is compared, as the document worker assembles it: `structure`
+    reads it onto the catalog of some tables (definition_structure.structured, one model
+    call), `measure` counts two figures over the same rows (None: nothing measured)."""
+
+    structure: Callable[[KnowledgeSnapshot, list[str], str, str], StructuredDefinition | None]
+    # (the source's id, the SQL): its result.
+    measure: Callable[[str, str], QueryResult] | None = None
+
+
+def compared(
+    snapshot: KnowledgeSnapshot, definition: DocumentDefinition, comparer: Comparer | None
+) -> DocumentDefinition:
+    """`definition` with the metrics it conflicts with, is equivalent to and is pending
+    of, each with why. Without a comparer, every metric its word names is pending."""
+    named = metrics_named(snapshot, definition.word)
+    terms = terms_against(snapshot, definition.word, definition.meaning)
+    if not named:
+        return definition.model_copy(update={"terms": terms})
+    structure = None
+    if comparer is not None:
+        try:
+            structure = comparer.structure(
+                snapshot, catalog_slice(snapshot, named), definition.word, definition.meaning
+            )
+        except Exception:
+            log.exception("document.definition_unread", extra={"word": definition.word})
+    if structure is None:
+        return definition.model_copy(
+            update={
+                "terms": terms,
+                "pending": [m.id for m in named],
+                "reasons": {m.id: "비교 보류: 정의를 구조로 읽지 못함" for m in named},
+            }
+        )
+    outcomes = {}
+    for m in [*named, *rivals(snapshot, structure, [n.id for n in named])]:
+        found = compare(structure, m, snapshot)
+        if found.outcome == "measure":
+            found = measured(found, _measured(snapshot, structure, m, comparer))
+        outcomes[m.id] = found
+    return definition.model_copy(
+        update={
+            "terms": terms,
+            "metrics": [i for i, c in outcomes.items() if c.outcome == "different"],
+            "equivalent": [i for i, c in outcomes.items() if c.outcome == "equivalent"],
+            "pending": [i for i, c in outcomes.items() if c.outcome == "pending"],
+            "reasons": {i: c.reason for i, c in outcomes.items()},
+            "structure": structure.model_dump(mode="json"),
+        }
+    )
+
+
+def _measured(
+    snapshot: KnowledgeSnapshot,
+    structure: StructuredDefinition,
+    metric: MetricKnowledge,
+    comparer: Comparer | None,
+) -> tuple[float, float] | None:
+    if comparer is None or comparer.measure is None:
+        return None
+    tables = {t.id: t for t in snapshot.tables}
+    ours, theirs = tables.get(structure.table or ""), tables.get(metric.table)
+    # Counted whole (every row each reads): only tables of one source, each small
+    # enough to read whole (definitions.WHOLE_ROWS), as a definition pair is.
+    if ours is None or theirs is None or ours.source_id != theirs.source_id:
+        return None
+    if any(t.rows is None or t.rows > WHOLE_ROWS for t in (ours, theirs)):
+        return None
+    query = measurement(snapshot, as_metric(structure, metric), metric)
+    if query is None:
+        return None
+    sql, read = query
+    try:
+        return read(comparer.measure(ours.source_id, sql).rows)
+    except Exception:
+        log.exception("document.definition_unmeasured", extra={"metric": metric.id})
+        return None
 
 
 def _need(
@@ -111,8 +188,11 @@ def _need(
     shown = [by_id[i] for i in metrics if i in by_id]
     written = held[0].word
     documents = [f"문서 '{d.document_name or d.document_id}': {d.meaning}" for d in held]
+    why = {i: r for d in held for i, r in d.reasons.items()}
     data = [
-        f"데이터 지표 '{m.label}': {metric_conditions(snapshot, m) or '조건 없음'}" for m in shown
+        f"데이터 지표 '{m.label}': {metric_conditions(snapshot, m) or '조건 없음'}"
+        + (f" ({why[m.id]})" if m.id in why else "")
+        for m in shown
     ]
     terms = sorted({t for d in held for t in d.terms})
     known = [
@@ -220,13 +300,13 @@ def register(
     document: Document,
     analysis: DocumentAnalysis,
     current: KnowledgeSnapshot | None,
+    comparer: Comparer | None = None,
 ) -> list[str]:
     """Each distinct definition of the document as a term candidate with its citations;
     a decision card where it conflicts with `current` (the active knowledge, as stored:
-    its metric ids are those questions read). The candidates' ids."""
+    its metric ids are those questions read), compared by `comparer`; one pending of
+    its comparison kept apart. The candidates' ids."""
     found = definitions_of(document, analysis)
-    if current is not None:
-        found = with_text_definitions(current, found)
     if len(found) > MOST_DEFINITIONS:
         log.warning(
             "document.definitions_capped",
@@ -235,10 +315,11 @@ def register(
         found = found[:MOST_DEFINITIONS]
     ids = []
     carded: set[str] = set()
+    kept: set[str] = set()
     for definition in found:
-        metrics, terms = conflicts(
-            current, definition.word, definition.meaning, definition.concepts
-        )
+        if current is not None:
+            definition = compared(current, definition, comparer)
+        metrics, terms = definition.metrics, definition.terms
         change = TermAdd(
             term=TermKnowledge(
                 term=definition.word,
@@ -265,25 +346,53 @@ def register(
             original_family=source_family(document.sha256),
         )
         ids.append(candidate.id)
+        held = definition.model_copy(
+            update={"case_id": candidate.case_id, "candidate_id": candidate.id}
+        )
         if current is None or not (metrics or terms):
             _classify(registry.records, document.project_id, candidate.case_id, "source")
+            if held.pending:
+                _keep_pending(registry.records, document.project_id, held)
+                kept.add(candidate.id)
             continue
         _classify(registry.records, document.project_id, candidate.case_id, "decision")
         carded.add(candidate.id)
-        _hold(
-            registry.records,
-            current,
-            definition.model_copy(
-                update={
-                    "case_id": candidate.case_id,
-                    "candidate_id": candidate.id,
-                    "metrics": metrics,
-                    "terms": terms,
-                }
-            ),
-        )
+        _hold(registry.records, current, held)
     _prune(registry.records, document, carded, current)
+    _prune_pending(registry.records, document, kept)
     return ids
+
+
+def _pending_key(document_id: str, candidate_id: str) -> str:
+    return f"{PENDING}{document_id}#{candidate_id}"
+
+
+def _keep_pending(records: ExpansionRepository, project: str, held: DocumentDefinition) -> None:
+    """A definition pending of its comparison, kept apart from the cards."""
+    key = _pending_key(held.document_id, held.candidate_id)
+    body = {"definition": held.model_dump(mode="json")}
+    for _ in range(4):
+        row = records.get(project, key)
+        if row is not None and row.data == body:
+            return
+        try:
+            records.transact(project, {key: row.revision if row else None}, {key: body})
+            return
+        except ExpansionConflict:
+            continue
+
+
+def _prune_pending(records: ExpansionRepository, document: Document, kept: set[str]) -> None:
+    """This document's pending definitions its analysis now does not hold."""
+    prefix = f"{PENDING}{document.id}#"
+    rows, _ = records.page(document.project_id, prefix, 100)
+    for row in rows:
+        if row.key.removeprefix(prefix) in kept:
+            continue
+        try:
+            records.transact(document.project_id, {row.key: row.revision}, {}, {row.key})
+        except ExpansionConflict:
+            log.warning("document.pending_definition_unpruned", extra={"key": row.key})
 
 
 def _prune(
@@ -342,8 +451,21 @@ def pending(
 ) -> list[DocumentDefinition]:
     """The documents' definitions whose card is not decided yet: its case open, prepared
     or deferred, its candidate open (not adopted, rejected or kept apart), its document
-    still `usable` (not deleted or blocked)."""
+    still `usable` (not deleted or blocked); and those pending of their comparison (no
+    card: said beside an answer, never asked), whose candidate is open."""
     found: list[DocumentDefinition] = []
+    after = ""
+    while True:
+        rows, following = records.page(project, PENDING, 100, after)
+        for row in rows:
+            d = DocumentDefinition.model_validate(row.data["definition"])
+            candidate = records.get(project, "CANDIDATE#" + d.candidate_id)
+            open_ = candidate is not None and candidate.data.get("status") == "open"
+            if open_ and usable(project, d.document_id):
+                found.append(d)
+        if following is None or len(found) >= _MOST_CASES:
+            break
+        after = following
     after, read = "", 0
     while read < _MOST_CASES:
         rows, following = records.page(project, CONTEXT, 100, after)

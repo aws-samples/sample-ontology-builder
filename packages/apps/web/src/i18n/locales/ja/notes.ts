@@ -231,6 +231,8 @@ export default {
       '質問が{{column}}のほかの値や全体、またはその値ごとの内訳を求めていると読み、デフォルトフィルター「{{term}}」({{values}})は適用しませんでした。',
   },
   figure: {
+    document_definition:
+      "文書 '{{document}}' にも '{{word}}' の定義があります: {{definition}} データの指標と同じかまだ比較できていないため、指標の定義で答えました。",
     other_definition:
       '{{metric}}({{table}})と同じ数値を別に定義した指標 {{other}}({{other_table}})もあります。測った日に両者の値が異なり、このプロジェクトがどちらを指すかはまだ決まっていません。',
     project_definition:

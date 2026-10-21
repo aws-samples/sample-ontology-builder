@@ -33,7 +33,7 @@ from core.query.default_filter import (
     unapplied_notes,
     with_default_filters,
 )
-from core.query.definition_choice import definition_choice
+from core.query.definition_choice import definition_choice, document_definition_notes
 from core.query.definition_notes import definition_notes
 from core.query.engines import Authored, ModelSpecEngine, SpecEngine, SpecRequest
 from core.query.evaluate import NotReadOnly, read_only_tables
@@ -894,6 +894,8 @@ def _shown(
         *(n for n in period_said if not (covers and n.code in _COVERS)),
         *reading.notes,
         *default_filter_notes(snapshot, spec),
+        # A document's definition of a word the question says, compared with none yet.
+        *document_definition_notes(snapshot, spec, result.question),
         *scoped,
         *compiled.notes,
     ]

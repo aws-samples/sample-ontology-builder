@@ -1,18 +1,26 @@
 """A purchasing project as a user tested it (2026-10-21): Korean documents over a
-warehouse whose columns are English. A document's "활성 공급사" is the metric "활성 공급업체
-수" (the knowledge's synonyms of a supplier); its "구매 금액" is defined inside another
-term's sentence. Both are cards and asked back; a ratio of the same suppliers, and the
-subtotal it agrees with, are not. Synthetic tables and wording."""
+warehouse whose columns are English, each definition read onto the catalog (given here
+as the model would read it) and compared by structure, measured where two may agree.
+
+- 활성 공급사: the flag and a purchase order in the last six months; the metric, the flag
+  alone. Different: asked.
+- 우선 공급사: the same flag in words. Equivalent: answered.
+- 구매금액: the header's subtotal. The lines' sum is the same on the data (measured equal),
+  the total due is not: asked between the subtotal and the total due only.
+- 구매오더 금액: the total due. The data's total-due metric is it; the lines' sum is not.
+  A question computing the total due is answered.
+Synthetic tables and wording."""
 
 from datetime import UTC, datetime
 
 from application.artifacts import InMemoryArtifactStore
-from application.knowledge.document_definitions import CONTEXT, pending
+from application.knowledge.document_definitions import CONTEXT, Comparer, pending
 from application.knowledge.expansion_intake import ExpansionIntake
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import InMemoryExpansionRepository
 from application.knowledge.identifier_store import InMemoryIdentifierRepository
 from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
+from core.analysis.athena import QueryResult
 from core.analysis.interpret import Filter
 from core.documents.model import (
     Document,
@@ -21,18 +29,24 @@ from core.documents.model import (
     DocumentStatement,
     Evidence,
 )
+from core.knowledge.definition_structure import (
+    DefinedCondition,
+    RelatedRows,
+    StructuredDefinition,
+)
 from core.knowledge.model import (
     ColumnKnowledge,
     Concept,
+    JoinKnowledge,
     KnowledgeSnapshot,
     MetricKnowledge,
     TableKnowledge,
 )
 from core.query.definition_choice import definition_choice
-from core.query.spec import Measure, QuerySpec
+from core.query.spec import Condition, Measure, QuerySpec
 
 NOW = datetime(2026, 10, 21, tzinfo=UTC)
-VENDOR, ORDER = "purchasing.vendor", "purchasing.purchase_order_header"
+VENDOR, HEADER, DETAIL = "purchasing.vendor", "purchasing.po_header", "purchasing.po_detail"
 
 
 def metric(table, name, label, synonyms, aggregation, column, filters=()):
@@ -49,22 +63,52 @@ def metric(table, name, label, synonyms, aggregation, column, filters=()):
     )
 
 
-ACTIVE_FLAG = [Filter(column="active_flag", op="=", value="true")]
-ACTIVE = metric(VENDOR, "active", "활성 공급업체 수", ["거래 중인 공급사 수"], "count_distinct",
-                "business_entity_id", ACTIVE_FLAG)  # fmt: skip
-SHARE = metric(VENDOR, "active_share", "활성 공급업체 비율", ["활성 업체 비율"], "count_distinct",
-               "business_entity_id", ACTIVE_FLAG)  # fmt: skip
-TOTAL = metric(ORDER, "total", "총 결제 금액 합계", ["구매 금액 합계", "총 발주 금액"], "sum",
-               "total_due")  # fmt: skip
-SUBTOTAL = metric(ORDER, "subtotal", "소계 합계", ["세전 구매액"], "sum", "sub_total")
+def flag(column):
+    return [Filter(column=column, op="=", value="true")]
+
+
+ACTIVE = metric(
+    VENDOR, "active", "활성 공급업체 수", ["거래 중인 공급사 수"], "count_distinct",
+    "business_entity_id", flag("active_flag"),
+)  # fmt: skip
+PREFERRED = metric(
+    VENDOR, "preferred", "우선 공급업체 수", [], "count_distinct", "business_entity_id",
+    flag("preferred_vendor_status"),
+)  # fmt: skip
+LINES = metric(
+    DETAIL, "lines", "총 구매 금액", ["구매 금액 합계", "발주 금액"], "sum", "line_total"
+)
+TOTAL = metric(HEADER, "total", "총 결제 금액 합계", ["총 발주 금액"], "sum", "total_due")
+SUBTOTAL = metric(HEADER, "subtotal", "소계 합계", ["세전 구매액"], "sum", "sub_total")
+
+
+# The values the catalog lists (as the profile reads them).
+VALUES = {
+    "active_flag": ["true", "false"],
+    "preferred_vendor_status": ["true", "false"],
+    "status": ["1", "2", "3", "4"],
+}
 
 
 def knowledge() -> KnowledgeSnapshot:
     def table(id_, label, *columns):
         database, name = id_.split(".")
         return TableKnowledge(
-            id=id_, database=database, name=name, label=label, source_id="s",
-            columns=[ColumnKnowledge(name=c, type="string") for c in columns],
+            id=id_, database=database, name=name, label=label, source_id="s", rows=4012,
+            columns=[
+                ColumnKnowledge(
+                    name=c,
+                    type="double" if c.endswith(("total", "due")) else "string",
+                    values=VALUES.get(c, []),
+                )
+                for c in columns
+            ],
+        )  # fmt: skip
+
+    def join(child, parent, pair):
+        return JoinKnowledge(
+            id=f"{child}->{parent}", child_table=child, parent_table=parent, pairs=[pair],
+            cardinality="N:1", inner_safe=True,
         )  # fmt: skip
 
     return KnowledgeSnapshot(
@@ -73,10 +117,25 @@ def knowledge() -> KnowledgeSnapshot:
         created_at=NOW,
         analysis_runs=[],
         tables=[
-            table(VENDOR, "공급업체", "business_entity_id", "active_flag"),
-            table(ORDER, "구매 주문 헤더", "purchase_order_id", "sub_total", "total_due"),
+            table(
+                VENDOR, "공급업체", "business_entity_id", "active_flag", "preferred_vendor_status"
+            ),
+            table(
+                HEADER,
+                "구매 주문 헤더",
+                "purchase_order_id",
+                "vendor_id",
+                "status",
+                "sub_total",
+                "total_due",
+                "order_date",
+            ),
+            table(DETAIL, "구매 주문 상세", "purchase_order_id", "line_total"),
         ],
-        joins=[],
+        joins=[
+            join(HEADER, VENDOR, ("vendor_id", "business_entity_id")),
+            join(DETAIL, HEADER, ("purchase_order_id", "purchase_order_id")),
+        ],
         code_domains=[],
         concepts=[
             Concept(
@@ -90,10 +149,10 @@ def knowledge() -> KnowledgeSnapshot:
                 name="purchase_order",
                 label="구매 주문",
                 synonyms=["구매 오더", "발주", "PO"],
-                identifiers=[f"{ORDER}.purchase_order_id"],
+                identifiers=[f"{HEADER}.purchase_order_id"],
             ),
         ],
-        metrics=[ACTIVE, SHARE, TOTAL, SUBTOTAL],
+        metrics=[ACTIVE, PREFERRED, LINES, TOTAL, SUBTOTAL],
     )
 
 
@@ -101,9 +160,47 @@ ACTIVE_TEXT = (
     "활성 공급사는 공급사 마스터에 사용 상태(Active)로 등록되어 있고 최근 6개월 이내에 "
     "발행된 구매오더가 1건 이상 있는, 두 조건을 모두 만족하는 공급사이다."
 )
-AMOUNT_TEXT = (
-    "승인 기준 구매오더 금액은 품목 소계에 세금과 운임을 더한 총액(Total Due)이며, 구매 실적 "
-    "보고의 구매 금액은 세금·운임을 뺀 소계(Subtotal) 기준으로 집계한다."
+PREFERRED_TEXT = "우선 공급사(Preferred Vendor)는 구매 시스템에서 우선 공급사 표시가 된 공급사이다."
+AMOUNT_TEXT = "구매 실적 보고의 구매금액은 세금과 운임을 뺀 소계(Subtotal) 기준으로 집계한다."
+ORDER_TEXT = "승인 기준 구매오더 금액은 총액(Total Due)으로, 품목 소계에 세금과 운임을 더한다."
+
+VENDORS = {
+    "mapped": True,
+    "table": VENDOR,
+    "aggregation": "count_distinct",
+    "column": "business_entity_id",
+}
+STRUCTURES = {
+    ACTIVE_TEXT: StructuredDefinition(
+        **VENDORS,
+        conditions=[DefinedCondition(table=VENDOR, column="active_flag", op="=", value="true")],
+        related_rows=[RelatedRows(table=HEADER, within_days=183, time_column="order_date")],
+    ),
+    PREFERRED_TEXT: StructuredDefinition(
+        **VENDORS,
+        conditions=[
+            DefinedCondition(table=VENDOR, column="preferred_vendor_status", op="=", value="TRUE")
+        ],
+    ),
+    AMOUNT_TEXT: StructuredDefinition(
+        mapped=True, table=HEADER, aggregation="sum", column="sub_total"
+    ),
+    ORDER_TEXT: StructuredDefinition(
+        mapped=True, table=HEADER, aggregation="sum", column="total_due"
+    ),
+}
+
+
+def on_the_data(_source: str, sql: str) -> QueryResult:
+    """Every order's subtotal is its lines' sum; its total due is about 10% more."""
+    figure = {"sub_total": 1000.0, "line_total": 1000.0, "total_due": 1100.0}
+    found = [figure[c] for c in sorted((c for c in figure if c in sql), key=sql.find)]
+    return QueryResult(["m0", "m1"], [[str(v) for v in found[:2]]], 0)
+
+
+COMPARER = Comparer(
+    structure=lambda _snapshot, _tables, _word, meaning: STRUCTURES.get(meaning),
+    measure=on_the_data,
 )
 
 
@@ -141,48 +238,68 @@ def registered():
     intake = ExpansionIntake(registry, "observe", InMemoryIdentifierRepository(), versions)
     intake.document(
         document("policy", "01-purchasing-approval-policy.pdf"),
-        read("policy", ("구매오더 금액", AMOUNT_TEXT), ("총액(Total Due)", AMOUNT_TEXT)),
+        read("policy", ("구매금액", AMOUNT_TEXT), ("구매오더 금액", ORDER_TEXT)),
+        comparer=COMPARER,
     )
     intake.document(
         document("rating", "02-vendor-rating-standard.pdf"),
-        read("rating", ("활성 공급사", ACTIVE_TEXT)),
+        read("rating", ("활성 공급사", ACTIVE_TEXT), ("우선 공급사", PREFERRED_TEXT)),
+        comparer=COMPARER,
     )
     return registry
 
 
-def test_a_synonym_of_the_subject_and_a_word_defined_inside_a_sentence_make_cards():
+def test_cards_are_made_only_where_the_answers_differ():
     registry = registered()
     cards = {
         row.data["definition"]["word"]: row.data["definition"]["alternatives"]
         for row in registry.records.page("p", CONTEXT)[0]
         if "definition" in row.data
     }
-    assert sorted(cards) == ["구매 금액", "활성 공급사"]
-    # The supplier's count, not its ratio (another figure of them).
+    assert sorted(cards) == ["구매금액", "구매오더 금액", "활성 공급사"]
     [active] = cards["활성 공급사"]
-    assert active["metrics"] == [ACTIVE.id] and active["document_id"] == "rating"
-    # The sentence's own clause: the subtotal, against the total the metric adds up.
-    [amount] = cards["구매 금액"]
+    assert active["metrics"] == [ACTIVE.id]
+    [amount] = cards["구매금액"]
+    # The lines' sum measured equal to the subtotal; the total due measured apart.
     assert amount["metrics"] == [TOTAL.id]
-    assert amount["meaning"].startswith("구매 금액은") and "소계(Subtotal)" in amount["meaning"]
-    assert amount["citations"] == ["document:policy#analysis-1/segment-0"]
-    assert {d.word for d in pending(registry.records, "p")} == {"구매 금액", "활성 공급사"}
+    assert sorted(amount["equivalent"]) == sorted([LINES.id, SUBTOTAL.id])
+    assert "1,000.00" in amount["reasons"][LINES.id]
+    [order] = cards["구매오더 금액"]
+    assert sorted(order["metrics"]) == sorted([LINES.id, SUBTOTAL.id])
+    assert order["equivalent"] == [TOTAL.id]
+    # 우선 공급사 is the metric's own definition: no card, nothing pending.
+    assert "우선 공급사" not in {d.word for d in pending(registry.records, "p")}
 
 
-def test_questions_saying_either_word_are_asked_back():
+def spec(*measures, filters=()):
+    return QuerySpec(answerable=True, measures=list(measures), filters=list(filters))
+
+
+def test_acceptance_questions_ask_only_where_a_definition_changes_the_answer():
     data = knowledge()
     data._document_definitions = pending(registered().records, "p")
 
-    def asked(metric_id, text):
-        spec = QuerySpec(answerable=True, measures=[Measure(metric=metric_id, label="값")])
-        return definition_choice(data, spec, text)
+    def asked(text, query):
+        return definition_choice(data, query, text)
 
-    vendors = asked(ACTIVE.id, "활성 공급사 몇 곳이야?")
-    assert vendors is not None and vendors.term == "활성 공급사"
+    vendors = asked("활성 공급사는 몇 곳?", spec(Measure(metric=ACTIVE.id, label="n")))
+    assert vendors is not None
     assert [o.label.split(" (")[0] for o in vendors.options] == ["문서의 정의", "활성 공급업체 수"]
-    # Said as the knowledge names the supplier too.
-    assert asked(ACTIVE.id, "활성 공급업체 수 알려줘") is not None
-    amount = asked(TOTAL.id, "이번 달 구매 금액 알려줘")
-    assert amount is not None and amount.term == "구매 금액"
-    # The subtotal metric the document agrees with is read without a question.
-    assert asked(SUBTOTAL.id, "이번 달 소계 합계") is None
+
+    question = "2025년 7월 공급사별 구매 금액 상위 5곳"
+    top = asked(question, spec(Measure(metric=TOTAL.id, label="v")))
+    assert top is not None
+    # 소계 against 총액 only: the lines' sum is the subtotal, said with the document's.
+    assert [o.label.split(" (")[0] for o in top.options] == ["문서의 정의", "총 결제 금액 합계"]
+    assert "총 구매 금액" in top.options[0].description
+    assert asked(question, spec(Measure(metric=LINES.id, label="v"))) is None
+
+    waiting = spec(
+        Measure(table=HEADER, column="purchase_order_id", aggregation="count", label="n"),
+        filters=[
+            Condition(table=HEADER, column="total_due", op=">=", value="50000"),
+            Condition(table=HEADER, column="status", op="=", value="1"),
+        ],
+    )
+    assert asked("구매오더 금액이 5만 달러 이상인 대기 건", waiting) is None
+    assert asked("우선 공급사는 몇 곳?", spec(Measure(metric=PREFERRED.id, label="n"))) is None

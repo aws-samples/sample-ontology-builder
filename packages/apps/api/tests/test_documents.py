@@ -867,7 +867,7 @@ def test_graph_index_failure_does_not_skip_observation_retirement_or_publication
     original = expansion_intake.observe_document
     observed, retired, ready = [], [], []
 
-    def observe(intake, document, analysis):
+    def observe(intake, document, analysis, comparer=None):
         observed.append(document.id)
         return original(intake, document, analysis)
 

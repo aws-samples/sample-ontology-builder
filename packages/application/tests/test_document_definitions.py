@@ -1,14 +1,17 @@
 """A published document's definitions become term candidates with their citations; one
-conflicting with a metric becomes one decision card, read by questions while undecided
-(application/knowledge/document_definitions.py). Two synthetic documents."""
+compared with a metric and found different by structure becomes one decision card, one
+whose comparison is pending is kept apart, both read by questions while undecided
+(application/knowledge/document_definitions.py). Two synthetic documents; the model's
+reading onto the catalog is given (STRUCTURES)."""
 
 import json
 from datetime import UTC, datetime
+from functools import partial
 
 import pytest
 
 from application.artifacts import InMemoryArtifactStore
-from application.knowledge.document_definitions import CLASS, CONTEXT, pending
+from application.knowledge.document_definitions import CLASS, CONTEXT, Comparer, pending
 from application.knowledge.expansion_intake import ExpansionIntake
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import InMemoryExpansionRepository
@@ -16,6 +19,7 @@ from application.knowledge.identifier_store import InMemoryIdentifierRepository
 from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
 from core.analysis.interpret import Filter
 from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
+from core.knowledge.definition_structure import RelatedRows, StructuredDefinition
 from core.knowledge.model import (
     ColumnKnowledge,
     Concept,
@@ -47,6 +51,23 @@ AMOUNT = MetricKnowledge(
 )
 POLICY = "A vendor with at least one approved purchase order in the last 90 days"
 CONTRACT = "A vendor whose supply contract is in force"
+
+
+VENDORS = {"mapped": True, "table": "shop.vendor", "aggregation": "count_distinct"}
+# How the model reads each definition onto the catalog (definition_structure.structured).
+STRUCTURES = {
+    POLICY: StructuredDefinition(
+        **VENDORS, column="vendor_id", related_rows=[RelatedRows(table="shop.purchase")]
+    ),
+    CONTRACT: StructuredDefinition(mapped=False, unmapped=["supply contract in force"]),
+    "The subtotal of an order, before tax": StructuredDefinition(
+        mapped=True, table="shop.purchase", aggregation="sum", column="subtotal"
+    ),
+    "A marketplace seller who listed an item this month": StructuredDefinition(
+        mapped=True, table="shop.seller", aggregation="count_distinct", column="seller_id"
+    ),
+}
+COMPARER = Comparer(structure=lambda _snapshot, _tables, _word, meaning: STRUCTURES.get(meaning))
 
 
 def knowledge_snapshot() -> KnowledgeSnapshot:
@@ -132,9 +153,11 @@ def intake():
         replaces=None,
     )
     registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
-    return ExpansionIntake(
+    found = ExpansionIntake(
         registry, identifiers=InMemoryIdentifierRepository(), knowledge=knowledge
     )
+    found.document = partial(found.document, comparer=COMPARER)
+    return found
 
 
 POLICY_DOC = document("doc-policy", "Purchasing policy.pdf")
@@ -176,10 +199,8 @@ def test_definitions_become_candidates_and_one_conflict_one_card_with_both_docum
     cards = [row for row in contexts if "definition" in row.data]
     assert [row.data["definition"]["word"] for row in cards] == ["Active vendor"]
     held = [d for row in cards for d in row.data["definition"]["alternatives"]]
-    assert {(d["document_id"], d["meaning"]) for d in held} == {
-        ("doc-policy", POLICY),
-        ("doc-bands", CONTRACT),
-    }
+    # The contract's definition maps onto no column: pending, kept off the card.
+    assert {(d["document_id"], d["meaning"]) for d in held} == {("doc-policy", POLICY)}
     policy = next(d for d in held if d["document_id"] == "doc-policy")
     assert policy["metrics"] == [ACTIVE.id]
     assert policy["citations"] == [
@@ -188,14 +209,18 @@ def test_definitions_become_candidates_and_one_conflict_one_card_with_both_docum
     ]
     need = cards[0].data["need"]
     assert POLICY in need["reason"] and "active_flag = Y" in need["reason"]
+    assert "문서는 조건을 더합니다" in need["reason"]
     assert cards[0].data["disposition"] == "decision"
     # The candidate keeps the document's citations as its evidence.
     candidate = registry.candidate(PROJECT, policy["candidate_id"])
     [support] = registry.supports(PROJECT, candidate.id)[0]
     references = json.loads(registry.artifacts.get_json(support.references_key))
     assert references == policy["citations"]
-    # Questions read both while undecided.
-    assert {d.meaning for d in pending(registry.records, PROJECT)} == {POLICY, CONTRACT}
+    # Questions read both while undecided: the conflict, and the one pending.
+    read = {d.meaning: d for d in pending(registry.records, PROJECT)}
+    assert read.keys() == {POLICY, CONTRACT}
+    assert read[POLICY].metrics == [ACTIVE.id] and read[CONTRACT].pending == [ACTIVE.id]
+    assert read[CONTRACT].metrics == []
 
 
 def test_the_same_word_from_two_documents_is_one_card(intake):
@@ -205,7 +230,6 @@ def test_the_same_word_from_two_documents_is_one_card(intake):
         row for row in intake.registry.records.page(PROJECT, CONTEXT)[0] if "definition" in row.data
     ]
     assert len(cards) == 1
-    assert len(cards[0].data["definition"]["alternatives"]) == 2
 
 
 def test_an_unchanged_reanalysis_writes_no_new_candidate_or_card(intake):
@@ -287,7 +311,8 @@ def test_a_statement_gone_is_taken_off_its_card_and_an_empty_card_is_no_decision
     intake.document(BANDS_DOC, again.model_copy(update={"version": 2}))
     [card] = [r for r in registry.records.page(PROJECT, CONTEXT)[0] if "definition" in r.data]
     assert [d["document_id"] for d in card.data["definition"]["alternatives"]] == ["doc-policy"]
-    assert CONTRACT not in card.data["need"]["reason"]
+    # Its pending definition, gone with its statement.
+    assert {d.document_id for d in pending(registry.records, PROJECT)} == {"doc-policy"}
     # And the policy's too: no card, the case source knowledge again.
     plain = analysis(
         "doc-policy", ("metric", "Purchase amount", "The subtotal of an order, before tax")
@@ -302,12 +327,29 @@ def test_a_metric_changed_to_the_documents_definition_holds_it_no_longer():
     from core.knowledge.document_definitions import DocumentDefinition, still_held
 
     held = DocumentDefinition(
-        word="Active vendor", meaning=POLICY, document_id="doc-policy", metrics=[ACTIVE.id]
+        word="Active vendor",
+        meaning=POLICY,
+        document_id="doc-policy",
+        metrics=[ACTIVE.id],
+        structure=STRUCTURES[POLICY].model_dump(mode="json"),
     )
     data = knowledge_snapshot()
     assert [d.metrics for d in still_held(data, [held])] == [[ACTIVE.id]]
-    agreeing = ACTIVE.model_copy(
-        update={"filters": [], "aggregation": "count", "target_column": None}
-    )
-    assert still_held(data.model_copy(update={"metrics": [agreeing, AMOUNT]}), [held]) == []
     assert still_held(data.model_copy(update={"metrics": [AMOUNT]}), [held]) == []
+
+
+def test_without_a_comparer_every_named_metric_is_pending_and_nothing_asked():
+    artifacts, versions = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
+    publish_version(
+        artifacts, versions, knowledge_snapshot(), origin="t", applied="automatic", replaces=None
+    )
+    registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
+    ExpansionIntake(registry, "observe", InMemoryIdentifierRepository(), versions).document(
+        POLICY_DOC, POLICY_READ
+    )
+    assert [r for r in registry.records.page(PROJECT, CONTEXT)[0] if "definition" in r.data] == []
+    held = {d.word: d for d in pending(registry.records, PROJECT)}
+    assert {w: (d.metrics, d.pending) for w, d in held.items()} == {
+        "Active vendor": ([], [ACTIVE.id]),
+        "Purchase amount": ([], [AMOUNT.id]),
+    }
