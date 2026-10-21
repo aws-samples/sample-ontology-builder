@@ -894,9 +894,9 @@ class QuestionRunner(TermLearning, NewestData):
         elif found.status in _LINKING_MISSES and not (flow and (choice_failure or repair.terminal)):
             check_stopped(stopped)
             with span("search.tables", attempt=2, reason="catalog_miss"):
-                if flow and repair.codes:
-                    from core.query.prompt_knowledge import needed_tables
+                from core.query.prompt_knowledge import needed_tables
 
+                if flow and repair.codes and not repair.missing:
                     wider = replace(
                         tables,
                         tables=frozenset(
@@ -910,6 +910,18 @@ class QuestionRunner(TermLearning, NewestData):
                     wider = linking.link(
                         text, snapshot, client, self.model_id, most=2 * linking.MOST
                     )
+                    if flow and (repair.codes or repair.tables):
+                        # A name the tables shown lack (MISSING) lives on a table not
+                        # linked: linked wider, with the tables the repair names first.
+                        named = sorted(repair.tables - tables.tables)
+                        wider = replace(
+                            wider,
+                            tables=frozenset(
+                                needed_tables(snapshot, wider.tables | repair.tables, text)
+                            ),
+                            repair=repair.codes,
+                            ranked=tuple(dict.fromkeys([*named, *wider.ranked])),
+                        )
             spent.append(wider.tokens)
             first, picked = found, len(wider.tables)
             budget = _retry_budget()

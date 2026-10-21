@@ -48,6 +48,9 @@ class Repair:
     # Whether wider linking may mend it: a miss (MISSING, SAID_MISSING) or a structural
     # repair naming the tables it needs (codes).
     widen: bool = False
+    # Whether a name it read is not in the knowledge shown (MISSING): the table it lives
+    # on is not known, so the retry is linked wider (2 * linking.MOST), `tables` merged in.
+    missing: bool = False
     # Why it does not widen, when not terminal: "expressed" (a run doubted or empty),
     # "failed" (no path said anything of the knowledge).
     kept: str = ""
@@ -104,15 +107,15 @@ def repair_for(snapshot: KnowledgeSnapshot, answer: Any) -> Repair:
             if code.startswith(("family.", "path.", "column.", "metric.", "scope.already"))
         )
     )
-    missed = bool(codes & MISSING) or any(
-        failure.kind == SAID_MISSING for failure in answer.fallthrough
-    )
+    missing = bool(codes & MISSING)
+    missed = missing or any(failure.kind == SAID_MISSING for failure in answer.fallthrough)
     expressed = bool(codes & EXPRESSED) or any(code.startswith("review.") for code in codes)
     widen = missed or bool(structural)
     return Repair(
         codes=structural,
         tables=frozenset(needed & known),
         widen=widen,
+        missing=missing,
         kept="" if widen else ("expressed" if expressed else "failed"),
     )
 

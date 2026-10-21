@@ -316,8 +316,8 @@ def _retrying(app, client, project_id, as_user, monkeypatch, *answers, fits=None
     return runner.ask(project_id, "q", snapshot), picks, sent, snapshot
 
 
-def _attempt(status="not_answerable", *failures, sql="", message=""):
-    from core.query.answer import Answer
+def _attempt(status="not_answerable", *failures, sql="", message="", refusal=None):
+    from core.query.answer import Answer, Refusal
     from core.query.path import Fallthrough
 
     return Answer(
@@ -326,6 +326,7 @@ def _attempt(status="not_answerable", *failures, sql="", message=""):
         knowledge_version=1,
         sql=sql,
         message=message,
+        refusal=Refusal(code=refusal) if refusal else None,
         fallthrough=[
             Fallthrough(engine=engine, kind=kind, reason=kind, sql=ran)
             for engine, kind, ran in failures
@@ -367,6 +368,24 @@ def test_a_real_miss_is_linked_wider_within_the_retry_budget(
     # The retry's prompts are fitted with room under the hard limit; the first's are not.
     assert sent[0].budget is None
     assert sent[1].budget == trim.TARGET_TOKENS - RETRY_MARGIN_TOKENS
+
+
+@pytest.mark.parametrize("code", ["column.unknown", "metric.unknown", "table.unknown"])
+def test_a_name_the_knowledge_shown_lacks_is_linked_wider(
+    app, client, project_id, as_user, monkeypatch, code
+):
+    """A column, metric or table the compiler does not know lives on a table not linked:
+    linked again with twice as many, the repair's own tables merged in."""
+    from core.query import linking
+
+    missed = _attempt("not_answerable", ("queryspec", "compile", ""), refusal=code)
+    got, picks, sent, snapshot = _retrying(
+        app, client, project_id, as_user, monkeypatch, missed, _attempt("answered")
+    )
+    assert picks == [linking.MOST, 2 * linking.MOST]
+    assert got.status == "answered" and len(sent) == 2
+    assert sent[1].tables == {t.id for t in snapshot.tables} > sent[0].tables
+    assert code in sent[1].repair or code == "table.unknown"
 
 
 def test_an_oversize_expansion_is_trimmed_to_what_fits(
