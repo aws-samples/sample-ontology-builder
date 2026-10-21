@@ -1,0 +1,139 @@
+"""How a result's group values are shown: a group of no value (NULL or empty) as
+NO_VALUE, never a blank cell, and a code column's labels (ValueLabel: a code table's, a
+comment code list's, a document's) beside its code. The QuerySpec path lays its own
+dimensions out (answer._render); a written SQL's (direct, Ontop) are read from its
+outermost SELECT here: an output it groups by is a group, and one that is a column of a
+table it reads, that column."""
+
+from dataclasses import replace
+
+import sqlglot
+from sqlglot import exp
+
+from core.analysis.athena import QueryResult
+from core.knowledge.identifiers import physical_ids
+from core.knowledge.model import KnowledgeSnapshot
+from core.query.notes import Note, note
+
+# What a group of no value is shown as (group.no_value says it; the screen localises).
+NO_VALUE = "(값 없음)"
+
+
+def label_name(label: str) -> str:
+    """ "국가코드" -> "국가 이름": the name beside a code names the thing, not the code."""
+    return f"{label.removesuffix('코드').strip() or label} 이름"
+
+
+def column_labels(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> dict[str, str]:
+    """A column's value labels (each its display, else its meaning), none if it has none."""
+    table = next((t for t in snapshot.tables if t.id == table_id), None)
+    found = next((c for c in table.columns if c.name == column), None) if table else None
+    if found is None:
+        return {}
+    return {
+        value: label.display or label.meaning
+        for value, label in found.value_labels.items()
+        if label.display or label.meaning
+    }
+
+
+def no_value_notes(columns: list[str], rows: list[list[str | None]]) -> list[Note]:
+    """group.no_value for each group column a group of no value was shown in."""
+    named = [c for i, c in enumerate(columns) if any(i < len(r) and r[i] == NO_VALUE for r in rows)]
+    return [note("group.no_value", column=c, shown=NO_VALUE) for c in named]
+
+
+def document_label_notes(
+    snapshot: KnowledgeSnapshot, columns: list[tuple[str, str, str]]
+) -> list[Note]:
+    """value.document_labels for each (shown name, table, column) whose labels a document
+    gave (no code table or comment did): which document, source-based."""
+    by = snapshot._document_labels
+    return [
+        note("value.document_labels", column=shown, document=by[f"{table}.{column}"])
+        for shown, table, column in columns
+        if f"{table}.{column}" in by
+    ]
+
+
+def _groups(sql: str, snapshot: KnowledgeSnapshot) -> dict[int, tuple[str, str] | None]:
+    """The outermost SELECT's outputs it groups by, by position: each the (table id,
+    column) it is when a plain column of a table it reads, else none. None found when
+    the SQL is not one grouped SELECT."""
+    try:
+        tree = sqlglot.parse_one(sql, dialect="trino")
+    except sqlglot.errors.ParseError:
+        return {}
+    if not isinstance(tree, exp.Select) or not tree.args.get("group"):
+        return {}
+    known = physical_ids(snapshot)
+    read: dict[str, str] = {}
+    for source in [tree.args.get("from_") or tree.args.get("from"), *tree.args.get("joins", [])]:
+        found = source.this if source is not None else None
+        if isinstance(found, exp.Table) and found.db:
+            table_id = known.get(f"{found.db}.{found.name}".lower())
+            if table_id:
+                read[(found.alias_or_name).lower()] = table_id
+    by = tree.args["group"].expressions
+    said = {g.sql(dialect="trino") for g in by}
+    places = {int(g.name) for g in by if isinstance(g, exp.Literal) and g.is_int}
+    groups: dict[int, tuple[str, str] | None] = {}
+    for index, projection in enumerate(tree.expressions):
+        value = projection.this if isinstance(projection, exp.Alias) else projection
+        alias = projection.alias_or_name
+        if not (
+            index + 1 in places
+            or value.sql(dialect="trino") in said
+            or (alias and exp.column(alias).sql(dialect="trino") in said)
+        ):
+            continue
+        groups[index] = None
+        if isinstance(value, exp.Column):
+            table = read.get(value.table.lower()) if value.table else None
+            if table is None and not value.table and len(read) == 1:
+                table = next(iter(read.values()))
+            if table is not None:
+                groups[index] = (table, value.name)
+    return groups
+
+
+def shown(
+    snapshot: KnowledgeSnapshot, sql: str, found: QueryResult
+) -> tuple[QueryResult, list[Note]]:
+    """A written SQL's result as it is shown: each group column's label column beside it
+    (a labelled code no other output names), its groups of no value as NO_VALUE, and the
+    notes that say so."""
+    groups = _groups(sql, snapshot)
+    if not groups:
+        return found, []
+    named = {c.lower() for c in found.columns}
+    labelled: dict[int, dict[str, str]] = {}
+    said: list[tuple[str, str, str]] = []
+    for index, column in groups.items():
+        if column is None or index >= len(found.columns):
+            continue
+        labels = column_labels(snapshot, *column)
+        name = label_name(found.columns[index])
+        if labels and name.lower() not in named:
+            labelled[index] = labels
+            said.append((found.columns[index], *column))
+    columns: list[str] = []
+    types: list[str] = []
+    typed = len(found.types) == len(found.columns)
+    for index, column in enumerate(found.columns):
+        columns.append(column)
+        types += [found.types[index]] if typed else []
+        if index in labelled:
+            columns.append(label_name(column))
+            types += ["varchar"] if typed else []
+    rows: list[list[str | None]] = []
+    for row in found.rows:
+        out: list[str | None] = []
+        for index, value in enumerate(row):
+            blank = index in groups and (value is None or value == "")
+            out.append(NO_VALUE if blank else value)
+            if index in labelled:
+                out.append(labelled[index].get(value or "") if not blank else None)
+        rows.append(out)
+    result = replace(found, columns=columns, rows=rows, types=tuple(types) if typed else ())
+    return result, no_value_notes(columns, rows) + document_label_notes(snapshot, said)

@@ -55,7 +55,11 @@ from application.questions.verified_store import (
     VerifiedRepository,
     similar,
 )
-from core.knowledge.document_definitions import DocumentDefinition, still_held
+from core.knowledge.document_definitions import (
+    DocumentDefinition,
+    still_held,
+    with_document_labels,
+)
 from core.knowledge.edit import TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.knowledge.sql import row_rules
@@ -731,6 +735,8 @@ class QuestionRunner(TermLearning, NewestData):
         if self.definitions is not None and within == EVERYTHING:
             # Held against the knowledge as it is now (a metric since changed asks nothing).
             snapshot._document_definitions = still_held(snapshot, self._definitions(project_id))
+            # A document's code labels on the columns nothing else labels.
+            snapshot = with_document_labels(snapshot)
         if snapshot.source_context:
             snapshot._source_context = runtime_view(
                 snapshot, load_revisions(self.artifacts, snapshot), whole=within == EVERYTHING

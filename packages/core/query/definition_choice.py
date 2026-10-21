@@ -18,6 +18,7 @@ comparison is pending: then the answer says a document defines the word too
 import json
 from collections import defaultdict
 from datetime import UTC, datetime
+from typing import Any
 
 from core.knowledge.definition_structure import StructuredDefinition, described
 from core.knowledge.document_definitions import DocumentDefinition, canonical, said_at
@@ -192,10 +193,20 @@ def _usable(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefiniti
     catalog) of the words the question says, one per word."""
     found = []
     for _, held in _held_by_word(snapshot, question):
-        usable = [d for d in held if d.usable and d.structure]
+        # One of codes alone (its code_labels, no rows counted) is shown as value labels
+        # (with_document_labels), no term.
+        usable = [d for d in held if d.usable and d.structure and not _codes_alone(d.structure)]
         if usable:
             found.append(usable[0])
     return found
+
+
+def _codes_alone(structure: dict[str, Any]) -> bool:
+    """A structure that lists a column's codes and counts nothing (no table, or no
+    aggregation): a code list, not a rule a question is read with."""
+    return bool(structure.get("code_labels")) and not (
+        structure.get("table") and structure.get("aggregation")
+    )
 
 
 def document_terms(snapshot: KnowledgeSnapshot, question: str) -> list[TermKnowledge]:

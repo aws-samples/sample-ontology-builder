@@ -268,6 +268,12 @@ KO = {
         "{table}을(를) 읽었습니다: {column} 값 '{value}'은(는) {others}에는 없고 이 테이블에만 "
         "있습니다."
     ),
+    # A breakdown's group of no value (a NULL or empty key), shown as {shown} (answer.py).
+    "group.no_value": "{column}의 값이 없는 행은 '{shown}'(으)로 묶어 보였습니다.",
+    # Value labels a document gave a column no code table or comment covers (answer.py).
+    "value.document_labels": (
+        "{column}의 값 이름은 문서 '{document}'의 정의(자료 기준, 미승인)입니다."
+    ),
     "table.alike": ("이름이나 구조가 같은 테이블 {others}도 있습니다. 이 답은 {table} 기준입니다."),
     "table.each": "{tables} 각각의 값입니다(앞에서 고른 대로 합치지 않았습니다).",
     "service.each": (

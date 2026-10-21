@@ -209,6 +209,12 @@ export default {
       '{{tables}}で対象ごとに各ステップを最初に行った時を見て、前のステップの後に行ったものだけを到達として数えました。',
     same_day: '{{step}}: 日付だけのため、前の段階と同じ日なら後に行ったものとして数えました。',
   },
+  group: {
+    no_value: "{{column}} の値がない行は '{{shown}}' としてまとめました。",
+  },
+  value: {
+    document_labels: "{{column}} の値の名前は文書 '{{document}}' の定義(資料基準、未承認)です。",
+  },
   table: {
     picked_by_value:
       "{{table}} を読みました: {{column}} の値 '{{value}}' は {{others}} にはなく、このテーブルにだけあります。",

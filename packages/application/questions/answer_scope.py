@@ -501,6 +501,8 @@ SAID_NOTES = frozenset(
         "figure.other_definition",
         "figure.project_definition",
         "table.alike",
+        "group.no_value",
+        "value.document_labels",
         "table.picked_by_value",
         "table.default_scope",
         "service.assumed",  # the other services that hold the concept

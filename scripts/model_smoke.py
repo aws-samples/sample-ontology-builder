@@ -974,7 +974,12 @@ def vendor_catalog() -> KnowledgeSnapshot:
         analysis_runs=[],
         tables=[
             table("vendor", ("vendor_id", "string"), ("active_flag", "boolean")),
-            table("purchase_order", ("vendor_id", "string"), ("order_date", "date")),
+            table(
+                "purchase_order",
+                ("vendor_id", "string"),
+                ("order_date", "date"),
+                ("status", "integer"),
+            ),
         ],
         joins=[],
         code_domains=[],
@@ -1238,6 +1243,22 @@ def paths(model: str) -> list[Path]:
                 "활성 공급사",
                 "활성 공급사는 사용 상태(Active)이고 최근 6개월 이내 발주가 1건 이상 있는 "
                 "공급사다.",
+            ),
+            tool_input(
+                definition_structure.StructuredDefinition.model_validate,
+                name="record_definition",
+            ),
+        ),
+        # A document's code list, read as the column's code labels.
+        Path(
+            "definition_structure.structured_codes",
+            lambda c, m: definition_structure.structured(
+                c,
+                m,
+                vendor_catalog(),
+                ["shop.purchase_order"],
+                "구매오더 상태",
+                "구매오더 상태(Status)는 1=승인 대기, 2=승인, 3=반려, 4=완료로 기록한다.",
             ),
             tool_input(
                 definition_structure.StructuredDefinition.model_validate,

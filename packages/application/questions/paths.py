@@ -20,6 +20,7 @@ from core.query.notes import note, plain, texts
 from core.query.ontop_head import PROJECTION_UNREAD, Unread, projected
 from core.query.path import PathAnswer, StatedPeriod, types_for
 from core.query.read import answer_read
+from core.query.shown_values import shown as shown_values
 from core.query.sparql import (
     PROJECTION_DROPPED,
     UNGROUPED,
@@ -222,6 +223,8 @@ def sparql_path(
                 else physical_ids(snapshot).get(tables[0].lower(), tables[0])
             )
             found = run_sql(snapshot)(where, expanded.sql, *([checked] if checked else []))
+            # Its groups of no value and the code labels shown beside codes.
+            found, values = shown_values(snapshot, expanded.sql, found)
         except (NotReadOnly, QueryFailed, LookupError) as error:
             from core.query.retry_policy import SelectionMismatch
 
@@ -253,6 +256,7 @@ def sparql_path(
                 *rule_notes(snapshot, expanded.tables),
                 # How its periods were read, as the compiler says it (period.latest, …).
                 *texts(periods),
+                *texts(values),
                 *(texts([note("answer.catalog_linked")]) if fitted.linked else []),
                 *(texts([note("answer.catalog_trimmed")]) if fitted.dropped else []),
             ],

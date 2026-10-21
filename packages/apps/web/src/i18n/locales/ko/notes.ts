@@ -222,6 +222,12 @@ export default {
       '{{tables}}에서 대상마다 단계별로 처음 한 때를 보고, 앞 단계 뒤에 한 단계만 도달로 셌습니다.',
     same_day: '{{step}}: 날짜만 있어, 앞 단계와 같은 날이면 그 뒤에 한 것으로 셌습니다.',
   },
+  group: {
+    no_value: "{{column}}의 값이 없는 행은 '{{shown}}'(으)로 묶어 보였습니다.",
+  },
+  value: {
+    document_labels: "{{column}}의 값 이름은 문서 '{{document}}'의 정의(자료 기준, 미승인)입니다.",
+  },
   table: {
     picked_by_value:
       "{{table}}을(를) 읽었습니다: {{column}} 값 '{{value}}'은(는) {{others}}에는 없고 이 테이블에만 있습니다.",
