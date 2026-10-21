@@ -14,6 +14,11 @@ the reference-table gate, never the measurement. A part whose two types compare 
 rule (a time written as text beside a timestamp) is left out, rather than fail the
 whole key. Of a pair measured both ways, one is kept (one_direction), and a composite
 whose part joins alone is dropped as any is.
+
+A catalog's column comment saying the column refers to another's ("Foreign key to
+vendor.vendor_id", "FK to vendor.vendor_id", "references vendor(vendor_id)",
+"vendor.vendor_id 참조") proposes that join the same way (commented_candidates): one
+direction, the commented column the child, measured and judged as any candidate.
 """
 
 import re
@@ -24,6 +29,7 @@ from itertools import combinations
 from core.analysis.link_relationships import Pair, Relationship
 from core.analysis.profile import TableProfile
 from core.query.join_contract import comparison_supported
+from core.sources.catalog import Table
 
 # At most this many columns in one declared key.
 MAX_DECLARED = 4
@@ -84,6 +90,83 @@ def declared_candidates(
                 found.append(
                     Relationship(child_table=child, parent_table=parent, pairs=pairs, evidence=[])
                 )
+    return found
+
+
+_NAME = r"[A-Za-z_$][A-Za-z0-9_$]*"
+# The column referred to: table.column or database.table.column, or table(column).
+_REFERENCE = (
+    rf"(?P<table>{_NAME}(?:\.{_NAME})?)\s*\(\s*(?P<column>{_NAME})\s*\)"
+    rf"|(?P<dotted>{_NAME}(?:\.{_NAME}){{1,2}})"
+)
+_SAYS_REFERS = [
+    re.compile(rf"\b(?:foreign\s*key|fk)\b\s*(?:to|->|→|:|=)?\s*(?:{_REFERENCE})", re.I),
+    re.compile(rf"\breferences?\b\s*:?\s*(?:{_REFERENCE})", re.I),
+    re.compile(rf"(?:{_REFERENCE})\s*(?:을|를|의)?\s*참조"),
+]
+
+
+def referred(comment: str) -> tuple[str | None, str, str] | None:
+    """(database or None, table, column) a column's comment says it refers to, or None."""
+    for pattern in _SAYS_REFERS:
+        found = pattern.search(comment)
+        if found is None:
+            continue
+        if found.group("dotted"):
+            *where, column = found.group("dotted").split(".")
+        else:
+            where, column = found.group("table").split("."), found.group("column")
+        database = where[0] if len(where) == 2 else None
+        return database, where[-1], column
+    return None
+
+
+def commented_candidates(
+    tables: Iterable[Table], profiles: Sequence[TableProfile]
+) -> list[Relationship]:
+    """The candidates the catalog's column comments propose (module docstring): toward a
+    profiled table of the named one (in the commented table's database first; a name
+    naming two is left alone), on columns of comparable types."""
+    profiled = {f"{p.database}.{p.table}": p for p in profiles}
+    found: list[Relationship] = []
+    for table in tables:
+        child_id = f"{table.database}.{table.name}"
+        child = profiled.get(child_id)
+        if child is None:
+            continue
+        child_types = {c.name: c.type for c in child.columns}
+        for column in [*table.columns, *table.partition_keys]:
+            said = referred(column.description) if column.description else None
+            if said is None or column.name not in child_types:
+                continue
+            database, name, parent_column = said
+            named = [
+                p
+                for p in profiles
+                if p.table.lower() == name.lower()
+                and (database is None or p.database.lower() == database.lower())
+            ]
+            near = [p for p in named if p.database == table.database] or named
+            if len(near) != 1:
+                continue
+            [parent] = near
+            parent_types = {c.name.lower(): (c.name, c.type) for c in parent.columns}
+            if parent_column.lower() not in parent_types:
+                continue
+            parent_name, parent_type = parent_types[parent_column.lower()]
+            parent_id = f"{parent.database}.{parent.table}"
+            if (parent_id, parent_name) == (child_id, column.name):
+                continue
+            if not comparison_supported(child_types[column.name], parent_type):
+                continue
+            found.append(
+                Relationship(
+                    child_table=child_id,
+                    parent_table=parent_id,
+                    pairs=[Pair(child=column.name, parent=parent_name)],
+                    evidence=[],
+                )
+            )
     return found
 
 

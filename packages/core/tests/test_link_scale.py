@@ -120,12 +120,14 @@ class Asked(dict):
 def test_a_child_ranks_only_the_dictionary_groups_holding_its_values(columns):
     # A dictionary of 300 games' codes and their labels: 300 groups (a game's codes).
     games = 300
+    # Each game lists "unset" too: a code repeated across the groups, as a dictionary's
+    # are (a code column no value repeats in is the table's own key, no list of codes).
     rows = [
         [f"game{g}", f"g{g}c{c}v{k}", f"label {g} {c} {k}"]
         for g in range(games)
         for c in range(8)
         for k in range(5)
-    ]
+    ] + [[f"game{g}", "unset", f"label {g} unset"] for g in range(games)]
     dictionary = table(
         "codes",
         [

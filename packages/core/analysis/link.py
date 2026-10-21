@@ -45,6 +45,7 @@ from core.analysis.link_dictionaries import (
     dictionary_tables,
     group_of,
     is_reference,
+    plain_keys_over_groups,
     scoped_candidates,
 )
 from core.analysis.link_keys import row_numbers
@@ -427,6 +428,7 @@ def discover(
         unconfirm_dense_keys(relationships, columns, own)
         unconfirm_role_references(relationships)
         unconfirm_low_cardinality_parents(relationships, columns, own, provided)
+        relationships = plain_keys_over_groups(relationships)
         by_id = {f"{p.database}.{p.table}": p for p in profiles}
 
         def check(rel: Relationship) -> None:

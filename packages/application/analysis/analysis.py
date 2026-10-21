@@ -68,7 +68,7 @@ from core.analysis.lag import measure_lags
 from core.analysis.link import discover
 from core.analysis.link_axes import Axis
 from core.analysis.link_columns import DefinedValues, Markers
-from core.analysis.link_declared import declared_candidates
+from core.analysis.link_declared import commented_candidates, declared_candidates
 from core.analysis.link_relationships import Relationship
 from core.analysis.period_active import with_period_active
 from core.analysis.profile import ScanMeter, TableProfile, partition_filter
@@ -394,6 +394,8 @@ class Pipeline:
         context = self.context_for_run(run) if self.context_for_run else None
         # Keys the source's material declares: proposed as candidates, measured as any.
         declared = declared_candidates(declared_keys(context.context), profiles) if context else []
+        # And the joins the catalog's column comments name ("Foreign key to vendor.vendor_id").
+        declared += commented_candidates(catalog.tables, profiles)
         try:
             with report.phase("link"):
                 markers, defined_values = self._link_values(run.project_id, run.source_id, catalog)
