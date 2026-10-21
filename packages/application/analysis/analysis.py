@@ -88,6 +88,7 @@ from core.knowledge.scope_coverage import measure_scope_coverage
 from core.knowledge.semantics import measure_semantics, propose_labels
 from core.knowledge.verify import (
     carry_unverified,
+    held_as_verified,
     plans_once,
     unverified_counts,
     verify_changed,
@@ -835,6 +836,8 @@ class Pipeline:
                 )
             # What the engine turned away holds what the active version found for it.
             snapshot = carry_unverified(snapshot, previous)
+            # Every metric as its last check left it: what is published is held to it.
+            verified = snapshot
             # How much of each default filter's scope the joins out of its table meet:
             # a join its rows never meet is no path for its questions (scope_coverage.py),
             # read on the knowledge as published (a default filter is a person's term).
@@ -913,6 +916,11 @@ class Pipeline:
             if context and self.context_current and not self.context_current(run, context):
                 held = "source_context.stale: 분석 중 설명 자료나 데이터 구조가 바뀌었습니다."
             steps = {"labels_floors_s": round(time.monotonic() - final, 1)}
+            # No step after the checks redefines a metric: one that did is published
+            # invalid, never valid on another definition's verdict (held_as_verified).
+            snapshot, changed = held_as_verified(snapshot, verified)
+            if changed:
+                log.error("publish.changed_after_verification %s", json.dumps(changed))
             try:
                 with report.phase("publish", "version"):
                     publishing = time.monotonic()

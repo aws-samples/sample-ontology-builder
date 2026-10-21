@@ -7,7 +7,9 @@ proposes meaning; the code decides what stands:
 - every column it names must exist in the table;
 - sum and avg need a numeric target; a time column must be temporal;
 - a filter literal on a fully profiled column must be a value actually observed;
-- anything it cannot support stays `unknown` rather than taking a default.
+- anything it cannot support stays `unknown` rather than taking a default;
+- a metric whose meaning is wrong though its SQL runs (a rate mixing operations, a
+  condition dropped, a use its descriptions forbid: metric_validity) is a problem too.
 
 Problems are reported as issues on the result, never silently repaired.
 """
@@ -21,7 +23,13 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from core.analysis.link_relationships import Relationship
-from core.analysis.outcomes import outcome_values
+from core.analysis.metric_validity import (
+    DROPPED,
+    forbidding,
+    metric_words,
+    mixed_operations,
+)
+from core.analysis.outcomes import operations, outcome_values
 from core.analysis.profile import ColumnProfile, TableProfile, no_value_marker
 from core.analysis.unseen import unseen_values
 from core.bedrock import LONG_OUTPUT_TOKENS
@@ -115,6 +123,12 @@ class Metric(BaseModel):
     unknowns: list[str] = Field(
         default=[], description="확정하지 못한 점(포함 범위, 적용해야 할지 모르는 조건 등)"
     )
+    unexpressed_conditions: list[str] = Field(
+        default=[],
+        description="이 지표의 뜻에 필요한데 filters로 쓸 수 없는 조건(컬럼끼리의 비교, 날짜 "
+        "차이 등). 조건을 빼서 계산할 수 있게 만들지 말고 여기에 적는다: 그런 지표는 "
+        "유효한 지표로 게시되지 않는다",
+    )
 
 
 class Concept(BaseModel):
@@ -192,14 +206,24 @@ Rules:
   (or count of rows), optional filters, and the time column that scopes a period.
   Filters use values seen in the profile. Do not turn every number into a metric:
   pick the measures a business user would ask about.
-- A column with `outcome_values` marks outcomes: its rate (a success rate) is the
-  successes over the finished ones, the values that are neither (waiting, cancelled)
-  left out. Give it as a ratio: the numerator a count filtered to the success values,
-  `divide_by` a count filtered to the success and failure values together. Also give
-  the rate over every row (divide_by a count without that filter) as a metric of its
-  own, labelled so the two are told apart: both are definitions of the figure, and
-  which one the business means is a person's decision. Filters may use the values a
-  column's `value_labels` define, though the sample holds none of them.
+- A column with `outcome_values` marks outcomes, listed by the operation they are the
+  outcomes of (the code table's category, or the action its labels name): a rate (a
+  success rate) is one operation's successes over its finished ones, the values that
+  are neither (waiting, cancelled) left out. Give it as a ratio: the numerator a count
+  filtered to that operation's success values, `divide_by` a count filtered to that
+  operation's success and failure values together. Never put the values of another
+  operation on either side (a lock's success is no configuration's success, a push
+  failure no configuration's failure): a column of several operations has a rate for
+  each. With one operation, also give the rate over every row (divide_by a count
+  without that filter) as a metric of its own, labelled so the two are told apart:
+  both are definitions of the figure, and which one the business means is a person's
+  decision. Filters may use the values a column's `value_labels` define, though the
+  sample holds none of them.
+- Never make a metric computable by dropping a condition its meaning needs. A
+  condition filters cannot write (one column compared with another, a date
+  difference) goes in the metric's `unexpressed_conditions`, the filters it can write
+  kept: such a metric is shown as not computable, never as valid. Do not define a
+  metric on a column for a use its description forbids.
 - Count what the business counts. When the grain is finer than the thing counted
   (several rows per thing), a count of those things is count_distinct of their id,
   not a count of rows; name the metric after what it counts.
@@ -430,7 +454,61 @@ def check(result: TableInterpretation, table: Table, profile: TableProfile) -> l
                 named, lambda column: listed_values(table, profiles, column)
             )
         ]
+        issues += [
+            Issue(where=where, problem=p)
+            for p in _meaning_problems(metric, result, table, profiles)
+        ]
     return issues
+
+
+# Problems of a metric whose meaning is wrong though its SQL would run (metric_validity).
+MIXED_OPERATIONS = "서로 다른 동작의 결과를 한 지표에 섞음"
+UNEXPRESSED_CONDITION = "표현하지 못한 조건이 빠짐"
+FORBIDDEN_USE = "설명이 금지한 용도에 씀"
+
+
+def _meaning_problems(
+    metric: Metric,
+    result: TableInterpretation,
+    table: Table,
+    profiles: dict[str, ColumnProfile],
+) -> list[str]:
+    problems = []
+    over = next((m for m in result.metrics if m.name == metric.divide_by), None)
+    sides = [metric, *([over] if over is not None and over is not metric else [])]
+    by_name = {c.name: c for c in [*table.columns, *table.partition_keys]}
+    for name in sorted({f.column for m in sides for f in m.filters} & set(by_name)):
+        seen = profiles[name].listed() if name in profiles else []
+        found, unknown = operations([v.value for v in seen], by_name[name].value_labels)
+        filtered = [
+            str(v)
+            for m in sides
+            for f in m.filters
+            if f.column == name and f.op in {"=", "in"}
+            for v in (f.value if isinstance(f.value, list) else [f.value])
+        ]
+        if mixed := mixed_operations(filtered, found, unknown):
+            problems.append(f"{MIXED_OPERATIONS}: {name} ({', '.join(mixed)})")
+    dropped = [
+        *metric.unexpressed_conditions,
+        *(u for u in metric.unknowns if DROPPED.search(u)),
+    ]
+    if dropped:
+        problems.append(f"{UNEXPRESSED_CONDITION}: {dropped[0]}"[:300])
+    read = {metric.target_column, metric.time_column, *(f.column for f in metric.filters)}
+    described = {m.column: m.description for m in result.columns}
+    texts = [
+        *(
+            t
+            for c in sorted(n for n in read if n)
+            for t in (by_name[c].description if c in by_name else "", described.get(c, ""))
+        ),
+        metric.description,
+        *metric.unknowns,
+    ]
+    if said := forbidding(texts, metric_words(metric.name, metric.label, metric.synonyms)):
+        problems.append(f"{FORBIDDEN_USE}: {said}"[:300])
+    return problems
 
 
 Invoke = Callable[[dict[str, Any]], dict[str, Any]]
