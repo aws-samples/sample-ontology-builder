@@ -57,12 +57,15 @@ def in_period(column: BoundColumn, ref: exp.Expr, start: date, end: date) -> exp
             this=ref, low=cast(string(str(start)), "DATE"), high=cast(string(str(end)), "DATE")
         )
     if kind.startswith("timestamp"):
-        return fragment(
-            ":r >= CAST(:s AS TIMESTAMP) AND :r < CAST(:e AS TIMESTAMP) + INTERVAL '1' DAY",
-            r=ref,
-            s=string(f"{start} 00:00:00"),
-            e=string(f"{end} 00:00:00"),
-        )
+        # Half-open, the end the next day's midnight as a literal: an end written as the
+        # last day's midnight plus a day was read (the answer's read, a person) as an end
+        # before the last day (live 2026-10-22, "2024년"). Through the last day a date
+        # holds, no end.
+        low = exp.GTE(this=ref.copy(), expression=cast(string(f"{start} 00:00:00"), "TIMESTAMP"))
+        if end >= date.max:
+            return low
+        high = cast(string(f"{end + timedelta(days=1)} 00:00:00"), "TIMESTAMP")
+        return exp.and_(low, exp.LT(this=ref.copy(), expression=high))
     if column.form == "iso_date":
         return exp.Between(this=ref, low=string(str(start)), high=string(str(end)))
     if column.form == "compact_date":

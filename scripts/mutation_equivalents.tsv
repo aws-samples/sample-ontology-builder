@@ -97,7 +97,6 @@ B	lower_calendar	_taken	bucketed = cast(bucket(grain, as_day(day, ref)), "DATE")
 B	lower_calendar	_taken	exp.select(aliased(bucketed, "d")).distinct().from_(table_ref(table.database, table.name))	exp.select(aliased(bucketed, "D")).distinct().from_(table_ref(table.database, table.name))	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
 B	lower_rows	_with_gaps	"CAST(date_diff('second', :b, :m) AS DOUBLE) / :u",	"cast(date_diff('second', :b, :m) as double) / :u",	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
 B	lower_values	as_day	return cast(ref, "DATE")	return cast(ref, "date")	SQL type name case: Trino and DuckDB read type names in any case
-B	lower_values	in_period	":r >= CAST(:s AS TIMESTAMP) AND :r < CAST(:e AS TIMESTAMP) + INTERVAL '1' DAY",	":r >= cast(:s as timestamp) and :r < cast(:e as timestamp) + interval '1' day",	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
 B	lower_values	in_period	high=cast(string(str(end)), "DATE"),	high=cast(string(str(end)), "date"),	SQL type name case: Trino and DuckDB read type names in any case
 B	lower_values	in_period	low=cast(string(str(start)), "DATE"),	low=cast(string(str(start)), "date"),	SQL type name case: Trino and DuckDB read type names in any case
 B	lower_values	in_period	this=ref, low=cast(string(str(start)), "DATE"), high=cast(string(str(end)), "DATE")	this=ref, low=cast(string(str(start)), "DATE"), high=cast(string(str(end)), "date")	SQL type name case: Trino and DuckDB read type names in any case
