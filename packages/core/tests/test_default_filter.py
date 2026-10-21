@@ -816,3 +816,148 @@ class WritingAfter(Writing):
             "output": {"message": {"content": [{"toolUse": {"input": self.written}}]}},
             "usage": {"inputTokens": 10, "outputTokens": 5},
         }
+
+
+# Review 2026-10-22 (F3, F4, F5, F11): where a default is decided is where it is placed,
+# a term is lifted whole, a negation turns only the words beside it, a null test is no
+# value. Hand computations on ROWS (c-001 the default customer):
+#     tickets of svc-x devices: t1 (d1, c-001), t3 (d4, c-002) -> all 2, c-001's 1
+#     tickets by customer: c-001 2 (t1, t2), c-002 1 (t3)
+#     devices not of svc-y: c-001 d1, d2; c-002 d4, d5 -> c-001's 2, all 4
+#     svc-x devices with a customer: d1, d2 (c-001), d4, d5 -> c-001's 2, all 4
+
+
+def test_a_default_decided_for_a_figure_s_own_condition_is_placed_there_and_said_so():
+    from core.query.default_filter import placed_refs
+
+    known = knowing(ours(refers=[TermRef(table=DEVICES, column="customer_id", values=["c-001"])]))
+    tickets = Measure(table=TICKETS, aggregation="count", label="t", filters=[SVC_X])
+    asked = QuerySpec(answerable=True, measures=[tickets])
+    applied = with_default_filters(known, asked, "svc-x 디바이스의 티켓 수")
+    assert applied.defaulted == [OURS]
+    assert [(c.table, c.column) for c in applied.measures[0].filters] == [
+        (DEVICES, "service"),
+        (DEVICES, "customer_id"),
+    ]
+    assert counted(known, applied) == [(1,)]
+    # Said scoped only as placed: every noted term holds its condition somewhere.
+    assert [n.code for n in default_filter_notes(known, applied)] == ["scope.default_filter"]
+    assert [r.table for _, r in placed_refs(known, applied)] == [DEVICES]
+
+
+def test_a_term_noted_is_a_term_placed():
+    from core.query.default_filter import placed_refs
+
+    known = knowing()
+    for question, spec in [
+        ("svc-x 디바이스 수", devices()),
+        (
+            "티켓 수",
+            QuerySpec(
+                answerable=True, measures=[Measure(table=TICKETS, aggregation="count", label="t")]
+            ),
+        ),
+        (
+            "svc-x 디바이스의 티켓 수",
+            QuerySpec(
+                answerable=True,
+                measures=[Measure(table=TICKETS, aggregation="count", label="t", filters=[SVC_X])],
+            ),
+        ),
+    ]:
+        applied = with_default_filters(known, spec, question)
+        placed = {t.term for t, _ in placed_refs(known, applied)}
+        assert set(applied.defaulted) == placed, question
+        noted = {n.params["term"] for n in default_filter_notes(known, applied)}
+        assert noted <= placed, question
+
+
+@pytest.mark.parametrize("question", ["ticket count per customer", "ticket count by customer"])
+def test_a_breakdown_by_one_table_s_customer_lifts_the_whole_term(question):
+    known = knowing()
+    by_customer = Dimension(table=DEVICES, column="customer_id", label="고객사")
+    tickets = Measure(table=TICKETS, aggregation="count", label="tickets")
+    asked = QuerySpec(answerable=True, measures=[tickets], dimensions=[by_customer])
+    applied = with_default_filters(known, asked, question)
+    assert applied.defaulted == [] and applied.filters == []
+    assert counted(known, applied) == [("c-001", 2), ("c-002", 1)]
+    assert len(lifted_notes(known, asked, question)) == 2  # both columns said lifted
+
+
+def test_per_or_by_the_kind_asks_every_customer():
+    known = knowing()
+    for question in ["svc-x devices per customer", "svc-x devices by customer"]:
+        applied = with_default_filters(known, devices(), question)
+        assert applied.defaulted == [], question
+
+
+def test_another_customer_named_on_one_share_lifts_the_term_on_every_table():
+    known = knowing()
+    other = Condition(table=DEVICES, column="customer_id", op="=", value="c-002")
+    figures = [
+        Measure(table=DEVICES, aggregation="count", label="d"),
+        Measure(table=TICKETS, aggregation="count", label="t"),
+    ]
+    asked = QuerySpec(answerable=True, measures=figures, filters=[other])
+    applied = with_default_filters(known, asked, "c-002 고객사의 디바이스 수와 티켓 수")
+    assert applied.defaulted == [] and applied.filters == [other]
+    assert counted(known, applied) == [(2, 1)]
+
+
+NOT_Y = Condition(table=DEVICES, column="service", op="!=", value="svc-y")
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "svc-y 제외한 우리 회사 디바이스 수",
+        "우리 회사 디바이스 중 서비스가 svc-y가 아닌 디바이스 수",
+        "our company's devices excluding svc-y",
+    ],
+)
+def test_a_negation_of_another_column_leaves_the_default_held(question):
+    known = knowing()
+    asked = QuerySpec(
+        answerable=True,
+        measures=[Measure(table=DEVICES, aggregation="count", label="n")],
+        filters=[NOT_Y],
+    )
+    applied = with_default_filters(known, asked, question)
+    assert applied.defaulted == [OURS], question
+    assert counted(known, applied) == [(2,)]
+    assert lifted_notes(known, asked, question) == []
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["svc-y 제외 전체 고객사 디바이스 수", "devices across all customers excluding svc-y"],
+)
+def test_a_negation_of_another_column_does_not_block_all_customers(question):
+    known = knowing()
+    asked = QuerySpec(
+        answerable=True,
+        measures=[Measure(table=DEVICES, aggregation="count", label="n")],
+        filters=[NOT_Y],
+    )
+    applied = with_default_filters(known, asked, question)
+    assert applied.defaulted == [], question
+    assert counted(known, applied) == [(4,)]
+
+
+@pytest.mark.parametrize(
+    "question", ["우리 회사 제외 디바이스 수", "우리 회사가 아닌 고객사의 디바이스 수"]
+)
+def test_the_default_s_own_word_turned_away_still_lifts_it(question):
+    applied = with_default_filters(knowing(), devices(), question)
+    assert applied.defaulted == [], question
+
+
+@pytest.mark.parametrize("op", ["is not null", "is null"])
+def test_a_null_test_on_the_default_s_column_neither_lifts_nor_holds_it(op):
+    known = knowing()
+    tested = Condition(table=DEVICES, column="customer_id", op=op)
+    question = "고객사가 지정된 svc-x 디바이스 수"
+    applied = with_default_filters(known, devices(tested), question)
+    assert applied.defaulted == [OURS]
+    assert lifted_notes(known, devices(tested), question) == []
+    assert counted(known, applied) == ([(2,)] if op == "is not null" else [(0,)])

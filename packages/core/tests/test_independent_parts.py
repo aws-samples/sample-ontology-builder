@@ -24,7 +24,7 @@ from core.analysis.athena import QueryResult
 from core.knowledge.model import JoinKnowledge, KnowledgeSnapshot, TermKnowledge, TermRef
 from core.knowledge.scope_coverage import scope_key
 from core.query.default_filter import with_default_filters
-from core.query.plan import PartUnmet, answer_rows, compile_plan
+from core.query.plan import PartUnmet, PlanRefusal, answer_rows, compile_plan
 from core.query.spec import Condition, Measure, MeasureCompare, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -34,7 +34,8 @@ T = date(2026, 10, 21)
 OURS = "우리 회사"
 A, B, C, D = "dw.svc_a", "dw.svc_b", "dw.svc_c", "dw.svc_d"
 # Each service names its customer column its own way.
-CUSTOMER = {A: "customer_id", B: "cust_id", C: "customer", D: "tenant_customer"}
+E = "dw.svc_e"
+CUSTOMER = {A: "customer_id", B: "cust_id", C: "customer", D: "tenant_customer", E: "owner"}
 QUESTION = "M-1 모델이 서비스마다 몇 대씩 있는지 비교해 줘"
 
 
@@ -251,3 +252,102 @@ def test_figures_read_by_position_are_not_answered_in_part():
     assert given.status == "not_answerable"
     assert given.refusal is not None and given.refusal.code == "data.join_unmet_scope"
     assert ran == []
+
+
+# Review 2026-10-22 F21: a's rows of the scope all find b rows (of other customers), and
+# b's rows of the scope were measured to meet no a row. A part counting a over b's state,
+# holding a's own share (b's held apart), reads the join on a's side: answered.
+#     b' rows: b1 k1 c-002 ACTIVE, b2 k2 c-002 ACTIVE, b3 k4 c-002 ACTIVE, b4 k7 c-001
+#     a of the scope over ACTIVE b: a1 (k1), a2 (k2) -> 2 (a4 is M-2)
+#     b of the scope, M-1: b4 -> 1; c 1; d over its own customer 3
+PARENT_SIDE_ROWS = {
+    **ROWS,
+    B: [
+        ("b1", "k1", "c-002", "M-1", "ACTIVE"),
+        ("b2", "k2", "c-002", "M-1", "ACTIVE"),
+        ("b3", "k4", "c-002", "M-1", "ACTIVE"),
+        ("b4", "k7", "c-001", "M-1", "ACTIVE"),
+    ],
+}
+
+
+def test_the_other_side_s_coverage_of_a_share_held_apart_refuses_no_part():
+    joins = [
+        _one_to_one(
+            A,
+            B,
+            coverage=1.0,
+            scope_coverage={scope_key(_refer(A)): 1.0, scope_key(_refer(B)): 0.0},
+        ),
+        _one_to_one(D, B, coverage=0.9),
+    ]
+    known = _services().model_copy(update={"joins": joins})
+    active = Condition(table=B, column="state", op="=", value="ACTIVE")
+    applied = with_default_filters(known, _each_service(**{A: [active]}), QUESTION)
+    compiled = compile_plan(known, applied, today_is=T, question=QUESTION)
+    ran = [list(r) for r in _ran(loaded(known, PARENT_SIDE_ROWS), compiled.sql)]
+    own, _ = answer_rows(compiled, ran)
+    assert [tuple(_plain(v) for v in r) for r in own] == [(2, 1, 1, 3)]
+    # Held on b's side (b's own figure over a's column), the same key still refuses.
+    on_b = Condition(table=A, column="state", op="=", value="ACTIVE")
+    b_side = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table=A, aggregation="count_distinct", column="device_id", label="a"),
+            Measure(
+                table=A,
+                aggregation="count_distinct",
+                column="device_id",
+                label="a2",
+                filters=[_m1(A)],
+            ),
+        ],
+        filters=[on_b, Condition(table=B, column=CUSTOMER[B], op="=", value="c-001")],
+        defaulted=[OURS],
+    )
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(known, b_side, today_is=T, question=QUESTION)
+    assert refused.value.code == "data.join_unmet_scope"
+
+
+# F27: a part holding no share of its own (d: its column no refer of the default) holds
+# b's share through d -> b. b's figure over e's state is not linked (b's rows of the
+# scope meet no e row): left out, b's share is still d's, d counted 1 (d1 -> b1 of c-001),
+# never unscoped (4).
+
+
+def test_a_share_another_part_borrows_is_kept_when_its_own_figure_is_left_out():
+    from test_query import FakeModel
+
+    from core.query.answer import answer
+
+    base = _services()
+    term = base.terms[0].model_copy(update={"refers": [_refer(t) for t in (A, B, C)]})
+    joins = [
+        _one_to_one(D, B, coverage=0.9),
+        _one_to_one(B, E, coverage=0.4, scope_coverage={scope_key(_refer(B)): 0.0}),
+    ]
+    known = base.model_copy(
+        update={"terms": [term], "joins": joins, "tables": [*base.tables, _service(E)]}
+    )
+    rows = {**ROWS, E: [("e1", "k5", "x", "M-1", "ACTIVE")]}
+    db = loaded(known, rows)
+
+    def run_sql(table_id, sql, *checked):
+        found = _ran(db, sql)
+        cells = [[str(v) for v in r] for r in found]
+        return QueryResult([f"m{i}" for i in range(len(found[0]))], cells, 0)
+
+    e_active = Condition(table=E, column="state", op="=", value="ACTIVE")
+    written = _each_service(**{B: [e_active]}).model_dump(
+        mode="json", exclude={"defaulted", "combined"}
+    )
+    given = answer(
+        QUESTION, known, client=FakeModel(written), model_id="m", run_sql=run_sql, today=T
+    )
+    assert given.status == "answered", given.message
+    assert given.columns == [LABELS[t] for t in (A, C, D)]
+    assert given.rows == [["2", "1", "1"]]
+    assert [n.params["figures"] for n in given.notes if n.code == "across.figures_unmet"] == [
+        LABELS[B]
+    ]
