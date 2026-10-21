@@ -503,6 +503,7 @@ SAID_NOTES = frozenset(
         "table.alike",
         "group.no_value",
         "value.document_labels",
+        "value.document_names",
         "table.picked_by_value",
         "table.default_scope",
         "service.assumed",  # the other services that hold the concept

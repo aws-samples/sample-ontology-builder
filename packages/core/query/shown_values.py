@@ -48,11 +48,15 @@ def document_label_notes(
 ) -> list[Note]:
     """value.document_labels for each (shown name, table, column) whose labels a document
     gave (no code table or comment did): which document, source-based."""
-    by = snapshot._document_labels
+    by, beside = snapshot._document_labels, snapshot._labels_beside_catalog
     return [
-        note("value.document_labels", column=shown, document=by[f"{table}.{column}"])
+        note(
+            "value.document_names" if key in beside else "value.document_labels",
+            column=shown,
+            document=by[key],
+        )
         for shown, table, column in columns
-        if f"{table}.{column}" in by
+        if (key := f"{table}.{column}") in by
     ]
 
 

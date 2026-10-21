@@ -213,6 +213,8 @@ export default {
     no_value: "{{column}} の値がない行は '{{shown}}' としてまとめました。",
   },
   value: {
+    document_names:
+      "{{column}} の値の名前は文書 '{{document}}' の表記(資料基準、未承認)で、括弧内はカタログの名前です。",
     document_labels: "{{column}} の値の名前は文書 '{{document}}' の定義(資料基準、未承認)です。",
   },
   table: {

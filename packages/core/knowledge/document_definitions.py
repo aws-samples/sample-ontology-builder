@@ -11,14 +11,15 @@ the catalog whole: said beside an answer, never asked).
 """
 
 import re
-from collections.abc import Callable, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge
 from core.knowledge.name_collisions import names_of
-from core.knowledge.semantics import _norm
+from core.knowledge.semantics import _norm, label_language
 
 # The endings a word may have beyond a name and still name its figure: a plural, or a
 # count's or a total's ending (compacted).
@@ -269,15 +270,27 @@ def still_held(
     return kept
 
 
-def with_document_labels(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
+def _language_of(labels: Iterable[str]) -> str | None:
+    """The language most of the labels are written in, none when it is not told."""
+    found = Counter(lang for lang in map(label_language, labels) if lang)
+    return found.most_common(1)[0][0] if found else None
+
+
+def with_document_labels(snapshot: KnowledgeSnapshot, question: str = "") -> KnowledgeSnapshot:
     """The snapshot with the code labels the documents' definitions give (a structure's
-    code_labels) on the columns no code table or comment labels: what an answer shows
-    beside each code, said as the document's (_document_labels: table.column ->
-    document). A column labelled already keeps its own."""
+    code_labels), what an answer shows beside each code, said as the document's
+    (_document_labels: table.column -> document). On a column no code table or comment
+    labels, the document's labels are its labels. A labelled column keeps its own (the
+    catalog says which codes there are and what each is), but where they are in another
+    language than the question's and the document's are in the question's, each code the
+    document names is shown by the document's name with the catalog's beside it
+    ("완료 (Complete)"; _labels_beside_catalog)."""
     from core.knowledge.definition_structure import StructuredDefinition
+    from core.knowledge.forms import question_language
     from core.knowledge.model import ValueLabel
 
-    held: list[DocumentDefinition] = snapshot._document_definitions
+    # (A runner's knowledge may be none: a question it cannot answer.)
+    held: list[DocumentDefinition] = getattr(snapshot, "_document_definitions", None) or []
     given: dict[tuple[str, str], tuple[str, dict[str, str]]] = {}
     for d in held:
         if not d.structure:
@@ -289,20 +302,44 @@ def with_document_labels(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
             labels.setdefault(c.value, c.label)
     if not given:
         return snapshot
-    tables, said = [], {}
+    asked = question_language(question, snapshot.base_language) if question.strip() else None
+    tables, said, beside = [], {}, set()
     for t in snapshot.tables:
         columns, changed = [], False
         for col in t.columns:
             found = given.get((t.id, col.name))
-            if found is not None and not col.value_labels:
-                labels = {v: ValueLabel(meaning=m, display=m) for v, m in found[1].items()}
+            key = f"{t.id}.{col.name}"
+            if found is None:
+                columns.append(col)
+                continue
+            document, named = found
+            own = col.value_labels
+            if not own:
+                labels = {v: ValueLabel(meaning=m, display=m) for v, m in named.items()}
                 col = col.model_copy(update={"value_labels": labels})
-                said[f"{t.id}.{col.name}"] = found[0]
-                changed = True
+                said[key], changed = document, True
+            elif (
+                asked is not None
+                and (shown := {v: named[v] for v in own if v in named})
+                and _language_of(shown.values()) == asked
+                and _language_of(x.display or x.meaning for x in own.values()) not in {asked, None}
+            ):
+                labels = {
+                    v: label.model_copy(
+                        update={"display": f"{shown[v]} ({label.display or label.meaning})"}
+                    )
+                    if v in shown
+                    else label
+                    for v, label in own.items()
+                }
+                col = col.model_copy(update={"value_labels": labels})
+                said[key], changed = document, True
+                beside.add(key)
             columns.append(col)
         tables.append(t.model_copy(update={"columns": columns}) if changed else t)
     if not said:
         return snapshot
     labelled = snapshot.model_copy(update={"tables": tables})
     labelled._document_labels = said
+    labelled._labels_beside_catalog = frozenset(beside)
     return labelled

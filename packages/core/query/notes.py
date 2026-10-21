@@ -271,6 +271,11 @@ KO = {
     # A breakdown's group of no value (a NULL or empty key), shown as {shown} (answer.py).
     "group.no_value": "{column}의 값이 없는 행은 '{shown}'(으)로 묶어 보였습니다.",
     # Value labels a document gave a column no code table or comment covers (answer.py).
+    # A document's names in the question's language, the catalog's beside them.
+    "value.document_names": (
+        "{column}의 값 이름은 문서 '{document}'의 표기(자료 기준, 미승인)이고, 괄호 안은 "
+        "카탈로그의 이름입니다."
+    ),
     "value.document_labels": (
         "{column}의 값 이름은 문서 '{document}'의 정의(자료 기준, 미승인)입니다."
     ),
