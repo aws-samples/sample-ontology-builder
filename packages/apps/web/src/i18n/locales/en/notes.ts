@@ -62,6 +62,7 @@ export default {
   },
   sense: {
     no_time: '{{measure}} has no time to read a period by.',
+    own_date: '{{measure}}: counted the rows whose {{column}} falls in the period.',
     event_period:
       '{{measure}}: a value of a table of events is counted as what happened over the period only; no metric counts it as {{sense}}.',
     state_newest:

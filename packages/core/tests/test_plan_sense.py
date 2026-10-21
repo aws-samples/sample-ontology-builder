@@ -652,3 +652,26 @@ def test_a_listing_of_no_figure_with_a_stated_sense_is_not_planned_never_a_crash
     assert refused.value.params == {"field": "time_sense"}
     unstated = listing.model_copy(update={"time_sense": "unstated"})
     compile_plan(SHOP, unstated, today_is=TODAY)
+
+
+def test_a_period_on_the_counted_table_s_own_date_is_read_for_its_rows():
+    """A count of a table's own rows (the subjects themselves, no sense of time of its
+    own), the question's period stated on that table's own date (the day a subject
+    enrolled): the rows dated in the period are counted, said (I review fix 4, No 33).
+    A period on another table's date still has no time of the figure's to read."""
+    from test_plan_resolve import SHOP
+
+    from core.query.spec import ColumnRef
+
+    users = Measure(table="dw.users", aggregation="count", label="가입자")
+    on = FEB_TO_APR.model_copy(update={"column": ColumnRef(table="dw.users", column="signup_on")})
+    asked = QuerySpec(answerable=True, measures=[users], period=on, time_sense="period")
+    reading = by_sense(SHOP, asked)
+    assert not reading.refused and reading.read == (0,)
+    assert [n.code for n in reading.notes] == ["sense.own_date"]
+    assert "signup_on" in reading.notes[0].text and "가입자" in reading.notes[0].text
+    planned = compile_plan(SHOP, reading.spec, today_is=TODAY, sense_read=reading.read)
+    assert "signup_on" in planned.sql
+    elsewhere = on.model_copy(update={"column": ColumnRef(table="dw.orders", column="base_dt")})
+    other = asked.model_copy(update={"period": elsewhere})
+    assert by_sense(SHOP, other).code == "sense.no_time"

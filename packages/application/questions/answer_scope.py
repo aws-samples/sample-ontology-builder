@@ -409,6 +409,7 @@ COMPUTED_NOTES = frozenset(
         "period.snapshot_last",
         "period.on",
         "measure.period_on",
+        "sense.own_date",  # the counted table's own date the period was read on
         "measure.partition_range",
         "measure.bucket_on",
         "period.no_data",
