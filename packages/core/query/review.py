@@ -187,6 +187,11 @@ def read_of(
         exclude_defaults=True,
         exclude={"answerable", "used_terms", "assumed_terms", "clarify", "unsupported"},
     )
+    # The project's and the person's own words the spec read the question with (a term an
+    # answer to a question back taught it): the reader judges by them, not the metric's.
+    used = set(spec.used_terms)
+    if terms := [{"term": t.term, "meaning": t.meaning} for t in snapshot.terms if t.term in used]:
+        read["terms"] = terms
     metrics = {m.id: m for m in snapshot.metrics}
     if shown := _shown(spec, metrics):
         # The ranks kept, in their place: the reader judges these, not n and the offset.

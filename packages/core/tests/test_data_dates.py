@@ -137,3 +137,73 @@ def test_the_relative_period_is_counted_to_the_datas_newest_day_too():
         run_sql=run, today=date(2026, 10, 22), check=False,
     )  # fmt: skip
     assert len(ran) == 1 and "period.data_clock" not in {n.code for n in again.notes}
+
+
+def test_a_later_paths_date_range_past_the_data_is_said_as_no_data(monkeypatch):
+    """SQL a model wrote holds the orders' date to the last six months, past the data's
+    newest day: said as no data (the compiler's rule), not its 0."""
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_query_semantics import column, snapshot, table
+
+    from core.query.read import Read, ReadFilter, ReadTable
+
+    orders = table(
+        "shop.orders",
+        [column("vendor_id", "string", "identifier"), column("order_date", "date", "time")],
+        newest_date="2025-09-21",
+        earliest_date="2011-04-16",
+    )
+
+    def read_as(low, high):
+        return Read(
+            knowledge_version=1,
+            tables=[ReadTable(id="shop.orders", label="orders")],
+            filters=[
+                ReadFilter(table="shop.orders", column="order_date", column_label="주문일",
+                           op=">=", values=[low]),
+                ReadFilter(table="shop.orders", column="order_date", column_label="주문일",
+                           op="<", values=[high]),
+            ],
+        )  # fmt: skip
+
+    def direct(read):
+        return given([["0"]], [], "direct").model_copy(update={"read": read})
+
+    past = read_as("2026-04-22 00:00:00", "2026-10-23 00:00:00")
+    monkeypatch.setattr(answering, "_answer", lambda *a, **k: direct(past))
+    found = answering.answer("활성 공급사는 몇 곳?", snapshot([orders]))
+    assert found.rows == [] and found.message == (
+        "요청 기간(2026-04-22~2026-10-22)에는 데이터가 없습니다. "
+        "최신 데이터는 2025-09-21까지입니다."
+    )
+    within = read_as("2025-03-22 00:00:00", "2025-09-22 00:00:00")
+    monkeypatch.setattr(answering, "_answer", lambda *a, **k: direct(within))
+    assert answering.answer("활성 공급사는 몇 곳?", snapshot([orders])).rows == [["0"]]
+
+
+def test_the_reviewer_reads_the_terms_the_spec_used():
+    import sys
+    from datetime import UTC, datetime
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_query_semantics import snapshot
+
+    from core.knowledge.model import TermKnowledge
+    from core.query.review import read_of
+    from core.query.spec import QuerySpec
+
+    term = TermKnowledge(
+        term="활성 공급사",
+        meaning="문서의 정의: 사용 상태이고 최근 6개월 발주가 있는 공급사",
+        source="conversation:c",
+        added_by="u",
+        added_at=datetime.now(UTC),
+    )
+    data = snapshot([]).model_copy(update={"terms": [term]})
+    spec = QuerySpec(answerable=True, used_terms=["활성 공급사"])
+    assert read_of(spec, data)["terms"] == [{"term": "활성 공급사", "meaning": term.meaning}]
+    assert "terms" not in read_of(QuerySpec(answerable=True), data)

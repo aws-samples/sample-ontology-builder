@@ -1911,6 +1911,10 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     ]
     notes = [n for n in notes if n.code != "text" or str(n.params.get("text", "")).strip()]
     update: dict[str, Any] = {"notes": notes, "message": checked(given.message, measured)}
+    if given.status == "answered" and not any(n.code in _COVERS for n in notes):
+        # A later path's SQL holding a table's date to a range: its cover said as the
+        # compiler's is (knowledge.sql.coverage), the one rule.
+        notes.extend(_read_cover(snapshot, given))
     empty = next((n for n in notes if n.code in _NO_DATA), None)
     if given.status == "answered" and empty is not None:
         said = [empty.text]
@@ -1925,6 +1929,48 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
             said.append(counted.text)
         update |= {"rows": [], "message": " ".join(said)}
     return given.model_copy(update=update)
+
+
+def _read_cover(snapshot: KnowledgeSnapshot, given: Answer) -> list[Note]:
+    """What a path's SQL (its read: the conditions it put on each table) says of the
+    data's cover: a date range on a table's time column wholly before its first day or
+    after its newest (period.no_data_before, period.no_data). One note at most."""
+    from datetime import timedelta
+
+    from core.knowledge.sql import coverage, table_cover
+
+    if given.read is None:
+        return []
+    ranges: dict[tuple[str, str], list[date | None]] = {}
+    for f in given.read.filters:
+        if f.op not in (">=", ">", "<", "<=") or not f.values:
+            continue
+        try:
+            day = date.fromisoformat(str(f.values[0])[:10])
+        except ValueError:
+            continue
+        at = ranges.setdefault((f.table, f.column), [None, None])
+        if f.op in (">=", ">"):
+            at[0] = day
+        else:
+            # "< next midnight" holds the day before; "<= day" holds the day.
+            whole = f.op == "<" and str(f.values[0])[10:].strip(" T0:.") == ""
+            at[1] = day - timedelta(days=1) if whole else day
+    tables = {t.id: t for t in snapshot.tables}
+    for (table_id, column), (start, end) in ranges.items():
+        table = tables.get(table_id)
+        if table is None or start is None or end is None:
+            continue
+        timed = {c.name for c in table.columns if c.role == "time"} | set(
+            table.temporal_partition_keys
+        )
+        if column not in timed:
+            continue
+        since, until = table_cover(table)
+        covered = coverage(start, end, until, since)
+        if covered is not None and covered[0] in _NO_DATA:
+            return [note(covered[0], **covered[1])]
+    return []
 
 
 def _to_the_data(
