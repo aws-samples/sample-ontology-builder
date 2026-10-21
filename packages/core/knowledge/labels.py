@@ -15,7 +15,8 @@ game's) are told apart the same way where the knowledge is read, whatever their 
 """
 
 import re
-from collections import defaultdict
+import threading
+from collections import OrderedDict, defaultdict
 from collections.abc import Iterable
 
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
@@ -44,32 +45,62 @@ FAMILY_SHARE = 0.95
 FAMILY_COLUMNS = 5
 
 
-def _shared(a: TableKnowledge, b: TableKnowledge) -> float:
-    left = {(c.name.lower(), c.type.lower()) for c in a.columns}
-    right = {(c.name.lower(), c.type.lower()) for c in b.columns}
-    return len(left & right) / len(left | right) if left | right else 0.0
+# A table's shape as families read it: its id, its role, how many columns it has and its
+# (column, type) pairs. Two lists of tables of one shape each are grouped alike.
+_Shape = tuple[str, str, int, frozenset[tuple[str, str]]]
+# The families of the lists of tables read most recently, by their shapes: a compile reads
+# them several times over one knowledge (2026-10-21: 7 times, 2.7 s of a 3.4 s pair's
+# compile on a 233-table project), each the same pairwise comparison of every table. A
+# table edited (a column, its type or role) is another shape: computed anew.
+_FAMILIES: OrderedDict[tuple[_Shape, ...], tuple[str, ...]] = OrderedDict()
+_FAMILIES_KEPT = 8
+_FAMILIES_LOCK = threading.Lock()
 
 
-def table_families(tables: Iterable[TableKnowledge]) -> list[list[TableKnowledge]]:
-    """The groups of two or more tables alike in structure (FAMILY_SHARE of FAMILY_COLUMNS
-    or more, the same role), each with the tables it reaches through another: read from
-    their columns alone, no name and no label."""
-    listed = sorted(tables, key=lambda t: t.id)
-    parent = {t.id: t.id for t in listed}
+def _shape(table: TableKnowledge) -> _Shape:
+    pairs = frozenset((c.name.lower(), c.type.lower()) for c in table.columns)
+    return (table.id, table.role, len(table.columns), pairs)
+
+
+def _roots(shapes: tuple[_Shape, ...]) -> tuple[str, ...]:
+    """Each table's family root, by position: tables alike in structure (FAMILY_SHARE of
+    FAMILY_COLUMNS or more, the same role) joined, and those they reach through another."""
+    parent = {s[0]: s[0] for s in shapes}
 
     def root(table_id: str) -> str:
         while parent[table_id] != table_id:
             table_id = parent[table_id]
         return table_id
 
-    for i, a in enumerate(listed):
-        for b in listed[i + 1 :]:
-            wide = min(len(a.columns), len(b.columns)) >= FAMILY_COLUMNS
-            if wide and a.role == b.role and _shared(a, b) >= FAMILY_SHARE:
-                parent[root(a.id)] = root(b.id)
+    for i, (a, a_role, a_width, left) in enumerate(shapes):
+        for b, b_role, b_width, right in shapes[i + 1 :]:
+            if min(a_width, b_width) < FAMILY_COLUMNS or a_role != b_role:
+                continue
+            union = left | right
+            if union and len(left & right) / len(union) >= FAMILY_SHARE:
+                parent[root(a)] = root(b)
+    return tuple(root(s[0]) for s in shapes)
+
+
+def table_families(tables: Iterable[TableKnowledge]) -> list[list[TableKnowledge]]:
+    """The groups of two or more tables alike in structure (FAMILY_SHARE of FAMILY_COLUMNS
+    or more, the same role), each with the tables it reaches through another: read from
+    their columns alone, no name and no label. The tables are the caller's own."""
+    listed = sorted(tables, key=lambda t: t.id)
+    shapes = tuple(_shape(t) for t in listed)
+    with _FAMILIES_LOCK:
+        roots = _FAMILIES.get(shapes)
+        if roots is not None:
+            _FAMILIES.move_to_end(shapes)
+    if roots is None:
+        roots = _roots(shapes)
+        with _FAMILIES_LOCK:
+            _FAMILIES[shapes] = roots
+            while len(_FAMILIES) > _FAMILIES_KEPT:
+                _FAMILIES.popitem(last=False)
     groups: dict[str, list[TableKnowledge]] = defaultdict(list)
-    for table in listed:
-        groups[root(table.id)].append(table)
+    for table, family in zip(listed, roots, strict=True):
+        groups[family].append(table)
     return [g for g in groups.values() if len(g) > 1]
 
 
