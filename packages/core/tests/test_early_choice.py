@@ -138,3 +138,62 @@ def test_through_the_answer_the_question_back_costs_no_model_call():
 def test_the_flow_switch_off_keeps_every_check_after_the_spec():
     with using_policy(ExecutionPolicy(flow=False)):
         assert early_choice(knowing(), "KC 라이선스 잔여 수량 알려줘") is None
+
+
+def test_metrics_apart_by_their_service_alone_are_asked_as_a_service_without_the_unable():
+    """I-review fix 6: one word names a metric in each service's table: which service is
+    asked, after the spec, among those whose table holds the spec's breakdown; one left
+    is answered."""
+    from core.knowledge.model import ColumnKnowledge, NameCollision
+    from core.query.metric_choice import metric_choice
+    from core.query.spec import Dimension
+
+    def table(name: str, *cols: str) -> TableKnowledge:
+        return TableKnowledge(
+            id=f"dw.{name}", source_id="s", database="dw", name=name, role="dimension",
+            label=name,
+            columns=[ColumnKnowledge(name=c, type="string", role="attribute") for c in cols],
+        )  # fmt: skip
+
+    def metric(name: str) -> MetricKnowledge:
+        return MetricKnowledge(
+            id=f"dw.{name}.registered", name="registered", label="등록 단말 수",
+            table=f"dw.{name}", aggregation="count", target_column=None, filters=[],
+            time_column=None,
+        )  # fmt: skip
+
+    def service(word: str, name: str) -> TermKnowledge:
+        return TermKnowledge(
+            term=word, meaning=f"자료가 컬렉션을 묶은 서비스 이름: {word}",
+            refers=[TermRef(table=f"dw.{name}")], source="source-context:s:1", added_by="c",
+            added_at=datetime.now(UTC),
+        )  # fmt: skip
+
+    names = ("a_devices", "b_devices", "c_logs")
+    known = KnowledgeSnapshot(
+        project_id="p", version=1, created_at=datetime.now(UTC), analysis_runs=[],
+        tables=[table("a_devices", "country"), table("b_devices", "country"), table("c_logs", "x")],
+        joins=[], code_domains=[], concepts=[], metrics=[metric(n) for n in names],
+        terms=[
+            service("Alpha", "a_devices"), service("Bravo", "b_devices"),
+            service("Charlie", "c_logs"),
+        ],
+        name_collisions=[NameCollision(word="등록 단말 수", metrics=[metric(n).id for n in names])],
+    )  # fmt: skip
+    by_country = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric=metric("a_devices").id, label="등록 단말 수")],
+        dimensions=[Dimension(table="dw.a_devices", column="country", label="국가")],
+    )
+    _, asked = metric_choice(known, by_country, "국가별 등록 단말 수")
+    assert asked is not None and asked.question.startswith("어느 서비스")
+    assert [o.label for o in asked.options] == ["Alpha", "Bravo"]  # no country in c_logs
+    # Before any spec: not asked as metrics, the spec decides.
+    assert metric_asked(known, "국가별 등록 단말 수") is None
+    # Only the one read can give it: answered.
+    lone = known.model_copy(
+        update={
+            "tables": [table("a_devices", "country"), table("b_devices", "y"), table("c_logs", "x")]
+        }
+    )
+    assert metric_choice(lone, by_country, "국가별 등록 단말 수") == (by_country, None)

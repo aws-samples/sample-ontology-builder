@@ -10,6 +10,10 @@ one of them has), asks several of them, or a person's term defines the word (an 
 answer to this very question becomes one, query/terms.term_from_option). Where the
 word names no figure outside them, whichever one a spec reads is one of them: asked
 before any spec is written (metric_asked, no model call).
+
+Metrics one per service (service_choice.table_service) differ by their service: asked
+which service, after the spec, among those whose table holds the columns the spec breaks
+the figure down or keeps rows by; one alone left is answered.
 """
 
 from core.knowledge.labels import labelled, table_label
@@ -40,8 +44,42 @@ def metric_choice(
         [chosen] = read
         if _told_apart(chosen, members, collision, said):
             continue  # the question says the name only it has
+        members = _carrying(snapshot, spec, chosen, members)
+        if len(members) < 2:
+            continue  # no other can give the figure as the spec breaks it down
         return spec, _ask(snapshot, collision, members)
     return spec, None
+
+
+def _carrying(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    chosen: MetricKnowledge,
+    members: list[MetricKnowledge],
+) -> list[MetricKnowledge]:
+    """The members whose table holds every column the spec breaks the figure down or keeps
+    rows by on the chosen one's table (service_choice._carries), the chosen one first."""
+    from core.query.service_choice import _carries
+
+    columns = {d.column for d in spec.dimensions if d.table == chosen.table and d.column} | {
+        f.column for f in spec.filters if f.table == chosen.table
+    }
+    return [chosen] + [
+        m
+        for m in members
+        if m.id != chosen.id and all(_carries(snapshot, chosen.table, c, m.table) for c in columns)
+    ]
+
+
+def _services(snapshot: KnowledgeSnapshot, members: list[MetricKnowledge]) -> list[str] | None:
+    """Each member's service, when the members differ by service alone: one each, all
+    apart. None otherwise."""
+    from core.query.service_choice import table_service
+
+    found = [table_service(snapshot, m.table) for m in members]
+    if any(s is None for s in found) or len(set(found)) != len(found):
+        return None
+    return [s for s in found if s is not None]
 
 
 def _told_apart(
@@ -74,6 +112,9 @@ def metric_asked(snapshot: KnowledgeSnapshot, question: str) -> Clarification | 
         if len(members) < 2 or named - {m.id for m in members}:
             continue
         if any(_told_apart(m, members, collision, said) for m in members):
+            continue
+        if _services(snapshot, members) is not None:
+            # One per service: the spec's service and breakdown decide (metric_choice).
             continue
         found.append((collision, members))
     if len(found) != 1:
@@ -126,6 +167,18 @@ def _ask(
 ) -> Clarification:
     word = _word(collision, members)
     options = [metric_option(snapshot, word, m) for m in members]
+    services = _services(snapshot, members)
+    if services is not None:
+        # Metrics apart by their service alone: which service, as service_choice asks.
+        options = [
+            o.model_copy(update={"label": s}) for o, s in zip(options, services, strict=True)
+        ]
+        return Clarification(
+            kind="choice",
+            term=word,
+            question=f"어느 서비스 기준으로 볼까요? {', '.join(services)}",
+            options=options,
+        )
     return Clarification(
         kind="choice",
         term=word,
