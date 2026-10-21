@@ -173,6 +173,18 @@ def test_a_condition_of_another_service_a_person_wrote_is_still_read_through_its
     assert _counted(known, applied) == [(2, 3, 1, 2)]
 
 
+def test_a_part_holding_no_share_of_its_own_still_reads_one_through_its_join():
+    # d's customer column is no refer of the default: d holds no share of its own, so it
+    # is held to b's through d -> b as before (d1 links to b1 of c-001; d2 to b2 of c-002,
+    # d3 to none): 1, never d counted unscoped (4).
+    known = _services()
+    term = known.terms[0].model_copy(update={"refers": [_refer(t) for t in (A, B, C)]})
+    known = known.model_copy(update={"terms": [term]})
+    applied = with_default_filters(known, _each_service(), QUESTION)
+    assert [c.table for c in applied.filters] == [A, B, C]
+    assert _counted(known, applied) == [(2, 3, 1, 1)]
+
+
 def test_a_part_the_data_does_not_link_is_refused_with_its_figures_named():
     known = _services()
     # a's figure over b's state: a's rows of the scope meet no b row (measured).
