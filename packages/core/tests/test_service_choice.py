@@ -606,3 +606,34 @@ def test_every_table_read_is_decided_before_anything_is_said():
     # alpha_devices alone holds patch_date (service.only), but alpha_events is unpicked.
     _, asked, _ = service_choice(known, both, "패치 이전 단말 수와 이벤트 수")
     assert asked is not None
+
+
+def test_a_registry_of_every_service_is_the_answer_for_a_question_naming_none():
+    """A table every service's twin joins one to one, all its rows found there, holds every
+    service's rows: read for a question naming none it is answered, said; beside one
+    service's own table it is no option."""
+    from core.knowledge.model import JoinKnowledge
+
+    known = _registry_and_services()
+
+    def joined(child: str, coverage: float) -> JoinKnowledge:
+        return JoinKnowledge(
+            id=f"j-{child}", child_table=child, parent_table="dw.hub_devices",
+            pairs=[("id", "id")], cardinality="1:1", inner_safe=True, coverage=coverage,
+        )  # fmt: skip
+
+    hub = known.model_copy(
+        update={"joins": [joined("dw.efm_devices", 1.0), joined("dw.kilo_devices", 0.99)]}
+    )
+    read = {"dw.hub_devices": {"customerid", "modelname"}}
+    question = "customerId-0001 고객의 단말이 가장 많은 모델 상위 5개"
+    asked, said = service_gate(hub, question, {"dw.hub_devices"}, columns=read)
+    assert asked is None and said is not None and said.code == "service.registry"
+    asked, _ = service_gate(hub, question, {"dw.efm_devices"})
+    assert asked is not None and [o.label for o in asked.options] == ["KE", "kilo-be"]
+    # Not every service's rows found in it: one service's own table, a choice.
+    part = known.model_copy(
+        update={"joins": [joined("dw.efm_devices", 1.0), joined("dw.kilo_devices", 0.6)]}
+    )
+    asked, _ = service_gate(part, question, {"dw.hub_devices"}, columns=read)
+    assert asked is not None and [o.label for o in asked.options] == ["Hub", "KE", "kilo-be"]

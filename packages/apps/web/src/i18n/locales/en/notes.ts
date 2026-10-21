@@ -229,6 +229,8 @@ export default {
       '{{table}} is one of the tables that split one population, so this answer counts only part of it. The answer needs its rows counted with those of {{others}}. Name one in the question to read it alone.',
   },
   service: {
+    registry:
+      'The question named no service, so this was counted from the registry of every service ({{table}}).',
     only: 'The question named no service, but only {{service}} holds this data, so this answer is from {{service}}. {{others}} have no such data.',
     each: 'The question named no service, so the values of {{services}} are shown side by side, not summed.',
     assumed:
