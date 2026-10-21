@@ -19,6 +19,10 @@ answer from the tables its SQL read (service_gate):
   service only and has no twin elsewhere (a campaign table only one service has).
 - An answer reading twins of several services on purpose is left as it asks.
 - A question picking the service read is answered from it, nothing said.
+- Only a service whose twin holds every column the answer reads of the table (by name,
+  label, concept binding, labelled values, or a last name part alike: _carries) can
+  answer; one lacking them is no option. When no other service can, the one read is
+  answered, said (service.only). A service the question names is always an option.
 - Otherwise, on the QuerySpec path, when every service has exactly one twin and the spec
   reads the same columns and metric from each (alike_tables._each_spec: no breakdown,
   condition or ranking on the table), every service's figure is answered side by side,
@@ -31,10 +35,13 @@ the agent wrote into its question and the person never said picks nothing then, 
 said (service.assumed) for the turn's coverage check to ask for the others or ask back.
 """
 
+import os
+import re
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from typing import Any
 
 from core.knowledge.labels import note_names
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, TermRef
@@ -59,6 +66,10 @@ def asked_by_person(words: str | None) -> Iterator[None]:
 def person_words() -> str | None:
     return _person.get()
 
+
+# A service choice's options are cheap, distinct and grounded (a table each): all are
+# offered, up to this many, never cut at the default four.
+SERVICE_OPTIONS = 12
 
 # Words asking for every service at once.
 ALL_SERVICES = (
@@ -263,6 +274,94 @@ def _all_asked(words: str) -> bool:
     return any(phrase in words for phrase in ALL_SERVICES)
 
 
+def _plain(text: str) -> str:
+    return "".join(ch for ch in text.casefold() if ch.isalnum())
+
+
+def spec_columns(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, set[str]]:
+    """Table -> the columns the spec reads of it: its measures', filters', breakdowns' and
+    orderings' (any part naming a table and a column), and its metrics' target, time and
+    filter columns."""
+    found: dict[str, set[str]] = {}
+    metrics = {m.id: m for m in snapshot.metrics}
+
+    def visit(value: Any) -> None:
+        if isinstance(value, dict):
+            table = value.get("table")
+            if isinstance(table, str) and table:
+                for key in ("column", "by", "time_column", "target_column"):
+                    if isinstance(value.get(key), str) and value[key]:
+                        found.setdefault(table, set()).add(value[key])
+            metric = metrics.get(value.get("metric") or "")
+            if metric is not None:
+                visit(metric.model_dump(mode="json"))
+            for child in value.values():
+                visit(child)
+        elif isinstance(value, list):
+            for child in value:
+                visit(child)
+
+    visit(spec.model_dump(mode="json"))
+    return found
+
+
+def _carries(snapshot: KnowledgeSnapshot, source: str, column: str, target: str) -> bool:
+    """Whether table `target` holds what `source`'s `column` is: a column of the same name
+    or label, one bound to the same concept, or one labelling the same values."""
+    held = {c.name: c for c in snapshot.table(source).columns}
+    wanted = held.get(column)
+    theirs = snapshot.table(target).columns
+    if any(_plain(c.name) == _plain(column) for c in theirs):
+        return True
+    if wanted is None:
+        return False
+    if wanted.label and any(c.label and _plain(c.label) == _plain(wanted.label) for c in theirs):
+        return True
+    bound = {
+        concept.name
+        for concept in snapshot.concepts
+        for b in concept.bindings
+        if b.table == source and column in b.columns
+    }
+    if bound and any(
+        b.table == target
+        for concept in snapshot.concepts
+        if concept.name in bound
+        for b in concept.bindings
+    ):
+        return True
+    values = set(wanted.value_labels)
+    if values and any(len(values & set(c.value_labels)) >= min(2, len(values)) for c in theirs):
+        return True
+    # A flattened field named another way by the other service's schema (a
+    # securitypatchlevel beside a securitypatchdate): the last part of the name starting
+    # with the same STEM letters or more, of the same type.
+    leaf = _leaf(column)
+    return any(
+        c.type == wanted.type and len(os.path.commonprefix([leaf, _leaf(c.name)])) >= STEM
+        for c in theirs
+    )
+
+
+# The letters two columns' last name parts must begin with alike to be one field.
+STEM = 8
+
+
+def _leaf(name: str) -> str:
+    return re.split(r"[_.\[\]]+", name.lower().strip("_.[]"))[-1]
+
+
+def _able(
+    snapshot: KnowledgeSnapshot, service: Service, source: str, columns: set[str]
+) -> Service | None:
+    """The service held to its tables that carry every column read of `source`; None
+    when none does (it has no such data)."""
+    tables = frozenset(
+        t for t in service.tables if all(_carries(snapshot, source, c, t) for c in columns)
+    )
+    return Service(service.name, service.words, tables) if tables else None
+
+
 def _decide(
     snapshot: KnowledgeSnapshot,
     question: str,
@@ -271,6 +370,7 @@ def _decide(
     chosen: Sequence[str],
     person: str | None,
     concept: str,
+    columns: dict[str, set[str]] | None = None,
 ) -> Unpicked | Note | None:
     """The first table read that is one service's of several and that the question did
     not pick (Unpicked); the note service.assumed when only the calculation's words picked
@@ -308,7 +408,21 @@ def _decide(
                 )
         if picked == [mine]:
             continue
-        return Unpicked(table_id, services, picked or services, bool(picked))
+        if picked:
+            # The ones the question named: each a button, whatever it holds.
+            return Unpicked(table_id, services, picked, True)
+        # Only the services holding every column the answer reads of it can answer.
+        read = (columns or {}).get(table_id, set())
+        able = [mine] + [
+            a for s in services if s is not mine if (a := _able(snapshot, s, table_id, read))
+        ]
+        if len(able) == 1:
+            return note(
+                "service.only",
+                service=mine.name,
+                others=", ".join(s.name for s in services if s is not mine),
+            )
+        return Unpicked(table_id, able, able, False)
     return None
 
 
@@ -324,7 +438,16 @@ def service_choice(
     or the same spec with service.assumed."""
     concept = next((m.label for m in spec.measures if m.label), "")
     tables = set(_read(snapshot, spec, scope_refs=True))
-    decided = _decide(snapshot, question or "", tables, spec.used_terms, chosen, person, concept)
+    decided = _decide(
+        snapshot,
+        question or "",
+        tables,
+        spec.used_terms,
+        chosen,
+        person,
+        concept,
+        spec_columns(snapshot, spec),
+    )
     if decided is None or isinstance(decided, Note):
         return spec, None, decided
     shown = note_names(snapshot)
@@ -344,10 +467,12 @@ def service_gate(
     used: Sequence[str] = (),
     chosen: Sequence[str] = (),
     person: str | None = None,
+    columns: dict[str, set[str]] | None = None,
 ) -> tuple[Clarification | None, Note | None]:
-    """For an answer any path gave, from the tables its SQL read: the question to ask back
-    when it read one service's twin the question did not pick; or service.assumed."""
-    decided = _decide(snapshot, question, tables, used, chosen, person, "")
+    """For an answer any path gave, from the tables its SQL read (and `columns`, those it
+    is known to read of them): the question to ask back when it read one service's twin
+    the question did not pick; or service.assumed, or service.only."""
+    decided = _decide(snapshot, question, tables, used, chosen, person, "", columns)
     if decided is None or isinstance(decided, Note):
         return None, decided
     shown = note_names(snapshot)

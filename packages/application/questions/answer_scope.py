@@ -501,6 +501,7 @@ SAID_NOTES = frozenset(
         "table.alike",
         "table.default_scope",
         "service.assumed",  # the other services that hold the concept
+        "service.only",  # the other services that lack its data
         "scope.default_filter",
         "scope.default_filter_unapplied",
         "scope.default_filter_unreached",
