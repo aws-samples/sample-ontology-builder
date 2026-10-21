@@ -168,3 +168,39 @@ def test_a_code_list_on_a_column_the_catalog_has_not_is_not_mapped():
         code_labels=[CodeLabel(table="shop.po", column="status", value="1", label="대기")],
     )
     assert not within(snapshot([ORDERS]), ["shop.po"], found).mapped
+
+
+def test_a_documents_names_in_the_askers_language_are_shown_beside_the_catalogs():
+    # The catalog's labels in English, one code more than the document names, and the
+    # document naming one the catalog has not: the catalog says which codes there are.
+    own = labelled({"1": "Pending", "2": "Approved", "4": "Complete"})
+    held = coded().model_copy(
+        update={
+            "structure": StructuredDefinition(
+                mapped=True,
+                table="shop.po",
+                code_labels=[
+                    CodeLabel(table="shop.po", column="state_cd", value=v, label=m)
+                    for v, m in {"1": "승인 대기", "4": "완료", "9": "폐기"}.items()
+                ],
+            ).model_dump(mode="json")
+        }
+    )
+    korean = with_document_labels(holding(own, held), "상태코드별 건수")
+    state = next(c for c in korean.table("shop.po").columns if c.name == "state_cd")
+    shown = {v: label.display for v, label in state.value_labels.items()}
+    assert shown == {"1": "승인 대기 (Pending)", "2": "", "4": "완료 (Complete)"}
+    assert state.value_labels["4"].meaning == "Complete"  # the catalog's stays its meaning
+    result = asked(korean, "state_cd", "상태코드")
+    assert sorted(map(tuple, result.rows)) == [
+        ("1", "승인 대기 (Pending)", "2"),
+        ("4", "완료 (Complete)", "2"),
+    ]
+    [said] = [n for n in result.notes if n.code.startswith("value.document")]
+    assert said.code == "value.document_names" and said.params["document"] == "구매 업무 매뉴얼.pdf"
+    # Asked in the catalog's language: its own labels, no document's.
+    english = with_document_labels(holding(own, held), "orders by state")
+    assert english._document_labels == {}
+    assert next(c for c in english.table("shop.po").columns if c.name == "state_cd") == next(
+        c for c in own.table("shop.po").columns if c.name == "state_cd"
+    )

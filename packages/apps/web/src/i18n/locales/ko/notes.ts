@@ -226,6 +226,8 @@ export default {
     no_value: "{{column}}의 값이 없는 행은 '{{shown}}'(으)로 묶어 보였습니다.",
   },
   value: {
+    document_names:
+      "{{column}}의 값 이름은 문서 '{{document}}'의 표기(자료 기준, 미승인)이고, 괄호 안은 카탈로그의 이름입니다.",
     document_labels: "{{column}}의 값 이름은 문서 '{{document}}'의 정의(자료 기준, 미승인)입니다.",
   },
   table: {

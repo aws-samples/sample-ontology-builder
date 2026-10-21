@@ -219,6 +219,8 @@ export default {
     no_value: "Rows with no {{column}} are grouped as '{{shown}}'.",
   },
   value: {
+    document_names:
+      "The names of the {{column}} values are as the document '{{document}}' writes them (source-based, not approved); the catalog's names are in parentheses.",
     document_labels:
       "The names of the {{column}} values are the document '{{document}}' definition (source-based, not approved).",
   },

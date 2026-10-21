@@ -732,6 +732,9 @@ class KnowledgeSnapshot(Persisted):
     # The columns whose value labels a document gave (with_document_labels): table.column
     # -> the document. Never stored or sent.
     _document_labels: dict[str, str] = PrivateAttr(default_factory=dict)
+    # Of those, the columns whose catalog labels the document's are shown beside (in the
+    # question's language, the catalog's in another). Never stored or sent.
+    _labels_beside_catalog: frozenset[str] = PrivateAttr(default=frozenset())
     # Changes people applied (knowledge/edit.py), in order. Each analysis replays them
     # over what it found, so a person's correction outlives the next re-analysis.
     edits: list[dict[str, Any]] = []

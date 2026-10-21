@@ -550,6 +550,10 @@ class QuestionRunner(TermLearning, NewestData):
         snapshot = defined_in_conversation(turns, question, snapshot)
         # A document's definition of a word the question says that no metric holds.
         snapshot = with_document_terms(snapshot, question.question)
+        # A document's code labels: on the columns nothing else labels, and beside the
+        # catalog's where those are in another language than the question's (last: an
+        # edit applied before builds a snapshot without them).
+        snapshot = with_document_labels(snapshot, question.question)
 
         # The path now trying and its step, for the person watching the question run, and
         # the paths tried before it that did not answer.
@@ -735,8 +739,6 @@ class QuestionRunner(TermLearning, NewestData):
         if self.definitions is not None and within == EVERYTHING:
             # Held against the knowledge as it is now (a metric since changed asks nothing).
             snapshot._document_definitions = still_held(snapshot, self._definitions(project_id))
-            # A document's code labels on the columns nothing else labels.
-            snapshot = with_document_labels(snapshot)
         if snapshot.source_context:
             snapshot._source_context = runtime_view(
                 snapshot, load_revisions(self.artifacts, snapshot), whole=within == EVERYTHING
