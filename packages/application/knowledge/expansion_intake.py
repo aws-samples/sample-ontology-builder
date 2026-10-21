@@ -29,6 +29,12 @@ RECEIPT_WRITERS = 16
 # What of the invocation a receipt is not begun within: the run's record is still written
 # after them (analysis.py).
 RECEIPT_RESERVE_S = 60.0
+# Decisions are written past that, to this much of the invocation: those left are written
+# when the publish resumes (application/analysis: a round of its own), never lost.
+DECISION_RESERVE_S = 20.0
+# Input versions kept: each a whole snapshot (hundreds of MB on a large source); the worker
+# reads the active one and the one it publishes (2026-10-21: 2047 of 2048 MB).
+INPUTS_KEPT = 2
 
 
 def observe_document(intake, document, analysis, comparer=None):
@@ -97,7 +103,7 @@ class ExpansionIntake:
             key = (project, version)
             if key not in self._inputs:
                 self._inputs[key] = self._load_input(project, version)
-                while len(self._inputs) > 16:
+                while len(self._inputs) > INPUTS_KEPT:
                     self._inputs.popitem(last=False)
             self._inputs.move_to_end(key)
             return self._inputs[key]
@@ -214,8 +220,17 @@ class ExpansionIntake:
 
     @observing
     def analysis(self, snapshot, run_id, source_id, remaining_s=lambda: math.inf):
+        """The decisions registered (register_analysis), what was left aside."""
+        return self.register_analysis(snapshot, run_id, source_id, remaining_s)[0]
+
+    def register_analysis(
+        self, snapshot, run_id, source_id, remaining_s=lambda: math.inf
+    ) -> tuple[list[str], int]:
         """The analysis's concepts and metrics: a decision for each metric whose
-        computation differs from the one in use, a receipt for every other one.
+        computation differs from the one in use, a receipt for every other one. The ids
+        of the decisions registered, and how many decisions and receipts were left for
+        want of time (0: all written). Writing them again (a resumed publish) writes none
+        twice: each is keyed by the run and its locator (ExpansionRegistry.observe_raw).
 
         Indexed and written in parallel, decisions first: on 2026-10-21 one source's 6,000
         metrics wrote their receipts one by one (25,000 remote calls), and the worker ran
@@ -285,7 +300,11 @@ class ExpansionIntake:
         registered = []
         in_use = {(m.table, m.name): m for m in current.metrics} if current is not None else {}
         receipts = []
+        left = 0
         for locator, change, scope in changes:
+            if remaining_s() < DECISION_RESERVE_S:
+                left += 1
+                continue
             existing = (
                 in_use.get((change.table, change.name)) if isinstance(change, MetricAdd) else None
             )
@@ -345,10 +364,15 @@ class ExpansionIntake:
                     {key: context},
                 )
             registered.append(self._registered(candidate, change, current).id)
-        self._receipts(snapshot, run_id, source_id, receipts, remaining_s)
-        return registered
+        if left:
+            log.warning(
+                "expansion.decisions_left",
+                extra={"project": snapshot.project_id, "run": run_id, "left": left},
+            )
+        left += self._receipts(snapshot, run_id, source_id, receipts, remaining_s)
+        return registered, left
 
-    def _receipts(self, snapshot, run_id, source_id, receipts, remaining_s) -> None:
+    def _receipts(self, snapshot, run_id, source_id, receipts, remaining_s) -> int:
         """Each receipt written, RECEIPT_WRITERS at once, while the invocation has time."""
 
         def write(item) -> bool:
@@ -387,6 +411,7 @@ class ExpansionIntake:
                     "left": len(receipts) - written,
                 },
             )
+        return len(receipts) - written
 
     @observing
     def conversation(self, project, chat_id, proposal, version, user, event_id, *, legacy=False):

@@ -379,3 +379,76 @@ def test_a_round_with_too_little_left_for_the_last_work_stops_before_it_unless_i
     assert [s["continue"] for s in said] == [True] * (PUBLISH_ROUNDS - 1) + [False]
     assert published_before == [0] * PUBLISH_ROUNDS
     assert run.status == "succeeded" and run.knowledge_version == 1
+
+
+class Expansion:
+    """The registration after a version is written: how many it leaves each call."""
+
+    def __init__(self, *left: int) -> None:
+        self.left = list(left)
+        self.calls: list[int] = []
+
+    def register_analysis(self, snapshot, run_id, source_id, remaining_s=lambda: math.inf):
+        self.calls.append(snapshot.version)
+        return [], self.left.pop(0) if self.left else 0
+
+
+def test_the_steps_after_the_version_resume_in_the_next_round_and_publish_nothing_again(
+    app, client, as_user, monkeypatch, caplog
+):
+    """2026-10-21: a round wrote its version, then ran out of its 15 minutes registering
+    it; the run failed with the version written. A round with no time left for a step
+    after it stops before that step, and the next does the rest: the version once."""
+    caplog.set_level("INFO")
+    pipeline = app.state.analysis_starter._pipeline
+    expansion = Expansion()
+    monkeypatch.setattr(pipeline, "expansion", expansion)
+    said, versions = [], []
+
+    def first_short(event):
+        reserve = math.inf if not said else 0.0
+        monkeypatch.setattr(Pipeline, "AFTER_PUBLISH_RESERVE_S", reserve)
+        outcome = Pipeline.publish(pipeline, event, lambda: 10_000.0)
+        said.append(outcome)
+        versions.append(len(app.state.knowledge.list(event["project_id"])))
+        return outcome
+
+    monkeypatch.setattr(pipeline, "publish", first_short)
+    run = only_run(app, connected(client, as_user, "after"))
+    assert [s["continue"] for s in said] == [True, False]
+    assert versions == [1, 1]
+    assert expansion.calls == [1]
+    assert run.status == "succeeded" and run.knowledge_version == 1
+    # Said as each step ends, and the version's final line before them.
+    steps = [r.getMessage() for r in caplog.records if r.getMessage().startswith("publish.")]
+    assert [s.split(" ")[0] for s in steps if not s.startswith("publish.paused")] == [
+        "publish.final",
+        "publish.step",
+        "publish.step",
+        "publish.step",
+    ]
+
+
+def test_registration_still_left_in_the_last_round_is_deferred_and_the_run_succeeds(
+    app, client, as_user, monkeypatch, caplog
+):
+    from application.analysis.deadlines import PUBLISH_ROUNDS
+
+    pipeline = app.state.analysis_starter._pipeline
+    # Every call leaves some: each round resumes it, the last defers what is left.
+    expansion = Expansion(*([3] * PUBLISH_ROUNDS))
+    monkeypatch.setattr(pipeline, "expansion", expansion)
+    said = []
+    publish = pipeline.publish
+
+    def counted(event):
+        said.append(publish(event))
+        return said[-1]
+
+    monkeypatch.setattr(pipeline, "publish", counted)
+    run = only_run(app, connected(client, as_user, "deferred"))
+    assert [s["continue"] for s in said] == [True] * (PUBLISH_ROUNDS - 1) + [False]
+    assert len(expansion.calls) == PUBLISH_ROUNDS
+    assert len(app.state.knowledge.list(run.project_id)) == 1
+    assert run.status == "succeeded" and run.knowledge_version == 1
+    assert "publish.deferred" in caplog.text

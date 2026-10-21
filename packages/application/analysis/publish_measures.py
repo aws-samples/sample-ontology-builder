@@ -75,8 +75,12 @@ class PublishMeasures:
         self.spent: dict[Measure, float] = dict.fromkeys(LIMITS_S, 0.0)
         self.pairs: dict[str, tuple[DefinitionPair, PairRead]] = {}
         self.coverage: dict[str, tuple[float | None, ScopeCoverageRead]] = {}
+        # The version this publish wrote, and its steps after (analysis._after_publish):
+        # done, deferred. None until it is written; a resumed round finds it here.
+        self.published: dict[str, Any] | None = None
         kept = self._optional() if resumed else None
         if kept:
+            self.published = kept.get("published")
             # A round of the release before kept one time for both, the pairs' first.
             by = kept.get("spent") or {"definition_pairs": kept.get("spent_s", 0.0)}
             self.spent |= {k: float(v) for k, v in by.items() if k in LIMITS_S}
@@ -135,6 +139,7 @@ class PublishMeasures:
                         k: [share, r.model_dump(mode="json")]
                         for k, (share, r) in self.coverage.items()
                     },
+                    **({"published": self.published} if self.published is not None else {}),
                 },
                 ensure_ascii=False,
             ),

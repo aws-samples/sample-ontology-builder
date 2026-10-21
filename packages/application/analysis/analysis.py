@@ -628,9 +628,12 @@ class Pipeline:
             self.artifacts, publish_measures_key(run), resumed=round_ > 0, round_=round_
         )
         try:
-            published = self._publish(
-                event, run, reads.factory(self.query_factory), report, measures, remaining_s
-            )
+            snapshot = None
+            if measures.published is None:
+                snapshot = self._publish(
+                    event, run, reads.factory(self.query_factory), report, measures, remaining_s
+                )
+            published = self._after_publish(run, measures, remaining_s, snapshot)
         except RoundPaused:
             reads.save()
             measures.save()
@@ -660,7 +663,7 @@ class Pipeline:
         report: Reporter,
         measures: PublishMeasures,
         remaining_s: Callable[[], float] = lambda: math.inf,
-    ) -> dict[str, Any]:
+    ) -> KnowledgeSnapshot:
         source = self.sources.get(run.project_id, run.source_id)
         catalog = load_catalog(self.artifacts, run.catalog_key)
         ids = [f"{t.database}.{t.name}" for t in catalog.tables]
@@ -980,26 +983,9 @@ class Pipeline:
             break
         if unverified:
             log.warning("verify.unverified %s", json.dumps(unverified, sort_keys=True))
-        if self.expansion is not None:
-            observing_from = time.monotonic()
-            self.expansion.analysis(snapshot, run.id, run.source_id, remaining_s=remaining_s)
-            steps["expansion_s"] = round(time.monotonic() - observing_from, 1)
-        log.info(
-            "publish.final %s",
-            json.dumps({"run": run.id, "metrics": len(snapshot.metrics), **steps}),
-        )
-        if version.status == "candidate":
-            self._supersede(run, version.version)
-        elif (
-            self.translations is not None
-            and (active is None or version.version != active.version)
-            and len(self.languages(run.project_id)) > 1
-        ):
-            # The words of what it added or changed, in the project's other languages: after
-            # it, apart from it (a model call's failure leaves the knowledge as published).
-            self.translations(run.project_id)
-        # A republish moves the run's version too, so its record names what is active;
-        # one that changed nothing keeps the active version.
+        # The version is written: the run says so before anything else is done, so a
+        # round that stops after it (or a worker that dies) loses no published version.
+        recording = time.monotonic()
         self.runs.put(
             self._run(event).model_copy(
                 update={
@@ -1030,12 +1016,107 @@ class Pipeline:
                 }
             )
         )
-        return {
+        steps["run_record_s"] = round(time.monotonic() - recording, 1)
+        log.info(
+            "publish.final %s",
+            json.dumps({"run": run.id, "metrics": len(snapshot.metrics), **steps}),
+        )
+        # What is left after it, each step on its own (_after_publish), resumed by the
+        # next round from here when this one has no time for it.
+        measures.published = {
             "version": version.version,
-            "metrics": version.metrics,
-            "valid": version.valid_metrics,
-            "unverified": unverified,
+            "candidate": version.status == "candidate",
+            "changed": active is None or version.version != active.version,
+            "result": {
+                "version": version.version,
+                "metrics": version.metrics,
+                "valid": version.valid_metrics,
+                "unverified": unverified,
+            },
+            "done": [],
+            "deferred": [],
         }
+        measures.save()
+        return snapshot
+
+    # Each step after the version is written starts only with this much of the invocation
+    # left; else the round stops before it and the next resumes it (or, in the last
+    # round, it is deferred and said). Expansion stops itself sooner within
+    # (expansion_intake.DECISION_RESERVE_S, RECEIPT_RESERVE_S), its rest resumed alike.
+    AFTER_PUBLISH_RESERVE_S = 120.0
+
+    def _after_publish(
+        self,
+        run: AnalysisRun,
+        measures: PublishMeasures,
+        remaining_s: Callable[[], float],
+        snapshot: KnowledgeSnapshot | None = None,
+    ) -> dict[str, Any]:
+        """The steps after the version is written (measures.published), each logged as it
+        ends: none undoes it, and none left fails the run. `snapshot`: the version as
+        published, read from its artifacts when not given (a resumed round)."""
+        marker = measures.published
+        assert marker is not None
+        number = int(marker["version"])
+
+        def published() -> KnowledgeSnapshot:
+            nonlocal snapshot
+            if snapshot is None:
+                stored = self.knowledge.get(run.project_id, number)
+                assert stored is not None, f"published version v{number} is gone"
+                snapshot = load_snapshot(self.artifacts, stored)
+            return snapshot
+
+        def supersede() -> int:
+            if marker["candidate"]:
+                self._supersede(run, number)
+            return 0
+
+        def translate() -> int:
+            if (
+                not marker["candidate"]
+                and marker["changed"]
+                and self.translations is not None
+                and len(self.languages(run.project_id)) > 1
+            ):
+                # The words of what it added or changed, in the project's other languages:
+                # after it, apart from it (a model call's failure leaves the knowledge as
+                # published).
+                self.translations(run.project_id)
+            return 0
+
+        def expand() -> int:
+            if self.expansion is None:
+                return 0
+            _, left = self.expansion.register_analysis(
+                published(), run.id, run.source_id, remaining_s=remaining_s
+            )
+            return left
+
+        for name, step in (
+            ("supersede", supersede),
+            ("translations", translate),
+            ("expansion", expand),
+        ):
+            if name in marker["done"] or name in marker["deferred"]:
+                continue
+            if remaining_s() < self.AFTER_PUBLISH_RESERVE_S and not measures.last:
+                raise RoundPaused
+            started = time.monotonic()
+            left = step() if remaining_s() >= self.AFTER_PUBLISH_RESERVE_S else -1
+            said = {"run": run.id, "step": name, "s": round(time.monotonic() - started, 1)}
+            if left and not measures.last:
+                log.info("publish.step %s", json.dumps({**said, "left": left}))
+                raise RoundPaused
+            if left:
+                # The last round: the run ends, this step's rest deferred and said.
+                marker["deferred"].append(name)
+                log.warning("publish.deferred %s", json.dumps({**said, "left": left}))
+            else:
+                marker["done"].append(name)
+                log.info("publish.step %s", json.dumps(said))
+            measures.save()
+        return dict(marker["result"])
 
     def _supersede(self, run: AnalysisRun, number: int) -> None:
         """The run's earlier candidates, made from an active version since replaced."""
