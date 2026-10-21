@@ -39,7 +39,7 @@ from core.analysis.athena import QueryFailed, QueryResult, retrying
 from core.analysis.link_axes import Axis, shared_axes
 from core.analysis.link_columns import DefinedValues, Markers, candidate_columns
 from core.analysis.link_dates import align
-from core.analysis.link_declared import one_direction
+from core.analysis.link_declared import flattened_candidates, one_direction
 from core.analysis.link_dictionaries import (
     dictionary_sql,
     dictionary_tables,
@@ -110,9 +110,17 @@ def discover(
     markers: Markers | None = None,
     defined_values: DefinedValues | None = None,
     provided: Sequence[Relationship] = (),
+    directed: Sequence[Relationship] = (),
 ) -> LinkResult:
     """`markers`: known missing markers. `defined_values`: scoped source/reviewer code
-    exceptions, used by candidates, dictionary groups and every fan-out measurement."""
+    exceptions, used by candidates, dictionary groups and every fan-out measurement.
+    `provided`: candidates beside the values' own, measured as any; `directed`, those of
+    them that say which side is the parent (a column comment, a structural link), not
+    peers a key note pairs: they decide a column's parent (one_parent_per_column).
+    Arrays flattened into tables of their own (flattened_candidates) are both."""
+    flattened = flattened_candidates(profiles)
+    provided = [*provided, *flattened]
+    directed = [*directed, *flattened]
     scanned: dict[str, int] = defaultdict(int)
     lock = threading.Lock()
     # Each stage's time, and what it worked on: what the stage costs as the tables grow.
@@ -438,7 +446,7 @@ def discover(
         unconfirm_dense_keys(relationships, columns, own)
         unconfirm_role_references(relationships)
         unconfirm_low_cardinality_parents(relationships, columns, own, provided)
-        one_parent_per_column(relationships, columns, own, provided)
+        one_parent_per_column(relationships, columns, own, directed)
         relationships = plain_keys_over_groups(relationships)
         by_id = {f"{p.database}.{p.table}": p for p in profiles}
 

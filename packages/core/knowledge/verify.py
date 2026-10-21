@@ -644,3 +644,49 @@ def verify_edited(
         unverified=unverified,
         unfinished=unfinished,
     )
+
+
+# A join published before at least this share of its child rows found, inner-safe, is
+# held when a re-analysis would leave it unconfirmed.
+HELD_JOIN_COVERAGE = 0.99
+
+
+def hold_published_joins(
+    snapshot: KnowledgeSnapshot, previous: KnowledgeSnapshot | None
+) -> tuple[KnowledgeSnapshot, dict[str, list[str]]]:
+    """A join `previous` published, single-column, covering HELD_JOIN_COVERAGE of its
+    child rows and inner-safe, that this analysis leaves unconfirmed (one of its pairs,
+    said why) stays published as it was: a rule of the link stage changing is no reason
+    to lose it. Its unconfirmed pair stays beside it, its reason saying what the stage
+    now thinks, for a person to approve dropping it. Returned with the joins held, by
+    reason (join ids)."""
+    if previous is None:
+        return snapshot, {}
+    have = {(j.child_table, j.parent_table, tuple(j.pairs)) for j in snapshot.joins}
+    tables = {t.id: {c.name for c in t.columns} for t in snapshot.tables}
+    unconfirmed = {
+        (p.table, p.other_table, ((p.column, p.other_column),)): p.reason
+        for p in snapshot.unconfirmed_pairs
+    }
+    held: dict[str, list[str]] = {}
+    joins = list(snapshot.joins)
+    for join in previous.joins:
+        signature = (join.child_table, join.parent_table, tuple(join.pairs))
+        reason = unconfirmed.get(signature)
+        if (
+            reason is None
+            or signature in have
+            or len(join.pairs) != 1
+            or join.parent_conditions
+            or not join.inner_safe
+            or (join.coverage or 0.0) < HELD_JOIN_COVERAGE
+        ):
+            continue
+        [(child, parent)] = join.pairs
+        if child not in tables.get(join.child_table, set()) or parent not in tables.get(
+            join.parent_table, set()
+        ):
+            continue
+        joins.append(join)
+        held.setdefault(reason, []).append(join.id)
+    return snapshot.model_copy(update={"joins": joins}), held

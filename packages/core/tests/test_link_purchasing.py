@@ -97,7 +97,9 @@ def linked(db, comments: dict[tuple[str, str], str] | None = None):
     profiles = linkbench.profiles(db)
     catalog = catalog_of(profiles, comments or {})
     provided = commented_candidates(catalog.tables, profiles)
-    result = link.discover(profiles, {}, linkbench.querier(db), provided=provided)
+    result = link.discover(
+        profiles, {}, linkbench.querier(db), provided=provided, directed=provided
+    )
     return result, profiles, catalog
 
 

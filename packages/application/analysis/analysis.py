@@ -89,6 +89,7 @@ from core.knowledge.semantics import measure_semantics, propose_labels
 from core.knowledge.verify import (
     carry_unverified,
     held_as_verified,
+    hold_published_joins,
     plans_once,
     unverified_counts,
     verify_changed,
@@ -400,10 +401,15 @@ class Pipeline:
             incremental=True,
         )
         context = self.context_for_run(run) if self.context_for_run else None
-        # Keys the source's material declares: proposed as candidates, measured as any.
-        declared = declared_candidates(declared_keys(context.context), profiles) if context else []
-        # And the joins the catalog's column comments name ("Foreign key to vendor.vendor_id").
-        declared += commented_candidates(catalog.tables, profiles)
+        # Keys the source's material declares: peers proposed both ways, measured as any;
+        # which side is the parent they do not say.
+        peers = declared_candidates(declared_keys(context.context), profiles) if context else []
+        # Joins that say their parent: the catalog's column comments ("Foreign key to
+        # vendor.vendor_id") and the source's structure.
+        directed = [
+            *structural_links(source, self.artifacts, profiles),
+            *commented_candidates(catalog.tables, profiles),
+        ]
         try:
             with report.phase("link"):
                 markers, defined_values = self._link_values(run.project_id, run.source_id, catalog)
@@ -414,7 +420,8 @@ class Pipeline:
                     report.query(every_row(reads.factory(self.query_factory)(source, consume))),
                     markers=markers,
                     defined_values=defined_values,
-                    provided=[*structural_links(source, self.artifacts, profiles), *declared],
+                    provided=[*directed, *peers],
+                    directed=directed,
                 )
         except RoundPaused:
             reads.save()
@@ -836,6 +843,21 @@ class Pipeline:
                 )
             # What the engine turned away holds what the active version found for it.
             snapshot = carry_unverified(snapshot, previous)
+            # A join published before that this analysis would leave unconfirmed stays
+            # published until a person approves dropping it: said by reason.
+            snapshot, held_joins = hold_published_joins(snapshot, previous)
+            if held_joins:
+                log.info(
+                    "knowledge.joins_held %s",
+                    json.dumps(
+                        {
+                            "run": run.id,
+                            "by_reason": {r: len(ids) for r, ids in held_joins.items()},
+                            "joins": held_joins,
+                        },
+                        sort_keys=True,
+                    ),
+                )
             # Every metric as its last check left it: what is published is held to it.
             verified = snapshot
             # How much of each default filter's scope the joins out of its table meet:

@@ -24,6 +24,7 @@ from core.analysis.link_keys import (
 from core.analysis.link_sketches import MIN_SHARED, Lookups, compare
 from core.analysis.profile import Shape, ident
 from core.query.join_contract import JoinVerification, key, null_key
+from core.sources.json_files import ROW_ID
 
 MIN_CONTAINMENT = 0.5
 MAX_COMPOSITE = 3
@@ -288,50 +289,106 @@ def one_parent_per_column(
     relationships: list[Relationship],
     columns: list[Column],
     own: frozenset[str],
-    declared: Sequence[Relationship] = (),
+    directed: Sequence[Relationship] = (),
 ) -> None:
-    """Of the plain single-column joins of one child column to several parents
-    (PARENT_NAMED_ELSEWHERE): a declared one that joins is its parent, the rest
-    unconfirmed; else those whose names point at the parent (names_agree, or the
-    child named after the parent's table: vendor_id of vendor) stand and the rest are
-    unconfirmed; none pointing, all are (PARENTS_ALIKE). Parents named alike all stand
-    (business_entity_id of business_entity, person and employee: one subject's)."""
+    """Of the plain single-column joins of one child column to several parents, those of
+    one subject stand together: parents whose keys join one another (a device table and
+    the snapshots naming its devices; a hub of devices and each service's devices; an
+    array's parent and its other arrays, by _parent_id), the root and the tables under
+    it alike. Between parents of unrelated subjects (an order's id held by work orders
+    too), the child's parent is the subject a directed declaration names (a column
+    comment, a structural link: `directed`; a key note pairing peers is no direction),
+    else the one the child is named after (vendor_id of vendor), else one whose key is
+    its table's own row key (_record_id, id) where others' are not, else the one its
+    name agrees with: the others are unconfirmed (PARENT_NAMED_ELSEWHERE). Nothing
+    telling them apart, none is picked (PARENTS_ALIKE: an uploader id held by three user
+    tables)."""
     by = {(c.table_id, c.name): c for c in columns}
     said = {
         (d.child_table, d.parent_table, tuple((p.child, p.parent) for p in d.pairs))
-        for d in declared
+        for d in directed
     }
+    joins = [r for r in relationships if r.status == "join" and len(r.pairs) == 1]
+    # What each key refers to, before any is unconfirmed here: a subject's tables are
+    # the keys referring up to one key (a snapshot's deviceid to the device table's id).
+    up: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
+    for r in joins:
+        up[(r.child_table, r.pairs[0].child)].add((r.parent_table, r.pairs[0].parent))
+
+    def above(node: tuple[str, str]) -> set[tuple[str, str]]:
+        reach, todo = {node}, [node]
+        while todo:
+            for nxt in up[todo.pop()]:
+                if nxt not in reach:
+                    reach.add(nxt)
+                    todo.append(nxt)
+        return reach
+
     plain: dict[tuple[str, str], list[Relationship]] = defaultdict(list)
-    for rel in relationships:
-        if rel.status == "join" and len(rel.pairs) == 1 and not rel.parent_conditions:
+    for rel in joins:
+        if not rel.parent_conditions:
             plain[(rel.child_table, rel.pairs[0].child)].append(rel)
 
-    def declared_one(rel: Relationship) -> bool:
+    def key(rel: Relationship) -> tuple[str, str]:
+        return (rel.parent_table, rel.pairs[0].parent)
+
+    def declared(rel: Relationship) -> bool:
         [pair] = rel.pairs
         return (rel.child_table, rel.parent_table, ((pair.child, pair.parent),)) in said
 
-    def named(rel: Relationship) -> bool:
+    def named_for(rel: Relationship) -> bool:
         [pair] = rel.pairs
-        child, parent = (
-            by.get((rel.child_table, pair.child)),
-            by.get((rel.parent_table, pair.parent)),
+        parent = by.get(key(rel))
+        return _named_after(pair.child, rel.parent_table.split(".", 1)[-1]) or (
+            parent is not None and names_table_key(pair.child, parent)
         )
-        if _named_after(pair.child, rel.parent_table.split(".", 1)[-1]):
-            return True
+
+    def row_key(rel: Relationship) -> bool:
+        name = rel.pairs[0].parent
+        parent = by.get(key(rel))
         return (
-            child is not None
-            and parent is not None
-            and (names_agree(child, parent, own) or names_table_key(child.name, parent))
+            name.lower() in own
+            or name == ROW_ID
+            or (
+                parent is not None
+                and parent.unique
+                and _named_after(name, rel.parent_table.split(".", 1)[-1])
+            )
         )
+
+    def agrees(rel: Relationship) -> bool:
+        child, parent = by.get((rel.child_table, rel.pairs[0].child)), by.get(key(rel))
+        return child is not None and parent is not None and names_agree(child, parent, own)
 
     for rels in plain.values():
         if len({r.parent_table for r in rels}) < 2:
             continue
-        chosen = [r for r in rels if declared_one(r)] or [r for r in rels if named(r)]
+        # The parents in subjects: those referring up to a key in common.
+        subjects: list[tuple[set[tuple[str, str]], list[Relationship]]] = []
         for rel in rels:
-            if not any(rel is c for c in chosen):
-                rel.status = "shared_domain"
-                rel.why = PARENT_NAMED_ELSEWHERE if chosen else PARENTS_ALIKE
+            reach = above(key(rel))
+            meeting = [s for s in subjects if s[0] & reach]
+            merged = (
+                reach.union(*(m[0] for m in meeting)),
+                [rel, *(r for m in meeting for r in m[1])],
+            )
+            subjects = [s for s in subjects if not any(s is m for m in meeting)] + [merged]
+        groups = [members for _, members in subjects]
+        if len(groups) < 2:
+            continue
+        alive = groups
+        for test in (declared, named_for, row_key, agrees):
+            kept = [s for s in alive if any(test(r) for r in s)]
+            if kept and len(kept) < len(alive):
+                alive = kept
+        if len(alive) == len(groups):
+            for rel in rels:
+                rel.status, rel.why = "shared_domain", PARENTS_ALIKE
+            continue
+        for subject in groups:
+            if not any(subject is s for s in alive):
+                for rel in subject:
+                    rel.status, rel.why = "shared_domain", PARENT_NAMED_ELSEWHERE
 
 
 def _role_of(child: str, parent: str) -> bool:
