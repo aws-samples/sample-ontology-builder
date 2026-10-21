@@ -363,6 +363,11 @@ class Linked:
     tokens: dict[str, int] = field(default_factory=dict)
     question: str = ""
     repair: tuple[str, ...] = ()
+    # The tables picked, the most relevant first (the model's pick, then BM25's): what a
+    # retry past its budget keeps of them (replanning.within_budget).
+    ranked: tuple[str, ...] = ()
+    # The tokens its prompts are fitted toward (trim._fit_linked); None: trim.TARGET_TOKENS.
+    budget: int | None = None
 
 
 def needed(snapshot: KnowledgeSnapshot) -> bool:
@@ -410,7 +415,8 @@ def link(
         "linking.chosen %s",
         json.dumps({"tables": len(tables), "of": len(snapshot.tables), "most": most}),
     )
-    return Linked(frozenset(tables), tier0(snapshot), most, tokens, question)
+    order = tuple(dict.fromkeys([*picked, *ranked[:most]]))
+    return Linked(frozenset(tables), tier0(snapshot), most, tokens, question, ranked=order)
 
 
 def linked(snapshot: KnowledgeSnapshot, chosen: Linked) -> KnowledgeSnapshot:

@@ -187,6 +187,9 @@ def _fit_linked(
     around: str,
     kinds: tuple[str, ...],
 ) -> Fitted:
+    # A retry's linking is fitted toward its own, lower budget (replanning.within_budget):
+    # what its prompt holds beside the catalog has room under the hard limit.
+    target = linked.budget or TARGET_TOKENS
     tier = "TABLES " + json.dumps(linked.tier0, ensure_ascii=False)
     from core.query.prompt_knowledge import detail as selected_detail
 
@@ -208,16 +211,16 @@ def _fit_linked(
     )
     detail = repair + detail
     size = estimated_tokens(around + tier + detail)
-    for kind in kinds if size > TARGET_TOKENS else ():
+    for kind in kinds if size > target else ():
         step = _TAKEN[kind]
         if step is not None:
             shown = step(shown)
         taken = (*taken, kind)
         detail = repair + _LINKED + render(shown, frozenset(taken))
         size = estimated_tokens(around + tier + detail)
-        if size <= TARGET_TOKENS:
+        if size <= target:
             break
-    if size > TARGET_TOKENS and linked.question:
+    if size > target and linked.question:
         shown = selected_detail(snapshot, linked.tables, linked.question, compact=True)
         taken = (*taken, "column_details")
         detail = repair + _LINKED + render(shown, frozenset(taken))
@@ -229,8 +232,8 @@ def _fit_linked(
         len(snapshot.tables),
         size,
         ",".join(taken),
-        " over_target" if size > TARGET_TOKENS else "",
+        " over_target" if size > target else "",
     )
-    if size > TARGET_TOKENS and path in {"intent", "direct", "sparql"}:
-        raise ContextTooLarge(path, size, TARGET_TOKENS)
+    if size > target and path in {"intent", "direct", "sparql"}:
+        raise ContextTooLarge(path, size, target)
     return Fitted(tier, taken, detail)
