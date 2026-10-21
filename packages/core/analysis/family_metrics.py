@@ -9,7 +9,11 @@ role is the interpretation's.
 
 Aligned before the knowledge is assembled, from the interpretations alone (no call):
 - a metric some member has is given to every member holding all its columns (the target,
-  the time column, the filters' columns, and the metric it divides by, given too);
+  the time column, the filters' columns, and the metric it divides by, given too), and,
+  for a metric of conditions, each value they name among the member's own (its profile's
+  values or the codes its source describes): a condition on a value the member does not
+  hold is another member's slice, not the family's figure (2026-10-21: `value =
+  'batteryPercent'` of one array child carried to 110);
 - one metric's time column is the one most members chose (ties: the first member's,
   by table id), wherever the member has that column.
 What can differ between members stays theirs: their values and coverage are measured on
@@ -20,9 +24,11 @@ data does not support is found invalid there.
 from collections import Counter
 
 from core.analysis.interpret import InterpretationResult, Metric, TableInterpretation
+from core.analysis.profile import TableProfile
 from core.knowledge.labels import table_families
 from core.knowledge.model import ColumnKnowledge, TableKnowledge
 from core.sources.catalog import Catalog
+from core.sources.value_definitions import defined_values
 
 
 def _columns(metric: Metric) -> set[str]:
@@ -47,6 +53,28 @@ def _harmonized(metric: Metric, wanted: str | None, held: set[str]) -> Metric:
     return metric
 
 
+# Conditions whose values a member's own values tell: an equality or a list of them. A
+# range or a pattern says nothing a member's values confirm; one of no value (is null)
+# names none.
+_VALUED = frozenset({"=", "!=", "in", "not in"})
+_UNVALUED = frozenset({"is null", "is not null"})
+
+
+def _held(metric: Metric, columns: set[str], values: dict[str, set[str]]) -> bool:
+    """Whether a member holds a metric's columns and every value its conditions name."""
+    if not _columns(metric) <= columns:
+        return False
+    for condition in metric.filters:
+        if condition.op in _UNVALUED:
+            continue
+        if condition.op not in _VALUED:
+            return False
+        named = condition.value if isinstance(condition.value, list) else [condition.value]
+        if not {str(v) for v in named} <= values.get(condition.column, set()):
+            return False
+    return True
+
+
 def _families(catalog: Catalog, meanings: dict[str, TableInterpretation]) -> list[list[str]]:
     """The families among the interpreted tables, each its table ids in order."""
     shapes = [
@@ -57,7 +85,8 @@ def _families(catalog: Catalog, meanings: dict[str, TableInterpretation]) -> lis
             name=t.name,
             role=meanings[f"{t.database}.{t.name}"].role,
             columns=[
-                ColumnKnowledge(name=c.name, type=c.type) for c in [*t.columns, *t.partition_keys]
+                ColumnKnowledge(name=c.name, type=c.type, partition_key=c in t.partition_keys)
+                for c in [*t.columns, *t.partition_keys]
             ],
         )
         for t in catalog.tables
@@ -67,7 +96,10 @@ def _families(catalog: Catalog, meanings: dict[str, TableInterpretation]) -> lis
 
 
 def _aligned(
-    members: list[str], meanings: dict[str, TableInterpretation], columns: dict[str, set[str]]
+    members: list[str],
+    meanings: dict[str, TableInterpretation],
+    columns: dict[str, set[str]],
+    values: dict[str, dict[str, set[str]]],
 ) -> dict[str, list[Metric]]:
     """Each member's metrics under the family's one contract (module docstring)."""
     # Each metric's definition as the first member having it gives it, and its time
@@ -101,11 +133,11 @@ def _aligned(
         metrics = {name: _harmonized(m, time_of(name), held) for name, m in own.items()}
         for name, template in first.items():
             metric = _harmonized(template, time_of(name), held)
-            # Carried where the member holds its columns, and not one it has under
+            # Carried where the member holds its columns and values, and not one it has under
             # another name.
             if (
                 name not in metrics
-                and _columns(metric) <= held
+                and _held(metric, held, values[member])
                 and _definition(metric) not in {_definition(m) for m in metrics.values()}
             ):
                 metrics[name] = metric
@@ -124,7 +156,9 @@ def _aligned(
 
 
 def align_family_metrics(
-    catalog: Catalog, interpretations: dict[str, InterpretationResult]
+    catalog: Catalog,
+    interpretations: dict[str, InterpretationResult],
+    profiles: dict[str, TableProfile],
 ) -> dict[str, InterpretationResult]:
     """The interpretations with every family's members under one metric contract (module
     docstring); a table of no family, or not interpreted, as it was."""
@@ -137,9 +171,17 @@ def align_family_metrics(
         f"{t.database}.{t.name}": {c.name for c in [*t.columns, *t.partition_keys]}
         for t in catalog.tables
     }
+    values: dict[str, dict[str, set[str]]] = {}
+    for t in catalog.tables:
+        held = values.setdefault(f"{t.database}.{t.name}", {})
+        for c in [*t.columns, *t.partition_keys]:
+            held.setdefault(c.name, set()).update(defined_values(c.description or ""))
+        profile = profiles.get(f"{t.database}.{t.name}")
+        for c in profile.columns if profile else []:
+            held.setdefault(c.name, set()).update(str(v.value) for v in c.values)
     out = dict(interpretations)
     for members in _families(catalog, meanings):
-        for member, metrics in _aligned(members, meanings, columns).items():
+        for member, metrics in _aligned(members, meanings, columns, values).items():
             if metrics != meanings[member].metrics:
                 meaning = meanings[member].model_copy(update={"metrics": metrics})
                 out[member] = out[member].model_copy(update={"interpretation": meaning})

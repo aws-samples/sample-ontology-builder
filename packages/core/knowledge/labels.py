@@ -20,6 +20,9 @@ from collections import OrderedDict, defaultdict
 from collections.abc import Iterable
 
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from core.sources.json_files import SYSTEM
+
+STRUCTURAL = frozenset(c.lower() for c in SYSTEM)
 
 
 def _key(label: str) -> str:
@@ -35,13 +38,13 @@ def label_groups(tables: Iterable[TableKnowledge]) -> list[list[TableKnowledge]]
     return [g for g in groups.values() if len(g) > 1]
 
 
-# Tables of one family: the same role and at least this share of their (column, type)
-# pairs in common. Measured on both live projects, 0.95 groups what 1.0 does (identical
+# Tables of one family: the same role and at least this share of their own (column, type)
+# pairs in common (_shape). Measured on both live projects, 0.95 groups what 1.0 does (identical
 # tables only), and 0.9 already joins two distinct facts of near structure (0.935): it is
 # a tolerance for a column a template adds, not a tuned threshold.
 FAMILY_SHARE = 0.95
-# And of at least this many columns: a template is a whole table's shape, while two small
-# dictionaries of a code and its name are alike in structure and nothing else.
+# And of at least this many of their own columns: a template is a whole table's shape,
+# while two small dictionaries of a code and its name are alike in structure and nothing else.
 FAMILY_COLUMNS = 5
 
 
@@ -58,8 +61,17 @@ _FAMILIES_LOCK = threading.Lock()
 
 
 def _shape(table: TableKnowledge) -> _Shape:
-    pairs = frozenset((c.name.lower(), c.type.lower()) for c in table.columns)
-    return (table.id, table.role, len(table.columns), pairs)
+    """Of its own columns only: a partition key or a column a flattened document export
+    writes into every array child (json_files.SYSTEM: its row and parent keys, its position)
+    is in every table of its kind, not a template's. 2026-10-21: 110 array children of one
+    `value` column each, beside their partition keys and _parent_id/_record_id, were one
+    "family", and each child's metrics were carried to the 110 others."""
+    pairs = frozenset(
+        (c.name.lower(), c.type.lower())
+        for c in table.columns
+        if not c.partition_key and c.name.lower() not in STRUCTURAL
+    )
+    return (table.id, table.role, len(pairs), pairs)
 
 
 def _roots(shapes: tuple[_Shape, ...]) -> tuple[str, ...]:

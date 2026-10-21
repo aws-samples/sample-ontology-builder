@@ -659,7 +659,7 @@ class Pipeline:
         # The members of a family (one template's tables, a region's each), interpreted
         # one call apiece, under one metric contract: every member's metrics where its
         # columns hold them, one time column per metric (family_metrics.py).
-        interpretations = align_family_metrics(catalog, interpretations)
+        interpretations = align_family_metrics(catalog, interpretations, profiles)
         with report.phase("assemble", "version"):
             fresh = assemble(
                 project_id=run.project_id,
