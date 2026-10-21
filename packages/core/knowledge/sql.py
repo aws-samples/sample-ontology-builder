@@ -558,8 +558,10 @@ def hidden_rule_reads(snapshot: KnowledgeSnapshot) -> dict[str, tuple[str, set[s
     def of(table: TableKnowledge) -> set[str]:
         return reads.setdefault(table.id, (table.source_id, set()))[1]
 
+    # Every table's rules over one entity graph, not one graph a table (with_row_rules).
+    ruled = with_row_rules(snapshot)
     for table in snapshot.tables:
-        rules = row_rules(snapshot, table)
+        rules = row_rules(ruled, table)
         for c, hidden in rules.own:
             if hidden:
                 of(table).add(c.name)
@@ -589,8 +591,11 @@ def execution_tables(snapshot: KnowledgeSnapshot) -> dict[str, TableKnowledge]:
     This map is only for execution; its hidden tables must not enter a user's catalog.
     """
     tables = {table.id: table for table in snapshot.tables}
+    # Every table's rules over one entity graph, not one graph a table: a compile's check
+    # (check_i11) read them so for 3 s on a 233-table project (2026-10-21).
+    ruled = with_row_rules(snapshot)
     for table in snapshot.tables:
-        for inherited in row_rules(snapshot, table).inherited:
+        for inherited in row_rules(ruled, table).inherited:
             for other in (*inherited.read, *inherited.marks, inherited.parent):
                 tables.setdefault(other.id, other)
     return tables
@@ -599,8 +604,9 @@ def execution_tables(snapshot: KnowledgeSnapshot) -> dict[str, TableKnowledge]:
 def without_hidden_rules(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
     """The same view with the rules the person cannot see left out: a query compiled on
     it reads only what they may, which is what their scope is checked against."""
+    ruled = with_row_rules(snapshot)
     shown = snapshot.model_copy()
-    shown._row_rules = {t.id: row_rules(snapshot, t).shown() for t in snapshot.tables}
+    shown._row_rules = {t.id: row_rules(ruled, t).shown() for t in snapshot.tables}
     return shown
 
 
