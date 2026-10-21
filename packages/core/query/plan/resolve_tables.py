@@ -234,6 +234,18 @@ def scope_orphans(snapshot: KnowledgeSnapshot, defaulted: Iterable[str]) -> froz
     )
 
 
+def unmet_joins(snapshot: KnowledgeSnapshot) -> frozenset[str]:
+    """The joins none of whose child rows were measured to find a parent (coverage 0):
+    whatever is counted along one, nothing is."""
+    return frozenset(j.id for j in snapshot.joins if j.coverage == 0)
+
+
+def dead_joins(snapshot: KnowledgeSnapshot, defaulted: Iterable[str]) -> frozenset[str]:
+    """The joins measured to meet none of the rows a question of these applied defaults
+    counts: its scope's orphans (scope_orphans) and the joins that meet no row at all."""
+    return scope_orphans(snapshot, defaulted) | unmet_joins(snapshot)
+
+
 def with_scope_orphans(snapshot: KnowledgeSnapshot, defaulted: Iterable[str]) -> KnowledgeSnapshot:
     """The snapshot a spec of these applied defaults is planned on: its paths avoid the
     joins its scope never meets (join_path). Itself when there are none."""
@@ -245,18 +257,42 @@ def with_scope_orphans(snapshot: KnowledgeSnapshot, defaulted: Iterable[str]) ->
     return scoped
 
 
+# The refusals of a chain the data does not link (a measured fact, not the spec's
+# wording): no other reading of the question, and no other path's SQL, links them.
+DATA_UNMET = frozenset({"data.join_unmet", "data.join_unmet_scope"})
+
+
 def join_path(snapshot: KnowledgeSnapshot, start: str, goal: str) -> tuple[BoundJoin, ...]:
     """The chain of N:1 joins from `start` to `goal`: the shortest, and among those the
-    one whose weakest join was measured strongest. Two alike: path.ambiguous. A join the
-    question's applied default filter never meets (with_scope_orphans) is left out while
-    a chain without it reaches `goal`; with none, the chains are as before."""
-    if snapshot._scope_orphans:
-        try:
-            return _join_path(snapshot, start, goal, snapshot._scope_orphans)
-        except ResolveError as error:
-            if error.code != "path.none":
-                raise
-    return _join_path(snapshot, start, goal, frozenset())
+    one whose weakest join was measured strongest. Two alike: path.ambiguous. A join
+    measured to meet none of the rows counted (dead_joins: the question's applied default
+    filter never meets it, with_scope_orphans, or no row finds its parent) is left out;
+    when every chain passes through one, the data does not link the two tables for this
+    question: refused as such (DATA_UNMET), never planned to count nothing."""
+    dead = snapshot._scope_orphans | unmet_joins(snapshot)
+    if not dead:
+        return _join_path(snapshot, start, goal, frozenset())
+    try:
+        return _join_path(snapshot, start, goal, dead)
+    except ResolveError as error:
+        if error.code != "path.none":
+            raise
+    chain = _join_path(snapshot, start, goal, frozenset())
+    unmet = [j.id for j in chain if j.id in dead]
+    scoped = any(j in snapshot._scope_orphans for j in unmet)
+    raise ResolveError(
+        "data.join_unmet_scope" if scoped else "data.join_unmet",
+        start=start,
+        goal=goal,
+        start_label=_label(snapshot, start),
+        goal_label=_label(snapshot, goal),
+        joins=", ".join(unmet),
+    )
+
+
+def _label(snapshot: KnowledgeSnapshot, table_id: str) -> str:
+    found = next((t for t in snapshot.tables if t.id == table_id), None)
+    return (found.label or found.id) if found is not None else table_id
 
 
 def _join_path(
@@ -526,5 +562,7 @@ def _reaches(snapshot: KnowledgeSnapshot, start: str, goal: str) -> bool:
     except ResolveError as error:
         if error.code == "path.none":
             return False
+        if error.code in DATA_UNMET:
+            return True  # linked in the catalog; refused as unmet where it is followed
         raise
     return True

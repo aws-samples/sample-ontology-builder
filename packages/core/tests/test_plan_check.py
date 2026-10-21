@@ -85,6 +85,7 @@ from core.query.spec import (
 from core.sqltree import DIALECT
 
 sys.path.insert(0, str(Path(__file__).parent))
+from test_dead_join_paths import unmet_refused
 from test_family_partitions import combined_refused
 from test_join_days import BY_COUNTRY as DAYS_ASKED
 from test_join_days import MISMATCHED as DAYS_NOT_ALIKE
@@ -1374,6 +1375,9 @@ def plan_refusals() -> set[str]:
         *(_refusal(s, TOP_SHARE, question=TOP_SHARE_ASKED) for s in TOP_SHARE_REFUSED),
         # A family read combined (test_family_partitions.py).
         *(_refusal(s, k) for s, k in combined_refused()),
+        # The only chain through a join measured to meet no row counted
+        # (test_dead_join_paths.py).
+        *(_refusal(s, k) for s, k in unmet_refused()),
     }
 
 

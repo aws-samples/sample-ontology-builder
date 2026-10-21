@@ -52,6 +52,7 @@ from core.query.path import (
 )
 from core.query.plan.crash import digest, unplanned_field
 from core.query.plan.errors import ResolveError
+from core.query.plan.resolve_tables import DATA_UNMET, dead_joins, scope_orphans
 from core.query.plan_only import plan_only
 from core.query.read import Read, answer_read
 from core.query.refusals import KO
@@ -585,10 +586,21 @@ def _spec_path(
         scoped: list[Note] = lifted_notes(snapshot, undefaulted, question)
         with span("spec.validate", correction=bool(failed)):
             made = _compiled(snapshot, spec, question, today, sense_read=reading.read)
+            unmet = made.refusal is not None and made.refusal.code in DATA_UNMET
             refused_by_default = False
-            if made.ready is None and not made.ended and spec.defaulted:
+            if made.ready is None and not made.ended and spec.defaulted and not unmet:
                 plain = _compiled(snapshot, undefaulted, question, today, sense_read=reading.read)
                 refused_by_default = plain.ready is not None
+        if unmet:
+            # The data does not link what the spec counts, as measured (DATA_UNMET): no
+            # reading again and no later path's SQL links it; said so, not tried again.
+            if doubted:
+                return doubted
+            assert made.refusal is not None
+            result.spec = spec
+            return result.model_copy(
+                update={"status": "not_answerable", "message": made.said, "refusal": made.refusal}
+            ), _fell(DATA, made.said).model_copy(update={"code": made.refusal.code})
         if refused_by_default:
             # Refused with the default's condition and not without it (a figure of a table
             # that cannot reach the column): never answered without it. The model's spec
@@ -1041,7 +1053,19 @@ _DOUBTED = (
 # A construct only the plan answers that it did not (plan_only.py, _held): a later path
 # would answer it by the reading ruled wrong, so the plan's refusal is the answer.
 # A source not reached (source.unreachable): a later path runs its SQL on the same source.
-_FINAL = {"not_answerable", "plan_refused", "cost.cap", "cost.estimate", "source.unreachable"}
+# What no path writes past (goes_on). DATA among them: a fact measured of the data (two
+# tables it does not link for the question, DATA_UNMET), which no other reading of the
+# question, and no other path's SQL, changes; a failure of how a path expressed the
+# question (a shape, a compile, an empty answer, a doubt) goes on to the next path.
+DATA = "data"
+_FINAL = {
+    "not_answerable",
+    "plan_refused",
+    "cost.cap",
+    "cost.estimate",
+    "source.unreachable",
+    DATA,
+}
 # A later path not started because the question's time was spent (answer's start_by).
 OUT_OF_TIME = "question.out_of_time"
 # A later path's SQL leaving a person's default filter out (default_filter.py), a path after
@@ -1476,6 +1500,7 @@ def _cascade(
     elapsed = dict(first.elapsed_ms)
     kept: tuple[Path, PathAnswer, list[Note]] | None = None
     kept_doubt: Fallthrough | None = None
+    data_refusal: Refusal | None = None
 
     def by(path: Path, got: PathAnswer, cut: list[Note]) -> Answer:
         """The answer a later path gave, with why each before it did not answer."""
@@ -1560,6 +1585,20 @@ def _cascade(
             if kept is None:
                 kept, kept_doubt = (path, got, cut), doubt
             continue
+        if got.status == "answered" and (unmet := _unmet_read(snapshot, question, got, used)):
+            # Empty along a join measured to meet none of the rows it read (dead_joins): the
+            # data, not the SQL; no path after links it either.
+            passed.append(
+                Fallthrough(
+                    engine=path.engine,
+                    kind=DATA,
+                    reason=KO[unmet.code].format(**unmet.params),
+                    sql=got.sql,
+                    code=unmet.code,
+                )
+            )
+            data_refusal = unmet
+            break
         kind = {"not_answerable": "not_answerable", "answered": "empty"}.get(got.status, "failed")
         kind = refused or kind
         reason = got.message or ("결과가 비어 있습니다." if got.status == "answered" else "")
@@ -1576,9 +1615,51 @@ def _cascade(
         # Doubted, yet the only answer: it stands, with every reason, its own doubt too,
         # unless its doubt refuses it.
         return _gated(by(*kept), kept_doubt)
+    if data_refusal is not None:
+        return first.model_copy(
+            update={
+                "status": "not_answerable",
+                "message": KO[data_refusal.code].format(**data_refusal.params),
+                "refusal": data_refusal,
+                "fallthrough": passed,
+                "tokens": tokens,
+                "elapsed_ms": elapsed,
+            }
+        )
     return _gated(
         first.model_copy(update={"fallthrough": passed, "tokens": tokens, "elapsed_ms": elapsed}),
         fell,
+    )
+
+
+def _unmet_read(
+    snapshot: KnowledgeSnapshot, question: str, got: PathAnswer, used: list[str]
+) -> Refusal | None:
+    """Why a later path's answer came back empty when the data says so: a join its SQL
+    read that was measured to meet none of the rows it counts (dead_joins: under the
+    default filters the SQL holds, or none at all); None when no such join was read, or
+    rows came back."""
+    if got.read is None or (got.rows and not _all_empty(got.rows, 1)):
+        return None
+    tables = _tables_of(got.read)
+    held = [s["term"] for s in sql_scope(snapshot, question, tables, got.sql, used)]
+    dead = dead_joins(snapshot, held)
+    unmet = [j.join for j in got.read.joins if j.join and j.join in dead]
+    if not unmet:
+        return None
+    joins = {j.id: j for j in snapshot.joins}
+    first = joins[unmet[0]]
+    scoped = any(j in scope_orphans(snapshot, held) for j in unmet)
+    labels = {t.id: t.label or t.id for t in snapshot.tables}
+    return _refusal(
+        "data.join_unmet_scope" if scoped else "data.join_unmet",
+        {
+            "start": first.child_table,
+            "goal": first.parent_table,
+            "start_label": labels.get(first.child_table, first.child_table),
+            "goal_label": labels.get(first.parent_table, first.parent_table),
+            "joins": ", ".join(dict.fromkeys(unmet)),
+        },
     )
 
 

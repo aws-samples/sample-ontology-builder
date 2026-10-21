@@ -688,7 +688,8 @@ class KnowledgeSnapshot(Persisted):
     _linked: Any = PrivateAttr(default=None)
     # The joins a question's applied default filter never meets (JoinKnowledge.
     # scope_coverage 0), set by the plan for that question: its paths avoid them where
-    # another reaches (query/plan/resolve_tables.join_path). Never stored or sent.
+    # another reaches, refused as the data's where none does
+    # (query/plan/resolve_tables.join_path). Never stored or sent.
     _scope_orphans: frozenset[str] = PrivateAttr(default=frozenset())
     shared_axes: list[SharedAxis] = []
     # Identifier columns of two tables with no join between them that hold the same
