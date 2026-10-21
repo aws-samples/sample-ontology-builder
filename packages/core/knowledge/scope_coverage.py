@@ -35,6 +35,10 @@ from core.knowledge.sql import newest_partition
 # Why a join's coverage was not measured when the publish's time for its measurements was
 # spent (application/analysis/publish_measures.py).
 TIME_SPENT = "scope_coverage.over_time"
+# The scope held no row of the table's newest data: measured, no figure.
+EMPTY = "scope_coverage.empty"
+# What a read not measured this publish says when the figure published before is kept.
+CARRIED = "carried: the figure published before, the join unchanged"
 
 
 def scope_key(ref: TermRef) -> str:
@@ -137,15 +141,22 @@ def measure_scope_coverage(
     budget_bytes: int,
     done: dict[str, tuple[float | None, ScopeCoverageRead]] | None = None,
     time_left: Callable[[], float] = lambda: math.inf,
+    previous: KnowledgeSnapshot | None = None,
 ) -> tuple[KnowledgeSnapshot, list[ScopeCoverageRead]]:
     """Each join out of a default filter's table, then each join into it, with its coverage
     under that scope (module docstring): the joins out first, so a publish short of
     time keeps those it measured before; `done` holds what an earlier try or round
     of this publish measured, by coverage_key, so a retried or resumed publish asks
     nothing again. `time_left`: what the measurements may still take; at none, a
-    join not yet measured is not (TIME_SPENT), planned as before."""
+    join not yet measured is not (TIME_SPENT), planned as before. `previous`: the
+    knowledge published before; a join not measured this time (past the budget or the
+    time, or failed) that is the join it was keeps the figure it had (CARRIED)."""
     done = {} if done is None else done
-    budget = ReadBudget(budget_bytes, query_within)
+    # One budget for every round of the publish: what the rounds before billed is spent.
+    budget = ReadBudget(
+        budget_bytes - sum(r.scanned_bytes or 0 for _, r in done.values()), query_within
+    )
+    before = {j.id: j for j in previous.joins} if previous is not None else {}
     tables = {t.id: t for t in snapshot.tables}
     reads: list[ScopeCoverageRead] = []
     measured: dict[str, dict[str, float]] = {}
@@ -174,6 +185,15 @@ def measure_scope_coverage(
             share, read = None, ScopeCoverageRead(join=join.id, scope=key, outcome=TIME_SPENT)
         else:
             share, read = done[kept] = _measured(snapshot, join, ref, key, budget)
+        old = before.get(join.id)
+        if (
+            share is None
+            and read.outcome != EMPTY
+            and old is not None
+            and key in old.scope_coverage
+            and _same_join(old, join)
+        ):
+            share, read = old.scope_coverage[key], read.model_copy(update={"reason": CARRIED})
         reads.append(read)
         if share is not None:
             measured.setdefault(join.id, {})[key] = share
@@ -182,6 +202,14 @@ def measure_scope_coverage(
         for j in snapshot.joins
     ]
     return snapshot.model_copy(update={"joins": joins}), reads
+
+
+def _same_join(old: JoinKnowledge, new: JoinKnowledge) -> bool:
+    """Whether two joins are one: the tables and the columns they join on, and the
+    parent's conditions (what is measured of a join each analysis, its coverage, is not
+    what it is)."""
+    fields = {"id", "child_table", "parent_table", "pairs", "parent_conditions"}
+    return old.model_dump(include=fields) == new.model_dump(include=fields)
 
 
 def _measured(
@@ -204,5 +232,5 @@ def _measured(
     rows, found = (int(v or 0) for v in result.rows[0]) if result.rows else (0, 0)
     if rows == 0:
         # The scope holds no row of the table's newest data: nothing measured of the join.
-        return None, read.model_copy(update={"outcome": "scope_coverage.empty"})
+        return None, read.model_copy(update={"outcome": EMPTY})
     return round(found / rows, 4), read

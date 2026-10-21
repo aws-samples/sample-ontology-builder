@@ -330,7 +330,7 @@ def test_scope_coverage_is_measured_before_the_pairs_within_a_time_the_pairs_can
     monkeypatch.setattr(publish_measures, "LIMITS_S", limits)
     order: list[tuple[str, float]] = []
 
-    def covered(snapshot, defaults, query_within, budget, *, done, time_left):
+    def covered(snapshot, defaults, query_within, budget, *, done, time_left, previous):
         order.append(("scope_coverage", time_left()))
         return snapshot, []
 

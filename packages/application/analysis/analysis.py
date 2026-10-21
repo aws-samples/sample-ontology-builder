@@ -879,6 +879,7 @@ class Pipeline:
                     left - sum(r.scanned_bytes or 0 for r in identities),
                     done=measures.coverage,
                     time_left=time_left,
+                    previous=previous,
                 )
             # Two metrics named as one figure counting one entity on two tables, by day:
             # one figure written twice or two definitions of it, for a person to decide
