@@ -390,3 +390,15 @@ def test_an_analysis_writes_its_decisions_first_and_its_receipts_while_time_is_l
     # Written again by a retry of the same run: the same receipts, none twice.
     timely.analysis(analysed, "run", "source")
     assert len(receipts(registry)) == 39
+
+    # No time even for decisions: none written, every one counted as left, and the
+    # resumed call writes them all (2026-10-21: a version's registration ran past 15 min).
+    from application.knowledge.expansion_intake import DECISION_RESERVE_S
+
+    registry, none = intake()
+    assert none.register_analysis(
+        analysed, "run", "source", remaining_s=lambda: DECISION_RESERVE_S - 1
+    ) == ([], 40)
+    assert receipts(registry) == []
+    [_], left = none.register_analysis(analysed, "run", "source")
+    assert left == 0 and len(receipts(registry)) == 39
