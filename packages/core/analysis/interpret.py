@@ -24,7 +24,6 @@ from pydantic import BaseModel, Field, ValidationError
 
 from core.analysis.link_relationships import Relationship
 from core.analysis.metric_validity import (
-    DROPPED,
     forbidding,
     metric_words,
     mixed_operations,
@@ -97,6 +96,20 @@ class Filter(BaseModel):
     column: str
     op: FilterOp
     value: str | list[str]
+
+
+# One condition however it is spelled: an equality is a list of one value.
+_AS_LIST = {"=": "in", "!=": "not in"}
+
+
+def condition_key(condition: Filter) -> tuple[str, str, tuple[str, ...]]:
+    """A condition as compared with another: `= 'on'` and `in ['on']` alike, a list's values
+    in any order (name_collisions, family_metrics)."""
+    values = condition.value if isinstance(condition.value, list) else [condition.value]
+    op = _AS_LIST.get(condition.op, condition.op)
+    listed = op in {"in", "not in"}
+    said = [str(v) for v in values]
+    return (condition.column, op, tuple(sorted(said) if listed else said))
 
 
 class Metric(BaseModel):
@@ -479,7 +492,7 @@ def _meaning_problems(
     by_name = {c.name: c for c in [*table.columns, *table.partition_keys]}
     for name in sorted({f.column for m in sides for f in m.filters} & set(by_name)):
         seen = profiles[name].listed() if name in profiles else []
-        found, unknown = operations([v.value for v in seen], by_name[name].value_labels)
+        found, _ = operations([v.value for v in seen], by_name[name].value_labels)
         filtered = [
             str(v)
             for m in sides
@@ -487,14 +500,10 @@ def _meaning_problems(
             if f.column == name and f.op in {"=", "in"}
             for v in (f.value if isinstance(f.value, list) else [f.value])
         ]
-        if mixed := mixed_operations(filtered, found, unknown):
+        if mixed := mixed_operations(filtered, found):
             problems.append(f"{MIXED_OPERATIONS}: {name} ({', '.join(mixed)})")
-    dropped = [
-        *metric.unexpressed_conditions,
-        *(u for u in metric.unknowns if DROPPED.search(u)),
-    ]
-    if dropped:
-        problems.append(f"{UNEXPRESSED_CONDITION}: {dropped[0]}"[:300])
+    if metric.unexpressed_conditions:
+        problems.append(f"{UNEXPRESSED_CONDITION}: {metric.unexpressed_conditions[0]}"[:300])
     read = {metric.target_column, metric.time_column, *(f.column for f in metric.filters)}
     described = {m.column: m.description for m in result.columns}
     texts = [
@@ -503,7 +512,6 @@ def _meaning_problems(
             for c in sorted(n for n in read if n)
             for t in (by_name[c].description if c in by_name else "", described.get(c, ""))
         ),
-        metric.description,
         *metric.unknowns,
     ]
     if said := forbidding(texts, metric_words(metric.name, metric.label, metric.synonyms)):

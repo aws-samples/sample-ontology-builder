@@ -18,6 +18,7 @@ reads the other (query/settle.py).
 from collections import defaultdict
 from collections.abc import Callable
 
+from core.analysis.interpret import condition_key
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, NameCollision
 from core.knowledge.semantics import _heads, _norm
 
@@ -27,11 +28,9 @@ def names_of(m: MetricKnowledge) -> set[str]:
     return _heads(m) | {_norm(s) for s in m.synonyms if s.strip()}
 
 
-def _conditions(m: MetricKnowledge) -> frozenset[tuple[str, str, str]]:
-    return frozenset(
-        (f.column, f.op, ",".join(sorted(f.value)) if isinstance(f.value, list) else f.value)
-        for f in m.filters
-    )
+def _conditions(m: MetricKnowledge) -> frozenset[tuple[str, str, tuple[str, ...]]]:
+    """Its conditions however spelled (`=` or `in` of one value: interpret.condition_key)."""
+    return frozenset(condition_key(f) for f in m.filters)
 
 
 def _subjects(snapshot: KnowledgeSnapshot) -> Callable[[MetricKnowledge], set[tuple[str, str]]]:

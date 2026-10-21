@@ -11,8 +11,10 @@ of one operation, never one operation's success over another's failure. The oper
 an outcome value is the category its code table puts it in, when the column's outcome
 values fall in more than one category; else the words of its label (of its code, when
 its label says none) left once the outcome words are taken out ("잠금 성공" -> 잠금,
-"PushFailed" -> push). Values sharing a word are of one operation. With more than one
-operation, a value saying no operation ("실패") is of one not known, and in none.
+"PushFailed" -> push). Values sharing a word are of one operation, and an operation is
+one holding a success: failures alone of a word of their own are the reasons one fails
+("잔액 부족 실패", TIMEOUT_ERROR), not another operation. With more than one operation, a
+value of none of them (a reason, a bare "실패") is of one not known, and in none.
 
 A column marks outcomes when an operation has values of both kinds: its rate is then the
 successes over the finished ones (success + failure) of that operation, the values that
@@ -171,18 +173,22 @@ def operations(
         groups.append((merged[0], [*merged[1], value]))
     order = list(outcomes)
     groups.sort(key=lambda g: min(order.index(v) for v in g[1]))
-    if len(groups) <= 1:
+    # An operation is a group holding a success: groups of failures alone are the reasons
+    # an operation fails (a timeout, too little balance), not operations of their own.
+    succeeding = [g for g in groups if any(outcomes[v] == "success" for v in g[1])]
+    if len(succeeding) <= 1:
         # One operation, or none said: every outcome value is of it.
-        name = _name(groups[0][1][0], labels, categories) if groups else ""
+        named = succeeding[0] if succeeding else groups[0] if len(groups) == 1 else None
+        name = _name(named[1][0], labels, categories) if named else ""
         members = [order] if outcomes else []
         unknown: list[str] = []
     else:
-        members = [g[1] for g in groups]
-        unknown = [v for v in order if v not in said]
+        members = [g[1] for g in succeeding]
+        unknown = [v for v in order if not any(v in g for g in members)]
     found = []
     for group in members:
         operation = Operation(
-            name=name if len(groups) <= 1 else _name(group[0], labels, categories)
+            name=name if len(succeeding) <= 1 else _name(group[0], labels, categories)
         )
         for value in sorted(group, key=order.index):
             getattr(operation, outcomes[value]).append(value)

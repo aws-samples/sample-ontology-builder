@@ -29,6 +29,7 @@ from core.analysis.interpret import (
     Metric,
     TableInterpretation,
     check,
+    condition_key,
 )
 from core.analysis.profile import TableProfile
 from core.knowledge.labels import table_families
@@ -47,9 +48,17 @@ def _definition(metric: Metric) -> tuple:
         metric.aggregation,
         metric.target_column,
         metric.time_column,
-        tuple(sorted((f.column, f.op, str(f.value)) for f in metric.filters)),
+        tuple(sorted(condition_key(f) for f in metric.filters)),
         metric.divide_by,
     )
+
+
+def _free_name(name: str, taken: dict[str, Metric]) -> str:
+    """`name`, or it numbered, not one of `taken`."""
+    found, n = name, 2
+    while found in taken:
+        found, n = f"{name}_{n}", n + 1
+    return found
 
 
 def _harmonized(metric: Metric, wanted: str | None, held: set[str]) -> Metric:
@@ -147,6 +156,24 @@ def _aligned(
                 and _definition(metric) not in {_definition(m) for m in metrics.values()}
             ):
                 metrics[name] = metric
+        # A ratio carried divides by the template's denominator, not by one of the member's
+        # own of that name defined otherwise (2026-10-22 review F6: succeeded / finished
+        # over every row): by the member's metric of that definition, whatever its name,
+        # or the template's carried under a name of its own.
+        for name, metric in list(metrics.items()):
+            if name in own or not metric.divide_by or metric.divide_by not in first:
+                continue
+            wanted = _harmonized(first[metric.divide_by], time_of(metric.divide_by), held)
+            same = next(
+                (n for n, m in metrics.items() if _definition(m) == _definition(wanted)), None
+            )
+            if same is None and _held(wanted, held, values[member]):
+                same = _free_name(f"{wanted.name}_family", metrics)
+                metrics[same] = wanted.model_copy(update={"name": same})
+            if same is not None and same != metric.divide_by:
+                metrics[name] = metric.model_copy(update={"divide_by": same})
+            elif same is None:
+                del metrics[name]
         # A ratio whose denominator the member does not have is not the member's, unless
         # its own interpretation gave it.
         changed = True

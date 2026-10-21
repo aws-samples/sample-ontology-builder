@@ -287,6 +287,82 @@ def test_partition_keys_and_structural_columns_make_no_family_but_a_template_doe
 
     shape = ["_record_id", "_parent_id", "_index", "value"]
     assert table_families([known("a_tags", shape), known("b_tags", shape)]) == []
+    # However many partition keys beside it, one value is no template.
+    keyed = ("region", "year", "month", "day", "hour")
+    assert table_families([known("a_tags", shape, keyed), known("b_tags", shape, keyed)]) == []
+    # A region's copy of a four-column template and its date is (2026-10-22 review F10).
+    four = ["user_id", "status", "amt", "order_id"]
+    small = [known(f"orders_{r}", four, ("base_dt",)) for r in ("jp", "kr", "us")]
+    assert [[t.id for t in f] for f in table_families(small)] == [
+        ["d.orders_jp", "d.orders_kr", "d.orders_us"]
+    ]
     wide = [f"field_{i}" for i in range(12)]
     family = table_families([known("x_eu", wide), known("x_us", wide), known("y", shape)])
     assert [[t.id for t in f] for f in family] == [["d.x_eu", "d.x_us"]]
+
+
+def test_a_carried_ratio_divides_by_the_template_s_denominator():
+    """2026-10-22 review F6: a member's own metric of the denominator's name, defined
+    otherwise (every row, not the finished ones), is not what a carried rate divides by."""
+    done = Filter(column="attr_0", op="=", value="S")
+    finished = Filter(column="attr_0", op="in", value=["S", "F"])
+
+    def count(name, *filters, **more):
+        return metric(name, aggregation="count", target=None, filters=list(filters), **more)
+
+    results = align_family_metrics(
+        catalog(table("orders_a"), table("orders_b"), table("orders_c")),
+        {
+            "d.orders_a": interpreted(
+                "orders_a",
+                count("succeeded", done),
+                count("finished", finished),
+                count("success_rate", done, divide_by="finished"),
+            ),
+            "d.orders_b": interpreted("orders_b", count("finished")),
+            # One of the template's denominator under another name: divided by it.
+            "d.orders_c": interpreted("orders_c", count("done_or_failed", finished)),
+        },
+        {f"d.orders_{m}": profile(f"orders_{m}", attr_0=["S", "F", "W"]) for m in "abc"},
+    )
+    alone = align_family_metrics(
+        catalog(table("orders_a"), table("orders_b")),
+        {
+            "d.orders_a": interpreted(
+                "orders_a",
+                count("finished", finished),
+                count("success_rate", done, divide_by="finished"),
+            ),
+            "d.orders_b": interpreted("orders_b", count("finished")),
+        },
+        {f"d.orders_{m}": profile(f"orders_{m}", attr_0=["S", "F", "W"]) for m in "ab"},
+    )
+    # With none of its definition there, the template's is carried under a name of its own.
+    lone = metrics_of(alone, "d.orders_b")
+    assert lone["success_rate"].divide_by == "finished_family"
+    assert (lone["finished_family"].filters, lone["finished"].filters) == ([finished], [])
+    b = metrics_of(results, "d.orders_b")
+    assert b["finished"].filters == []
+    assert b[b["success_rate"].divide_by].filters == [finished]
+    c = metrics_of(results, "d.orders_c")
+    assert c["success_rate"].divide_by == "done_or_failed"
+    assert "finished" not in c
+
+
+def test_one_condition_spelled_two_ways_is_not_carried_twice():
+    """2026-10-22 review F26: `= 'S'` on one member and `in ['S']` on another are one
+    definition."""
+    results = align_family_metrics(
+        catalog(table("orders_a"), table("orders_b")),
+        {
+            "d.orders_a": interpreted(
+                "orders_a", metric("done", filters=[Filter(column="attr_0", op="=", value="S")])
+            ),
+            "d.orders_b": interpreted(
+                "orders_b",
+                metric("done_2", filters=[Filter(column="attr_0", op="in", value=["S"])]),
+            ),
+        },
+        {f"d.orders_{m}": profile(f"orders_{m}", attr_0=["S", "F"]) for m in "ab"},
+    )
+    assert set(metrics_of(results, "d.orders_b")) == {"done_2"}
