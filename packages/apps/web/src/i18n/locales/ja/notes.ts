@@ -144,6 +144,8 @@ export default {
     snapshot:
       'スナップショットの合計は基準日ごとの値を足しました。残高のように積み上がる値なら最終基準日でお尋ねください。',
     no_data: '指定期間（{{start}}〜{{end}}）のデータはありません。最新データは{{newest}}までです。',
+    data_clock:
+      'データの最新日({{newest}})基準で{{asked}}({{start}}~{{end}})を数えると {{figure}} です。',
     no_data_before:
       '指定期間（{{start}}〜{{end}}）のデータはありません。データは{{earliest}}からです。',
     whole: '期間の指定がないため全期間を読みました。',

@@ -168,6 +168,10 @@ KO = {
     "period.no_data": (
         "요청 기간({start}~{end})에는 데이터가 없습니다. 최신 데이터는 {newest}까지입니다."
     ),
+    # The same relative period counted back from the data's newest day (answer.py).
+    "period.data_clock": (
+        "데이터 최신일({newest}) 기준으로 {asked}({start}~{end})을(를) 세면 {figure}입니다."
+    ),
     "period.no_data_before": (
         "요청 기간({start}~{end})에는 데이터가 없습니다. 데이터는 {earliest}부터 있습니다."
     ),

@@ -820,6 +820,8 @@ class QuestionRunner(TermLearning, NewestData):
                     chosen=chosen,
                     fresh=fresh,
                     stopped=stopped,
+                    # A relative period past the data's newest day, counted to it too.
+                    count_to_the_data=pins is None,
                 )
                 attempt["outcome"] = found.status
                 attempt["failures"] = [

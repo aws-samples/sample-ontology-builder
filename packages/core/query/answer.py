@@ -23,6 +23,7 @@ from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
 from core.query.code_set_choice import code_set_choice
 from core.query.context import ContextTooLarge, ModelBusy
+from core.query.data_dates import checked, measured_days
 from core.query.default_filter import (
     default_filter_notes,
     lifted_notes,
@@ -1356,7 +1357,7 @@ def _all_empty(rows: list[list[str | None]], measures: int) -> bool:
     return bool(measures) and all(all(v is None for v in row[-measures:]) for row in rows)
 
 
-def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer:
+def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer:
     """The cascade's answer (_cascade, its options), held to the one gate every path's
     answer passes: an answer read from one table of a family (one per game) that the
     question did not pick, and that is not the family's default, is asked back instead,
@@ -1806,4 +1807,75 @@ def _crash(spec_hash: str, spec: QuerySpec, error: Exception) -> PlanCrash:
         spec=spec,
         error=f"{type(error).__name__}: {error}"[:500],
         frames=frames,
+    )
+
+
+def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer:
+    """The answer (_answer), said of the data as it is measured, whichever path gave it:
+    the dates its words claim as the data's newest or first day are the measured ones
+    (data_dates: a sentence claiming another is dropped); a period wholly outside the data
+    is said in words (period.no_data), never a blank figure or a 0, which it is not known
+    to be; and a relative period past the data's newest day is counted once more up to
+    that day, said apart and labelled (period.data_clock)."""
+    # Whether a relative period past the data's newest day is counted to it too (another
+    # pass of the paths): the question runner's, not every caller's (a replay, a test).
+    to_the_data = bool(options.pop("count_to_the_data", False))
+    given = _answer(question, snapshot, **options)
+    measured = measured_days(snapshot)
+    notes = [
+        n
+        if n.code != "text"
+        else note("text", text=checked(str(n.params.get("text", "")), measured))
+        for n in given.notes
+    ]
+    notes = [n for n in notes if n.code != "text" or str(n.params.get("text", "")).strip()]
+    update: dict[str, Any] = {"notes": notes, "message": checked(given.message, measured)}
+    empty = next((n for n in notes if n.code in _NO_DATA), None)
+    if given.status == "answered" and empty is not None:
+        said = [empty.text]
+        relative = next((n for n in notes if n.code == "period.relative"), None)
+        counted = (
+            _to_the_data(question, snapshot, options, empty, relative)
+            if to_the_data and relative is not None and empty.code == "period.no_data"
+            else None
+        )
+        if counted is not None:
+            notes.append(counted)
+            said.append(counted.text)
+        update |= {"rows": [], "message": " ".join(said)}
+    return given.model_copy(update=update)
+
+
+def _to_the_data(
+    question: str,
+    snapshot: KnowledgeSnapshot,
+    options: dict[str, Any],
+    empty: Note,
+    relative: Note,
+) -> Note | None:
+    """The question's relative period counted back from the data's newest day instead of
+    today, said as such: one figure (a row), else nothing."""
+    from datetime import timedelta
+
+    newest = date.fromisoformat(str(empty.params["newest"]))
+    again = _answer(question, snapshot, **{**options, "today": newest + timedelta(days=1)})
+    if again.status != "answered" or len(again.rows) != 1:
+        return None
+    if any(n.code in _NO_DATA for n in again.notes):
+        return None
+    period = next((n for n in again.notes if n.code == "period.relative"), None)
+    if period is None:
+        return None
+    figure = ", ".join(
+        f"{c} {v}" for c, v in zip(again.columns, again.rows[0], strict=False) if v is not None
+    )
+    if not figure:
+        return None
+    return note(
+        "period.data_clock",
+        newest=str(newest),
+        asked=relative.params["asked"],
+        start=str(period.params["start"]),
+        end=str(period.params["end"]),
+        figure=figure,
     )

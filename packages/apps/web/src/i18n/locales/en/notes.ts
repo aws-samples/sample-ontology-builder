@@ -148,6 +148,8 @@ export default {
     snapshot:
       "Sums over a snapshot table add each day's values; for a balance, ask for the last day.",
     no_data: 'There is no data for {{start}}–{{end}}. The newest data is from {{newest}}.',
+    data_clock:
+      "Counted back from the data's newest day ({{newest}}), {{asked}} ({{start}}~{{end}}) is {{figure}}.",
     no_data_before: 'There is no data for {{start}}–{{end}}. The data begins on {{earliest}}.',
     whole: 'No period was given, so every period there is was read.',
     latest: 'No period was given: this is the newest data ({{latest}}).',
