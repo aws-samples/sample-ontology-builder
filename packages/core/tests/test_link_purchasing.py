@@ -110,9 +110,19 @@ def grouped(result) -> list[tuple[str, str, str]]:
 
 
 def test_a_vendor_id_is_no_code_of_one_address_type_and_its_foreign_key_comment_joins_it():
-    # The vendor's key is named for nothing the order's column is: values alone do not
-    # join numbers counted from one, and the vendor table's own key is no list of codes.
+    # The vendor table's own key is no list of codes. The order's column is named after
+    # the vendor table (vendor_id), its key under a name of its own: joined plainly.
     result, _, _ = linked(purchasing())
+    assert grouped(result) == []
+    assert [
+        (r.pairs, r.parent_conditions)
+        for r in result.relationships
+        if r.status == "join" and r.parent_table == "tpch.vendor"
+    ] == [([Pair(child="vendor_id", parent="supplier_code")], [])]
+    # Named for nothing (supplier_ref): values alone do not join numbers counted from one.
+    db = purchasing()
+    db.execute("ALTER TABLE tpch.purchase_order RENAME COLUMN vendor_id TO supplier_ref")
+    result, _, _ = linked(db)
     assert grouped(result) == []
     assert not any(
         r.status == "join" and r.parent_table == "tpch.vendor" for r in result.relationships
@@ -302,7 +312,11 @@ def test_a_comment_proposes_one_candidate_only_toward_a_table_it_names_unambiguo
         ("buy.orders", "vendor_id", "other.vendor", "vendor_id")
     ]
     assert proposed("FK to site.vendor_id") == []  # two databases' site: which is not said
-    assert proposed("FK to vendor.missing") == []
+    # A column the parent does not have: the child's own name, a copy having renamed it.
+    assert proposed("FK to vendor.missing") == [
+        ("buy.orders", "vendor_id", "buy.vendor", "Vendor_ID")
+    ]
+    assert proposed("FK to vendor.missing", column="note") == []
     assert proposed("FK to vendor.vendor_id", column="note") == []  # text beside numbers
 
 

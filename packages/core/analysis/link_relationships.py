@@ -18,6 +18,7 @@ from core.analysis.link_keys import (
     _numeric,
     _singular,
     names_agree,
+    names_table_key,
     row_numbers,
 )
 from core.analysis.link_sketches import MIN_SHARED, Lookups, compare
@@ -138,7 +139,26 @@ LOW_CARDINALITY_PARENT = "link.low_cardinality_parent"
 LOW_CARDINALITY = 20
 
 
-UNCONFIRMED = frozenset({DENSE_KEYS, DENSE_KEYS_UNNAMED, ROLE_REFERENCE, LOW_CARDINALITY_PARENT})
+# One column joined to several parents' keys on its values alone (an id space many
+# tables share: vendor_id held by vendor, business_entity and person). A parent the
+# source declares (a key note, a column comment) or the column's name points at is its
+# parent; the others are kept with why, unconfirmed: PARENT_NAMED_ELSEWHERE. When
+# nothing points at any of them, none is picked: PARENTS_ALIKE (a reference_order_id
+# held by sales orders and work orders alike).
+PARENT_NAMED_ELSEWHERE = "link.parent_named_elsewhere"
+PARENTS_ALIKE = "link.parents_alike"
+
+
+UNCONFIRMED = frozenset(
+    {
+        DENSE_KEYS,
+        DENSE_KEYS_UNNAMED,
+        ROLE_REFERENCE,
+        LOW_CARDINALITY_PARENT,
+        PARENT_NAMED_ELSEWHERE,
+        PARENTS_ALIKE,
+    }
+)
 
 
 def confirmed(rel: Relationship) -> bool:
@@ -264,6 +284,56 @@ def unconfirm_low_cardinality_parents(
         rel.status, rel.why = "shared_domain", LOW_CARDINALITY_PARENT
 
 
+def one_parent_per_column(
+    relationships: list[Relationship],
+    columns: list[Column],
+    own: frozenset[str],
+    declared: Sequence[Relationship] = (),
+) -> None:
+    """Of the plain single-column joins of one child column to several parents
+    (PARENT_NAMED_ELSEWHERE): a declared one that joins is its parent, the rest
+    unconfirmed; else those whose names point at the parent (names_agree, or the
+    child named after the parent's table: vendor_id of vendor) stand and the rest are
+    unconfirmed; none pointing, all are (PARENTS_ALIKE). Parents named alike all stand
+    (business_entity_id of business_entity, person and employee: one subject's)."""
+    by = {(c.table_id, c.name): c for c in columns}
+    said = {
+        (d.child_table, d.parent_table, tuple((p.child, p.parent) for p in d.pairs))
+        for d in declared
+    }
+    plain: dict[tuple[str, str], list[Relationship]] = defaultdict(list)
+    for rel in relationships:
+        if rel.status == "join" and len(rel.pairs) == 1 and not rel.parent_conditions:
+            plain[(rel.child_table, rel.pairs[0].child)].append(rel)
+
+    def declared_one(rel: Relationship) -> bool:
+        [pair] = rel.pairs
+        return (rel.child_table, rel.parent_table, ((pair.child, pair.parent),)) in said
+
+    def named(rel: Relationship) -> bool:
+        [pair] = rel.pairs
+        child, parent = (
+            by.get((rel.child_table, pair.child)),
+            by.get((rel.parent_table, pair.parent)),
+        )
+        if _named_after(pair.child, rel.parent_table.split(".", 1)[-1]):
+            return True
+        return (
+            child is not None
+            and parent is not None
+            and (names_agree(child, parent, own) or names_table_key(child.name, parent))
+        )
+
+    for rels in plain.values():
+        if len({r.parent_table for r in rels}) < 2:
+            continue
+        chosen = [r for r in rels if declared_one(r)] or [r for r in rels if named(r)]
+        for rel in rels:
+            if not any(rel is c for c in chosen):
+                rel.status = "shared_domain"
+                rel.why = PARENT_NAMED_ELSEWHERE if chosen else PARENTS_ALIKE
+
+
 def _role_of(child: str, parent: str) -> bool:
     """Whether a column named `child` names a role of a key named `parent` (a role before
     its name: top_character_id of character_id, buyer_player_id of player_id)."""
@@ -312,7 +382,7 @@ def _by_value_alone(child: Column, parent: Column, own: frozenset[str], counted:
     between numbers when the parent's are keys counted from 1 (`counted`), unless the
     names agree (and the measurement then decides)."""
     if _numeric(child) and _numeric(parent) and counted:
-        return names_agree(child, parent, own)
+        return names_agree(child, parent, own) or names_table_key(child.name, parent)
     return True
 
 

@@ -103,30 +103,73 @@ _SAYS_REFERS = [
     re.compile(rf"\b(?:foreign\s*key|fk)\b\s*(?:to|->|→|:|=)?\s*(?:{_REFERENCE})", re.I),
     re.compile(rf"\breferences?\b\s*:?\s*(?:{_REFERENCE})", re.I),
     re.compile(rf"(?:{_REFERENCE})\s*(?:을|를|의)?\s*참조"),
+    # A table alone ("Foreign key to StateProvince table"): its key of the child's name.
+    re.compile(
+        rf"\b(?:foreign\s*key|fk)\b\s*(?:to|->|→|:|=)?\s*(?:the\s+)?"
+        rf"(?P<only>{_NAME}(?:\.{_NAME})?)\s+table\b",
+        re.I,
+    ),
 ]
 
 
-def referred(comment: str) -> tuple[str | None, str, str] | None:
-    """(database or None, table, column) a column's comment says it refers to, or None."""
+def referred(comment: str) -> tuple[str | None, str, str | None] | None:
+    """(qualifier, table, column) a column's comment says it refers to, or None. The
+    qualifier is a database or a schema (None: not said); the column None where the
+    comment names the table alone."""
     for pattern in _SAYS_REFERS:
         found = pattern.search(comment)
         if found is None:
             continue
-        if found.group("dotted"):
-            *where, column = found.group("dotted").split(".")
+        groups = found.groupdict()
+        column: str | None
+        if groups.get("only"):
+            where, column = groups["only"].split("."), None
+        elif groups.get("dotted"):
+            *where, column = groups["dotted"].split(".")
         else:
-            where, column = found.group("table").split("."), found.group("column")
-        database = where[0] if len(where) == 2 else None
-        return database, where[-1], column
+            where, column = groups["table"].split("."), groups["column"]
+        return (where[0] if len(where) == 2 else None), where[-1], column
+    return None
+
+
+def _snake(name: str) -> str:
+    """BusinessEntityID, businessEntityId -> business_entity_id."""
+    name = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", "_", name)
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).lower()
+
+
+def _named(
+    qualifier: str | None, name: str, profiles: Sequence[TableProfile], home: str
+) -> TableProfile | None:
+    """The one profiled table a comment's (qualifier, table) names, however the warehouse
+    writes it: the same name as CamelCase or snake_case (Vendor, vendor), the schema's
+    name before it (Purchasing.Vendor: purchasing_vendor), or, failing both, the only
+    table ending in it (purchasing_vendor for Vendor). A qualifier that is a database
+    picks among the databases; `home`, the commented table's, comes first. None: no
+    table, or two alike."""
+    wanted = _norm(name)
+    tiers = [
+        [p for p in profiles if _norm(p.table) == wanted],
+        [p for p in profiles if qualifier and _norm(p.table) == _norm(qualifier) + wanted],
+        [p for p in profiles if p.table.lower().endswith(f"_{_snake(name)}")],
+    ]
+    for tier in tiers:
+        if qualifier and any(_norm(p.database) == _norm(qualifier) for p in tier):
+            tier = [p for p in tier if _norm(p.database) == _norm(qualifier)]
+        tier = [p for p in tier if p.database == home] or tier
+        if tier:
+            return tier[0] if len(tier) == 1 else None
     return None
 
 
 def commented_candidates(
     tables: Iterable[Table], profiles: Sequence[TableProfile]
 ) -> list[Relationship]:
-    """The candidates the catalog's column comments propose (module docstring): toward a
-    profiled table of the named one (in the commented table's database first; a name
-    naming two is left alone), on columns of comparable types."""
+    """The candidates the catalog's column comments propose (module docstring): toward the
+    profiled table the comment names (_named), on its column of the name (as _norm
+    compares names: BusinessEntityID is business_entity_id; Shift.ID, shift_id; else the
+    child's own name; a table named alone, its column of the child's name or the
+    table's id), of a comparable type."""
     profiled = {f"{p.database}.{p.table}": p for p in profiles}
     found: list[Relationship] = []
     for table in tables:
@@ -139,31 +182,31 @@ def commented_candidates(
             said = referred(column.description) if column.description else None
             if said is None or column.name not in child_types:
                 continue
-            database, name, parent_column = said
-            named = [
-                p
-                for p in profiles
-                if p.table.lower() == name.lower()
-                and (database is None or p.database.lower() == database.lower())
-            ]
-            near = [p for p in named if p.database == table.database] or named
-            if len(near) != 1:
+            qualifier, name, parent_column = said
+            parent = _named(qualifier, name, profiles, table.database)
+            if parent is None:
                 continue
-            [parent] = near
-            parent_types = {c.name.lower(): (c.name, c.type) for c in parent.columns}
-            if parent_column.lower() not in parent_types:
+            by_norm = {_norm(c.name): c for c in parent.columns}
+            # The column named; else as the warehouse may have renamed it (a copy's
+            # territory_id for SalesTerritoryID): the child's own name.
+            asked = (
+                [parent_column, name + parent_column, column.name]
+                if parent_column
+                else [column.name, name + "id"]
+            )
+            match = next((by_norm[_norm(a)] for a in asked if _norm(a) in by_norm), None)
+            if match is None:
                 continue
-            parent_name, parent_type = parent_types[parent_column.lower()]
             parent_id = f"{parent.database}.{parent.table}"
-            if (parent_id, parent_name) == (child_id, column.name):
+            if (parent_id, match.name) == (child_id, column.name):
                 continue
-            if not comparison_supported(child_types[column.name], parent_type):
+            if not comparison_supported(child_types[column.name], match.type):
                 continue
             found.append(
                 Relationship(
                     child_table=child_id,
                     parent_table=parent_id,
-                    pairs=[Pair(child=column.name, parent=parent_name)],
+                    pairs=[Pair(child=column.name, parent=match.name)],
                     evidence=[],
                 )
             )
