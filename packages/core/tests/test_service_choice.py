@@ -637,3 +637,64 @@ def test_a_registry_of_every_service_is_the_answer_for_a_question_naming_none():
     )
     asked, _ = service_gate(part, question, {"dw.hub_devices"}, columns=read)
     assert asked is not None and [o.label for o in asked.options] == ["Hub", "KE", "kilo-be"]
+
+
+def test_a_default_filter_term_said_names_no_service():
+    """I-review fix 2: "우리 회사", a default filter on every service's table, said in the
+    question, is the asker's scope, not a pick of every service: a registry read for it
+    is still the every-service answer, not asked back."""
+    from core.knowledge.model import JoinKnowledge
+
+    known = _registry_and_services()
+    ours = TermKnowledge(
+        term="우리 회사", meaning="우리 고객사", default_filter=True,
+        refers=[
+            TermRef(table=t.id, column=t.columns[1].name, values=["c1"]) for t in known.tables
+        ],
+        source="person", added_by="alice", added_at=datetime.now(UTC),
+    )  # fmt: skip
+    joins = [
+        JoinKnowledge(
+            id=f"j-{child}", child_table=child, parent_table="dw.hub_devices",
+            pairs=[("id", "id")], cardinality="1:1", inner_safe=True, coverage=1.0,
+        )
+        for child in ("dw.efm_devices", "dw.kilo_devices")
+    ]  # fmt: skip
+    hub = known.model_copy(update={"terms": [*known.terms, ours], "joins": joins})
+    asked, said = service_gate(hub, "우리 회사 단말 수", {"dw.hub_devices"})
+    assert asked is None and said is not None and said.code == "service.registry"
+
+
+def test_the_person_s_words_pick_the_service_a_part_of_their_question_dropped():
+    """I-review fix 2: an agent asks a part of the question apart and its words lose the
+    service; the person's words name it, and pick it."""
+    patched = counting("bravo", patched_before=OLD)
+    picked = service_choice(
+        knowing(), patched, "패치 이전 단말 수", person="Bravo 등록 성공률과 패치 이전 단말 수"
+    )
+    assert picked == (patched, None, None)
+    # Their words naming another service than the one read: asked between them.
+    _, asked, _ = service_choice(
+        knowing(), patched, "패치 이전 단말 수", person="Alpha 패치 이전 단말 수"
+    )
+    assert asked is not None and [o.label for o in asked.options] == ["Alpha", "Bravo"]
+
+
+def test_a_column_s_synonym_and_an_instant_of_another_type_are_the_same_field():
+    """I-review fix 5: another service holding the field under a synonym, as a timestamp
+    where the read one is a date, can answer too: never "only this service has it"."""
+    pinged = ColumnKnowledge(
+        name="serverpingtime", type="date", role="attribute", label="서버 접속 시각",
+        synonyms=["마지막 접속"],
+    )  # fmt: skip
+    beat = ColumnKnowledge(
+        name="statusinformation_lastheartbeattime", type="timestamp", role="attribute",
+        synonyms=["마지막 접속"],
+    )  # fmt: skip
+    from core.query.service_choice import _carries
+
+    known = _with(_bare("delta", pinged), _bare("echo", beat))
+    assert _carries(known, "dw.delta_devices", "serverpingtime", "dw.echo_devices")
+    stamp = beat.model_copy(update={"name": "lastseen", "synonyms": [], "label": "서버 접속 시각"})
+    known = _with(_bare("delta", pinged), _bare("echo", stamp))
+    assert _carries(known, "dw.delta_devices", "serverpingtime", "dw.echo_devices")

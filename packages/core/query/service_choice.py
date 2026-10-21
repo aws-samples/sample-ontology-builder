@@ -48,7 +48,13 @@ from dataclasses import dataclass
 from typing import Any
 
 from core.knowledge.labels import name_words, note_names
-from core.knowledge.model import KnowledgeSnapshot, TableKnowledge, TermKnowledge, TermRef
+from core.knowledge.model import (
+    ColumnKnowledge,
+    KnowledgeSnapshot,
+    TableKnowledge,
+    TermKnowledge,
+    TermRef,
+)
 from core.query.alike_tables import EACH, _each_spec, _mentioned, _read
 from core.query.notes import Note, note
 from core.query.spec import Clarification, Option, QuerySpec
@@ -116,6 +122,13 @@ def _scope_terms(snapshot: KnowledgeSnapshot) -> list[TermKnowledge]:
         and not t.default_filter
         and not t.source.startswith("conversation:")
     ]
+
+
+def table_service(snapshot: KnowledgeSnapshot, table_id: str) -> str | None:
+    """The service or group term holding the table, the narrowest (fewest tables); None:
+    in none."""
+    holding = [t for t in _scope_terms(snapshot) if any(r.table == table_id for r in t.refers)]
+    return min(holding, key=lambda t: len(t.refers)).term if holding else None
 
 
 def _identity(snapshot: KnowledgeSnapshot) -> dict[str, set[str]]:
@@ -279,6 +292,8 @@ def _picked(
 
     termed: list[Service] = []
     for term in snapshot.terms:
+        if term.default_scope or term.default_filter:
+            continue  # the asker's own scope, said or not: below, never a pick of services
         said = term.term in used or any(
             w.strip() and _mentioned(w.lower(), words, original)
             for w in [term.term, *term.synonyms]
@@ -381,9 +396,21 @@ def spec_columns(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, set[
     return found
 
 
+def _kind(column_type: str) -> str:
+    """A column's type as a field compares: a date and a timestamp are one instant kind."""
+    lowered = column_type.lower()
+    return "instant" if lowered.startswith(("date", "timestamp", "time")) else lowered
+
+
+def _names(column: ColumnKnowledge) -> list[str]:
+    return [w for w in [column.label, *column.synonyms] if w.strip()]
+
+
 def _carries(snapshot: KnowledgeSnapshot, source: str, column: str, target: str) -> bool:
-    """Whether table `target` holds what `source`'s `column` is: a column of the same name
-    or label, one bound to the same concept, or one labelling the same values."""
+    """Whether table `target` holds what `source`'s `column` is: a column of the same name;
+    one of the same kind whose label or a synonym is one of the column's (or holds its
+    words, or theirs are in it); one bound to the same concept; one labelling the same
+    values; or one whose last name part is alike (below)."""
     held = {c.name: c for c in snapshot.table(source).columns}
     wanted = held.get(column)
     theirs = snapshot.table(target).columns
@@ -391,17 +418,15 @@ def _carries(snapshot: KnowledgeSnapshot, source: str, column: str, target: str)
         return True
     if wanted is None:
         return False
-    if wanted.label and any(c.label and _plain(c.label) == _plain(wanted.label) for c in theirs):
-        return True
-    # A label said with more words beside it ("모델명", "단말 모델명").
-    said = set(name_words(wanted.label))
-    if said and any(
-        c.type == wanted.type
-        and (other := set(name_words(c.label)))
-        and (said <= other or other <= said)
-        for c in theirs
-    ):
-        return True
+    kind = _kind(wanted.type)
+    mine = [set(name_words(w)) for w in _names(wanted)]
+    for c in theirs:
+        if _kind(c.type) != kind:
+            continue
+        for other in (set(name_words(w)) for w in _names(c)):
+            # One said with more words beside it ("모델명", "단말 모델명") is the same.
+            if other and any(m and (m <= other or other <= m) for m in mine):
+                return True
     bound = {
         concept.name
         for concept in snapshot.concepts
@@ -420,11 +445,11 @@ def _carries(snapshot: KnowledgeSnapshot, source: str, column: str, target: str)
         return True
     # A flattened field named another way by the other service's schema (a
     # securitypatchlevel beside a securitypatchdate): the last part of the name starting
-    # with the same STEM letters or more, of the same type.
-    # Or one last part is the other's start ("model", "modelname"), SHORTEST letters long.
+    # with the same STEM letters or more, of the same kind; or one last part is the
+    # other's start ("model", "modelname"), SHORTEST letters long.
     leaf = _leaf(column)
     return any(
-        c.type == wanted.type
+        _kind(c.type) == kind
         and (
             len(common := os.path.commonprefix([leaf, _leaf(c.name)])) >= STEM
             or (len(common) >= SHORTEST and common in (leaf, _leaf(c.name)))
@@ -509,6 +534,10 @@ def _decide(
             continue  # several services read on purpose
         mine = reading[0]
         picked = _picked(snapshot, services, mine, question.lower(), question, used, chosen, beside)
+        if not picked and person is not None:
+            # The calculation's words dropped what the person said (a part of their
+            # question asked apart): their words pick.
+            picked = _picked(snapshot, services, mine, person.lower(), person, (), chosen, beside)
         if picked == [mine] and person is not None:
             # The calculation's words picked it; the person's may not have.
             theirs = _picked(snapshot, services, mine, person.lower(), person, (), chosen, beside)
