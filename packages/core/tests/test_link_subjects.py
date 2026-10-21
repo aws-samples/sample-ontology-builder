@@ -124,7 +124,7 @@ def test_events_join_the_device_table_and_service_devices_join_the_hub_despite_k
     assert ("kdms_devices", "koid") in joins_of(result, "kme_devices", "koid")
 
 
-def test_a_join_published_before_whole_and_inner_safe_is_held_when_a_rule_unconfirms_it():
+def test_a_join_published_before_whole_is_held_when_a_rule_unconfirms_it():
     def join(id_: str, coverage: float, inner_safe: bool = True) -> JoinKnowledge:
         return JoinKnowledge(
             id=id_,
@@ -178,7 +178,35 @@ def test_a_join_published_before_whole_and_inner_safe_is_held_when_a_rule_unconf
     )
     fresh = snapshot([], [pair("devices"), pair("thin"), pair("unsafe")])
     held, report = hold_published_joins(fresh, previous)
-    assert [j.id for j in held.joins] == ["devices"]
-    assert report == {"link.parent_named_elsewhere": ["devices"]}
+    # Not inner-safe (read on part of its child) but whole as read: held too.
+    assert [j.id for j in held.joins] == ["devices", "unsafe"]
+    assert report == {"link.parent_named_elsewhere": ["devices", "unsafe"]}
     assert len(held.unconfirmed_pairs) == 3  # still shown, for a person to approve
     assert hold_published_joins(fresh, None) == (fresh, {})
+
+
+def test_a_log_joins_both_device_tables_one_row_to_one_on_another_key():
+    """A service's devices and the hub of devices, both keyed by id alike and joined one
+    row to one on koid: a log's deviceid joins both, one device's rows, not two subjects
+    to choose between (2026-10-22, v44: both left link.parents_alike)."""
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA tpch")
+    db.execute(
+        f"CREATE TABLE tpch.kdms_devices AS SELECT {guid('i')} AS id, {guid('i + 9000')} AS koid, "
+        f"'model ' || (i % 9) AS model FROM range(1, {DEVICES + 1}) t(i)"
+    )
+    db.execute(
+        f"CREATE TABLE tpch.kfm_devices AS SELECT {guid('i')} AS id, {guid('i + 9000')} AS koid, "
+        "'fota ' || (i % 4) AS fota_group FROM range(1, 401) t(i)"
+    )
+    db.execute(
+        f"CREATE TABLE tpch.kfm_device_logs AS SELECT e AS log_seq, "
+        f"{guid('1 + hash(e) % 400')} AS deviceid, 'state ' || (e % 7) AS state "
+        "FROM range(1, 20001) t(e)"
+    )
+    result = link.discover(linkbench.profiles(db), {}, linkbench.querier(db))
+    assert ("kdms_devices", "koid") in joins_of(result, "kfm_devices", "koid")
+    assert joins_of(result, "kfm_device_logs", "deviceid") == [
+        ("kdms_devices", "id"),
+        ("kfm_devices", "id"),
+    ]

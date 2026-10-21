@@ -646,8 +646,10 @@ def verify_edited(
     )
 
 
-# A join published before at least this share of its child rows found, inner-safe, is
-# held when a re-analysis would leave it unconfirmed.
+# A join published before at least this share of its child rows found is held when a
+# re-analysis would leave it unconfirmed. Inner-safe or not: a share this high not
+# inner-safe was read on a bounded part of its child (link.discover sets it so), and
+# the join keeps its flag, read as an outer join, as when it was published.
 HELD_JOIN_COVERAGE = 0.99
 
 
@@ -655,7 +657,7 @@ def hold_published_joins(
     snapshot: KnowledgeSnapshot, previous: KnowledgeSnapshot | None
 ) -> tuple[KnowledgeSnapshot, dict[str, list[str]]]:
     """A join `previous` published, single-column, covering HELD_JOIN_COVERAGE of its
-    child rows and inner-safe, that this analysis leaves unconfirmed (one of its pairs,
+    child rows, that this analysis leaves unconfirmed (one of its pairs,
     said why) stays published as it was: a rule of the link stage changing is no reason
     to lose it. Its unconfirmed pair stays beside it, its reason saying what the stage
     now thinks, for a person to approve dropping it. Returned with the joins held, by
@@ -678,7 +680,6 @@ def hold_published_joins(
             or signature in have
             or len(join.pairs) != 1
             or join.parent_conditions
-            or not join.inner_safe
             or (join.coverage or 0.0) < HELD_JOIN_COVERAGE
         ):
             continue

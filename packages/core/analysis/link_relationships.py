@@ -295,14 +295,15 @@ def one_parent_per_column(
     one subject stand together: parents whose keys join one another (a device table and
     the snapshots naming its devices; a hub of devices and each service's devices; an
     array's parent and its other arrays, by _parent_id), the root and the tables under
-    it alike. Between parents of unrelated subjects (an order's id held by work orders
-    too), the child's parent is the subject a directed declaration names (a column
-    comment, a structural link: `directed`; a key note pairing peers is no direction),
-    else the one the child is named after (vendor_id of vendor), else one whose key is
-    its table's own row key (_record_id, id) where others' are not, else the one its
-    name agrees with: the others are unconfirmed (PARENT_NAMED_ELSEWHERE). Nothing
-    telling them apart, none is picked (PARENTS_ALIKE: an uploader id held by three user
-    tables)."""
+    it alike, and tables joined one row to one by a confirmed join on any column (a
+    service's devices and the hub, 1:1 on koid). Between parents of unrelated subjects
+    (an order's id held by work orders too), the child's parent is the subject a
+    directed declaration names (a column comment, a structural link: `directed`; a key
+    note pairing peers is no direction), else the one the child is named after
+    (vendor_id of vendor), else one whose key is its table's own row key (_record_id,
+    id) where others' are not, else the one its name agrees with: the others are
+    unconfirmed (PARENT_NAMED_ELSEWHERE). Nothing telling them apart, none is picked
+    (PARENTS_ALIKE: an uploader id held by three user tables)."""
     by = {(c.table_id, c.name): c for c in columns}
     said = {
         (d.child_table, d.parent_table, tuple((p.child, p.parent) for p in d.pairs))
@@ -314,6 +315,13 @@ def one_parent_per_column(
     up: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
     for r in joins:
         up[(r.child_table, r.pairs[0].child)].add((r.parent_table, r.pairs[0].parent))
+
+    # Tables joined one row to one by a confirmed join, on any column: one subject's.
+    twins: dict[str, set[str]] = defaultdict(set)
+    for r in joins:
+        if r.cardinality == "1:1" and not r.parent_conditions and confirmed(r):
+            twins[r.child_table].add(r.parent_table)
+            twins[r.parent_table].add(r.child_table)
 
     def above(node: tuple[str, str]) -> set[tuple[str, str]]:
         reach, todo = {node}, [node]
@@ -363,10 +371,13 @@ def one_parent_per_column(
     for rels in plain.values():
         if len({r.parent_table for r in rels}) < 2:
             continue
-        # The parents in subjects: those referring up to a key in common.
-        subjects: list[tuple[set[tuple[str, str]], list[Relationship]]] = []
+        # The parents in subjects: those referring up to a table in common, a table
+        # standing with those it joins one row to one (a service's devices and the hub of
+        # devices, 1:1 on koid: one device's rows, whichever key the child names).
+        subjects: list[tuple[set[str], list[Relationship]]] = []
         for rel in rels:
-            reach = above(key(rel))
+            reach = {table for table, _ in above(key(rel))}
+            reach |= {twin for table in reach for twin in twins[table]}
             meeting = [s for s in subjects if s[0] & reach]
             merged = (
                 reach.union(*(m[0] for m in meeting)),
