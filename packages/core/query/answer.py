@@ -1835,7 +1835,7 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         said = [empty.text]
         relative = next((n for n in notes if n.code == "period.relative"), None)
         counted = (
-            _to_the_data(question, snapshot, options, empty, relative)
+            _to_the_data(question, snapshot, options, given, empty, relative)
             if to_the_data and relative is not None and empty.code == "period.no_data"
             else None
         )
@@ -1850,32 +1850,62 @@ def _to_the_data(
     question: str,
     snapshot: KnowledgeSnapshot,
     options: dict[str, Any],
+    given: Answer,
     empty: Note,
     relative: Note,
 ) -> Note | None:
-    """The question's relative period counted back from the data's newest day instead of
-    today, said as such: one figure (a row), else nothing."""
+    """The answer's own spec counted once more with its relative period found back from
+    the data's newest day instead of today, said as such: one figure (a row), else
+    nothing. The same spec, compiled and run as it was (no model call: the figure is
+    the one asked, over the days the data holds)."""
     from datetime import timedelta
 
+    from core.query.plan.periods import clock_from, relative_days
+    from core.query.row_policy import certified_sql
+    from core.query.spec import Period, RelativePeriod
+
+    spec, run_sql = given.spec, options.get("run_sql")
+    if given.engine != "queryspec" or spec is None or spec.period is None or run_sql is None:
+        return None
+    asked = relative.params.get("asked")
+    if not isinstance(asked, Note) or not asked.code.startswith("relative."):
+        return None
     newest = date.fromisoformat(str(empty.params["newest"]))
-    again = _answer(question, snapshot, **{**options, "today": newest + timedelta(days=1)})
-    if again.status != "answered" or len(again.rows) != 1:
+    try:
+        kind = RelativePeriod.model_validate(
+            {"relative": asked.code.removeprefix("relative."), **asked.params}
+        )
+        start, end = relative_days(kind, clock_from(kind, newest + timedelta(days=1), question))
+    except Exception:
         return None
-    if any(n.code in _NO_DATA for n in again.notes):
+    shifted = spec.model_copy(
+        update={"period": Period(start=start, end=end, column=spec.period.column)}
+    )
+    compiled = _compiled(snapshot, shifted, question, newest + timedelta(days=1))
+    ready = compiled.ready
+    if ready is None or any(n.code in _NO_DATA for n in ready.notes):
         return None
-    period = next((n for n in again.notes if n.code == "period.relative"), None)
-    if period is None:
+    try:
+        checked = [ready.checked_sql] if ready.checked_sql else []
+        found = run_sql(
+            ready.base_table, certified_sql(snapshot, ready.sql, ready.base_table), *checked
+        )
+        own, _ = ready.rows(found.rows)
+    except Exception:
+        log.exception("answer.data_clock_unread")
+        return None
+    if len(own) != 1:
         return None
     figure = ", ".join(
-        f"{c} {v}" for c, v in zip(again.columns, again.rows[0], strict=False) if v is not None
+        f"{c} {v}" for c, v in zip(given.columns, own[0], strict=False) if v is not None
     )
     if not figure:
         return None
     return note(
         "period.data_clock",
         newest=str(newest),
-        asked=relative.params["asked"],
-        start=str(period.params["start"]),
-        end=str(period.params["end"]),
+        asked=asked,
+        start=str(start),
+        end=str(end),
         figure=figure,
     )
