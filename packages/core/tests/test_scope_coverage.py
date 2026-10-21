@@ -280,3 +280,69 @@ def test_a_join_past_the_publish_s_time_is_skipped_and_said_one_measured_before_
     skipped, reads = measure_scope_coverage(known, [SCOPE], within, 10_000, time_left=lambda: 0.0)
     assert len(sent) == 2 and [r.outcome for r in reads] == [TIME_SPENT, TIME_SPENT]
     assert all(j.scope_coverage == {} for j in skipped.joins)
+
+
+def test_a_resumed_round_reads_within_what_the_rounds_before_it_left():
+    """The publish's budget is one for all its rounds: what the rounds before billed
+    (`done`) is taken off it, not started again each round (review 2026-10-22, F31)."""
+    known = snapshot(
+        join("member", "team", "team"),
+        join("member", "site", "site"),
+        join("member", "region", "region"),
+        terms=[OURS],
+    )
+    billed = []
+
+    class Paused(Exception):
+        """The round's invocation time is spent before its next read (RoundReads)."""
+
+    def pausing_at(second):
+        def within(cap):
+            def query(sql):
+                if len(billed) + 1 == second:
+                    second_read.append(sql)
+                    raise Paused
+                billed.append(100)
+                return QueryResult(["n", "f"], [["10", "5"]], 100)
+
+            return query
+
+        return within
+
+    second_read: list[str] = []
+    done: dict = {}
+    with pytest.raises(Paused):
+        measure_scope_coverage(known, [SCOPE], pausing_at(2), 150, done=done)
+    assert len(done) == 1
+    _, reads = measure_scope_coverage(known, [SCOPE], pausing_at(0), 150, done=done)
+    # One round alone reads two (the second starting with 50 left); so do the two rounds.
+    assert sum(billed) == 200
+    assert [r.outcome for r in reads] == ["measured", "measured", "scope_coverage.over_budget"]
+
+
+def test_a_join_not_measured_this_publish_keeps_the_figure_published_before():
+    """Unmeasured this time (past the budget, the time, a failure), a join that is what it
+    was keeps the figure it was published with; one changed, or measured empty, does not
+    (review 2026-10-22, F12)."""
+    within, _ = engine()
+    before = snapshot(join("member", "team", "team", scope={KEY: 0.0}), terms=[OURS])
+    known = snapshot(join("member", "team", "team", coverage=0.9), terms=[OURS])
+
+    spent, reads = measure_scope_coverage(known, [SCOPE], within, 0, previous=before)
+    assert reads[0].outcome == "scope_coverage.over_budget"
+    assert spent.joins[0].scope_coverage == {KEY: 0.0}
+    late, _ = measure_scope_coverage(
+        known, [SCOPE], within, 10_000, time_left=lambda: 0.0, previous=before
+    )
+    assert late.joins[0].scope_coverage == {KEY: 0.0}
+    # Another join under the same id (its keys changed): nothing carried.
+    other = known.model_copy(
+        update={"joins": [known.joins[0].model_copy(update={"pairs": [("site", "team")]})]}
+    )
+    changed, _ = measure_scope_coverage(other, [SCOPE], within, 0, previous=before)
+    assert changed.joins[0].scope_coverage == {}
+    # Measured this time, empty: the scope holds no row now, no old figure stands for it.
+    nobody = TermRef(table="d.member", column="org", values=["none"])
+    was = snapshot(join("member", "team", "team", scope={scope_key(nobody): 1.0}), terms=[OURS])
+    empty, reads = measure_scope_coverage(known, [nobody], within, 10_000, previous=was)
+    assert reads[0].outcome == "scope_coverage.empty" and empty.joins[0].scope_coverage == {}
