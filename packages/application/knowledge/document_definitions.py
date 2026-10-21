@@ -195,7 +195,11 @@ def _of_no_metric(
     except Exception:
         log.exception("document.definition_unread", extra={"word": definition.word})
         structure = None
-    if structure is None or not structure.mapped or structure.table is None:
+    if (
+        structure is None
+        or not structure.mapped
+        or (structure.table is None and not structure.code_labels)
+    ):
         return definition.model_copy(update={"terms": terms})
     return definition.model_copy(
         update={"terms": terms, "usable": True, "structure": structure.model_dump(mode="json")}

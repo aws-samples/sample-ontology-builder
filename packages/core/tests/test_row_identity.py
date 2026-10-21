@@ -501,9 +501,9 @@ def _named_people():
 def test_a_name_of_one_identifier_is_empty_on_the_others_rows_and_said():
     from test_query_semantics import _ran, loaded
 
-    from core.query.answer import _name_label
     from core.query.plan import answer_rows as plan_rows
     from core.query.plan import compile_plan
+    from core.query.shown_values import label_name as _name_label
     from core.query.spec import Dimension, Measure, QuerySpec
 
     known, rows = _named_people()

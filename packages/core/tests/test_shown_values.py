@@ -1,0 +1,170 @@
+"""How a result's group values are shown: a code column with value labels (a code
+table's, a comment code list's, a document's) has its label beside each code, and a
+group of no value (NULL or empty) is shown as "(값 없음)" and said in the notes, never a
+blank cell; on the QuerySpec path and on a written SQL's result alike. A document's code
+list is attached as the column's value labels, cited, only where nothing else labels it."""
+
+from datetime import date
+
+from test_query import FakeModel
+from test_query_semantics import column, on_duck, snapshot, table
+
+from core.analysis.athena import QueryResult
+from core.knowledge.definition_structure import CodeLabel, StructuredDefinition, within
+from core.knowledge.document_definitions import DocumentDefinition, with_document_labels
+from core.knowledge.model import KnowledgeSnapshot, ValueLabel
+from core.query.answer import answer
+from core.query.shown_values import NO_VALUE, shown
+from core.query.spec import Dimension, Measure, QuerySpec
+
+# Synthetic: a purchase order's state code and its product's category.
+ORDERS = table(
+    "shop.po",
+    [
+        column("po_id", "string", "identifier"),
+        column("state_cd", "string", "code", label="상태코드"),
+        column("category", "string", "attribute", label="카테고리"),
+        column("qty", "double", "measure", label="수량"),
+    ],
+)
+STATES = {"1": "승인 대기", "4": "완료"}
+ROWS = {
+    "shop.po": [
+        ("a", "4", "부품", 2.0),
+        ("b", "4", None, 3.0),
+        ("c", "1", "부품", 5.0),
+        ("d", "1", None, 7.0),
+    ]
+}
+
+
+def labelled(labels: dict[str, str] | None = STATES) -> KnowledgeSnapshot:
+    labels = labels or {}
+    state = column(
+        "state_cd",
+        "string",
+        "code",
+        label="상태코드",
+        value_labels={v: ValueLabel(meaning=m) for v, m in labels.items()},
+    )
+    columns = [state if c.name == "state_cd" else c for c in ORDERS.columns]
+    return snapshot([ORDERS.model_copy(update={"columns": columns})])
+
+
+def asked(data: KnowledgeSnapshot, by: str, label: str):
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="shop.po", aggregation="count", label="건수")],
+        dimensions=[Dimension(table="shop.po", column=by, label=label)],
+    )
+    return answer(
+        f"{label}별 건수",
+        data,
+        client=FakeModel(spec.model_dump(mode="json")),
+        model_id="m",
+        run_sql=on_duck(data, ROWS),
+        today=date(2026, 10, 22),
+    )
+
+
+def test_a_code_with_value_labels_shows_its_label_beside_it():
+    result = asked(labelled(), "state_cd", "상태코드")
+    assert result.status == "answered", result.message
+    assert result.columns == ["상태코드", "상태 이름", "건수"]
+    assert sorted(map(tuple, result.rows)) == [("1", "승인 대기", "2"), ("4", "완료", "2")]
+
+
+def test_a_code_with_no_labels_is_shown_as_it_is():
+    result = asked(snapshot([ORDERS]), "state_cd", "상태코드")
+    assert result.columns == ["상태코드", "건수"]
+
+
+def test_a_group_of_no_value_is_shown_and_said_never_blank():
+    result = asked(snapshot([ORDERS]), "category", "카테고리")
+    assert result.status == "answered", result.message
+    assert sorted(map(tuple, result.rows)) == [(NO_VALUE, "2"), ("부품", "2")]
+    said = [n for n in result.notes if n.code == "group.no_value"]
+    assert len(said) == 1 and said[0].params["column"] == "카테고리"
+    assert not any(n.code == "group.no_value" for n in asked(labelled(), "state_cd", "s").notes)
+
+
+def test_a_written_sqls_groups_are_shown_the_same_way():
+    found = QueryResult(
+        columns=["state", "category", "n"],
+        rows=[["4", None, "3"], ["1", "", "2"], ["4", "부품", "1"]],
+        scanned_bytes=0,
+        types=("varchar", "varchar", "bigint"),
+    )
+    sql = (
+        "SELECT p.state_cd AS state, p.category, count(*) AS n "
+        "FROM shop.po p GROUP BY p.state_cd, p.category"
+    )
+    result, notes = shown(labelled(), sql, found)
+    assert result.columns == ["state", "state 이름", "category", "n"]
+    assert result.types == ("varchar", "varchar", "varchar", "bigint")
+    assert result.rows == [
+        ["4", "완료", NO_VALUE, "3"],
+        ["1", "승인 대기", NO_VALUE, "2"],
+        ["4", "완료", "부품", "1"],
+    ]
+    assert [n.code for n in notes] == ["group.no_value"]
+    # A measure's NULL is no group: left as it is; an ungrouped SELECT is not changed.
+    total = QueryResult(columns=["n"], rows=[[None]], scanned_bytes=0)
+    assert shown(labelled(), "SELECT sum(qty) AS n FROM shop.po", total) == (total, [])
+    some = QueryResult(columns=["category", "n"], rows=[[None, "3"]], scanned_bytes=0)
+    by_place, _ = shown(labelled(), "SELECT category, count(*) FROM shop.po GROUP BY 1", some)
+    assert by_place.rows == [[NO_VALUE, "3"]]
+
+
+def coded(**update) -> DocumentDefinition:
+    structure = StructuredDefinition(
+        mapped=True,
+        code_labels=[
+            CodeLabel(table="shop.po", column="state_cd", value=v, label=m)
+            for v, m in STATES.items()
+        ],
+    )
+    return DocumentDefinition(
+        word="구매 오더 상태",
+        meaning="1=승인 대기, 4=완료",
+        document_id="d1",
+        document_name="구매 업무 매뉴얼.pdf",
+        citations=["document:d1#analysis-1/segment-3"],
+        usable=True,
+        structure=structure.model_dump(mode="json"),
+        **update,
+    )
+
+
+def holding(data: KnowledgeSnapshot, *held: DocumentDefinition) -> KnowledgeSnapshot:
+    data._document_definitions = list(held)
+    return data
+
+
+def test_a_documents_code_list_labels_a_column_nothing_else_labels_and_is_cited():
+    data = with_document_labels(holding(snapshot([ORDERS]), coded()))
+    state = next(c for c in data.table("shop.po").columns if c.name == "state_cd")
+    assert {v: label.meaning for v, label in state.value_labels.items()} == STATES
+    assert data._document_labels == {"shop.po.state_cd": "구매 업무 매뉴얼.pdf"}
+    result = asked(data, "state_cd", "상태코드")
+    assert ("4", "완료", "2") in map(tuple, result.rows)
+    cited = [n for n in result.notes if n.code == "value.document_labels"]
+    assert len(cited) == 1 and cited[0].params["document"] == "구매 업무 매뉴얼.pdf"
+
+
+def test_a_column_labelled_already_keeps_its_own_labels():
+    own = labelled({"1": "대기", "4": "종료"})
+    data = with_document_labels(holding(own, coded()))
+    state = next(c for c in data.table("shop.po").columns if c.name == "state_cd")
+    assert state.value_labels["4"].meaning == "종료" and data._document_labels == {}
+    assert not any(
+        n.code == "value.document_labels" for n in asked(data, "state_cd", "상태코드").notes
+    )
+
+
+def test_a_code_list_on_a_column_the_catalog_has_not_is_not_mapped():
+    found = StructuredDefinition(
+        mapped=True,
+        code_labels=[CodeLabel(table="shop.po", column="status", value="1", label="대기")],
+    )
+    assert not within(snapshot([ORDERS]), ["shop.po"], found).mapped

@@ -414,3 +414,44 @@ def test_a_rule_no_metric_holds_is_the_documents_definition_a_question_is_read_w
     assert "rejected_qty > 0.05 * order_qty" in term.meaning and "자료 기준" in term.meaning
     assert needs_another_path(read, "품질 이슈 공급사")
     assert with_document_terms(data, "활성 공급사는 몇 곳?").terms == []
+
+
+STATUS_TEXT = "구매오더 상태(Status)는 1=승인 대기, 2=승인, 3=반려, 4=완료로 기록한다."
+
+
+def test_a_documents_code_list_is_kept_usable_and_labels_the_column_cited():
+    from core.knowledge.definition_structure import CodeLabel
+    from core.knowledge.document_definitions import still_held, with_document_labels
+
+    codes = {"1": "승인 대기", "2": "승인", "3": "반려", "4": "완료"}
+    # As the model reads it (a real call, 2026-10-22): its table, no aggregation.
+    structure = StructuredDefinition(
+        mapped=True,
+        table=HEADER,
+        code_labels=[
+            CodeLabel(table=HEADER, column="status", value=v, label=m) for v, m in codes.items()
+        ],
+    )
+    comparer = Comparer(structure=lambda *_: structure)
+    artifacts, versions = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
+    publish_version(
+        artifacts, versions, knowledge(), origin="t", applied="automatic", replaces=None
+    )
+    registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
+    ExpansionIntake(registry, "observe", InMemoryIdentifierRepository(), versions).document(
+        document("policy", "01-purchasing-approval-policy.pdf"),
+        read("policy", ("구매오더 상태", STATUS_TEXT)),
+        comparer=comparer,
+    )
+    [held] = pending(registry.records, "p")
+    assert held.usable and held.citations
+    data = knowledge()
+    data._document_definitions = still_held(data, [held])
+    labelled = with_document_labels(data)
+    status = next(c for c in labelled.table(HEADER).columns if c.name == "status")
+    assert {v: label.meaning for v, label in status.value_labels.items()} == codes
+    assert labelled._document_labels == {f"{HEADER}.status": "01-purchasing-approval-policy.pdf"}
+    # A code list is no term a question is read with.
+    from application.questions.conversation_state import with_document_terms
+
+    assert with_document_terms(labelled, "구매오더 상태별 건수").terms == []

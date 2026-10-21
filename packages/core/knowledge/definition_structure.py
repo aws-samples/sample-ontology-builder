@@ -58,6 +58,9 @@ itself says, never as a column's name suggests:
   ("rejected quantity over 5% of the ordered quantity": rejected > 0.05 * ordered).
 - A classification ("an order line is a quality issue when …") is a figure too: the rows
   of the table it classifies (count), under its conditions.
+- code_labels: where the definition lists what a column's codes mean ("상태코드는
+  1=승인 대기, 2=승인"), each code as the catalog writes it and its meaning. A list of
+  codes alone is mapped (no figure: table, no aggregation).
 - related_rows: a requirement that rows of another table exist for it ("at least one
   purchase order in the last 6 months"): that table, its conditions, and within_days
   with the time column it is counted on.
@@ -87,6 +90,15 @@ class ColumnComparison(BaseModel):
     other: str = Field(description="the other column of the same row")
 
 
+class CodeLabel(BaseModel):
+    """What one code of a column means, as the definition says it (1=승인 대기)."""
+
+    table: str = Field(description="database.table")
+    column: str
+    value: str = Field(description="the code as the catalog writes it")
+    label: str = Field(description="what the document says it means, its words")
+
+
 class RelatedRows(BaseModel):
     table: str = Field(description="database.table whose rows must exist")
     conditions: list[DefinedCondition] = []
@@ -106,6 +118,8 @@ class StructuredDefinition(BaseModel):
     # Conditions of a column against another of the same row (a share of it).
     comparisons: list[ColumnComparison] = []
     related_rows: list[RelatedRows] = []
+    # What a column's codes mean, where the definition lists them.
+    code_labels: list[CodeLabel] = []
 
 
 class Comparison(BaseModel):
@@ -282,6 +296,9 @@ def within(
         for column in (c.column, c.other):
             if not has(c.table, column):
                 missing.append(f"{c.table}.{column}")
+    for c in found.code_labels:
+        if not has(c.table, c.column):
+            missing.append(f"{c.table}.{c.column}")
     for r in found.related_rows:
         if not has(r.table, r.time_column):
             missing.append(f"{r.table}.{r.time_column or ''}")

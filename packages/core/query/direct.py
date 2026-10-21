@@ -60,6 +60,7 @@ from core.query.path import PathAnswer, StatedPeriod, types_for
 from core.query.prompt_knowledge import description_shown
 from core.query.read import answer_read
 from core.query.scan_estimate import estimate
+from core.query.shown_values import shown
 from core.query.tooluse import decoded
 from core.query.trim import TRIM_ORDER, Fitted, fit
 from core.sources.catalog import labels_shown
@@ -594,7 +595,7 @@ def answer_directly(
                 raise Unfiltered(required_conditions(snapshot, missed))
             base = next(known[t.lower()] for t in sorted(tables) if t.lower() in known)
             ensure_sql_available(snapshot, sql, snapshot.table(base).source_id)
-            found = run_sql(base, sql)
+            found, values = shown(snapshot, sql, run_sql(base, sql))
         except DataUnavailable as error:
             return PathAnswer(status="not_answerable", message=str(error), tokens=tokens)
         except Unfiltered as error:
@@ -619,6 +620,8 @@ def answer_directly(
                     *([plain(written.reason)] if plain(written.reason) else []),
                     *unkept_rules(snapshot, sql, tables),
                     *texts(covered_said(snapshot, sql)),
+                    # Its groups of no value and the code labels shown beside codes.
+                    *texts(values),
                     *(texts([note("answer.catalog_linked")]) if fitted.linked else []),
                     *(texts([note("answer.catalog_trimmed")]) if fitted.dropped else []),
                 ],

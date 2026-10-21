@@ -267,3 +267,42 @@ def still_held(
                 )
             )
     return kept
+
+
+def with_document_labels(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
+    """The snapshot with the code labels the documents' definitions give (a structure's
+    code_labels) on the columns no code table or comment labels: what an answer shows
+    beside each code, said as the document's (_document_labels: table.column ->
+    document). A column labelled already keeps its own."""
+    from core.knowledge.definition_structure import StructuredDefinition
+    from core.knowledge.model import ValueLabel
+
+    held: list[DocumentDefinition] = snapshot._document_definitions
+    given: dict[tuple[str, str], tuple[str, dict[str, str]]] = {}
+    for d in held:
+        if not d.structure:
+            continue
+        for c in StructuredDefinition.model_validate(d.structure).code_labels:
+            _, labels = given.setdefault(
+                (c.table, c.column), (d.document_name or d.document_id, {})
+            )
+            labels.setdefault(c.value, c.label)
+    if not given:
+        return snapshot
+    tables, said = [], {}
+    for t in snapshot.tables:
+        columns, changed = [], False
+        for col in t.columns:
+            found = given.get((t.id, col.name))
+            if found is not None and not col.value_labels:
+                labels = {v: ValueLabel(meaning=m, display=m) for v, m in found[1].items()}
+                col = col.model_copy(update={"value_labels": labels})
+                said[f"{t.id}.{col.name}"] = found[0]
+                changed = True
+            columns.append(col)
+        tables.append(t.model_copy(update={"columns": columns}) if changed else t)
+    if not said:
+        return snapshot
+    labelled = snapshot.model_copy(update={"tables": tables})
+    labelled._document_labels = said
+    return labelled

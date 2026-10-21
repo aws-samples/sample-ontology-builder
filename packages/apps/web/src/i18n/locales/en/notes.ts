@@ -215,6 +215,13 @@ export default {
     same_day:
       '{{step}}: written as a day only, so a row on the day of the step before counts as after it.',
   },
+  group: {
+    no_value: "Rows with no {{column}} are grouped as '{{shown}}'.",
+  },
+  value: {
+    document_labels:
+      "The names of the {{column}} values are the document '{{document}}' definition (source-based, not approved).",
+  },
   table: {
     picked_by_value:
       "Read {{table}}: the {{column}} value '{{value}}' is in this table only, not in {{others}}.",

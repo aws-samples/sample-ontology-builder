@@ -92,6 +92,13 @@ from core.query.service_choice import (
 )
 from core.query.settle import SenseReading, by_sense, settle
 from core.query.shown_reason import shown_clarification, shown_reason
+from core.query.shown_values import (
+    NO_VALUE,
+    column_labels,
+    document_label_notes,
+    label_name,
+    no_value_notes,
+)
 from core.query.sparql import CONSTRUCT_MISSING, construct_refusal
 from core.query.spec import ROWS_SHOWN, Clarification, QuerySpec
 from core.query.terms import grounded_options
@@ -346,11 +353,6 @@ def _rest_compiled(
         return None
     said = unmet_note(spec, made.figures, made.refusal.params)
     return rest, compiled, replace(reading, spec=rest, read=read), said
-
-
-def _name_label(label: str) -> str:
-    """ "국가코드" -> "국가 이름": the name beside a code names the thing, not the code."""
-    return f"{label.removesuffix('코드').strip() or label} 이름"
 
 
 # At most this many independent questions are answered from one: more are asked back.
@@ -1049,6 +1051,9 @@ def _found(
         cut = "answer.truncated_newest" if compiled.newest_kept else "answer.truncated"
         result.notes.append(note(cut, limit=spec.limit))
     columns, column_types, rendered = _render(spec, compiled, rows, snapshot)
+    result.notes += no_value_notes(columns, rendered) + document_label_notes(
+        snapshot, [(d.label, d.table, d.column) for d in spec.dimensions]
+    )
     found = result.model_copy(
         update={
             "status": "answered",
@@ -1127,7 +1132,8 @@ def _render(
     are added here, text (varchar). The types are none when the SQL's are not
     one for each column it returned."""
     domains = {d.id: d.values for d in snapshot.code_domains}
-    columns, layout = _layout(spec, compiled)
+    columns, layout = _layout(spec, compiled, snapshot)
+    labels = _value_labels(snapshot, spec)
     rendered = []
     for row in rows.rows:
         out: list[str | None] = []
@@ -1135,32 +1141,62 @@ def _render(
         for kind, domain in layout:
             if kind == "code":
                 out.append(domains.get(domain or "", {}).get(out[-1] or "", None))
+            elif kind == "label":
+                out.append(labels.get(domain or "", {}).get(out[-1] or "", None))
             else:
                 out.append(next(values))
         out += list(values)
         rendered.append(out)
+    # A group of no value (NULL or empty) is said as such, never a blank cell.
+    keys = [i for i, (_, tag) in enumerate(layout) if tag == "key"]
+    for out in rendered:
+        for i in keys:
+            if out[i] is None or out[i] == "":
+                out[i] = NO_VALUE
     return columns, _types_of(layout, rows.types, len(columns)), rendered
 
 
-def _layout(spec: QuerySpec, compiled: _Ready) -> tuple[list[str], list[tuple[str, str | None]]]:
+def _value_labels(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, dict[str, str]]:
+    """Each dimension column's value labels by table.column: a code table's, a comment
+    code list's, or a document's."""
+    found = {}
+    for d in spec.dimensions:
+        if labels := column_labels(snapshot, d.table, d.column):
+            found[f"{d.table}.{d.column}"] = labels
+    return found
+
+
+def _layout(
+    spec: QuerySpec, compiled: _Ready, snapshot: KnowledgeSnapshot | None = None
+) -> tuple[list[str], list[tuple[str, str | None]]]:
     """The answer's columns and how each dimension's are read from a row (kind, code
     domain): its value, then which identifier it is and its joined name when the SQL
-    returns them (each a value), a code's name from its list (none); the measures after."""
+    returns them (each a value), a code's name from its list (none), or, of a column with
+    value labels and no other name, its label (none); the measures after."""
     columns: list[str] = []
     layout: list[tuple[str, str | None]] = []
+    labelled = _value_labels(snapshot, spec) if snapshot is not None else {}
     for index, dimension in enumerate(spec.dimensions):
         columns.append(dimension.label)
-        layout.append(("value", None))
+        layout.append(("value", "key"))
         if f"d{index}" in compiled.kind_columns:
             # Which identifier the value is (정의 표 id.per_group).
             columns.append(f"{dimension.label} 식별자")
             layout.append(("value", None))
         if f"d{index}" in compiled.name_columns:
-            columns.append(_name_label(dimension.label))
+            columns.append(label_name(dimension.label))
             layout.append(("value", None))
         if f"d{index}" in compiled.code_columns:
-            columns.append(_name_label(dimension.label))
+            columns.append(label_name(dimension.label))
             layout.append(("code", compiled.code_columns[f"d{index}"]))
+        elif (
+            f"d{index}" not in compiled.name_columns
+            and f"{dimension.table}.{dimension.column}" in labelled
+        ):
+            # A code with labels (a code table's, a comment's, a document's) and no name
+            # joined: its label beside it, read from the knowledge after the SQL.
+            columns.append(label_name(dimension.label))
+            layout.append(("label", f"{dimension.table}.{dimension.column}"))
     columns += [m.label for m in spec.measures]
     if compiled.labels:
         # A query of its own shape (a funnel's steps) names its columns itself.
@@ -1183,11 +1219,14 @@ def _types_of(layout: list[tuple[str, str | None]], told: tuple[str, ...], width
     its own, a code's name varchar (a code list's names are text), the rest (the
     measures, a funnel's columns) theirs in turn. None when the SQL's types are not one
     for each column it returned."""
-    read = sum(kind != "code" for kind, _ in layout)
+    read = sum(kind not in ("code", "label") for kind, _ in layout)
     if not told or len(told) - read != width - len(layout):
         return []
     types = iter(told)
-    return [*("varchar" if kind == "code" else next(types) for kind, _ in layout), *types]
+    return [
+        *("varchar" if kind in ("code", "label") else next(types) for kind, _ in layout),
+        *types,
+    ]
 
 
 def _added(tokens: dict[str, int], more: dict[str, int]) -> dict[str, int]:

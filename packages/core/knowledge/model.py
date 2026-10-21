@@ -729,6 +729,9 @@ class KnowledgeSnapshot(Persisted):
     # (knowledge/document_definitions.DocumentDefinition), as the question's person may
     # read them: asked back (query/definition_choice.py). Never stored or sent.
     _document_definitions: list[Any] = PrivateAttr(default_factory=list)
+    # The columns whose value labels a document gave (with_document_labels): table.column
+    # -> the document. Never stored or sent.
+    _document_labels: dict[str, str] = PrivateAttr(default_factory=dict)
     # Changes people applied (knowledge/edit.py), in order. Each analysis replays them
     # over what it found, so a person's correction outlives the next re-analysis.
     edits: list[dict[str, Any]] = []
