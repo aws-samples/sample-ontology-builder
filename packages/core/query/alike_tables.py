@@ -337,6 +337,9 @@ def _picked(
     belong to); else none. A term picks only through what it refers to, never through
     the words of its meaning; a code value a term or a condition names picks the member
     measured to hold it (`scoped`), after those."""
+    # A term referring to every member (a service's name over its region copies) picks
+    # none of them: the question's words may still.
+    termed = set() if set(ids) <= termed else termed
     one = [
         i
         for i in ids
@@ -638,9 +641,12 @@ def family_choice(
                 _scoped(snapshot, ids, named_values(snapshot, words, original=question or "")),
                 question or "",
             )
-        if not picked and selected is None:
+        if not picked and selected is None and table_id not in partitioned:
             # A value the question names (or its default filter) held by one member only,
-            # known whole or measured (value_probe): that member, said why.
+            # known whole or measured (value_probe): that member, said why. Not of a
+            # family confirmed one population in parts: its members are read combined
+            # with the value's condition (below), the figure whole whichever holds it;
+            # one member read for it would be a part the gate refuses (family_gate).
             held = one_holder(snapshot, ids, refs, question or "", probe)
             if held is not None:
                 picked = [held[0]]

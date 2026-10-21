@@ -18,7 +18,7 @@ from core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from core.documents.evidence import DocumentEvidence
 from core.knowledge.forms import asked_in
 from core.knowledge.identifiers import canonical_tables, on_source, physical_ids
-from core.knowledge.labels import note_names
+from core.knowledge.labels import note_names, table_families
 from core.knowledge.model import KnowledgeSnapshot
 from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
@@ -971,19 +971,34 @@ def _held_by(
 ) -> tuple[list[str], str, str] | None:
     """For a value the question quotes or writes as an id that the spec compares a column
     with: the option tables holding it, measured (one, or none), with the column and the
-    value; None when no such value, or not every option measured, or several hold it."""
+    value; None when no such value, or not every option measured, or several hold it.
+    An option table one of a family (a region's copy) holds it when any member does: the
+    service's rows are all of its members' (alike_tables then picks or combines them)."""
     if probe is None:
         return None
     said = set(literals(question))
     if not said:
         return None
     tables = [r.table for o in asking.options for r in o.refers if r.table]
+    members = {t.id: [m.id for m in f] for f in table_families(snapshot.tables) for t in f}
+
+    def option_holds(table: str, column: str, value: str) -> bool | None:
+        # A table without the column is not measured by it (another service's own
+        # name for its customer column): not known, never "held by none".
+        found = [
+            holds(snapshot, m, column, value, probe)
+            if any(c.name == column for c in snapshot.table(m).columns)
+            else None
+            for m in members.get(table, [table])
+        ]
+        return True if True in found else (None if None in found else False)
+
     for c in [*spec.filters, *(f for m in spec.measures for f in m.filters)]:
         values = c.value if isinstance(c.value, list) else [c.value]
         if c.op not in ("=", "in") or not (set(values) & said):
             continue
         value = next(v for v in values if v in said)
-        held = {t: holds(snapshot, t, c.column, value, probe) for t in dict.fromkeys(tables)}
+        held = {t: option_holds(t, c.column, value) for t in dict.fromkeys(tables)}
         if not held or None in held.values():
             continue
         yes = [t for t, h in held.items() if h]
