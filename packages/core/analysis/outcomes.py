@@ -9,12 +9,14 @@ One column may hold the outcomes of several operations (a device's state: config
 configuration failed, locked, push failed): a rate is the successes over the finished ones
 of one operation, never one operation's success over another's failure. The operation of
 an outcome value is the category its code table puts it in, when the column's outcome
-values fall in more than one category; else the words of its label (of its code, when
-its label says none) left once the outcome words are taken out ("잠금 성공" -> 잠금,
-"PushFailed" -> push). Values sharing a word are of one operation, and an operation is
-one holding a success: failures alone of a word of their own are the reasons one fails
-("잔액 부족 실패", TIMEOUT_ERROR), not another operation. With more than one operation, a
-value of none of them (a reason, a bare "실패") is of one not known, and in none.
+values fall in more than one category; else the words left, once the outcome words are
+taken out, of its screen label, of its meaning when that is a phrase, or of its code
+("잠금 성공" -> 잠금, "PushFailed" -> push): never of a sentence about it, whose other
+words (who reports it, what else it covers) would join it to other operations. Values
+sharing a word are of one operation, and an operation is one holding a success: failures
+alone of a word of their own are the reasons one fails ("잔액 부족 실패", TIMEOUT_ERROR),
+not another operation. With more than one operation, a value of none of them (a reason,
+a bare "실패") is of one not known, and in none.
 
 A column marks outcomes when an operation has values of both kinds: its rate is then the
 successes over the finished ones (success + failure) of that operation, the values that
@@ -157,7 +159,7 @@ def operations(
     else:
         for value in outcomes:
             meaning, display, _ = _texts(labels.get(value))
-            if words := action_words(f"{meaning} {display}") or action_words(value):
+            if words := action_words(_action_text(value, meaning, display)):
                 said[value] = words
     # Values sharing a word are of one operation.
     groups: list[tuple[set[str], list[str]]] = []
@@ -196,16 +198,40 @@ def operations(
     return found, unknown
 
 
+# A meaning naming more actions than this is a sentence about the value (what reports it,
+# what else it covers), not the name of what it is the outcome of.
+_PHRASE_WORDS = 3
+
+
+def _action_text(value: str, meaning: str, display: str) -> str:
+    """The text a value's operation is read from: its screen label, else its meaning when
+    a phrase ("잔액 부족 실패"), else its code. Never a sentence: one meaning "an agent
+    reported configuring or unlocking succeeded" and another "a lock succeeded, kept while
+    an unlock is pushed" share words (agent, lock) and would be one operation (2026-10-22
+    I review, fix 9: a configuration's success rate counting a lock's)."""
+    for text in (display, meaning):
+        words = action_words(text)
+        if words and (text is display or len(words) <= _PHRASE_WORDS):
+            return text
+    return value
+
+
 def _name(value: str, labels: dict[str, object], categories: dict[str, str]) -> str:
-    """An operation's name, as its first value says it: its category, or its label (its
-    code) less the outcome's words."""
+    """An operation's name, as its first value says it: its category, or the text its
+    operation is read from (_action_text) less the outcome's words."""
     if value in categories:
         return categories[value]
     meaning, display, _ = _texts(labels.get(value))
-    text = meaning or display or _spaced(value)
+    text = _action_text(value, meaning, display)
+    if text == value:
+        text = _spaced(value)
     for word in (*_WRITTEN["success"], *_WRITTEN["failure"]):
         text = text.replace(word, " ")
-    return " ".join(w for w in re.split(r"[\W_]+", text) if w and outcome_of(w) is None)
+    return " ".join(
+        w
+        for w in re.split(r"[\W_]+", text)
+        if w and outcome_of(w) is None and w.casefold() not in _NO_OPERATION
+    )
 
 
 def outcome_values(
