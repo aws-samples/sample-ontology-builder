@@ -141,7 +141,9 @@ class ExpansionIntake:
         return candidate
 
     def document(self, document: Document, analysis: DocumentAnalysis) -> list[str]:
-        """One immutable publication observation, not one review case per noun.
+        """One immutable publication observation, not one review case per noun; and
+        the document's definitions as candidates (document_definitions.register): a
+        decision only where one conflicts with the knowledge's.
 
         The source-graph publisher validates and indexes individual evidence. The
         registry retains the publication receipt without duplicating every claim in
@@ -186,7 +188,16 @@ class ExpansionIntake:
             },
             created_at=analysis.created_at,
         )
-        return []
+        # Its definitions: source candidates, and a decision where the data's differ.
+        from application.knowledge.document_definitions import register
+
+        return register(self.registry, document, analysis, self._stored_snapshot(document))
+
+    def _stored_snapshot(self, document: Document):
+        """The active knowledge as stored (its metric ids those questions read); None
+        without one, or without the knowledge repository to read it from."""
+        active = self.knowledge.active(document.project_id) if self.knowledge else None
+        return load_snapshot(self.registry.artifacts, active) if active else None
 
     @observing
     def analysis(self, snapshot, run_id, source_id):

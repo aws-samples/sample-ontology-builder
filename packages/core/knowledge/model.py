@@ -725,6 +725,10 @@ class KnowledgeSnapshot(Persisted):
     # Empty knowledge retains schema 1 so an unused feature does not raise the rollback floor.
     source_context: dict[str, str] = {}
     _source_context: dict[str, Any] | None = PrivateAttr(default=None)
+    # Documents' definitions of words the data defines otherwise, not yet decided
+    # (knowledge/document_definitions.DocumentDefinition), as the question's person may
+    # read them: asked back (query/definition_choice.py). Never stored or sent.
+    _document_definitions: list[Any] = PrivateAttr(default_factory=list)
     # Changes people applied (knowledge/edit.py), in order. Each analysis replays them
     # over what it found, so a person's correction outlives the next re-analysis.
     edits: list[dict[str, Any]] = []

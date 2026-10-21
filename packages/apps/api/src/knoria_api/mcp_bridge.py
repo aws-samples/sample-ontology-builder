@@ -23,6 +23,7 @@ from knoria_api import (
     document_collections,
     documents,
     knowledge,
+    knowledge_decisions,
     project_graph,
     projects,
     question_progress,
@@ -36,6 +37,7 @@ ENDPOINTS = (
     projects.list_projects,
     knowledge.knowledge_pages,
     knowledge.list_versions,
+    knowledge_decisions.pending_definitions,
     project_graph.graph,
     source_context.effective,
     documents.list_documents,
@@ -80,6 +82,7 @@ def private_api(
     for router in (
         projects.router,
         knowledge.router,
+        knowledge_decisions.router,
         project_graph.router,
         source_context.router,
         documents.router,

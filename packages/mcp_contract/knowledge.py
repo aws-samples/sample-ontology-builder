@@ -26,6 +26,35 @@ async def snapshot(
     }
 
 
+# What the model is told of an undecided definition (list_metrics' pending_definitions).
+UNDECIDED = (
+    "A document defines these words otherwise than the listed metrics, and the project has "
+    "not decided which definition applies. Do not choose one: pass a calculation to ask, "
+    "which asks the person which definition to use; when explaining, give both with the "
+    "document's citation."
+)
+
+
+async def pending_definitions(api: Api, project_id: str, query: str) -> list[dict[str, Any]]:
+    """The undecided document definitions whose word or meaning says `query`; none for a
+    reader the API does not show them to (not a whole-data member)."""
+    try:
+        body = await api.get(
+            project_path(project_id) + "/knowledge/decisions/definitions",
+            params={"query": query.strip()} if query.strip() else None,
+        )
+    except ToolError:
+        # An auxiliary read: the metrics are listed without it (refused, or unreachable).
+        return []
+    return [
+        {
+            key: item.get(key)
+            for key in ("word", "meaning", "document_id", "document_name", "citations", "metrics")
+        }
+        for item in body.get("items", [])[:20]
+    ]
+
+
 async def source_context(
     api: Api, project_id: str, version: int | None, offset: int, limit: int
 ) -> dict[str, Any]:
@@ -107,9 +136,17 @@ async def metrics(
             [term.get("term", ""), term.get("meaning", ""), *term.get("synonyms", [])]
         ).casefold()
     ]
+    undecided = await pending_definitions(api, project_id, query) if version is None else []
     return bounded(
         {
             **selected,
+            # Documents' definitions of these words the metrics define otherwise, not
+            # decided yet: shown so the model neither picks one nor reads them as approved.
+            **(
+                {"pending_definitions": undecided, "pending_definitions_rule": UNDECIDED}
+                if undecided
+                else {}
+            ),
             "metrics": [
                 metric_view(m, labels.get(m.get("table", ""), ""))
                 for m in values[offset : offset + limit]

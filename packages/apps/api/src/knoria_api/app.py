@@ -75,6 +75,8 @@ from application.documents.document_store import InMemoryDocumentFiles, InMemory
 from application.documents.document_vectors import InMemoryDocumentVectors, VectorIndex
 from application.knowledge.change_store import InMemoryChangeRepository, ReviewUnavailable
 from application.knowledge.chat_store import InMemoryChatRepository
+from application.knowledge.document_definitions import pending as pending_definitions
+from application.knowledge.document_definitions import usable_documents
 from application.knowledge.evaluation_import_service import Registration
 from application.knowledge.evaluation_import_store import InMemoryImportRepository
 from application.knowledge.evaluation_store import InMemoryEvaluationRepository
@@ -457,6 +459,11 @@ def create_app(
             )
     runner.scopes = app.state.projects.scope_of
     runner.verified = app.state.verified
+    runner.definitions = lambda project_id: pending_definitions(
+        app.state.expansion_records,
+        project_id,
+        usable=usable_documents(app.state.documents, app.state.expansion_records),
+    )
     # The API learns a confirmed term itself; questions are answered in the worker.
     app.state.question_runner = runner
     app.state.table_samples = (

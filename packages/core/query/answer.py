@@ -33,6 +33,7 @@ from core.query.default_filter import (
     unapplied_notes,
     with_default_filters,
 )
+from core.query.definition_choice import definition_choice
 from core.query.definition_notes import definition_notes
 from core.query.engines import Authored, ModelSpecEngine, SpecEngine, SpecRequest
 from core.query.evaluate import NotReadOnly, read_only_tables
@@ -813,6 +814,9 @@ def _what_it_asks(
     if asking is None:
         # Of the metrics one word names apart, the one the question means (metric_choice).
         spec, asking = metric_choice(snapshot, spec, question)
+    if asking is None:
+        # A document's definition of its word, undecided against the data's (definition_choice).
+        asking = definition_choice(snapshot, spec, question)
     result.spec = spec
     if asking is not None:
         options = grounded_options(asking, snapshot)

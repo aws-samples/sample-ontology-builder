@@ -67,6 +67,8 @@ def serve(questions):
             return httpx.Response(200, json=page("knowledge", encoded(whole), 0, ""))
         if path == "/projects":
             return httpx.Response(403, json={"detail": "이 작업을 할 권한이 없습니다."})
+        if path == "/projects/p1/knowledge/decisions/definitions":
+            return httpx.Response(200, json={"items": [], "total": 0})
         if request.method == "POST":
             return httpx.Response(202, json={"id": "q1", "status": "running"})
         return httpx.Response(200, json=questions.pop(0))

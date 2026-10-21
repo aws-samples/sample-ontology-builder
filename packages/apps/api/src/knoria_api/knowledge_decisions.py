@@ -7,6 +7,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from application.knowledge.document_definitions import card_view, pending, usable_documents
 from application.knowledge.expansion_basis import canonical_snapshot
 from application.knowledge.expansion_store import Row
 from application.knowledge.knowledge_store import KnowledgeVersion, load_snapshot
@@ -54,6 +55,8 @@ def all_decisions(
                 return None
             if set(need["affected"]) & represented:
                 return None
+            # A document's definition against the data's: both, cited (additive).
+            definitions = card_view(snapshot, row.data)
             return {
                 "id": case_id,
                 "title": need["question"],
@@ -66,6 +69,7 @@ def all_decisions(
                     [row.data["decision_key"], case.revision, case.current_decision]
                 ),
                 "state": "deferred" if case.state == "deferred" else "open",
+                **({"definitions": definitions} if definitions else {}),
             }
 
         with ThreadPoolExecutor(max_workers=8) as pool:
@@ -197,3 +201,30 @@ def decision_state(
         {key: data, history: data},
     )
     return data
+
+
+@router.get("/definitions")
+def pending_definitions(
+    project_id: str,
+    request: Request,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    query: str = Query("", max_length=200),
+) -> dict[str, Any]:
+    """Documents' definitions of words the data defines otherwise, not decided yet: a
+    question saying one is asked which it means (query/definition_choice.py). `query`:
+    those whose word or meaning says it."""
+    require_whole_data(projects, project_id, principal.sub)
+    state = request.app.state
+    records = getattr(state, "expansion_records", None)
+    if records is None:
+        # A surface without the registry (the remote MCP backend): none it can read.
+        return {"items": [], "total": 0}
+    found = pending(records, project_id, usable=usable_documents(state.documents, records))
+    words = query.strip().casefold()
+    items = [
+        d.model_dump(exclude={"candidate_id"})
+        for d in found
+        if not words or words in f"{d.word} {d.meaning}".casefold()
+    ]
+    return {"items": items[:50], "total": len(items)}

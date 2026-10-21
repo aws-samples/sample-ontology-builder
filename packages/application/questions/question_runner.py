@@ -50,6 +50,7 @@ from application.questions.verified_store import (
     VerifiedRepository,
     similar,
 )
+from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.edit import TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.knowledge.sql import row_rules
@@ -149,6 +150,10 @@ class QuestionRunner(TermLearning, NewestData):
     # The knowledge version questions are read with; None: the active one. Another is
     # an operator's (a candidate evaluated before it is promoted): see `at`.
     version: int | None = None
+    # The documents' definitions of words the data defines otherwise, undecided
+    # (application/knowledge/document_definitions.pending): a whole-data reader's
+    # question saying one is asked which it means. None here: none read.
+    definitions: Callable[[str], list[DocumentDefinition]] | None = None
     # Whether its runs are said in the operational metrics (each answer's cost and time,
     # cost_metrics and answer_metrics); off: its owner says them (a private evaluation
     # counts every model call of an answer and says it once, as evaluation).
@@ -700,11 +705,23 @@ class QuestionRunner(TermLearning, NewestData):
             ]
             if taught:
                 snapshot = apply_changes(snapshot, taught)
+        if self.definitions is not None and within == EVERYTHING:
+            snapshot._document_definitions = self._definitions(project_id)
         if snapshot.source_context:
             snapshot._source_context = runtime_view(
                 snapshot, load_revisions(self.artifacts, snapshot), whole=within == EVERYTHING
             )
         return snapshot
+
+    def _definitions(self, project_id: str) -> list[DocumentDefinition]:
+        """The pending definitions; none when they cannot be read (the question is
+        answered as it was before them, and the miss is logged)."""
+        assert self.definitions is not None
+        try:
+            return self.definitions(project_id)
+        except Exception:
+            log.exception("question.document_definitions_unread project=%s", project_id)
+            return []
 
     def measure(self, project_id: str, user: str, request: MeasureInput) -> Check:
         """A steward's measurement over the knowledge its person sees."""
