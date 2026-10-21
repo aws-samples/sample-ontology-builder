@@ -12,6 +12,8 @@ test_trino_conformance.py):
   and longer, date_diff answers as Trino does.
 - An integer cast of a computed number rounds half away from zero: DuckDB's cast rounds
   half to even, its ROUND away from zero.
+- SEQUENCE holds at most 10,000 entries on Trino (INVALID_FUNCTION_ARGUMENT past it);
+  DuckDB's GENERATE_SERIES has no such bound: past it, the query fails here too.
 - APPROX_PERCENTILE on the few values a test holds is the value at rank floor(p * n) of
   the sorted values (what Athena answers on them); DuckDB's approx_quantile interpolates.
 
@@ -25,6 +27,7 @@ the conformance set too, so that reaching one fails a test, not an answer.
 import sqlglot
 from sqlglot import exp
 
+SEQUENCE_MOST = 10_000  # Trino's (lower_calendar.SEQUENCE_MOST)
 _COMPLETE_UNITS = {"DAY", "HOUR", "MINUTE", "SECOND"}
 _COMPUTED = (exp.AggFunc, exp.Binary, exp.Case, exp.If, exp.Paren, exp.Neg)
 
@@ -49,6 +52,13 @@ def _rewrite(node: exp.Expression) -> exp.Expression:
         and not isinstance(node.this, exp.Count)
     ):
         return exp.Cast(this=exp.Round(this=node.this), to=node.to)
+    if isinstance(node, exp.GenerateSeries):
+        series = node.sql("duckdb")
+        return sqlglot.parse_one(
+            f"CASE WHEN len({series}) > {SEQUENCE_MOST} THEN error('result of sequence "
+            f"function must not have more than {SEQUENCE_MOST} entries') ELSE {series} END",
+            read="duckdb",
+        )
     if isinstance(node, exp.ApproxQuantile):
         value, quantile = node.this.sql("duckdb"), node.args["quantile"].sql("duckdb")
         # The value at 0-based rank floor(p * n), never past the last.

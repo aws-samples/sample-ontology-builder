@@ -3,6 +3,7 @@ figures aligned on it (D9), the groups only a lookback's buckets hold (LOOKBACK_
 buckets a snapshot was taken in, and whether the data covers a bucket (§2.3).
 """
 
+from datetime import date
 from typing import Any
 
 from sqlglot import exp
@@ -20,7 +21,7 @@ from core.query.plan.lower_relations import (
 )
 from core.query.plan.lower_values import _day_literal, as_day, bucket, in_period
 from core.query.plan.nodes import Coverage, SpineFigure, TimeSpine
-from core.query.plan.periods import bucket_start
+from core.query.plan.periods import bucket_start, shifted_bucket
 from core.query.snapshot_taken import held_days, taken_counts, taken_flag
 from core.sqltree import aliased, all_of, any_of, cast, fragment, number, string, subquery
 from core.sqltree import column as col
@@ -34,8 +35,63 @@ _STEPS = {
 }
 
 
+# The most entries one Trino sequence() holds: past it the query fails
+# (INVALID_FUNCTION_ARGUMENT: result of sequence function must not have more than 10000
+# entries; 2026-10-20, five definition pairs of tables whose rows' dates span decades).
+SEQUENCE_MOST = 10_000
+
+
 def _sequence(spine: TimeSpine, low: exp.Expr, high: exp.Expr) -> exp.Expr:
-    return fragment(f"sequence(:lo, :hi, {_STEPS[spine.grain]})", lo=low, hi=high)
+    """Every bucket of the grain from `low` to `high`, however many: in runs of at most
+    SEQUENCE_MOST, one after another. Between two days known when compiled, one sequence
+    while it fits, else the runs written out; between two the rows say, the runs counted
+    by the query (a sequence of runs, each its own sequence, flattened)."""
+    step = _STEPS[spine.grain]
+    lo, hi = _known_day(low), _known_day(high)
+    if lo is not None and hi is not None:
+        starts = [lo]
+        while (after := _after(starts[-1], spine.grain, SEQUENCE_MOST)) <= hi:
+            starts.append(after)
+        runs = [
+            fragment(
+                f"sequence(:lo, :hi, {step})",
+                lo=_day_literal(a),
+                hi=_day_literal(min(hi, _after(a, spine.grain, SEQUENCE_MOST - 1))),
+            )
+            for a in starts
+        ]
+        return runs[0] if len(runs) == 1 else exp.Anonymous(this="concat", expressions=runs)
+    unit = string("day" if spine.grain == "week" else spine.grain)
+    span = number(SEQUENCE_MOST * 7 if spine.grain == "week" else SEQUENCE_MOST)
+    return fragment(
+        "flatten(transform("
+        "sequence(0, CAST(floor(date_diff(:u, :lo, :hi) / CAST(:n AS DOUBLE)) AS BIGINT)), "
+        f"k -> sequence(date_add(:u, k * :n, :lo), "
+        f"least(:hi, date_add(:u, k * :n + :n - :w, :lo)), {step})))",
+        u=unit,
+        lo=low,
+        hi=high,
+        n=span,
+        w=number(7 if spine.grain == "week" else 1),
+    )
+
+
+def _after(day: date, grain: str, n: int) -> date:
+    """The bucket `n` after `day`'s, held at the last day a date holds."""
+    try:
+        return shifted_bucket(day, grain, n)
+    except OverflowError, ValueError:
+        return date.max
+
+
+def _known_day(node: exp.Expr) -> date | None:
+    """The day a DATE literal (_day_literal) names; None for anything else."""
+    if isinstance(node, exp.Cast) and isinstance(node.this, exp.Literal) and node.this.is_string:
+        try:
+            return date.fromisoformat(node.this.name)
+        except ValueError:
+            return None
+    return None
 
 
 def _calendar(ctx: _Lowering, spine: TimeSpine) -> exp.Query:
