@@ -142,20 +142,28 @@ def _named(
     qualifier: str | None, name: str, profiles: Sequence[TableProfile], home: str
 ) -> TableProfile | None:
     """The one profiled table a comment's (qualifier, table) names, however the warehouse
-    writes it: the same name as CamelCase or snake_case (Vendor, vendor), the schema's
-    name before it (Purchasing.Vendor: purchasing_vendor), or, failing both, the only
-    table ending in it (purchasing_vendor for Vendor). A qualifier that is a database
-    picks among the databases; `home`, the commented table's, comes first. None: no
-    table, or two alike."""
+    writes it. A qualifier said is matched first, whole: a database of that name
+    holding the table, or the schema's name before the table's (Purchasing.Vendor:
+    purchasing_vendor, over a vendor table beside it). Then the table's name alone,
+    CamelCase or snake_case (Vendor, vendor); failing that, the only table ending in it
+    (purchasing_vendor for Vendor). `home`, the commented table's database, comes first
+    within each. None: no table, or two alike."""
     wanted = _norm(name)
+    said = _norm(qualifier) if qualifier else ""
     tiers = [
+        [
+            p
+            for p in profiles
+            if said
+            and (
+                (_norm(p.database) == said and _norm(p.table) == wanted)
+                or _norm(p.table) == said + wanted
+            )
+        ],
         [p for p in profiles if _norm(p.table) == wanted],
-        [p for p in profiles if qualifier and _norm(p.table) == _norm(qualifier) + wanted],
         [p for p in profiles if p.table.lower().endswith(f"_{_snake(name)}")],
     ]
     for tier in tiers:
-        if qualifier and any(_norm(p.database) == _norm(qualifier) for p in tier):
-            tier = [p for p in tier if _norm(p.database) == _norm(qualifier)]
         tier = [p for p in tier if p.database == home] or tier
         if tier:
             return tier[0] if len(tier) == 1 else None
