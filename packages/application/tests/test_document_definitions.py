@@ -237,3 +237,28 @@ def test_a_document_only_project_registers_source_candidates_and_no_card():
     assert set(classes(registry).values()) == {"source"}
     assert [r for r in registry.records.page(PROJECT, CONTEXT)[0]] == []
     assert pending(registry.records, PROJECT) == []
+
+
+def test_the_same_word_of_another_subject_makes_no_card(intake):
+    from core.documents.model import DocumentEntity
+
+    text = "A marketplace seller who listed an item this month"
+    guide = analysis("doc-market", ("definition", "Active vendor", text)).model_copy(
+        update={
+            "entities": [
+                DocumentEntity(
+                    id="e1",
+                    name="marketplace seller",
+                    concept="seller",
+                    mentions=[Evidence(segment=0, quote=text, start=0, end=len(text))],
+                )
+            ]
+        }
+    )
+    guide.statements[0].entities = ["e1"]
+    [id] = intake.document(document("doc-market", "Marketplace guide.pdf"), guide)
+    registry = intake.registry
+    assert classes(registry) == {"active vendor": "source"}
+    assert registry.records.page(PROJECT, CONTEXT)[0] == []
+    assert pending(registry.records, PROJECT) == []
+    assert registry.candidate(PROJECT, id).status == "open"  # kept as source knowledge

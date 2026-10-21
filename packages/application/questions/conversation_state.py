@@ -1,9 +1,18 @@
 """What a question's conversation holds for it: the turns before it, said
-as the model reads them, and the members of a family the person already chose.
+as the model reads them, the members of a family the person already chose, and the
+definitions they picked of a word a document defines otherwise than the data.
 """
 
+import logging
+
 from application.questions.question_store import Question
+from core.knowledge.edit import EditError, TermAdd, apply_changes
+from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.semantics import _norm
 from core.query.alike_tables import EACH
+from core.query.terms import term_from_option
+
+log = logging.getLogger(__name__)
 
 
 def history_of(turns: list[Question], question: Question) -> list[dict[str, str]]:
@@ -74,3 +83,53 @@ def _summary(question: Question) -> str:
         *([f"가정: {spec.reason}"] if spec.reason else []),
     ]
     return " / ".join(parts)
+
+
+def defined_in_conversation(
+    turns: list[Question], question: Question, snapshot: KnowledgeSnapshot
+) -> KnowledgeSnapshot:
+    """The snapshot with the definitions the person picked earlier in this conversation,
+    answering which of a document's and the data's definitions a word means (a choice
+    asked back of a word a pending document definition holds: definition_choice), read
+    as terms (terms.term_from_option): the conversation's choice, never knowledge. A
+    pick kept for everyone waits as a change for review (question_terms.proposed), and
+    the project's default is the one its decision card settles."""
+    held = getattr(snapshot, "_document_definitions", None)
+    if not held:
+        return snapshot
+    words = {_norm(d.word) for d in held}
+    defined = {_norm(w) for t in snapshot.terms for w in [t.term, *t.synonyms] if w.strip()}
+    asked = {q.id: q for q in turns}
+    taught: list[TermAdd] = []
+    for q in sorted(turns, key=lambda t: t.asked_at):
+        reply = q.term_answer
+        if q.id == question.id or q.asked_at > question.asked_at:
+            continue
+        if reply is None or reply.option is None:
+            continue
+        before = asked.get(reply.question_id)
+        clarification = before.answer.clarification if before and before.answer else None
+        if clarification is None or clarification.kind != "choice":
+            continue
+        word = _norm(clarification.term)
+        if word not in words or word in defined:
+            continue
+        if not 0 <= reply.option < len(clarification.options):
+            continue
+        term = term_from_option(
+            clarification,
+            clarification.options[reply.option],
+            source=f"conversation:{q.conversation_id}",
+            added_by=q.asked_by,
+        )
+        taught.append(TermAdd(term=term))
+        defined.add(word)
+    if not taught:
+        return snapshot
+    try:
+        kept = apply_changes(snapshot, taught)
+    except EditError:
+        log.exception("question.conversation_definition_unapplied question=%s", question.id)
+        return snapshot
+    kept._document_definitions = held
+    return kept

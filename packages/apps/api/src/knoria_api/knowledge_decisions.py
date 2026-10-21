@@ -7,12 +7,18 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from application.knowledge.document_definitions import card_view, pending, usable_documents
+from application.knowledge.document_definitions import (
+    card_view,
+    decided_by_term,
+    pending,
+    usable_documents,
+)
 from application.knowledge.expansion_basis import canonical_snapshot
 from application.knowledge.expansion_store import Row
 from application.knowledge.knowledge_store import KnowledgeVersion, load_snapshot
 from application.knowledge.registration_review import case_view
 from application.projects.access import Role, require_whole_data
+from core.knowledge.document_definitions import terms_named
 from core.knowledge.proposal_identity import fingerprint
 from core.knowledge.registration import snapshot_decisions
 from knoria_api.auth import CurrentPrincipal
@@ -55,7 +61,10 @@ def all_decisions(
                 return None
             if set(need["affected"]) & represented:
                 return None
-            # A document's definition against the data's: both, cited (additive).
+            # A document's definition against the data's: both, cited (additive); settled
+            # once a term of its word is kept for everyone (the knowledge-edit flow).
+            if decided_by_term(snapshot, row.data):
+                return None
             definitions = card_view(snapshot, row.data)
             return {
                 "id": case_id,
@@ -221,10 +230,14 @@ def pending_definitions(
         # A surface without the registry (the remote MCP backend): none it can read.
         return {"items": [], "total": 0}
     found = pending(records, project_id, usable=usable_documents(state.documents, records))
+    active = state.knowledge.active(project_id) if found else None
+    snapshot = load_snapshot(state.artifacts, active) if active else None
     words = query.strip().casefold()
     items = [
         d.model_dump(exclude={"candidate_id"})
         for d in found
-        if not words or words in f"{d.word} {d.meaning}".casefold()
+        # A word a term kept for everyone defines is decided (decided_by_term).
+        if not (snapshot and not d.terms and terms_named(snapshot, d.word))
+        and (not words or words in f"{d.word} {d.meaning}".casefold())
     ]
     return {"items": items[:50], "total": len(items)}

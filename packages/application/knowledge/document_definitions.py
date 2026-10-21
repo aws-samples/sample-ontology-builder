@@ -25,7 +25,7 @@ from application.knowledge.expansion_models import Candidate, ReviewCase
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import ExpansionConflict, ExpansionRepository
 from core.documents.model import Document, DocumentAnalysis
-from core.knowledge.document_definitions import DocumentDefinition, conflicts
+from core.knowledge.document_definitions import DocumentDefinition, conflicts, terms_named
 from core.knowledge.edit import TermAdd
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.knowledge.proposal_identity import fingerprint, prose, source_family, word
@@ -49,6 +49,7 @@ def definitions_of(document: Document, analysis: DocumentAnalysis) -> list[Docum
     """The document's distinct definitions (word and meaning), each with every place it
     is said, in the order the analysis first states them."""
     found: dict[tuple[str, str], DocumentDefinition] = {}
+    entities = {e.id: e for e in analysis.entities}
     for s in analysis.statements:
         if s.kind not in {"definition", "metric"} or not s.term.strip() or not s.text.strip():
             continue
@@ -63,6 +64,9 @@ def definitions_of(document: Document, analysis: DocumentAnalysis) -> list[Docum
                 document_id=document.id,
                 document_name=document.name,
             )
+        for concept in (entities[e].concept for e in s.entities if e in entities):
+            if concept not in held.concepts:
+                held.concepts.append(concept)
         cited = f"document:{document.id}#analysis-{analysis.version}/segment-{s.evidence.segment}"
         if cited not in held.citations:
             held.citations.append(cited)
@@ -201,7 +205,9 @@ def register(
         found = found[:MOST_DEFINITIONS]
     ids = []
     for definition in found:
-        metrics, terms = conflicts(current, definition.word, definition.meaning)
+        metrics, terms = conflicts(
+            current, definition.word, definition.meaning, definition.concepts
+        )
         change = TermAdd(
             term=TermKnowledge(
                 term=definition.word,
@@ -319,3 +325,13 @@ def card_view(snapshot: KnowledgeSnapshot | None, context: dict[str, Any]) -> di
             if i in metrics
         ],
     }
+
+
+def decided_by_term(snapshot: KnowledgeSnapshot | None, context: dict[str, Any]) -> bool:
+    """Whether a card was settled through the knowledge edits: a term of its word, kept
+    for everyone (a conversation's pick applied, or a person's edit), now defines it. A
+    card that held a term against the document from the start is not settled by it."""
+    held = _held(context)
+    if snapshot is None or not held or any(d.terms for d in held):
+        return False
+    return bool(terms_named(snapshot, held[0].word))
