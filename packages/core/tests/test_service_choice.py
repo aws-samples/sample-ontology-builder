@@ -372,3 +372,70 @@ def test_a_field_another_schema_names_another_way_is_the_same_by_its_name_s_stem
     assert _carries(known, "dw.delta_devices", col, "dw.echo_devices")
     assert not _carries(known, "dw.delta_devices", col, "dw.foxtrot_devices")  # too short
     assert not _carries(known, "dw.delta_devices", col, "dw.golf_devices")  # another type
+
+
+def _registry_and_services() -> KnowledgeSnapshot:
+    """A registry of every service's devices (its own group) beside each service's device
+    list, whose columns another schema names and labels its own way (live, 2026-10-22:
+    the asked service was missing from the options)."""
+
+    def table(name: str, label: str, cols: list[tuple[str, str]]) -> TableKnowledge:
+        return TableKnowledge(
+            id=f"dw.{name}", source_id="s", database="dw", name=name, role="dimension",
+            label=label,
+            columns=[
+                ColumnKnowledge(name="id", type="string", role="identifier"),
+                *(ColumnKnowledge(name=n, type="string", role="attribute", label=lab)
+                  for n, lab in cols),
+            ],
+        )  # fmt: skip
+
+    registry = table(
+        "hub_devices", "기기 등록 현황", [("customerid", "고객사 ID"), ("modelname", "모델명")]
+    )
+    echo = table(
+        "efm_devices", "EFM 단말",
+        [
+            ("customerinformation_customerid", "소유 고객사 ID"),
+            ("deviceinformation_model", "단말 모델명"),
+        ],
+    )  # fmt: skip
+    kilo = table(
+        "kilo_devices", "KILO 단말 현황", [("customerid", "고객사 ID"), ("model", "모델명")]
+    )
+    tables = [registry, echo, kilo]
+    return KnowledgeSnapshot(
+        project_id="p", version=1, created_at=datetime.now(UTC), analysis_runs=[],
+        tables=tables, joins=[], code_domains=[], metrics=[],
+        concepts=[
+            Concept(
+                name="device", label="단말",
+                bindings=[
+                    ConceptBinding(table=t.id, columns=["id"], identity=True) for t in tables
+                ],
+            )
+        ],
+        terms=[
+            service("hub", "dw.hub_devices"),
+            service("echo", "dw.efm_devices").model_copy(
+                update={"term": "KE", "synonyms": ["E-SYNC"]}
+            ),
+            service("kilo", "dw.kilo_devices").model_copy(update={"term": "kilo-be"}),
+        ],
+    )  # fmt: skip
+
+
+def test_services_named_as_people_say_them_and_every_service_holding_the_data_offered():
+    known = _registry_and_services()
+    read = {"dw.hub_devices": {"customerid", "modelname"}}
+    question = "customerId-0001 고객의 단말이 가장 많은 모델 상위 5개"
+    asked, _ = service_gate(known, question, {"dw.hub_devices"}, columns=read)
+    # The registry read is an option, and so is every service holding customer and model.
+    assert asked is not None and [o.label for o in asked.options] == ["Hub", "KE", "kilo-be"]
+    # Named by the service term with a particle, a synonym, or its label's own word.
+    for said in ("KE의 단말 모델 상위 5개", "E-SYNC 단말 모델 상위 5개"):
+        assert service_gate(known, said, {"dw.efm_devices"}, columns={}) == (None, None), said
+    assert service_gate(known, "KILO 단말 모델 상위 5개", {"dw.kilo_devices"}) == (None, None)
+    # A word only starting with the name names nothing.
+    asked, _ = service_gate(known, "KEY 단말 모델 상위 5개", {"dw.efm_devices"})
+    assert asked is not None

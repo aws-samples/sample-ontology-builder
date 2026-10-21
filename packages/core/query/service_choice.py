@@ -43,7 +43,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
-from core.knowledge.labels import note_names
+from core.knowledge.labels import name_words, note_names
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, TermRef
 from core.query.alike_tables import EACH, _each_spec, _mentioned, _read
 from core.query.notes import Note, note
@@ -193,13 +193,29 @@ def _services(
             if w.strip()
         ]
         words += [snapshot.table(t).name for t in tables]
+        # A Latin word of its tables' labels no other service's twin label has ("JAI" of
+        # "JAI 단말 현황").
+        others = {w for o in every - set(tables) for w in name_words(snapshot.table(o).label)}
+        words += [
+            w
+            for t in tables
+            for w in name_words(snapshot.table(t).label)
+            if len(w) > 1 and re.search(r"[a-z]", w) and w not in others
+        ]
         found.append(Service(name, tuple(dict.fromkeys(words)), frozenset(tables)))
     return found
 
 
 def _named(service: Service, words: str, original: str) -> bool:
-    """Whether the words name the service: a term grouping it, a synonym, a table's name."""
-    return any(_mentioned(w.lower(), words, original) for w in service.words)
+    """Whether the words name the service: a term grouping it, a synonym, a table's name or
+    a label's word of its own, as a whole word ("KE의" names KE, "KEY" does not)."""
+    return any(_word_said(w.lower(), words, original) for w in service.words)
+
+
+def _word_said(word: str, words: str, original: str) -> bool:
+    if len(word) == 2 and word.isascii():
+        return _mentioned(word, words, original)  # an abbreviation or an English word
+    return re.search(rf"(?<![a-z0-9_]){re.escape(word)}(?![a-z0-9_])", words) is not None
 
 
 def _picked(
@@ -317,6 +333,15 @@ def _carries(snapshot: KnowledgeSnapshot, source: str, column: str, target: str)
         return False
     if wanted.label and any(c.label and _plain(c.label) == _plain(wanted.label) for c in theirs):
         return True
+    # A label said with more words beside it ("모델명", "단말 모델명").
+    said = set(name_words(wanted.label))
+    if said and any(
+        c.type == wanted.type
+        and (other := set(name_words(c.label)))
+        and (said <= other or other <= said)
+        for c in theirs
+    ):
+        return True
     bound = {
         concept.name
         for concept in snapshot.concepts
@@ -336,15 +361,21 @@ def _carries(snapshot: KnowledgeSnapshot, source: str, column: str, target: str)
     # A flattened field named another way by the other service's schema (a
     # securitypatchlevel beside a securitypatchdate): the last part of the name starting
     # with the same STEM letters or more, of the same type.
+    # Or one last part is the other's start ("model", "modelname"), SHORTEST letters long.
     leaf = _leaf(column)
     return any(
-        c.type == wanted.type and len(os.path.commonprefix([leaf, _leaf(c.name)])) >= STEM
+        c.type == wanted.type
+        and (
+            len(common := os.path.commonprefix([leaf, _leaf(c.name)])) >= STEM
+            or (len(common) >= SHORTEST and common in (leaf, _leaf(c.name)))
+        )
         for c in theirs
     )
 
 
 # The letters two columns' last name parts must begin with alike to be one field.
 STEM = 8
+SHORTEST = 5
 
 
 def _leaf(name: str) -> str:
