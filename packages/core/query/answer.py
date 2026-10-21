@@ -1555,7 +1555,10 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
             clarification=said,
             message=said.question,
         )
+    agree = options.pop("agree", True)
     given = _cascade(question, snapshot, **options)
+    if agree and (agreed := _options_agree(question, snapshot, given, options)) is not None:
+        return agreed
     if given.status != "answered" or not given.sql:
         return given
     if given.read is not None:
@@ -1736,6 +1739,50 @@ def _columns_read(
         if len(owners) == 1:
             found.setdefault(owners[0], set()).add(held[owners[0]][column.name.lower()])
     return found
+
+
+# The options of a model's own question back measured against each other, at most.
+AGREE_OPTIONS = 3
+
+
+def _options_agree(
+    question: str, snapshot: KnowledgeSnapshot, given: Answer, options: dict[str, Any]
+) -> Answer | None:
+    """For a question the spec asked back itself (its own clarify, a reading of a word),
+    the answer when every option reads the same rows: each option's answer measured as
+    if the person had picked it (answered), each within its own caps; the first, said
+    (clarify.options_agree). None when one is not answered, they differ, or there are
+    too many to measure."""
+    asked = given.clarification
+    if (
+        given.status != "needs_clarification"
+        or asked is None
+        or given.spec is None
+        or given.spec.answerable
+        or given.spec.clarify is None
+        or not 2 <= len(asked.options) <= AGREE_OPTIONS
+    ):
+        return None
+    found = []
+    for option in asked.options:
+        meaning = option.meaning or " ".join(p for p in (option.label, option.description) if p)
+        picked = [*(options.get("answered") or []), {"term": asked.term, "meaning": meaning}]
+        got = answer(question, snapshot, **{**options, "answered": picked, "agree": False})
+        if got.status != "answered":
+            return None
+        found.append(got)
+    rows = [sorted(map(tuple, f.rows)) for f in found]
+    if any(len(f.columns) != len(found[0].columns) for f in found) or any(
+        r != rows[0] for r in rows
+    ):
+        return None
+    first = found[0]
+    agreed = note(
+        "clarify.options_agree",
+        term=asked.term,
+        options=", ".join(o.label for o in asked.options),
+    )
+    return first.model_copy(update={"notes": [*first.notes, agreed]})
 
 
 def early_choice(

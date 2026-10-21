@@ -245,6 +245,10 @@ export default {
     partition_part:
       '{{table}}은(는) 같은 모집단을 나눈 테이블 중 하나라, 이 답은 그 일부만 셉니다. {{others}}의 행과 합쳐 세는 답이 필요합니다. 하나만 보려면 질문에 그 이름을 넣어 주세요.',
   },
+  clarify: {
+    options_agree:
+      "'{{term}}'을(를) {{options}} 중 어느 뜻으로 읽어도 이 질문의 답은 같아 묻지 않고 답했습니다.",
+  },
   service: {
     registry: '서비스를 정하지 않아 모든 서비스를 모은 등록 대장({{table}}) 기준으로 셌습니다.',
     only: '질문이 서비스를 말하지 않았지만 이 데이터는 {{service}}에만 있어 {{service}} 기준으로 답했습니다. {{others}}에는 이런 데이터가 없습니다.',

@@ -47,7 +47,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
-from core.knowledge.labels import name_words, note_names
+from core.knowledge.labels import name_words, note_names, table_families
 from core.knowledge.model import (
     ColumnKnowledge,
     KnowledgeSnapshot,
@@ -129,6 +129,17 @@ def table_service(snapshot: KnowledgeSnapshot, table_id: str) -> str | None:
     in none."""
     holding = [t for t in _scope_terms(snapshot) if any(r.table == table_id for r in t.refers)]
     return min(holding, key=lambda t: len(t.refers)).term if holding else None
+
+
+def named_scopes(snapshot: KnowledgeSnapshot, text: str) -> dict[str, set[str]]:
+    """The service and group terms the text names as whole words (a term or a synonym),
+    each with the tables it holds."""
+    words = text.lower()
+    return {
+        t.term: {r.table for r in t.refers if r.table}
+        for t in _scope_terms(snapshot)
+        if any(w.strip() and _word_said(w.lower(), words, text) for w in [t.term, *t.synonyms])
+    }
 
 
 def _identity(snapshot: KnowledgeSnapshot) -> dict[str, set[str]]:
@@ -406,20 +417,31 @@ def _names(column: ColumnKnowledge) -> list[str]:
     return [w for w in [column.label, *column.synonyms] if w.strip()]
 
 
+def _copies(snapshot: KnowledgeSnapshot, table_id: str) -> list[TableKnowledge]:
+    """The table and the other members of its family (labels.table_families)."""
+    for family in table_families(snapshot.tables):
+        if any(t.id == table_id for t in family):
+            return family
+    return [snapshot.table(table_id)]
+
+
 def _carries(snapshot: KnowledgeSnapshot, source: str, column: str, target: str) -> bool:
     """Whether table `target` holds what `source`'s `column` is: a column of the same name;
     one of the same kind whose label or a synonym is one of the column's (or holds its
     words, or theirs are in it); one bound to the same concept; one labelling the same
     values; or one whose last name part is alike (below)."""
-    held = {c.name: c for c in snapshot.table(source).columns}
-    wanted = held.get(column)
-    theirs = snapshot.table(target).columns
+    # A family's copies (one per region) are one table here: their names read together
+    # on both sides, as a combined read reads them.
+    copies = _copies(snapshot, source)
+    alike = [c for t in copies for c in t.columns if c.name == column]
+    wanted = alike[0] if alike else None
+    theirs = [c for t in _copies(snapshot, target) for c in t.columns]
     if any(_plain(c.name) == _plain(column) for c in theirs):
         return True
     if wanted is None:
         return False
     kind = _kind(wanted.type)
-    mine = [set(name_words(w)) for w in _names(wanted)]
+    mine = [set(name_words(w)) for c in alike for w in _names(c)]
     for c in theirs:
         if _kind(c.type) != kind:
             continue
@@ -431,16 +453,17 @@ def _carries(snapshot: KnowledgeSnapshot, source: str, column: str, target: str)
         concept.name
         for concept in snapshot.concepts
         for b in concept.bindings
-        if b.table == source and column in b.columns
+        if b.table in {t.id for t in copies} and column in b.columns
     }
+    targets = {t.id for t in _copies(snapshot, target)}
     if bound and any(
-        b.table == target
+        b.table in targets
         for concept in snapshot.concepts
         if concept.name in bound
         for b in concept.bindings
     ):
         return True
-    values = set(wanted.value_labels)
+    values = {v for c in alike for v in c.value_labels}
     if values and any(len(values & set(c.value_labels)) >= min(2, len(values)) for c in theirs):
         return True
     # A flattened field named another way by the other service's schema (a

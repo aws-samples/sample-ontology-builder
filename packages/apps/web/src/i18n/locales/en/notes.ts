@@ -240,6 +240,10 @@ export default {
     partition_part:
       '{{table}} is one of the tables that split one population, so this answer counts only part of it. The answer needs its rows counted with those of {{others}}. Name one in the question to read it alone.',
   },
+  clarify: {
+    options_agree:
+      "Read as any of {{options}}, '{{term}}' gives this question the same answer, so it was answered without asking.",
+  },
   service: {
     registry:
       'The question named no service, so this was counted from the registry of every service ({{table}}).',
