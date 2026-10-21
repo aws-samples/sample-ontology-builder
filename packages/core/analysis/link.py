@@ -63,6 +63,7 @@ from core.analysis.link_relationships import (
     fanout_sql,
     find_candidates,
     judge,
+    one_parent_per_column,
     two_own_keys,
     unconfirm_dense_keys,
     unconfirm_low_cardinality_parents,
@@ -437,6 +438,7 @@ def discover(
         unconfirm_dense_keys(relationships, columns, own)
         unconfirm_role_references(relationships)
         unconfirm_low_cardinality_parents(relationships, columns, own, provided)
+        one_parent_per_column(relationships, columns, own, provided)
         relationships = plain_keys_over_groups(relationships)
         by_id = {f"{p.database}.{p.table}": p for p in profiles}
 

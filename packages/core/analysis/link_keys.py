@@ -120,6 +120,10 @@ def _names_parent(prefix: str, parent: Column) -> bool:
     return any(prefix == n or prefix.endswith(f"_{n}") for n in names)
 
 
+# What a reference's name ends in after the table it names (vendor_id, order_no).
+KEY_SUFFIXES = frozenset({"id", "no", "seq", "sn", "key", "cd", "code"})
+
+
 def names_agree(child: Column, parent: Column, own: frozenset[str] = frozenset({"id"})) -> bool:
     """Whether the child column's name points at the parent column: the same name
     (player_id -> player_id), a role before it (buyer_player_id -> player_id), the
@@ -158,6 +162,20 @@ def names_agree(child: Column, parent: Column, own: frozenset[str] = frozenset({
         return True
     cs, ps = _stem(c, child.table.lower()), _stem(p, parent.table.lower())
     return (cs, ps) != (c, p) and ps not in own and (cs == ps or cs.endswith(f"_{ps}"))
+
+
+def names_table_key(child: str, parent: Column) -> bool:
+    """The parent table's name and a key's suffix (vendor_id), the parent column unique
+    under any name (a vendor's business_entity_id, an id vendors, people and stores
+    share): the parent's row by the name of what it is. Evidence beside values already
+    shared, not a candidate by itself (a table's other unique columns are named so too)."""
+    head, sep, suffix = child.lower().rpartition("_")
+    return (
+        bool(sep and head)
+        and suffix in KEY_SUFFIXES
+        and parent.unique
+        and _names_parent(head, parent)
+    )
 
 
 _INTEGER_TEXT = re.compile(r"^-?\d{1,18}$")
