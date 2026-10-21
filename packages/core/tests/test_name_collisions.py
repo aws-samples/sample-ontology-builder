@@ -284,3 +284,15 @@ def test_thousands_of_metrics_named_alike_are_found_in_seconds():
     )
     assert len(collision.metrics) == 6000
     assert time.perf_counter() - start < 5  # pair by pair: 18 million pairs
+
+
+def test_one_condition_spelled_as_an_equality_or_a_list_of_one_is_no_collision():
+    """2026-10-22 review F26: `= 'on'` and `in ['on']` are one definition."""
+    listed = metric(
+        "d.gadget",
+        "on_gadgets_2",
+        "켜진 기기 수",
+        synonyms=["등록 기기"],
+        filters=[Filter(column="state", op="in", value=["on"])],
+    )
+    assert name_collisions(known(ON, listed)) == []

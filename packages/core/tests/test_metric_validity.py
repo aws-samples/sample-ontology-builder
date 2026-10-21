@@ -127,9 +127,9 @@ def test_each_operation_is_its_own_outcome_set_by_category_or_by_the_labels_word
         assert [(o.success, o.failure) for o in found] == [
             (["SETUP_DONE"], ["SETUP_ERR"]),
             (["LOCKED"], []),
-            ([], ["SEND_ERR"]),
         ]
-        assert unknown == []
+        # A failure of a word of its own, with several operations: of none known.
+        assert unknown == ["SEND_ERR"]
         # Only the operation with both a success and a failure has a rate.
         assert outcome_values([], labels) == [
             {"operation": "설정", "success": ["SETUP_DONE"], "failure": ["SETUP_ERR"]}
@@ -138,10 +138,48 @@ def test_each_operation_is_its_own_outcome_set_by_category_or_by_the_labels_word
     found, unknown = operations(["LockSuccess", "PushFailed", "SyncOk", "SyncFailed", "Failed"])
     assert [(o.name, o.success, o.failure) for o in found] == [
         ("Lock", ["LockSuccess"], []),
-        ("Push", [], ["PushFailed"]),
         ("Sync", ["SyncOk"], ["SyncFailed"]),
     ]
-    assert unknown == ["Failed"]
+    assert unknown == ["PushFailed", "Failed"]
+
+
+def test_failure_reasons_are_no_operations_of_their_own():
+    """2026-10-22 review F14: a failure saying why (a timeout, too little balance) is one
+    of the operation's failures, so a success rate over them mixes nothing."""
+    found, unknown = operations(["SUCCESS", "TIMEOUT_ERROR", "NETWORK_ERROR", "FAILED"])
+    assert [(o.success, o.failure) for o in found] == [
+        (["SUCCESS"], ["TIMEOUT_ERROR", "NETWORK_ERROR", "FAILED"])
+    ]
+    assert unknown == []
+    reasons = {
+        "P0": SourceValueLabel(meaning="결제 성공"),
+        "P1": SourceValueLabel(meaning="잔액 부족 실패"),
+        "P2": SourceValueLabel(meaning="카드 한도 초과 실패"),
+    }
+    assert outcome_values([], reasons) == [
+        {"operation": "결제", "success": ["P0"], "failure": ["P1", "P2"]}
+    ]
+    by_category = {
+        "OK": SourceValueLabel(meaning="성공"),
+        "E1": SourceValueLabel(meaning="실패", category="timeout"),
+        "E2": SourceValueLabel(meaning="실패", category="auth"),
+    }
+    assert outcome_values([], by_category) == [
+        {"operation": "", "success": ["OK"], "failure": ["E1", "E2"]}
+    ]
+    table = _table().model_copy(
+        update={
+            "columns": [
+                c.model_copy(update={"value_labels": reasons}) if c.name == "state" else c
+                for c in _table().columns
+            ]
+        }
+    )
+    rate = _interpretation(
+        _count("pay_rate", ["P0"], divide_by="paid_or_failed"),
+        _count("paid_or_failed", ["P0", "P1", "P2"]),
+    )
+    assert _problems(rate, table) == {}
 
 
 def test_the_interpretation_sees_the_outcomes_by_operation():
@@ -162,16 +200,16 @@ def test_a_rate_stays_within_one_operation():
         _count("success_rate", ["SETUP_DONE", "LOCKED"], divide_by="finished"),
         _count("finished", ["SETUP_DONE", "LOCKED", "SETUP_ERR", "SEND_ERR"]),
     )
-    for category, sent in ((True, "전송"), (False, "푸시 전송")):
+    for category in (True, False):
         problems = _problems(mixed, _table(category))
-        named = f"{MIXED_OPERATIONS}: state (설정, 잠금, {sent})"
+        named = f"{MIXED_OPERATIONS}: state (설정, 잠금)"
         assert problems == {"success_rate": [named], "finished": [named]}
     # The numerator in one, the denominator in another.
     across = _interpretation(
-        _count("rate", ["SETUP_DONE"], divide_by="sent_failures"),
-        _count("sent_failures", ["SEND_ERR"]),
+        _count("rate", ["LOCKED"], divide_by="setup_finished"),
+        _count("setup_finished", ["SETUP_DONE", "SETUP_ERR"]),
     )
-    assert _problems(across) == {"rate": [f"{MIXED_OPERATIONS}: state (설정, 전송)"]}
+    assert _problems(across) == {"rate": [f"{MIXED_OPERATIONS}: state (설정, 잠금)"]}
 
 
 def test_a_metric_needing_a_comparison_of_two_columns_is_not_published_valid():
@@ -180,24 +218,21 @@ def test_a_metric_needing_a_comparison_of_two_columns_is_not_published_valid():
         label="최신 패치 단말 수",
         unexpressed_conditions=["patch_level = newest_patch_level"],
     )
-    worded = _count(
-        "newest_patch_devices_2",
-        label="최신 패치 단말 수",
-        unknowns=["컬럼 간 비교를 표현할 수 없어 조건을 비웠다"],
+    # Only the structured field says a condition was dropped (2026-10-22 review F15): an
+    # assumption beside "not expressed" is the model's note, not a condition left out.
+    assumed = _count(
+        "orders", label="주문 수", unknowns=["주문 시각의 시간대가 표현되지 않아 KST로 가정했다"]
     )
-    english = _count(
-        "newest_patch_devices_3",
-        label="devices on the newest patch",
-        unknowns=["The comparison of two columns cannot be expressed as a filter"],
+    currency = _count(
+        "orders_2",
+        label="orders",
+        unknowns=["The currency unit is not expressible from the data; assumed KRW"],
     )
     plain = _count("devices", label="단말 수", unknowns=["일별 값을 합산하면 안 된다"])
-    interpretation = _interpretation(newest, worded, english, plain)
+    interpretation = _interpretation(newest, assumed, currency, plain)
     problems = _problems(interpretation)
     assert [p.split(":")[0] for p in problems["newest_patch_devices"]] == [UNEXPRESSED_CONDITION]
-    assert [p.split(":")[0] for p in problems["newest_patch_devices_2"]] == [UNEXPRESSED_CONDITION]
-    assert [p.split(":")[0] for p in problems["newest_patch_devices_3"]] == [UNEXPRESSED_CONDITION]
-    # A snapshot's warning against summing days is no dropped condition.
-    assert "devices" not in problems
+    assert set(problems) == {"newest_patch_devices"}
 
     snapshot = assemble(
         project_id="p",
@@ -220,8 +255,8 @@ def test_a_metric_needing_a_comparison_of_two_columns_is_not_published_valid():
     status = {m.name: m.status for m in snapshot.metrics}
     assert status == {
         "newest_patch_devices": "invalid",
-        "newest_patch_devices_2": "invalid",
-        "newest_patch_devices_3": "invalid",
+        "orders": "valid",
+        "orders_2": "valid",
         "devices": "valid",
     }
 
@@ -229,7 +264,9 @@ def test_a_metric_needing_a_comparison_of_two_columns_is_not_published_valid():
 def test_a_use_the_description_forbids_makes_the_metric_invalid():
     assert forbidden_uses("최신 여부 판단에 쓰면 안 된다") == ["최신"]
     assert forbidden_uses("Do not use for billing.") == ["billing"]
-    assert forbidden_uses("最新の判定には使わないこと") == ["最新の判定"]
+    assert forbidden_uses("最新の判定には使わないこと") == ["最新"]
+    # A clause naming what is meant forbids nothing (2026-10-22 review F15).
+    assert forbidden_uses("결제 금액 합. 매출로 사용하면 안 되는 환불 건은 제외") == []
     assert forbidden_uses("사용 금지") == [""]
     assert forbidden_uses("기기의 패치 수준") == []
 
@@ -270,6 +307,24 @@ def test_a_use_the_description_forbids_makes_the_metric_invalid():
     assert [p.split(":")[0] for p in _problems(_interpretation(itself))["newest"]] == [
         FORBIDDEN_USE
     ]
+    # What a metric's own description says it leaves out is its definition, no warning;
+    # a word inside another ("game" in "games") is not the metric's (2026-10-22 review F15).
+    refunds = _count(
+        "revenue",
+        label="Revenue",
+        description="Revenue of paid orders. Refund rows are not for revenue and are excluded.",
+    )
+    assert _problems(_interpretation(refunds)) == {}
+    joined = _table(description="Patch level. Cannot be used as a join key across games.")
+    per_game = Metric(
+        name="game_patches",
+        label="Patched devices per game",
+        description="",
+        aggregation="count",
+        filters=[Filter(column="patch_level", op="is not null", value="")],
+        time_column="base_dt",
+    )
+    assert _problems(_interpretation(per_game), joined) == {}
 
 
 def test_a_metric_carried_to_a_family_member_is_checked_there():

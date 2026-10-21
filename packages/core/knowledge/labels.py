@@ -43,9 +43,13 @@ def label_groups(tables: Iterable[TableKnowledge]) -> list[list[TableKnowledge]]
 # tables only), and 0.9 already joins two distinct facts of near structure (0.935): it is
 # a tolerance for a column a template adds, not a tuned threshold.
 FAMILY_SHARE = 0.95
-# And of at least this many of their own columns: a template is a whole table's shape,
-# while two small dictionaries of a code and its name are alike in structure and nothing else.
+# And of at least this many columns, its partition keys counted (_shape): a template is a
+# whole table's shape, while two small dictionaries of a code and its name are alike in
+# structure and nothing else.
 FAMILY_COLUMNS = 5
+# Of which at least this many its own (no partition key): an array child's one value beside
+# however many partition keys is no template.
+FAMILY_OWN_COLUMNS = 2
 
 
 # A table's shape as families read it: its id, its role, how many columns it has and its
@@ -71,7 +75,11 @@ def _shape(table: TableKnowledge) -> _Shape:
         for c in table.columns
         if not c.partition_key and c.name.lower() not in STRUCTURAL
     )
-    return (table.id, table.role, len(pairs), pairs)
+    # Its width, the floor read on (FAMILY_COLUMNS), counts its partition keys: a region's
+    # copy of a four-column template and its date is a whole table's shape (2026-10-22
+    # review F10). Not the export's own columns: an array child is one column wide.
+    keys = sum(1 for c in table.columns if c.partition_key and c.name.lower() not in STRUCTURAL)
+    return (table.id, table.role, len(pairs) + keys, pairs)
 
 
 def _roots(shapes: tuple[_Shape, ...]) -> tuple[str, ...]:
@@ -86,7 +94,11 @@ def _roots(shapes: tuple[_Shape, ...]) -> tuple[str, ...]:
 
     for i, (a, a_role, a_width, left) in enumerate(shapes):
         for b, b_role, b_width, right in shapes[i + 1 :]:
-            if min(a_width, b_width) < FAMILY_COLUMNS or a_role != b_role:
+            if (
+                min(a_width, b_width) < FAMILY_COLUMNS
+                or min(len(left), len(right)) < FAMILY_OWN_COLUMNS
+                or a_role != b_role
+            ):
                 continue
             union = left | right
             if union and len(left & right) / len(union) >= FAMILY_SHARE:
