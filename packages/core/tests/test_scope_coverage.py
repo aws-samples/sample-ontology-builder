@@ -17,7 +17,7 @@ from core.knowledge.model import (
     TermKnowledge,
     TermRef,
 )
-from core.knowledge.scope_coverage import TIME_SPENT, measure_scope_coverage, scope_key
+from core.knowledge.scope_coverage import CARRIED, TIME_SPENT, measure_scope_coverage, scope_key
 from core.query.plan import PlanRefusal
 from core.query.plan.resolve_tables import join_path, with_scope_orphans
 
@@ -346,3 +346,35 @@ def test_a_join_not_measured_this_publish_keeps_the_figure_published_before():
     was = snapshot(join("member", "team", "team", scope={scope_key(nobody): 1.0}), terms=[OURS])
     empty, reads = measure_scope_coverage(known, [nobody], within, 10_000, previous=was)
     assert reads[0].outcome == "scope_coverage.empty" and empty.joins[0].scope_coverage == {}
+
+
+def test_a_figure_of_older_data_or_another_source_is_not_carried():
+    """Review e4e2c751a R8: a 0 measured on 10-01's partition, carried unmeasured onto
+    10-02's, refused the join (data.join_unmet_scope) that the new rows meet 10 of 10.
+    Kept only when it is of the same read: the same partitions, the same source."""
+    within, _ = engine()
+
+    def dated(known, day, source="s"):
+        tables = [
+            t.model_copy(
+                update={
+                    "source_id": source,
+                    "columns": [*t.columns, ColumnKnowledge(name="day", type="string",
+                                                            partition_key=True)],
+                    "latest_partition": {"day": day},
+                }
+            )
+            for t in known.tables
+        ]  # fmt: skip
+        return known.model_copy(update={"tables": tables})
+
+    before = dated(snapshot(join("member", "team", "team", scope={KEY: 0.0}), terms=[OURS]), "1001")
+    same = dated(snapshot(join("member", "team", "team"), terms=[OURS]), "1001")
+    kept, reads = measure_scope_coverage(same, [SCOPE], within, 0, previous=before)
+    assert kept.joins[0].scope_coverage == {KEY: 0.0} and reads[0].reason == CARRIED
+    newer = dated(snapshot(join("member", "team", "team"), terms=[OURS]), "1002")
+    moved, reads = measure_scope_coverage(newer, [SCOPE], within, 0, previous=before)
+    assert moved.joins[0].scope_coverage == {} and reads[0].reason == ""
+    elsewhere = dated(snapshot(join("member", "team", "team"), terms=[OURS]), "1001", "s2")
+    other, _ = measure_scope_coverage(elsewhere, [SCOPE], within, 0, previous=before)
+    assert other.joins[0].scope_coverage == {}
