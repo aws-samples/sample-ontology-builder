@@ -72,7 +72,10 @@ def _another_value(condition: dict, ref: TermRef) -> bool:
     column held (= or in, no code set) to exactly the refer's values. One holding it to
     them is the asker's own scope said again, not another: the default still holds
     everywhere its table's rows are counted (draw 418: a figure's own iOS condition, the
-    default iOS)."""
+    default iOS). A test of its nulls holds no value and names none other (review
+    2026-10-22 F11): neither another scope nor the asker's."""
+    if condition["op"] in ("is null", "is not null"):
+        return False
     value = condition["value"]
     values = sorted(value if isinstance(value, list) else [value])
     own = condition["op"] in ("=", "in") and condition.get("code_set") is None
@@ -104,20 +107,40 @@ def _by_hand(snapshot, spec: QuerySpec, refs: list[TermRef]) -> QuerySpec:
     counted = [m.get("metric") for m in [*written["measures"], *level["measures"]]]
     for metric in (metrics[i] for i in counted if i in metrics):
         named |= {(metric.table, f.column) for f in metric.filters}  # "iOS 매출" names it
-    for ref in refs:
+
+    def lifted(ref: TermRef) -> bool:
         on_it = [c for c in conditions if (c["table"], c["column"]) == (ref.table, ref.column)]
-        if (ref.table, ref.column) in named or any(_another_value(c, ref) for c in on_it):
-            continue
+        return (ref.table, ref.column) in named or any(_another_value(c, ref) for c in on_it)
+
+    # One term: lifted on any of its columns, lifted on all (F4).
+    if any(lifted(ref) for ref in refs if _read_at(snapshot, written, level, places, ref)):
+        return QuerySpec.model_validate(written)
+    for ref in refs:
         values = list(ref.values)
         condition = {"table": ref.table, "column": ref.column, "op": "in", "value": values}
         if len(values) == 1:
             condition = {**condition, "op": "=", "value": values[0]}
         if ref.table in _counted(snapshot, level):
             level["filters"] = [*level["filters"], condition]
+        else:
+            # A figure's own condition on the table counts its rows there (F3).
+            for m in level["measures"]:
+                if any(f["table"] == ref.table for f in m.get("filters") or []):
+                    m["filters"] = [*m["filters"], condition]
         for place in places:
             if place.get("table") == ref.table:
                 place["filters"] = [*place.get("filters", []), condition]
     return QuerySpec.model_validate(written)
+
+
+def _read_at(snapshot, written: dict, level: dict, places: list[dict], ref: TermRef) -> bool:
+    """Whether a refer's table is counted somewhere the hand writes it: the level, a
+    figure's own condition, a rows_in or a during (the default's places)."""
+    return (
+        ref.table in _counted(snapshot, level)
+        or any(f["table"] == ref.table for m in level["measures"] for f in m.get("filters") or [])
+        or any(p.get("table") == ref.table for p in places)
+    )
 
 
 def test_a_default_filter_answers_as_the_condition_written_by_hand():
