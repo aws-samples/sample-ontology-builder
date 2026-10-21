@@ -209,3 +209,19 @@ def conflicts(
         if subject & term_subject(snapshot, t) and _norm(t.meaning) != meaning
     ]
     return metrics, terms
+
+
+def still_held(
+    snapshot: KnowledgeSnapshot | None, held: Sequence[DocumentDefinition]
+) -> list[DocumentDefinition]:
+    """The definitions that still conflict with the knowledge as it is now, with the
+    metrics and terms they conflict with now: one whose metric changed to the document's
+    definition, or went, is no longer held (nothing to decide, nothing asked)."""
+    if snapshot is None:
+        return list(held)
+    kept = []
+    for d in held:
+        metrics, terms = conflicts(snapshot, d.word, d.meaning, d.concepts)
+        if metrics or terms:
+            kept.append(d.model_copy(update={"metrics": metrics, "terms": terms}))
+    return kept

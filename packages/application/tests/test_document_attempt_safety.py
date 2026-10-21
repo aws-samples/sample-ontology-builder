@@ -108,7 +108,6 @@ def attempt(request):
         files=files,
         artifacts=None,
         knowledge=InMemoryKnowledgeRepository(),
-        changes=None,
         model_id="unused",
         query_factory=lambda *_: pytest.fail("Failure recovery must not query data"),
         model_client=lambda: pytest.fail("Failure recovery must not invoke models"),

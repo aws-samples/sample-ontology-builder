@@ -18,7 +18,7 @@ from application.knowledge.expansion_store import Row
 from application.knowledge.knowledge_store import KnowledgeVersion, load_snapshot
 from application.knowledge.registration_review import case_view
 from application.projects.access import Role, require_whole_data
-from core.knowledge.document_definitions import terms_named
+from core.knowledge.document_definitions import still_held, terms_named
 from core.knowledge.proposal_identity import fingerprint
 from core.knowledge.registration import snapshot_decisions
 from knoria_api.auth import CurrentPrincipal
@@ -66,6 +66,8 @@ def all_decisions(
             if decided_by_term(snapshot, row.data):
                 return None
             definitions = card_view(snapshot, row.data)
+            if "definition" in row.data and definitions is None:
+                return None  # its metric changed or went: nothing left to decide
             return {
                 "id": case_id,
                 "title": need["question"],
@@ -235,7 +237,7 @@ def pending_definitions(
     words = query.strip().casefold()
     items = [
         d.model_dump(exclude={"candidate_id"})
-        for d in found
+        for d in still_held(snapshot, found)
         # A word a term kept for everyone defines is decided (decided_by_term).
         if not (snapshot and not d.terms and terms_named(snapshot, d.word))
         and (not words or words in f"{d.word} {d.meaning}".casefold())

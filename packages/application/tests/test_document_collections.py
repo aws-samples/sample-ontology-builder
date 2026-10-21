@@ -893,7 +893,7 @@ def test_a_wave_is_twice_its_width_and_says_where_the_next_begins():
         )
     )
     pipeline = DocumentPipeline(
-        documents, None, None, None, None, "m", query_factory=None, model_client=None
+        documents, None, None, None, "m", query_factory=None, model_client=None
     )
     pipeline.calls = InMemoryModelCalls()
     pipeline.calls.reserve("another", 3)

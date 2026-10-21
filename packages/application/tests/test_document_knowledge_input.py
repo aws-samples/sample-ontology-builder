@@ -14,7 +14,6 @@ from application.documents.document_store import (
     original_key,
 )
 from application.documents.knowledge_input import capture_basis, input_key, input_snapshot
-from application.knowledge.change_store import InMemoryChangeRepository
 from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
 from core.documents.extract import Extraction
 from core.documents.model import Document, PageAnalysis
@@ -31,7 +30,6 @@ def world():
         files,
         artifacts,
         knowledge,
-        InMemoryChangeRepository(),
         "fake",
         query_factory=lambda *_: pytest.fail("This test must not query a source"),
         model_client=lambda: pytest.fail("This test must not call a model"),
@@ -129,14 +127,6 @@ def test_admission_basis_survives_queue_wait_batches_and_publication(
         return resolve(parts, snapshot, *args, **kwargs)
 
     monkeypatch.setattr(pipeline_module, "resolve", resolving)
-    proposed_on = []
-    propose = pipeline._propose
-
-    def proposing(doc, analysis, snapshot):
-        proposed_on.append(snapshot.version)
-        return propose(doc, analysis, snapshot)
-
-    monkeypatch.setattr(pipeline, "_propose", proposing)
     pipeline.publish({**event, "version": prepared["version"], "batches": results})
     expected = 1 if had_knowledge else None
     analysis = load_analysis(pipeline.files, "p", "doc", prepared["version"])
@@ -147,7 +137,6 @@ def test_admission_basis_survives_queue_wait_batches_and_publication(
         for ctx in contexts
     )
     assert resolved_on == [expected]
-    assert proposed_on == []
     receipt = json.loads(pipeline.files.get_json(input_key("p", "doc", prepared["version"])))
     assert receipt["knowledge_version"] == expected
     assert receipt["analysis_version"] == analysis.version
@@ -265,113 +254,6 @@ def test_unpinned_legacy_attempt_is_refused_without_inventing_an_input_version(w
     assert pipeline.documents.get("p", "doc").knowledge_basis is None
     with pytest.raises(ValueError, match="입력 지식"):
         input_snapshot(pipeline.knowledge, pipeline.artifacts, pipeline.documents.get("p", "doc"))
-
-
-def proposed_analysis(*meanings):
-    from core.documents.model import DocumentAnalysis, DocumentStatement, Evidence
-
-    return DocumentAnalysis(
-        project_id="p",
-        document_id="doc",
-        version=1,
-        created_at=datetime.now(UTC),
-        model="fake",
-        prompt_version="fake",
-        statements=[
-            DocumentStatement(
-                id=f"s{i}",
-                kind="definition",
-                term="AU",
-                text=text,
-                evidence=Evidence(segment=i, quote=text, start=0, end=len(text)),
-            )
-            for i, text in enumerate(meanings)
-        ],
-    )
-
-
-@pytest.mark.parametrize(
-    "template",
-    [
-        "Customer's code is '{}', unlike supplier's code",
-        "Don't use '{}' if it isn't supported",
-        "'Customer's code' uses '{}', unlike 'supplier's code'",
-        "코드 “{}”인 사용자",
-        "value b'{}'",
-    ],
-)
-def test_an_active_definition_does_not_hide_a_different_literal_with_apostrophes(world, template):
-    from application.knowledge.knowledge_store import load_snapshot
-    from core.knowledge.model import TermKnowledge
-
-    pipeline, document = world
-    initial = load_snapshot(pipeline.artifacts, publish(pipeline, 1))
-    initial = initial.model_copy(
-        update={
-            "version": 2,
-            "terms": [
-                TermKnowledge(
-                    term="AU",
-                    meaning=template.format("A  B"),
-                    source="document:original",
-                    added_by="editor",
-                    added_at=document.uploaded_at,
-                )
-            ],
-        }
-    )
-    active = publish_version(
-        pipeline.artifacts,
-        pipeline.knowledge,
-        initial,
-        origin="test",
-        applied="approved",
-        replaces=1,
-    )
-    current = load_snapshot(pipeline.artifacts, active)
-    assert pipeline._propose(document, proposed_analysis(template.format("A  B")), current) == []
-    [id] = pipeline._propose(document, proposed_analysis(template.format("A B")), current)
-    change = pipeline.changes.get("p", id)
-    assert change.status == "pending"
-    assert change.changes[0].meaning == template.format("A B")
-
-
-def test_proposal_replacement_does_not_overwrite_a_review_in_progress(world):
-    from application.knowledge.change_store import ChangeBusy
-
-    pipeline, document = world
-    [old] = pipeline._propose(document, proposed_analysis("7 days"), None)
-    lease = pipeline.changes.claim("p", old)
-    [new] = pipeline._propose(document, proposed_analysis("30 days"), None)
-    assert pipeline.changes.get("p", old).status == "pending"
-    with pytest.raises(ChangeBusy):
-        pipeline.changes.claim("p", old)
-    pipeline.changes.put(
-        pipeline.changes.get("p", old).model_copy(update={"status": "applied"}), claimed=lease
-    )
-    pipeline._propose(document, proposed_analysis("14 days"), None)
-    assert pipeline.changes.get("p", old).status == "applied"
-    superseded = pipeline.changes.get("p", new)
-    assert superseded.status == "discarded"
-    assert superseded.decided_by == "system:document_reanalysis"
-
-
-def test_failed_proposal_replacement_keeps_the_previous_pending_set(world, monkeypatch):
-    pipeline, document = world
-    [old] = pipeline._propose(document, proposed_analysis("7 days"), None)
-    put = pipeline.changes.put
-    written = []
-
-    def failing(change, **kwargs):
-        written.append(change.id)
-        if len(written) == 2:
-            raise OSError("write failed")
-        put(change, **kwargs)
-
-    monkeypatch.setattr(pipeline.changes, "put", failing)
-    with pytest.raises(OSError):
-        pipeline._propose(document, proposed_analysis("14 days", "30 days"), None)
-    assert pipeline.changes.get("p", old).status == "pending"
 
 
 def test_source_graph_retry_completes_observation_vector_retirement_and_notification(

@@ -3,7 +3,7 @@ import pytest
 from adapters.models.document_pipeline import document_client
 from adapters.warehouse.analysis import source_query
 from application.documents.document_pipeline import DocumentPipeline, InlineDocumentStarter
-from application.documents.document_store import load_analysis, original_key
+from application.documents.document_store import original_key
 from application.projects.access import Role
 from core.documents.model import PageAnalysis
 
@@ -77,7 +77,6 @@ def documents_app(app, reading_fake):
         app.state.document_files,
         app.state.artifacts,
         app.state.knowledge,
-        app.state.knowledge_changes,
         "test-model",
         read_fn=lambda png, reference: "",
         invoke=fake_invoke,
@@ -90,17 +89,6 @@ def documents_app(app, reading_fake):
     pipeline.read_text = reading_fake(pipeline)
     app.state.document_starter = InlineDocumentStarter(pipeline)
     return app
-
-
-def request_project_definitions(app, project_id, document_id):
-    """Explicitly request common definitions; extraction alone no longer asks for approval."""
-    document = app.state.documents.get(project_id, document_id)
-    analysis = load_analysis(
-        app.state.document_files, project_id, document_id, document.analysis_version
-    )
-    return app.state.document_starter._pipeline._propose(
-        document, analysis, app.state.question_runner.snapshot(project_id)
-    )
 
 
 @pytest.fixture
@@ -127,52 +115,6 @@ def upload(app, client, project_id, as_user, name="memo.md", body=MEMO):
         "text/markdown",
     )
     return document["id"]
-
-
-def test_a_document_with_a_different_existing_definition_keeps_it_for_review(
-    app, client, project_id, as_user
-):
-    taught = {
-        "kind": "term.add",
-        "term": {
-            "term": "NPU",
-            "meaning": "이달 처음 결제한 유저",
-            "source": "business",
-            "added_by": "alice",
-            "added_at": "2026-10-01T00:00:00Z",
-        },
-    }
-    response = client.post(
-        f"/projects/{project_id}/knowledge/changes",
-        json={"changes": [taught], "apply": True},
-        headers=as_user("alice"),
-    )
-    assert response.status_code == 201
-    document_id = upload(app, client, project_id, as_user)
-    response = client.post(
-        f"/projects/{project_id}/documents/{document_id}/complete", headers=as_user("alice")
-    )
-    assert response.status_code == 200
-    assert not app.state.knowledge_changes.pending(project_id)
-    request_project_definitions(app, project_id, document_id)
-    waiting = app.state.knowledge_changes.pending(project_id)
-    proposed = next(
-        s
-        for s in waiting
-        if s.origin == f"document:{document_id}" and any(c.kind == "term.update" for c in s.changes)
-    )
-    update = next(c for c in proposed.changes if c.kind == "term.update")
-    assert update.term == "NPU" and update.meaning == EXTRACTION["statements"][0]["text"]
-    assert proposed.evidence_by_change[proposed.changes.index(update)] == [
-        f"document:{document_id}#analysis-1/segment-1"
-    ]
-    assert set(proposed.evidence) == {f"document:{document_id}#analysis-1/segment-1"}
-    assert {ref for s in waiting for ref in s.evidence} == {
-        f"document:{document_id}#analysis-1/segment-0",
-        f"document:{document_id}#analysis-1/segment-1",
-    }
-    snapshot = app.state.question_runner.snapshot(project_id)
-    assert next(t for t in snapshot.terms if t.term == "NPU").meaning == "이달 처음 결제한 유저"
 
 
 def test_all_definitions_survive_and_competing_choices_cannot_be_applied_together(
@@ -269,71 +211,6 @@ def test_all_definitions_survive_and_competing_choices_cannot_be_applied_togethe
         f"/projects/{project_id}/knowledge/source-graph", headers=as_user("alice")
     ).json()
     assert len([node for node in graph["nodes"] if node["label"] == "AU"]) == 2
-    request_project_definitions(app, project_id, document)
-    waiting = [
-        c
-        for c in app.state.knowledge_changes.pending(project_id)
-        if c.origin == f"document:{document}"
-    ]
-    assert len(waiting) == 2
-    seven = next(c for c in waiting if "7일" in c.changes[0].term.meaning)
-    thirty = next(c for c in waiting if "30일" in c.changes[0].term.meaning)
-    assert len(seven.changes) == len(thirty.changes) == 1
-    assert seven.evidence_by_change == {
-        0: [
-            f"document:{document}#analysis-1/segment-0",
-            f"document:{document}#analysis-1/segment-2",
-        ]
-    }
-    root = f"/projects/{project_id}/knowledge"
-    ids = [c.id for c in waiting]
-    impact = client.post(
-        root + "/impact", json={"applies": ids, "run": False}, headers=as_user("alice")
-    )
-    assert impact.status_code == 200, impact.text
-    assert impact.json()["conflicts"] and not impact.json()["safe"]
-    refused = client.post(
-        root + "/changes/apply",
-        json={
-            "ids": ids,
-            "base_version": impact.json()["base_version"],
-            "impact_token": impact.json()["impact_token"],
-        },
-        headers=as_user("alice"),
-    )
-    assert refused.status_code == 409, refused.text
-    assert refused.json()["detail"]["code"] == "knowledge.review_conflict"
-    chosen = client.post(
-        root + "/impact", json={"applies": [seven.id], "run": False}, headers=as_user("alice")
-    ).json()
-    applied = client.post(
-        root + f"/changes/{seven.id}/apply",
-        json={
-            "base_version": chosen["base_version"],
-            "impact_token": chosen["impact_token"],
-        },
-        headers=as_user("alice"),
-    )
-    assert applied.status_code == 200, applied.text
-    snapshot = app.state.question_runner.snapshot(project_id)
-    assert (
-        next(t for t in snapshot.terms if t.term == "AU").meaning == seven.changes[0].term.meaning
-    )
-    assert app.state.knowledge_changes.get(project_id, thirty.id).status == "pending"
-    deleted = client.delete(
-        f"/projects/{project_id}/documents/{document}", headers=as_user("alice")
-    )
-    assert deleted.status_code == 204
-    report = client.get(root + "/evidence", headers=as_user("alice")).json()
-    reviewed = next(item for item in report["definitions"] if item["target"] == "term:au")
-    assert reviewed["status"] == "needs_review" and reviewed["available"] == 0
-    assert {source["state"] for source in reviewed["sources"]} == {"withdrawn"}
-    assert {source["analysis_version"] for source in reviewed["sources"]} == {1}
-    unavailable = client.post(
-        root + "/impact", json={"applies": [thirty.id], "run": False}, headers=as_user("alice")
-    )
-    assert unavailable.status_code == 422
-    assert unavailable.json()["detail"]["code"] == "knowledge.evidence_unavailable"
 
 
 def test_a_document_is_analyzed_into_assertions_with_their_words(app, client, project_id, as_user):
@@ -464,21 +341,33 @@ def test_approved_kinds_are_recognized_when_analyzed_again(app, client, project_
     document_id = upload(app, client, project_id, as_user)
     base = f"/projects/{project_id}/documents/{document_id}"
     client.post(f"{base}/complete", headers=as_user("alice"))
-    request_project_definitions(app, project_id, document_id)
-    proposals = [
-        c
-        for c in client.get(
-            f"/projects/{project_id}/knowledge/changes", headers=as_user("alice")
-        ).json()["changes"]
-        if c["origin"] == f"document:{document_id}"
-    ]
-    change = next(
-        c for c in proposals if any(edit["kind"] == "relation_type.add" for edit in c["changes"])
-    )
+    # Approved as a person's edit (a document's own proposals ask nothing by themselves).
     applied = client.post(
-        f"/projects/{project_id}/knowledge/changes/{change['id']}/apply", headers=as_user("alice")
+        f"/projects/{project_id}/knowledge/changes",
+        json={
+            "changes": [
+                {
+                    "kind": "concept.add",
+                    "name": "game",
+                    "label": "게임",
+                    "description": "회사의 게임",
+                },
+                {"kind": "concept.add", "name": "team", "label": "팀", "description": "조직 단위"},
+                {
+                    "kind": "relation_type.add",
+                    "relation": {
+                        "name": "operates",
+                        "label": "운영한다",
+                        "domain": "team",
+                        "range": "game",
+                    },
+                },
+            ],
+            "apply": True,
+        },
+        headers=as_user("alice"),
     )
-    assert applied.status_code == 200, applied.text
+    assert applied.status_code == 201, applied.text
     knowledge = client.get(
         f"/projects/{project_id}/knowledge/pages", headers=as_user("alice")
     ).json()["data"]

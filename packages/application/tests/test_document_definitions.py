@@ -262,3 +262,40 @@ def test_the_same_word_of_another_subject_makes_no_card(intake):
     assert registry.records.page(PROJECT, CONTEXT)[0] == []
     assert pending(registry.records, PROJECT) == []
     assert registry.candidate(PROJECT, id).status == "open"  # kept as source knowledge
+
+
+def test_a_statement_gone_is_taken_off_its_card_and_an_empty_card_is_no_decision(intake):
+    registry = intake.registry
+    intake.document(POLICY_DOC, POLICY_READ)
+    intake.document(BANDS_DOC, BANDS_READ)
+    # The bands document read again without its "active vendor": only the policy's left.
+    again = analysis(
+        "doc-bands", ("definition", "Approval band", "The amount range a role may approve")
+    )
+    intake.document(BANDS_DOC, again.model_copy(update={"version": 2}))
+    [card] = [r for r in registry.records.page(PROJECT, CONTEXT)[0] if "definition" in r.data]
+    assert [d["document_id"] for d in card.data["definition"]["alternatives"]] == ["doc-policy"]
+    assert CONTRACT not in card.data["need"]["reason"]
+    # And the policy's too: no card, the case source knowledge again.
+    plain = analysis(
+        "doc-policy", ("metric", "Purchase amount", "The subtotal of an order, before tax")
+    )
+    intake.document(POLICY_DOC, plain.model_copy(update={"version": 2}))
+    assert [r for r in registry.records.page(PROJECT, CONTEXT)[0] if "definition" in r.data] == []
+    assert classes(registry)["active vendor"] == "source"
+    assert pending(registry.records, PROJECT) == []
+
+
+def test_a_metric_changed_to_the_documents_definition_holds_it_no_longer():
+    from core.knowledge.document_definitions import DocumentDefinition, still_held
+
+    held = DocumentDefinition(
+        word="Active vendor", meaning=POLICY, document_id="doc-policy", metrics=[ACTIVE.id]
+    )
+    data = knowledge_snapshot()
+    assert [d.metrics for d in still_held(data, [held])] == [[ACTIVE.id]]
+    agreeing = ACTIVE.model_copy(
+        update={"filters": [], "aggregation": "count", "target_column": None}
+    )
+    assert still_held(data.model_copy(update={"metrics": [agreeing, AMOUNT]}), [held]) == []
+    assert still_held(data.model_copy(update={"metrics": [AMOUNT]}), [held]) == []
