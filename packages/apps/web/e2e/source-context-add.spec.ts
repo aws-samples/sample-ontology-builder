@@ -13,6 +13,7 @@ const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 type Doc = { status: string; stage?: string | null; extracted?: number; failed?: boolean };
 type State = { phase: string; error?: string; docs: Record<string, Doc> };
+type Preparing = { now: State; next?: State };
 
 const FILES = [
   // Every attachment is sent as a guide; the analysis reads a workbook's schema by itself.
@@ -80,8 +81,11 @@ function document(projectId: string, file: (typeof FILES)[number], doc: Doc) {
   };
 }
 
-/** The routes of one source with materials being prepared; `state` is read at each call. */
-async function preparation(page: Page, projectId: string, state: { now: State }) {
+/** The routes of one source with materials being prepared; `state` is read at each call.
+ * `state.next`: the state a draft made again (some documents left out) starts in, taken
+ * up when it is made: until then a read of the draft before it, however late, still
+ * says what that one said. */
+async function preparation(page: Page, projectId: string, state: Preparing) {
   const calls: { path: string; body: unknown }[] = [];
   const at = (path: string) => `**/api/projects/${projectId}${path}`;
   const view = (id: string, kept = FILES) => ({
@@ -158,7 +162,10 @@ async function preparation(page: Page, projectId: string, state: { now: State })
     const body = r.request().postDataJSON() as { materials: { document_id: string }[] };
     calls.push({ path: 'create', body });
     kept = FILES.filter((file) => body.materials.some((m) => m.document_id === file.id));
-    if (calls.filter((call) => call.path === 'create').length > 1) draftId = 'context-2';
+    if (calls.filter((call) => call.path === 'create').length > 1) {
+      draftId = 'context-2';
+      if (state.next) state.now = state.next;
+    }
     return r.fulfill({ status: 201, json: view(draftId, kept) });
   });
   await page.route(at('/source-context/*'), (r) => r.fulfill({ json: view(draftId, kept) }));
@@ -207,7 +214,7 @@ async function picture(page: Page, dialog: Locator, name: string) {
   await page.setViewportSize({ width: 1440, height: 900 });
 }
 
-async function open(page: Page, request: Page['request'], state: { now: State }) {
+async function open(page: Page, request: Page['request'], state: Preparing) {
   const made = await request.post('/api/projects', { data: { name: NAME, description: '' } });
   const { id } = await made.json();
   test.info().annotations.push({ type: 'project', description: id });
@@ -312,22 +319,23 @@ test('leaving the failed document out goes on with the others, nothing sent agai
   page,
   request,
 }) => {
-  const state = {
-    now: {
-      phase: 'failed',
-      error: PARTIAL,
-      docs: {
-        'doc-schema': { status: 'analyzed', stage: 'done', extracted: 10 },
-        'doc-guide': { status: 'analyzed', stage: 'done', extracted: 10, failed: true },
-      },
-    } as State,
+  const failed: State = {
+    phase: 'failed',
+    error: PARTIAL,
+    docs: {
+      'doc-schema': { status: 'analyzed', stage: 'done', extracted: 10 },
+      'doc-guide': { status: 'analyzed', stage: 'done', extracted: 10, failed: true },
+    },
   };
+  // The draft without the failed document is ready; the failed one stays failed until
+  // it is made. Set beforehand, not after the alert shows: a read of the failed draft
+  // still under way (on a slow runner) would say it is ready and take the button away.
+  const state: Preparing = { now: failed, next: { ...failed, phase: 'ready', error: '' } };
   const { dialog, calls } = await open(page, request, state);
   await attach(dialog);
   const failure = dialog.getByRole('alert');
   await expect(failure).toContainText('데이터 가이드 2026 개정판.pdf');
 
-  state.now = { ...state.now, phase: 'ready', error: '' };
   await failure.getByRole('button', { name: '이 문서 빼고 계속' }).click();
   await expect(dialog.getByRole('status')).toContainText('자료 준비 완료');
   await expect(row(dialog, '데이터 가이드')).toHaveCount(0);
