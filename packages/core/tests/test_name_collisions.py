@@ -155,3 +155,132 @@ def test_every_publication_finds_them_on_the_metrics_as_they_now_are():
     edited = plain.model_copy(update={"metrics": [ON.model_copy(update={"synonyms": []}), ALL]})
     stale = edited.model_copy(update={"name_collisions": prepare_snapshot(plain).name_collisions})
     assert prepare_snapshot(stale).name_collisions == []
+
+
+def _pairwise(snapshot):
+    """The definition, pair by pair: a word's metrics of one subject (one table; a
+    concept holding both ends; a one-pair join meeting one end on the other) defined
+    apart (other conditions; on one table, another computation)."""
+    from collections import defaultdict
+    from itertools import combinations
+
+    from core.knowledge.name_collisions import _conditions, names_of
+
+    def one_subject(a, b):
+        if a.table == b.table:
+            return True
+        if a.target_column is None or b.target_column is None:
+            return False
+        ends = {f"{a.table}.{a.target_column}", f"{b.table}.{b.target_column}"}
+        if any(ends <= set(c.identifiers) for c in snapshot.concepts):
+            return True
+        return any(
+            len(j.pairs) == 1
+            and {f"{j.child_table}.{j.pairs[0][0]}", f"{j.parent_table}.{j.pairs[0][1]}"} == ends
+            for j in snapshot.joins
+        )
+
+    def apart(a, b):
+        if _conditions(a) != _conditions(b):
+            return True
+        return a.table == b.table and (a.aggregation, a.target_column, a.divide_by) != (
+            b.aggregation,
+            b.target_column,
+            b.divide_by,
+        )
+
+    by_word = defaultdict(list)
+    for m in sorted((m for m in snapshot.metrics if m.status == "valid"), key=lambda m: m.id):
+        for w in names_of(m):
+            by_word[w].append(m)
+    found = []
+    for w, named in sorted(by_word.items()):
+        clash = {
+            x.id
+            for a, b in combinations(named, 2)
+            if one_subject(a, b) and apart(a, b)
+            for x in (a, b)
+        }
+        if len(clash) > 1:
+            found.append((w, sorted(clash)))
+    return found
+
+
+def test_found_by_group_as_the_pairwise_definition_finds_them():
+    import random
+
+    from core.knowledge.model import Concept
+
+    tables = [
+        table(f"d.t{i}", [column("id", "string", "identifier"), column("v", "double", "measure")])
+        for i in range(6)
+    ]
+    rng = random.Random(7)
+    seen = 0
+    for trial in range(60):
+        metrics = [
+            MetricKnowledge(
+                id=f"d.t{rng.randrange(6)}.m{k}",
+                name=f"m{k}",
+                label=rng.choice(["가", "나", "다"]),
+                synonyms=rng.sample(["라", "마", "가"], rng.randrange(2)),
+                table=(t := f"d.t{rng.randrange(6)}"),
+                aggregation=rng.choice(["count_distinct", "sum"]),
+                target_column=rng.choice(["id", "v", None]),
+                filters=[Filter(column="v", op="=", value=rng.choice(["1", "2"]))]
+                if rng.random() < 0.4
+                else [],
+                time_column=None,
+            ).model_copy(update={"id": f"{t}.m{k}"})
+            for k in range(rng.randrange(2, 14))
+        ]
+        concepts = [
+            Concept(
+                name="c", label="c", identifiers=rng.sample([f"d.t{i}.id" for i in range(6)], 3)
+            )
+        ]
+        joins = [
+            join(
+                f"d.t{rng.randrange(6)}", f"d.t{rng.randrange(6)}", ("id", rng.choice(["id", "v"]))
+            )
+            for _ in range(3)
+        ]
+        joins = [j.model_copy(update={"id": f"j{i}"}) for i, j in enumerate(joins)]
+        known = snapshot(tables, joins=joins, metrics=metrics).model_copy(
+            update={"concepts": concepts}
+        )
+        expected = _pairwise(known)
+        seen += bool(expected)
+        assert [(c.word, c.metrics) for c in name_collisions(known)] == expected, trial
+    assert seen > 20  # most trials have collisions to find
+
+
+def test_thousands_of_metrics_named_alike_are_found_in_seconds():
+    import time
+
+    tables = [
+        table(f"d.t{i}", [column("id", "string", "identifier"), column("v", "double", "measure")])
+        for i in range(233)
+    ]
+    metrics = [
+        MetricKnowledge(
+            id=f"d.t{i % 233}.m{i}",
+            name=f"m{i}",
+            label="일간 활성 유저",
+            table=f"d.t{i % 233}",
+            aggregation="count_distinct",
+            target_column="id",
+            filters=[Filter(column="v", op="=", value=str(i % 3))],
+            time_column=None,
+        )
+        for i in range(6000)
+    ]
+    from core.knowledge.model import Concept
+
+    concepts = [Concept(name="user", label="유저", identifiers=[f"d.t{i}.id" for i in range(233)])]
+    start = time.perf_counter()
+    [collision] = name_collisions(
+        snapshot(tables, metrics=metrics).model_copy(update={"concepts": concepts})
+    )
+    assert len(collision.metrics) == 6000
+    assert time.perf_counter() - start < 5  # pair by pair: 18 million pairs

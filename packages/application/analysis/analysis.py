@@ -9,6 +9,7 @@ import contextlib
 import json
 import logging
 import math
+import time
 import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -173,6 +174,12 @@ PUBLISH_TRIES = 3
 
 # The newest stored answers of a project read for the scan floor's samples at publish.
 ANSWERS_SAMPLED = 500
+# What of a publish round's invocation its last work (labels, floors, the version written,
+# the registry's receipts, the run's record) is begun within at least: it reads nothing and
+# keeps nothing, so a round with less stops before it and the next does it. A 6,000-metric
+# source takes about 30 s of it locally since its quadratic parts went (2026-10-21: over
+# 12 minutes before, past the worker's 15).
+FINAL_RESERVE_S = 300.0
 
 
 class ProfilesRefused(Exception):
@@ -608,7 +615,7 @@ class Pipeline:
         )
         try:
             published = self._publish(
-                event, run, reads.factory(self.query_factory), report, measures
+                event, run, reads.factory(self.query_factory), report, measures, remaining_s
             )
         except RoundPaused:
             reads.save()
@@ -638,6 +645,7 @@ class Pipeline:
         query_factory: Factory,
         report: Reporter,
         measures: PublishMeasures,
+        remaining_s: Callable[[], float] = lambda: math.inf,
     ) -> dict[str, Any]:
         source = self.sources.get(run.project_id, run.source_id)
         catalog = load_catalog(self.artifacts, run.catalog_key)
@@ -864,6 +872,13 @@ class Pipeline:
                     "publish.scope_coverage %s",
                     json.dumps([c.model_dump() for c in covered], ensure_ascii=False),
                 )
+            # What follows reads nothing: it is not checkpointed, so it starts only with
+            # FINAL_RESERVE_S of the invocation left; else this round stops here, every
+            # measurement kept, and the next one comes back to it from its reads. The last
+            # round measures nothing new and comes here first.
+            if not measures.last and remaining_s() < FINAL_RESERVE_S:
+                raise RoundPaused
+            final = time.monotonic()
             unverified = unverified_counts(snapshot, {t.id for t in effective.tables})
             # A label that names metrics of different semantics: distinct labels proposed.
             snapshot = propose_labels(snapshot, run.id)
@@ -897,8 +912,10 @@ class Pipeline:
             )
             if context and self.context_current and not self.context_current(run, context):
                 held = "source_context.stale: 분석 중 설명 자료나 데이터 구조가 바뀌었습니다."
+            steps = {"labels_floors_s": round(time.monotonic() - final, 1)}
             try:
                 with report.phase("publish", "version"):
+                    publishing = time.monotonic()
                     version = publish_version(
                         self.artifacts,
                         self.knowledge,
@@ -909,6 +926,7 @@ class Pipeline:
                         # A first version with a table not read waits as a candidate.
                         candidate=(run.candidate and active is not None) or bool(held),
                     )
+                    steps["publish_version_s"] = round(time.monotonic() - publishing, 1)
                     if version.status == "candidate" and not held and not run.candidate:
                         held = (
                             "analysis.semantic_review: 기존 지식의 의미가 달라져 "
@@ -926,7 +944,13 @@ class Pipeline:
         if unverified:
             log.warning("verify.unverified %s", json.dumps(unverified, sort_keys=True))
         if self.expansion is not None:
-            self.expansion.analysis(snapshot, run.id, run.source_id)
+            observing_from = time.monotonic()
+            self.expansion.analysis(snapshot, run.id, run.source_id, remaining_s=remaining_s)
+            steps["expansion_s"] = round(time.monotonic() - observing_from, 1)
+        log.info(
+            "publish.final %s",
+            json.dumps({"run": run.id, "metrics": len(snapshot.metrics), **steps}),
+        )
         if version.status == "candidate":
             self._supersede(run, version.version)
         elif (

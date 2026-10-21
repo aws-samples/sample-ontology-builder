@@ -16,7 +16,7 @@ reads the other (query/settle.py).
 """
 
 from collections import defaultdict
-from itertools import combinations
+from collections.abc import Callable
 
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, NameCollision
 from core.knowledge.semantics import _heads, _norm
@@ -34,53 +34,64 @@ def _conditions(m: MetricKnowledge) -> frozenset[tuple[str, str, str]]:
     )
 
 
-def _one_subject(snapshot: KnowledgeSnapshot, a: MetricKnowledge, b: MetricKnowledge) -> bool:
-    """Whether two metrics are figures of one subject: of one table, or counting one
-    concept's entities (both its identifiers, or a join meeting one on the other)."""
-    if a.table == b.table:
-        return True
-    if a.target_column is None or b.target_column is None:
-        return False
-    ends = {f"{a.table}.{a.target_column}", f"{b.table}.{b.target_column}"}
-    if any(ends <= set(c.identifiers) for c in snapshot.concepts):
-        return True
-    return any(
-        len(j.pairs) == 1
-        and {f"{j.child_table}.{j.pairs[0][0]}", f"{j.parent_table}.{j.pairs[0][1]}"} == ends
-        for j in snapshot.joins
-    )
+def _subjects(snapshot: KnowledgeSnapshot) -> Callable[[MetricKnowledge], set[tuple[str, str]]]:
+    """Each metric's subject keys: two metrics are of one subject exactly
+    when they share one (a table; a concept holding both ends; a one-pair join meeting
+    one end on the other). Its table; and for one counting a column, each concept whose
+    identifiers hold that column, each one-pair join meeting it at either end. Indexed
+    once, so a word naming thousands of metrics is not compared pair by pair."""
+    concepts: dict[str, set[str]] = defaultdict(set)
+    for c in snapshot.concepts:
+        for identifier in c.identifiers:
+            concepts[identifier].add(c.name)
+    joins: dict[str, set[str]] = defaultdict(set)
+    for j in snapshot.joins:
+        if len(j.pairs) == 1:
+            joins[f"{j.child_table}.{j.pairs[0][0]}"].add(j.id)
+            joins[f"{j.parent_table}.{j.pairs[0][1]}"].add(j.id)
+
+    def keys(m: MetricKnowledge) -> set[tuple[str, str]]:
+        found = {("table", m.table)}
+        if m.target_column is not None:
+            end = f"{m.table}.{m.target_column}"
+            found |= {("concept", c) for c in concepts.get(end, ())}
+            found |= {("join", j) for j in joins.get(end, ())}
+        return found
+
+    return keys
 
 
-def defined_apart(a: MetricKnowledge, b: MetricKnowledge) -> bool:
-    """Whether two metrics of one subject compute different figures by their definition:
-    other conditions, or on one table another aggregation, column or ratio."""
-    if _conditions(a) != _conditions(b):
-        return True
-    if a.table != b.table:
-        return False  # two definitions of one figure (definitions.py), not a collision
-    return (a.aggregation, a.target_column, a.divide_by) != (
-        b.aggregation,
-        b.target_column,
-        b.divide_by,
-    )
+def _apart(group: list[MetricKnowledge]) -> set[str]:
+    """The metrics of one subject group each defined apart from another of it (other
+    conditions, or on one table another aggregation, column or ratio): every one, when
+    the group holds two conditions; else those of a table holding two computations."""
+    if len({_conditions(m) for m in group}) > 1:
+        return {m.id for m in group}
+    by_table: dict[str, set[tuple[str, str | None, str | None]]] = defaultdict(set)
+    for m in group:
+        by_table[m.table].add((m.aggregation, m.target_column, m.divide_by))
+    return {m.id for m in group if len(by_table[m.table]) > 1}
 
 
 def name_collisions(snapshot: KnowledgeSnapshot) -> list[NameCollision]:
     """Each word naming two or more valid metrics of one subject defined apart, with
-    every such metric it names, by word."""
+    every such metric it names, by word: those of a pair of one subject (sharing a
+    subject key, _subjects) defined apart (_apart), found by group, not by pair."""
     valid = sorted((m for m in snapshot.metrics if m.status == "valid"), key=lambda m: m.id)
     by_word: dict[str, list[MetricKnowledge]] = defaultdict(list)
     for m in valid:
         for word in names_of(m):
             by_word[word].append(m)
+    keys = _subjects(snapshot)
     found = []
     for word, named in sorted(by_word.items()):
-        clash = {
-            x.id
-            for a, b in combinations(named, 2)
-            if _one_subject(snapshot, a, b) and defined_apart(a, b)
-            for x in (a, b)
-        }
+        if len(named) < 2:
+            continue
+        groups: dict[tuple[str, str], list[MetricKnowledge]] = defaultdict(list)
+        for m in named:
+            for key in keys(m):
+                groups[key].append(m)
+        clash = set().union(*(_apart(g) for g in groups.values() if len(g) > 1))
         if len(clash) > 1:
             found.append(NameCollision(word=word, metrics=sorted(clash)))
     return found

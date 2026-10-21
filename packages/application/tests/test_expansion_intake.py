@@ -309,3 +309,84 @@ def test_replayed_document_receipt_does_not_write_artifacts_again(monkeypatch):
     writes = len(store.writes)
     assert intake.document(doc, analysis) == first
     assert len(store.writes) == writes
+
+
+def _metrics_snapshot(count):
+    from core.knowledge.model import (
+        ColumnKnowledge,
+        KnowledgeSnapshot,
+        MetricKnowledge,
+        TableKnowledge,
+    )
+
+    metrics = [
+        MetricKnowledge(
+            id=f"db.users.m{i}",
+            table="db.users",
+            name=f"m{i}",
+            label=f"Metric {i}",
+            aggregation="sum",
+            target_column="amount",
+            time_column=None,
+        )
+        for i in range(count)
+    ]
+    known = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime(2026, 10, 21, tzinfo=UTC),
+        analysis_runs=[],
+        tables=[
+            TableKnowledge(
+                id="db.users",
+                database="db",
+                name="users",
+                source_id="source",
+                columns=[ColumnKnowledge(name="amount", type="double")],
+            )
+        ],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=metrics,
+    )
+    return known
+
+
+def test_an_analysis_writes_its_decisions_first_and_its_receipts_while_time_is_left(caplog):
+    from application.knowledge.expansion_intake import RECEIPT_RESERVE_S
+    from application.knowledge.identifier_store import InMemoryIdentifierRepository
+    from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
+
+    artifacts, knowledge = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
+    known = _metrics_snapshot(40)
+    publish_version(artifacts, knowledge, known, origin="t", applied="approved", replaces=None)
+    analysed = known.model_copy(deep=True)
+    analysed.version = 2
+    # One metric computed otherwise by the new analysis: a decision; the rest receipts.
+    analysed.metrics[0] = analysed.metrics[0].model_copy(update={"aggregation": "avg"})
+
+    def intake():
+        registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
+        return registry, ExpansionIntake(
+            registry, "observe", InMemoryIdentifierRepository(), knowledge
+        )
+
+    def receipts(registry):
+        rows = registry.records.page("p", "OBSERVATION#", 100)[0]
+        return [r for r in rows if r.data["observation"]["kind"] == "metric"]
+
+    registry, short = intake()
+    [decision] = short.analysis(
+        analysed, "run", "source", remaining_s=lambda: RECEIPT_RESERVE_S - 1
+    )
+    assert registry.candidate("p", decision).kind == "metric.add"
+    assert receipts(registry) == []
+    assert "expansion.receipts_left" in caplog.text
+
+    registry, timely = intake()
+    assert len(timely.analysis(analysed, "run", "source")) == 1
+    assert len(receipts(registry)) == 39
+    # Written again by a retry of the same run: the same receipts, none twice.
+    timely.analysis(analysed, "run", "source")
+    assert len(receipts(registry)) == 39

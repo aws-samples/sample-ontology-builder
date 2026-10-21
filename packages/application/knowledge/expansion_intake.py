@@ -1,7 +1,9 @@
 """The same observation registry for documents, source analysis, conversations and assets."""
 
 import logging
+import math
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from functools import wraps
 from threading import RLock
 
@@ -20,6 +22,12 @@ from core.knowledge.proposal_identity import fingerprint, source_family
 from core.knowledge.registration import DecisionNeed, classify
 
 log = logging.getLogger(__name__)
+
+# An analysis's receipts written at once (each a few remote calls: S3 and DynamoDB).
+RECEIPT_WRITERS = 16
+# What of the invocation a receipt is not begun within: the run's record is still written
+# after them (analysis.py).
+RECEIPT_RESERVE_S = 60.0
 
 
 def observe_document(intake, document, analysis):
@@ -200,7 +208,15 @@ class ExpansionIntake:
         return load_snapshot(self.registry.artifacts, active) if active else None
 
     @observing
-    def analysis(self, snapshot, run_id, source_id):
+    def analysis(self, snapshot, run_id, source_id, remaining_s=lambda: math.inf):
+        """The analysis's concepts and metrics: a decision for each metric whose
+        computation differs from the one in use, a receipt for every other one.
+
+        Indexed and written in parallel, decisions first: on 2026-10-21 one source's 6,000
+        metrics wrote their receipts one by one (25,000 remote calls), and the worker ran
+        out of its 15 minutes after the version was published. Receipts are information,
+        not decisions: those not written before `remaining_s` (what is left of the
+        invocation) falls under RECEIPT_RESERVE_S are left, said in the log."""
         current = self._current_snapshot(snapshot.project_id)
         if snapshot.identifier_format == "legacy" and self.identifiers is not None:
             from core.knowledge.identifier_references import remap_references
@@ -215,6 +231,8 @@ class ExpansionIntake:
                 for table in snapshot.tables
             }
             snapshot = remap_references(snapshot, mapping)
+        sources = {t.id: t.source_id for t in snapshot.tables}
+        sources |= {alias: sources.get(t, "") for alias, t in snapshot.table_aliases.items()}
         changes = [
             (
                 f"concept:{concept.name}",
@@ -229,14 +247,11 @@ class ExpansionIntake:
             )
             for concept in snapshot.concepts
             if not concept.source.startswith(("document:", "collection:", "asset:"))
-            and any(
-                snapshot.table(binding.table).source_id == source_id for binding in concept.bindings
-            )
+            and any(sources.get(binding.table) == source_id for binding in concept.bindings)
         ]
         for metric in snapshot.metrics:
             metric = metric.proposed or metric
-            table = snapshot.table(metric.table)
-            if table.source_id != source_id:
+            if sources.get(metric.table) != source_id:
                 continue
             changes.append(
                 (
@@ -263,19 +278,11 @@ class ExpansionIntake:
                 )
             )
         registered = []
+        in_use = {(m.table, m.name): m for m in current.metrics} if current is not None else {}
+        receipts = []
         for locator, change, scope in changes:
             existing = (
-                next(
-                    (
-                        metric
-                        for metric in current.metrics
-                        if isinstance(change, MetricAdd)
-                        and (metric.table, metric.name) == (change.table, change.name)
-                    ),
-                    None,
-                )
-                if current is not None
-                else None
+                in_use.get((change.table, change.name)) if isinstance(change, MetricAdd) else None
             )
             need = (
                 DecisionNeed(
@@ -286,7 +293,7 @@ class ExpansionIntake:
                     members=[existing.table],
                     impact="unknown",
                 )
-                if existing is not None and metric_decision_needed(change, current)
+                if existing is not None and metric_decision_needed(change, current, existing)
                 else None
             )
             registration = classify(
@@ -296,24 +303,7 @@ class ExpansionIntake:
                 need=need,
             )
             if registration.disposition != "decision":
-                self.registry.observe_raw(
-                    snapshot.project_id,
-                    source_kind="analysis",
-                    source_id=source_id,
-                    content_version=str(snapshot.version),
-                    locator=locator,
-                    extractor="structured-analysis:registration-v1",
-                    run_id=run_id,
-                    knowledge_version=snapshot.version,
-                    scope=scope,
-                    kind="structure" if isinstance(change, ConceptAdd) else "metric",
-                    target=change.name,
-                    references=[],
-                    payload={
-                        "classification": registration.model_dump(),
-                        "change": change.model_dump(mode="json"),
-                    },
-                )
+                receipts.append((locator, change, scope, registration))
                 continue
             candidate = self.registry.observe(
                 snapshot.project_id,
@@ -350,7 +340,48 @@ class ExpansionIntake:
                     {key: context},
                 )
             registered.append(self._registered(candidate, change, current).id)
+        self._receipts(snapshot, run_id, source_id, receipts, remaining_s)
         return registered
+
+    def _receipts(self, snapshot, run_id, source_id, receipts, remaining_s) -> None:
+        """Each receipt written, RECEIPT_WRITERS at once, while the invocation has time."""
+
+        def write(item) -> bool:
+            locator, change, scope, registration = item
+            if remaining_s() < RECEIPT_RESERVE_S:
+                return False
+            self.registry.observe_raw(
+                snapshot.project_id,
+                source_kind="analysis",
+                source_id=source_id,
+                content_version=str(snapshot.version),
+                locator=locator,
+                extractor="structured-analysis:registration-v1",
+                run_id=run_id,
+                knowledge_version=snapshot.version,
+                scope=scope,
+                kind="structure" if isinstance(change, ConceptAdd) else "metric",
+                target=change.name,
+                references=[],
+                payload={
+                    "classification": registration.model_dump(),
+                    "change": change.model_dump(mode="json"),
+                },
+            )
+            return True
+
+        with ThreadPoolExecutor(max_workers=RECEIPT_WRITERS) as pool:
+            written = sum(pool.map(write, receipts))
+        if written < len(receipts):
+            log.warning(
+                "expansion.receipts_left",
+                extra={
+                    "project": snapshot.project_id,
+                    "run": run_id,
+                    "written": written,
+                    "left": len(receipts) - written,
+                },
+            )
 
     @observing
     def conversation(self, project, chat_id, proposal, version, user, event_id, *, legacy=False):
