@@ -11,6 +11,7 @@ column = value LIMIT 1`, its bound within PROBE_BYTES before it runs, scan_estim
 never a guess from a sample.
 """
 
+import json
 import re
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any
@@ -56,10 +57,11 @@ def holds(
     snapshot: KnowledgeSnapshot, table_id: str, column: str, value: str, probe: Probe | None
 ) -> bool | None:
     """Whether the table's column holds `value`: from its whole listed values, else
-    measured (`probe`); None when neither tells."""
+    measured (`probe`); None when neither tells, or the table has no such column (not
+    measured, never "not held")."""
     table = snapshot.table(table_id)
     if _column(table, column) is None:
-        return False
+        return None
     if listed_whole(table, column):
         wanted = value.strip().casefold()
         return any(v.strip().casefold() == wanted for v in _column(table, column).values)
@@ -121,7 +123,7 @@ def probing(snapshot: KnowledgeSnapshot, run_sql: Callable[..., Any] | None) -> 
     the answer's own runner): None without one."""
     if run_sql is None:
         return None
-    from core.query.row_policy import certified_sql
+    from core.query.row_policy import protect_row_policies
     from core.query.scan_estimate import upper_bound
 
     seen: dict[tuple[str, str, str], bool | None] = {}
@@ -136,15 +138,121 @@ def probing(snapshot: KnowledgeSnapshot, run_sql: Callable[..., Any] | None) -> 
             f'SELECT 1 AS "held" FROM "{table.database}"."{table.name}" '
             f"WHERE CAST(\"{column}\" AS VARCHAR) = '{quoted}' LIMIT 1"
         )
+        try:
+            # Read through the approved row rules as any answer's SQL is (an excluded row
+            # never decides a pick): the runner checks them again, no proof given.
+            sql = protect_row_policies(snapshot, sql)
+        except Exception:
+            seen[key] = None
+            return None
         bound = upper_bound(snapshot, sql)
         if bound is None or bound > PROBE_BYTES:
             seen[key] = None
             return None
         try:
-            found = run_sql(table_id, certified_sql(snapshot, sql, table_id))
+            found = run_sql(table_id, sql)
             seen[key] = bool(found.rows)
         except Exception:
             seen[key] = None
         return seen[key]
 
     return probe
+
+
+def resolved_by_value(
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    spec: QuerySpec,
+    probe: Probe | None,
+) -> str | None:
+    """For a model's own question back choosing among tables (its options refer to
+    tables only: regions, services), what a value the question names settles: the
+    options holding it, every other one measured not to (known whole or `probe`), said
+    to the model as the scope to answer in; None when no value tells them apart so.
+
+    A value is one the question quotes or writes as an id, or the value of a default
+    filter the question keeps; looked for on the column the spec's condition compares it
+    with, else on the default's own, each table on its own column for it (counterpart).
+    An option holds it when any of its tables or their family's members does."""
+    from core.query.alike_tables import table_families
+    from core.query.default_filter import kept_defaults
+    from core.query.service_choice import counterpart
+
+    asking = spec.clarify
+    if asking is None or asking.kind != "choice" or len(asking.options) < 2:
+        return None
+    refs = [ref for option in asking.options for ref in option.refers]
+    if not refs or any(not ref.table or ref.column or ref.values for ref in refs):
+        return None
+    tables = {t.id for t in snapshot.tables}
+    if any(ref.table not in tables for ref in refs):
+        return None
+    said = set(literals(question))
+    wanted = [
+        (c.table, c.column, v)
+        for c in [*spec.filters, *(f for m in spec.measures for f in m.filters)]
+        if c.op in ("=", "in")
+        for v in (c.value if isinstance(c.value, list) else [c.value])
+        if v in said and c.table in tables
+    ]
+    members = {t.id: [m.id for m in f] for f in table_families(snapshot.tables) for t in f}
+    # A literal with no condition: the column of an option's table whose values the
+    # knowledge lists it among (the sample's), measured on each table's own then.
+    folded = {v.casefold(): v for v in said}
+    wanted += [
+        (m, c.name, folded[v.casefold()])
+        for ref in refs
+        for m in members.get(ref.table or "", [ref.table or ""])
+        for c in snapshot.table(m).columns
+        for v in c.values
+        if v.casefold() in folded
+    ]
+    wanted += [
+        (r.table, r.column, v)
+        for _, r in kept_defaults(snapshot, question)
+        if r.table and r.column
+        for v in r.values
+    ]
+
+    def option_holds(option_tables: list[str], source: str, column: str, value: str) -> bool | None:
+        found = [
+            holds(snapshot, m, mapped, value, probe)
+            if (mapped := counterpart(snapshot, source, column, m)) is not None
+            else None
+            for t in option_tables
+            for m in members.get(t, [t])
+        ]
+        return True if True in found else (None if None in found else False)
+
+    for source, column, value in dict.fromkeys(wanted):
+        held = {
+            o.label: option_holds([r.table for r in o.refers if r.table], source, column, value)
+            for o in asking.options
+        }
+        if None in held.values():
+            continue
+        yes = [label for label, h in held.items() if h]
+        if not yes or len(yes) == len(held):
+            continue
+        scope = {
+            "value": value,
+            "held_by": [
+                {"option": o.label, "tables": [r.table for r in o.refers]}
+                for o in asking.options
+                if o.label in yes
+            ],
+            "not_held_by": [label for label in held if label not in yes],
+        }
+        how = (
+            "Answer from those tables."
+            if len(yes) == 1
+            else "Answer each of them apart, labelled, never summed."
+        )
+        return (
+            "The server measured which of your options hold the value the question names; "
+            "do not ask this choice again. Keep the original filters. "
+            + how
+            + " Measured: "
+            + json.dumps(scope, ensure_ascii=False)
+        )
+    return None

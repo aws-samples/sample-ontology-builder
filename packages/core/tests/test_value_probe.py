@@ -268,3 +268,125 @@ def test_a_default_the_question_lifts_picks_no_member():
     said = []
     moved, asked = family_choice(known, asking("us"), "라이선스 수", said=said)
     assert asked is None and moved.measures[0].metric == nru("eu").id
+
+
+def test_each_service_is_measured_on_its_own_column_for_the_condition():
+    """KC's profileinfo_name is KME's profile_name (the same label): the value is looked
+    for in each under its own name; a service with no column told for it is not known,
+    so nothing is said absent (R2, K-review No 32)."""
+    from test_query_semantics import column, snapshot, table
+
+    from core.query.answer import _held_by
+    from core.query.spec import Clarification, Option
+
+    def devices(service, name, label="프로파일 이름"):
+        return table(
+            f"{service}.devices",
+            [
+                column("device_id", "string", "identifier"),
+                column(name, "string", "attribute", label=label),
+            ],
+            role="dimension",
+            partition_bytes=1000,
+        )
+
+    asking = Clarification(
+        kind="choice", term="단말", question="어느 서비스?",
+        options=[
+            Option(label="KC", refers=[TermRef(table="kc.devices")]),
+            Option(label="KME", refers=[TermRef(table="kme.devices")]),
+        ],
+    )  # fmt: skip
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="kc.devices", aggregation="count", label="n")],
+        filters=[
+            Condition(table="kc.devices", column="profileinfo_name", op="=", value="Kiosk-01")
+        ],
+    )
+    asked = "'Kiosk-01' 프로파일 단말 수"
+    probed = []
+
+    def probe(table, column, value):
+        probed.append((table, column))
+        return table == "kme.devices"
+
+    known = snapshot([devices("kc", "profileinfo_name"), devices("kme", "profile_name")])
+    assert _held_by(known, spec, asked, asking, probe) == (
+        ["kme.devices"],
+        "profileinfo_name",
+        "Kiosk-01",
+    )
+    assert ("kme.devices", "profile_name") in probed
+    # Measured absent in both: said so; a column not told (another label): not known.
+    assert _held_by(known, spec, asked, asking, lambda *_: False) == (
+        [],
+        "profileinfo_name",
+        "Kiosk-01",
+    )
+    unlabelled = snapshot([devices("kc", "profileinfo_name"), devices("kme", "pname", label="")])
+    assert _held_by(unlabelled, spec, asked, asking, lambda *_: False) is None
+
+
+def test_the_models_own_question_back_is_settled_by_a_value_one_option_holds():
+    """K-review No 34/46: the model asked which service; the id the question writes is in
+    one service's table only (measured): read again in it, not asked."""
+    from datetime import date
+
+    from test_query import FakeModel, told
+
+    from core.analysis.athena import QueryResult
+    from core.query.answer import answer
+    from core.query.spec import Clarification, Option
+
+    snapshot, spec, _ = _two_services()
+    # A sample lists the id in KC's table (no evidence the whole table holds it, nor the
+    # other's not): its column, then measured in each.
+    next(c for c in snapshot.table("kc.devices").columns if c.name == "device_id").values = [
+        "dev-0042"
+    ]
+    asks = QuerySpec(
+        answerable=False,
+        clarify=Clarification(
+            kind="choice", term="단말", question="어느 서비스?",
+            options=[
+                Option(label="KC", refers=[TermRef(table="kc.devices")]),
+                Option(label="KME", refers=[TermRef(table="kme.devices")]),
+            ],
+        ),
+    )  # fmt: skip
+    by_id = Condition(table="kme.devices", column="device_id", op="=", value="dev-0042")
+    counted = Measure(table="kme.devices", column="state", aggregation="count", label="상태")
+    answered = spec.model_copy(update={"filters": [by_id], "measures": [counted]})
+
+    class Model(FakeModel):
+        def converse(self, **request):
+            self.spec = (asks if not self.calls else answered).model_dump(mode="json")
+            return super().converse(**request)
+
+    def run(table, sql, *_):
+        if "LIMIT 1" in sql:
+            return QueryResult(["held"], [["1"]] if table == "kme.devices" else [], 0)
+        return QueryResult(["m0"], [["7"]], 0)
+
+    model = Model({})
+    result = answer(
+        "'dev-0042' 단말 상태 수",
+        snapshot,
+        client=model,
+        model_id="m",
+        run_sql=run,
+        today=date(2026, 10, 22),
+    )
+    assert result.status == "answered", result.message
+    assert len(model.calls) == 2 and '"held_by"' in told(model.calls[1])
+    assert "KME" in told(model.calls[1]).split('"held_by"')[1].split("not_held_by")[0]
+
+
+def test_an_ask_back_option_says_the_words_it_leaves_unread():
+    """Purchasing re-test (4): an option counting every pending order of a question naming
+    its approver says "승인권자 구분 없음"; the model is told to say so."""
+    from core.query.intent import SYSTEM
+
+    assert "승인권자\n  구분 없음" in SYSTEM or "승인권자 구분 없음" in SYSTEM
+    assert "still leaves a word of the question unread" in SYSTEM

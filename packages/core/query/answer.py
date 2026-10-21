@@ -85,6 +85,7 @@ from core.query.scan_estimate import (
 )
 from core.query.service_choice import (
     SERVICE_OPTIONS,
+    counterpart,
     person_words,
     service_choice,
     service_gate,
@@ -102,7 +103,7 @@ from core.query.shown_values import (
 from core.query.sparql import CONSTRUCT_MISSING, construct_refusal
 from core.query.spec import ROWS_SHOWN, Clarification, Condition, Option, QuerySpec
 from core.query.terms import grounded_options
-from core.query.value_probe import Probe, holds, literals, probing
+from core.query.value_probe import Probe, holds, literals, probing, resolved_by_value
 from core.sources.athena_glue import SourceUnreachable
 from core.stopping import Stopped
 from core.stopping import check as check_stopped
@@ -611,6 +612,16 @@ def _spec_path(
                 )
         # A value the question names, found in the table that holds it (value_probe).
         probe = probing(snapshot, run_sql)
+        # The model's own question back among tables a value tells apart: read again in
+        # the options holding it (one, or each apart), not asked.
+        if (
+            not spec.answerable
+            and spec.clarify
+            and not attempt
+            and (settled := resolved_by_value(snapshot, question, spec, probe))
+        ):
+            failed, why = (spec, settled), "compile"
+            continue
         service_said: list[Note] = []
         spec, ended = _what_it_asks(
             result, spec, snapshot, question, chosen, split, part, probe, service_said
@@ -962,6 +973,29 @@ def _service_asks(
     return spec, (asked, None), None
 
 
+def _value_picked(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec | None,
+    question: str,
+    asking: Clarification,
+    probe: Probe | None,
+    tables: set[str],
+) -> bool:
+    """Whether the option an answer read is the one alone holding a value the spec
+    compares (_held_by): the service it read was picked by that value."""
+    if spec is None:
+        return False
+    held = _held_by(snapshot, spec, question, asking, probe)
+    if held is None or len(held[0]) != 1:
+        return False
+    [holder] = held[0]
+    return any(
+        tables & {r.table for r in o.refers if r.table}
+        for o in asking.options
+        if holder in {r.table for r in o.refers}
+    )
+
+
 def _held_by(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
@@ -982,12 +1016,14 @@ def _held_by(
     tables = [r.table for o in asking.options for r in o.refers if r.table]
     members = {t.id: [m.id for m in f] for f in table_families(snapshot.tables) for t in f}
 
-    def option_holds(table: str, column: str, value: str) -> bool | None:
-        # A table without the column is not measured by it (another service's own
-        # name for its customer column): not known, never "held by none".
+    def option_holds(source: str, table: str, column: str, value: str) -> bool | None:
+        # Each member measured on its own column for what the condition's is (another
+        # service's own name for it: KME's profile_name for KC's profileinfo_name, by
+        # name, label, synonym or concept); one with none told is not known, never
+        # "held by none".
         found = [
-            holds(snapshot, m, column, value, probe)
-            if any(c.name == column for c in snapshot.table(m).columns)
+            holds(snapshot, m, mapped, value, probe)
+            if (mapped := counterpart(snapshot, source, column, m)) is not None
             else None
             for m in members.get(table, [table])
         ]
@@ -998,7 +1034,7 @@ def _held_by(
         if c.op not in ("=", "in") or not (set(values) & said):
             continue
         value = next(v for v in values if v in said)
-        held = {t: option_holds(t, c.column, value) for t in dict.fromkeys(tables)}
+        held = {t: option_holds(c.table, t, c.column, value) for t in dict.fromkeys(tables)}
         if not held or None in held.values():
             continue
         yes = [t for t, h in held.items() if h]
@@ -1589,15 +1625,9 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
     chosen = tuple(options.get("chosen") or ())
     # Decided as family_choice decided it: the spec's values (its path's), the defaults
     # the question keeps, a value one member alone holds (measured again if need be).
-    asked, said = family_gate(
-        snapshot,
-        question,
-        tables,
-        used,
-        chosen,
-        spec=given.spec if given.engine == "queryspec" else None,
-        probe=probing(snapshot, options.get("run_sql")),
-    )
+    own_spec = given.spec if given.engine == "queryspec" else None
+    probe = probing(snapshot, options.get("run_sql"))
+    asked, said = family_gate(snapshot, question, tables, used, chosen, spec=own_spec, probe=probe)
     if asked is not None:
         asked = grounded_options(asked, snapshot)
         unpicked = Fallthrough(
@@ -1634,6 +1664,10 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
             person_words(),
             _columns_read(snapshot, given, tables),
         )
+        if asked is not None and _value_picked(snapshot, own_spec, question, asked, probe, tables):
+            # The service read is the one alone holding the value the spec compares (as
+            # _service_asks picked it): decided, not asked again.
+            asked = None
         if asked is not None:
             asked = grounded_options(asked, snapshot, SERVICE_OPTIONS)
             unpicked = Fallthrough(

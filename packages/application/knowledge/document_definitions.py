@@ -23,7 +23,7 @@ case, and the context's need as any analysis decision's.
 
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -33,6 +33,7 @@ from application.knowledge.expansion_store import ExpansionConflict, ExpansionRe
 from core.analysis.athena import QueryResult
 from core.documents.model import Document, DocumentAnalysis
 from core.knowledge.definition_structure import (
+    MOST_TABLES,
     StructuredDefinition,
     as_metric,
     catalog_slice,
@@ -73,6 +74,8 @@ MEASURE_SCAN_BYTES = 2 * 1024**3
 # The distinct definitions one document's analysis registers at most: each is one
 # registry transaction. The rest stay in the document's source knowledge (logged).
 MOST_DEFINITIONS = 100
+# The rules of no word a document's are read for what they assign, at most.
+MOST_RULES = 40
 # Cases a question reads its pending definitions from at most.
 _MOST_CASES = 200
 _UNDECIDED = {"open", "prepared", "deferred"}
@@ -84,7 +87,12 @@ def definitions_of(document: Document, analysis: DocumentAnalysis) -> list[Docum
     found: dict[tuple[str, str], DocumentDefinition] = {}
     entities = {e.id: e for e in analysis.entities}
     for s in analysis.statements:
-        if s.kind not in {"definition", "metric"} or not s.term.strip() or not s.text.strip():
+        # A rule of no word ("총액이 5만 달러 이상이면 구매본부장이 승인한다") is read for the
+        # class or assignee it assigns by its conditions (compared: _of_rule), kept only so.
+        rule = s.kind == "rule" and not s.term.strip()
+        if not s.text.strip() or not (
+            rule or (s.kind in {"definition", "metric"} and s.term.strip())
+        ):
             continue
         written = " ".join(s.term.split())  # one word however it is spaced
         key = (word(written), prose(s.text))
@@ -93,7 +101,7 @@ def definitions_of(document: Document, analysis: DocumentAnalysis) -> list[Docum
             held = found[key] = DocumentDefinition(
                 word=written,
                 meaning=s.text.strip(),
-                kind=s.kind,  # type: ignore[arg-type]
+                kind="definition" if rule else s.kind,  # type: ignore[arg-type]
                 document_id=document.id,
                 document_name=document.name,
             )
@@ -127,6 +135,8 @@ def compared(
 ) -> DocumentDefinition:
     """`definition` with the metrics it conflicts with, is equivalent to and is pending
     of, each with why. Without a comparer, every metric its word names is pending."""
+    if not definition.word:
+        return _of_rule(snapshot, definition, comparer)
     named = metrics_named(snapshot, definition.word)
     terms = terms_against(snapshot, definition.word, definition.meaning)
     if not named:
@@ -203,6 +213,50 @@ def _of_no_metric(
         return definition.model_copy(update={"terms": terms})
     return definition.model_copy(
         update={"terms": terms, "usable": True, "structure": structure.model_dump(mode="json")}
+    )
+
+
+def _of_rule(
+    snapshot: KnowledgeSnapshot,
+    definition: DocumentDefinition,
+    comparer: Comparer | None,
+    context: Sequence[str] = (),
+) -> DocumentDefinition:
+    """A rule of no word read for what it assigns: the class or assignee (assigns) of the
+    rows its conditions hold, read whole onto the catalog, is a usable definition of that
+    word (구매본부장 승인: total_due >= 50000); one that assigns nothing, or not whole,
+    stays wordless and is not kept (register)."""
+    if comparer is None:
+        return definition
+    known = {t.id for t in snapshot.tables}
+    tables = list(
+        dict.fromkeys(
+            [*(t for t in context if t in known), *tables_for(snapshot, definition.meaning)]
+        )
+    )[:MOST_TABLES]
+    if not tables:
+        return definition
+    try:
+        structure = comparer.structure(snapshot, tables, "", definition.meaning)
+    except Exception:
+        log.exception("document.rule_unread", extra={"rule": definition.meaning[:80]})
+        return definition
+    word = " ".join((structure.assigns if structure else "").split())
+    if (
+        structure is None
+        or not structure.mapped
+        or not word
+        or structure.table is None
+        or not (structure.conditions or structure.comparisons or structure.related_rows)
+    ):
+        return definition
+    named = metrics_named(snapshot, word)
+    terms = terms_against(snapshot, word, definition.meaning)
+    if named or terms:
+        # A word the data names already: compared as its definition (a card or pending).
+        return compared(snapshot, definition.model_copy(update={"word": word}), comparer)
+    return definition.model_copy(
+        update={"word": word, "usable": True, "structure": structure.model_dump(mode="json")}
     )
 
 
@@ -405,8 +459,28 @@ def register(
     ids = []
     carded: set[str] = set()
     kept: set[str] = set()
+    # Rules are read (one model call each) up to MOST_RULES of a document.
+    rules = [d for d in found if not d.word][MOST_RULES:]
+    found = [d for d in found if d not in rules]
     if current is not None:
-        found = one_per_structure(current, [compared(current, d, comparer) for d in found])
+        read = [compared(current, d, comparer) for d in found if d.word]
+        # A rule is read on the tables the document's own definitions are read on, beside
+        # those its words rank (its words alone rank another table's "총액" first).
+        own = [
+            t
+            for d in read
+            if d.structure
+            for t in [
+                d.structure.get("table"),
+                *(c["table"] for c in d.structure.get("code_labels", [])),
+            ]
+            if t
+        ]
+        read += [_of_rule(current, d, comparer, own) for d in found if not d.word]
+        found = one_per_structure(current, read)
+    # A rule read for no class or assignee (or with no knowledge to read it on) is no
+    # definition of any word.
+    found = [d for d in found if d.word]
     for definition in found:
         metrics, terms = definition.metrics, definition.terms
         change = TermAdd(

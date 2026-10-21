@@ -333,3 +333,30 @@ def test_a_frozen_pin_keeps_the_oldest_day_measured_beside_the_newest(monkeypatc
         }
     )
     assert pinned(held, older).table("d.devices").earliest_date == "2025-01-01"
+
+
+def test_a_value_probe_reads_through_the_approved_row_rules():
+    """An excluded row (test = 'Y') holding the value never decides a pick: the probe's
+    SQL carries the rule, passes the runner's own check, and is sent with no proof."""
+    import duckdb
+
+    from core.query.value_probe import probing
+
+    known = policy_knowledge()
+    for t in known.tables:
+        t.partition_bytes = 1000
+    db = duckdb.connect()
+    db.execute('CREATE SCHEMA "d"')
+    db.execute('CREATE TABLE "d"."users" ("uid" VARCHAR, "test" VARCHAR)')
+    db.execute("INSERT INTO d.users VALUES ('u-excluded', 'Y'), ('u-kept', 'N')")
+    sent = []
+
+    def warehouse(sql):
+        sent.append(sql)
+        return QueryResult(["held"], [list(r) for r in db.sql(str(sql)).fetchall()], 0)
+
+    probe = probing(known, scoped_runner(known, warehouse))
+    assert probe("d.users", "uid", "u-excluded") is False
+    assert probe("d.users", "uid", "u-kept") is True
+    assert all(type(s).__name__ != "_CompiledSql" for s in sent)
+    assert all('"test"' in str(s) for s in sent)

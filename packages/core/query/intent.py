@@ -235,6 +235,10 @@ Rules:
   options are the values themselves, from the catalog's values and code lists. It is
   not a word to define: never ask what such a word means.
 - Ask about one word at a time, the one the answer depends on most.
+- An option that, chosen, still leaves a word of the question unread (one you could not
+  tie to the catalog) says so in its description, in the question's words: "승인권자
+  구분 없음" for an option counting every pending order of a question naming its
+  approver. Never offer one as if it answered the whole question.
 - `answered` in the request is what the user already said about this question's words
   when you asked back. Take it as given, all of it together, and never ask about those
   words again. With two or more answered, ask nothing more: answer with your best

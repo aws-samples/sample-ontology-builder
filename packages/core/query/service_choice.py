@@ -481,6 +481,91 @@ def _carries(snapshot: KnowledgeSnapshot, source: str, column: str, target: str)
     )
 
 
+def _matching(
+    snapshot: KnowledgeSnapshot, source: str, column: str, target: str
+) -> list[list[str]]:
+    """`target`'s columns that are what `source`'s `column` is, each rule's in turn (the
+    surest first): the same name; the same kind with its label or a synonym one of the
+    column's (or holding its words, or theirs in it); bound to the same concept with it;
+    labelling the same values; a last name part alike (below)."""
+    wanted = next((c for c in snapshot.table(source).columns if c.name == column), None)
+    theirs = snapshot.table(target).columns
+    found = [[c.name for c in theirs if _plain(c.name) == _plain(column)]]
+    if wanted is None:
+        return [f for f in found if f]
+    kind = _kind(wanted.type)
+    mine = [set(name_words(w)) for w in _names(wanted)]
+    found.append(
+        [
+            c.name
+            for c in theirs
+            if _kind(c.type) == kind
+            # One said with more words beside it ("모델명", "단말 모델명") is the same.
+            and any(
+                other and any(m and (m <= other or other <= m) for m in mine)
+                for other in (set(name_words(w)) for w in _names(c))
+            )
+        ]
+    )
+    bound = {
+        concept.name
+        for concept in snapshot.concepts
+        for b in concept.bindings
+        if b.table == source and column in b.columns
+    }
+    found.append(
+        [
+            name
+            for concept in snapshot.concepts
+            if concept.name in bound
+            for b in concept.bindings
+            if b.table == target
+            for name in b.columns
+        ]
+    )
+    values = set(wanted.value_labels)
+    found.append(
+        [
+            c.name
+            for c in theirs
+            if values and len(values & set(c.value_labels)) >= min(2, len(values))
+        ]
+    )
+    # A flattened field named another way by the other service's schema (a
+    # securitypatchlevel beside a securitypatchdate): the last part of the name starting
+    # with the same STEM letters or more, of the same kind; or one last part is the
+    # other's start ("model", "modelname"), SHORTEST letters long.
+    leaf = _leaf(column)
+    found.append(
+        [
+            c.name
+            for c in theirs
+            if _kind(c.type) == kind
+            and (
+                len(common := os.path.commonprefix([leaf, _leaf(c.name)])) >= STEM
+                or (len(common) >= SHORTEST and common in (leaf, _leaf(c.name)))
+            )
+        ]
+    )
+    return [list(dict.fromkeys(f)) for f in found if f]
+
+
+def counterpart(snapshot: KnowledgeSnapshot, source: str, column: str, target: str) -> str | None:
+    """The one column of `target` that is what `source`'s `column` is, by the surest rule
+    that finds any (_matching); None when none does, or that rule finds several: not
+    told, never a guess (KME's profile_name for KC's profileinfo_name, by its label)."""
+    for found in _matching(snapshot, source, column, target):
+        if len(found) == 1:
+            return found[0]
+        # Several (a concept bound to a tenant's id and a customer's id): the one whose
+        # last name part is the column's (customerinfo_customerid,
+        # customerinformation_customerid), else not told.
+        leaf = _leaf(column)
+        alike = [name for name in found if _leaf(name) == leaf]
+        return alike[0] if len(alike) == 1 else None
+    return None
+
+
 # The letters two columns' last name parts must begin with alike to be one field.
 STEM = 8
 SHORTEST = 5
