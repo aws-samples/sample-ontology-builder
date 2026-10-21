@@ -500,6 +500,7 @@ SAID_NOTES = frozenset(
         "figure.other_definition",
         "figure.project_definition",
         "table.alike",
+        "table.picked_by_value",
         "table.default_scope",
         "service.assumed",  # the other services that hold the concept
         "service.only",  # the other services that lack its data

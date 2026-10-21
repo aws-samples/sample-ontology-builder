@@ -261,6 +261,12 @@ KO = {
         "{tables}에서 대상마다 단계별로 처음 한 때를 보고, 앞 단계 뒤에 한 단계만 도달로 셌습니다."
     ),
     "funnel.same_day": "{step}: 날짜만 있어, 앞 단계와 같은 날이면 그 뒤에 한 것으로 셌습니다.",
+    # A member of a family (or a service's table) read for a value the question names that
+    # it alone holds (query/value_probe.py).
+    "table.picked_by_value": (
+        "{table}을(를) 읽었습니다: {column} 값 '{value}'은(는) {others}에는 없고 이 테이블에만 "
+        "있습니다."
+    ),
     "table.alike": ("이름이나 구조가 같은 테이블 {others}도 있습니다. 이 답은 {table} 기준입니다."),
     "table.each": "{tables} 각각의 값입니다(앞에서 고른 대로 합치지 않았습니다).",
     "service.each": (

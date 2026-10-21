@@ -49,6 +49,7 @@ from core.knowledge.partitions import confirmed
 from core.query.execution_policy import policy
 from core.query.notes import Note, note
 from core.query.spec import Clarification, DatePoint, During, Option, QuerySpec, RowsIn, Window
+from core.query.value_probe import Probe, one_holder
 
 _selection: ContextVar[tuple[str, tuple[str, ...]] | None] = ContextVar(
     "selected_query_scope", default=None
@@ -559,6 +560,9 @@ def family_choice(
     spec: QuerySpec,
     question: str | None = None,
     chosen: Sequence[str] = (),
+    *,
+    probe: Probe | None = None,
+    said: list[Note] | None = None,
 ) -> tuple[QuerySpec, Clarification | None]:
     """The spec reading the member of each family its question picked (_picked) or,
     picking none, the one the person picked earlier in the conversation (`chosen`), else
@@ -634,6 +638,22 @@ def family_choice(
                 _scoped(snapshot, ids, named_values(snapshot, words, original=question or "")),
                 question or "",
             )
+        if not picked and selected is None:
+            # A value the question names (or its default filter) held by one member only,
+            # known whole or measured (value_probe): that member, said why.
+            held = one_holder(snapshot, ids, refs, question or "", probe)
+            if held is not None:
+                picked = [held[0]]
+                if said is not None:
+                    said.append(
+                        note(
+                            "table.picked_by_value",
+                            table=shown[held[0]],
+                            others=", ".join(shown[i] for i in ids if i != held[0]),
+                            column=held[1],
+                            value=held[2],
+                        )
+                    )
         if picked == [table_id]:
             continue
         if (
@@ -762,6 +782,8 @@ def family_asked(
         )
         if longer or _picked(snapshot, ids, words, termed, _scoped(snapshot, ids, refs), question):
             continue
+        if one_holder(snapshot, ids, refs, question, None) is not None:
+            continue  # a value it names is held by one member: the spec reads it
         asked.append((stem, ids))
     if len(asked) != 1:
         return None
