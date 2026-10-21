@@ -180,8 +180,10 @@ def analyze_document(args: argparse.Namespace) -> None:
 
     from adapters.execution.document_queue import SqsDocumentQueue
     from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
     from application.documents.document_queue import job_of, queued
     from application.documents.document_store import original_key
+    from application.documents.knowledge_input import capture_basis
     from core.documents.model import Document
     from knoria_api.documents import media_type_of
 
@@ -208,7 +210,12 @@ def analyze_document(args: argparse.Namespace) -> None:
         settings.document_queue_dispatcher_arn,
         settings.document_lanes,
     )
-    record = queued(record, queue.tickets(1)[0])
+    # The knowledge version its analysis reads, fixed when it is queued as the API does;
+    # a job without one fails on the worker.
+    knowledge = DynamoKnowledgeRepository(settings.table_name)
+    record = queued(
+        record, queue.tickets(1)[0], knowledge_basis=capture_basis(knowledge, args.project_id)
+    )
     documents.put(record)
     queue.send([job_of(record)])
     started = time.monotonic()
