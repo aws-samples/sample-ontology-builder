@@ -57,6 +57,7 @@ from core.query.grounding import catalog_context
 from core.query.grounding import check as grounding_check
 from core.query.notes import Note, note, plain, texts
 from core.query.path import PathAnswer, StatedPeriod, types_for
+from core.query.prompt_knowledge import description_shown
 from core.query.read import answer_read
 from core.query.scan_estimate import estimate
 from core.query.tooluse import decoded
@@ -221,11 +222,7 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                         "name": c.name,
                         "type": c.type,
                         "label": c.label,
-                        **(
-                            {"description": c.description[:1000]}
-                            if table.source_id in snapshot.source_context and c.description
-                            else {}
-                        ),
+                        **description_shown(snapshot, table, c),
                         **({"code_list": c.code_domain} if c.code_domain else {}),
                         **(
                             {"value_labels": labels_shown(c.value_labels)} if c.value_labels else {}

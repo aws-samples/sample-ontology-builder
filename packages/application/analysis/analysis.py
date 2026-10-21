@@ -97,7 +97,7 @@ from core.knowledge.verify import (
 )
 from core.query.default_filter import default_filters
 from core.source_context.model import ContextError, Revision
-from core.source_context.project import apply_context, declared_keys, enrich_catalog
+from core.source_context.project import apply_context, declared_keys, interpreted_catalog
 from core.sources.catalog import Catalog, Table
 from core.sources.value_definitions import defined_code
 from core.sources.value_definitions import defined_values as source_values
@@ -437,7 +437,7 @@ class Pipeline:
             self.artifacts,
             run,
             "interpret",
-            enrich_catalog(catalog, context) if context else catalog,
+            interpreted_catalog(catalog, context),
             result.relationships,
         )
         for rel in result.relationships:
@@ -503,11 +503,10 @@ class Pipeline:
             self.artifacts, run, "interpret", event["database"], event["table"]
         )
         if prepared is None:
-            catalog = load_catalog(self.artifacts, run.catalog_key)
-            if self.context_for_run:
-                context = self.context_for_run(run)
-                if context:
-                    catalog = enrich_catalog(catalog, context)
+            catalog = interpreted_catalog(
+                load_catalog(self.artifacts, run.catalog_key),
+                self.context_for_run(run) if self.context_for_run else None,
+            )
             relationships = [
                 Relationship.model_validate(r)
                 for r in json.loads(self.artifacts.get_json(relationships_key(run)))[

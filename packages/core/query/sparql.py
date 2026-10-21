@@ -51,6 +51,7 @@ from core.query.data_availability import shown_availability
 from core.query.grounding import catalog_context
 from core.query.notes import Note, note, texts
 from core.query.path import StatedPeriod
+from core.query.prompt_knowledge import description_shown
 from core.query.trim import TRIM_ORDER, Fitted, fit
 from core.untrusted import BLOCK
 
@@ -245,11 +246,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                         "property": str(column_property(snapshot, table.id, c.name)),
                         "label": c.label,
                         "type": _value_type(table, c),
-                        **(
-                            {"description": c.description[:1000]}
-                            if table.source_id in snapshot.source_context and c.description
-                            else {}
-                        ),
+                        **description_shown(snapshot, table, c),
                         **({"values": c.values} if c.values else {}),
                         **({"dynamics": shown} if (shown := dynamics_shown(c)) else {}),
                     }

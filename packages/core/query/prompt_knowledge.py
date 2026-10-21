@@ -3,10 +3,27 @@
 from collections import defaultdict, deque
 from collections.abc import Iterable
 
-from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, MetricKnowledge, TableKnowledge
 from core.knowledge.sql import row_rules, with_row_rules
 from core.query.grounding import requirements
 from core.query.linking import Bm25, restricted, said, tokens
+
+# A description an answer prompt carries per column; a longer one is cut.
+SHOWN_DESCRIPTION = 1000
+
+
+def description_shown(
+    snapshot: KnowledgeSnapshot, table: TableKnowledge, column: ColumnKnowledge
+) -> dict[str, str]:
+    """A column's description as the answer prompts (intent.catalog, direct.catalog)
+    show it: every column's on a source an approved context describes; elsewhere a code
+    column's (its role a code, or its values labelled or of a code list), which says
+    what its codes are beside their labels. Not a scope rule: a reader is shown only the
+    columns they may see (firewall.visible), descriptions with them."""
+    coded = column.role == "code" or bool(column.value_labels) or bool(column.code_domain)
+    if column.description and (table.source_id in snapshot.source_context or coded):
+        return {"description": column.description[:SHOWN_DESCRIPTION]}
+    return {}
 
 
 def named(words: Iterable[str], question: str) -> bool:

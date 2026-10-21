@@ -21,6 +21,7 @@ from core.knowledge.semantics import (
 from core.query.context import converse_within
 from core.query.data_availability import shown_availability
 from core.query.grounding import catalog_context
+from core.query.prompt_knowledge import description_shown
 from core.query.spec import QuerySpec
 from core.query.trim import Fitted, fit
 from core.sources.catalog import labels_shown
@@ -325,11 +326,7 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
                 "name": c.name,
                 "label": c.label,
                 "role": c.role,
-                **(
-                    {"description": c.description[:1000]}
-                    if table.source_id in snapshot.source_context and c.description
-                    else {}
-                ),
+                **description_shown(snapshot, table, c),
                 **({"synonyms": c.synonyms} if c.synonyms else {}),
                 **({"code_list": c.code_domain} if c.code_domain else {}),
                 **({"value_labels": labels_shown(c.value_labels)} if c.value_labels else {}),

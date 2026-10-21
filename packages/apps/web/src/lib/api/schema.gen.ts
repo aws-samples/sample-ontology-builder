@@ -12288,7 +12288,8 @@ export interface components {
         /**
          * ValueLabel
          * @description What one value of a column means, as an approved source context's code table says
-         *     it (source_context.code_table): its meaning, the label a screen shows for it, and the
+         *     it (source_context.code_table), or the code list of the column's catalog comment
+         *     (sources.comment_codes): its meaning, the label a screen shows for it, and the
          *     category the table puts it in. Additive: a release that does not know it reads the
          *     column without it, as before, and keeps it as it was.
          */
