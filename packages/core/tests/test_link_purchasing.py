@@ -248,9 +248,10 @@ def test_tables_of_events_are_no_dictionaries_however_few_their_rows():
 
     # A code list loaded at once, or edited now and then, stamps few moments.
     assert not records_events(codes(5000, 40))
-    assert not records_events(codes(5000, 300))  # under a tenth of its rows
+    assert not records_events(codes(5000, 300))
+    assert not records_events(codes(5000, 900))  # a moment for under a quarter of its rows
     assert not records_events(codes(800, 800))  # too few rows to be a log
-    assert records_events(codes(5000, 900))
+    assert records_events(codes(5000, 1500))
 
 
 def test_column_comments_naming_a_key_are_read_in_their_usual_forms():
@@ -314,10 +315,8 @@ def test_a_comment_proposes_one_candidate_only_toward_a_table_it_names_unambiguo
         ("buy.orders", "vendor_id", "other.vendor", "vendor_id")
     ]
     assert proposed("FK to site.vendor_id") == []  # two databases' site: which is not said
-    # A column the parent does not have: the child's own name, a copy having renamed it.
-    assert proposed("FK to vendor.missing") == [
-        ("buy.orders", "vendor_id", "buy.vendor", "Vendor_ID")
-    ]
+    # A column the parent does not have: no declaration, rather than a guess of one.
+    assert proposed("FK to vendor.missing") == []
     assert proposed("FK to vendor.missing", column="note") == []
     assert proposed("FK to vendor.vendor_id", column="note") == []  # text beside numbers
 
@@ -486,3 +485,47 @@ def test_a_key_repeated_in_the_parent_within_its_scope_or_as_a_pair_never_joins_
     assert not any(
         r.status == "join" and r.parent_table == "tpch.item" for r in result.relationships
     )
+
+
+def test_a_large_code_list_dated_by_when_each_code_applies_is_still_a_dictionary():
+    """5,000 codes of 120 groups, each with the date it applies from (700 dates): codes
+    by when they apply, no log of them (review F24)."""
+    rows = 5000
+
+    def col(name: str, kind: str, distinct: int, values: list[str]) -> ColumnProfile:
+        return ColumnProfile(
+            name=name,
+            type=kind,
+            non_null=rows,
+            distinct=distinct,
+            values_complete=False,
+            values=[ValueCount(value=v, count=1) for v in values],
+        )
+
+    def code_list(dated: str, moments: int = 700) -> TableProfile:
+        return TableProfile(
+            database="db",
+            table="tb_code",
+            status="profiled",
+            partition_rows=rows,
+            sample_rows=rows,
+            columns=[
+                col("grp_cd", "string", 120, [f"G{i:03}" for i in range(120)]),
+                col("cd", "string", 900, [f"{i:04}" for i in range(250)]),
+                col("cd_nm", "string", 4800, [f"name {i}" for i in range(250)]),
+                col(
+                    dated,
+                    "date",
+                    moments,
+                    [f"20{10 + i % 15}-{1 + i % 12:02}-{1 + i % 28:02}" for i in range(250)],
+                ),
+            ],
+        )
+
+    for dated in ("valid_from", "effective_date", "apply_dt", "적용일자"):
+        assert not records_events(code_list(dated)), dated
+        assert is_dictionary(code_list(dated)), dated
+        # Even a date for most rows: when a code applies is no moment of an event.
+        assert not records_events(code_list(dated, moments=3000)), dated
+    # A moment for most rows under a name of its own: a log.
+    assert records_events(code_list("logged_at", moments=3000))

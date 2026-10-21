@@ -88,14 +88,26 @@ def logs_its_day(table: TableProfile) -> bool:
 
 
 # A table of events (orders, stock movements) is no dictionary of codes however few its
-# rows: each row is stamped at its own moment. Read from its profile: EVENT_ROWS rows or
-# more, and a column of dates or times holding EVENT_MOMENTS distinct ones, a tenth of
-# the rows it was read in or more (a code list loaded at once, or edited now and then,
-# holds a few). 2026-10-21: a purchase order's lines, 6,000 rows, read as a dictionary
-# whose line 1 numbered the orders: a movement's quantity became an order's code.
+# rows: its rows are each of their own moment. Read from its profile: EVENT_ROWS rows or
+# more, and a column of dates or times holding EVENT_MOMENTS distinct ones and a moment
+# for every few rows (EVENT_MOMENT_SHARE: an order's lines share its moment), the row
+# per moment of a log. A code list loaded at once, or dated by when each code applies
+# (valid_from, an effective date: a few codes a day), is no log of them. 2026-10-21: a
+# purchase order's lines, 6,000 rows, read as a dictionary whose line 1 numbered the
+# orders: a movement's quantity became an order's code.
 EVENT_ROWS = 1_000
 EVENT_MOMENTS = 100
-EVENT_MOMENT_SHARE = 0.1
+EVENT_MOMENT_SHARE = 0.25
+
+# When a row applies, not when it happened: a code's validity or effective date.
+_APPLIES = re.compile(
+    r"(?:^|_)(?:valid|validity|effective|eff|apply|applied|appl|expir(?:y|es|ed)?)(?:_|$)"
+    r"|적용|유효"
+)
+
+
+def applies_date(name: str) -> bool:
+    return bool(_APPLIES.search(_snake(name)))
 
 
 def _dated(column: ColumnProfile) -> bool:
@@ -133,7 +145,8 @@ def _code_like(column: ColumnProfile) -> bool:
 def records_events(table: TableProfile) -> bool:
     """Whether the table's rows are events, each of its own moment (EVENT_ROWS): a column
     of many moments, other than an audit stamp (created_at) of a table holding codes
-    (a common code list of 5,000 rows edited one row at a time is still a list)."""
+    (a common code list of 5,000 rows edited one row at a time is still a list) or a
+    date the row applies from (valid_from, effective_date)."""
     if (table.partition_rows or 0) < EVENT_ROWS:
         return False
     codes = any(_code_like(c) for c in table.columns)
@@ -141,6 +154,7 @@ def records_events(table: TableProfile) -> bool:
         _dated(c)
         and c.distinct >= max(EVENT_MOMENTS, EVENT_MOMENT_SHARE * c.non_null)
         and not (codes and audit_stamp(c.name))
+        and not applies_date(c.name)
         for c in table.columns
     )
 

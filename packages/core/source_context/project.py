@@ -1,6 +1,8 @@
 """Project approved descriptions into ordinary, versioned knowledge fields."""
 
 from collections import defaultdict
+from collections.abc import Collection, Mapping
+from typing import TYPE_CHECKING
 
 from core.knowledge.model import (
     KnowledgeSnapshot,
@@ -15,6 +17,9 @@ from core.source_context.model import BoundContext, Claim, Revision, TermChoice
 from core.source_context.terms import OTHER_DEFINITION
 from core.sources.catalog import Catalog, SourceValueLabel
 from core.sources.comment_codes import comment_labels, with_comment_labels
+
+if TYPE_CHECKING:
+    from core.analysis.profile import TableProfile
 
 
 def context_source(revision: Revision) -> str:
@@ -119,10 +124,14 @@ def value_labels(claims: list[Claim]) -> dict[str, ValueLabel]:
     }
 
 
-def comment_value_labels(comment: str) -> dict[str, ValueLabel]:
-    """The code list a catalog comment carries, as knowledge labels (comment_codes)."""
+def comment_value_labels(
+    comment: str, observed: Collection[str] | None = None, complete: bool = False
+) -> dict[str, ValueLabel]:
+    """The code list a catalog comment carries, as knowledge labels (comment_codes), kept
+    to the codes the column holds where its values are known (`observed`)."""
     return {
-        code: ValueLabel(**label.model_dump()) for code, label in comment_labels(comment).items()
+        code: ValueLabel(**label.model_dump())
+        for code, label in comment_labels(comment, observed, complete).items()
     }
 
 
@@ -275,10 +284,15 @@ def enrich_catalog(catalog: Catalog, revision: Revision) -> Catalog:
     )
 
 
-def interpreted_catalog(catalog: Catalog, revision: Revision | None) -> Catalog:
-    """The copy an analysis interprets: each column's comment code list as its labels,
-    and an approved source context's words and code tables over them."""
-    labelled = with_comment_labels(catalog)
+def interpreted_catalog(
+    catalog: Catalog,
+    revision: Revision | None,
+    profiles: Mapping[str, TableProfile] | None = None,
+) -> Catalog:
+    """The copy an analysis interprets: each column's comment code list as its labels
+    (kept to the codes it holds, by `profiles`), and an approved source context's words
+    and code tables over them."""
+    labelled = with_comment_labels(catalog, profiles)
     return enrich_catalog(labelled, revision) if revision else labelled
 
 
@@ -323,7 +337,11 @@ def apply_context(snapshot: KnowledgeSnapshot, revision: Revision) -> KnowledgeS
                             # The catalog comment's list beneath, a code table's
                             # entry winning code by code (comment_codes).
                             "value_labels": {
-                                **comment_value_labels(column.source_description),
+                                **comment_value_labels(
+                                    column.source_description,
+                                    column.values or None,
+                                    bool(column.values),
+                                ),
                                 **value_labels(columns[table.id, column.name]),
                             },
                         }

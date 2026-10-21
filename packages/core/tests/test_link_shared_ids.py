@@ -177,14 +177,18 @@ def test_comments_are_read_as_the_source_writes_names():
     assert proposed("address", "state_province_id", "Foreign key to StateProvince table") == [
         ("aw.state_province", "state_province_id")
     ]
-    # The table's name before a bare ID (Shift.Shift.ID); a key the copy renamed
-    # (SalesTerritoryID as territory_id) by the child's own name.
+    # The table's name before a bare ID (Shift.Shift.ID). A key the copy renamed
+    # (SalesTerritoryID as territory_id) is no declaration: the child's own name in the
+    # table is a guess (review F8, 2026-10-22: store_sales.vendor_id for Sales.Vendor).
     assert proposed("employee_history", "shift_id", "Foreign key to Shift.Shift.ID.") == [
         ("aw.shift", "shift_id")
     ]
-    assert proposed(
-        "employee_history", "territory_id", "Foreign key to SalesTerritory.SalesTerritoryID."
-    ) == [("aw.sales_territory", "territory_id")]
+    assert (
+        proposed(
+            "employee_history", "territory_id", "Foreign key to SalesTerritory.SalesTerritoryID."
+        )
+        == []
+    )
     assert (
         proposed("employee_history", "territory_id", "Customer purchase order number reference.")
         == []
@@ -330,3 +334,47 @@ def test_an_order_line_reaches_its_vendor_through_its_order_and_is_summed_by_ven
     rows = db.execute(sql).fetchall()
     assert len(rows) == 85
     assert {r[0]: r[-1] for r in rows} == pytest.approx(expected)
+
+
+def test_a_schema_table_named_alone_is_read_as_one_never_as_table_and_column():
+    """ "FK to Purchasing.Vendor table" names the table purchasing_vendor, not a column
+    Vendor of a table Purchasing; a schema no table is of ("Sales.Vendor") names none,
+    not a table its name ends (store_sales) by the child's own column (review F8)."""
+
+    def profile(table: str, *names: str) -> TableProfile:
+        return TableProfile(
+            database="aw",
+            table=table,
+            status="profiled",
+            columns=[
+                ColumnProfile(
+                    name=n, type="int", non_null=1, distinct=1, values_complete=True, values=[]
+                )
+                for n in names
+            ],
+        )
+
+    profiles = [
+        profile("purchasing_vendor", "vendor_id", "name"),
+        profile("store_sales", "store_id", "vendor_id", "amount"),
+        profile("purchase_order_header", "purchase_order_id", "vendor_id"),
+    ]
+
+    def proposed(comment: str) -> list[tuple[str, str]]:
+        table = Table(
+            database="aw",
+            name="purchase_order_header",
+            columns=[Column(name="vendor_id", type="int", description=comment)],
+        )
+        return [
+            (r.parent_table, r.pairs[0].parent) for r in commented_candidates([table], profiles)
+        ]
+
+    assert referred("Foreign key to Purchasing.Vendor table.") == ("Purchasing", "Vendor", None)
+    assert proposed("Foreign key to Purchasing.Vendor table.") == [
+        ("aw.purchasing_vendor", "vendor_id")
+    ]
+    assert proposed("Foreign key to Sales.Vendor table.") == []
+    assert proposed("FK to Sales.Vendor") == []
+    # Two dotted names read both ways: schema.table where no table.column is.
+    assert proposed("FK to Purchasing.Vendor") == [("aw.purchasing_vendor", "vendor_id")]

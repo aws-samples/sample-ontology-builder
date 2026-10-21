@@ -452,7 +452,7 @@ class Pipeline:
             self.artifacts,
             run,
             "interpret",
-            interpreted_catalog(catalog, context),
+            interpreted_catalog(catalog, context, {f"{p.database}.{p.table}": p for p in profiles}),
             result.relationships,
         )
         for rel in result.relationships:

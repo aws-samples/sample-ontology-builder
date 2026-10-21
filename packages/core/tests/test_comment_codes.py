@@ -258,3 +258,21 @@ def test_a_scoped_reader_sees_a_visible_code_column_s_labels_and_never_a_denied_
     for written in (intent.catalog(denied), direct.catalog(denied)):
         text = json.dumps(written, ensure_ascii=False)
         assert "Pending" not in text and "요청 처리 상태 코드" not in text
+
+
+def test_key_value_metadata_in_a_comment_is_no_code_list_where_the_column_holds_none():
+    """ "Format: YYYY-MM-DD; Source: CRM" reads as two codes and their labels; the column
+    holds dates, none of them: no list (review F33). A list of codes the column holds
+    stays, kept to those it holds where its values are all known."""
+    from core.sources.comment_codes import comment_labels
+
+    def read(comment, observed=None, complete=False):
+        return {k: v.meaning for k, v in comment_labels(comment, observed, complete).items()}
+
+    metadata = "Format: YYYY-MM-DD; Source: CRM"
+    assert read(metadata) == {"Format": "YYYY-MM-DD", "Source": "CRM"}  # no profile at hand
+    assert read(metadata, {"2026-10-01", "2026-10-02"}, True) == {}
+    assert read("FK: vendor.vendor_id; PK: id", {"101", "102"}, False) == {}
+    codes = "1 = Pending; 2 = Approved; 3 = Rejected"
+    assert read(codes, {"1", "2"}, True) == {"1": "Pending", "2": "Approved"}
+    assert read(codes, {"1"}, False) == {"1": "Pending", "2": "Approved", "3": "Rejected"}
