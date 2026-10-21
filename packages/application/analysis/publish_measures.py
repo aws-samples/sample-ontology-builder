@@ -66,6 +66,8 @@ class PublishMeasures:
         self._artifacts = artifacts
         self._key = key
         last = round_ >= PUBLISH_ROUNDS - 1
+        # The publish's last round: nothing new is measured, nothing waits for another.
+        self.last = last
         limits_s = LIMITS_S if limits_s is None else limits_s
         self._limits_s = {k: 0.0 if last else limits_s[k] for k in LIMITS_S}
         self._clock = clock

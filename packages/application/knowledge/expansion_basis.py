@@ -13,21 +13,25 @@ from core.knowledge.edit import (
     TermAdd,
 )
 from core.knowledge.identifier_references import remap_references
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
 from core.knowledge.proposal_identity import definition, fingerprint
 
 
-def metric_decision_needed(change: Change, snapshot: KnowledgeSnapshot) -> bool:
-    """Labels and already settled computations do not create another calculation choice."""
+def metric_decision_needed(
+    change: Change, snapshot: KnowledgeSnapshot, existing: MetricKnowledge | None = None
+) -> bool:
+    """Labels and already settled computations do not create another calculation choice.
+    `existing`: the metric of the snapshot the change names, when the caller has it."""
     from core.knowledge.edit import computation
     from core.knowledge.model import MetricComputation
 
     if not isinstance(change, MetricAdd):
         return False
-    existing = next(
-        (m for m in snapshot.metrics if (m.table, m.name) == (change.table, change.name)),
-        None,
-    )
+    if existing is None:
+        existing = next(
+            (m for m in snapshot.metrics if (m.table, m.name) == (change.table, change.name)),
+            None,
+        )
     if existing is None:
         return True  # An unmatched identifier is not proof that a decision is unnecessary.
     proposed = MetricComputation.model_validate(

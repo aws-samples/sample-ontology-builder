@@ -345,3 +345,37 @@ def test_scope_coverage_is_measured_before_the_pairs_within_a_time_the_pairs_can
     assert [name for name, _ in order] == ["scope_coverage", "definition_pairs"]
     assert 0 < order[0][1] <= 50 and 50 < order[1][1] <= 100
     assert run.status == "succeeded"
+
+
+def test_a_round_with_too_little_left_for_the_last_work_stops_before_it_unless_it_is_the_last(
+    app, client, as_user, monkeypatch
+):
+    """The work after the measurements (labels, floors, the version, the receipts) reads
+    nothing and keeps nothing: a round reaching it with less than FINAL_RESERVE_S left
+    stops before it, and the next one does it; the last round never stops there."""
+    import application.analysis.analysis as analysis_module
+    from application.analysis.deadlines import PUBLISH_ROUNDS
+
+    pipeline = app.state.analysis_starter._pipeline
+    said = []
+    published_before: list[int] = []
+
+    def short(event):
+        # Time for every read, not for the last work: FINAL_RESERVE_S above what is left.
+        left = 10 * ROUND_RESERVE_S
+        monkeypatch.setattr(analysis_module, "FINAL_RESERVE_S", left + 1)
+        project = event["project_id"]
+        published_before.append(len(app.state.knowledge.list(project)))
+        try:
+            outcome = Pipeline.publish(pipeline, event, lambda: left)
+        finally:
+            monkeypatch.setattr(analysis_module, "FINAL_RESERVE_S", 300.0)
+        said.append(outcome)
+        return outcome
+
+    monkeypatch.setattr(pipeline, "publish", short)
+    run = only_run(app, connected(client, as_user, "final"))
+    # Rounds 0 .. PUBLISH_ROUNDS - 2 stop before it, versions untouched; the last does it.
+    assert [s["continue"] for s in said] == [True] * (PUBLISH_ROUNDS - 1) + [False]
+    assert published_before == [0] * PUBLISH_ROUNDS
+    assert run.status == "succeeded" and run.knowledge_version == 1
