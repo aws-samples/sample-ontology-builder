@@ -1,5 +1,5 @@
-"""How much of a default filter's scope each join out of its table meets (JoinKnowledge.
-scope_coverage).
+"""How much of a default filter's scope each join out of or into its table meets
+(JoinKnowledge.scope_coverage).
 
 A join's coverage is measured over all the child's rows: 81 of 104 profiles finding
 their tenant reads as a sound join, though the one customer a project's people ask as
@@ -8,12 +8,16 @@ theirs then counts nothing along it while another path would have counted their 
 Measured at publish on the knowledge as published (a default filter is a person's term,
 which only the published knowledge holds): for each default filter's table, column and
 values, each join from that table, the share of the table's rows of those values (its
-newest partition, when it is partitioned) whose key finds a parent row (under the
-join's parent conditions). One query per join, within what the publish's budget has
-left (read_budget.py); a join not measured keeps no figure for the scope, and is planned
-as before. The plan skips a chain through a join of 0 for the question's applied
-default when another chain reaches the table, and refuses the question as the data's
-(data.join_unmet_scope) when none does (query/plan/resolve_tables.join_path).
+newest partition, when it is partitioned) whose key finds a parent row (under the join's
+parent conditions). A default filter's table may be a join's parent too (profiles ->
+tenants, the customer held on tenants): then, for each join into it, the share of the
+scope's parent rows (under the join's parent conditions) whose key some child row holds
+(the child's newest partition). Either way 0 means a question counted along the join
+under that scope counts nothing. One query per join and side, within what the publish's
+budget has left (read_budget.py); a join not measured keeps no figure for the scope, and
+is planned as before. The plan skips a chain through a join of 0 for the question's
+applied default when another chain reaches the table, and refuses the question as the
+data's (data.join_unmet_scope) when none does (query/plan/resolve_tables.join_path).
 """
 
 import hashlib
@@ -51,10 +55,13 @@ def _source(table: TableKnowledge) -> str:
 
 
 def coverage_query(snapshot: KnowledgeSnapshot, join: JoinKnowledge, ref: TermRef) -> str:
-    """The scope's child rows and, of them, those whose key finds a parent row."""
+    """The scope's rows and, of them, those the join meets: of a scope on the child, its
+    rows whose key finds a parent row; of a scope on the parent, its rows (under the
+    join's parent conditions) whose key some child row holds."""
+    if ref.table == join.parent_table and ref.table != join.child_table:
+        return _parent_query(snapshot, join, ref)
     child, parent = snapshot.table(join.child_table), snapshot.table(join.parent_table)
-    values = ", ".join(_text(v) for v in sorted(ref.values))
-    where = [f"CAST({_id(ref.column or '')} AS VARCHAR) IN ({values})"]
+    where = [_held(ref)]
     where += [c.sql("trino") for c in newest_partition(child)]
     # Compared as text, whatever each side's type: a key the scope's rows hold is found or
     # not, the plan's typed comparison aside.
@@ -73,6 +80,33 @@ def coverage_query(snapshot: KnowledgeSnapshot, join: JoinKnowledge, ref: TermRe
         f"p AS (SELECT DISTINCT {parent_keys} FROM {_source(parent)}"
         + (f" WHERE {' AND '.join(parent_where)}" if parent_where else "")
         + f") SELECT count(*), count_if({found}) FROM c LEFT JOIN p ON {on}"
+    )
+
+
+def _held(ref: TermRef) -> str:
+    values = ", ".join(_text(v) for v in sorted(ref.values))
+    return f"CAST({_id(ref.column or '')} AS VARCHAR) IN ({values})"
+
+
+def _parent_query(snapshot: KnowledgeSnapshot, join: JoinKnowledge, ref: TermRef) -> str:
+    """The scope's parent rows and, of them, those whose key a child row holds."""
+    child, parent = snapshot.table(join.child_table), snapshot.table(join.parent_table)
+    parent_keys = ", ".join(
+        f"CAST({_id(p)} AS VARCHAR) AS {_id(f'k{i}')}" for i, (_, p) in enumerate(join.pairs)
+    )
+    child_keys = ", ".join(
+        f"CAST({_id(c)} AS VARCHAR) AS {_id(f'k{i}')}" for i, (c, _) in enumerate(join.pairs)
+    )
+    where = [_held(ref)]
+    where += [f"CAST({_id(c)} AS VARCHAR) = {_text(v)}" for c, v in join.parent_conditions]
+    where += [c.sql("trino") for c in newest_partition(parent)]
+    child_where = [c.sql("trino") for c in newest_partition(child)]
+    on = " AND ".join(f"p.{_id(f'k{i}')} = c.{_id(f'k{i}')}" for i in range(len(join.pairs)))
+    return (
+        f"WITH p AS (SELECT {parent_keys} FROM {_source(parent)} WHERE {' AND '.join(where)}), "
+        f"c AS (SELECT DISTINCT {child_keys} FROM {_source(child)}"
+        + (f" WHERE {' AND '.join(child_where)}" if child_where else "")
+        + f") SELECT count(*), count_if(c.{_id('k0')} IS NOT NULL) FROM p LEFT JOIN c ON {on}"
     )
 
 
@@ -104,34 +138,45 @@ def measure_scope_coverage(
     done: dict[str, tuple[float | None, ScopeCoverageRead]] | None = None,
     time_left: Callable[[], float] = lambda: math.inf,
 ) -> tuple[KnowledgeSnapshot, list[ScopeCoverageRead]]:
-    """Each join out of a default filter's table with its coverage under that scope
-    (module docstring); `done` holds what an earlier try or round of this publish
-    measured, by coverage_key, so a retried or resumed publish asks nothing again.
-    `time_left`: what the measurements may still take; at none, a join not yet measured
-    is not (TIME_SPENT), planned as before."""
+    """Each join out of a default filter's table, then each join into it, with its coverage
+    under that scope (module docstring): the joins out first, so a publish short of
+    time keeps those it measured before; `done` holds what an earlier try or round
+    of this publish measured, by coverage_key, so a retried or resumed publish asks
+    nothing again. `time_left`: what the measurements may still take; at none, a
+    join not yet measured is not (TIME_SPENT), planned as before."""
     done = {} if done is None else done
     budget = ReadBudget(budget_bytes, query_within)
     tables = {t.id: t for t in snapshot.tables}
     reads: list[ScopeCoverageRead] = []
     measured: dict[str, dict[str, float]] = {}
-    for ref in defaults:
-        table = tables.get(ref.table or "")
-        if table is None or not ref.values or not any(c.name == ref.column for c in table.columns):
+    held = [
+        ref
+        for ref in defaults
+        if (table := tables.get(ref.table or "")) is not None
+        and ref.values
+        and any(c.name == ref.column for c in table.columns)
+    ]
+    sides = [(ref, j) for ref in held for j in snapshot.joins if j.child_table == ref.table]
+    sides += [
+        (ref, j)
+        for ref in held
+        for j in snapshot.joins
+        if j.parent_table == ref.table and j.child_table != ref.table
+    ]
+    for ref, join in sides:
+        if join.child_table not in tables or join.parent_table not in tables:
             continue
         key = scope_key(ref)
-        for join in snapshot.joins:
-            if join.child_table != table.id or join.parent_table not in tables:
-                continue
-            kept = coverage_key(snapshot, join, key)
-            if kept in done:
-                share, read = done[kept]
-            elif time_left() <= 0:
-                share, read = None, ScopeCoverageRead(join=join.id, scope=key, outcome=TIME_SPENT)
-            else:
-                share, read = done[kept] = _measured(snapshot, join, ref, key, budget)
-            reads.append(read)
-            if share is not None:
-                measured.setdefault(join.id, {})[key] = share
+        kept = coverage_key(snapshot, join, key)
+        if kept in done:
+            share, read = done[kept]
+        elif time_left() <= 0:
+            share, read = None, ScopeCoverageRead(join=join.id, scope=key, outcome=TIME_SPENT)
+        else:
+            share, read = done[kept] = _measured(snapshot, join, ref, key, budget)
+        reads.append(read)
+        if share is not None:
+            measured.setdefault(join.id, {})[key] = share
     joins = [
         j.model_copy(update={"scope_coverage": measured[j.id]}) if j.id in measured else j
         for j in snapshot.joins
