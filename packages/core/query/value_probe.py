@@ -17,6 +17,7 @@ from typing import Any
 
 from core.analysis.profile import SAMPLE_ROWS
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from core.query.spec import QuerySpec
 
 # What one probe may read at most, by its bound before it runs.
 PROBE_BYTES = 1024**3
@@ -70,18 +71,20 @@ def candidates(
     ids: Sequence[str],
     refs: Iterable[tuple[str, str, str]],
     question: str,
+    spec: QuerySpec | None = None,
 ) -> list[tuple[str, str]]:
     """(column, value) pairs the question names that the members' columns may hold: a
     named value of a column the members have (a term's refers, a condition, the project's
-    default filters), and a literal of the question one member's listed values hold."""
+    default filters the question is still read with: one it lifts, "전체 고객", decides
+    nothing), and a literal of the question one member's listed values hold."""
+    from core.query.default_filter import kept_defaults
+
     tables = [snapshot.table(i) for i in ids]
     shared = set.intersection(*({c.name for c in t.columns} for t in tables))
     found = [(column, value) for _, column, value in refs if column in shared and value.strip()]
     found += [
         (r.column, v)
-        for term in snapshot.terms
-        if term.default_filter
-        for r in term.refers
+        for _, r in kept_defaults(snapshot, question, spec)
         if r.column in shared
         for v in r.values
     ]
@@ -99,10 +102,11 @@ def one_holder(
     refs: Iterable[tuple[str, str, str]],
     question: str,
     probe: Probe | None,
+    spec: QuerySpec | None = None,
 ) -> tuple[str, str, str] | None:
     """The one member holding a value the question names, every other member known not
     to: (member, column, value); None when no named value tells them apart so."""
-    for column, value in candidates(snapshot, ids, refs, question):
+    for column, value in candidates(snapshot, ids, refs, question, spec):
         held = {i: holds(snapshot, i, column, value, probe) for i in ids}
         if None in held.values():
             continue

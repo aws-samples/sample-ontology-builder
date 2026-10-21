@@ -1584,7 +1584,17 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
             }
         )
     chosen = tuple(options.get("chosen") or ())
-    asked, said = family_gate(snapshot, question, tables, used, chosen)
+    # Decided as family_choice decided it: the spec's values (its path's), the defaults
+    # the question keeps, a value one member alone holds (measured again if need be).
+    asked, said = family_gate(
+        snapshot,
+        question,
+        tables,
+        used,
+        chosen,
+        spec=given.spec if given.engine == "queryspec" else None,
+        probe=probing(snapshot, options.get("run_sql")),
+    )
     if asked is not None:
         asked = grounded_options(asked, snapshot)
         unpicked = Fallthrough(

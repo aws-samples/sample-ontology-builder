@@ -385,6 +385,24 @@ def _per_term(
     return [(term, ref, holds and term.term not in lifted) for term, ref, holds in decided]
 
 
+def kept_defaults(
+    snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec | None = None
+) -> list[tuple[TermKnowledge, TermRef]]:
+    """The default filters a question is still read with: those its words lift on none of
+    their columns (another value, all of them, the default turned away) and, of a
+    `spec`, that it lifts on none of the tables it reads (_decided: another value in its
+    conditions, a breakdown by the column). A default lifted never decides anything for
+    the question (which table holds its value)."""
+    defaults = default_filters(snapshot)
+    used = spec.used_terms if spec is not None else []
+    lifted = {
+        term.term for term, ref in defaults if _named_other(snapshot, term, ref, question, used)
+    }
+    if spec is not None:
+        lifted |= {term.term for term, _, holds in _decided(snapshot, spec, question) if not holds}
+    return [(term, ref) for term, ref in defaults if term.term not in lifted]
+
+
 def with_default_filters(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None
 ) -> QuerySpec:
