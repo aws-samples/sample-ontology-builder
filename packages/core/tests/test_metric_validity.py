@@ -411,3 +411,61 @@ def test_what_is_published_is_what_was_verified():
     invalid = dropped.model_copy(update={"status": "invalid", "problems": ["x"]})
     held, changed = held_as_verified(_snapshot(invalid), verified)
     assert (held.metrics[0].problems, changed) == (["x"], [])
+
+
+# A device state's code table as a vendor's documentation writes it (2026-10-22 I review,
+# fix 9; synthetic wording, the shape of the real one): no categories, each meaning a
+# sentence naming several actions, each screen label a word or two. The configuration's
+# success and failure, a lock's success, a push that was not sent, a registration error.
+SENTENCES = {
+    "SetupSuccess": (
+        "에이전트가 프로파일 적용 성공이나 잠금 해제 성공을 보고해 구성이 끝난 상태",
+        "Configured",
+    ),
+    "SetupFailed": (
+        "에이전트가 프로파일 적용 실패나 잠금·잠금 해제 실패를 보고한 상태",
+        "Failed to configure",
+    ),
+    "Locked": (
+        "잠금 명령 뒤 에이전트가 잠금 성공을 보고한 상태로, 해제 푸시 중에도 유지됨",
+        "Locked",
+    ),
+    "Failed": ("프로파일 업데이트 푸시 알림을 단말에 보내지 못한 상태", "Failed"),
+    "RegistrationFailed": ("등록 실패를 보고해 에이전트 설치에 실패한 상태", "Error"),
+    "Updating": (
+        "프로파일 업데이트나 잠금 명령을 단말에 푸시하고 결과를 기다리는 상태",
+        "Updates pushed",
+    ),
+}
+
+
+def test_an_operation_is_read_from_the_screen_label_not_a_sentence_naming_several():
+    labels = {
+        code: SourceValueLabel(meaning=meaning, display=display)
+        for code, (meaning, display) in SENTENCES.items()
+    }
+    # One rate per action: the configuration's, never with the lock's success beside it.
+    assert outcome_values([], labels) == [
+        {"operation": "Configured", "success": ["SetupSuccess"], "failure": ["SetupFailed"]}
+    ]
+    table = Table(
+        database="db",
+        name="devices",
+        columns=[
+            Column(name="device_id", type="string"),
+            Column(name="state", type="string", value_labels=labels),
+            Column(name="base_dt", type="date"),
+        ],
+    )
+    mixed = _interpretation(
+        _count("config_success_rate_finished", ["SetupSuccess", "Locked"], divide_by="finished"),
+        _count("finished", ["SetupSuccess", "Locked", "SetupFailed", "Failed"]),
+    )
+    problems = _problems(mixed, table)
+    assert set(problems) == {"config_success_rate_finished", "finished"}
+    assert all(MIXED_OPERATIONS in p for ps in problems.values() for p in ps)
+    one = _interpretation(
+        _count("config_success_rate", ["SetupSuccess"], divide_by="configured_or_failed"),
+        _count("configured_or_failed", ["SetupSuccess", "SetupFailed"]),
+    )
+    assert _problems(one, table) == {}
