@@ -36,8 +36,6 @@ from application.documents.document_store import (
     save_segment,
 )
 from application.documents.knowledge_input import input_snapshot, save_input
-from application.knowledge.change_evidence import store as store_evidence
-from application.knowledge.change_store import ChangeBusy, ChangeRepository, new_change_set
 from application.knowledge.knowledge_store import KnowledgeRepository, load_snapshot
 from application.projects.repository import STORED_LANGUAGES
 from application.projects.source_context_objects import material_key, missing
@@ -228,7 +226,6 @@ class DocumentPipeline:
     # The knowledge's artifacts, to read the admission snapshot and the review baseline.
     artifacts: ArtifactStore
     knowledge: KnowledgeRepository
-    changes: ChangeRepository
     model_id: str
     read_fn: ReadFn | None = None
     invoke: Callable[[dict[str, Any]], dict[str, Any]] | None = None
@@ -1104,8 +1101,8 @@ class DocumentPipeline:
                 document.project_id, document.id, graph_key(document, version), version
             )
         # Grounded source knowledge is available without becoming a project-wide
-        # definition. New names do not create mandatory approval work.
-        changes = []
+        # definition; its definitions are candidates, a decision only where one
+        # conflicts with the knowledge's (expansion_intake, document_definitions).
         # All pieces and their combined material are published before this run is removed.
         self.files.delete_prefix(_work_prefix(document, version))
         self._save(
@@ -1136,8 +1133,6 @@ class DocumentPipeline:
             "entities": len(analysis.entities),
             "relations": len(analysis.relations),
             "statements": len(analysis.statements),
-            "change": changes[0] if changes else None,
-            "changes": changes,
         }
 
     def _after_publish(self, document: Document, analysis: DocumentAnalysis) -> None:
@@ -1225,119 +1220,6 @@ class DocumentPipeline:
             outline_key(document.project_id, document.id, document.content_version),
             outline.model_dump_json(),
         )
-
-    def _propose(
-        self, document: Document, analysis: DocumentAnalysis, snapshot: KnowledgeSnapshot | None
-    ) -> list[str]:
-        """One review unit per definition, carrying each relation's required concepts."""
-        from application.documents import proposal_review
-        from core.documents.collection_knowledge import proposal_groups
-        from core.knowledge.proposal_identity import alternative_key, fingerprint
-
-        origin = f"document:{document.id}"
-        earlier_sets = [c for c in self.changes.pending(document.project_id) if c.origin == origin]
-        now = datetime.now(UTC)
-        source = proposal_review.document_source(document, analysis)
-        chosen = []
-        for group in proposal_groups([(document, analysis)]):
-            alternatives = sorted(
-                alternative_key(group["kind"], o["value"]) for o in group["alternatives"]
-            )
-            for option in group["alternatives"]:
-                change, state = proposal_review.change_for(
-                    group["kind"],
-                    option["value"],
-                    snapshot,
-                    origin,
-                    document.uploaded_by,
-                    now,
-                    option["evidence"],
-                )
-                if change is not None and state == "new":
-                    chosen.append(
-                        (
-                            change,
-                            option["evidence"],
-                            fingerprint(
-                                [
-                                    source,
-                                    alternatives,
-                                    option["grounding"],
-                                ]
-                            ),
-                        )
-                    )
-        planned = []
-        for group in proposal_review.units(chosen):
-            sources = proposal_review.unit_sources(group)
-            key = proposal_review.review_key(
-                document.project_id,
-                origin,
-                [c for c, _, _ in group],
-                sources,
-                snapshot,
-            )
-            planned.append((group, sources, key))
-        rejected = self.changes.rejected(
-            document.project_id, origin, [key for _, _, key in planned]
-        )
-        existing = {c.review_key: c for c in earlier_sets if c.review_key}
-        ids = []
-        for group, sources, key in planned:
-            if key in rejected:
-                continue
-            if key in existing:
-                ids.append(existing[key].id)
-                continue
-            primary = proposal_review.meaning(group[-1][0])
-            label = primary.get("term", primary.get("name", "정의"))
-            proposal = new_change_set(
-                document.project_id,
-                [c for c, _, _ in group],
-                title=f"문서 '{document.name}' · {label}"[:120],
-                author=document.uploaded_by,
-                base_version=snapshot.version if snapshot else 0,
-                origin=origin,
-                evidence_by_change={i: refs for i, (_, refs, _) in enumerate(group)},
-            )
-            self.changes.put(
-                store_evidence(
-                    self.artifacts,
-                    proposal.model_copy(
-                        update={
-                            "review_scope": origin,
-                            "review_key": key,
-                            "review_sources": sources,
-                        }
-                    ),
-                )
-            )
-            ids.append(proposal.id)
-        # Replacement happens only after every new choice was written, and never
-        # overwrites a set another request is deciding.
-        for earlier in earlier_sets:
-            if earlier.id in ids:
-                continue
-            try:
-                claim = self.changes.claim(document.project_id, earlier.id)
-            except ChangeBusy:
-                continue
-            try:
-                current = self.changes.get(document.project_id, earlier.id)
-                if current is not None:
-                    self.changes.put(
-                        current.model_copy(
-                            update={
-                                "status": "discarded",
-                                "decided_by": "system:document_reanalysis",
-                                "decided_at": now,
-                            }
-                        ),
-                        claimed=claim,
-                    )
-            finally:
-                self.changes.release(document.project_id, earlier.id, claim)
-        return ids
 
     def fail(self, event: dict[str, Any]) -> dict[str, Any]:
         try:

@@ -383,7 +383,6 @@ def _documents() -> DocumentPipeline:
         knowledge=DynamoKnowledgeRepository(settings.table_name),
         expansion=_expansion(),
         source_knowledge=_source_knowledge(),
-        changes=DynamoChangeRepository(settings.table_name),
         model_id=settings.llm_model_id,
         tier_models=settings.document_tier_models,
         spend=DynamoImportSpend(settings.table_name),

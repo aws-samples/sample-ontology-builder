@@ -147,7 +147,6 @@ def _pipeline(client):
         InMemoryDocumentFiles(),
         None,
         None,
-        None,
         "sonnet-id",
         query_factory=None,
         model_client=lambda: client,

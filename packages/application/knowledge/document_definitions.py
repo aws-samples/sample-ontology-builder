@@ -25,7 +25,12 @@ from application.knowledge.expansion_models import Candidate, ReviewCase
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import ExpansionConflict, ExpansionRepository
 from core.documents.model import Document, DocumentAnalysis
-from core.knowledge.document_definitions import DocumentDefinition, conflicts, terms_named
+from core.knowledge.document_definitions import (
+    DocumentDefinition,
+    conflicts,
+    still_held,
+    terms_named,
+)
 from core.knowledge.edit import TermAdd
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.knowledge.proposal_identity import fingerprint, prose, source_family, word
@@ -204,6 +209,7 @@ def register(
         )
         found = found[:MOST_DEFINITIONS]
     ids = []
+    carded: set[str] = set()
     for definition in found:
         metrics, terms = conflicts(
             current, definition.word, definition.meaning, definition.concepts
@@ -238,6 +244,7 @@ def register(
             _classify(registry.records, document.project_id, candidate.case_id, "source")
             continue
         _classify(registry.records, document.project_id, candidate.case_id, "decision")
+        carded.add(candidate.id)
         _hold(
             registry.records,
             current,
@@ -250,7 +257,56 @@ def register(
                 }
             ),
         )
+    _prune(registry.records, document, carded, current)
     return ids
+
+
+def _prune(
+    records: ExpansionRepository,
+    document: Document,
+    carded: set[str],
+    current: KnowledgeSnapshot | None,
+) -> None:
+    """This document's alternatives its analysis now does not hold against the data (the
+    statement gone, or no longer in conflict) taken off their cards; a card left with
+    none is no decision any more: its case is source knowledge again."""
+    after = ""
+    while True:
+        rows, following = records.page(document.project_id, CONTEXT, 100, after)
+        for row in rows:
+            held = _held(row.data)
+            kept = [d for d in held if d.document_id != document.id or d.candidate_id in carded]
+            if not held or len(kept) == len(held):
+                continue
+            case_id = row.key.removeprefix(CONTEXT)
+            klass = records.get(document.project_id, CLASS + case_id)
+            try:
+                if kept and current is not None:
+                    records.transact(
+                        document.project_id,
+                        {row.key: row.revision},
+                        {row.key: _context(current, case_id, kept)},
+                    )
+                elif kept:
+                    continue  # no knowledge to say the card again with: left as it is
+                else:
+                    records.transact(
+                        document.project_id,
+                        {row.key: row.revision, CLASS + case_id: klass.revision if klass else None},
+                        {
+                            CLASS + case_id: {
+                                "disposition": "source",
+                                "reason": "source.available_without_canonical_adoption",
+                                "policy": EXTRACTOR,
+                            }
+                        },
+                        {row.key},
+                    )
+            except ExpansionConflict:
+                log.warning("document.definition_card_unpruned", extra={"case": case_id})
+        if following is None:
+            return
+        after = following
 
 
 def pending(
@@ -304,7 +360,7 @@ def card_view(snapshot: KnowledgeSnapshot | None, context: dict[str, Any]) -> di
     """What a card shows of its definitions beside its need: each document's, cited, and
     each metric's of the data as the active knowledge defines it now; None for a card of
     another kind."""
-    held = _held(context)
+    held = still_held(snapshot, _held(context))
     if not held:
         return None
     metrics = {m.id: m for m in snapshot.metrics} if snapshot else {}

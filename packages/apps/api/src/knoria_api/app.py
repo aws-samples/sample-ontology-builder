@@ -547,7 +547,6 @@ def create_app(
                 app.state.document_files,
                 app.state.artifacts,
                 app.state.knowledge,
-                app.state.knowledge_changes,
                 settings.llm_model_id,
                 tier_models=settings.document_tier_models,
                 expansion=app.state.expansion_intake,
