@@ -14,8 +14,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 FORMAT: Literal[1] = 1
 # Part of a prepared Material's key (source_context_objects.material_key): a new reader
 # prepares again what an older one prepared. 2: code tables (code_table), in every
-# workbook, whatever it is attached as. Claim, and so binding, ids do not depend on it.
-PARSER_VERSION = "source-context-2"
+# workbook, whatever it is attached as. 3: a code table's sheet or section as its
+# collections' scope (schema_sheet). Claim, and so binding, ids do not depend on it.
+PARSER_VERSION = "source-context-3"
 Purpose = Literal["schema", "glossary", "guide"]
 BindingStatus = Literal["exact", "structural", "ambiguous", "conflict", "unavailable"]
 FieldKind = Literal["value", "array_length", "empty_object", "system"]

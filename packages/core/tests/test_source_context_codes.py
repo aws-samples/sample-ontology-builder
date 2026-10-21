@@ -326,3 +326,239 @@ def test_a_glossary_workbook_s_code_tables_are_read_beside_its_statements():
     assert plain.claims == [statement] and plain.collections == []
     broken, why = with_code_tables(Material(ref=ref, claims=[statement]), b"not a workbook")
     assert broken.claims == [statement] and why
+
+
+def warehouse(tables):
+    """A flattened document export's tables (json_lineage.physical_catalogs) as datasets."""
+    from core.sources.json_lineage import physical_catalogs
+
+    found = [
+        Table(database="db", name=name, columns=[Column(name=c, type="string") for c in columns])
+        for name, columns in tables.items()
+    ]
+    datasets, origins = [], []
+    for root, group in physical_catalogs(found).items():
+        datasets.append(
+            Dataset(
+                id=root,
+                source_id="source",
+                root_table=root,
+                tables=sorted(o.table for o in group),
+                file_name=root.split(".")[-1],
+            )
+        )
+        origins.extend(group)
+    return datasets, origins
+
+
+def code_bindings(materials, datasets, origins):
+    context = bind("source", "capture", materials, datasets, origins)
+    return {
+        (b.claim.citation.sheet, "/".join(b.claim.path), t.table, t.column): b.status
+        for b in context.bindings
+        if "문서 코드표:" in b.claim.description
+        for t in b.targets or [None]
+        if t is not None
+    }, [
+        (b.claim.citation.sheet, "/".join(b.claim.path), b.status, b.reason)
+        for b in context.bindings
+        if "문서 코드표:" in b.claim.description and not b.targets
+    ]
+
+
+NAMED = ["Collection", "Field Name", "Code", "Description"]
+
+
+def test_a_code_table_s_field_name_in_path_notation_binds_as_the_path_it_writes():
+    fields, _ = read_schema(
+        workbook(
+            [
+                (
+                    "fields",
+                    [
+                        FIELDS,
+                        ["Shop", "orders", "detail.state", "String", "처리 단계"],
+                        ["Shop", "orders", "tags[]", "Array", "태그"],
+                        ["Shop", "orders", "note", "String", "메모"],
+                    ],
+                )
+            ]
+        ),
+        REF,
+    )
+    codes, _ = read_schema(
+        workbook(
+            [
+                (
+                    "codes",
+                    [
+                        NAMED,
+                        ["orders", "detail.state", "OPEN", "열림"],
+                        ["orders", "tags[]", "VIP", "우수 고객"],
+                        ["orders", "a.b", "X", "점이 든 컬럼 이름"],
+                    ],
+                )
+            ]
+        ),
+        REF.model_copy(update={"document_id": "codes-doc"}),
+    )
+    # A column-name header keeps the name literal; bind reads it as a path only where the
+    # literal name meets no column.
+    assert {tuple(c.path) for c in codes.claims} == {("k:detail.state",), ("k:tags[]",), ("k:a.b",)}
+    datasets, origins = warehouse(
+        {
+            "orders": ["_id", "detail_state", "note", "a.b", "a_b"],
+            "orders_tags": ["_parent_id", "value"],
+        }
+    )
+    found, unbound = code_bindings([fields, codes], datasets, origins)
+    assert found == {
+        ("codes", "k:detail.state", "db.orders", "detail_state"): "exact",
+        ("codes", "k:tags[]", "db.orders_tags", "value"): "exact",
+        # A column whose own name holds the dot is the one it names, not `a_b`.
+        ("codes", "k:a.b", "db.orders", "a.b"): "exact",
+    }
+    assert unbound == []
+
+
+SERVICE_FIELDS = (
+    "fields",
+    [
+        FIELDS,
+        ["Shop", "orders", "_id", "String", "주문 ID"],
+        ["Shop", "orders", "status", "String", "주문 상태"],
+        ["Ledger", "orders", "_id", "String", "원장 ID"],
+        ["Ledger", "orders", "status", "String", "원장 상태"],
+    ],
+)
+TWO_SERVICES = {"shop_orders": ["_id", "status"], "ledger_orders": ["_id", "status"]}
+
+
+def test_same_named_collections_of_two_services_keep_their_sheet_and_bind_to_their_own():
+    fields, _ = read_schema(workbook([SERVICE_FIELDS]), REF)
+    codes, _ = read_schema(
+        workbook(
+            [
+                ("Shop", [NAMED, ["orders", "status", "PAID", "결제됨"]]),
+                ("Ledger", [NAMED, ["orders", "status", "POSTED", "전기됨"]]),
+            ]
+        ),
+        REF.model_copy(update={"document_id": "codes-doc"}),
+    )
+    # One collection per sheet: the two services' codes are not merged into one `orders`.
+    assert sorted((c.group, c.name) for c in codes.collections) == [
+        ("Ledger", "orders"),
+        ("Shop", "orders"),
+    ]
+    found, unbound = code_bindings([fields, codes], *warehouse(TWO_SERVICES))
+    assert found == {
+        ("Shop", "k:status", "db.shop_orders", "status"): "exact",
+        ("Ledger", "k:status", "db.ledger_orders", "status"): "exact",
+    }
+    assert unbound == []
+
+
+def test_a_section_title_scopes_the_code_table_beneath_it_and_a_plain_sheet_title_does_not():
+    fields, _ = read_schema(workbook([SERVICE_FIELDS]), REF)
+    codes, _ = read_schema(
+        workbook(
+            [
+                (
+                    "codes",
+                    [
+                        ["Shop 코드"],
+                        NAMED,
+                        ["orders", "status", "PAID", "결제됨"],
+                        [],
+                        ["Ledger 코드"],
+                        NAMED,
+                        ["orders", "status", "POSTED", "전기됨"],
+                    ],
+                ),
+                ("more codes", [NAMED, ["orders", "status", "LOST", "분실"]]),
+            ]
+        ),
+        REF.model_copy(update={"document_id": "codes-doc"}),
+    )
+    found, unbound = code_bindings([fields, codes], *warehouse(TWO_SERVICES))
+    assert found == {
+        ("codes", "k:status", "db.shop_orders", "status"): "exact",
+        ("codes", "k:status", "db.ledger_orders", "status"): "exact",
+    }
+    # A sheet whose title names no service cannot say which service's `orders` it means.
+    assert unbound == [
+        ("more codes", "k:status", "unavailable", "이 컬렉션에 연결된 데이터셋이 없습니다.")
+    ]
+
+
+def test_within_a_group_of_two_services_the_field_decides_and_a_shared_one_stays_ambiguous():
+    fields, _ = read_schema(
+        workbook(
+            [
+                (
+                    "fields",
+                    [
+                        ["그룹", *FIELDS],
+                        ["Common", "web", "users", "_id", "String", "ID"],
+                        ["Common", "web", "users", "web.state", "String", "웹 상태"],
+                        ["Common", "web", "users", "status", "String", "상태"],
+                        ["Common", "app", "users", "_id", "String", "ID"],
+                        ["Common", "app", "users", "status", "String", "상태"],
+                        ["Common", "app", "users", "login", "String", "로그인"],
+                    ],
+                )
+            ]
+        ),
+        REF,
+    )
+    codes, _ = read_schema(
+        workbook(
+            [
+                (
+                    "COMMON",
+                    [
+                        NAMED,
+                        ["users", "web.state", "ON", "사용"],
+                        ["users", "status", "A", "활성"],
+                        ["users", "phone", "P", "전화"],
+                    ],
+                )
+            ]
+        ),
+        REF.model_copy(update={"document_id": "codes-doc"}),
+    )
+    datasets, origins = warehouse(
+        {"web_users": ["_id", "web_state", "status"], "app_users": ["_id", "status", "login"]}
+    )
+    found, unbound = code_bindings([fields, codes], datasets, origins)
+    assert found == {
+        ("COMMON", "k:web.state", "db.web_users", "web_state"): "exact",
+        ("COMMON", "k:status", "db.web_users", "status"): "ambiguous",
+        ("COMMON", "k:status", "db.app_users", "status"): "ambiguous",
+    }
+    assert unbound == [
+        (
+            "COMMON",
+            "k:phone",
+            "unavailable",
+            "같은 이름의 컬렉션 중 이 필드가 있는 서비스의 데이터셋이 없습니다.",
+        )
+    ]
+
+
+def test_codes_alone_take_no_side_where_two_dictionaries_word_a_column_differently():
+    dataset, origins, _ = source(ROWS)
+    first, _ = read_schema(workbook([FIELD_SHEET]), REF)
+    second, _ = read_schema(
+        workbook([("fields", [FIELDS, ["Shop", "orders", "status", "String", "주문 단계"]])]),
+        REF.model_copy(update={"document_id": "second"}),
+    )
+    codes, _ = read_schema(
+        workbook([("codes", [CODES, ["orders", "status", "DONE", "완료"]])]),
+        REF.model_copy(update={"document_id": "codes-doc"}),
+    )
+    context = bind("source", "capture", [first, second, codes], [dataset], origins)
+    status = {b.material: b for b in context.bindings if b.claim.path == ["k:status"]}
+    assert (status["doc"].status, status["second"].status) == ("conflict", "conflict")
+    assert status["codes-doc"].status == "exact" and not status["codes-doc"].conflicts
+    assert status["doc"].conflicts == [status["second"].id]

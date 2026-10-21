@@ -16,6 +16,7 @@ binds to nothing, and no declaration changes a physical column's type. A person'
 always wins over this one, and the review shows each automatic choice with its evidence.
 """
 
+import json
 import re
 from collections import defaultdict
 from collections.abc import Iterable
@@ -78,6 +79,51 @@ def paths_of(claim: Claim) -> set[tuple[str, ...]]:
     ):
         paths.add((*claim.path[:-1], "k:" + claim.physical_name))
     return paths
+
+
+def parse_path(text: str) -> list[str]:
+    """Dictionary dot notation, or an explicit JSON key array for literal dot keys."""
+    value = text.strip().strip("`")
+    if not value or value.startswith("("):
+        return []
+    if value.startswith("["):
+        try:
+            parts = json.loads(value)
+        except ValueError:
+            return []
+        if not isinstance(parts, list) or any(not isinstance(p, str) for p in parts):
+            return []
+        return [f"k:{p}" for p in parts]
+    value = value.removeprefix("$.")
+    result = []
+    for part in value.split("."):
+        part = part.strip()
+        if not part:
+            return []
+        arrays = 0
+        while part.endswith("[]"):
+            arrays += 1
+            part = part[:-2]
+        if not part:
+            return []
+        result.append("k:" + part)
+        result.extend(["[]"] * arrays)
+    return result if len(result) <= 64 else []
+
+
+def written_path(claim: Claim) -> list[str]:
+    """The path a column name written in path notation names (`jc.details.errorCode`,
+    `tags[]`), as a dictionary's path header would have read it (parse_path). A column-name
+    header keeps such a name literal (schema_sheet._field); bind meets it by this path only
+    where the literal name meets no column, so a SQL column whose name holds a dot keeps
+    its own. [] when the declaration is not such a literal name."""
+    if len(claim.path) != 1 or not claim.path[0].startswith("k:"):
+        return []
+    name = claim.path[0][2:]
+    if claim.physical_name != name or not any(mark in name for mark in (".", "[]")):
+        return []
+    path = parse_path(name)
+    return path if path != claim.path else []
 
 
 def flattened(path: Iterable[str]) -> tuple[str, ...]:
@@ -203,6 +249,36 @@ def _tags(collection: Collection) -> set[str]:
     """The collection's service and group, as they would be written in a file's name."""
     found = {"".join(_words(collection.service)), "".join(_words(collection.group))}
     return {t for t in found if len(t) >= 2}
+
+
+def names_scope(scope: str, collection: Collection) -> bool:
+    """Whether `scope` (a service or group, as a column, a sheet or a section title gives
+    it) names the collection's service or group: either's words a whole-word run of the
+    other's (`Billing` and `billing-api`, `api` and `web, api`, `Billing codes` and
+    `Billing`)."""
+    own = _Name(scope)
+    if len(own.text) < 2:
+        return False
+    for tag in (collection.service, collection.group):
+        theirs = _Name(tag)
+        if len(theirs.text) >= 2 and (theirs.runs(own.text) or own.runs(theirs.text)):
+            return True
+    return False
+
+
+def in_scope(
+    own: Collection, candidates: list[Collection], every: Iterable[Collection]
+) -> tuple[list[Collection], bool]:
+    """The candidates within the group and service `own` gives, and whether either told
+    them apart. A scope that names no collection of `every` (a sheet titled `codes`) is
+    not a service, and narrows nothing."""
+    every = list(every)
+    found, scoped = candidates, False
+    for scope in (own.group, own.service):
+        if scope and any(names_scope(scope, c) for c in every):
+            found = [c for c in found if names_scope(scope, c)]
+            scoped = True
+    return found, scoped
 
 
 def relation(name: _Name, own: str, tags: set[str]) -> tuple[NameRelation, tuple[int, int]]:

@@ -15,14 +15,15 @@ from collections import defaultdict
 from core.source_context.code_table import merged, split
 from core.source_context.match import (
     Matcher,
-    aliases,
     coded_collections,
     collection_name,
     compatible,
     flattened,
+    in_scope,
     paths_of,
     relevant,
     within,
+    written_path,
 )
 from core.source_context.model import (
     Binding,
@@ -50,8 +51,24 @@ def normalized(text: str) -> str:
 def _targets(
     claim: Claim, dataset: Dataset, origins: list[TableOrigin]
 ) -> tuple[list[Target], bool]:
-    paths = paths_of(claim)
-    exact = {False: paths, True: aliases(claim, True)}
+    """The physical columns (or, structural, the arrays and objects) a declaration meets.
+    A column name written in path notation that meets nothing as one literal name meets
+    what its path does (match.written_path)."""
+    found = _meet(claim, paths_of(claim), claim.path, dataset, origins)
+    written = written_path(claim)
+    if found[0] or not written:
+        return found
+    return _meet(claim, {tuple(written)}, written, dataset, origins)
+
+
+def _meet(
+    claim: Claim,
+    paths: set[tuple[str, ...]],
+    declared: list[str],
+    dataset: Dataset,
+    origins: list[TableOrigin],
+) -> tuple[list[Target], bool]:
+    exact = {False: paths, True: {flat for p in paths if (flat := flattened(p))}}
     # An array as a whole has a child table, not a scalar column in its parent.
     arrays = {False: {(*p, "[]") for p in paths}, True: {flattened((*p, "[]")) for p in paths}}
     values: dict[tuple[str, str], PhysicalField] = {}
@@ -73,7 +90,7 @@ def _targets(
             if at in exact[flat]:
                 values[field.table, field.column] = field
             elif within(at, flat) & exact[flat]:
-                structural.append(Target(dataset=dataset.id, table=origin.table, path=claim.path))
+                structural.append(Target(dataset=dataset.id, table=origin.table, path=declared))
     if values:
         return (
             [
@@ -186,7 +203,7 @@ def bind_matched(
     for dataset in selected:
         if dataset.collection_id:
             assigned[dataset.collection_id].append(dataset)
-    _borrow_datasets(materials, all_collections, assigned)
+    services = _borrow_datasets(materials, all_collections, assigned)
     if any(set(t.collections) - set(all_collections) for t in terms):
         raise ContextError("용어가 자료에 없는 컬렉션을 가리킵니다.")
     bindings = []
@@ -195,26 +212,25 @@ def bind_matched(
             if claim.collection not in all_collections:
                 continue
             collection = all_collections[claim.collection]
-            for dataset in assigned.get(collection.id) or [None]:
-                base = {
-                    "id": stable_id(
-                        material.ref.document_id, claim.id, dataset.id if dataset else ""
-                    ),
-                    "material": material.ref.document_id,
-                    "claim": claim,
-                    "collection": collection,
-                }
-                if dataset is None:
-                    bindings.append(
-                        Binding(
-                            **base,
-                            status="unavailable",
-                            reason="이 컬렉션에 연결된 데이터셋이 없습니다.",
-                        )
+            base = {"material": material.ref.document_id, "claim": claim, "collection": collection}
+            if collection.id in services:
+                found, why = _within_service(claim, services[collection.id], of)
+            else:
+                found = [(d, *_targets(claim, d, of[d.id])) for d in assigned[collection.id]]
+                why = "이 컬렉션에 연결된 데이터셋이 없습니다."
+            if not found:
+                bindings.append(
+                    Binding(
+                        **base,
+                        id=stable_id(material.ref.document_id, claim.id, ""),
+                        status="unavailable",
+                        reason=why,
                     )
-                    continue
-                targets, structural = _targets(claim, dataset, of[dataset.id])
-                if structural:
+                )
+            for dataset, targets, structural in found:
+                if collection.id in services and len(found) > 1 and why:
+                    status, reason = "ambiguous", why
+                elif structural:
                     status, reason = "structural", "배열 또는 객체 구조에 대한 설명입니다."
                 elif not targets:
                     status, reason = "unavailable", "원본 경로와 일치하는 컬럼이 없습니다."
@@ -224,7 +240,15 @@ def bind_matched(
                     status, reason = "conflict", "명세 타입과 실제 컬럼 타입의 확인이 필요합니다."
                 else:
                     status, reason = "exact", ""
-                bindings.append(Binding(**base, targets=targets, status=status, reason=reason))
+                bindings.append(
+                    Binding(
+                        **base,
+                        id=stable_id(material.ref.document_id, claim.id, dataset.id),
+                        targets=targets,
+                        status=status,
+                        reason=reason,
+                    )
+                )
     # Two paths of one dictionary that flatten to one column (`meta.createdOn` and
     # `meta_createdOn`) cannot say which of them the column holds.
     flat = {origin.table for origin in origins if origin.flattened}
@@ -256,10 +280,17 @@ def bind_matched(
         }
         _, contradicted = merged([entries for _, entries in own])
         if len(meanings) > 1 or contradicted:
-            for binding in declarations:
+            # Where only the words differ, a declaration of codes alone has no side to
+            # take: its codes apply whichever words a person keeps.
+            competing = [
+                b
+                for b, (words, _) in zip(declarations, own, strict=True)
+                if contradicted or words.strip() or b.claim.key_note.strip()
+            ]
+            for binding in competing:
                 binding.status = "conflict"
                 binding.reason = "같은 컬럼을 서로 다르게 설명한 자료가 있습니다."
-                binding.conflicts = [b.id for b in declarations if b.id != binding.id]
+                binding.conflicts = [b.id for b in competing if b.id != binding.id]
     context = BoundContext(
         source_id=source_id,
         catalog_key=catalog_key,
@@ -284,26 +315,54 @@ def _borrow_datasets(
     materials: list[Material],
     collections: dict[str, Collection],
     assigned: dict[str, list[Dataset]],
-) -> None:
+) -> dict[str, list[list[Dataset]]]:
     """A collection only a code table names (match.coded_collections) binds to the
-    datasets chosen for the collections of its name, of its group and service where it
-    names them, when they are of one group and service: codes of a name two services
-    use are not guessed to be either's."""
-    for id in coded_collections(materials):
+    datasets chosen for the collections of its name within its scope (the group and
+    service its rows, sheet or section give: match.in_scope), when they are of one group
+    and service: codes of a name two services use are not guessed to be either's. Where
+    the scope still holds several services' collections of the name, their datasets by
+    service, for each field to bind within the one service that has it (_within_service)."""
+    coded = coded_collections(materials)
+    every = [c for c in collections.values() if c.id not in coded]
+    services: dict[str, list[list[Dataset]]] = {}
+    for id in coded:
         own = collections.get(id)
         if own is None or assigned.get(id):
             continue
-        alike = [
-            c
-            for c in collections.values()
-            if c.id != id
-            and assigned.get(c.id)
-            and normalized(c.name) == normalized(own.name)
-            and (not own.group or normalized(c.group) == normalized(own.group))
-            and (not own.service or normalized(c.service) == normalized(own.service))
-        ]
-        if len({(normalized(c.group), normalized(c.service)) for c in alike}) == 1:
-            assigned[id] = [d for c in alike for d in assigned[c.id]]
+        alike, scoped = in_scope(
+            own,
+            [c for c in every if assigned.get(c.id) and normalized(c.name) == normalized(own.name)],
+            every,
+        )
+        by_service: dict[tuple[str, str], list[Dataset]] = defaultdict(list)
+        for c in alike:
+            by_service[normalized(c.group), normalized(c.service)].extend(assigned[c.id])
+        if len(by_service) == 1:
+            assigned[id] = [d for found in by_service.values() for d in found]
+        elif scoped and by_service:
+            services[id] = list(by_service.values())
+    return services
+
+
+def _within_service(
+    claim: Claim, services: list[list[Dataset]], of: dict[str, list[TableOrigin]]
+) -> tuple[list[tuple[Dataset, list[Target], bool]], str]:
+    """A code table's field, where its scope holds several services' collections of its
+    name: bound within the one service whose datasets have the field. One the datasets of
+    several services have stays ambiguous; one none has, unbound. The reason with it."""
+    met = []
+    for datasets in services:
+        found = [(d, *_targets(claim, d, of[d.id])) for d in datasets]
+        if any(targets for _, targets, _ in found):
+            met.append(found)
+    if len(met) == 1:
+        return met[0], ""
+    if not met:
+        return [], "같은 이름의 컬렉션 중 이 필드가 있는 서비스의 데이터셋이 없습니다."
+    return (
+        [item for found in met for item in found if item[1]],
+        "같은 이름의 여러 서비스 컬렉션에 이 필드가 있습니다.",
+    )
 
 
 def open_conflicts(bindings: list[Binding]) -> set[str]:
