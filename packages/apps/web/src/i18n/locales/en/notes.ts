@@ -135,6 +135,7 @@ export default {
     lacks: 'Counted only {{subject}} without rows in {{other}}{{later}}.',
   },
   period: {
+    recent_default: 'No length was given with "recent", so it was read as the last {{days}} days.',
     range: 'Counted over {{start}}–{{end}}.',
     relative: 'Counted over {{asked}} ({{start}}–{{end}}).',
     covered_until: 'The data goes up to {{newest}}: these are the values of {{start}}–{{newest}}.',

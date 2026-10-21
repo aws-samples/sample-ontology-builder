@@ -48,10 +48,14 @@ def days(dates: Iterable[str]) -> set[str]:
     return found
 
 
-def measured_days(snapshot: KnowledgeSnapshot) -> set[str]:
-    """Every table's first and newest day as measured (table_cover)."""
+def measured_days(snapshot: KnowledgeSnapshot, tables: Iterable[str] | None = None) -> set[str]:
+    """Each table's first and newest day as measured (table_cover): of `tables` (the ones
+    an answer read), else of every table."""
     found: set[str] = set()
+    among = set(tables) if tables is not None else None
     for t in snapshot.tables:
+        if among is not None and t.id not in among:
+            continue
         for d in table_cover(t):
             if d is not None:
                 found.add(d.isoformat())

@@ -1976,6 +1976,7 @@ def _cascade(
     # A later path reads the newest data as measured (fresh), as the QuerySpec compiled.
     seen = fresh(snapshot) if fresh is not None else snapshot
     used = first.spec.used_terms if first.spec else []
+    periods, stated = _periods_on(snapshot, first)
     for path in later:
         check_stopped(stopped)
         if start_by is not None and time.monotonic() > start_by:
@@ -1985,7 +1986,7 @@ def _cascade(
         if on_path:
             on_path(path.engine)
         with span("path", path=path.engine):
-            got, refused, elapsed[path.engine] = _ran(path, question, seen, first._periods)
+            got, refused, elapsed[path.engine] = _ran(path, question, seen, periods)
         # Its SQL reads one row beyond those shown (row_cap): cut only when there were more.
         cut = [note("answer.truncated", limit=ROWS_SHOWN)] if len(got.rows) > ROWS_SHOWN else []
         got = got.model_copy(update={"rows": got.rows[:ROWS_SHOWN]}) if cut else got
@@ -1998,6 +1999,18 @@ def _cascade(
                 Fallthrough(engine=path.engine, kind=CONSTRUCT_MISSING, reason=missed, sql=got.sql)
             )
             continue
+        if got.status == "answered" and first.spec is not None and first.spec.period:
+            # The period's column as the SQL that ran holds it, said in the answer's words;
+            # one other than the column stated passes to the next path, kept, said, when
+            # none answers (2026-10-22: the due date held to a quarter of order dates).
+            got, differs = _period_column_read(snapshot, got, first.spec.period, stated)
+            if differs is not None and path is not later[-1]:
+                passed.append(
+                    Fallthrough(engine=path.engine, kind=PERIOD_COLUMN, reason=differs, sql=got.sql)
+                )
+                if kept is None:
+                    kept, kept_doubt = (path, got, cut), None
+                continue
         if (
             got.status == "answered"
             and got.read is not None
@@ -2077,6 +2090,59 @@ def _cascade(
         first.model_copy(update={"fallthrough": passed, "tokens": tokens, "elapsed_ms": elapsed}),
         fell,
     )
+
+
+# A later path's SQL holding the period's days to another column than the one stated.
+PERIOD_COLUMN = "period.column_differs"
+
+
+def _periods_on(
+    snapshot: KnowledgeSnapshot, first: Answer
+) -> tuple[tuple[StatedPeriod, ...], tuple[str, str] | None]:
+    """The periods a later path is told, each with the date column the QuerySpec path
+    stated the period on, and that column (its name, its label): a stated period with a
+    column is told too, its days and quote, so that every path holds that column."""
+    periods = first._periods
+    period = first.spec.period if first.spec is not None else None
+    if period is None or period.column is None:
+        return periods, None
+    on = period.column
+    table = next((t for t in snapshot.tables if t.id == on.table), None)
+    if table is None:
+        return periods, None
+    column = next((c for c in table.columns if c.name == on.column), None)
+    physical = f"{table.database}.{table.name}.{on.column}"
+    label = (column.label if column is not None else "") or on.column
+    told = tuple(replace(p, column=physical) for p in periods) or (
+        StatedPeriod(said=period.quote or "", start=period.start, end=period.end, column=physical),
+    )
+    return told, (on.column.lower(), label)
+
+
+def _period_column_read(
+    snapshot: KnowledgeSnapshot, got: PathAnswer, period: Any, stated: tuple[str, str] | None
+) -> tuple[PathAnswer, str | None]:
+    """`got` with the column its SQL holds to the period said (period.on, from the SQL
+    that ran), and, when that is not the column stated, why (None when it is, or when
+    no column was stated or the SQL's is not read)."""
+    from core.query.period_columns import period_columns
+
+    found = period_columns(got.sql, period.start, period.end)
+    if not found:
+        return got, None
+    labels = {
+        c.name.lower(): c.label or c.name
+        for t in snapshot.tables
+        for c in t.columns
+        if c.name.lower() in found
+    }
+    used = ", ".join(sorted(labels.get(n, n) for n in found))
+    if not any(Note.model_validate(n).code == "period.on" for n in got.notes):
+        said = note("period.on", column=used).model_dump(mode="json")
+        got = got.model_copy(update={"notes": [*got.notes, said]})
+    if stated is None or stated[0] in found:
+        return got, None
+    return got, f"기간을 {stated[1]} 대신 {used}에 걸었습니다."
 
 
 def _unmet_read(
@@ -2188,7 +2254,13 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     # pass of the paths): the question runner's, not every caller's (a replay, a test).
     to_the_data = bool(options.pop("count_to_the_data", False))
     given = _answer(question, snapshot, **options)
-    measured = measured_days(snapshot)
+    # The data's ends are those of the tables the answer read (its period's own column's
+    # table among them), not another table's: a model said a detail table's newest day as
+    # the header's whose order date the period was on (2026-10-22).
+    read = {t.id for t in given.read.tables} if given.read is not None else set()
+    if given.spec is not None and given.spec.period is not None and given.spec.period.column:
+        read.add(given.spec.period.column.table)
+    measured = measured_days(snapshot, read or None)
     notes = [
         n
         if n.code != "text"
@@ -2197,6 +2269,9 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     ]
     notes = [n for n in notes if n.code != "text" or str(n.params.get("text", "")).strip()]
     update: dict[str, Any] = {"notes": notes, "message": checked(given.message, measured)}
+    if given.spec is not None and given.spec.reason:
+        reason = checked(given.spec.reason, measured)
+        update["spec"] = given.spec.model_copy(update={"reason": reason})
     if given.status == "answered" and not any(n.code in _COVERS for n in notes):
         # A later path's SQL holding a table's date to a range: its cover said as the
         # compiler's is (knowledge.sql.coverage), the one rule.
@@ -2212,13 +2287,16 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
                 if relative is not None and given.engine == "queryspec"
                 else _sql_to_the_data(snapshot, options, given, empty)
             )
-        if counted is not None:
-            notes.append(counted)
-            said.append(counted.text)
         # No figure is known for days the data does not hold: not answerable, in the
         # note's words, on every path (eval No 49: answered with the note alone was
-        # graded as an answer); a recount to the data's newest day is said beside it.
+        # graded as an answer). Counted again to the data's newest day, the answer is
+        # that figure, said as such: the asked days have none, these are its days.
         update |= {"status": "not_answerable", "rows": [], "message": " ".join(said)}
+        if counted is not None:
+            recount, row = counted
+            notes.append(recount)
+            said.append(recount.text)
+            update |= {"status": "answered", "rows": [row], "message": " ".join(said)}
     return given.model_copy(update=update)
 
 
@@ -2317,7 +2395,7 @@ def _read_cover(snapshot: KnowledgeSnapshot, given: Answer) -> list[Note]:
 
 def _sql_to_the_data(
     snapshot: KnowledgeSnapshot, options: dict[str, Any], given: Answer, empty: Note
-) -> Note | None:
+) -> tuple[Note, list[str | None]] | None:
     """A later path's SQL run once more with its date range moved to end at the data's
     newest day (the same length), its literals alone rewritten: one figure (a row), said
     as such; else nothing. Only a plain range (two literals the SQL holds once each) on
@@ -2364,7 +2442,7 @@ def _sql_to_the_data(
             start=str(r.start - back),
             end=str(newest),
             figure=figure,
-        )
+        ), list(found.rows[0])
     return None
 
 
@@ -2390,7 +2468,7 @@ def _to_the_data(
     given: Answer,
     empty: Note,
     relative: Note,
-) -> Note | None:
+) -> tuple[Note, list[str | None]] | None:
     """The answer's own spec counted once more with its relative period found back from
     the data's newest day instead of today, said as such: one figure (a row), else
     nothing. The same spec, compiled and run as it was (no model call: the figure is
@@ -2451,4 +2529,4 @@ def _to_the_data(
         start=str(start),
         end=str(end),
         figure=figure,
-    )
+    ), list(own[0])

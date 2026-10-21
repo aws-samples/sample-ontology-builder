@@ -379,6 +379,7 @@ KO = {
     "relative.named_range": "{month}월 {day}일~{to_month}월 {to_day}일",
     "relative.from_day": "{day}로부터 {asked}",
     "period.range": "{start}~{end} 기준입니다.",
+    "period.recent_default": "기간 길이 없이 '최근'이라고 해서 최근 {days}일로 읽었습니다.",
     "period.relative": "{asked}({start}~{end}) 기준입니다.",
     "period.unstated": (
         "질문의 기간을 질문이 말한 날짜로 읽지 못했습니다. 연도를 넣은 날짜(2026년 7월)나 "

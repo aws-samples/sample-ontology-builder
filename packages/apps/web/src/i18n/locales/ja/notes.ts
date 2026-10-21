@@ -130,6 +130,7 @@ export default {
     lacks: '{{other}}に{{later}}行がない{{subject}}だけを数えました。',
   },
   period: {
+    recent_default: '期間の長さなしに「最近」とあったため、直近{{days}}日として読みました。',
     range: '{{start}}〜{{end}}の値です。',
     relative: '{{asked}}（{{start}}〜{{end}}）の値です。',
     covered_until: 'データは{{newest}}までのため、{{start}}〜{{newest}}の値です。',

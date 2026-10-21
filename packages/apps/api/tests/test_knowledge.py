@@ -512,3 +512,31 @@ def test_a_linked_question_counts_every_model_call_it_made(
 
     # Each fake call reads one token: the tables picked twice, each answer's calls too.
     assert got.tokens["input"] == len(model.calls) - before
+
+
+def test_a_pinned_question_is_counted_to_the_data_s_newest_day_too(
+    app, client, project_id, as_user, monkeypatch
+):
+    """An evaluation is always pinned: its relative period past the pinned newest day is
+    recounted to that day as a live question's is (K review 2026-10-22, fix 3)."""
+    from datetime import date
+
+    import application.questions.question_runner as running
+    from application.questions.pins import Pins
+    from core.query import linking
+    from core.query.answer import Answer
+
+    connect(client, project_id, as_user)
+    runner = app.state.question_runner
+    snapshot = runner.snapshot(project_id)
+    monkeypatch.setattr(linking, "needed", lambda _: False)
+    given = []
+
+    def answered(text, known, **kwargs):
+        given.append(kwargs)
+        return Answer(question=text, status="answered", knowledge_version=1)
+
+    monkeypatch.setattr(running, "answer", answered)
+    runner.ask(project_id, "최근 6개월 주문 수", snapshot, pins=Pins(today=date(2026, 10, 8)))
+    runner.ask(project_id, "최근 6개월 주문 수", snapshot)
+    assert [k["count_to_the_data"] for k in given] == [True, True]

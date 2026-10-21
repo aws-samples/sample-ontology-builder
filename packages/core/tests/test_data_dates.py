@@ -149,8 +149,10 @@ def test_the_relative_period_is_counted_to_the_datas_newest_day_too(sense):
         "최근 6개월 주문 수", data, client=model, model_id="m", run_sql=run,
         today=date(2026, 10, 22), check=False, count_to_the_data=True,
     )  # fmt: skip
-    assert found.rows == [] and len(model.calls) == 1 and len(ran) == 2
-    assert found.status == "not_answerable"  # the recount said beside, kept
+    # Counted again to the data's newest day: that figure is the answer, said as such
+    # (2026-10-22: 79 vendors over the six months to 2025-09-21).
+    assert found.rows == [["79"]] and len(model.calls) == 1 and len(ran) == 2
+    assert found.status == "answered"
     [clock] = [n for n in found.notes if n.code == "period.data_clock"]
     assert clock.params["newest"] == "2025-09-21" and clock.params["end"] == "2025-09-21"
     assert found.message.startswith("요청 기간(2026-04-22~2026-10-21)에는 데이터가 없습니다.")
@@ -280,7 +282,82 @@ def test_a_later_paths_sql_is_counted_to_the_datas_newest_day_too(monkeypatch):
     )
     [again] = ran
     assert "'2025-03-22 00:00:00'" in again and "'2025-09-22 00:00:00'" in again
-    assert found.rows == [] and found.message.endswith(
+    assert found.status == "answered" and found.rows == [["79"]]
+    assert found.message.endswith(
         "데이터 최신일(2025-09-21) 기준으로 같은 길이의 기간(2025-03-22~2025-09-21)을(를) 세면 "
         "활성 공급사 수 79입니다."
     )
+
+
+def test_the_data_s_end_is_measured_on_the_tables_the_answer_read(monkeypatch):
+    """The answer read the orders' header (newest order 2025-09-21); a sentence saying
+    the data runs to the detail's newest due date (2025-10-21) is not of its data
+    (2026-10-22: '데이터가 2025-10-21까지만 있어')."""
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_query_semantics import column, snapshot, table
+
+    from core.query.read import Read, ReadTable
+    from core.query.spec import Measure, QuerySpec
+
+    header = table(
+        "shop.header",
+        [column("vendor_id", "string", "identifier"), column("order_date", "date", "time")],
+        newest_date="2025-09-21",
+        earliest_date="2011-04-16",
+    )
+    detail = table(
+        "shop.detail",
+        [column("order_id", "string", "identifier"), column("due_date", "date", "time")],
+        newest_date="2025-10-21",
+        earliest_date="2011-04-30",
+    )
+    wrong = "활성 공급사를 셌습니다. 데이터가 2025-10-21까지만 있어 0일 수 있습니다."
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="shop.header", aggregation="count", label="n")],
+        reason=wrong,
+    )
+    read = Read(knowledge_version=1, tables=[ReadTable(id="shop.header", label="header")])
+    first = given([["3"]], [note("text", text=wrong)], "queryspec").model_copy(
+        update={"read": read, "spec": spec}
+    )
+    monkeypatch.setattr(answering, "_answer", lambda *a, **k: first)
+    found = answering.answer("활성 공급사는 몇 곳?", snapshot([header, detail]))
+    [text] = [n.text for n in found.notes if n.code == "text"]
+    assert "2025-10-21" not in text and "2025-10-21" not in found.spec.reason
+    assert text.startswith("활성 공급사를 셌습니다.")
+
+
+@pytest.mark.parametrize(
+    ("question", "n"),
+    [
+        ("최근 주문한 공급사는 몇 곳?", 30),  # no length: the one reading
+        ("최근에 들어온 주문 수", 30),
+        ("recent orders by vendor", 30),
+        ("최근 7일 주문 수", 7),  # a length said is its own
+        ("최근 일주일 주문 수", 7),
+        ("최근 3개월 주문 수", None),
+    ],
+)
+def test_a_bare_recent_is_read_as_one_length_said(question, n):
+    from core.query.relative_days import RECENT_DAYS, bare_recent
+    from core.query.spec import Measure, QuerySpec, RelativePeriod
+
+    asked = RelativePeriod(relative="last_n_months", n=3) if n is None else None
+    asked = asked or RelativePeriod(relative="last_n_days", n=7)
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="shop.orders", aggregation="count", label="n")],
+        period_relative=asked,
+    )
+    read, said = bare_recent(spec, question)
+    if n == RECENT_DAYS:
+        assert read.period_relative.n == RECENT_DAYS
+        assert read.period_relative.relative == "last_n_days"
+        assert [s.code for s in said] == ["period.recent_default"]
+        assert "30일" in said[0].text
+    else:
+        assert read == spec and said == []
