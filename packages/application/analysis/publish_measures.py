@@ -12,18 +12,21 @@ publish failed unfinished). What each pair and each coverage found is kept here,
 the run, so a round resumes them where the last one stopped.
 
 Neither is needed to publish: a pair not measured keeps what the version before measured
-of it, a join not measured is planned as before. So they take MEASURE_S of the publish in
-all, over its rounds, and none in its last round (PUBLISH_ROUNDS): past it, what is not
-yet measured is skipped, said on its read (definitions.TIME_SPENT,
-scope_coverage.TIME_SPENT), and the version is published.
+of it, a join not measured is planned as before. So each takes its own time of the publish
+(LIMITS_S), over its rounds, and none in its last round (PUBLISH_ROUNDS): past it, what is
+not yet measured is skipped, said on its read (definitions.TIME_SPENT,
+scope_coverage.TIME_SPENT), and the version is published. Each has its own because they
+are not worth the same: the scope coverage decides which joins a question's rows may take,
+and so its answer; a pair only adds a note. Sharing one time, the pairs measured first spent
+all of it on a large source and the coverage never ran (2026-10-21).
 """
 
 import json
 import math
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, Literal
 
 from application.analysis.analysis_store import AnalysisRun, run_prefix
 from application.analysis.deadlines import PUBLISH_ROUNDS
@@ -33,10 +36,12 @@ from core.knowledge.model import DefinitionPair
 from core.knowledge.scope_coverage import ScopeCoverageRead
 from core.outside_errors import error_code
 
-# What the optional measurements may take of a publish, over all its rounds: a round and
-# a third of a worker's run, with the required phases of a large source (6 minutes on
-# 2026-10-20) inside the five rounds' 75 minutes many times over.
-MEASURE_S = 1200.0
+Measure = Literal["scope_coverage", "definition_pairs"]
+# What each optional measurement may take of a publish, over all its rounds, measured in
+# this order: the coverage first, for the answers it decides. Both, half an hour of a
+# worker's 15-minute runs, with the required phases of a large source (6 minutes on
+# 2026-10-20) still well inside the five rounds' 75 minutes.
+LIMITS_S: dict[Measure, float] = {"scope_coverage": 600.0, "definition_pairs": 1200.0}
 
 
 def publish_measures_key(run: AnalysisRun) -> str:
@@ -45,7 +50,7 @@ def publish_measures_key(run: AnalysisRun) -> str:
 
 class PublishMeasures:
     """One round's view of the optional measurements: those the rounds before it kept
-    (none on the first, `resumed` False), the time they spent, and how much is left.
+    (none on the first, `resumed` False), the time each spent, and how much each has left.
     `round_`: this round's number, 0 the first; the last one measures nothing new."""
 
     def __init__(
@@ -55,20 +60,24 @@ class PublishMeasures:
         *,
         resumed: bool,
         round_: int,
-        limit_s: float = MEASURE_S,
+        limits_s: Mapping[Measure, float] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._artifacts = artifacts
         self._key = key
-        self._limit_s = 0.0 if round_ >= PUBLISH_ROUNDS - 1 else limit_s
+        last = round_ >= PUBLISH_ROUNDS - 1
+        limits_s = LIMITS_S if limits_s is None else limits_s
+        self._limits_s = {k: 0.0 if last else limits_s[k] for k in LIMITS_S}
         self._clock = clock
-        self._since: float | None = None
-        self.spent_s = 0.0
+        self._since: tuple[Measure, float] | None = None
+        self.spent: dict[Measure, float] = dict.fromkeys(LIMITS_S, 0.0)
         self.pairs: dict[str, tuple[DefinitionPair, PairRead]] = {}
         self.coverage: dict[str, tuple[float | None, ScopeCoverageRead]] = {}
         kept = self._optional() if resumed else None
         if kept:
-            self.spent_s = float(kept.get("spent_s", 0.0))
+            # A round of the release before kept one time for both, the pairs' first.
+            by = kept.get("spent") or {"definition_pairs": kept.get("spent_s", 0.0)}
+            self.spent |= {k: float(v) for k, v in by.items() if k in LIMITS_S}
             self.pairs = {
                 k: (DefinitionPair.model_validate(p), PairRead.model_validate(r))
                 for k, (p, r) in kept.get("pairs", {}).items()
@@ -86,19 +95,26 @@ class PublishMeasures:
                 return None
             raise
 
-    def time_left(self) -> float:
-        """What the measurements may still take: none past the limit, or in the last round."""
-        running = 0.0 if self._since is None else self._clock() - self._since
-        return self._limit_s - self.spent_s - running
+    @property
+    def spent_s(self) -> float:
+        return sum(self.spent.values())
+
+    def time_left(self, measure: Measure) -> float:
+        """What `measure` may still take: none past its limit, or in the last round."""
+        running = 0.0
+        if self._since is not None and self._since[0] == measure:
+            running = self._clock() - self._since[1]
+        return self._limits_s[measure] - self.spent[measure] - running
 
     @contextmanager
-    def measuring(self) -> Iterator[None]:
-        """Time spent within counts against the limit, however the phase ends."""
-        self._since = self._clock()
+    def measuring(self, measure: Measure) -> Iterator[Callable[[], float]]:
+        """Time spent within counts against `measure`'s limit, however the phase ends;
+        what it has left, as it runs, is given to read."""
+        self._since = (measure, self._clock())
         try:
-            yield
+            yield lambda: self.time_left(measure)
         finally:
-            self.spent_s += self._clock() - self._since
+            self.spent[measure] += self._clock() - self._since[1]
             self._since = None
 
     def save(self) -> None:
@@ -106,7 +122,9 @@ class PublishMeasures:
             self._key,
             json.dumps(
                 {
+                    # Both together too, as the release before reads its one time.
                     "spent_s": self.spent_s if math.isfinite(self.spent_s) else 0.0,
+                    "spent": {k: v if math.isfinite(v) else 0.0 for k, v in self.spent.items()},
                     "pairs": {
                         k: [p.model_dump(mode="json"), r.model_dump(mode="json")]
                         for k, (p, r) in self.pairs.items()

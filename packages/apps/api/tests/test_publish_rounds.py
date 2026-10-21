@@ -317,3 +317,31 @@ def test_definition_pairs_measured_before_a_round_paused_are_resumed_not_measure
 
     assert seen == [([], True), (["a|b|x"], True)]
     assert run.status == "succeeded"
+
+
+def test_scope_coverage_is_measured_before_the_pairs_within_a_time_the_pairs_cannot_spend(
+    app, client, as_user, monkeypatch
+):
+    # 2026-10-21: the pairs, measured first, spent the one time both shared and the
+    # coverage, which decides which joins an answer may take, never ran.
+    from application.analysis import analysis, publish_measures
+
+    limits = {"scope_coverage": 50.0, "definition_pairs": 100.0}
+    monkeypatch.setattr(publish_measures, "LIMITS_S", limits)
+    order: list[tuple[str, float]] = []
+
+    def covered(snapshot, defaults, query_within, budget, *, done, time_left):
+        order.append(("scope_coverage", time_left()))
+        return snapshot, []
+
+    def paired(snapshot, query_within, budget, *, source_id, done, time_left):
+        order.append(("definition_pairs", time_left()))
+        return snapshot, []
+
+    monkeypatch.setattr(analysis, "measure_scope_coverage", covered)
+    monkeypatch.setattr(analysis, "measure_definition_pairs", paired)
+    run = only_run(app, connected(client, as_user, "order"))
+
+    assert [name for name, _ in order] == ["scope_coverage", "definition_pairs"]
+    assert 0 < order[0][1] <= 50 and 50 < order[1][1] <= 100
+    assert run.status == "succeeded"

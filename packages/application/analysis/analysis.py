@@ -821,32 +821,37 @@ class Pipeline:
                 )
             # What the engine turned away holds what the active version found for it.
             snapshot = carry_unverified(snapshot, previous)
-            # Two metrics named as one figure counting one entity on two tables, by day:
-            # one figure written twice or two definitions of it, for a person to decide
-            # (definitions.py), nominated on the knowledge as published: people's labels
-            # and synonyms name most namesakes, and the fresh analysis holds none of them.
-            with report.phase("definition_pairs"), measures.measuring():
-                snapshot, pairs = measure_definition_pairs(
-                    snapshot,
-                    lambda cap: report.query(every_row(query_factory(source, measuring, cap))),
-                    left - sum(r.scanned_bytes or 0 for r in identities),
-                    source_id=run.source_id,
-                    done=measures.pairs,
-                    time_left=measures.time_left,
-                )
             # How much of each default filter's scope the joins out of its table meet:
             # a join its rows never meet is no path for its questions (scope_coverage.py),
             # read on the knowledge as published (a default filter is a person's term).
-            with report.phase("scope_coverage"), measures.measuring():
+            # Before the definition pairs, with a time of its own: it decides answers, a
+            # pair only adds a note (publish_measures.py).
+            with report.phase("scope_coverage"), measures.measuring("scope_coverage") as time_left:
                 snapshot, covered = measure_scope_coverage(
                     snapshot,
                     [ref for _, ref in default_filters(snapshot)],
                     lambda cap: report.query(every_row(query_factory(source, measuring, cap))),
+                    left - sum(r.scanned_bytes or 0 for r in identities),
+                    done=measures.coverage,
+                    time_left=time_left,
+                )
+            # Two metrics named as one figure counting one entity on two tables, by day:
+            # one figure written twice or two definitions of it, for a person to decide
+            # (definitions.py), nominated on the knowledge as published: people's labels
+            # and synonyms name most namesakes, and the fresh analysis holds none of them.
+            with (
+                report.phase("definition_pairs"),
+                measures.measuring("definition_pairs") as time_left,
+            ):
+                snapshot, pairs = measure_definition_pairs(
+                    snapshot,
+                    lambda cap: report.query(every_row(query_factory(source, measuring, cap))),
                     left
                     - sum(r.scanned_bytes or 0 for r in identities)
-                    - sum(p.scanned_bytes or 0 for p in pairs),
-                    done=measures.coverage,
-                    time_left=measures.time_left,
+                    - sum(c.scanned_bytes or 0 for c in covered),
+                    source_id=run.source_id,
+                    done=measures.pairs,
+                    time_left=time_left,
                 )
             if covered:
                 log.info(
