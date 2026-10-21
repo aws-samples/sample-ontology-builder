@@ -392,3 +392,35 @@ def test_tables_of_no_known_day_are_counted_whole_only_when_small():
         update={"tables": [t.model_copy(update={"rows": None}) for t in small.tables]}
     )
     assert pair_query(unknown, pair) is None
+
+
+def test_a_pair_whose_rows_span_decades_is_measured_its_calendar_past_trino_s_sequence():
+    # 2026-10-20: five pairs failed on Athena, "result of sequence function must not have
+    # more than 10000 entries": a calendar from the rows' first day to their last, one
+    # sequence() of more than 10,000 days. The executor holds Trino's bound (trino_duckdb).
+    undated = {"latest_partition": {}, "temporal_partition_keys": [], "rows": 1000}
+    known = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY)
+    known = known.model_copy(
+        update={
+            "tables": [
+                t.model_copy(update=undated) if t.id != "g.players" else t for t in known.tables
+            ]
+        }
+    )
+    rows = {
+        "g.events": [("p1", "view", date(1990, 1, 1)), ("p2", "buy", date(2026, 7, 3))],
+        "g.daily": [("p1", 3.0, date(1990, 1, 1)), ("p2", 1.0, date(2026, 7, 3))],
+    }
+    db = loaded(known, rows)
+
+    def query_within(cap):
+        return lambda sql: QueryResult([], [[_plain(v) for v in r] for r in _ran(db, sql)], 40)
+
+    after, reads = measure_definition_pairs(known, query_within, 100, source_id="s")
+    assert [r.outcome for r in reads] == ["measured"], reads[0].reason
+    [pair] = after.definition_pairs
+    days = {d.day: d.values for d in pair.days}
+    # Every day laid from the first row to the last, the newest shown (an answer's rows).
+    assert len(days) == len(pair.days) > 1000
+    assert days["2026-07-03"] == (1.0, 1.0) and days["2026-01-01"] == (0.0, 0.0)
+    assert pair.agree is True
