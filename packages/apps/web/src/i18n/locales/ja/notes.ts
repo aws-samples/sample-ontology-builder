@@ -168,6 +168,8 @@ export default {
     met: '{{tables}}の数値をそれぞれ集計し、{{breakdown}}基準で揃えました。片方にしかない値は空欄です。',
     met_along:
       '{{tables}}の数値をそれぞれ集計し、{{breakdown}}基準で揃えました。片方に行がない期間の件数・合計は0、その他の値は空欄です。',
+    figures_unmet:
+      '{{figures}}は計算できませんでした：この質問では{{start}}の行が{{goal}}の行とつながらないと測定されました。残りの数値はそれぞれ集計して回答しました。',
   },
   empty: {
     snapshot:

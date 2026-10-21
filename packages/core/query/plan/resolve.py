@@ -33,7 +33,7 @@ from core.query.plan.bound import (
     BoundStep,
     Shift,
 )
-from core.query.plan.errors import ResolveError, Unsupported
+from core.query.plan.errors import PartUnmet, ResolveError, Unsupported
 from core.query.plan.periods import check_quote
 from core.query.plan.resolve_fields import (
     Placed,
@@ -54,6 +54,7 @@ from core.query.plan.resolve_fields import (
     time_of,
 )
 from core.query.plan.resolve_tables import (
+    DATA_UNMET,
     _condition,
     _is_time,
     _reaches,
@@ -618,6 +619,27 @@ def _holds_own_default(
     )
 
 
+def _share_held_apart(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, table: str, condition: Condition
+) -> bool:
+    """Whether `condition` is a default filter's share on another table, of a term the
+    part on `table` holds on its own rows: the asker's scope of this part is its own
+    share, the other share is the other table's part's. Read through a join, it would
+    keep only this part's rows linked to the other table's rows in scope, another
+    population, and where the join meets none of the scope's rows the independent
+    figures were refused as a whole (data.join_unmet_scope; 2026-10-21, one count per
+    service of several services, each with its own customer column)."""
+    if condition.table == table:
+        return False
+    term = defaulted_by(snapshot, spec, condition)
+    return term is not None and any(
+        other is not condition
+        and other.table == table
+        and defaulted_by(snapshot, spec, other) == term
+        for other in spec.filters
+    )
+
+
 def _part_spec(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
@@ -663,6 +685,8 @@ def _part_spec(
         dimensions.append(d.model_copy(update={"table": found[0], "column": found[1]}))
     filters, paths = [], []
     for i, c in enumerate(spec.filters):
+        if _share_held_apart(snapshot, spec, table, c):
+            continue  # this part holds the asker's scope on its own rows
         found = _read_as(snapshot, table, c.table, c.column)
         if found is None and _holds_own_default(snapshot, spec, table, c):
             continue  # another table's share of the asker's scope: that table's part holds it
@@ -715,10 +739,26 @@ def _met(
     for key, figures in placed.items():
         shift = key[2]
         moved = _moved(snapshot, spec, tables, today, shift) if shift else None
-        asked, paths = _part_spec(snapshot, spec, key, figures, axis, axes, moved)
-        found = _one(
-            snapshot, asked, [key[0]], today, None if moved else question, figures, paths, reading
-        )
+        try:
+            asked, paths = _part_spec(snapshot, spec, key, figures, axis, axes, moved)
+            found = _one(
+                snapshot,
+                asked,
+                [key[0]],
+                today,
+                None if moved else question,
+                figures,
+                paths,
+                reading,
+            )
+        except ResolveError as error:
+            if error.code not in DATA_UNMET:
+                raise
+            # This part's rows are not linked as it asks, measured: its figures alone
+            # are named so (query/part_unmet.py), the others still counted each on its own.
+            raise PartUnmet(
+                error.code, tuple(sorted({f.index for f in figures})), **error.params
+            ) from error
         if shift:
             assert found.period is not None
             found = replace(found, period=replace(found.period, shift=shift))

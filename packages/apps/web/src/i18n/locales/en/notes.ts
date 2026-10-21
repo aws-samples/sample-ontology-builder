@@ -172,6 +172,8 @@ export default {
     met: 'The figures of {{tables}} were aggregated apart and met on {{breakdown}}. A value only one side has is left empty.',
     met_along:
       'The figures of {{tables}} were aggregated apart and met on {{breakdown}}. Where one side has no rows in a period, its counts and sums are 0 there and other values are left empty.',
+    figures_unmet:
+      '{{figures}} could not be computed: the rows of {{start}} were measured not to link to the rows of {{goal}} for this question. The other figures were each aggregated apart and answered.',
   },
   empty: {
     snapshot:

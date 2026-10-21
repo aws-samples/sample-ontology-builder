@@ -514,6 +514,7 @@ SAID_NOTES = frozenset(
         "point.none",
         "point.none_any",
         "table.partition_part",  # a part of a figure another path read, refused
+        "across.figures_unmet",  # figures left out, and the tables their SQL never read
     }
 )
 

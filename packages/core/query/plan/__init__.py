@@ -32,7 +32,7 @@ from core.query.plan.check import (
 )
 from core.query.plan.combined import combined_notes, combined_view, with_members
 from core.query.plan.derived import made_after, plan_derived
-from core.query.plan.errors import PlanBug, PlanRefusal, ResolveError, Unsupported
+from core.query.plan.errors import PartUnmet, PlanBug, PlanRefusal, ResolveError, Unsupported
 from core.query.plan.funnel import plan_funnel
 from core.query.plan.lower import lower, point_check
 from core.query.plan.lower_relations import COMPARED_UNKNOWN, LOOKBACK_ONLY
@@ -58,6 +58,7 @@ from core.sqltree import render
 
 __all__ = [
     "LOCAL_ZONE",
+    "PartUnmet",
     "PlanBug",
     "PlanCompiled",
     "PlanRefusal",

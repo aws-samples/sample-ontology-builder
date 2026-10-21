@@ -180,6 +180,8 @@ export default {
     met: '{{tables}}의 수치를 각각 집계해 {{breakdown}} 기준으로 맞췄습니다. 한쪽에만 있는 값은 빈칸입니다.',
     met_along:
       '{{tables}}의 수치를 각각 집계해 {{breakdown}} 기준으로 맞췄습니다. 한쪽에 행이 없는 기간의 건수·합계는 0이고, 다른 값은 빈칸입니다.',
+    figures_unmet:
+      '{{figures}}은(는) 계산하지 못했습니다: {{start}}의 행이 이 질문에서 {{goal}}의 행과 이어지지 않는다고 측정됐습니다. 나머지 수치는 각각 집계해 답했습니다.',
   },
   empty: {
     snapshot:

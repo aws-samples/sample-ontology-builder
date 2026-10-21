@@ -66,6 +66,23 @@ def person_words(turn: Any) -> str:
     return "\n".join(said)
 
 
+def planned_work(result: Any) -> dict[str, list[str]]:
+    """The figures a data result says were planned together and not answered, and those
+    an answer says it could not compute (the MCP view's planned_figures and
+    figures_not_computed), its split parts' too: the work a later answer still owes."""
+    found: dict[str, list[str]] = {}
+    if not isinstance(result, dict):
+        return found
+    for item in [result, *(result.get("part_results") or [])]:
+        if not isinstance(item, dict):
+            continue
+        for key in ("planned_figures", "figures_not_computed"):
+            values = [str(v) for v in item.get(key) or [] if v]
+            if values:
+                found.setdefault(key, []).extend(values)
+    return found
+
+
 def needed(turn: Any) -> bool:
     question = turn.question.casefold()
     procedure = re.search(
@@ -112,7 +129,12 @@ def needed(turn: Any) -> bool:
                     "not_answerable",
                 }:
                     unfinished = True
-    return bool(procedure or mixed or split_missing or (len(calculations) > 1 and unfinished))
+    # A calculation that planned figures it did not answer, or answered some and named
+    # the others not computed: whether a later answer computed them all is checked.
+    owed = any(planned_work(getattr(call, "result", None)) for call in calculations)
+    return bool(
+        procedure or mixed or split_missing or owed or (len(calculations) > 1 and unfinished)
+    )
 
 
 def review_coverage(
@@ -144,6 +166,7 @@ def review_coverage(
                 "id": call.question_id,
                 "question": call.arguments.get("question"),
                 "status": call.status,
+                **planned_work(getattr(call, "result", None)),
             }
             for call in turn.calls
             if call.question_id
@@ -167,6 +190,9 @@ def review_coverage(
                     "A part answered from evidence for what the person named, under a reading "
                     "the answer states openly, is complete: its own caveat does not lower it. "
                     "Whether that reading is right is correctness, which is checked elsewhere. "
+                    "A calculation listed with planned_figures planned those figures together: "
+                    "each is a quantity requirement of its own, complete only when a result "
+                    "computes that figure; figures_not_computed were not computed. "
                     "A successful "
                     "last calculation does not complete earlier missing requirements. A corrected "
                     "successful calculation may supersede an earlier failure for the "

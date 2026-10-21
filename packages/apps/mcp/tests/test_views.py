@@ -75,3 +75,39 @@ def test_a_fallback_result_does_not_claim_the_failed_specs_period_as_its_own():
     assert seen["partitions_read"] == reads
     q["answer"]["engine"] = "queryspec"
     assert answer_view("p", q)["period"] == period
+
+
+def _planned(status: str) -> dict:
+    measures = [{"label": f"서비스 {s} 단말 수"} for s in "ABCD"]
+    return {
+        "id": "q",
+        "status": status,
+        "conversation_id": "c",
+        "answer": {
+            "status": status,
+            "spec": {"measures": measures},
+            "message": "refused",
+            "knowledge_version": 3,
+        },
+    }
+
+
+def test_a_calculation_refused_names_the_figures_it_planned_for_an_answer_asking_apart():
+    found = answer_view("p", _planned("not_answerable"))
+    assert found["planned_figures"] == [f"서비스 {s} 단말 수" for s in "ABCD"]
+    assert "every one" in found["next_action"]
+    # Answered, nothing is owed; one figure planned is no set of parts.
+    assert "planned_figures" not in answer_view("p", _planned("answered"))
+    one = _planned("not_answerable")
+    one["answer"]["spec"]["measures"] = one["answer"]["spec"]["measures"][:1]
+    assert "planned_figures" not in answer_view("p", one)
+
+
+def test_an_answer_names_the_figures_it_could_not_compute():
+    q = question(
+        [["3", "1", "3"]],
+        columns=["B", "C", "D"],
+        notes=[{"code": "across.figures_unmet", "params": {"figures": "A 단말 수"}}],
+    )
+    assert answer_view("p", q)["figures_not_computed"] == ["A 단말 수"]
+    assert "figures_not_computed" not in answer_view("p", question([["1"]]))
