@@ -62,9 +62,8 @@ def entities(*, vendor_table: str = "vendor", order_column: str = "vendor_id"):
     return db
 
 
-def linked(db, comments: dict[tuple[str, str], str]):
-    profiles = linkbench.profiles(db)
-    catalog = Catalog(
+def catalog_of(profiles: list[TableProfile], comments: dict[tuple[str, str], str]) -> Catalog:
+    return Catalog(
         captured_at=datetime.now(UTC),
         databases=["tpch"],
         tables=[
@@ -81,6 +80,11 @@ def linked(db, comments: dict[tuple[str, str], str]):
             for p in profiles
         ],
     )
+
+
+def linked(db, comments: dict[tuple[str, str], str]):
+    profiles = linkbench.profiles(db)
+    catalog = catalog_of(profiles, comments)
     provided = commented_candidates(catalog.tables, profiles)
     return link.discover(profiles, {}, linkbench.querier(db), provided=provided), provided
 
@@ -233,3 +237,93 @@ def test_a_schema_the_comment_names_beats_a_table_of_the_bare_name():
         db, {("purchase_order_header", "supplier_ref"): "Foreign key to Vendor.BusinessEntityID."}
     )
     assert [r.parent_table for r in provided] == ["tpch.vendor"]
+
+
+def order_lines(db) -> None:
+    """Each order's one to three lines (an amount and a rejected quantity), and work
+    orders numbered 1..9,000: ids every line's order id is among, of another table."""
+    db.execute(
+        "CREATE TABLE tpch.purchase_order_detail AS SELECT o AS purchase_order_id, "
+        "CAST(o * 10 + n AS INTEGER) AS purchase_order_detail_id, "
+        "CAST(1 + hash(o, n) % 500 AS DOUBLE) AS line_total, "
+        "CAST(hash(o, n, 'r') % 4 AS INTEGER) AS rejected_qty "
+        "FROM range(1, 4001) a(o), range(1, 4) b(n) WHERE n <= 1 + hash(o, 'l') % 3"
+    )
+    db.execute(
+        "CREATE TABLE tpch.work_order AS SELECT CAST(i AS INTEGER) AS work_order_id, "
+        "CAST(i % 7 AS INTEGER) AS scrapped_qty FROM range(1, 9001) t(i)"
+    )
+
+
+def test_an_order_line_reaches_its_vendor_through_its_order_and_is_summed_by_vendor():
+    """Two hops: purchase_order_detail -> purchase_order_header -> vendor, keys named as
+    the copy writes them and commented as the source does. v1 of the purchasing project
+    joined the header's vendor_id to the addresses of type 3 and the lines' order id to
+    the work orders too: no chain of N:1 joins reached a vendor from a line, so a sum of
+    lines by vendor (or rejected quantity by vendor) had no path."""
+    from core.knowledge.assemble import assemble
+    from core.query.plan import compile_plan
+    from core.query.plan.resolve_tables import join_path
+    from core.query.spec import Dimension, Measure, QuerySpec
+
+    db = entities()
+    order_lines(db)
+    comments = {
+        ("purchase_order_header", "vendor_id"): COMMENT,
+        ("purchase_order_detail", "purchase_order_id"): (
+            "Primary key. Foreign key to PurchaseOrderHeader.PurchaseOrderID."
+        ),
+    }
+    profiles = linkbench.profiles(db)
+    catalog = catalog_of(profiles, comments)
+    result = link.discover(
+        profiles,
+        {},
+        linkbench.querier(db),
+        provided=commented_candidates(catalog.tables, profiles),
+    )
+    lines = sorted(
+        (r.pairs[0].child, r.parent_table, r.pairs[0].parent)
+        for r in result.relationships
+        if r.child_table == "tpch.purchase_order_detail" and r.status == "join"
+    )
+    assert lines == [("purchase_order_id", "tpch.purchase_order_header", "purchase_order_id")]
+    assert of_order(result) == [("join", "vendor", "business_entity_id", [], 1.0)]
+
+    snapshot = assemble(
+        project_id="p",
+        version=1,
+        source_id="s",
+        run_id="r",
+        catalog=catalog,
+        profiles={f"{p.database}.{p.table}": p for p in profiles},
+        relationships=result.relationships,
+        interpretations={},
+        dictionary_rows=result.dictionary_rows,
+    )
+    detail, header, vendor = (
+        next(t.id for t in snapshot.tables if t.name == name)
+        for name in ("purchase_order_detail", "purchase_order_header", "vendor")
+    )
+    chain = join_path(snapshot, detail, vendor)
+    assert [(j.child, j.parent.id, j.pairs) for j in chain] == [
+        (detail, header, (("purchase_order_id", "purchase_order_id"),)),
+        (header, vendor, (("vendor_id", "business_entity_id"),)),
+    ]
+
+    expected = dict(
+        db.execute(
+            "SELECT v.name, sum(d.line_total) FROM tpch.purchase_order_detail d "
+            "JOIN tpch.purchase_order_header h USING (purchase_order_id) "
+            "JOIN tpch.vendor v ON h.vendor_id = v.business_entity_id GROUP BY 1"
+        ).fetchall()
+    )
+    by_vendor = QuerySpec(
+        answerable=True,
+        measures=[Measure(table=detail, aggregation="sum", column="line_total", label="amount")],
+        dimensions=[Dimension(table=vendor, column="name", label="vendor")],
+    )
+    sql = compile_plan(snapshot, by_vendor).sql
+    rows = db.execute(sql).fetchall()
+    assert len(rows) == 85
+    assert {r[0]: r[-1] for r in rows} == pytest.approx(expected)
