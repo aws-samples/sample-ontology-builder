@@ -647,7 +647,7 @@ def family_choice(
             # family confirmed one population in parts: its members are read combined
             # with the value's condition (below), the figure whole whichever holds it;
             # one member read for it would be a part the gate refuses (family_gate).
-            held = one_holder(snapshot, ids, refs, question or "", probe)
+            held = one_holder(snapshot, ids, refs, question or "", probe, spec)
             if held is not None:
                 picked = [held[0]]
                 if said is not None:
@@ -803,6 +803,9 @@ def family_gate(
     tables: set[str],
     used_terms: list[str] | None = None,
     chosen: Sequence[str] = (),
+    *,
+    spec: QuerySpec | None = None,
+    probe: Probe | None = None,
 ) -> tuple[Clarification | None, Note | None]:
     """For an answer any path gave (QuerySpec, Ontop, SQL a model wrote), from the tables
     its SQL read: the question to ask back when it read one member of a family that the
@@ -811,7 +814,12 @@ def family_gate(
     member: one game's own table; in a family with a default, one the question picked
     too), and that is not the family's default; the members the question narrowed to (or
     all) its options. Else the default's note when it read the
-    default for a question naming none. The one decision every path's answer passes."""
+    default for a question naming none. The one decision every path's answer passes.
+
+    It decides as family_choice did: the values named are the question's, its `spec`'s
+    conditions and the default filters the question keeps; a member that alone holds one
+    of them (one_holder, known whole or measured by `probe`) is the question's pick. A
+    family confirmed one population in parts is read combined either way."""
     families = {t.id: f for f in table_families(snapshot.tables) for t in f}
     words = (question or "").lower()
     used = set(used_terms or [])
@@ -826,7 +834,7 @@ def family_gate(
         for ref in term.refers
         if ref.table
     }
-    refs = named_values(snapshot, words, original=question)
+    refs = named_values(snapshot, words, spec, original=question)
     defaults = _defaults(snapshot)
     partitioned = confirmed(snapshot)
     shown = note_names(snapshot)
@@ -907,6 +915,12 @@ def family_gate(
                 table=shown[table_id],
                 others=", ".join(shown[o] for o in parts),
             )
+        if not picked and table_id not in partitioned:
+            # A value the question (its spec, a default it keeps) names that this member
+            # alone holds: picked by it, as family_choice picked it (table.picked_by_value).
+            held = one_holder(snapshot, ids, refs, question, probe, spec)
+            if held is not None and held[0] == table_id:
+                continue
         if not picked and defaults.get(table_id, ("", ""))[0] == table_id:
             said = note(
                 "table.default_scope",

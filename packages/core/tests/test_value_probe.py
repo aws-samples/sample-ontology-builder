@@ -212,3 +212,59 @@ def test_a_service_s_value_held_by_another_region_copy_is_that_service_s_not_non
         "customerid",
         "customerId-0001",
     )
+
+
+def test_the_gate_after_the_answer_keeps_the_member_a_value_picked():
+    """family_gate decides as family_choice did: a member picked by a value (the
+    question's, its spec's condition, the default filter it keeps) is not asked again
+    once the answer read it; another member read for it is still asked."""
+    from core.query.alike_tables import family_gate
+
+    known = licences(["customerId-0001", "customerId-0002"], ["customerId-0003"])
+    eu, us = "dw.eu_user_mst", "dw.us_user_mst"
+    asked, _ = family_gate(known, QUESTION, {eu})
+    assert asked is None
+    assert family_gate(known, QUESTION, {us})[0] is not None
+    # The value in the spec's condition only (the question says the customer by name).
+    spec = asking("eu").model_copy(
+        update={
+            "filters": [Condition(table=eu, column="customerid", op="=", value="customerId-0001")]
+        }
+    )
+    assert family_gate(known, "Red 고객의 라이선스 수", {eu})[0] is not None
+    assert family_gate(known, "Red 고객의 라이선스 수", {eu}, spec=spec)[0] is None
+    # The default filter's customer, kept: decided; lifted ("전체 고객사"): asked.
+    known.terms = [default_customer(known)]
+    assert family_gate(known, "라이선스 수", {eu})[0] is None
+    assert family_gate(known, "전체 고객사의 라이선스 수", {eu})[0] is not None
+
+
+def default_customer(known):
+    for table in known.tables:
+        for column in table.columns:
+            if column.name == "customerid":
+                column.label, column.synonyms = "고객", ["고객사", "customer"]
+    return TermKnowledge(
+        term="우리 회사",
+        meaning="customerId-0001",
+        default_filter=True,
+        refers=[
+            TermRef(table=t.id, column="customerid", values=["customerId-0001"])
+            for t in known.tables
+        ],
+        source="synthetic",
+        added_by="test",
+        added_at=datetime(2026, 10, 22, tzinfo=UTC),
+    )
+
+
+def test_a_default_the_question_lifts_picks_no_member():
+    """'전체 고객사' lifts the default customer: its value decides no region (R4)."""
+    known = licences(["customerId-0001", "customerId-0002"], ["customerId-0003", "customerId-0004"])
+    known.terms = [default_customer(known)]
+    said = []
+    _, asked = family_choice(known, asking("us"), "전체 고객사의 라이선스 수", said=said)
+    assert asked is not None and said == []
+    said = []
+    moved, asked = family_choice(known, asking("us"), "라이선스 수", said=said)
+    assert asked is None and moved.measures[0].metric == nru("eu").id
