@@ -896,7 +896,7 @@ def test_a_workbook_analysed_before_it_was_attached_as_a_glossary_has_its_code_t
     service = app.state.source_context
     draft = service.get(project, view["draft"]["id"])
     [ref] = draft.material_refs
-    assert ref.parser_version == "source-context-2"
+    assert ref.parser_version == "source-context-3"
     material = service.material(project, ref)
     [coded] = [c for c in material.claims if "문서 코드표:" in c.description]
     assert coded.path == ["k:status"]

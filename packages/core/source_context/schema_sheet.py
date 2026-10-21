@@ -10,6 +10,7 @@ from core.documents.model import Segment
 from core.documents.prepare import Prepared, _table
 from core.source_context.code_table import CODE_HEADERS, CodeEntry, merged, render
 from core.source_context.code_table import entry as code_entry
+from core.source_context.match import in_scope, parse_path
 from core.source_context.model import (
     Citation,
     Claim,
@@ -104,38 +105,6 @@ class PreparedWorkbook(Prepared):
 
 def normalized(text: str) -> str:
     return re.sub(r"[\s_\-().]+", "", unicodedata.normalize("NFKC", text)).casefold()
-
-
-def parse_path(text: str) -> list[str]:
-    """Dictionary dot notation, or an explicit JSON key array for literal dot keys."""
-    import json
-
-    value = text.strip().strip("`")
-    if not value or value.startswith("("):
-        return []
-    if value.startswith("["):
-        try:
-            parts = json.loads(value)
-        except ValueError:
-            return []
-        if not isinstance(parts, list) or any(not isinstance(p, str) for p in parts):
-            return []
-        return [f"k:{p}" for p in parts]
-    value = value.removeprefix("$.")
-    result = []
-    for part in value.split("."):
-        part = part.strip()
-        if not part:
-            return []
-        arrays = 0
-        while part.endswith("[]"):
-            arrays += 1
-            part = part[:-2]
-        if not part:
-            return []
-        result.append("k:" + part)
-        result.extend(["[]"] * arrays)
-    return result if len(result) <= 64 else []
 
 
 def _header(values: list[str]) -> dict[str, int]:
@@ -250,6 +219,8 @@ def read_schema(
             names: list[str] = []
             batch: list[tuple[int, list[str]]] = []
             references: list[list[str]] = []
+            # A lone cell above a table's header titles it (a section: `Billing codes`).
+            section = pending = ""
 
             def flush_references(title: str, references: list[list[str]]) -> None:
                 if not references:
@@ -272,6 +243,7 @@ def read_schema(
                 header: dict[str, int],
                 names: list[str],
                 batch: list[tuple[int, list[str]]],
+                section: str,
             ) -> None:
                 if not batch:
                     return
@@ -311,12 +283,13 @@ def read_schema(
                         start = row_start + 2 + sum(len(_cell(v)) + 3 for v in values[:column])
                         if text[start : start + len(quote)] != quote:
                             raise ContextError("스키마 항목의 원문 위치를 확인하지 못했습니다.")
-                        identity = (
-                            get("group").strip(),
-                            get("service").strip(),
-                            collection_name,
-                            get("database").strip(),
-                        )
+                        group, service = get("group").strip(), get("service").strip()
+                        if "group" not in header and "service" not in header:
+                            # A workbook may keep each service's codes on a sheet of its
+                            # own, or under a section title: two services' collections of
+                            # one name stay apart, and bind within their service (bind).
+                            group, service = title, section
+                        identity = (group, service, collection_name, get("database").strip())
                         code_rows.append(
                             (
                                 identity,
@@ -455,9 +428,10 @@ def read_schema(
                     continue
                 found = _code_header(values) or _header(values)
                 if found:
-                    flush(sheet.title, header, names, batch)
+                    flush(sheet.title, header, names, batch, section)
                     flush_references(sheet.title, references)
                     header, names = found, values
+                    section, pending = pending, ""
                     continue
                 values += [""] * max(0, len(names) - len(values))
                 fields = _fields(values, header)
@@ -473,8 +447,10 @@ def read_schema(
                     )
                 )
                 if not is_declaration:
+                    filled = [v.strip() for v in values if v.strip()]
+                    pending = filled[0] if len(filled) == 1 else ""
                     if include_references:
-                        flush(sheet.title, header, names, batch)
+                        flush(sheet.title, header, names, batch, section)
                         references.append(values)
                         if len(references) >= limits.segment_rows:
                             flush_references(sheet.title, references)
@@ -482,8 +458,8 @@ def read_schema(
                 flush_references(sheet.title, references)
                 batch.append((number, values))
                 if len(batch) >= limits.segment_rows:
-                    flush(sheet.title, header, names, batch)
-            flush(sheet.title, header, names, batch)
+                    flush(sheet.title, header, names, batch, section)
+            flush(sheet.title, header, names, batch, section)
             flush_references(sheet.title, references)
             if not header and not include_references:
                 warnings.append(
@@ -513,23 +489,23 @@ def _with_codes(
     """The code tables' entries on the declarations of their fields.
 
     A row names its collection as the dictionary does: the workbook's own collection of
-    that name (and of its group and service, where the row gives them) when there is
-    exactly one, wherever its sheet is; otherwise one of the row's own naming, which binds
-    to the datasets a collection of that name was chosen for (bind). A field the
+    that name (within the group and service the row, its sheet or its section names:
+    match.in_scope) when there is exactly one, wherever its sheet is; otherwise one of the
+    row's own naming, its scope part of it, which binds to the datasets a collection of
+    that name and scope was chosen for (bind). A field the
     dictionary declares keeps its declaration, the entries added to its description, so
     no second description competes with it."""
     import json
 
     warnings = []
     grouped: dict[tuple[str, tuple[str, ...], str], list[tuple[CodeEntry, Citation]]] = {}
+    known = list(collections.values())
     for (group, service, name, database), path, physical, found, citation in rows:
-        candidates = [
-            c
-            for c in collections.values()
-            if normalized(c.name) == normalized(name)
-            and (not group or normalized(c.group) == normalized(group))
-            and (not service or normalized(c.service) == normalized(service))
-        ]
+        candidates, _ = in_scope(
+            Collection(id="", group=group, service=service, name=name),
+            [c for c in known if normalized(c.name) == normalized(name)],
+            known,
+        )
         if len(candidates) == 1:
             collection_id = candidates[0].id
         else:
