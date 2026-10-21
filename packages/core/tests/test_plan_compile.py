@@ -781,3 +781,65 @@ def _seen(op: str, value) -> list[tuple]:
 )  # fmt: skip
 def test_days_on_a_timestamp_column_are_whole_days_never_their_midnight(op, value, n):
     assert _seen(op, value) == [(n,)]
+
+
+# A period's last day is the period's on a date and on a timestamp column alike: the end
+# bound of a timestamp is the next day's midnight, as a literal (live 2026-10-22: "2024년"
+# read as < CAST('2024-12-31 00:00:00') + INTERVAL '1' DAY, which the read and anyone
+# reading the SQL took as an end before the 31st).
+PLACED = "dw.placed"
+PLACED_KNOWN = snapshot(
+    [
+        table(
+            PLACED,
+            [
+                column("order_id", "string", "identifier"),
+                column("placed_at", "timestamp", "time"),
+                column("placed_on", "date", "time"),
+            ],
+        )
+    ]
+)
+GRAIN_SPANS = {
+    "day": (date(2024, 12, 31), date(2024, 12, 31)),
+    "week": (date(2024, 12, 30), date(2025, 1, 5)),
+    "month": (date(2024, 12, 1), date(2024, 12, 31)),
+    "year": (date(2024, 1, 1), date(2024, 12, 31)),
+}
+
+
+@pytest.mark.parametrize("grain", sorted(GRAIN_SPANS))
+@pytest.mark.parametrize("on", ["placed_at", "placed_on"])
+def test_a_period_holds_its_first_and_last_day_whole_on_every_grain(grain, on):
+    from datetime import timedelta
+
+    from core.query.read import answer_read
+
+    start, end = GRAIN_SPANS[grain]
+    after = end + timedelta(days=1)
+    rows = {
+        PLACED: [
+            ("before", datetime(2024, 1, 1) - timedelta(seconds=1), start - timedelta(days=1)),
+            ("first", datetime.combine(start, datetime.min.time()), start),
+            ("last", datetime.combine(end, datetime.max.time().replace(microsecond=0)), end),
+            ("after", datetime.combine(after, datetime.min.time()), after),
+        ]
+    }
+    asked = spec(
+        measures=[Measure(table=PLACED, aggregation="count", label="n")],
+        period=Period(start=start, end=end, column=ColumnRef(table=PLACED, column=on)),
+    )
+    c = compiled(asked, PLACED_KNOWN)
+    got = [tuple(_plain(v) for v in r) for r in _ran(loaded(PLACED_KNOWN, rows), c.sql)]
+    assert got == [(2,)]  # the first and the last day, nothing past either
+    if on == "placed_at":
+        # The end said as the instant it is: the next day's midnight, no arithmetic.
+        assert f"< CAST('{after} 00:00:00' AS TIMESTAMP)" in c.sql and "INTERVAL" not in c.sql
+    read = answer_read(PLACED_KNOWN, c.sql, [])
+    assert read is not None
+    bounds = {(f.column, f.op): f.values for f in read.filters}
+    if on == "placed_at":
+        assert bounds[(on, ">=")] == [f"{start} 00:00:00"]
+        assert bounds[(on, "<")] == [f"{after} 00:00:00"]
+    else:
+        assert bounds[(on, "between")] == [str(start), str(end)]
