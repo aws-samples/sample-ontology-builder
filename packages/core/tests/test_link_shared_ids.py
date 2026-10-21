@@ -378,3 +378,50 @@ def test_a_schema_table_named_alone_is_read_as_one_never_as_table_and_column():
     assert proposed("FK to Sales.Vendor") == []
     # Two dotted names read both ways: schema.table where no table.column is.
     assert proposed("FK to Purchasing.Vendor") == [("aw.purchasing_vendor", "vendor_id")]
+
+
+def test_a_comment_naming_a_column_its_table_lacks_proposes_a_peer_never_a_parent():
+    """A key the copy renamed (SalesTerritoryID as territory_id): no declaration, but the
+    child's column against the named table's column of its name, a peer measured on its
+    values. A table the name only ends (store_sales for Sales) is not named."""
+    from core.analysis.link_declared import commented_peers
+
+    def profile(table: str, *names: str) -> TableProfile:
+        return TableProfile(
+            database="aw",
+            table=table,
+            status="profiled",
+            columns=[
+                ColumnProfile(
+                    name=n, type="int", non_null=1, distinct=1, values_complete=True, values=[]
+                )
+                for n in names
+            ],
+        )
+
+    profiles = [
+        profile("sales_territory", "territory_id", "name"),
+        profile("store_sales", "store_id", "vendor_id"),
+        profile("customer", "customer_id", "territory_id", "vendor_id"),
+    ]
+
+    def tables(column: str, comment: str) -> list[Table]:
+        return [
+            Table(
+                database="aw",
+                name="customer",
+                columns=[Column(name=column, type="int", description=comment)],
+            )
+        ]
+
+    renamed = tables("territory_id", "Foreign key to SalesTerritory.SalesTerritoryID.")
+    assert commented_candidates(renamed, profiles) == []
+    assert [
+        (r.child_table, r.pairs[0].child, r.parent_table, r.pairs[0].parent)
+        for r in commented_peers(renamed, profiles)
+    ] == [("aw.customer", "territory_id", "aw.sales_territory", "territory_id")]
+    assert commented_peers(tables("vendor_id", "FK to Sales.Vendor"), profiles) == []
+    # Declared: no peer beside it.
+    declared = tables("territory_id", "Foreign key to SalesTerritory.TerritoryID.")
+    assert len(commented_candidates(declared, profiles)) == 1
+    assert commented_peers(declared, profiles) == []
