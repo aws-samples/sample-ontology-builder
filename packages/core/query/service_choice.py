@@ -18,6 +18,10 @@ answer from the tables its SQL read (service_gate):
   earlier in the conversation (`chosen`), or another table the answer read belongs to one
   service only and has no twin elsewhere (a campaign table only one service has).
 - An answer reading twins of several services on purpose is left as it asks.
+- A registry of every service's rows (every other service's twin joins it one to one,
+  all its rows found there: _hub) read for a question naming none is the "every service"
+  reading: answered, said (service.registry). It is never an option beside one service's
+  own table.
 - A question picking the service read is answered from it, nothing said.
 - Only a service whose twin holds every column the answer reads of the table (by name,
   label, concept binding, labelled values, or a last name part alike: _carries) can
@@ -449,6 +453,31 @@ def _able(
     return Service(service.name, service.words, tables) if tables else None
 
 
+# A registry holds the rows of another service's twin when this share of them or more
+# finds its row there (the join's measured coverage).
+REGISTRY_COVERAGE = 0.95
+
+
+def _hub(snapshot: KnowledgeSnapshot, service: Service, services: list[Service]) -> bool:
+    """Whether `service`'s twin is a registry of every service's rows: every other service
+    has a twin whose rows all find theirs in it (a 1:1 join from that twin, measured to
+    cover it)."""
+    others = [s for s in services if s is not service]
+    if not others:
+        return False
+    own = service.tables
+    covered = {
+        j.child_table
+        for j in snapshot.joins
+        if j.cardinality == "1:1"
+        and j.parent_table in own
+        and (j.coverage or 0) >= REGISTRY_COVERAGE
+    }
+    # A column naming services is no sign alone: an uploader's service or a device's
+    # registrations name them in one service's own table too.
+    return all(s.tables & covered for s in others)
+
+
 def _decide(
     snapshot: KnowledgeSnapshot,
     question: str,
@@ -492,6 +521,14 @@ def _decide(
                         concept=concept or note_names(snapshot)[table_id],
                     )
                 )
+        hubs = {s.name for s in services if _hub(snapshot, s, services)}
+        if mine.name in hubs and not picked:
+            # A registry of every service's rows read for a question naming none: the
+            # "every service" reading, said, never a choice.
+            said.append(note("service.registry", table=note_names(snapshot)[table_id]))
+            continue
+        # A registry is an answer, not an option beside one service's own table.
+        services = [s for s in services if s.name not in hubs or s is mine]
         if picked == [mine]:
             continue
         if picked:

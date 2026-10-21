@@ -455,6 +455,7 @@ COMPUTED_NOTES = frozenset(
         "table.chosen_before",
         "table.each",
         "service.each",
+        "service.registry",  # the registry it read, by its label
         "table.combined",
         "table.combined_days",
         "filter.value_unnamed",
