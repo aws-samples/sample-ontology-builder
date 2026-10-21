@@ -56,7 +56,7 @@ from core.knowledge.sql import row_rules
 from core.knowledge.steward import Check, MeasureInput, measure
 from core.query import linking
 from core.query.alike_tables import selected_scope
-from core.query.answer import Answer, answer
+from core.query.answer import Answer, answer, early_choice
 from core.query.choices import decision_key
 from core.query.direct import answer_directly
 from core.query.engines import DEFAULT_ENGINE, SpecEngine, spec_engine
@@ -815,7 +815,9 @@ class QuestionRunner(TermLearning, NewestData):
                 return _with_unmeasured(found, snapshot, newest)
             return _with_unmeasured(found, snapshot, measured() if measured else kept)
 
-        if not linking.needed(snapshot):
+        # A question back the knowledge alone decides is asked before any model call,
+        # the tables' linking too (answer.early_choice).
+        if not linking.needed(snapshot) or early_choice(snapshot, text, chosen) is not None:
             return unmeasured(asked(snapshot))
         # Past the target the prompt is the question's tables in full (linking.py): the
         # person's view is what is linked, so no table they may not see is named. A

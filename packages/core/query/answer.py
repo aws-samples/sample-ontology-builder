@@ -20,7 +20,7 @@ from core.knowledge.forms import asked_in
 from core.knowledge.identifiers import canonical_tables, on_source, physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.query import plan as plan_compiler
-from core.query.alike_tables import chosen_notes, family_choice, family_gate
+from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
 from core.query.code_set_choice import code_set_choice
 from core.query.context import ContextTooLarge, ModelBusy
 from core.query.default_filter import (
@@ -40,7 +40,7 @@ from core.query.execution_policy import policy
 from core.query.execution_trace import span
 from core.query.grounding import check as grounding_check
 from core.query.intent import IntentError
-from core.query.metric_choice import metric_choice
+from core.query.metric_choice import metric_asked, metric_choice
 from core.query.notes import Note, note, plain, texts
 from core.query.path import (
     Fallthrough,
@@ -1329,6 +1329,15 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
             ),
             refusal=_refusal(missing.code, {"term": missing.term}),
         )
+    if (asked := early_choice(snapshot, question, options.get("chosen") or ())) is not None:
+        said = grounded_options(asked, snapshot)
+        return Answer(
+            question=question,
+            knowledge_version=snapshot.version,
+            status="needs_clarification",
+            clarification=said,
+            message=said.question,
+        )
     given = _cascade(question, snapshot, **options)
     if given.status != "answered" or not given.sql:
         return given
@@ -1424,6 +1433,18 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     if added or notes != given.notes:
         return given.model_copy(update={"notes": [*notes, *added]})
     return given
+
+
+def early_choice(
+    snapshot: KnowledgeSnapshot, question: str, chosen: Sequence[str] = ()
+) -> Clarification | None:
+    """The question to ask back that the knowledge alone decides, before any spec is
+    written (no model call): a family named with none of its members (family_asked), a
+    word naming metrics apart said with nothing telling them apart (metric_asked). The
+    checks after the spec (_what_it_asks) stay, for what only a spec decides."""
+    if not policy().flow:
+        return None
+    return family_asked(snapshot, question, chosen) or metric_asked(snapshot, question)
 
 
 def _cascade(

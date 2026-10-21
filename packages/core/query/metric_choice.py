@@ -7,7 +7,9 @@ them and its question says the word, it is asked back with each as an option, as
 family's member (alike_tables.family_choice) or a code set (code_set_choice) is: never
 one picked silently. Not asked when the question tells them apart (it says a name only
 one of them has), asks several of them, or a person's term defines the word (an earlier
-answer to this very question becomes one, query/terms.term_from_option).
+answer to this very question becomes one, query/terms.term_from_option). Where the
+word names no figure outside them, whichever one a spec reads is one of them: asked
+before any spec is written (metric_asked, no model call).
 """
 
 from core.knowledge.labels import labelled, table_label
@@ -36,11 +38,47 @@ def metric_choice(
         if len(members) < 2 or len(read) != 1:
             continue
         [chosen] = read
-        others = set().union(*(names_of(m) for m in members if m.id != chosen.id))
-        if any(n in said for n in names_of(chosen) - others if len(n) > len(collision.word)):
+        if _told_apart(chosen, members, collision, said):
             continue  # the question says the name only it has
         return spec, _ask(snapshot, collision, members)
     return spec, None
+
+
+def _told_apart(
+    m: MetricKnowledge, members: list[MetricKnowledge], collision: NameCollision, said: str
+) -> bool:
+    """Whether the question (`said`, normalised) says a name only `m` of `members` has,
+    longer than the word they share."""
+    others = set().union(*(names_of(o) for o in members if o.id != m.id))
+    return any(n in said for n in names_of(m) - others if len(n) > len(collision.word))
+
+
+def metric_asked(snapshot: KnowledgeSnapshot, question: str) -> Clarification | None:
+    """Before any spec is written, the question metric_choice would ask back, where the
+    knowledge alone decides it: the question says one collision's word, which no term
+    defines and no valid metric outside the collision is named by (so whichever figure
+    of that word a spec reads is one of them), and no name only one of them has. None
+    otherwise, or when it says more than one such word (a spec decides then, and
+    metric_choice after it, as before)."""
+    if not snapshot.name_collisions or not question:
+        return None
+    said = _norm(question)
+    defined = {_norm(w) for t in snapshot.terms for w in [t.term, *t.synonyms] if w.strip()}
+    valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
+    found = []
+    for collision in snapshot.name_collisions:
+        if collision.word not in said or collision.word in defined:
+            continue
+        members = [valid[i] for i in collision.metrics if i in valid]
+        named = {m.id for m in valid.values() if collision.word in names_of(m)}
+        if len(members) < 2 or named - {m.id for m in members}:
+            continue
+        if any(_told_apart(m, members, collision, said) for m in members):
+            continue
+        found.append((collision, members))
+    if len(found) != 1:
+        return None
+    return _ask(snapshot, *found[0])
 
 
 def _word(collision: NameCollision, members: list[MetricKnowledge]) -> str:

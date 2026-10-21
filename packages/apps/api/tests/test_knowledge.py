@@ -280,6 +280,34 @@ def test_widening_keeps_the_first_attempt_time_and_clarifications_do_not_widen(
     assert len(picks) == 1
 
 
+def test_a_question_back_the_knowledge_decides_is_asked_before_the_tables_are_linked(
+    app, client, project_id, as_user, monkeypatch
+):
+    import application.questions.question_runner as running
+    from core.query import linking
+    from core.query.answer import Answer
+    from core.query.spec import Clarification
+
+    connect(client, project_id, as_user)
+    runner = app.state.question_runner
+    snapshot = runner.snapshot(project_id)
+    monkeypatch.setattr(linking, "needed", lambda _: True)
+    linked = []
+    monkeypatch.setattr(linking, "link", lambda *a, **k: linked.append(a) or None)
+    back = Clarification(kind="choice", term="t", question="어느 범위로 볼까요?")
+    monkeypatch.setattr(running, "early_choice", lambda *a: back)
+    asked = []
+
+    def answered(text, known, **kwargs):
+        asked.append(known._linked)
+        return Answer(question=text, status="needs_clarification", knowledge_version=1)
+
+    monkeypatch.setattr(running, "answer", answered)
+    assert runner.ask(project_id, "q", snapshot).status == "needs_clarification"
+    # No tables linked (no model call for them), the whole view given to the answer.
+    assert linked == [] and asked == [None]
+
+
 def test_a_linked_question_that_is_answered_reads_the_choices_made_before_it(
     app, client, project_id, as_user, model, source_queries, monkeypatch, scoped
 ):
