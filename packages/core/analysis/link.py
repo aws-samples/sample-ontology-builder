@@ -43,6 +43,7 @@ from core.analysis.link_declared import one_direction
 from core.analysis.link_dictionaries import (
     dictionary_sql,
     dictionary_tables,
+    fixed_values,
     group_of,
     is_reference,
     plain_keys_over_groups,
@@ -156,6 +157,9 @@ def discover(
         for p in profiles
     }
     ambiguous_domains: list[str] = []
+    # Each table's columns of one value alone: the group a child's codes are of, where
+    # its table names it (scoped_candidates).
+    fixed = fixed_values(profiles)
     keyed, partial = find_candidates(columns, looked_up)
     reference = {f"{p.database}.{p.table}" for p in profiles if is_reference(p)}
     own = row_numbers(columns)
@@ -185,6 +189,7 @@ def discover(
                 ambiguous_domains,
                 held,
                 defined_values=defined_values,
+                fixed=fixed,
             )
     lap("dictionary", dictionaries=len(dictionary_rows), relationships=len(relationships))
     # An importer can prove that a field refers to its parent record even when the
@@ -373,6 +378,7 @@ def discover(
                     columns,
                     markers,
                     defined_values=defined_values,
+                    fixed=fixed,
                 )
                 if group is not None:
                     rel.parent_conditions = [group]
@@ -404,6 +410,7 @@ def discover(
                     ambiguous_domains,
                     held,
                     defined_values=defined_values,
+                    fixed=fixed,
                 )
                 if (f"{r.child_table}.{r.pairs[0].child}", table_id) in failed
                 and {c.column for c in r.parent_conditions} <= split
