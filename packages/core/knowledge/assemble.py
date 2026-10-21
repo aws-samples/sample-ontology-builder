@@ -344,21 +344,27 @@ def assemble(
                     {c for c, _ in conditions},
                     keys_of.get(rel.parent_table, frozenset()),
                 )
-                code_domains[domain_id] = CodeDomain(
-                    id=domain_id,
-                    table=rel.parent_table,
-                    code_column=code_column,
-                    label_column=label,
-                    conditions=conditions,
-                    values=_domain_values(
-                        dictionary,
-                        dictionary_rows.get(rel.parent_table, []),
-                        code_column,
-                        label,
-                        conditions,
-                    ),
+                values = _domain_values(
+                    dictionary,
+                    dictionary_rows.get(rel.parent_table, []),
+                    code_column,
+                    label,
+                    conditions,
                 )
-            code_of[(rel.child_table, rel.pairs[0].child)] = domain_id
+                # A domain naming none of its codes, nor listing them, says nothing, and
+                # a column given one is read through it, not through its join (2026-10-21:
+                # purchase orders' vendor names came out blank).
+                if label or values:
+                    code_domains[domain_id] = CodeDomain(
+                        id=domain_id,
+                        table=rel.parent_table,
+                        code_column=code_column,
+                        label_column=label,
+                        conditions=conditions,
+                        values=values,
+                    )
+            if domain_id in code_domains:
+                code_of[(rel.child_table, rel.pairs[0].child)] = domain_id
 
     # The keys the other tables join to, each with the columns that join beside it (a
     # server code's game id): their names are measured on the table's own profile.

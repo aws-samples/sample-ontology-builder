@@ -8,7 +8,15 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 
-from core.analysis.link_columns import Column, DefinedValues, Markers, _key_like, no_value
+from core.analysis.link_columns import (
+    DATE_SHARE,
+    Column,
+    DefinedValues,
+    Markers,
+    _key_like,
+    dated_share,
+    no_value,
+)
 from core.analysis.link_dates import _day, date_key
 from core.analysis.link_relationships import (
     PARTIAL_CONTAINMENT,
@@ -77,15 +85,42 @@ def logs_its_day(table: TableProfile) -> bool:
     return False
 
 
+# A table of events (orders, stock movements) is no dictionary of codes however few its
+# rows: each row is stamped at its own moment. Read from its profile: EVENT_ROWS rows or
+# more, and a column of dates or times holding EVENT_MOMENTS distinct ones, a tenth of
+# the rows it was read in or more (a code list loaded at once, or edited now and then,
+# holds a few). 2026-10-21: a purchase order's lines, 6,000 rows, read as a dictionary
+# whose line 1 numbered the orders: a movement's quantity became an order's code.
+EVENT_ROWS = 1_000
+EVENT_MOMENTS = 100
+EVENT_MOMENT_SHARE = 0.1
+
+
+def _dated(column: ColumnProfile) -> bool:
+    kind = column.type.lower()
+    return kind.startswith(("date", "timestamp")) or dated_share(column) >= DATE_SHARE
+
+
+def records_events(table: TableProfile) -> bool:
+    """Whether the table's rows are events, each of its own moment (EVENT_ROWS)."""
+    if (table.partition_rows or 0) < EVENT_ROWS:
+        return False
+    return any(
+        _dated(c) and c.distinct >= max(EVENT_MOMENTS, EVENT_MOMENT_SHARE * c.non_null)
+        for c in table.columns
+    )
+
+
 def is_dictionary(table: TableProfile) -> bool:
     """Small enough to read whole for code groups: its newest partition, when it has
     dated partitions (a dimension reloaded every day is a dictionary too; a small log of
-    one day's events is not)."""
+    one day's events is not), and not a table of events (records_events)."""
     return (
         table.status in {"profiled", "partial"}
         and table.partition_rows is not None
         and 0 < table.partition_rows <= DICTIONARY_MAX_ROWS
         and not logs_its_day(table)
+        and not records_events(table)
     )
 
 
@@ -102,6 +137,30 @@ def short_numbers(values: Iterable[str]) -> bool:
     return all(
         v.lstrip("-").isdigit() and len(v.lstrip("-")) <= SHORT_NUMBER_DIGITS for v in values
     )
+
+
+def counts_quantities(values: Iterable[str]) -> bool:
+    """Numbers of varying width, some past SHORT_NUMBER_DIGITS (5, 40, 1200): amounts
+    or counts, or a sequence counted from 1, not codes, which a group writes at one
+    width (10001, 10002). A quantity's values held by a group of order numbers name
+    no order (2026-10-21)."""
+    digits = [v.lstrip("-") for v in values]
+    if not digits or not all(d.isdigit() for d in digits):
+        return False
+    widths = {len(d) for d in digits}
+    return len(widths) > 1 and max(widths) > SHORT_NUMBER_DIGITS
+
+
+def _own_keys(rows: list[list[str | None]], width: int) -> set[int]:
+    """The columns of a dictionary's rows that are its own key: no value repeats in the
+    whole table. A group of them is a part of the table's rows, not a list of codes
+    (vendor ids under an address type): a reference to such a key joins it plainly."""
+    keys = set()
+    for i in range(width):
+        values = [row[i] for row in rows if row[i] is not None]
+        if len(values) >= 2 and len(set(values)) == len(values):
+            keys.add(i)
+    return keys
 
 
 def dictionary_sql(table: TableProfile, where: str = "") -> str:
@@ -146,6 +205,8 @@ def group_of(
     if any(c not in by_name or not by_name[c].values for c in child_ids):
         return None
     children = [by_name[c] for c in child_ids]
+    if any(counts_quantities(child.values) for child in children):
+        return None
     partition_keys = set(dictionary.partition.last if dictionary.partition else {})
     found: list[tuple[tuple[float, int, int], Condition]] = []
     for i, column in enumerate(dictionary.columns):
@@ -248,7 +309,12 @@ def scoped_candidates(
         *single,
         *([partition_keys] if len(partition_keys) > 1 else []),
     ]
-    codes = [i for i, c in enumerate(dictionary.columns) if _key_like(c) and c.distinct > 1]
+    own_keys = _own_keys(rows, len(names))
+    codes = [
+        i
+        for i, c in enumerate(dictionary.columns)
+        if _key_like(c) and c.distinct > 1 and i not in own_keys
+    ]
 
     def preference(scope: tuple[int, ...]) -> tuple[int, int]:
         """Partition keys first, then identifier-like columns (ids over display names)."""
@@ -305,6 +371,8 @@ def scoped_candidates(
     for child in columns:
         if child.table_id == table_id or not child.complete or len(child.values) < 2:
             continue
+        if counts_quantities(child.values):
+            continue
         if (str(child), table_id) in joined:
             continue
         best = None
@@ -358,3 +426,25 @@ def scoped_candidates(
                 )
             )
     return found
+
+
+def plain_keys_over_groups(relationships: list[Relationship]) -> list[Relationship]:
+    """A column joined plainly to a key (N:1 or 1:1, no condition) is that key's reference:
+    a group of a dictionary also holding its values (vendor ids under one address type)
+    is a coincidence of the values, dropped. Run once the joins are confirmed, so that
+    a plain join left unconfirmed (a parent of few keys) keeps the group's."""
+    plain = {
+        (r.child_table, r.pairs[0].child)
+        for r in relationships
+        if r.status == "join"
+        and len(r.pairs) == 1
+        and not r.parent_conditions
+        and r.cardinality in ("N:1", "1:1")
+    }
+    return [
+        r
+        for r in relationships
+        if not (
+            r.parent_conditions and len(r.pairs) == 1 and (r.child_table, r.pairs[0].child) in plain
+        )
+    ]

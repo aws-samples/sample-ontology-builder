@@ -200,18 +200,19 @@ def test_exceptions_are_scoped_and_survive_sketch_filtering_but_null_never_does(
 def test_dictionary_scope_symbols_are_not_lost_during_grouping():
     values = ["A1", "B2", "C3", "D4"]
     child = profile("c", values)
-    dictionary = profile("p", [*values, "Z1", "Z2", "Z3", "Z4"])
+    # Z1 is a code of both groups: the code column is no key of the table on its own.
+    dictionary = profile("p", [*values, "Z1", "Z1", "Z2", "Z3", "Z4"])
     dictionary.columns.append(
         ColumnProfile(
             name="scope",
             type="string",
-            non_null=8,
+            non_null=9,
             distinct=2,
             values_complete=True,
-            values=[ValueCount(value="_", count=4), ValueCount(value="other", count=4)],
+            values=[ValueCount(value="_", count=5), ValueCount(value="other", count=4)],
         )
     )
-    rows = [[v, "_"] for v in values] + [[f"Z{i}", "other"] for i in range(1, 5)]
+    rows = [[v, "_"] for v in [*values, "Z1"]] + [[f"Z{i}", "other"] for i in range(1, 5)]
     codes = {"s.p": {"scope": frozenset({"_"})}}
     columns = candidate_columns([child, dictionary], defined_values=codes)
     assert group_of(relation(), dictionary, rows, columns) is None
