@@ -79,7 +79,12 @@ LINES = metric(
     DETAIL, "lines", "총 구매 금액", ["구매 금액 합계", "발주 금액"], "sum", "line_total"
 )
 TOTAL = metric(HEADER, "total", "총 결제 금액 합계", ["총 발주 금액"], "sum", "total_due")
-SUBTOTAL = metric(HEADER, "subtotal", "소계 합계", ["세전 구매액"], "sum", "sub_total")
+SUBTOTAL = metric(
+    HEADER, "subtotal", "소계 합계", ["세전 구매액", "상품 금액 합계"], "sum", "sub_total"
+)
+# Other columns of the header, summed the same way: no reading of "구매 금액".
+TAX = metric(HEADER, "tax", "세금 합계", ["세액 합계"], "sum", "tax_amt")
+FREIGHT = metric(HEADER, "freight", "운임 합계", ["배송비 합계"], "sum", "freight")
 
 
 # The values the catalog lists (as the profile reads them).
@@ -99,7 +104,7 @@ def knowledge() -> KnowledgeSnapshot:
             columns=[
                 ColumnKnowledge(
                     name=c,
-                    type="double" if c.endswith(("total", "due")) else "string",
+                    type="double" if c.endswith(("total", "due", "amt", "freight")) else "string",
                     values=VALUES.get(c, []),
                 )
                 for c in columns
@@ -129,6 +134,8 @@ def knowledge() -> KnowledgeSnapshot:
                 "status",
                 "sub_total",
                 "total_due",
+                "tax_amt",
+                "freight",
                 "order_date",
             ),
             table(DETAIL, "구매 주문 상세", "purchase_order_id", "line_total"),
@@ -153,7 +160,7 @@ def knowledge() -> KnowledgeSnapshot:
                 identifiers=[f"{HEADER}.purchase_order_id"],
             ),
         ],
-        metrics=[ACTIVE, PREFERRED, LINES, TOTAL, SUBTOTAL],
+        metrics=[ACTIVE, PREFERRED, LINES, TOTAL, SUBTOTAL, TAX, FREIGHT],
     )
 
 
@@ -194,7 +201,13 @@ STRUCTURES = {
 
 def on_the_data(_source: str, sql: str, _cap: int) -> QueryResult:
     """Every order's subtotal is its lines' sum; its total due is about 10% more."""
-    figure = {"sub_total": 1000.0, "line_total": 1000.0, "total_due": 1100.0}
+    figure = {
+        "sub_total": 1000.0,
+        "line_total": 1000.0,
+        "total_due": 1100.0,
+        "tax_amt": 80.0,
+        "freight": 20.0,
+    }
     found = [figure[c] for c in sorted((c for c in figure if c in sql), key=sql.find)]
     return QueryResult(["m0", "m1"], [[str(v) for v in found[:2]]], 0)
 
@@ -265,6 +278,8 @@ def test_cards_are_made_only_where_the_answers_differ():
     assert amount["metrics"] == [TOTAL.id]
     assert sorted(amount["equivalent"]) == sorted([LINES.id, SUBTOTAL.id])
     assert "1,000.00" in amount["reasons"][LINES.id]
+    # Tax and freight sums share the table and function, not the word: not compared.
+    assert {TAX.id, FREIGHT.id}.isdisjoint(amount["reasons"])
     [order] = cards["구매오더 금액"]
     assert sorted(order["metrics"]) == sorted([LINES.id, SUBTOTAL.id])
     assert order["equivalent"] == [TOTAL.id]

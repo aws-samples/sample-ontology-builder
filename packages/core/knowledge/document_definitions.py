@@ -120,6 +120,31 @@ def terms_named(
     return [t for t in snapshot.terms if w in {canon(x) for x in [t.term, *t.synonyms]}]
 
 
+def _tokens(m: MetricKnowledge) -> set[str]:
+    return {_compact(t) for name in [m.label, *m.synonyms] for t in name.split() if t.strip()}
+
+
+def head(snapshot: KnowledgeSnapshot, word: str) -> str:
+    """The word's head noun, as the metrics' names write words: its last word, or, for
+    a compound written as one (구매금액), its longest ending of two letters or more that
+    a metric's name holds as a word of its own ("금액"). "" when none does."""
+    parts = _norm(word).split()
+    last = _compact(parts[-1]) if parts else ""
+    words = set().union(*(_tokens(m) for m in snapshot.metrics)) if snapshot.metrics else set()
+    for start in range(len(last) - 1):
+        if last[start:] in words:
+            return last[start:]
+    return last if len(parts) > 1 else ""
+
+
+def shares_head(snapshot: KnowledgeSnapshot, word: str, metric: MetricKnowledge) -> bool:
+    """Whether a metric's name (its label or a synonym) holds the word's head as a word:
+    a reading of the same word ("총 결제 금액 합계" of 구매 금액), not just another column
+    of the same table ("세금 합계")."""
+    found = head(snapshot, word)
+    return bool(found) and found in _tokens(metric)
+
+
 def terms_against(snapshot: KnowledgeSnapshot | None, word: str, text: str) -> list[str]:
     """The person's terms of `word` that mean something else than `text`: a card of its
     own (a person's word stands until someone decides), never asked at a question (the
