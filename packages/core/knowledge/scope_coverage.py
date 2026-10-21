@@ -12,7 +12,8 @@ newest partition, when it is partitioned) whose key finds a parent row (under th
 join's parent conditions). One query per join, within what the publish's budget has
 left (read_budget.py); a join not measured keeps no figure for the scope, and is planned
 as before. The plan skips a chain through a join of 0 for the question's applied
-default when another chain reaches the table (query/plan/resolve_tables.join_path).
+default when another chain reaches the table, and refuses the question as the data's
+(data.join_unmet_scope) when none does (query/plan/resolve_tables.join_path).
 """
 
 import hashlib

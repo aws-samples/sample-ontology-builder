@@ -169,9 +169,12 @@ def test_a_chain_the_applied_scope_never_meets_is_skipped_when_another_reaches()
     assert with_scope_orphans(known, ["다른 말"]) is known
 
 
-def test_with_no_other_chain_the_orphan_one_is_followed_as_before():
+def test_with_no_other_chain_the_orphan_one_is_refused_as_the_data_s_not_followed():
     known = with_scope_orphans(snapshot(*VIA_TEAM, terms=[OURS]), [OURS.term])
-    assert ids(join_path(known, "d.member", "d.region")) == ids(VIA_TEAM)
+    with pytest.raises(PlanRefusal) as refused:
+        join_path(known, "d.member", "d.region")
+    assert refused.value.code == "data.join_unmet_scope"
+    assert refused.value.params["joins"] == VIA_TEAM[0].id
 
 
 def test_skipping_never_hides_an_ambiguity_among_the_chains_left():
