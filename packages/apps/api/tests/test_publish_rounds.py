@@ -452,3 +452,53 @@ def test_registration_still_left_in_the_last_round_is_deferred_and_the_run_succe
     assert len(app.state.knowledge.list(run.project_id)) == 1
     assert run.status == "succeeded" and run.knowledge_version == 1
     assert "publish.deferred" in caplog.text
+
+
+class Failing(Expansion):
+    """A registration whose store is unavailable for its first `times` calls."""
+
+    def __init__(self, times: int) -> None:
+        super().__init__()
+        self.times = times
+
+    def register_analysis(self, snapshot, run_id, source_id, remaining_s=lambda: math.inf):
+        self.calls.append(snapshot.version)
+        if len(self.calls) <= self.times:
+            raise ConnectionError("receipt store briefly unavailable")
+        return [], 0
+
+
+@pytest.mark.parametrize("times", [1, 99])
+def test_a_step_failing_after_the_version_is_tried_again_then_deferred_never_the_run_s_failure(
+    app, client, as_user, monkeypatch, caplog, times
+):
+    """Review e4e2c751a R9: a registration error after the version was written failed the
+    run, its knowledge_version 1 active. Once: the next round does it; always: the last
+    round defers it, said; the run succeeds either way."""
+    from application.analysis.deadlines import PUBLISH_ROUNDS
+
+    pipeline = app.state.analysis_starter._pipeline
+    expansion = Failing(times)
+    monkeypatch.setattr(pipeline, "expansion", expansion)
+    run = only_run(app, connected(client, as_user, f"failing-{times}"))
+    assert run.status == "succeeded" and run.knowledge_version == 1
+    assert len(app.state.knowledge.list(run.project_id)) == 1
+    assert "publish.step_failed" in caplog.text
+    assert len(expansion.calls) == (2 if times == 1 else PUBLISH_ROUNDS)
+    assert ("publish.deferred" in caplog.text) == (times > 1)
+
+
+def test_a_republish_changing_nothing_registers_the_version_stored_not_the_next_number(
+    app, client, as_user, monkeypatch
+):
+    """Review e4e2c751a R10: publishing the same knowledge again returns v1, but the steps
+    after it were handed the snapshot numbered v2, a version that does not exist."""
+    pipeline = app.state.analysis_starter._pipeline
+    expansion = Expansion()
+    monkeypatch.setattr(pipeline, "expansion", expansion)
+    run = only_run(app, connected(client, as_user, "again"))
+    assert expansion.calls == [1]
+    again = Pipeline.publish(pipeline, {"project_id": run.project_id, "run_id": run.id})
+    assert again["version"] == 1
+    assert [v.version for v in app.state.knowledge.list(run.project_id)] == [1]
+    assert expansion.calls == [1, 1]

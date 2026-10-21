@@ -1058,6 +1058,10 @@ class Pipeline:
         marker = measures.published
         assert marker is not None
         number = int(marker["version"])
+        if snapshot is not None and snapshot.version != number:
+            # A publish that changed nothing returns the version already stored: what
+            # follows is of that one, never of the number this round would have written.
+            snapshot = None
 
         def published() -> KnowledgeSnapshot:
             nonlocal snapshot
@@ -1103,7 +1107,23 @@ class Pipeline:
             if remaining_s() < self.AFTER_PUBLISH_RESERVE_S and not measures.last:
                 raise RoundPaused
             started = time.monotonic()
-            left = step() if remaining_s() >= self.AFTER_PUBLISH_RESERVE_S else -1
+            try:
+                left = step() if remaining_s() >= self.AFTER_PUBLISH_RESERVE_S else -1
+            except Exception as error:
+                # A step's failure (a store briefly unavailable) undoes nothing published:
+                # tried again by the next round, deferred and said in the last; never the
+                # run's failure.
+                log.warning(
+                    "publish.step_failed %s",
+                    json.dumps(
+                        {
+                            "run": run.id,
+                            "step": name,
+                            "error": f"{type(error).__name__}: {error}"[:300],
+                        }
+                    ),
+                )
+                left = -1
             said = {"run": run.id, "step": name, "s": round(time.monotonic() - started, 1)}
             if left and not measures.last:
                 log.info("publish.step %s", json.dumps({**said, "left": left}))

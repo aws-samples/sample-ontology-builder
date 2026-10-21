@@ -38,7 +38,7 @@ TIME_SPENT = "scope_coverage.over_time"
 # The scope held no row of the table's newest data: measured, no figure.
 EMPTY = "scope_coverage.empty"
 # What a read not measured this publish says when the figure published before is kept.
-CARRIED = "carried: the figure published before, the join unchanged"
+CARRIED = "carried: the figure published before, the join and its data unchanged"
 
 
 def scope_key(ref: TermRef) -> str:
@@ -191,7 +191,8 @@ def measure_scope_coverage(
             and read.outcome != EMPTY
             and old is not None
             and key in old.scope_coverage
-            and _same_join(old, join)
+            and previous is not None
+            and _same_basis(previous, old, snapshot, join, ref)
         ):
             share, read = old.scope_coverage[key], read.model_copy(update={"reason": CARRIED})
         reads.append(read)
@@ -202,6 +203,31 @@ def measure_scope_coverage(
         for j in snapshot.joins
     ]
     return snapshot.model_copy(update={"joins": joins}), reads
+
+
+def _same_basis(
+    previous: KnowledgeSnapshot,
+    old: JoinKnowledge,
+    snapshot: KnowledgeSnapshot,
+    join: JoinKnowledge,
+    ref: TermRef,
+) -> bool:
+    """Whether the figure published before is of the data this publish would measure: the
+    same join, its tables of the same source, and the same read of them (coverage_query:
+    their names, the newest partitions it counts, the scope's values). A figure of an
+    older partition, or of another source's table, says nothing of the data now: a 0 kept
+    so would refuse questions the current rows answer (data.join_unmet_scope)."""
+    if not _same_join(old, join):
+        return False
+    try:
+        tables = [
+            (previous.table(t), snapshot.table(t)) for t in (join.child_table, join.parent_table)
+        ]
+        if any(was.source_id != now.source_id for was, now in tables):
+            return False
+        return coverage_query(previous, old, ref) == coverage_query(snapshot, join, ref)
+    except StopIteration:  # a table the knowledge before did not hold
+        return False
 
 
 def _same_join(old: JoinKnowledge, new: JoinKnowledge) -> bool:
