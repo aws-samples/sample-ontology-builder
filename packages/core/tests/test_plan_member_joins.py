@@ -91,8 +91,8 @@ def test_approved_regional_parents_are_joined_before_the_results_are_combined(ma
     plan = compile_plan(known, question, today_is=date(2026, 9, 27))
     extra = ("real value",) if marker else ()
     rows = {
-        KR: [("20260729", date(2026, 7, 29), "shared-key", "OK", 10.0, "order-kr", *extra)],
-        JP: [("20260729", date(2026, 7, 29), "shared-key", "OK", 20.0, "order-jp", *extra)],
+        KR: [("20260729", date(2026, 7, 29), "shared-key", "OK", 10.0, "web", "order-kr", *extra)],
+        JP: [("20260729", date(2026, 7, 29), "shared-key", "OK", 20.0, "web", "order-jp", *extra)],
         "dw.users_kr": [("shared-key", "KR", date(2026, 1, 1), "a", "b")],
         "dw.users_jp": [("shared-key", "JP", date(2026, 1, 1), "a", "b")],
     }
@@ -226,8 +226,8 @@ def test_identical_shared_parent_exclusions_are_applied_to_every_member():
     )
     plan = compile_plan(known, spec(amount()), today_is=date(2026, 9, 27))
     rows = {
-        KR: [("20260729", date(2026, 7, 29), "external", "OK", 10.0)],
-        JP: [("20260729", date(2026, 7, 29), "internal", "OK", 1000.0)],
+        KR: [("20260729", date(2026, 7, 29), "external", "OK", 10.0, "web")],
+        JP: [("20260729", date(2026, 7, 29), "internal", "OK", 1000.0, "web")],
         "dw.users": [
             ("external", "external", date(2026, 1, 1)),
             ("internal", "internal", date(2026, 1, 1)),
@@ -310,8 +310,8 @@ def test_shared_private_parent_policies_still_filter_every_region(hide):
     plan = compile_plan(scoped, spec(amount()), today_is=date(2026, 9, 27))
     assert "users" not in plan.checked_sql and "country" not in plan.checked_sql
     rows = {
-        KR: [("20260729", date(2026, 7, 29), "external", "OK", 10.0)],
-        JP: [("20260729", date(2026, 7, 29), "internal", "OK", 1000.0)],
+        KR: [("20260729", date(2026, 7, 29), "external", "OK", 10.0, "web")],
+        JP: [("20260729", date(2026, 7, 29), "internal", "OK", 1000.0, "web")],
         "dw.users": [
             ("external", "external", date(2026, 1, 1)),
             ("internal", "internal", date(2026, 1, 1)),

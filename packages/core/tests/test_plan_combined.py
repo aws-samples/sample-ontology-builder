@@ -248,7 +248,7 @@ def test_the_union_reads_every_member_s_columns_in_the_table_s_order():
     union = _union(scan, kept)
     assert isinstance(union, exp.Union) and not union.args.get("distinct")
     sql = union.sql(dialect="trino")
-    columns = '"base_dt", "ordered_on", "user_id", "status", "amt"'
+    columns = '"base_dt", "ordered_on", "user_id", "status", "amt", "channel"'
     assert sql == (
         f'SELECT {columns} FROM "dw"."orders_kr" WHERE base_dt = \'1\' UNION ALL '
         f'SELECT {columns} FROM "dw"."orders_jp" WHERE base_dt = \'1\''

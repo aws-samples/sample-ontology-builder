@@ -43,12 +43,12 @@ def test_small_population_is_fully_measured_and_requires_source_contract_and_no_
     assert proof
     rows = {
         KR: [
-            ("20260701", date(2026, 7, 1), "k1", "OK", 1),
-            ("20260701", date(2026, 7, 1), "k2", "OK", 2),
+            ("20260701", date(2026, 7, 1), "k1", "OK", 1, "web"),
+            ("20260701", date(2026, 7, 1), "k2", "OK", 2, "web"),
         ],
         JP: [
-            ("20260701", date(2026, 7, 1), "j1", "OK", 1),
-            ("20260701", date(2026, 7, 1), "j2", "OK", 2),
+            ("20260701", date(2026, 7, 1), "j1", "OK", 1, "web"),
+            ("20260701", date(2026, 7, 1), "j2", "OK", 2, "web"),
         ],
     }
     with loaded(known, rows) as database:

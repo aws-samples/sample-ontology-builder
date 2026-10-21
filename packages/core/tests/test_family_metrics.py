@@ -7,6 +7,7 @@ from core.analysis.family_metrics import align_family_metrics
 from core.analysis.interpret import (
     ColumnMeaning,
     Concept,
+    Filter,
     InterpretationResult,
     Metric,
     TableInterpretation,
@@ -85,6 +86,7 @@ def test_a_familys_members_get_one_metric_set_and_one_time_column_each():
             "d.orders_b": interpreted("orders_b", metric("orders", time_column="updated_at")),
             "d.orders_c": interpreted("orders_c", metric("orders")),
         },
+        {},
     )
     for member in ("d.orders_a", "d.orders_b", "d.orders_c"):
         held = metrics_of(results, member)
@@ -106,6 +108,7 @@ def test_a_tie_takes_the_first_members_time_column():
             "d.orders_a": interpreted("orders_a", metric("orders", time_column="updated_at")),
             "d.orders_b": interpreted("orders_b", metric("orders")),
         },
+        {},
     )
     assert metrics_of(results, "d.orders_b")["orders"].time_column == "updated_at"
 
@@ -118,6 +121,7 @@ def test_one_definition_under_another_name_is_not_carried_twice():
             "d.orders_a": interpreted("orders_a", metric("orders")),
             "d.orders_b": interpreted("orders_b", metric("order_count")),
         },
+        {},
     )
     assert list(metrics_of(results, "d.orders_a")) == ["orders"]
     assert list(metrics_of(results, "d.orders_b")) == ["order_count"]
@@ -138,6 +142,7 @@ def test_a_ratio_is_carried_only_with_its_denominator():
             ),
             "d.orders_b": interpreted("orders_b", metric("orders")),
         },
+        {},
     )
     assert set(metrics_of(results, "d.orders_b")) == {"orders", "revenue"}
 
@@ -154,4 +159,134 @@ def test_tables_of_no_family_or_another_role_are_as_they_were():
         "d.other": interpreted("other", metric("orders", time_column="updated_at")),
         "d.failed": InterpretationResult(database="d", table="failed", status="failed"),
     }
-    assert align_family_metrics(tables, given) == given
+    assert align_family_metrics(tables, given, {}) == given
+
+
+def profile(name, **values):
+    from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
+
+    return TableProfile(
+        database="d",
+        table=name,
+        status="profiled",
+        columns=[
+            ColumnProfile(
+                name=column,
+                type="string",
+                non_null=len(held),
+                distinct=len(held),
+                values_complete=True,
+                values=[ValueCount(value=v, count=1) for v in held],
+            )
+            for column, held in values.items()
+        ],
+    )
+
+
+def test_a_metric_of_conditions_is_carried_only_where_the_member_holds_its_values():
+    tables = catalog(table("orders_a"), table("orders_b"), table("orders_c"))
+    paid = metric("paid_orders", filters=[Filter(column="attr_0", op="=", value="paid")])
+    ranged = metric("big_orders", filters=[Filter(column="amount", op=">", value="100")])
+    results = align_family_metrics(
+        tables,
+        {
+            "d.orders_a": interpreted("orders_a", metric("orders"), paid, ranged),
+            "d.orders_b": interpreted("orders_b", metric("orders")),
+            "d.orders_c": interpreted("orders_c", metric("orders")),
+        },
+        {
+            "d.orders_a": profile("orders_a", attr_0=["paid"]),
+            "d.orders_b": profile("orders_b", attr_0=["paid", "refunded"]),
+            "d.orders_c": profile("orders_c", attr_0=["refunded"]),
+        },
+    )
+    assert "paid_orders" in metrics_of(results, "d.orders_b")
+    # Not a value of its own: another member's slice.
+    assert "paid_orders" not in metrics_of(results, "d.orders_c")
+    # A range no member's values confirm is not carried.
+    assert "big_orders" not in metrics_of(results, "d.orders_b")
+    # The source's described codes count as its own values.
+    described = Table(
+        database="d",
+        name="orders_c",
+        columns=[
+            TEMPLATE[0],
+            *TEMPLATE[1:4],
+            Column(name="attr_0", type="string", description="paid: 결제 완료, refunded: 환불"),
+            *TEMPLATE[5:],
+        ],
+    )
+    again = align_family_metrics(
+        catalog(table("orders_a"), described),
+        {
+            "d.orders_a": interpreted("orders_a", metric("orders"), paid),
+            "d.orders_c": interpreted("orders_c", metric("orders")),
+        },
+        {"d.orders_c": profile("orders_c", attr_0=["refunded"])},
+    )
+    assert "paid_orders" in metrics_of(again, "d.orders_c")
+
+
+def array_child(i):
+    """A flattened document's array child: its structural keys, one `value` column and
+    the partition keys, each holding its own code."""
+    return Table(
+        database="d",
+        name=f"devices_part{i}",
+        columns=[
+            Column(name="_record_id", type="string"),
+            Column(name="_parent_id", type="string"),
+            Column(name="_index", type="bigint"),
+            Column(name="value", type="string"),
+        ],
+        partition_keys=[
+            Column(name="region", type="string"),
+            Column(name="dt", type="string"),
+            Column(name="hour", type="string"),
+        ],
+    )
+
+
+def test_array_children_of_one_shape_are_no_family_and_get_no_metric_of_another():
+    children = [array_child(i) for i in range(20)]
+    given = {
+        f"d.{t.name}": interpreted(
+            t.name,
+            metric(
+                f"code_{i}_parents",
+                target="_parent_id",
+                time_column=None,
+                filters=[Filter(column="value", op="=", value=f"code_{i}")],
+            ),
+            metric("parents", target="_parent_id", time_column=None)
+            if i % 2
+            else metric("rows", aggregation="count", target=None, time_column=None),
+            role="dimension",
+        )
+        for i, t in enumerate(children)
+    }
+    profiles = {f"d.{t.name}": profile(t.name, value=[f"code_{i}"]) for i, t in enumerate(children)}
+    assert align_family_metrics(catalog(*children), given, profiles) == given
+
+
+def test_partition_keys_and_structural_columns_make_no_family_but_a_template_does():
+    from core.knowledge.labels import table_families
+    from core.knowledge.model import ColumnKnowledge, TableKnowledge
+
+    def known(name, columns, partitions=("region", "dt", "hour")):
+        return TableKnowledge(
+            id=f"d.{name}",
+            source_id="s",
+            database="d",
+            name=name,
+            columns=[
+                *(ColumnKnowledge(name=c, type="string") for c in columns),
+                *(ColumnKnowledge(name=p, type="string", partition_key=True) for p in partitions),
+            ],
+        )
+
+    shape = ["_record_id", "_parent_id", "_index", "value"]
+    assert table_families([known("a_tags", shape), known("b_tags", shape)]) == []
+    wide = [f"field_{i}" for i in range(12)]
+    family = table_families([known("x_eu", wide), known("x_us", wide), known("y", shape)])
+    assert [[t.id for t in f] for f in family] == [["d.x_eu", "d.x_us"]]

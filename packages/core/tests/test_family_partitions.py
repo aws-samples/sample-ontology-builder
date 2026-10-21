@@ -52,6 +52,8 @@ def orders(name: str, source_id: str = "s", **extra) -> object:
             column("user_id", "string", "identifier"),
             column("status", "string", "code", excludes_rows_when="CANCEL"),
             column("amt", "double", "measure"),
+            # Five of its own: a partition key is no template's column (labels._shape).
+            column("channel", "string", "dimension"),
         ],
         **{
             "temporal_partition_keys": ["base_dt"],
@@ -95,15 +97,15 @@ def knowing(kr=None, jp=None, joins=None, partitioned=(MEASURED,), terms=()) -> 
 
 ROWS = {
     KR: [
-        ("20260701", date(2026, 7, 1), "k1", "OK", 10.0),
-        ("20260702", date(2026, 7, 2), "k2", "OK", 5.0),
-        ("20260702", date(2026, 7, 2), "k1", "CANCEL", 100.0),
-        ("20260729", date(2026, 7, 29), "k2", None, 1.0),
+        ("20260701", date(2026, 7, 1), "k1", "OK", 10.0, "web"),
+        ("20260702", date(2026, 7, 2), "k2", "OK", 5.0, "web"),
+        ("20260702", date(2026, 7, 2), "k1", "CANCEL", 100.0, "web"),
+        ("20260729", date(2026, 7, 29), "k2", None, 1.0, "web"),
     ],
     JP: [
-        ("20260701", date(2026, 7, 1), "j1", "OK", 20.0),
-        ("20260729", date(2026, 7, 29), "j2", "OK", 2.0),
-        ("20260630", date(2026, 6, 30), "j1", "OK", 40.0),
+        ("20260701", date(2026, 7, 1), "j1", "OK", 20.0, "web"),
+        ("20260729", date(2026, 7, 29), "j2", "OK", 2.0, "web"),
+        ("20260630", date(2026, 6, 30), "j1", "OK", 40.0, "web"),
     ],
     "dw.users": [
         (u, c, date(2026, 6, 1))
@@ -479,7 +481,7 @@ def test_the_overlap_is_one_query_counting_each_member_s_keys_and_those_two_shar
     assert sql is not None and sql.count("WITH k AS") == 1 and 'count_if("n" > 1)' in sql
     # Each member on its newest partition, read once.
     assert sql.count("\"base_dt\" = '20260729'") == 2
-    rows = {**ROWS, KR: [*ROWS[KR], ("20260729", date(2026, 7, 29), "j2", "OK", 1.0)]}
+    rows = {**ROWS, KR: [*ROWS[KR], ("20260729", date(2026, 7, 29), "j2", "OK", 1.0, "web")]}
     _upper(monkeypatch, 1_000)
     [read] = measure_partitions(known, _ran_on(known, rows), 10_000, "r2")
     assert read.outcome == "measured" and read.measured is not None
