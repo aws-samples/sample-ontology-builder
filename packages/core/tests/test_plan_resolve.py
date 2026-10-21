@@ -539,3 +539,24 @@ def test_rows_elsewhere_of_two_subjects_equally_near_name_both_and_one_named_is_
     [kept] = bound(named, known).rows_in
     assert kept.subject.id == "t.players"
     assert [c.name for c in kept.mine] == [c.name for c in kept.theirs] == ["player_id"]
+
+
+def test_a_sentinel_newest_partition_covers_no_day_past_today():
+    """A 9999-12-31 partition (a common sentinel) is not data through 9999: the coverage
+    a period is said against stops at today (review 2026-10-22, F30)."""
+    sentinel = SHOP.model_copy(
+        update={
+            "tables": [
+                t.model_copy(update={"latest_partition": {"base_dt": "99991231"}})
+                if t.id == "dw.orders"
+                else t
+                for t in SHOP.tables
+            ]
+        }
+    )
+    spec = PlanSpec(
+        answerable=True,
+        measures=[Measure(metric="dw.orders.ordered", label="주문액")],
+        period=RelativePeriod(relative="last_month"),
+    )
+    assert bound(spec, sentinel).period.covered_until == T

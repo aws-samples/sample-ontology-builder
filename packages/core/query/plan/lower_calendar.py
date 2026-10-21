@@ -39,6 +39,9 @@ _STEPS = {
 # (INVALID_FUNCTION_ARGUMENT: result of sequence function must not have more than 10000
 # entries; 2026-10-20, five definition pairs of tables whose rows' dates span decades).
 SEQUENCE_MOST = 10_000
+# The most runs written out between days known when compiled; past it they are counted by
+# the query as between days the rows say (a calendar of centuries of days).
+RUNS_WRITTEN = 50
 
 
 def _sequence(spine: TimeSpine, low: exp.Expr, high: exp.Expr) -> exp.Expr:
@@ -48,10 +51,17 @@ def _sequence(spine: TimeSpine, low: exp.Expr, high: exp.Expr) -> exp.Expr:
     by the query (a sequence of runs, each its own sequence, flattened)."""
     step = _STEPS[spine.grain]
     lo, hi = _known_day(low), _known_day(high)
-    if lo is not None and hi is not None:
-        starts = [lo]
-        while (after := _after(starts[-1], spine.grain, SEQUENCE_MOST)) <= hi:
-            starts.append(after)
+    starts = [lo] if lo is not None and hi is not None else []
+    while starts and len(starts) <= RUNS_WRITTEN:
+        # None past the last day a date holds: a calendar ending on a 9999-12-31 sentinel
+        # starts no run after it (held at date.max, the run after never passed it and the
+        # loop never ended; review 2026-10-22, F30).
+        after = _shifted(starts[-1], spine.grain, SEQUENCE_MOST)
+        if after is None or hi is None or after > hi:
+            break
+        starts.append(after)
+    if starts and len(starts) <= RUNS_WRITTEN:
+        assert hi is not None
         runs = [
             fragment(
                 f"sequence(:lo, :hi, {step})",
@@ -78,10 +88,15 @@ def _sequence(spine: TimeSpine, low: exp.Expr, high: exp.Expr) -> exp.Expr:
 
 def _after(day: date, grain: str, n: int) -> date:
     """The bucket `n` after `day`'s, held at the last day a date holds."""
+    return _shifted(day, grain, n) or date.max
+
+
+def _shifted(day: date, grain: str, n: int) -> date | None:
+    """The bucket `n` after `day`'s; None past the last day a date holds."""
     try:
         return shifted_bucket(day, grain, n)
     except OverflowError, ValueError:
-        return date.max
+        return None
 
 
 def _known_day(node: exp.Expr) -> date | None:
