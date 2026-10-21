@@ -59,6 +59,7 @@ from core.analysis.athena import (
     every_row,
     retrying,
 )
+from core.analysis.family_metrics import align_family_metrics
 from core.analysis.interpret import (
     InterpretationResult,
     holds_time,
@@ -654,6 +655,10 @@ class Pipeline:
             )
             for i in ids
         }
+        # The members of a family (one template's tables, a region's each), interpreted
+        # one call apiece, under one metric contract: every member's metrics where its
+        # columns hold them, one time column per metric (family_metrics.py).
+        interpretations = align_family_metrics(catalog, interpretations)
         with report.phase("assemble", "version"):
             fresh = assemble(
                 project_id=run.project_id,
