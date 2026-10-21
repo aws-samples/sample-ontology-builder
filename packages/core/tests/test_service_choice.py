@@ -254,3 +254,121 @@ def test_the_gate_reads_tables_alone():
         None,
         None,
     )
+
+
+def _with(*more: TableKnowledge) -> KnowledgeSnapshot:
+    """The three services and more, each a service of its own holding devices."""
+    known = knowing()
+    [device] = known.concepts
+    bound = [ConceptBinding(table=t.id, columns=["id"], identity=True) for t in more]
+    return known.model_copy(
+        update={
+            "tables": [*known.tables, *more],
+            "concepts": [device.model_copy(update={"bindings": [*device.bindings, *bound]})],
+            "terms": [*known.terms, *(service(t.name.split("_")[0], t.id) for t in more)],
+        }
+    )
+
+
+def _bare(name: str, *cols: ColumnKnowledge) -> TableKnowledge:
+    """A service's device list without a patch date unless given."""
+    return devices(name, 4).model_copy(
+        update={
+            "columns": [
+                ColumnKnowledge(name="id", type="string", role="identifier"),
+                *cols,
+                ColumnKnowledge(name=f"{name}_x", type="string", role="other"),
+            ]
+        }
+    )
+
+
+def test_only_services_holding_the_columns_read_are_options():
+    labelled = ColumnKnowledge(name="spl", type="date", role="attribute", label="패치 일자")
+    known = _with(_bare("delta"), _bare("echo", labelled))
+    # The read table's patch column is labelled like echo's (other name, same label).
+    bravo = known.table("dw.bravo_devices")
+    marked = bravo.model_copy(
+        update={
+            "columns": [
+                c.model_copy(update={"label": "패치 일자"}) if c.name == "patch_date" else c
+                for c in bravo.columns
+            ]
+        }
+    )
+    known = known.model_copy(
+        update={"tables": [marked if t.id == bravo.id else t for t in known.tables]}
+    )
+    _, asked, _ = service_choice(known, counting("bravo", patched_before=OLD), "패치 이전 단말 수")
+    assert asked is not None
+    assert [o.label for o in asked.options] == ["Bravo", "Alpha", "Charlie", "Echo"]  # no Delta
+    # A plain count reads no column of it: every service can answer it.
+    _, _, said = service_choice(known, counting("bravo"), "단말 수")
+    assert said is not None and said.code == "service.each"
+    # A service the question names is a button even without the data.
+    _, named, _ = service_choice(
+        known, counting("bravo", patched_before=OLD), "Delta와 Alpha 패치 이전"
+    )
+    assert named is not None and [o.label for o in named.options] == ["Alpha", "Delta"]
+
+
+def test_one_service_alone_holding_the_data_is_answered_and_says_the_others_lack_it():
+    known = _with(_bare("delta"))
+    lone = known.model_copy(
+        update={
+            "tables": [
+                _bare(t.name.split("_")[0])
+                if t.name.endswith("_devices") and t.name != "bravo_devices"
+                else t
+                for t in known.tables
+            ]
+        }
+    )
+    spec, asked, said = service_choice(
+        lone, counting("bravo", patched_before=OLD), "패치 이전 단말"
+    )
+    assert asked is None and spec == counting("bravo", patched_before=OLD)
+    assert said is not None and said.code == "service.only"
+    assert said.params["others"] == "Alpha, Charlie, Delta"
+    sql = 'SELECT count(*) AS "n" FROM "dw"."bravo_devices" WHERE patch_date < DATE \'2024-01-01\''
+    found = _later(sql, "패치 이전 단말", lone)
+    assert found.status == "answered" and "service.only" in {n.code for n in found.notes}
+
+
+def test_more_than_four_services_are_all_offered():
+    known = _with(
+        *(
+            _bare(n, ColumnKnowledge(name="patch_date", type="date", role="attribute"))
+            for n in ("delta", "echo", "foxtrot")
+        )
+    )
+    sql = 'SELECT count(*) AS "n" FROM "dw"."bravo_devices" WHERE patch_date < DATE \'2024-01-01\''
+    asked = _later(sql, "패치 이전 단말 수", known)
+    assert asked.status == "needs_clarification"
+    labels = [o.label for o in asked.clarification.options]
+    assert labels == ["Bravo", "Alpha", "Charlie", "Delta", "Echo", "Foxtrot"]
+    spec_asked = answer(
+        "패치 이전 단말 수", known,
+        client=FakeModel(counting("bravo", patched_before=OLD).model_dump(mode="json")),
+        model_id="m", run_sql=lambda *a: QueryResult(["m0"], [["1"]], 0), today=date(2026, 7, 30),
+    )  # fmt: skip
+    assert len(spec_asked.clarification.options) == 6
+
+
+def test_a_field_another_schema_names_another_way_is_the_same_by_its_name_s_stem():
+    from core.query.service_choice import _carries
+
+    def holding(name: str, *cols: ColumnKnowledge) -> TableKnowledge:
+        return _bare(name, *cols)
+
+    level = ColumnKnowledge(name="deviceinfo_securitypatchlevel", type="date", role="attribute")
+    known = _with(
+        holding("delta", level),
+        holding("echo", level.model_copy(update={"name": "devinfo_securitypatchdate"})),
+        holding("foxtrot", level.model_copy(update={"name": "devinfo_secure", "type": "date"})),
+        holding("golf", level.model_copy(update={"name": "x_securitypatchdate", "type": "string"})),
+    )
+    col = "deviceinfo_securitypatchlevel"
+    assert _carries(known, "dw.delta_devices", col, "dw.echo_devices")
+    assert not _carries(known, "dw.delta_devices", col, "dw.foxtrot_devices")  # too short
+    assert not _carries(known, "dw.delta_devices", col, "dw.golf_devices")  # another type

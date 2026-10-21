@@ -27,12 +27,14 @@ def ground(refs: list[TermRef], snapshot: KnowledgeSnapshot) -> list[TermRef]:
     return kept
 
 
-def grounded_options(clarification: Clarification, snapshot: KnowledgeSnapshot) -> Clarification:
+def grounded_options(
+    clarification: Clarification, snapshot: KnowledgeSnapshot, limit: int = 4
+) -> Clarification:
     options = [
         option.model_copy(update={"refers": ground(option.refers, snapshot)})
         for option in clarification.options
     ]
-    return clarification.model_copy(update={"options": options[:4]})
+    return clarification.model_copy(update={"options": options[:limit]})
 
 
 def term_from_assumption(

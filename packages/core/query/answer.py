@@ -82,7 +82,12 @@ from core.query.scan_estimate import (
     fits,
     read_estimate,
 )
-from core.query.service_choice import person_words, service_choice, service_gate
+from core.query.service_choice import (
+    SERVICE_OPTIONS,
+    person_words,
+    service_choice,
+    service_gate,
+)
 from core.query.settle import SenseReading, by_sense, settle
 from core.query.shown_reason import shown_clarification, shown_reason
 from core.query.sparql import CONSTRUCT_MISSING, construct_refusal
@@ -902,7 +907,7 @@ def _service_asks(
     result.spec = spec
     if asking is None:
         return spec, None, said
-    options = grounded_options(asking, snapshot)
+    options = grounded_options(asking, snapshot, SERVICE_OPTIONS)
     asked = result.model_copy(
         update={
             "status": "needs_clarification",
@@ -1481,9 +1486,16 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
     if asked is None and (said is None or said.code != "table.partition_part"):
         # One service's table of several the question did not pick, whichever path read it
         # (service_choice.service_gate); an agent's own pick of one is said.
-        asked, assumed = service_gate(snapshot, question, tables, used, chosen, person_words())
+        read_columns: dict[str, set[str]] = {}
+        # The conditions its SQL keeps rows by: the columns a service must hold to answer.
+        held = given.read or answer_read(snapshot, given.sql, None)
+        for found in held.filters if held else []:
+            read_columns.setdefault(found.table, set()).add(found.column)
+        asked, assumed = service_gate(
+            snapshot, question, tables, used, chosen, person_words(), read_columns
+        )
         if asked is not None:
-            asked = grounded_options(asked, snapshot)
+            asked = grounded_options(asked, snapshot, SERVICE_OPTIONS)
             unpicked = Fallthrough(
                 engine=given.engine,
                 kind="service.unpicked",
