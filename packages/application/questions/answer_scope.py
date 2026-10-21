@@ -502,6 +502,8 @@ SAID_NOTES = frozenset(
         "metric.read_as",  # the senses of namesake metrics it did not count
         "measure.namesake_period",  # a namesake metric it did not count
         "measure.covering_period",  # the namesake whose data does not cover the period
+        "measure.history_period",  # the current state not read for a past period
+        "measure.last_activity_past",  # a past period read from the last activity
         "over.table_ignored",  # a table written and not read
         # Refusals, before any SQL ran: what the path would have read.
         "metric.sense_missing",

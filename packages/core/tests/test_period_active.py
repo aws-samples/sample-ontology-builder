@@ -253,3 +253,110 @@ def test_only_a_last_activity_count_of_the_same_entities_replaces_it():
 
     some = CONNECTED.model_copy(update={"filters": [Filter(column="gadget_id", op="=", value="x")]})
     assert by_sense(known(some, ACTIVE), asked(JULY)).spec.measures[0].metric == CONNECTED.id
+
+
+# What a table's rows are in time (analysis/time_character.py), and a past period read
+# from a history rather than the current state (query/settle.py _history).
+def test_a_tables_time_character_is_read_from_role_grain_partitions_and_uniqueness():
+    from core.analysis.time_character import time_character
+
+    def character(result, table_=GADGETS, keys=None):
+        return time_character(result.interpretation, table_, PROFILE, keys)
+
+    # One row per entity, unique in the profile, with its last activity: the current state.
+    assert character(interpreted()) == "current_state"
+    # An event table is one row per occurrence, partitioned or not.
+    assert character(interpreted(role="event")) == "event"
+    assert character(interpreted(role="event"), keys=["dt"]) == "event"
+    # One row per entity within each dated partition, or a snapshot by the model: periodic.
+    assert character(interpreted(), keys=["dt"]) == "periodic"
+    assert character(interpreted(grain=("gadget_id", "dt"), role="snapshot"), keys=["dt"]) == (
+        "periodic"
+    )
+    # A grain of an entity and a time: an occurrence then, a state when said to be one.
+    assert character(interpreted(grain=("gadget_id", "created_at"))) == "event"
+    assert character(interpreted(grain=("gadget_id", "created_at"), role="snapshot")) == (
+        "periodic"
+    )
+    # A grain not unique, a dictionary, no interpretation: not decided.
+    assert character(interpreted(grain=("color",))) is None
+    assert character(interpreted(role="dictionary")) is None
+    assert time_character(None, GADGETS, PROFILE) is None
+
+
+def test_the_time_character_is_stored_only_when_decided():
+    stored = ENTITY.model_copy(update={"time_character": "current_state"})
+    assert stored.model_dump()["time_character"] == "current_state"
+    assert "time_character" not in ENTITY.model_dump()
+
+
+# The log kept from June: it covers July. The gadget table's state read on 2026-10-20.
+HISTORY = LOG.model_copy(
+    update={"earliest_partition": {"dt": "2026-06-01"}, "time_character": "event"}
+)
+CURRENT = ENTITY.model_copy(update={"time_character": "current_state", "newest_date": "2026-10-20"})
+
+
+def asked_active(period):
+    return QuerySpec(
+        answerable=True,
+        measures=[Measure(metric=ACTIVE.id, label="활성 기기 수")],
+        period=period,
+    )
+
+
+def read(tables, period, *metrics):
+    known = snapshot(
+        tables,
+        joins=[join("d.connection", "d.gadget", ("gadget_id", "gadget_id"))],
+        metrics=list(metrics),
+    )
+    return by_sense(known, asked_active(period))
+
+
+def test_a_past_period_of_the_last_activity_is_read_from_a_history_covering_it():
+    reading = read([HISTORY, CURRENT], JULY, CONNECTED, ACTIVE)
+    assert reading.spec.measures[0].metric == CONNECTED.id
+    assert [n.code for n in reading.notes] == ["measure.history_period"]
+
+
+def test_a_period_reaching_the_current_state_keeps_the_last_activity_silently():
+    current = Period(start=date(2026, 10, 1), end=date(2026, 10, 31))
+    reading = read([HISTORY, CURRENT], current, CONNECTED, ACTIVE)
+    assert reading.spec.measures[0].metric == ACTIVE.id
+    assert reading.notes == ()
+
+
+def test_a_past_period_no_history_covers_says_the_last_activity_undercounts():
+    # The log starts after July: nothing kept of July but the last activity.
+    reading = read([LOG, CURRENT], JULY, CONNECTED, ACTIVE)
+    assert reading.spec.measures[0].metric == ACTIVE.id
+    [said] = reading.notes
+    assert said.code == "measure.last_activity_past" and said.params["as_of"] == "2026-10-20"
+    # No history at all: the same.
+    alone = read([CURRENT], JULY, ACTIVE)
+    assert [n.code for n in alone.notes] == ["measure.last_activity_past"]
+    # A log's figure read for a period it does not reach, by the last activity: both said.
+    known = snapshot(
+        [LOG, CURRENT],
+        joins=[join("d.connection", "d.gadget", ("gadget_id", "gadget_id"))],
+        metrics=[CONNECTED, ACTIVE],
+    )
+    covering = by_sense(known, asked(JULY))
+    assert covering.spec.measures[0].metric == ACTIVE.id
+    assert [n.code for n in covering.notes] == [
+        "measure.covering_period",
+        "measure.last_activity_past",
+    ]
+
+
+def test_only_a_current_state_tables_last_activity_is_doubted():
+    # A periodic observation keeps each day's rows: its last activity is that day's.
+    periodic = CURRENT.model_copy(update={"time_character": "periodic"})
+    reading = read([HISTORY, periodic], JULY, CONNECTED, ACTIVE)
+    assert reading.spec.measures[0].metric == ACTIVE.id
+    assert reading.notes == ()
+    # A history that is not an event log is not read for it.
+    unlogged = HISTORY.model_copy(update={"time_character": "periodic"})
+    reading = read([unlogged, CURRENT], JULY, CONNECTED, ACTIVE)
+    assert [n.code for n in reading.notes] == ["measure.last_activity_past"]

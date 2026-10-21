@@ -11,6 +11,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, model_validator
 
 from core.analysis.interpret import Aggregation, ColumnRole, Filter, TableRole
+from core.analysis.time_character import TimeCharacter
 from core.knowledge.identifiers import IdentifierFormat
 from core.knowledge.reference_reviews import ReferenceCase, ReferenceReview
 from core.query.join_contract import JoinVerification
@@ -279,6 +280,10 @@ class TableKnowledge(Persisted):
     role: TableRole = "other"
     grain: str = ""
     grain_columns: list[str] = []
+    # What its rows are in time (analysis/time_character.py): one per occurrence (event),
+    # one per entity with its latest values (current_state), a snapshot per date
+    # (periodic). None: not decided (knowledge from before 2026-10-21, or not one of them).
+    time_character: TimeCharacter | None = Field(default=None, exclude_if=lambda v: v is None)
     # Pinned in queries unless a question names a period: the newest value.
     temporal_partition_keys: list[str] = []
     latest_partition: dict[str, str] = {}

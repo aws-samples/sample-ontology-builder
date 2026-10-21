@@ -74,6 +74,10 @@ export default {
     lacks: '{{measure}}: {{other}}に{{later}}行がない対象だけを数えました。',
   },
   measure: {
+    history_period:
+      '{{metric}}：最終活動時刻のみの現在の状態では過去の期間を数えきれないため、同じ対象の活動履歴を持つ{{other}}で読みました。',
+    last_activity_past:
+      '{{metric}}：現在の状態の最終活動時刻（{{as_of}}時点）で数えました。期間中に活動しその後も活動した対象は含まれないため、実際より少ない可能性があります（期間を含む活動履歴がありません）。',
     covering_period:
       '{{metric}}：この指標のデータが期間をすべて含まないため（{{first}}から）、同じ対象を最終活動時刻で数える{{other}}で読みました。',
     namesake_period:

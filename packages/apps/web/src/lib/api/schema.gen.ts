@@ -11312,6 +11312,8 @@ export interface components {
              * @default []
              */
             grain_columns: string[];
+            /** Time Character */
+            time_character?: ("event" | "current_state" | "periodic") | null;
             /**
              * Temporal Partition Keys
              * @default []

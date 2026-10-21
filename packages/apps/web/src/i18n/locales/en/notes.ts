@@ -74,6 +74,10 @@ export default {
     lacks: '{{measure}}: counted only subjects without rows in {{other}}{{later}}.',
   },
   measure: {
+    history_period:
+      '{{metric}}: the current state keeps only the last activity and cannot count a past period, so {{other}}, the activity history of the same subjects, was read.',
+    last_activity_past:
+      '{{metric}}: counted by the last activity of the current state (as of {{as_of}}). Subjects active in the period and again since are left out, so the count may be low (no activity history covers the period).',
     covering_period:
       '{{metric}}: its data does not cover the whole period (from {{first}}), so {{other}}, counting the same subjects by their last activity, was read.',
     namesake_period:

@@ -9,6 +9,7 @@ computes it the same way.
 """
 
 from dataclasses import dataclass
+from datetime import date
 
 from core.analysis.period_active import last_activity
 from core.knowledge.model import (
@@ -16,6 +17,7 @@ from core.knowledge.model import (
     JoinKnowledge,
     KnowledgeSnapshot,
     MetricKnowledge,
+    TableKnowledge,
 )
 from core.knowledge.semantics import namesakes
 from core.knowledge.sql import table_cover
@@ -310,6 +312,7 @@ def _covering(
             and not m.filters
             and m.divide_by is None
             and other.grain_columns == [m.target_column]
+            and _current_state(other, m.target_column)
             and (start is None or start <= period.start)
             and namesakes(chosen, m)
             and _one_entity(snapshot, chosen, m)
@@ -317,6 +320,100 @@ def _covering(
         )
 
     found = sorted((m for m in valid.values() if entity_count(m)), key=lambda m: m.id)
+    return found[0] if found else None
+
+
+def _current_state(table: TableKnowledge, counted: str | None) -> bool:
+    """Whether a table keeps one row per entity with its latest values: its time
+    character (analysis/time_character.py), or, in knowledge from before it was decided,
+    one row per counted entity and no dated partition."""
+    if table.time_character is not None:
+        return table.time_character == "current_state"
+    return (
+        table.role != "event"
+        and not table.temporal_partition_keys
+        and counted is not None
+        and table.grain_columns == [counted]
+    )
+
+
+def _history_table(table: TableKnowledge) -> bool:
+    """Whether a table keeps a row per occurrence (an event or history log)."""
+    if table.time_character is not None:
+        return table.time_character == "event"
+    return table.role == "event"
+
+
+def _along_last_activity(table: TableKnowledge, m: MetricKnowledge) -> bool:
+    """Whether a metric's period is read on a current-state table's last-activity column."""
+    timed = next((c for c in table.columns if c.name == m.time_column), None)
+    return (
+        timed is not None
+        and last_activity(timed.name, timed.description, timed.source_description)
+        and _current_state(table, m.target_column)
+    )
+
+
+def _past_from_current_state(
+    snapshot: KnowledgeSnapshot, m: MetricKnowledge, spec: QuerySpec, today: date | None = None
+) -> date | None:
+    """The day a current-state table's last activity was read as of (its newest day
+    measured, else today), when the question's period ends before it: an entity active
+    then and again since has only its latest activity kept, so the period counts fewer
+    than were active in it. None: no period, the period reaches that day, or the metric
+    is not read along a current state's last activity."""
+    period = spec.period
+    table = next((t for t in snapshot.tables if t.id == m.table), None)
+    if period is None or table is None or not _along_last_activity(table, m):
+        return None
+    _, newest = table_cover(table)
+    as_of = newest or today or date.today()
+    return as_of if period.end < as_of else None
+
+
+def _history(
+    snapshot: KnowledgeSnapshot,
+    valid: dict[str, MetricKnowledge],
+    chosen: MetricKnowledge,
+    spec: QuerySpec,
+) -> MetricKnowledge | None:
+    """For a past period read along a current-state table's last activity
+    (_past_from_current_state), the namesake counting the same entities on an event or
+    history table whose data covers the period: the occurrences kept count everyone
+    active then, where the last activity has lost those active again since. Only for a
+    plain count of entities (no filter, no ratio), as _covering. None: no such history;
+    the figure stays, and the answer says the limitation."""
+    if (
+        _past_from_current_state(snapshot, chosen, spec) is None
+        or chosen.aggregation != "count_distinct"
+        or chosen.filters
+        or chosen.divide_by
+    ):
+        return None
+    period = spec.period
+    assert period is not None
+    tables = {t.id: t for t in snapshot.tables}
+    asked = {d.table for d in spec.dimensions if d.table} | {c.table for c in spec.filters}
+
+    def counted_then(m: MetricKnowledge) -> bool:
+        other = tables.get(m.table)
+        if other is None or m.id == chosen.id or m.table == chosen.table:
+            return False
+        first, last = table_cover(other)
+        return (
+            _history_table(other)
+            and m.aggregation == "count_distinct"
+            and not m.filters
+            and m.divide_by is None
+            and m.time_column is not None
+            and (first is None or first <= period.start)
+            and (last is None or last >= period.start)
+            and namesakes(chosen, m)
+            and _one_entity(snapshot, chosen, m)
+            and asked <= _reached(snapshot, m.table)
+        )
+
+    found = sorted((m for m in valid.values() if counted_then(m)), key=lambda m: m.id)
     return found[0] if found else None
 
 
@@ -433,6 +530,16 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
                         first=str(table_cover(snapshot.table(chosen.table))[0] or ""),
                         other=cover.label,
                     )
+                )
+            elif (history := _history(snapshot, valid, chosen, spec)) is not None:
+                measure = measure.model_copy(update={"metric": history.id})
+                notes.append(
+                    note("measure.history_period", metric=chosen.label, other=history.label)
+                )
+            read_from = valid.get(measure.metric or "", chosen)
+            if (as_of := _past_from_current_state(snapshot, read_from, spec)) is not None:
+                notes.append(
+                    note("measure.last_activity_past", metric=read_from.label, as_of=str(as_of))
                 )
             measures.append(measure)
             continue
