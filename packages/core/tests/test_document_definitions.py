@@ -158,14 +158,17 @@ def test_like_is_compared_with_like_a_word_of_another_subject_or_period_is_no_co
     # same word, another subject. And one the knowledge does not have at all.
     selling = "이번 달 상품을 1개 이상 등록한 마켓 판매자"
     assert conflicts(data, "활성 거래처", selling, ["seller"]) == ([], [])
-    assert conflicts(data, "활성 거래처", selling, ["proposed_partner"]) == ([], [])
+    # A concept the knowledge does not have (the document itself, a policy) tells
+    # nothing of the subject: the word does ("거래처", the suppliers).
+    assert conflicts(data, "활성 거래처", selling, ["document"]) == ([ACTIVE.id], [])
     # Linked to the suppliers' concept: one subject, another scope.
     assert conflicts(data, "활성 거래처", DOCUMENT, ["vendor"]) == ([ACTIVE.id], [])
-    # Of a word naming none of the subjects the metric counts: not compared.
+    # A word naming no subject itself: what its text says decides (the suppliers here).
     other = data.model_copy(
         update={"metrics": [ACTIVE.model_copy(update={"synonyms": ["활성 파트너"]})]}
     )
-    assert conflicts(other, "활성 파트너", DOCUMENT) == ([], [])
+    assert conflicts(other, "활성 파트너", DOCUMENT) == ([ACTIVE.id], [])
+    assert conflicts(other, "활성 파트너", selling) == ([], [])  # the sellers'
     # Another period grain: a monthly figure is not the daily one.
     daily = data.model_copy(
         update={"metrics": [ACTIVE.model_copy(update={"description": "일간 활성 거래처"})]}

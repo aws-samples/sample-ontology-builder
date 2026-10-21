@@ -27,7 +27,9 @@ from application.knowledge.expansion_store import ExpansionConflict, ExpansionRe
 from core.documents.model import Document, DocumentAnalysis
 from core.knowledge.document_definitions import (
     DocumentDefinition,
+    canonical,
     conflicts,
+    defined_in_text,
     still_held,
     terms_named,
 )
@@ -78,6 +80,27 @@ def definitions_of(document: Document, analysis: DocumentAnalysis) -> list[Docum
         if s.evidence.quote not in held.quotes and len(held.quotes) < 3:
             held.quotes.append(s.evidence.quote[:300])
     return list(found.values())
+
+
+def with_text_definitions(
+    snapshot: KnowledgeSnapshot, found: list[DocumentDefinition]
+) -> list[DocumentDefinition]:
+    """`found`, and after each the metrics' names its text itself defines beside its own
+    word (core defined_in_text: "…주문 금액은 총액이며, 실적 보고의 구매 금액은 소계로
+    집계한다" defines 구매 금액 too), each with the words defining it, cited where the
+    statement is."""
+    canon = canonical(snapshot)
+    known = {(canon(d.word), prose(d.meaning)) for d in found}
+    out = []
+    for d in found:
+        out.append(d)
+        for written, clause in defined_in_text(snapshot, d.meaning):
+            key = (canon(written), prose(clause))
+            if canon(written) == canon(d.word) or key in known:
+                continue
+            known.add(key)
+            out.append(d.model_copy(update={"word": " ".join(written.split()), "meaning": clause}))
+    return out
 
 
 def _need(
@@ -202,6 +225,8 @@ def register(
     a decision card where it conflicts with `current` (the active knowledge, as stored:
     its metric ids are those questions read). The candidates' ids."""
     found = definitions_of(document, analysis)
+    if current is not None:
+        found = with_text_definitions(current, found)
     if len(found) > MOST_DEFINITIONS:
         log.warning(
             "document.definitions_capped",

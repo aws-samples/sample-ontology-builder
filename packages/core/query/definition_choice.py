@@ -12,10 +12,10 @@ their tables (the word did not decide the figure).
 
 from collections import defaultdict
 
-from core.knowledge.document_definitions import DocumentDefinition
+from core.knowledge.document_definitions import DocumentDefinition, canonical
 from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.name_collisions import names_of
 from core.knowledge.semantics import _norm
-from core.query.linking import said
 from core.query.metric_choice import metric_option
 from core.query.spec import Clarification, Option, QuerySpec
 
@@ -50,18 +50,22 @@ def definition_choice(
     definitions: list[DocumentDefinition] = snapshot._document_definitions
     if not definitions or not question:
         return None
-    asked = question.lower()
-    defined = {_norm(w) for t in snapshot.terms for w in [t.term, *t.synonyms] if w.strip()}
+    canon = canonical(snapshot)
+    asked = canon(question)
+    defined = {canon(w) for t in snapshot.terms for w in [t.term, *t.synonyms] if w.strip()}
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     metrics_read, tables_read = _read(spec)
     by_word: dict[str, list[DocumentDefinition]] = defaultdict(list)
     for d in definitions:
-        by_word[_norm(d.word)].append(d)
+        by_word[canon(d.word)].append(d)
     for word, held in by_word.items():
-        if word in defined or not said(word, asked):
-            continue
         ids = list(dict.fromkeys(i for d in held for i in d.metrics if i in valid))
         members = [valid[i] for i in ids]
+        # The word as the question says it, or a name of a metric it is held against
+        # (the knowledge's synonyms of the subject either way: canonical).
+        said_as = [word, *(canon(n) for m in members for n in names_of(m))]
+        if word in defined or not any(w and w in asked for w in said_as):
+            continue
         if not any(m.id in metrics_read or m.table in tables_read for m in members):
             continue
         written = held[0].word.strip()

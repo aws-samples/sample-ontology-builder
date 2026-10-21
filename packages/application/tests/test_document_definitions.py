@@ -18,6 +18,7 @@ from core.analysis.interpret import Filter
 from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
 from core.knowledge.model import (
     ColumnKnowledge,
+    Concept,
     KnowledgeSnapshot,
     MetricKnowledge,
     TableKnowledge,
@@ -63,10 +64,21 @@ def knowledge_snapshot() -> KnowledgeSnapshot:
         version=1,
         created_at=NOW,
         analysis_runs=[],
-        tables=[table("vendor", "vendor_id", "active_flag"), table("purchase", "subtotal")],
+        tables=[
+            table("vendor", "vendor_id", "active_flag"),
+            table("purchase", "subtotal"),
+            table("seller", "seller_id"),
+        ],
         joins=[],
         code_domains=[],
-        concepts=[],
+        concepts=[
+            Concept(
+                name=name,
+                label=name.title(),
+                identifiers=[f"shop.{name}.{key}"],
+            )
+            for name, key in (("vendor", "vendor_id"), ("seller", "seller_id"))
+        ],
         metrics=[ACTIVE, AMOUNT],
     )
 
