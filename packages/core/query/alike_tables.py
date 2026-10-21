@@ -19,7 +19,9 @@ of another scope. Before such a spec is compiled (family_choice): a question nam
 member is answered from it, whichever the model read; one naming none is answered from
 the family's default (a person's term, default_scope), said; with no default it is
 asked back, the members its options. Never one picked silently, never all summed: a
-spec reading several on purpose is answered as it asks.
+spec reading several on purpose is answered as it asks. A question naming the family by
+its own name and no member is asked so before any spec is written (family_asked, no
+model call); the check after the spec stays for what only the spec says.
 
 A family a person confirmed is one population in parts (knowledge/partitions.py: region
 copies holding different customers, a table a year) is the exception to "never all
@@ -40,7 +42,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from core.knowledge.labels import alike_groups, name_words, note_names, table_families
-from core.knowledge.model import KnowledgeSnapshot, TermRef
+from core.knowledge.model import KnowledgeSnapshot, TableKnowledge, TermRef
 from core.knowledge.partitions import confirmed
 from core.query.execution_policy import policy
 from core.query.notes import Note, note
@@ -697,6 +699,72 @@ def family_choice(
         each = _each_spec(snapshot, spec, table_id, options, shown) is not None
         return spec, _ask(term, options, shown, each=each)
     return spec, None
+
+
+def _stem(family: list[TableKnowledge]) -> list[str]:
+    """The words every member's label shares when the labels differ by one mark each
+    ("KC 라이선스(EU)", "KC 라이선스(US)": kc, 라이선스): the family's own name, in the
+    first label's order. None: a member without a label, or labels apart by more."""
+    labels = [name_words(t.label) for t in family]
+    if not all(labels):
+        return []
+    common = set.intersection(*(set(words) for words in labels))
+    if any(len(set(words) - common) != 1 for words in labels):
+        return []
+    return [w for w in dict.fromkeys(labels[0]) if w in common and len(w) > 1]
+
+
+def family_asked(
+    snapshot: KnowledgeSnapshot, question: str, chosen: Sequence[str] = ()
+) -> Clarification | None:
+    """Before any spec is written, the question family_choice would ask back of a question
+    that names a family by its own name (_stem: every word its members' labels share)
+    and no member of it, which knowledge alone decides: the family is no population in
+    parts, has no default and no member picked earlier (`chosen`), the question says not
+    all of them (all_scopes), names no member, no term or value that picks one (_picked),
+    and no other table whose label holds the family's name in more words. None when it
+    names none, or more than one such family (a spec decides then, family_choice after
+    it, as before)."""
+    words = question.lower()
+    if not words or all_scopes(words):
+        return None
+    families = table_families(snapshot.tables)
+    if not families:
+        return None
+    partitioned = confirmed(snapshot)
+    defaults = _defaults(snapshot)
+    refs = named_values(snapshot, words, original=question)
+    termed = {
+        ref.table
+        for term in snapshot.terms
+        if any(
+            w.strip() and _mentioned(w.lower(), words, question)
+            for w in [term.term, *term.synonyms]
+        )
+        for ref in term.refers
+        if ref.table
+    }
+    asked: list[tuple[list[str], list[str]]] = []
+    for family in families:
+        ids = [t.id for t in family]
+        if any(i in partitioned or i in defaults for i in ids) or _chosen_of(ids, chosen):
+            continue
+        stem = _stem(family)
+        if not stem or not all(_mentioned(w, words, question) for w in stem):
+            continue
+        longer = any(
+            t.id not in ids
+            and set(stem) < set(own := name_words(t.label))
+            and all(_mentioned(w, words, question) for w in own)
+            for t in snapshot.tables
+        )
+        if longer or _picked(snapshot, ids, words, termed, _scoped(snapshot, ids, refs), question):
+            continue
+        asked.append((stem, ids))
+    if len(asked) != 1:
+        return None
+    [(stem, ids)] = asked
+    return _ask(" ".join(stem), ids, note_names(snapshot))
 
 
 def family_gate(
