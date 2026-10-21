@@ -120,10 +120,18 @@ def _aligned(
     # Each metric's definition as the first member having it gives it, and its time
     # column as most members chose it.
     first: dict[str, Metric] = {}
+    # A ratio's denominator as the member giving the ratio defines it: its own metric of
+    # that name, not the first member's of that name (2026-10-22 review (5): a carried
+    # rate over every row instead of over the finished ones, 50% read 33.3%).
+    over: dict[str, Metric] = {}
     chosen: dict[str, Counter[str | None]] = {}
     for member in members:
+        named = {m.name: m for m in meanings[member].metrics}
         for metric in meanings[member].metrics:
-            first.setdefault(metric.name, metric)
+            if metric.name not in first:
+                first[metric.name] = metric
+                if metric.divide_by in named:
+                    over[metric.name] = named[metric.divide_by]
             chosen.setdefault(metric.name, Counter())[metric.time_column] += 1
     order = {member: i for i, member in enumerate(members)}
 
@@ -160,10 +168,15 @@ def _aligned(
         # own of that name defined otherwise (2026-10-22 review F6: succeeded / finished
         # over every row): by the member's metric of that definition, whatever its name,
         # or the template's carried under a name of its own.
+        wanted_of: dict[str, Metric] = {}
         for name, metric in list(metrics.items()):
-            if name in own or not metric.divide_by or metric.divide_by not in first:
+            if name in own or not metric.divide_by:
                 continue
-            wanted = _harmonized(first[metric.divide_by], time_of(metric.divide_by), held)
+            if name not in over:
+                del metrics[name]  # its template's denominator is not known: not carried
+                continue
+            wanted = _harmonized(over[name], time_of(metric.divide_by), held)
+            wanted_of[name] = wanted
             same = next(
                 (n for n, m in metrics.items() if _definition(m) == _definition(wanted)), None
             )
@@ -183,6 +196,15 @@ def _aligned(
                 if name not in own and metric.divide_by and metric.divide_by not in metrics:
                     del metrics[name]
                     changed = True
+        # Each carried ratio divides by its template's denominator, checked by definition:
+        # one that does not is not carried.
+        for name, wanted in wanted_of.items():
+            ratio = metrics.get(name)
+            if ratio is not None and (
+                ratio.divide_by not in metrics
+                or _definition(metrics[ratio.divide_by]) != _definition(wanted)
+            ):
+                del metrics[name]
         # The member's own metrics first, as the model listed them; those carried after.
         out[member] = list(metrics.values())
     return out

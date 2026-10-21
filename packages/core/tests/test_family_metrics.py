@@ -366,3 +366,32 @@ def test_one_condition_spelled_two_ways_is_not_carried_twice():
         {f"d.orders_{m}": profile(f"orders_{m}", attr_0=["S", "F"]) for m in "ab"},
     )
     assert set(metrics_of(results, "d.orders_b")) == {"done_2"}
+
+
+def test_a_carried_ratio_keeps_its_own_member_s_denominator_not_the_first_of_that_name():
+    """2026-10-22 review (5): the ratio's template is the second member, whose `finished`
+    is the finished rows; the first member's `finished` is every row. Carried to the first,
+    the rate must still divide by the finished rows (50%, not 33.3%)."""
+    done = Filter(column="attr_0", op="=", value="S")
+    finished = Filter(column="attr_0", op="in", value=["S", "F"])
+
+    def count(name, *filters, **more):
+        return metric(name, aggregation="count", target=None, filters=list(filters), **more)
+
+    results = align_family_metrics(
+        catalog(table("orders_a"), table("orders_b")),
+        {
+            "d.orders_a": interpreted("orders_a", count("finished")),
+            "d.orders_b": interpreted(
+                "orders_b",
+                count("finished", finished),
+                count("success_rate", done, divide_by="finished"),
+            ),
+        },
+        {f"d.orders_{m}": profile(f"orders_{m}", attr_0=["S", "F", "W"]) for m in "ab"},
+    )
+    for member in ("d.orders_a", "d.orders_b"):
+        found = metrics_of(results, member)
+        rate = found["success_rate"]
+        assert found[rate.divide_by].filters == [finished], member
+    assert metrics_of(results, "d.orders_a")["finished"].filters == []
