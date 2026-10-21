@@ -131,7 +131,8 @@ def _code_header(values: list[str]) -> dict[str, int]:
         for name, aliases in CODE_HEADERS.items():
             if key in aliases:
                 found[name] = index
-    if {"collection", "code", "meaning"} <= set(found) and ("path" in found or "physical" in found):
+    # Without a collection column, a field path names its collection first (_code_fields).
+    if {"code", "meaning"} <= set(found) and ("path" in found or "physical" in found):
         return found
     return {}
 
@@ -141,6 +142,36 @@ def _fields(values: list[str], header: dict[str, int]) -> dict[str, str]:
         key: values[header[key]] if key in header and header[key] < len(values) else ""
         for key in (*_HEADERS, *CODE_HEADERS)
     }
+
+
+def _code_fields(
+    fields: dict[str, str], header: dict[str, int], names: list[str]
+) -> list[tuple[str, list[str], str]]:
+    """The fields a code-table row gives its codes: (collection, path, physical name). A
+    cell may list several (`a.status / b.status`). Without a collection column, a path's
+    first key is its collection (`orders.detail.state`: `orders`, `detail.state`), which
+    binds where the sheet's service or group has a collection of that name (bind); a field
+    of one key names none, and is not read."""
+    if "collection" in header:
+        collection = fields["collection"].strip()
+        if not collection:
+            return []
+        written = [fields["path"]] if "path" in header else [""]
+    else:
+        collection = ""
+        written = [fields["path"] or fields["physical"]]
+    found = []
+    for text in re.split(r"\s+/\s+", written[0].strip()):
+        one = {**fields, "path": text} if "path" in header else fields
+        if collection:
+            path, physical = _field(one, header, names)
+            if path:
+                found.append((collection, path, physical))
+            continue
+        parts = parse_path(text)
+        if len(parts) >= 2 and parts[1].startswith("k:"):
+            found.append((parts[0][2:], parts[1:], ""))
+    return found
 
 
 def _cell(text: str) -> str:
@@ -267,15 +298,12 @@ def read_schema(
                     fields = _fields(values, header)
                     get = fields.__getitem__
 
-                    collection_name = get("collection").strip()
-                    if not collection_name:
-                        continue
                     if "code" in header:
-                        path, physical = _field(fields, header, names)
+                        written = _code_fields(fields, header, names)
                         found = code_entry(
                             get("code"), get("meaning"), get("category"), get("display")
                         )
-                        if not path or found is None:
+                        if not written or found is None:
                             continue
                         column = header["meaning"] if get("meaning").strip() else header["code"]
                         quote = _cell(values[column])[:200]
@@ -289,28 +317,25 @@ def read_schema(
                             # own, or under a section title: two services' collections of
                             # one name stay apart, and bind within their service (bind).
                             group, service = title, section
-                        identity = (group, service, collection_name, get("database").strip())
-                        code_rows.append(
-                            (
-                                identity,
-                                path,
-                                physical,
-                                found,
-                                Citation(
-                                    document_id=ref.document_id,
-                                    analysis_version=ref.analysis_version,
-                                    segment=segment.index,
-                                    sheet=title,
-                                    row=number,
-                                    cell=f"{get_column_letter(column + 1)}{number}",
-                                    quote=quote,
-                                    start=start,
-                                    end=start + len(quote),
-                                ),
-                            )
+                        citation = Citation(
+                            document_id=ref.document_id,
+                            analysis_version=ref.analysis_version,
+                            segment=segment.index,
+                            sheet=title,
+                            row=number,
+                            cell=f"{get_column_letter(column + 1)}{number}",
+                            quote=quote,
+                            start=start,
+                            end=start + len(quote),
                         )
+                        for collection_name, path, physical in written:
+                            identity = (group, service, collection_name, get("database").strip())
+                            code_rows.append((identity, path, physical, found, citation))
                         if segment.index in schema_segments:
                             coded_rows.setdefault(title, set()).add(number)
+                        continue
+                    collection_name = get("collection").strip()
+                    if not collection_name:
                         continue
                     group, service = get("group").strip(), get("service").strip()
                     database = get("database").strip()
@@ -436,10 +461,11 @@ def read_schema(
                 values += [""] * max(0, len(names) - len(values))
                 fields = _fields(values, header)
                 path, _ = _field(fields, header, names)
-                is_declaration = fields["collection"].strip() and (
-                    (path and fields["code"].strip())
+                is_declaration = (
+                    (fields["code"].strip() and _code_fields(fields, header, names))
                     if "code" in header
-                    else (
+                    else fields["collection"].strip()
+                    and (
                         path
                         or fields["term"].strip()
                         or fields["description"].strip()

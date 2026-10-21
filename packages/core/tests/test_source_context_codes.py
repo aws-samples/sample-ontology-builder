@@ -562,3 +562,66 @@ def test_codes_alone_take_no_side_where_two_dictionaries_word_a_column_different
     assert (status["doc"].status, status["second"].status) == ("conflict", "conflict")
     assert status["codes-doc"].status == "exact" and not status["codes-doc"].conflicts
     assert status["doc"].conflicts == [status["second"].id]
+
+
+def test_without_a_collection_column_a_field_path_names_its_collection_first():
+    fields, _ = read_schema(
+        workbook(
+            [
+                (
+                    "fields",
+                    [
+                        FIELDS,
+                        ["Shop", "orders", "_id", "String", "주문 ID"],
+                        ["Shop", "orders", "detail.state", "String", "처리 단계"],
+                        ["Shop", "refunds", "_id", "String", "환불 ID"],
+                        ["Shop", "refunds", "status", "String", "환불 상태"],
+                        ["Ledger", "orders", "_id", "String", "원장 ID"],
+                        ["Ledger", "orders", "status", "String", "원장 상태"],
+                    ],
+                )
+            ]
+        ),
+        REF,
+    )
+    codes, _ = read_schema(
+        workbook(
+            [
+                (
+                    "Shop",
+                    [
+                        ["No", "Field name", "Code", "Description"],
+                        ["1", "orders.detail.state", "OPEN", "열림"],
+                        ["2", "orders.status / refunds.status", "DONE", "끝남"],
+                        # One key names no collection; a first key no collection of the
+                        # sheet's service has binds nowhere.
+                        ["3", "status", "X", "어느 컬렉션인지 모름"],
+                        ["4", "ghosts.status", "G", "없는 컬렉션"],
+                    ],
+                )
+            ]
+        ),
+        REF.model_copy(update={"document_id": "codes-doc"}),
+    )
+    assert sorted({(c.group, c.name) for c in codes.collections}) == [
+        ("Shop", "ghosts"),
+        ("Shop", "orders"),
+        ("Shop", "refunds"),
+    ]
+    datasets, origins = warehouse(
+        {
+            "shop_orders": ["_id", "detail_state"],
+            "shop_refunds": ["_id", "status"],
+            "ledger_orders": ["_id", "status"],
+        }
+    )
+    found, unbound = code_bindings([fields, codes], datasets, origins)
+    assert found == {
+        ("Shop", "k:detail/k:state", "db.shop_orders", "detail_state"): "exact",
+        ("Shop", "k:status", "db.shop_refunds", "status"): "exact",
+    }
+    # Shop's orders has no status column; Ledger's, which has, is another service's.
+    assert sorted(unbound) == [
+        ("Shop", "k:status", "unavailable", "원본 경로와 일치하는 컬럼이 없습니다."),
+        ("Shop", "k:status", "unavailable", "이 컬렉션에 연결된 데이터셋이 없습니다."),
+    ]
