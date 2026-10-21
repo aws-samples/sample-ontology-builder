@@ -86,7 +86,9 @@ def linked(db, comments: dict[tuple[str, str], str]):
     profiles = linkbench.profiles(db)
     catalog = catalog_of(profiles, comments)
     provided = commented_candidates(catalog.tables, profiles)
-    return link.discover(profiles, {}, linkbench.querier(db), provided=provided), provided
+    return link.discover(
+        profiles, {}, linkbench.querier(db), provided=provided, directed=provided
+    ), provided
 
 
 def of_order(result, column: str = "vendor_id") -> list[tuple[str, str, str, list, float]]:
@@ -280,7 +282,8 @@ def test_an_order_line_reaches_its_vendor_through_its_order_and_is_summed_by_ven
         profiles,
         {},
         linkbench.querier(db),
-        provided=commented_candidates(catalog.tables, profiles),
+        provided=(commented := commented_candidates(catalog.tables, profiles)),
+        directed=commented,
     )
     lines = sorted(
         (r.pairs[0].child, r.parent_table, r.pairs[0].parent)

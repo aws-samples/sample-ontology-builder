@@ -30,6 +30,7 @@ from core.analysis.link_relationships import Pair, Relationship
 from core.analysis.profile import TableProfile
 from core.query.join_contract import comparison_supported
 from core.sources.catalog import Table
+from core.sources.json_files import PARENT_ID, ROW_ID
 
 # At most this many columns in one declared key.
 MAX_DECLARED = 4
@@ -255,3 +256,30 @@ def one_direction(relationships: list[Relationship], declared: Sequence[Relation
         dropped = min(rel, other, key=rank)
         dropped.status = "shared_domain"
         dropped.why = "선언된 키가 두 방향 모두 이어져 한 방향만 남겼습니다."
+
+
+def flattened_candidates(profiles: Sequence[TableProfile]) -> list[Relationship]:
+    """An array flattened into a table of its own, from any source: `<parent>_<field>`
+    holding _parent_id beside a table `<parent>` holding _record_id (the convention
+    sources/json_files.py writes, and a warehouse copy of it keeps). Each array's
+    parent is the longest table its name begins with: proposed as a directed link,
+    measured and judged as any."""
+    keyed = {(p.database, p.table): p for p in profiles if any(c.name == ROW_ID for c in p.columns)}
+    found: list[Relationship] = []
+    for child in profiles:
+        if not any(c.name == PARENT_ID for c in child.columns):
+            continue
+        parts = child.table.split("_")
+        for cut in range(len(parts) - 1, 0, -1):
+            parent = keyed.get((child.database, "_".join(parts[:cut])))
+            if parent is not None:
+                found.append(
+                    Relationship(
+                        child_table=f"{child.database}.{child.table}",
+                        parent_table=f"{parent.database}.{parent.table}",
+                        pairs=[Pair(child=PARENT_ID, parent=ROW_ID)],
+                        evidence=[],
+                    )
+                )
+                break
+    return found
