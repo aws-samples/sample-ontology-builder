@@ -86,37 +86,54 @@ def test_a_period_within_the_data_keeps_its_zero(monkeypatch):
     assert answering.answer("활성 공급사는 몇 곳?", snapshot([])).rows == [["0"]]
 
 
-def test_the_relative_period_is_counted_to_the_datas_newest_day_too(monkeypatch):
+def test_the_relative_period_is_counted_to_the_datas_newest_day_too():
+    """The same spec, its last six months found back from the data's newest day: compiled
+    and run again, no model call; said apart, labelled."""
     import sys
     from pathlib import Path
 
     sys.path.insert(0, str(Path(__file__).parent))
-    from test_query_semantics import snapshot
+    from test_query import FakeModel
+    from test_query_semantics import column, snapshot, table
 
-    asked: list[date] = []
-    to_the_data = note(
-        "period.relative",
-        asked=note("relative.last_n_months", n=6),
-        start="2025-03-21",
-        end="2025-09-21",
+    from core.analysis.athena import QueryResult
+    from core.query.spec import Measure, QuerySpec, RelativePeriod
+
+    orders = table(
+        "shop.orders",
+        [column("order_id", "string", "identifier"), column("order_date", "date", "time")],
+        newest_date="2025-09-21",
+        earliest_date="2011-04-16",
     )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="shop.orders", column="order_id", aggregation="count_distinct",
+                    label="주문 수")
+        ],
+        period_relative=RelativePeriod(relative="last_n_months", n=6),
+    )  # fmt: skip
+    model = FakeModel(spec.model_dump(mode="json"))
+    ran: list[str] = []
 
-    def passes(question, data, **options):
-        if "today" not in options:
-            return given([[None]], [NO_DATA, RELATIVE], "queryspec")
-        asked.append(options["today"])
-        return given([["79"]], [to_the_data], "queryspec")
+    def run(_table, sql, *checked):
+        ran.append(sql)
+        return QueryResult(["m0"], [["79"] if "2025-" in sql else [None]], 0)
 
-    monkeypatch.setattr(answering, "_answer", passes)
-    found = answering.answer("활성 공급사는 몇 곳?", snapshot([]), count_to_the_data=True)
-    assert asked == [date(2025, 9, 22)]
-    assert found.rows == []
-    assert "period.data_clock" in {n.code for n in found.notes}
-    assert found.message.endswith(
-        "데이터 최신일(2025-09-21) 기준으로 최근 6개월(2025-03-21~2025-09-21)을(를) 세면 "
-        "활성 공급사 수 79입니다."
-    )
+    data = snapshot([orders])
+    found = answering.answer(
+        "최근 6개월 주문 수", data, client=model, model_id="m", run_sql=run,
+        today=date(2026, 10, 22), check=False, count_to_the_data=True,
+    )  # fmt: skip
+    assert found.rows == [] and len(model.calls) == 1 and len(ran) == 2
+    [clock] = [n for n in found.notes if n.code == "period.data_clock"]
+    assert clock.params["newest"] == "2025-09-21" and clock.params["end"] == "2025-09-21"
+    assert found.message.startswith("요청 기간(2026-04-22~2026-10-21)에는 데이터가 없습니다.")
+    assert found.message.endswith("을(를) 세면 주문 수 79입니다.")
     # Not asked for (a replay, a test): one pass only.
-    asked.clear()
-    answering.answer("활성 공급사는 몇 곳?", snapshot([]))
-    assert asked == []
+    ran.clear()
+    again = answering.answer(
+        "최근 6개월 주문 수", data, client=FakeModel(spec.model_dump(mode="json")), model_id="m",
+        run_sql=run, today=date(2026, 10, 22), check=False,
+    )  # fmt: skip
+    assert len(ran) == 1 and "period.data_clock" not in {n.code for n in again.notes}
