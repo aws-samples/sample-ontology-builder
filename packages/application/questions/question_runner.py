@@ -70,6 +70,7 @@ from core.query.execution_policy import policy
 from core.query.execution_trace import Trace, fingerprint, span, tracing
 from core.query.firewall import EVERYTHING, DataScope, visible
 from core.query.path import Fallthrough, Path, PathAnswer, PathRun, StatedPeriod
+from core.query.service_choice import asked_by_person
 from core.response_language import ResponseLanguageClient
 from core.source_context.project import runtime_view
 from core.sources import scope_policy
@@ -610,7 +611,11 @@ class QuestionRunner(TermLearning, NewestData):
             if policy().flow and isinstance(snapshot, KnowledgeSnapshot)
             else None
         )
-        with reusing(reuse), selected_scope(question.question, chosen):
+        with (
+            reusing(reuse),
+            selected_scope(question.question, chosen),
+            asked_by_person(question.person_words),
+        ):
             result = self.ask(
                 question.project_id,
                 question.question,

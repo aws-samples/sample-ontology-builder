@@ -12722,6 +12722,11 @@ export interface components {
              * @default
              */
             agent_turn_id: string;
+            /**
+             * Person Words
+             * @default
+             */
+            person_words: string;
             /** Reference Day */
             reference_day?: string | null;
             /**

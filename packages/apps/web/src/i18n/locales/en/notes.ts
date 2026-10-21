@@ -228,6 +228,11 @@ export default {
     partition_part:
       '{{table}} is one of the tables that split one population, so this answer counts only part of it. The answer needs its rows counted with those of {{others}}. Name one in the question to read it alone.',
   },
+  service: {
+    each: 'The question named no service, so the values of {{services}} are shown side by side, not summed.',
+    assumed:
+      'The question named no service, yet this was counted from {{service}}. {{others}} hold {{concept}} apart too.',
+  },
   scope: {
     default_filter:
       "The question did not name a {{column}}, so only the rows of '{{term}}' ({{values}}), set as the default filter, were counted. Name another value, or ask for all, to count those.",

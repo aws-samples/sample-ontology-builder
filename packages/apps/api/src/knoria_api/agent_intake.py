@@ -127,6 +127,9 @@ def ask(
         question_id=call.question_id,
         agent_turn_id=agent.turn.id,
         reference_day=agent.turn.reference_day,
+        person_words="\n".join(
+            [agent.turn.question, *([agent.turn.reply.text or ""] if agent.turn.reply else [])]
+        ).strip(),
     )
     return _dispatch(q, agent, principal, projects, questions, starter)
 

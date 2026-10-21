@@ -195,3 +195,26 @@ def test_an_answer_naming_a_figure_not_computed_is_checked():
     assert needed(one)
     one.calls = [_asked("q-all", {"status": "answered"})]
     assert not needed(one)
+
+
+def test_a_calculation_reading_one_service_of_several_for_a_person_naming_none_is_checked():
+    import json
+
+    one = turn("보안 패치 2024년 이전 단말 수")
+    one.calls = [_asked("q-b", {"status": "answered"})]
+    assert not needed(one)
+    result = {"status": "answered", "services_not_read": ["A, C"]}
+    one.messages = [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "toolResult": {
+                        "toolUseId": "q-b",
+                        "content": [{"text": json.dumps(result)}],
+                    }
+                }
+            ],
+        }
+    ]
+    assert needed(one)

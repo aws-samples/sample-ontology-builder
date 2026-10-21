@@ -82,6 +82,7 @@ def asked(
     question_id: str = "",
     agent_turn_id: str = "",
     reference_day: date | None = None,
+    person_words: str = "",
 ) -> Question:
     """The question recorded, running, in its conversation (a new one without it); a
     greeting or a thanks alone recorded replied to, no worker, no model, no catalog.
@@ -132,6 +133,7 @@ def asked(
         model_id=model_id,
         agent_turn_id=agent_turn_id,
         reference_day=reference_day,
+        person_words=person_words[:4000],
     )
     said = small_talk_reply(body.question, body.response_language)
     if said is not None:

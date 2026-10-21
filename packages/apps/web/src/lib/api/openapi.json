@@ -32952,6 +32952,11 @@
       "title": "Agent Turn Id",
       "default": ""
      },
+     "person_words": {
+      "type": "string",
+      "title": "Person Words",
+      "default": ""
+     },
      "reference_day": {
       "anyOf": [
        {

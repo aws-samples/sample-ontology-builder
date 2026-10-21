@@ -76,7 +76,7 @@ def planned_work(result: Any) -> dict[str, list[str]]:
     for item in [result, *(result.get("part_results") or [])]:
         if not isinstance(item, dict):
             continue
-        for key in ("planned_figures", "figures_not_computed"):
+        for key in ("planned_figures", "figures_not_computed", "services_not_read"):
             values = [str(v) for v in item.get(key) or [] if v]
             if values:
                 found.setdefault(key, []).extend(values)
@@ -101,6 +101,7 @@ def needed(turn: Any) -> bool:
     mixed = bool(explanation and calculations)
     unfinished = any(call.status == "failed" for call in calculations)
     split_missing = False
+    assumed = False
     by_id = {call.id: call for call in turn.calls}
     for message in turn.messages:
         for block in message.get("content", []):
@@ -118,6 +119,9 @@ def needed(turn: Any) -> bool:
                     )
                 except ValueError:
                     continue
+                if isinstance(value, dict) and value.get("services_not_read"):
+                    # One service of several counted for a person who named none.
+                    assumed = True
                 if isinstance(value, dict) and value.get("status") == "split":
                     parts = value.get("part_results", [])
                     split_missing |= not parts or any(
@@ -133,7 +137,12 @@ def needed(turn: Any) -> bool:
     # the others not computed: whether a later answer computed them all is checked.
     owed = any(planned_work(getattr(call, "result", None)) for call in calculations)
     return bool(
-        procedure or mixed or split_missing or owed or (len(calculations) > 1 and unfinished)
+        procedure
+        or mixed
+        or split_missing
+        or owed
+        or assumed
+        or (len(calculations) > 1 and unfinished)
     )
 
 
@@ -193,6 +202,10 @@ def review_coverage(
                     "A calculation listed with planned_figures planned those figures together: "
                     "each is a quantity requirement of its own, complete only when a result "
                     "computes that figure; figures_not_computed were not computed. "
+                    "A calculation listed with services_not_read counted one service for a "
+                    "person who named none: the scope requirement is complete only when the "
+                    "answer gives the figure of each listed service too, or asks which "
+                    "service is meant. "
                     "A successful "
                     "last calculation does not complete earlier missing requirements. A corrected "
                     "successful calculation may supersede an earlier failure for the "
