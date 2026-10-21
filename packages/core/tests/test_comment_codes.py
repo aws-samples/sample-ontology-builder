@@ -129,7 +129,7 @@ def test_interpretation_evidence_shows_the_comment_s_labels_and_outcomes():
     state = found["columns"][1]
     assert state["value_labels"] == {"0": "Success", "1": "Failed", "2": "Waiting"}
     # The failure code the sample missed is an outcome, and a filter may name it.
-    assert state["outcome_values"] == {"success": ["0"], "failure": ["1"]}
+    assert state["outcome_values"] == [{"operation": "", "success": ["0"], "failure": ["1"]}]
     assert listed_values(labelled, {c.name: c for c in profile.columns}, "state") == {
         "0",
         "1",

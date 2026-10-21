@@ -377,6 +377,46 @@ def verify_changed(
     return snapshot.model_copy(update={"metrics": metrics})
 
 
+# The problem of a metric whose definition at publish is not the one verified.
+CHANGED_AFTER_VERIFICATION = "검증한 뒤 정의가 바뀜: 게시된 정의는 검증되지 않음"
+
+
+def _computation(metric: MetricKnowledge) -> tuple:
+    """What a metric computes, as its SQL reads it: its table, aggregation, column,
+    filters, time column and denominator."""
+    return (
+        metric.table,
+        metric.aggregation,
+        metric.target_column,
+        [f.model_dump(mode="json") for f in metric.filters],
+        metric.time_column,
+        metric.divide_by,
+    )
+
+
+def held_as_verified(
+    snapshot: KnowledgeSnapshot, verified: KnowledgeSnapshot
+) -> tuple[KnowledgeSnapshot, list[str]]:
+    """The invariant at publish: a valid metric is published as it was verified. `verified`
+    is the knowledge as its last check left it (verify_changed, carry_unverified); a valid
+    metric of `snapshot` whose definition is not its metric's there, or that is not there,
+    was changed after the check, by no step that verifies: it is published invalid, saying
+    so, never valid on another definition's verdict. The ids of those, beside."""
+    checked = {m.id: _computation(m) for m in verified.metrics}
+    changed: list[str] = []
+
+    def held(metric: MetricKnowledge) -> MetricKnowledge:
+        if metric.status != "valid" or checked.get(metric.id) == _computation(metric):
+            return metric
+        changed.append(metric.id)
+        return metric.model_copy(
+            update={"status": "invalid", "problems": [*metric.problems, CHANGED_AFTER_VERIFICATION]}
+        )
+
+    metrics = [held(m) for m in snapshot.metrics]
+    return snapshot.model_copy(update={"metrics": metrics}), changed
+
+
 def _time_column_again(
     metric: MetricKnowledge, holds_time: Callable[[str, str], bool]
 ) -> MetricKnowledge:

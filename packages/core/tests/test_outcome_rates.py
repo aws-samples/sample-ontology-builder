@@ -32,12 +32,13 @@ def test_values_and_labels_say_success_or_failure_in_each_language():
         # A label says what its code means, whatever the code spells.
         "SUCCESS_PENDING": KnownLabel(meaning="보류"),
     }
-    assert outcome_values(["S", "W"], labels) == {"success": ["S"], "failure": ["F"]}
-    assert outcome_values(["DONE_OK", "WAIT"]) == {}  # no failure: no outcome column
-    assert outcome_values(["success", "failed", "pending"]) == {
-        "success": ["success"],
-        "failure": ["failed"],
-    }
+    assert outcome_values(["S", "W"], labels) == [
+        {"operation": "", "success": ["S"], "failure": ["F"]}
+    ]
+    assert outcome_values(["DONE_OK", "WAIT"]) == []  # no failure: no outcome column
+    assert outcome_values(["success", "failed", "pending"]) == [
+        {"operation": "", "success": ["success"], "failure": ["failed"]}
+    ]
 
 
 TABLE = Table(
@@ -77,7 +78,7 @@ PROFILE = TableProfile(
 def test_the_interpretation_sees_the_outcome_values_and_may_filter_on_labelled_ones():
     found = evidence(TABLE, PROFILE, [], {})
     [result] = [c for c in found["columns"] if c["name"] == "result"]
-    assert result["outcome_values"] == {"success": ["S"], "failure": ["F"]}
+    assert result["outcome_values"] == [{"operation": "", "success": ["S"], "failure": ["F"]}]
 
     def interpretation(*filters: Filter) -> TableInterpretation:
         return TableInterpretation(

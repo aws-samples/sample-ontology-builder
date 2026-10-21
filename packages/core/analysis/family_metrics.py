@@ -23,11 +23,17 @@ data does not support is found invalid there.
 
 from collections import Counter
 
-from core.analysis.interpret import InterpretationResult, Metric, TableInterpretation
+from core.analysis.interpret import (
+    InterpretationResult,
+    Issue,
+    Metric,
+    TableInterpretation,
+    check,
+)
 from core.analysis.profile import TableProfile
 from core.knowledge.labels import table_families
 from core.knowledge.model import ColumnKnowledge, TableKnowledge
-from core.sources.catalog import Catalog
+from core.sources.catalog import Catalog, Table
 from core.sources.value_definitions import defined_values
 
 
@@ -179,10 +185,33 @@ def align_family_metrics(
         profile = profiles.get(f"{t.database}.{t.name}")
         for c in profile.columns if profile else []:
             held.setdefault(c.name, set()).update(str(v.value) for v in c.values)
+    tables = {f"{t.database}.{t.name}": t for t in catalog.tables}
     out = dict(interpretations)
     for members in _families(catalog, meanings):
         for member, metrics in _aligned(members, meanings, columns, values).items():
             if metrics != meanings[member].metrics:
                 meaning = meanings[member].model_copy(update={"metrics": metrics})
-                out[member] = out[member].model_copy(update={"interpretation": meaning})
+                out[member] = out[member].model_copy(
+                    update={
+                        "interpretation": meaning,
+                        "issues": _checked_again(out[member], meaning, tables[member], profiles),
+                    }
+                )
     return out
+
+
+def _checked_again(
+    result: InterpretationResult,
+    meaning: TableInterpretation,
+    table: Table,
+    profiles: dict[str, TableProfile],
+) -> list[Issue]:
+    """A member's issues with its metrics checked as they now are: a metric carried, or
+    given the family's time column, is checked on the member as its own would have been
+    (interpret.check), not published on the checks of another table's."""
+    table_id = f"{table.database}.{table.name}"
+    profile = profiles.get(table_id) or TableProfile(
+        database=table.database, table=table.name, status="failed"
+    )
+    kept = [i for i in result.issues if not i.where.startswith("metric ")]
+    return [*kept, *(i for i in check(meaning, table, profile) if i.where.startswith("metric "))]

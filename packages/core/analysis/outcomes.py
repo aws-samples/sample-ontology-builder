@@ -1,17 +1,29 @@
-"""Which values of a column mark an outcome: a success, or a failure.
+"""Which values of a column mark an outcome (a success, or a failure), and of which operation.
 
 Read from what a value says of itself (its code, as the data holds it) or what a source's
 code table says it means (its meaning, screen label, category), by the words for success
 and for failure in the languages knowledge is written in. A value saying both, or
-neither, marks no outcome. A column marks outcomes when values of both kinds are found:
-its rate is then the successes over the finished ones (success + failure), the values
-that are neither (waiting, cancelled) left out of the denominator; the rate over every
-row is another definition of the same figure (interpret, knowledge/definitions).
+neither, marks no outcome.
+
+One column may hold the outcomes of several operations (a device's state: configured,
+configuration failed, locked, push failed): a rate is the successes over the finished ones
+of one operation, never one operation's success over another's failure. The operation of
+an outcome value is the category its code table puts it in, when the column's outcome
+values fall in more than one category; else the words of its label (of its code, when
+its label says none) left once the outcome words are taken out ("잠금 성공" -> 잠금,
+"PushFailed" -> push). Values sharing a word are of one operation. With more than one
+operation, a value saying no operation ("실패") is of one not known, and in none.
+
+A column marks outcomes when an operation has values of both kinds: its rate is then the
+successes over the finished ones (success + failure) of that operation, the values that
+are neither (waiting, cancelled) left out of the denominator; the rate over every row is
+another definition of the same figure (interpret, knowledge/definitions).
 """
 
 import re
 import unicodedata
 from collections.abc import Iterable
+from dataclasses import dataclass, field
 from typing import Literal
 
 Outcome = Literal["success", "failure"]
@@ -26,13 +38,44 @@ _WRITTEN = {
     "failure": ("실패", "오류", "에러", "失敗", "エラー"),
 }
 _WORDS = re.compile(r"[a-z]+")
+# Words of a label naming no operation: the outcome's own, and those saying the value is a
+# state or a result. A Hangul ending ("전송됨") is taken off a word before it is read.
+_NO_OPERATION = {
+    *_LATIN["success"],
+    *_LATIN["failure"],
+    *("a", "an", "the", "is", "was", "be", "been", "has", "of", "to", "in", "on", "at", "by"),
+    *("with", "status", "state", "result", "code", "value"),
+    *("발생", "상태", "결과", "코드", "状態", "結果", "発生"),
+}
+_HANGUL_ENDINGS = (
+    "하였음",
+    "했음",
+    "되었음",
+    "됐음",
+    "함",
+    "됨",
+    "한",
+    "된",
+    "의",
+    "을",
+    "를",
+    "에",
+    "시",
+)
+_LATIN_ENDINGS = ("ation", "ing", "ed", "es", "s", "e")
+_LETTERS = re.compile(r"[^\W\d_]+")
+
+
+def _spaced(text: str) -> str:
+    """`text` normalized, its CamelCase words apart ("PushFailed" -> "Push Failed")."""
+    return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", unicodedata.normalize("NFKC", text))
 
 
 def outcome_of(*texts: str) -> Outcome | None:
     """The outcome the texts (a value, its meaning, its label) say, if exactly one."""
     found: set[str] = set()
     for text in texts:
-        lowered = unicodedata.normalize("NFKC", text).casefold()
+        lowered = _spaced(text).casefold()
         words = set(_WORDS.findall(lowered))
         for kind in ("success", "failure"):
             if words & _LATIN[kind] or any(w in lowered for w in _WRITTEN[kind]):
@@ -42,18 +85,131 @@ def outcome_of(*texts: str) -> Outcome | None:
     return "success" if "success" in found else "failure"
 
 
-def outcome_values(
+def _base(word: str) -> str:
+    """A word without its ending: a Latin suffix, a Hangul one."""
+    endings = _LATIN_ENDINGS if word.isascii() else _HANGUL_ENDINGS
+    for ending in endings:
+        if word.endswith(ending) and len(word) - len(ending) >= (3 if word.isascii() else 2):
+            return word[: -len(ending)]
+    return word
+
+
+def action_words(text: str) -> set[str]:
+    """The words of `text` naming what was done: its words less the outcome's and those
+    naming no operation ("푸시 전송 실패" -> {푸시, 전송}; "CustomizationFailed" -> {customiz})."""
+    words: set[str] = set()
+    for word in _LETTERS.findall(_spaced(text).casefold()):
+        if not word.isascii():
+            # Written without spaces: the outcome's words cut out of the word ("전송실패").
+            for said in (*_WRITTEN["success"], *_WRITTEN["failure"]):
+                word = word.replace(said, " ")
+        for part in word.split():
+            if (
+                part not in _NO_OPERATION
+                and len(part) > 1
+                and (base := _base(part)) not in _NO_OPERATION
+            ):
+                words.add(base)
+    return words
+
+
+@dataclass
+class Operation:
+    """One operation's outcome values on a column: its name (a category, or what its first
+    value's label says was done; "" when the column has one operation saying none)."""
+
+    name: str
+    success: list[str] = field(default_factory=list)
+    failure: list[str] = field(default_factory=list)
+
+
+def _texts(label: object) -> tuple[str, str, str]:
+    meaning, display, category = (
+        str(getattr(label, name, "") or "").strip() for name in ("meaning", "display", "category")
+    )
+    return meaning, display, category
+
+
+def operations(
     values: Iterable[str], labels: dict[str, object] | None = None
-) -> dict[Outcome, list[str]]:
-    """The column's values marking success and failure, when it has both; else {}.
-    `labels`: the column's value labels (meaning, display, category), by value."""
+) -> tuple[list[Operation], list[str]]:
+    """The column's operations having an outcome value, in the order of their values, and
+    the outcome values whose operation is not known (module docstring). `labels`: the
+    column's value labels (meaning, display, category), by value."""
     labels = labels or {}
-    found: dict[Outcome, list[str]] = {"success": [], "failure": []}
+    outcomes: dict[str, Outcome] = {}
     for value in dict.fromkeys([*labels, *values]):
-        label = labels.get(value)
-        words = [str(getattr(label, name, "") or "") for name in ("meaning", "display", "category")]
+        words = _texts(labels.get(value))
         # A labelled value is what its label says; an unlabelled one, what it says itself.
         kind = outcome_of(*words) if any(words) else outcome_of(value)
         if kind is not None:
-            found[kind].append(value)
-    return found if found["success"] and found["failure"] else {}
+            outcomes[value] = kind
+    categories = {
+        value: category
+        for value in outcomes
+        if (category := _texts(labels.get(value))[2]) and outcome_of(category) is None
+    }
+    said: dict[str, set[str]] = {}
+    if len(set(categories.values())) > 1:
+        said = {value: {category.casefold()} for value, category in categories.items()}
+    else:
+        for value in outcomes:
+            meaning, display, _ = _texts(labels.get(value))
+            if words := action_words(f"{meaning} {display}") or action_words(value):
+                said[value] = words
+    # Values sharing a word are of one operation.
+    groups: list[tuple[set[str], list[str]]] = []
+    for value in outcomes:
+        if value not in said:
+            continue
+        joined = [g for g in groups if g[0] & said[value]]
+        merged = (
+            set(said[value]).union(*(g[0] for g in joined)),
+            [v for g in joined for v in g[1]],
+        )
+        groups = [g for g in groups if g not in joined]
+        groups.append((merged[0], [*merged[1], value]))
+    order = list(outcomes)
+    groups.sort(key=lambda g: min(order.index(v) for v in g[1]))
+    if len(groups) <= 1:
+        # One operation, or none said: every outcome value is of it.
+        name = _name(groups[0][1][0], labels, categories) if groups else ""
+        members = [order] if outcomes else []
+        unknown: list[str] = []
+    else:
+        members = [g[1] for g in groups]
+        unknown = [v for v in order if v not in said]
+    found = []
+    for group in members:
+        operation = Operation(
+            name=name if len(groups) <= 1 else _name(group[0], labels, categories)
+        )
+        for value in sorted(group, key=order.index):
+            getattr(operation, outcomes[value]).append(value)
+        found.append(operation)
+    return found, unknown
+
+
+def _name(value: str, labels: dict[str, object], categories: dict[str, str]) -> str:
+    """An operation's name, as its first value says it: its category, or its label (its
+    code) less the outcome's words."""
+    if value in categories:
+        return categories[value]
+    meaning, display, _ = _texts(labels.get(value))
+    text = meaning or display or _spaced(value)
+    for word in (*_WRITTEN["success"], *_WRITTEN["failure"]):
+        text = text.replace(word, " ")
+    return " ".join(w for w in re.split(r"[\W_]+", text) if w and outcome_of(w) is None)
+
+
+def outcome_values(
+    values: Iterable[str], labels: dict[str, object] | None = None
+) -> list[dict[str, object]]:
+    """The column's operations whose values mark both success and failure, each its name
+    and its values by outcome; [] when none does (no outcome column)."""
+    found, _ = operations(values, labels)
+    return [
+        {"operation": o.name, "success": o.success, "failure": o.failure}
+        for o in found
+        if o.success and o.failure
+    ]
