@@ -21,7 +21,11 @@ from application.projects.source_store import SourceRepository
 from application.questions import answer_metrics, cost_metrics
 from application.questions.answer_scope import Relations, lazily, within_scope
 from application.questions.calculation_reuse import CalculationReuse, reusing
-from application.questions.conversation_state import chosen_of, history_of
+from application.questions.conversation_state import (
+    chosen_of,
+    defined_in_conversation,
+    history_of,
+)
 from application.questions.evidence import Evidence, partial_note
 from application.questions.execution_trace import keep as keep_trace
 from application.questions.local_time import LOCAL_ZONE
@@ -527,6 +531,9 @@ class QuestionRunner(TermLearning, NewestData):
         # A member of a family the person picked earlier in the conversation (a choice
         # asked back): kept for the questions after it that name none.
         chosen = chosen_of(turns, question)
+        # A definition the person picked earlier in it, of a word a document defines
+        # otherwise than the data: the conversation's choice (not asked again in it).
+        snapshot = defined_in_conversation(turns, question, snapshot)
 
         # The path now trying and its step, for the person watching the question run, and
         # the paths tried before it that did not answer.

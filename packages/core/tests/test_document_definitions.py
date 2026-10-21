@@ -24,6 +24,7 @@ VENDOR = table(
     ],
     role="dimension",
     grain_columns=["vendor_id"],
+    label="거래처",
 )
 ORDERS = table(
     "shop.purchase",
@@ -32,6 +33,15 @@ ORDERS = table(
         column("subtotal", "double", "measure", label="공급가"),
         column("total_amount", "double", "measure", label="합계 금액"),
     ],
+    label="구매",
+)
+# A marketplace's sellers: another subject some documents call vendors too.
+SELLER = table(
+    "market.seller",
+    [column("seller_id", "string", "identifier")],
+    role="dimension",
+    grain_columns=["seller_id"],
+    label="판매자",
 )
 ACTIVE = MetricKnowledge(
     id="shop.vendor.active_vendors",
@@ -67,7 +77,23 @@ DOCUMENT = "최근 90일 안에 승인된 발주가 1건 이상 있는 거래처
 
 
 def known(**extra) -> KnowledgeSnapshot:
-    return snapshot([VENDOR, ORDERS], metrics=[ACTIVE, VENDORS, AMOUNT], **extra)
+    from core.knowledge.model import Concept, ConceptBinding
+
+    concepts = [
+        Concept(
+            name="vendor",
+            label="거래처",
+            bindings=[ConceptBinding(table="shop.vendor", columns=["vendor_id"], identity=True)],
+        ),
+        Concept(
+            name="seller",
+            label="판매자",
+            bindings=[ConceptBinding(table="market.seller", columns=["seller_id"], identity=True)],
+        ),
+    ]
+    return snapshot([VENDOR, ORDERS, SELLER], metrics=[ACTIVE, VENDORS, AMOUNT]).model_copy(
+        update={"concepts": concepts, **extra}
+    )
 
 
 def held(word="활성 거래처", meaning=DOCUMENT) -> DocumentDefinition:
@@ -108,9 +134,12 @@ def test_a_definition_the_metric_does_not_state_conflicts_and_one_it_states_does
 
 
 def test_a_persons_term_of_another_meaning_conflicts():
+    from core.knowledge.model import TermRef
+
     term = TermKnowledge(
         term="활성 거래처",
         meaning="계약 중인 거래처",
+        refers=[TermRef(table="shop.vendor")],
         source="conversation:c",
         added_by="u",
         added_at=datetime.now(UTC),
@@ -118,6 +147,31 @@ def test_a_persons_term_of_another_meaning_conflicts():
     data = known(terms=[term])
     assert conflicts(data, "활성 거래처", DOCUMENT)[1] == ["활성 거래처"]
     assert conflicts(data, "활성 거래처", "계약 중인 거래처")[1] == []
+    # A term of another subject (the sellers) is no other definition of this one.
+    sellers = term.model_copy(update={"refers": [TermRef(table="market.seller")]})
+    assert conflicts(known(terms=[sellers]), "활성 거래처", DOCUMENT)[1] == []
+
+
+def test_like_is_compared_with_like_a_word_of_another_subject_or_period_is_no_conflict():
+    data = known()
+    # The statement names a seller (its entity linked to the marketplace's concept): the
+    # same word, another subject. And one the knowledge does not have at all.
+    selling = "이번 달 상품을 1개 이상 등록한 마켓 판매자"
+    assert conflicts(data, "활성 거래처", selling, ["seller"]) == ([], [])
+    assert conflicts(data, "활성 거래처", selling, ["proposed_partner"]) == ([], [])
+    # Linked to the suppliers' concept: one subject, another scope.
+    assert conflicts(data, "활성 거래처", DOCUMENT, ["vendor"]) == ([ACTIVE.id], [])
+    # Of a word naming none of the subjects the metric counts: not compared.
+    other = data.model_copy(
+        update={"metrics": [ACTIVE.model_copy(update={"synonyms": ["활성 파트너"]})]}
+    )
+    assert conflicts(other, "활성 파트너", DOCUMENT) == ([], [])
+    # Another period grain: a monthly figure is not the daily one.
+    daily = data.model_copy(
+        update={"metrics": [ACTIVE.model_copy(update={"description": "일간 활성 거래처"})]}
+    )
+    assert conflicts(daily, "활성 거래처", "월간 발주가 있는 거래처") == ([], [])
+    assert conflicts(daily, "활성 거래처", "하루 동안 발주가 있는 거래처") == ([ACTIVE.id], [])
 
 
 def counted(metric_id=ACTIVE.id) -> QuerySpec:
