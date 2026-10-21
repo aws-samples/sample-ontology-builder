@@ -207,3 +207,55 @@ def test_the_reviewer_reads_the_terms_the_spec_used():
     spec = QuerySpec(answerable=True, used_terms=["활성 공급사"])
     assert read_of(spec, data)["terms"] == [{"term": "활성 공급사", "meaning": term.meaning}]
     assert "terms" not in read_of(QuerySpec(answerable=True), data)
+
+
+def test_a_later_paths_sql_is_counted_to_the_datas_newest_day_too(monkeypatch):
+    """The model-written SQL's range on the orders' date moved to end at the data's
+    newest day, its literals alone rewritten, run again: said apart, labelled."""
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_query_semantics import column, snapshot, table
+
+    from core.analysis.athena import QueryResult
+    from core.query.read import Read, ReadFilter, ReadTable
+
+    orders = table(
+        "shop.orders",
+        [column("vendor_id", "string", "identifier"), column("order_date", "date", "time")],
+        newest_date="2025-09-21",
+        earliest_date="2011-04-16",
+    )
+    sql = (
+        "SELECT COUNT(DISTINCT vendor_id) FROM shop.orders WHERE order_date >= "
+        "CAST('2026-04-22 00:00:00' AS TIMESTAMP) AND order_date < "
+        "CAST('2026-10-23 00:00:00' AS TIMESTAMP)"
+    )
+    read = Read(
+        knowledge_version=1,
+        tables=[ReadTable(id="shop.orders", label="orders")],
+        filters=[
+            ReadFilter(table="shop.orders", column="order_date", column_label="주문일",
+                       op=">=", values=["2026-04-22 00:00:00"]),
+            ReadFilter(table="shop.orders", column="order_date", column_label="주문일",
+                       op="<", values=["2026-10-23 00:00:00"]),
+        ],
+    )  # fmt: skip
+    first = given([["0"]], [], "direct").model_copy(update={"read": read, "sql": sql})
+    monkeypatch.setattr(answering, "_answer", lambda *a, **k: first)
+    ran: list[str] = []
+
+    def run(table_id, again):
+        ran.append(again)
+        return QueryResult(["n"], [["79"]], 0)
+
+    found = answering.answer(
+        "활성 공급사는 몇 곳?", snapshot([orders]), run_sql=run, count_to_the_data=True
+    )
+    [again] = ran
+    assert "'2025-03-22 00:00:00'" in again and "'2025-09-22 00:00:00'" in again
+    assert found.rows == [] and found.message.endswith(
+        "데이터 최신일(2025-09-21) 기준으로 같은 길이의 기간(2025-03-22~2025-09-21)을(를) 세면 "
+        "활성 공급사 수 79입니다."
+    )
