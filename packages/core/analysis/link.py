@@ -157,9 +157,11 @@ def discover(
         for p in profiles
     }
     ambiguous_domains: list[str] = []
-    # Each table's columns of one value alone: the group a child's codes are of, where
-    # its table names it (scoped_candidates).
-    fixed = fixed_values(profiles)
+    # Each table's columns of one value alone over all its linked rows (the sample read
+    # whole, or measured): the group a child's codes are of, where its table names it
+    # (scoped_candidates).
+    scopes = {c.name.lower() for d in dictionary_tables(profiles) for c in d.columns}
+    fixed = fixed_values(profiles, reading("fixed") if measure else None, filters, scopes, errors)
     keyed, partial = find_candidates(columns, looked_up)
     reference = {f"{p.database}.{p.table}" for p in profiles if is_reference(p)}
     own = row_numbers(columns)

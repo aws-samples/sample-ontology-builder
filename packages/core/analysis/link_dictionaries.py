@@ -5,9 +5,10 @@ a condition.
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 
+from core.analysis.athena import QueryFailed, QueryResult
 from core.analysis.link_columns import (
     DATE_SHARE,
     UNIQUE_SHARE,
@@ -183,21 +184,73 @@ def measure_named(name: str) -> bool:
     return bool(_MEASURE.search(_snake(name)))
 
 
-# Each table's columns holding one value alone (a game's purchases: game_id 2), by
-# lowercased name: which group of a dictionary its codes are of, when the group's scope
-# is such a column (Fixed).
+# Each table's columns holding one value alone in the whole of what is linked (a game's
+# purchases: game_id 2), by lowercased name: which group of a dictionary its codes are
+# of, when the group's scope is such a column (Fixed). A sample showing one value says
+# nothing of the rows it did not read: the table is read whole, or measured (fixed_sql).
 Fixed = dict[str, dict[str, str]]
 
 
-def fixed_values(profiles: Iterable[TableProfile]) -> Fixed:
-    return {
-        f"{p.database}.{p.table}": {
-            c.name.lower(): c.values[0].value
+def _read_whole(table: TableProfile) -> bool:
+    return (
+        table.sample_percent >= 100
+        and table.partition_rows is not None
+        and table.sample_rows >= table.partition_rows
+    )
+
+
+def fixed_sql(table: TableProfile, names: list[str], where: str = "") -> str:
+    """Each column's distinct values and its least, over the rows linked: one value
+    alone where the count is 1."""
+    reads = ", ".join(
+        f"count(DISTINCT {ident(n)}), min(CAST({ident(n)} AS VARCHAR))" for n in names
+    )
+    return f"SELECT {reads} FROM {ident(table.database)}.{ident(table.table)}{where}"
+
+
+def fixed_values(
+    profiles: Iterable[TableProfile],
+    query: Callable[[str], QueryResult] | None = None,
+    filters: dict[str, str] | None = None,
+    scopes: set[str] | None = None,
+    errors: list[str] | None = None,
+) -> Fixed:
+    """The columns of one value alone (Fixed), of those named as a scope may be named
+    (`scopes`, lowercased; None: any): the sample's one value, where the sample is the
+    whole table; else measured with `query` (none given: not known, not fixed)."""
+    found: Fixed = {}
+    for p in profiles:
+        table_id = f"{p.database}.{p.table}"
+        sampled = {
+            c.name: c.values[0].value
             for c in p.columns
-            if c.distinct == 1 and c.values_complete and len(c.values) == 1
+            if c.distinct == 1
+            and c.values_complete
+            and len(c.values) == 1
+            and (scopes is None or c.name.lower() in scopes)
         }
-        for p in profiles
-    }
+        if not sampled:
+            continue
+        if _read_whole(p):
+            found[table_id] = {n.lower(): v for n, v in sampled.items()}
+            continue
+        if query is None:
+            continue
+        names = sorted(sampled)
+        try:
+            [row] = query(fixed_sql(p, names, (filters or {}).get(table_id, ""))).rows
+        except (QueryFailed, ValueError) as error:
+            if errors is not None:
+                errors.append(f"{table_id}: {error}")
+            continue
+        measured = {
+            n.lower(): sampled[n]
+            for i, n in enumerate(names)
+            if str(row[2 * i]) == "1" and row[2 * i + 1] == sampled[n]
+        }
+        if measured:
+            found[table_id] = measured
+    return found
 
 
 def counts_quantities(values: Iterable[str]) -> bool:
