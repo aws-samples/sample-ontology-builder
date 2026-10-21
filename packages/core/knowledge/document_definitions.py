@@ -22,7 +22,18 @@ from core.knowledge.semantics import _norm
 
 # The endings a word may have beyond a name and still name its figure: a plural, or a
 # count's or a total's ending (compacted).
-_ENDINGS = frozenset({"s", "es", "수", "건수", "개수", "합계", "총계", "총합", "count", "total"})
+_ENDINGS = frozenset(
+    {"s", "es", "수", "건", "건수", "개수", "합계", "총계", "총합", "count", "total"}
+)
+
+
+def stem(written: str) -> str:
+    """A word (canonical) without the count's ending it ends with ("품질이슈건" ->
+    "품질이슈"), as a question says the thing counted; itself without one."""
+    for ending in sorted(_ENDINGS, key=len, reverse=True):
+        if written.endswith(ending) and len(written) - len(ending) >= 2:
+            return written[: -len(ending)]
+    return written
 
 
 class DocumentDefinition(BaseModel):
@@ -49,6 +60,9 @@ class DocumentDefinition(BaseModel):
     # does not map onto the catalog whole). Additive: absent, none.
     equivalent: list[str] = []
     pending: list[str] = []
+    # Of no metric's word, read whole onto the catalog: a question saying it may use it as
+    # the document's definition (source-based, not approved), said so.
+    usable: bool = False
     # Why, by metric id, in the person's words (the card's and the note's).
     reasons: dict[str, str] = {}
     # The definition as a structure of the catalog (definition_structure), when read.
@@ -180,6 +194,6 @@ def still_held(
             )
         ]
         pending = [i for i in d.pending if i in by_id]
-        if metrics or pending or d.terms:
+        if metrics or pending or d.terms or d.usable:
             kept.append(d.model_copy(update={"metrics": metrics, "pending": pending}))
     return kept

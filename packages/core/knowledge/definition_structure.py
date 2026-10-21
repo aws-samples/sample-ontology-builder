@@ -54,6 +54,10 @@ itself says, never as a column's name suggests:
   catalog, an operator and the value as the catalog writes it (one of its values when
   they are listed). A flag described in words ("marked as preferred", "사용 상태") is
   that column = its value.
+- comparisons: a condition of one column against another of the same row, as a share
+  ("rejected quantity over 5% of the ordered quantity": rejected > 0.05 * ordered).
+- A classification ("an order line is a quality issue when …") is a figure too: the rows
+  of the table it classifies (count), under its conditions.
 - related_rows: a requirement that rows of another table exist for it ("at least one
   purchase order in the last 6 months"): that table, its conditions, and within_days
   with the time column it is counted on.
@@ -72,6 +76,17 @@ class DefinedCondition(BaseModel):
     value: str | list[str] = Field(description="as the catalog writes it")
 
 
+class ColumnComparison(BaseModel):
+    """A condition of one column against another of the same row, scaled: `column` `op`
+    `factor` * `other` (불합격 수량 > 0.05 * 발주 수량)."""
+
+    table: str = Field(description="database.table of both columns")
+    column: str
+    op: Literal[">", ">=", "<", "<=", "=", "!="]
+    factor: float = Field(default=1.0, description="what `other` is multiplied by (5% = 0.05)")
+    other: str = Field(description="the other column of the same row")
+
+
 class RelatedRows(BaseModel):
     table: str = Field(description="database.table whose rows must exist")
     conditions: list[DefinedCondition] = []
@@ -88,6 +103,8 @@ class StructuredDefinition(BaseModel):
     aggregation: Aggregation | None = None
     column: str | None = Field(default=None, description="null: rows counted")
     conditions: list[DefinedCondition] = []
+    # Conditions of a column against another of the same row (a share of it).
+    comparisons: list[ColumnComparison] = []
     related_rows: list[RelatedRows] = []
 
 
@@ -125,6 +142,51 @@ def catalog_slice(snapshot: KnowledgeSnapshot, metrics: Sequence[MetricKnowledge
                 ids.append(b)
     known = {t.id for t in snapshot.tables}
     return [i for i in ids if i in known][:MOST_TABLES]
+
+
+def tables_for(snapshot: KnowledgeSnapshot, words: str, most: int = 4) -> list[str]:
+    """The tables a definition naming no metric is read against: those the linker ranks
+    first for its words (linking.index_for), and those joined to them."""
+    from core.query.linking import index_for
+
+    ranked = [t for t, score in index_for(snapshot).rank(words) if score > 0][:most]
+    ids = list(ranked)
+    for j in snapshot.joins:
+        for a, b in ((j.child_table, j.parent_table), (j.parent_table, j.child_table)):
+            if a in ranked and b not in ids:
+                ids.append(b)
+    return ids[:MOST_TABLES]
+
+
+def described(snapshot: KnowledgeSnapshot, definition: StructuredDefinition) -> str:
+    """The structure in the catalog's words, for the model writing a question's answer:
+    the rows it counts and the conditions on them."""
+    by_id = {t.id: t for t in snapshot.tables}
+
+    def column(table: str, name: str | None) -> str:
+        found = (
+            next((c for c in by_id[table].columns if c.name == name), None)
+            if table in by_id
+            else None
+        )
+        return f"{name}({found.label})" if found is not None and found.label else str(name)
+
+    table = definition.table or ""
+    parts = [
+        f"{c.column} {c.op} {c.value if isinstance(c.value, str) else ', '.join(c.value)}"
+        for c in definition.conditions
+    ]
+    parts += [
+        f"{column(c.table, c.column)} {c.op} {c.factor:g} * {column(c.table, c.other)}"
+        for c in definition.comparisons
+    ]
+    parts += [
+        f"{r.table}의 행이 있음"
+        + (f"(최근 {r.within_days}일, {r.time_column})" if r.within_days else "")
+        for r in definition.related_rows
+    ]
+    figure = f"{definition.aggregation}({definition.column or '*'})"
+    return f"{table}의 행 중 " + (" 그리고 ".join(parts) or "모든 행") + f"; 수치는 {figure}"
 
 
 def catalog_text(snapshot: KnowledgeSnapshot, tables: Sequence[str]) -> str:
@@ -216,6 +278,10 @@ def within(
     for c in [*found.conditions, *(c for r in found.related_rows for c in r.conditions)]:
         if not has(c.table, c.column):
             missing.append(f"{c.table}.{c.column}")
+    for c in found.comparisons:
+        for column in (c.column, c.other):
+            if not has(c.table, column):
+                missing.append(f"{c.table}.{column}")
     for r in found.related_rows:
         if not has(r.table, r.time_column):
             missing.append(f"{r.table}.{r.time_column or ''}")
@@ -279,6 +345,13 @@ def compare(
             metric=metric.id, outcome="unrelated", reason=f"다른 대상: {definition.table}"
         )
     ours, theirs = _conditions_of(definition), _metric_conditions(metric)
+    if definition.comparisons:
+        said = "; ".join(
+            f"{c.column} {c.op} {c.factor:g}*{c.other}" for c in definition.comparisons
+        )
+        return Comparison(
+            metric=metric.id, outcome="different", reason=f"문서는 조건을 더합니다: {said}"
+        )
     if definition.related_rows:
         required = "; ".join(
             f"{r.table}의 행"
@@ -321,7 +394,12 @@ def rivals(
     names: of the definition's table, its function and its conditions, whatever their
     column (a header's subtotal and its total due). Compared too, so a figure the data
     answers the word with otherwise is not missed, nor one that is its own."""
-    if not definition.mapped or definition.table is None or definition.related_rows:
+    if (
+        not definition.mapped
+        or definition.table is None
+        or definition.related_rows
+        or definition.comparisons
+    ):
         return []
     ours = _conditions_of(definition)
     return [

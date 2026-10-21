@@ -133,3 +133,24 @@ def defined_in_conversation(
         return snapshot
     kept._document_definitions = held
     return kept
+
+
+def with_document_terms(snapshot: KnowledgeSnapshot, question: str) -> KnowledgeSnapshot:
+    """The snapshot with the documents' definitions the question's words are of no
+    metric's (definition_choice.document_terms), as terms of this question: read as the
+    document defines them, source-based and not approved, said in the answer."""
+    from core.query.definition_choice import document_terms
+
+    if not getattr(snapshot, "_document_definitions", None):
+        return snapshot
+    found = document_terms(snapshot, question)
+    if not found:
+        return snapshot
+    held = snapshot._document_definitions
+    try:
+        kept = apply_changes(snapshot, [TermAdd(term=t) for t in found])
+    except EditError:
+        log.exception("question.document_terms_unapplied")
+        return snapshot
+    kept._document_definitions = held
+    return kept

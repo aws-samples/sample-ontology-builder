@@ -33,7 +33,12 @@ from core.query.default_filter import (
     unapplied_notes,
     with_default_filters,
 )
-from core.query.definition_choice import definition_choice, document_definition_notes
+from core.query.definition_choice import (
+    definition_choice,
+    document_definition_notes,
+    needs_another_path,
+    used_definition_notes,
+)
 from core.query.definition_notes import definition_notes
 from core.query.engines import Authored, ModelSpecEngine, SpecEngine, SpecRequest
 from core.query.evaluate import NotReadOnly, read_only_tables
@@ -842,6 +847,12 @@ def _what_it_asks(
         said = shown_reason(spec.reason, spec, snapshot) or REFUSED_BY_SPEC[kind]
         refused = result.model_copy(update={"status": "not_answerable", "message": said})
         return spec, (refused, _fell(kind, said, shape=spec.unsupported))
+    if needs_another_path(snapshot, question):
+        # A document's definition the question is read with compares two columns of a row:
+        # no condition of a spec says it, so a later path, writing SQL, answers.
+        said = REFUSED_BY_SPEC["shape"]
+        refused = result.model_copy(update={"status": "not_answerable", "message": said})
+        return spec, (refused, _fell("shape", said, shape="definition.column_comparison"))
     # A table one of a family (one per game) the question did not pick: the member it
     # names, else the family's default, else asked back; never one picked silently.
     spec, asking = family_choice(snapshot, spec, question, chosen)
@@ -1472,7 +1483,11 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         if given.engine == "queryspec"
         else unapplied_notes(snapshot, question, tables, given.sql, used)
     )
-    added = [n for n in [*([said] if said else []), *defined, *scoped] if n not in notes]
+    # A document's definition the question was read with: whose, source-based.
+    documented = used_definition_notes(snapshot, question) if given.sql else []
+    added = [
+        n for n in [*([said] if said else []), *defined, *scoped, *documented] if n not in notes
+    ]
     if added or notes != given.notes:
         return given.model_copy(update={"notes": [*notes, *added]})
     return given

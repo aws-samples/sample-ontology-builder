@@ -40,6 +40,7 @@ from core.knowledge.definition_structure import (
     measured,
     measurement,
     rivals,
+    tables_for,
 )
 from core.knowledge.definitions import WHOLE_ROWS
 from core.knowledge.document_definitions import (
@@ -128,7 +129,7 @@ def compared(
     named = metrics_named(snapshot, definition.word)
     terms = terms_against(snapshot, definition.word, definition.meaning)
     if not named:
-        return definition.model_copy(update={"terms": terms})
+        return _of_no_metric(snapshot, definition, comparer, terms)
     structure = None
     if comparer is not None:
         try:
@@ -171,6 +172,32 @@ def compared(
             "reasons": {i: c.reason for i, c in outcomes.items()},
             "structure": structure.model_dump(mode="json"),
         }
+    )
+
+
+def _of_no_metric(
+    snapshot: KnowledgeSnapshot,
+    definition: DocumentDefinition,
+    comparer: Comparer | None,
+    terms: list[str],
+) -> DocumentDefinition:
+    """A definition of a word no metric names (a classification: "a line is a quality
+    issue when …"): read onto the tables the linker ranks for it; read whole, a question
+    saying the word may use it (usable), as the document's, not approved."""
+    if comparer is None or terms or definition.kind not in {"definition", "metric"}:
+        return definition.model_copy(update={"terms": terms})
+    tables = tables_for(snapshot, f"{definition.word} {definition.meaning}")
+    if not tables:
+        return definition.model_copy(update={"terms": terms})
+    try:
+        structure = comparer.structure(snapshot, tables, definition.word, definition.meaning)
+    except Exception:
+        log.exception("document.definition_unread", extra={"word": definition.word})
+        structure = None
+    if structure is None or not structure.mapped or structure.table is None:
+        return definition.model_copy(update={"terms": terms})
+    return definition.model_copy(
+        update={"terms": terms, "usable": True, "structure": structure.model_dump(mode="json")}
     )
 
 
@@ -406,7 +433,7 @@ def register(
         )
         if current is None or not (metrics or terms):
             _classify(registry.records, document.project_id, candidate.case_id, "source")
-            if held.pending:
+            if held.pending or held.usable:
                 _keep_pending(registry.records, document.project_id, held)
                 kept.add(candidate.id)
             continue
