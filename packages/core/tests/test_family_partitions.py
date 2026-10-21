@@ -362,6 +362,65 @@ def test_through_the_answer_a_later_path_reading_one_part_is_refused_not_asked()
     assert through(both).status == "answered"
 
 
+def test_a_default_filter_s_value_one_part_holds_is_counted_over_the_parts_together():
+    """Eval J 2026-10-21: the default filter's customer is held by one region's copy only;
+    the value probe picked that member, and the gate refused it as one part. The family
+    read combined, the condition on every member's rows, is the figure (k2's in the
+    newest partition: 1.0, orders_kr's only)."""
+    from datetime import UTC, datetime
+
+    from test_query import FakeModel
+
+    from core.query.answer import answer
+    from core.query.spec import Condition
+
+    ours = TermKnowledge(
+        term="우리 회사", meaning="이 프로젝트를 쓰는 고객", default_filter=True,
+        refers=[TermRef(table=t, column="user_id", values=["k2"]) for t in (KR, JP)],
+        source="test", added_by="tester", added_at=datetime(2026, 10, 21, tzinfo=UTC),
+    )  # fmt: skip
+
+    def whole(name, users):  # read whole by the profile: its users known (value_probe)
+        read = orders(name, rows=len(ROWS[f"dw.{name}"]))
+        read.columns[2] = read.columns[2].model_copy(update={"values": users})
+        return read
+
+    known = knowing(kr=whole("orders_kr", ["k1", "k2"]), jp=whole("orders_jp", ["j1", "j2"]))
+    known = known.model_copy(update={"terms": [ours]})
+    from core.query.value_probe import one_holder
+
+    assert one_holder(known, MEMBERS, [], "주문 금액", None) == (KR, "user_id", "k2")
+    db = loaded(known, ROWS)
+
+    def run_sql(table_id, sql, *checked):
+        found = _ran(db, sql)
+        return QueryResult([f"c{i}" for i in range(len(found[0]) if found else 1)], found, 0)
+
+    for read in (JP, KR):  # the member without the value, and the one holding it
+        written = spec(amount(read), combined=()).model_dump(
+            mode="json", exclude={"defaulted", "combined"}
+        )
+        given = answer(
+            "주문 금액", known, client=FakeModel(written), model_id="m",
+            run_sql=run_sql, today=date(2026, 7, 30),
+        )  # fmt: skip
+        assert given.status == "answered", given.message
+        assert given.spec.combined == [read] and given.spec.defaulted == ["우리 회사"]
+        assert Condition(table=read, column="user_id", op="=", value="k2") in given.spec.filters
+        assert "orders_kr" in given.sql and "orders_jp" in given.sql
+        assert [[_plain(v) for v in r] for r in given.rows] == [[1.0]]
+        assert "family.partial" not in [f.kind for f in given.fallthrough]
+    # A member the question names is read alone, its term over both no pick of the other.
+    kc = TermKnowledge(
+        term="orders", meaning="주문", refers=[TermRef(table=KR), TermRef(table=JP)],
+        source="test", added_by="tester", added_at=datetime(2026, 10, 21, tzinfo=UTC),
+    )  # fmt: skip
+    both = knowing(terms=[kc])
+    assert family_gate(both, "7월 jp orders 금액", {JP}) == (None, None)
+    named, asked = family_choice(both, spec(amount(), combined=()), "7월 jp orders 금액")
+    assert asked is None and named.combined == [] and named.measures[0].table == JP
+
+
 # --- the knowledge: a person's confirmation of a measurement ---------------------------
 
 

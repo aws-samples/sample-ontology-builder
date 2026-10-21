@@ -169,3 +169,46 @@ def _two_services():
         filters=[Condition(table="kc.devices", column="device_id", op="=", value="dev-0042")],
     )
     return data, spec, None
+
+
+def test_a_service_s_value_held_by_another_region_copy_is_that_service_s_not_none():
+    """Eval J 2026-10-21: the service option named one region's copy, the value was in the
+    other's; measured on the named copy alone it was 'in none of them' and refused. A
+    service holds what any member of its family holds; a table without the column is
+    not measured by it."""
+    from core.query.answer import _held_by
+    from core.query.spec import Clarification, Option
+
+    known = licences(["customerId-0001"], ["customerId-0003"], rows=1_000_000)
+    kme = master("kr", columns(3)).model_copy(update={"id": "kme.devices", "name": "devices"})
+    asking = Clarification(
+        kind="choice", term="단말", question="어느 서비스?",
+        options=[
+            Option(label="KC", refers=[TermRef(table="dw.us_user_mst")]),
+            Option(label="KME", refers=[TermRef(table="kme.devices")]),
+        ],
+    )  # fmt: skip
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric=nru("us").id, label="n")],
+        filters=[
+            Condition(table="dw.us_user_mst", column="customerid", op="=", value="customerId-0001")
+        ],
+    )
+    asked = "'customerId-0001' 단말 수"
+
+    def probe(table, column, value):
+        return table == "dw.eu_user_mst"
+
+    # The KME table has no such column: not measured, so the value decides nothing.
+    no_column = known.model_copy(update={"tables": [*known.tables, kme]})
+    assert _held_by(no_column, spec, asked, asking, probe) is None
+    owned = kme.model_copy(
+        update={"columns": [*kme.columns, ColumnKnowledge(name="customerid", type="string")]}
+    )
+    with_column = known.model_copy(update={"tables": [*known.tables, owned]})
+    assert _held_by(with_column, spec, asked, asking, probe) == (
+        ["dw.us_user_mst"],
+        "customerid",
+        "customerId-0001",
+    )
