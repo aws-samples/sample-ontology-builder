@@ -28,6 +28,33 @@ def metric_view(metric: dict[str, Any], table_label: str = "") -> dict[str, Any]
     }
 
 
+# Figures a calculation planned side by side: named so an answer computing them apart
+# asks every one, and names any it cannot (never answers some and drops the rest unsaid).
+MAX_PLANNED = 12
+
+
+def planned_figures(question: dict[str, Any]) -> list[str]:
+    """The figures a calculation that was not answered had planned (its spec's measures'
+    labels), when it planned two or more: the work an answer computing them apart owes."""
+    answer = question.get("answer") or {}
+    if question.get("status") == "answered" or answer.get("status") == "answered":
+        return []
+    measures = (answer.get("spec") or {}).get("measures") or []
+    labels = [str(m.get("label") or "")[:200] for m in measures if isinstance(m, dict)]
+    labels = [label for label in labels if label]
+    return labels[:MAX_PLANNED] if len(labels) >= 2 else []
+
+
+def figures_not_computed(question: dict[str, Any]) -> list[str]:
+    """The figures an answer says it could not compute (note across.figures_unmet)."""
+    notes = (question.get("answer") or {}).get("notes") or []
+    return [
+        str((n.get("params") or {}).get("figures", ""))[:400]
+        for n in notes
+        if isinstance(n, dict) and n.get("code") == "across.figures_unmet"
+    ][:MAX_PLANNED]
+
+
 def answer_view(
     project_id: str,
     question: dict[str, Any],
@@ -144,6 +171,15 @@ def answer_view(
         }
     if answer.get("parts") and not found.get("parts"):
         found["part_questions"] = answer["parts"]
+    if planned := planned_figures(question):
+        found["planned_figures"] = planned
+        found["next_action"] = (
+            "This calculation planned these figures together and was not answered. If you "
+            "ask for them separately, ask for every one; name any you cannot compute as "
+            "not computed in your answer."
+        )
+    if missing := figures_not_computed(question):
+        found["figures_not_computed"] = missing
     # A large evidence object must not make an otherwise useful answer disappear.
     if len(json.dumps(found, ensure_ascii=False).encode()) > MAX_TOOL_BYTES:
         found["evidence"] = []

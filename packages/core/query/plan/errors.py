@@ -42,5 +42,15 @@ class Unsupported(PlanRefusal):
     """A combination the compiler does not compute."""
 
 
+class PartUnmet(ResolveError):
+    """One part of a drill-across the data does not link (DATA_UNMET, a measured fact):
+    the figures it aggregates, `figures` (the spec's measure indices), cannot be counted
+    by any reading or path; the other parts, aggregated each on its own, still can."""
+
+    def __init__(self, code: str, figures: tuple[int, ...], **params: Any) -> None:
+        super().__init__(code, **params)
+        self.figures = figures
+
+
 class PlanBug(_Coded):
     """A plan that breaks an invariant: the plan function's mistake, never a refusal."""

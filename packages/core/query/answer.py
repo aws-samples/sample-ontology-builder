@@ -43,6 +43,7 @@ from core.query.grounding import check as grounding_check
 from core.query.intent import IntentError
 from core.query.metric_choice import metric_asked, metric_choice
 from core.query.notes import Note, note, plain, texts
+from core.query.part_unmet import unmet_note, without_figures
 from core.query.path import (
     Fallthrough,
     Path,
@@ -255,6 +256,9 @@ class _Compile:
     refusal: Refusal | None = None
     ended: bool = False
     crash: PlanCrash | None = None
+    # Refused for one drill-across part the data does not link (plan PartUnmet): the
+    # spec's figures that part aggregates (part_unmet.py).
+    figures: tuple[int, ...] = ()
 
 
 # The plan's own mistake on a spec (plan.crash, plan.render_mismatch): said, and a later
@@ -287,6 +291,7 @@ def _compiled(
             told=f"[{error.code}] {error.text}",
             said=error.text,
             refusal=_refusal(error.code, params),
+            figures=error.figures if isinstance(error, plan_compiler.PartUnmet) else (),
         )
     except Exception as error:  # the plan's mistake: coded, kept, a later path tries
         spec_hash = digest(spec.model_dump_json())
@@ -302,6 +307,30 @@ def _compiled(
 def _failed(code: str, spec: QuerySpec, crash: PlanCrash | None = None) -> _Compile:
     said = _PLAN_CRASHED if plan_only(spec) else _PLAN_FAILED
     return _Compile(told=said, said=said, refusal=_refusal(code, {}), ended=True, crash=crash)
+
+
+def _rest_compiled(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    made: _Compile,
+    question: str,
+    today: date,
+    reading: SenseReading,
+) -> tuple[QuerySpec, _Compile, SenseReading, Note] | None:
+    """The spec without the figures of its part the data does not link, compiled, with
+    the note naming them: None when its figures are not each its own, or the rest does
+    not compile either."""
+    rest = without_figures(snapshot, spec, made.figures)
+    if rest is None or made.refusal is None:
+        return None
+    kept = [i for i in range(len(spec.measures)) if i not in made.figures]
+    at = {old: new for new, old in enumerate(kept)}
+    read = tuple(at[i] for i in reading.read if i in at)
+    compiled = _compiled(snapshot, rest, question, today, sense_read=read)
+    if compiled.ready is None:
+        return None
+    said = unmet_note(spec, made.figures, made.refusal.params)
+    return rest, compiled, replace(reading, spec=rest, read=read), said
 
 
 def _name_label(label: str) -> str:
@@ -587,6 +616,14 @@ def _spec_path(
         scoped: list[Note] = lifted_notes(snapshot, undefaulted, question)
         with span("spec.validate", correction=bool(failed)):
             made = _compiled(snapshot, spec, question, today, sense_read=reading.read)
+            if made.figures and (
+                rest := _rest_compiled(snapshot, spec, made, question, today, reading)
+            ):
+                # One part's figures the data does not link: the others answered, those
+                # named (part_unmet.py), never all refused nor any dropped unsaid.
+                spec, made, reading, left_out = rest
+                result.spec = spec
+                scoped.append(left_out)
             unmet = made.refusal is not None and made.refusal.code in DATA_UNMET
             refused_by_default = False
             if made.ready is None and not made.ended and spec.defaulted and not unmet:

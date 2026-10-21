@@ -142,3 +142,56 @@ def test_a_reply_to_an_ask_back_is_the_persons_words_too():
     asked.messages = [{"role": "user", "content": [{"text": untrusted(choice)}]}]
     client = Client(items=[item("Northern region", "missing")])
     assert review_coverage(client, "model", asked, metered=False)["state"] == "partial"
+
+
+def _asked(question_id: str, result: dict) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=question_id,
+        question_id=question_id,
+        status="completed",
+        name="ask",
+        arguments={"question": question_id},
+        result=result,
+    )
+
+
+def test_figures_planned_together_and_answered_apart_are_checked_each():
+    # The first calculation planned four services' figures and was refused; the turn
+    # then asked two of them apart. The check runs, and is told the four planned.
+    planned = [f"{s} 단말 수" for s in "ABCD"]
+    owed = turn("모델이 서비스마다 몇 대씩 있는지 비교해 줘")
+    owed.calls = [
+        _asked("q-all", {"status": "not_answerable", "planned_figures": planned}),
+        _asked("q-a", {"status": "answered", "columns": ["A 단말 수"]}),
+    ]
+    assert needed(owed)
+    client = Client(
+        items=[
+            {
+                "asked": "서비스마다 몇 대씩",
+                "requested": "C 단말 수",
+                "kind": "quantity",
+                "status": "missing",
+                "references": [],
+            }
+        ]
+    )
+    found = review_coverage(client, "m", owed, metered=False)
+    assert found["state"] == "partial"
+    sent = client.calls[0]["messages"][0]["content"][0]["text"]
+    import json
+
+    told = json.loads(sent)["calculations"]
+    assert told[0]["planned_figures"] == planned
+    assert "planned_figures" not in told[1]
+    assert "planned_figures" in client.calls[0]["system"][1]["text"]
+
+
+def test_an_answer_naming_a_figure_not_computed_is_checked():
+    one = turn("모델이 서비스마다 몇 대씩 있는지 비교해 줘")
+    one.calls = [
+        _asked("q-all", {"status": "answered", "figures_not_computed": ["A 단말 수"]}),
+    ]
+    assert needed(one)
+    one.calls = [_asked("q-all", {"status": "answered"})]
+    assert not needed(one)
