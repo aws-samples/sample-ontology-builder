@@ -3460,7 +3460,7 @@ export interface components {
              * Phase
              * @enum {string}
              */
-            phase: "profile" | "link" | "interpret" | "assemble" | "partition_lag" | "verify_metrics" | "verify_keys" | "time_semantics" | "scope_values" | "verify_exclusions" | "verify_identities" | "row_identities" | "verify_changes" | "definition_pairs" | "publish";
+            phase: "profile" | "link" | "interpret" | "assemble" | "partition_lag" | "verify_metrics" | "verify_keys" | "time_semantics" | "scope_values" | "verify_exclusions" | "verify_identities" | "row_identities" | "verify_changes" | "definition_pairs" | "scope_coverage" | "publish";
             /**
              * Unit
              * @default queries

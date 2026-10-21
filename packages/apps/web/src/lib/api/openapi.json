@@ -12408,6 +12408,7 @@
        "row_identities",
        "verify_changes",
        "definition_pairs",
+       "scope_coverage",
        "publish"
       ],
       "title": "Phase"
