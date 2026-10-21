@@ -87,6 +87,7 @@ from core.query.service_choice import (
     person_words,
     service_choice,
     service_gate,
+    spec_columns,
 )
 from core.query.settle import SenseReading, by_sense, settle
 from core.query.shown_reason import shown_clarification, shown_reason
@@ -1486,13 +1487,14 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
     if asked is None and (said is None or said.code != "table.partition_part"):
         # One service's table of several the question did not pick, whichever path read it
         # (service_choice.service_gate); an agent's own pick of one is said.
-        read_columns: dict[str, set[str]] = {}
-        # The conditions its SQL keeps rows by: the columns a service must hold to answer.
-        held = given.read or answer_read(snapshot, given.sql, None)
-        for found in held.filters if held else []:
-            read_columns.setdefault(found.table, set()).add(found.column)
         asked, assumed = service_gate(
-            snapshot, question, tables, used, chosen, person_words(), read_columns
+            snapshot,
+            question,
+            tables,
+            used,
+            chosen,
+            person_words(),
+            _columns_read(snapshot, given, tables),
         )
         if asked is not None:
             asked = grounded_options(asked, snapshot, SERVICE_OPTIONS)
@@ -1573,6 +1575,32 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
     if added or notes != given.notes:
         return given.model_copy(update={"notes": [*notes, *added]})
     return given
+
+
+def _columns_read(
+    snapshot: KnowledgeSnapshot, given: Answer, tables: set[str]
+) -> dict[str, set[str]]:
+    """Table -> the columns an answer reads of it, as the service gate needs them (the same
+    a spec decided by, service_choice.spec_columns): its spec's on the QuerySpec path, and
+    every column its SQL names that one table read alone has."""
+    found: dict[str, set[str]] = {}
+    if given.engine == "queryspec" and given.spec is not None:
+        for table, columns in spec_columns(snapshot, given.spec).items():
+            found.setdefault(table, set()).update(columns)
+    try:
+        parsed = sqlglot.parse_one(given.sql, dialect="trino")
+    except sqlglot.errors.ParseError:
+        return found
+    held = {
+        t: {c.name.lower(): c.name for c in snapshot.table(t).columns}
+        for t in tables
+        if any(k.id == t for k in snapshot.tables)
+    }
+    for column in parsed.find_all(sqlglot.exp.Column):
+        owners = [t for t, names in held.items() if column.name.lower() in names]
+        if len(owners) == 1:
+            found.setdefault(owners[0], set()).add(held[owners[0]][column.name.lower()])
+    return found
 
 
 def early_choice(

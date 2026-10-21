@@ -439,3 +439,170 @@ def test_services_named_as_people_say_them_and_every_service_holding_the_data_of
     # A word only starting with the name names nothing.
     asked, _ = service_gate(known, "KEY 단말 모델 상위 5개", {"dw.efm_devices"})
     assert asked is not None
+
+
+def _only_bravo_patched() -> KnowledgeSnapshot:
+    known = _with(_bare("delta"))
+    return known.model_copy(
+        update={
+            "tables": [
+                _bare(t.name.split("_")[0])
+                if t.name.endswith("_devices") and t.name != "bravo_devices"
+                else t
+                for t in known.tables
+            ]
+        }
+    )
+
+
+def test_a_spec_answer_one_service_alone_can_give_survives_the_final_gate():
+    """F13: the gate after every path reads the spec's own columns (a measure's too)."""
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table="dw.bravo_devices", aggregation="count_distinct", column="patch_date",
+                label="패치 일자 수",
+            )
+        ],
+    )  # fmt: skip
+    found = answer(
+        "패치 일자 종류 수", _only_bravo_patched(), client=FakeModel(spec.model_dump(mode="json")),
+        model_id="m", run_sql=lambda *a: QueryResult(["m0"], [["5"]], 0), today=date(2026, 7, 30),
+    )  # fmt: skip
+    assert found.status == "answered" and "service.only" in {n.code for n in found.notes}
+    # A later path's SQL: the columns it names, measured or kept by.
+    sql = 'SELECT count(DISTINCT patch_date) AS "n" FROM "dw"."bravo_devices"'
+    later = _later(sql, "패치 일자 종류 수", _only_bravo_patched())
+    assert later.status == "answered" and "service.only" in {n.code for n in later.notes}
+
+
+def _renamed(**names: str) -> KnowledgeSnapshot:
+    known = knowing()
+    return known.model_copy(
+        update={
+            "terms": [t.model_copy(update={"term": names.get(t.term, t.term)}) for t in known.terms]
+        }
+    )
+
+
+def test_the_longest_service_name_said_wins_over_a_prefix_of_it():
+    """F17: "Knox Manage" names that service, not also the one called "Knox"."""
+    known = _renamed(Alpha="Knox", Bravo="Knox Manage")
+    patched = counting("bravo", patched_before=OLD)
+    assert service_choice(known, patched, "Knox Manage 패치 이전 단말 수") == (patched, None, None)
+    _, asked, _ = service_choice(known, patched, "Knox 패치 이전 단말 수")
+    assert asked is not None and [o.label for o in asked.options] == ["Knox", "Knox Manage"]
+
+
+def _term(word: str, table: str, **extra) -> TermKnowledge:
+    return TermKnowledge(
+        term=word, meaning=word, refers=[TermRef(table=table, column="patch_date")],
+        source="person", added_by="a", added_at=datetime.now(UTC), **extra,
+    )  # fmt: skip
+
+
+def test_terms_of_two_services_ask_whatever_their_order_and_never_one_option():
+    """F18: every term hit counts; a conflict is asked among them, in any order."""
+    patched = counting("bravo", patched_before=OLD)
+    for terms in (
+        (_term("보안패치", "dw.alpha_devices"), _term("패치레벨", "dw.bravo_devices")),
+        (_term("보안패치", "dw.bravo_devices"), _term("패치레벨", "dw.alpha_devices")),
+    ):
+        _, asked, _ = service_choice(knowing(*terms), patched, "보안패치 와 패치레벨 이전 단말")
+        assert asked is not None and {o.label for o in asked.options} == {"Alpha", "Bravo"}
+    # One other service named, the one read not: both are the choice, never one alone.
+    _, asked, _ = service_choice(knowing(), patched, "Alpha 패치 이전 단말")
+    assert asked is not None and [o.label for o in asked.options] == ["Alpha", "Bravo"]
+
+
+def test_a_default_term_confirms_the_service_read_and_moves_no_other():
+    """F18: a default on one service's table is no pick for a question reading another."""
+    own = TermKnowledge(
+        term="테스트 제외", meaning="테스트 단말 제외", default_filter=True,
+        refers=[TermRef(table="dw.bravo_devices", column="b00", values=["t1"])],
+        source="person", added_by="alice", added_at=datetime.now(UTC),
+    )  # fmt: skip
+    _, asked, _ = service_choice(knowing(own), counting("alpha", patched_before=OLD), "패치 이전")
+    assert asked is not None and len(asked.options) == 3
+    assert (
+        service_choice(knowing(own), counting("bravo", patched_before=OLD), "패치 이전")[1] is None
+    )
+
+
+def _events(service: str) -> TableKnowledge:
+    return TableKnowledge(
+        id=f"dw.{service}_events", source_id="s", database="dw", name=f"{service}_events",
+        role="event", label=f"{service} 이벤트",
+        columns=[
+            ColumnKnowledge(name="device_id", type="string", role="identifier"),
+            ColumnKnowledge(name="kind", type="string", role="attribute"),
+        ],
+    )  # fmt: skip
+
+
+def _with_events() -> KnowledgeSnapshot:
+    known = knowing()
+    return known.model_copy(
+        update={
+            "tables": [*known.tables, *(_events(s) for s in SERVICES)],
+            "terms": [
+                t.model_copy(
+                    update={"refers": [*t.refers, TermRef(table=f"dw.{t.term.lower()}_events")]}
+                )
+                for t in known.terms
+            ],
+        }
+    )
+
+
+def test_event_tables_alike_in_structure_are_twins_and_decide_no_service():
+    """F19: an event log with no identity concept has twins by role and structure; a table
+    read beside a twin decides its service only where no other service has its role."""
+    asked, _ = service_gate(_with_events(), "wipe 이벤트 수", {"dw.alpha_events"})
+    assert asked is not None and len(asked.options) == 3
+    beside = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.alpha_devices", aggregation="count", label="단말 수")],
+        filters=[Condition(table="dw.alpha_events", column="kind", op="=", value="wipe")],
+    )
+    _, asked, said = service_choice(_with_events(), beside, "wipe 이벤트가 있는 단말 수")
+    assert asked is not None and said is None  # never summed side by side across them
+
+
+def test_every_service_asked_with_a_condition_is_answered_for_each():
+    """F20: "서비스별" with a condition on the table: each service's figure, held to it."""
+    spec, asked, said = service_choice(
+        knowing(), counting("bravo", patched_before=OLD), "서비스별 패치 2024년 이전 단말 수"
+    )
+    assert asked is None and said is not None and said.code == "service.each"
+    assert spec.filters == []
+    assert [(m.table, [f.table for f in m.filters]) for m in spec.measures] == [
+        (f"dw.{s}_devices", [f"dw.{s}_devices"]) for s in ("bravo", "alpha", "charlie")
+    ]
+
+
+def test_every_table_read_is_decided_before_anything_is_said():
+    """F29: a note for the first table read does not let a later unpicked one through."""
+    events = _with_events()
+    known = events.model_copy(
+        update={
+            "tables": [
+                _bare(t.name.split("_")[0])
+                if t.name.endswith("_devices") and t.name != "alpha_devices"
+                else t
+                for t in events.tables
+            ]
+        }
+    )
+    both = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="dw.alpha_devices", aggregation="count", label="단말 수"),
+            Measure(table="dw.alpha_events", aggregation="count", label="이벤트 수"),
+        ],
+        filters=[Condition(table="dw.alpha_devices", column="patch_date", op="<", value=OLD)],
+    )
+    # alpha_devices alone holds patch_date (service.only), but alpha_events is unpicked.
+    _, asked, _ = service_choice(known, both, "패치 이전 단말 수와 이벤트 수")
+    assert asked is not None

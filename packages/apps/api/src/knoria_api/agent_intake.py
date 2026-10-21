@@ -95,6 +95,28 @@ def _dispatch(
     return _seen(projects, agent.service.relations, principal.sub, q)
 
 
+# The turns before this one whose words a calculation is read with (service_choice).
+EARLIER_TURNS = 4
+
+
+def person_words(service: AgentService, turn: AgentTurn) -> str:
+    """What the person said in this conversation up to this turn: the last few turns'
+    questions and replies, then this one's, oldest first. A service they named earlier
+    is theirs; one only the agent wrote never is."""
+    earlier = [
+        t
+        for t in service.turns.list(turn.project_id, turn.conversation_id, turn.user)
+        if t.id != turn.id and t.created_at < turn.created_at
+    ][-EARLIER_TURNS:]
+    said = [
+        words
+        for t in [*earlier, turn]
+        for words in [t.question, t.reply.text if t.reply else ""]
+        if words
+    ]
+    return "\n".join(said).strip()[-4000:]
+
+
 @router.post("/questions", status_code=202)
 def ask(
     project_id: str,
@@ -127,9 +149,7 @@ def ask(
         question_id=call.question_id,
         agent_turn_id=agent.turn.id,
         reference_day=agent.turn.reference_day,
-        person_words="\n".join(
-            [agent.turn.question, *([agent.turn.reply.text or ""] if agent.turn.reply else [])]
-        ).strip(),
+        person_words=person_words(agent.service, agent.turn),
     )
     return _dispatch(q, agent, principal, projects, questions, starter)
 
