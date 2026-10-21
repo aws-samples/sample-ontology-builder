@@ -111,3 +111,15 @@ def test_an_answer_names_the_figures_it_could_not_compute():
     )
     assert answer_view("p", q)["figures_not_computed"] == ["A 단말 수"]
     assert "figures_not_computed" not in answer_view("p", question([["1"]]))
+
+
+def test_an_answer_from_one_service_of_several_names_the_others_for_the_agent():
+    q = question(
+        [["3"]],
+        columns=["n"],
+        notes=[{"code": "service.assumed", "params": {"service": "B", "others": "A, C"}}],
+    )
+    view = answer_view("p", q)
+    assert view["services_not_read"] == ["A, C"]
+    assert "each service" in view["next_action"]
+    assert "services_not_read" not in answer_view("p", question([["1"]]))

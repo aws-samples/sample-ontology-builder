@@ -14,14 +14,16 @@ of the table asked for, and nothing is said. A question naming the other is answ
 from this one all the same, and said.
 
 Tables alike in structure (labels.table_families: one per game of a template) are more:
-each holds its own game's rows, so reading one the question did not pick is a figure
-of another scope. Before such a spec is compiled (family_choice): a question naming one
-member is answered from it, whichever the model read; one naming none is answered from
-the family's default (a person's term, default_scope), said; with no default it is
-asked back, the members its options. Never one picked silently, never all summed: a
-spec reading several on purpose is answered as it asks. A question naming the family by
-its own name and no member is asked so before any spec is written (family_asked, no
-model call); the check after the spec stays for what only the spec says.
+each holds its own game's rows, so reading one the question did not pick is a figure of
+another scope (tables of one concept in different services, with other names and
+columns, are service_choice's). Before such a spec is compiled (family_choice): a
+question naming one member is answered from it, whichever the model read; one naming
+none is answered from the family's default (a person's term, default_scope), said; with
+no default it is asked back, the members its options. Never one picked silently, never
+all summed: a spec reading several on purpose is answered as it asks. A question naming
+the family by its own name and no member is asked so before any spec is written
+(family_asked, no model call); the check after the spec stays for what only the spec
+says.
 
 A family a person confirmed is one population in parts (knowledge/partitions.py: region
 copies holding different customers, a table a year) is the exception to "never all

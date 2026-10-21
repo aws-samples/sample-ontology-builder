@@ -82,6 +82,7 @@ from core.query.scan_estimate import (
     fits,
     read_estimate,
 )
+from core.query.service_choice import person_words, service_choice, service_gate
 from core.query.settle import SenseReading, by_sense, settle
 from core.query.shown_reason import shown_clarification, shown_reason
 from core.query.sparql import CONSTRUCT_MISSING, construct_refusal
@@ -599,6 +600,12 @@ def _spec_path(
                     "scope.already_resolved", scope
                 )
         spec, ended = _what_it_asks(result, spec, snapshot, question, chosen, split, part)
+        service_said: list[Note] = []
+        if ended is None:
+            # One service's table of several the question did not pick (service_choice):
+            # every service apart, or asked back.
+            spec, ended, said_of_service = _service_asks(result, spec, snapshot, question, chosen)
+            service_said = [said_of_service] if said_of_service else []
         if ended is not None:
             return ended
         from core.query.alike_tables import _read as spec_tables
@@ -619,7 +626,7 @@ def _spec_path(
         undefaulted, spec = spec, with_default_filters(snapshot, spec, question)
         result.spec = spec
         # One the question (or the spec's breakdown) lifted is said, never silent.
-        scoped: list[Note] = lifted_notes(snapshot, undefaulted, question)
+        scoped: list[Note] = [*service_said, *lifted_notes(snapshot, undefaulted, question)]
         with span("spec.validate", correction=bool(failed)):
             made = _compiled(snapshot, spec, question, today, sense_read=reading.read)
             if made.figures and (
@@ -880,6 +887,30 @@ def _what_it_asks(
             None,
         )
     return spec, None
+
+
+def _service_asks(
+    result: Answer,
+    spec: QuerySpec,
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    chosen: Sequence[str],
+) -> tuple[QuerySpec, tuple[Answer, Fallthrough | None] | None, Note | None]:
+    """service_choice for a settled spec: the spec to compile and what it says, or the
+    question asked back."""
+    spec, asking, said = service_choice(snapshot, spec, question, chosen, person_words())
+    result.spec = spec
+    if asking is None:
+        return spec, None, said
+    options = grounded_options(asking, snapshot)
+    asked = result.model_copy(
+        update={
+            "status": "needs_clarification",
+            "clarification": options,
+            "message": options.question,
+        }
+    )
+    return spec, (asked, None), None
 
 
 def _shown(
@@ -1447,6 +1478,36 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
                 "fallthrough": [*given.fallthrough, unpicked],
             }
         )
+    if asked is None and (said is None or said.code != "table.partition_part"):
+        # One service's table of several the question did not pick, whichever path read it
+        # (service_choice.service_gate); an agent's own pick of one is said.
+        asked, assumed = service_gate(snapshot, question, tables, used, chosen, person_words())
+        if asked is not None:
+            asked = grounded_options(asked, snapshot)
+            unpicked = Fallthrough(
+                engine=given.engine,
+                kind="service.unpicked",
+                reason=f"질문이 고르지 않은 서비스의 {asked.term}을(를) 읽었습니다.",
+                sql=given.sql,
+            )
+            return given.model_copy(
+                update={
+                    "status": "needs_clarification",
+                    "clarification": asked,
+                    "message": asked.question,
+                    "sql": "",
+                    "sql_pretty": "",
+                    "source": "",
+                    "columns": [],
+                    "column_types": [],
+                    "rows": [],
+                    "notes": [],
+                    "read": None,
+                    "fallthrough": [*given.fallthrough, unpicked],
+                }
+            )
+    else:
+        assumed = None
     if said is not None and said.code == "table.partition_part":
         # One part of a population a person confirmed is in parts, for a question naming
         # none: not the figure asked (alike_tables.family_gate), kept as a fall-through.
@@ -1487,7 +1548,15 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
     # A document's definition the question was read with: whose, source-based.
     documented = used_definition_notes(snapshot, question) if given.sql else []
     added = [
-        n for n in [*([said] if said else []), *defined, *scoped, *documented] if n not in notes
+        n
+        for n in [
+            *([said] if said else []),
+            *([assumed] if assumed else []),
+            *defined,
+            *scoped,
+            *documented,
+        ]
+        if n not in notes
     ]
     if added or notes != given.notes:
         return given.model_copy(update={"notes": [*notes, *added]})

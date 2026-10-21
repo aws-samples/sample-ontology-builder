@@ -273,6 +273,7 @@ COMPUTED_QUESTION = frozenset(
         "parts",  # each part served as it is read (its own within_scope)
         "parent_id",
         "agent_turn_id",
+        "person_words",  # the asker's own words, as `question`
         "source_access_guard",  # access marker, not source text or a database fact
         "reference_day",
         "model_id",
@@ -453,6 +454,7 @@ COMPUTED_NOTES = frozenset(
         # The tables it read: the one picked earlier in the conversation, each of several.
         "table.chosen_before",
         "table.each",
+        "service.each",
         "table.combined",
         "table.combined_days",
         "filter.value_unnamed",
@@ -498,6 +500,7 @@ SAID_NOTES = frozenset(
         "figure.project_definition",
         "table.alike",
         "table.default_scope",
+        "service.assumed",  # the other services that hold the concept
         "scope.default_filter",
         "scope.default_filter_unapplied",
         "scope.default_filter_unreached",

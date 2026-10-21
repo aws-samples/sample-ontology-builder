@@ -55,6 +55,17 @@ def figures_not_computed(question: dict[str, Any]) -> list[str]:
     ][:MAX_PLANNED]
 
 
+def services_not_read(question: dict[str, Any]) -> list[str]:
+    """The services an answer did not read for a person who named none, its calculation
+    having picked one of several holding the concept (note service.assumed)."""
+    notes = (question.get("answer") or {}).get("notes") or []
+    return [
+        str((n.get("params") or {}).get("others", ""))[:400]
+        for n in notes
+        if isinstance(n, dict) and n.get("code") == "service.assumed"
+    ][:MAX_PLANNED]
+
+
 def answer_view(
     project_id: str,
     question: dict[str, Any],
@@ -180,6 +191,13 @@ def answer_view(
         )
     if missing := figures_not_computed(question):
         found["figures_not_computed"] = missing
+    if unread := services_not_read(question):
+        found["services_not_read"] = unread
+        found["next_action"] = (
+            "The person named no service, and this calculation read one of several services "
+            "holding the same thing. Ask the same calculation for each service listed here "
+            "and answer them side by side, or ask the person which service they mean."
+        )
     # A large evidence object must not make an otherwise useful answer disappear.
     if len(json.dumps(found, ensure_ascii=False).encode()) > MAX_TOOL_BYTES:
         found["evidence"] = []

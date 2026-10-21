@@ -1,0 +1,354 @@
+"""A question naming no service is never answered from one service's tables picked
+silently when another service holds the same thing apart.
+
+The knowledge groups tables by service or group (source_context.terms.group_terms: a
+term whose refers are tables alone, "KME", "kfm-be"), and says which tables are rows of
+one concept (Concept.bindings, identity: a device, a tenant, a licence). Two such tables
+no service term holds together are twins: the same concept counted in two separate
+populations, and a figure read from one is that service's figure only. Tables alike by
+label or structure are alike_tables' (family_choice); these are the concept twins it
+does not see: other names, other columns, another service.
+
+The rule, decided after the spec is settled (service_choice) and again for every path's
+answer from the tables its SQL read (service_gate):
+
+- The question picks a service when its words name one (the service term, a synonym or
+  the table's name), a term it says or its spec used refers to tables of one service
+  only, a default term (default_scope, default_filter) does, the person picked one
+  earlier in the conversation (`chosen`), or another table the answer read belongs to one
+  service only and has no twin elsewhere (a campaign table only one service has).
+- An answer reading twins of several services on purpose is left as it asks.
+- A question picking the service read is answered from it, nothing said.
+- Otherwise, on the QuerySpec path, when every service has exactly one twin and the spec
+  reads the same columns and metric from each (alike_tables._each_spec: no breakdown,
+  condition or ranking on the table), every service's figure is answered side by side,
+  labelled, never summed (service.each). Else, and on every other path, it is asked back,
+  one option per service (or per service the question named, when it named another than
+  the one read).
+
+An agent turn's calculation is read with the person's own words (`person`): a service
+the agent wrote into its question and the person never said picks nothing then, and is
+said (service.assumed) for the turn's coverage check to ask for the others or ask back.
+"""
+
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+
+from core.knowledge.labels import note_names
+from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, TermRef
+from core.query.alike_tables import EACH, _each_spec, _mentioned, _read
+from core.query.notes import Note, note
+from core.query.spec import Clarification, Option, QuerySpec
+
+_person: ContextVar[str | None] = ContextVar("person_words", default=None)
+
+
+@contextmanager
+def asked_by_person(words: str | None) -> Iterator[None]:
+    """The person's own words for an agent turn's calculation, while it is answered; None
+    or "": the question is the person's own (no agent wrote it)."""
+    token = _person.set(words or None)
+    try:
+        yield
+    finally:
+        _person.reset(token)
+
+
+def person_words() -> str | None:
+    return _person.get()
+
+
+# Words asking for every service at once.
+ALL_SERVICES = (
+    "모든 서비스",
+    "전체 서비스",
+    "서비스별",
+    "서비스마다",
+    "각 서비스",
+    "all services",
+    "each service",
+    "every service",
+    "by service",
+    "per service",
+    "全サービス",
+    "サービスごと",
+    "サービス別",
+)
+
+
+@dataclass(frozen=True)
+class Service:
+    """Tables of one service, named by the term (or terms) grouping them."""
+
+    name: str
+    words: tuple[str, ...]
+    tables: frozenset[str]
+
+
+def _scope_terms(snapshot: KnowledgeSnapshot) -> list[TermKnowledge]:
+    """Terms naming a set of tables and nothing in them: a service or group. Not a pick
+    the person made in a conversation, nor a family's default (those pick, not group)."""
+    known = {t.id for t in snapshot.tables}
+    return [
+        t
+        for t in snapshot.terms
+        if t.refers
+        and all(r.table and not r.column and not r.values for r in t.refers)
+        and any(r.table in known for r in t.refers)
+        and not t.default_scope
+        and not t.default_filter
+        and not t.source.startswith("conversation:")
+    ]
+
+
+def _identity(snapshot: KnowledgeSnapshot) -> dict[str, set[str]]:
+    """Table -> the concepts its rows are instances of, by a key of its own columns (a
+    flattened child's structural _parent_id is its parent's, not its own)."""
+    found: dict[str, set[str]] = {}
+    for concept in snapshot.concepts:
+        for binding in concept.bindings:
+            if (
+                binding.identity
+                and binding.aligned
+                and binding.columns
+                and not any(c.startswith("_") for c in binding.columns)
+            ):
+                found.setdefault(binding.table, set()).add(concept.name)
+    return found
+
+
+def _twins(
+    snapshot: KnowledgeSnapshot,
+    table_id: str,
+    terms: list[TermKnowledge],
+    identity: dict[str, set[str]],
+) -> dict[str, list[str]] | None:
+    """For a table of a service with twins in others: service name -> its tables of the
+    concept (the read table's own service first). None: no twin, or no service. A twin
+    holds the same concept as rows, has the same role, and shares no service term."""
+    held = {t.term: {r.table for r in t.refers} for t in terms}
+    concepts = identity.get(table_id)
+    if not concepts or not any(table_id in tables for tables in held.values()):
+        return None
+    role = snapshot.table(table_id).role
+    others = [
+        t.id
+        for t in snapshot.tables
+        if t.id != table_id
+        and t.role == role
+        and identity.get(t.id, set()) & concepts
+        and any(t.id in tables for tables in held.values())
+        and not any(table_id in tables and t.id in tables for tables in held.values())
+    ]
+    if not others:
+        return None
+
+    def of(table: str) -> set[str]:
+        return {n for n, tables in held.items() if table in tables}
+
+    # Twins sharing a service term are one service (a region's two copies of it).
+    groups: list[list[str]] = []
+    for other in others:
+        joined = [g for g in groups if any(of(other) & of(x) for x in g)]
+        groups = [g for g in groups if g not in joined] + [[other, *(x for g in joined for x in g)]]
+
+    def named(tables: list[str]) -> str:
+        common = [n for n, ts in held.items() if all(t in ts for t in tables)]
+        pool = common or [n for n, ts in held.items() if tables[0] in ts]
+        return min(pool, key=lambda n: (len(held[n]), list(held).index(n)))
+
+    found = {named([table_id]): [table_id]}
+    for group in groups:
+        found.setdefault(named(sorted(group)), []).extend(sorted(group))
+    return found if len(found) > 1 else None
+
+
+def _services(
+    snapshot: KnowledgeSnapshot, twins: dict[str, list[str]], terms: list[TermKnowledge]
+) -> list[Service]:
+    """Each twin service with the words a question names it by: every service term that
+    holds its tables and no other service's twin."""
+    every = {t for tables in twins.values() for t in tables}
+    found = []
+    for name, tables in twins.items():
+        words = [
+            w
+            for term in terms
+            if (refs := {r.table for r in term.refers}) & set(tables)
+            and not refs & (every - set(tables))
+            for w in [term.term, *term.synonyms]
+            if w.strip()
+        ]
+        words += [snapshot.table(t).name for t in tables]
+        found.append(Service(name, tuple(dict.fromkeys(words)), frozenset(tables)))
+    return found
+
+
+def _named(service: Service, words: str, original: str) -> bool:
+    """Whether the words name the service: a term grouping it, a synonym, a table's name."""
+    return any(_mentioned(w.lower(), words, original) for w in service.words)
+
+
+def _picked(
+    snapshot: KnowledgeSnapshot,
+    services: list[Service],
+    mine: Service,
+    words: str,
+    original: str,
+    used: Sequence[str],
+    chosen: Sequence[str],
+    beside: list[set[str]],
+) -> list[Service]:
+    """The services the question picks (the module's rule): the ones it names; else the
+    one a term it says or used, a default term or an earlier pick decides; else the one
+    read, when a table read beside it belongs to that service alone (`beside`: each such
+    table's service terms) and none other."""
+    named = [s for s in services if _named(s, words, original)]
+    if named:
+        return named
+
+    def one(tables: set[str]) -> list[Service]:
+        hit = [s for s in services if s.tables & tables]
+        return hit if len(hit) == 1 else []
+
+    for term in snapshot.terms:
+        said = term.term in used or any(
+            w.strip() and _mentioned(w.lower(), words, original)
+            for w in [term.term, *term.synonyms]
+        )
+        if (said or term.default_scope or term.default_filter) and (
+            hit := one({r.table for r in term.refers if r.table})
+        ):
+            return hit
+    for pick in reversed(chosen):
+        picked = set(pick.removeprefix(EACH).split(",")) if pick.startswith(EACH) else {pick}
+        if hit := one(picked):
+            return hit
+    if any(holders and holders <= set(mine.words) for holders in beside):
+        return [mine]
+    return []
+
+
+def _ask(concept: str, services: list[Service], shown: dict[str, str]) -> Clarification:
+    options = [
+        Option(
+            label=s.name,
+            description=f"{s.name}의 {', '.join(shown[t] for t in sorted(s.tables))}(으)로 셉니다",
+            refers=[TermRef(table=t) for t in sorted(s.tables)],
+        )
+        for s in services
+    ]
+    return Clarification(
+        kind="choice",
+        term=concept,
+        question=f"어느 서비스 기준으로 볼까요? {', '.join(s.name for s in services)}",
+        options=options,
+    )
+
+
+@dataclass(frozen=True)
+class Unpicked:
+    """A table read that is one service's of several, the question picking none of them
+    (`options`: every service) or others (`options`: the ones it named)."""
+
+    table: str
+    services: list[Service]
+    options: list[Service]
+    named: bool
+
+
+def _all_asked(words: str) -> bool:
+    return any(phrase in words for phrase in ALL_SERVICES)
+
+
+def _decide(
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    tables: set[str],
+    used: Sequence[str],
+    chosen: Sequence[str],
+    person: str | None,
+    concept: str,
+) -> Unpicked | Note | None:
+    """The first table read that is one service's of several and that the question did
+    not pick (Unpicked); the note service.assumed when only the calculation's words picked
+    it, not the person's (an agent's own pick); None: nothing to decide."""
+    terms = _scope_terms(snapshot)
+    if not terms:
+        return None
+    identity = _identity(snapshot)
+    found = {t: _twins(snapshot, t, terms, identity) for t in sorted(tables)}
+    every = {x for twins in found.values() if twins for ts in twins.values() for x in ts}
+    # Tables read with no twin anywhere: the service terms holding each.
+    beside = [
+        {term.term for term in terms if any(r.table == t for r in term.refers)}
+        for t, twins in found.items()
+        if twins is None and t not in every
+    ]
+    for table_id, twins in found.items():
+        if twins is None:
+            continue
+        services = _services(snapshot, twins, terms)
+        reading = [s for s in services if s.tables & tables]
+        if len(reading) > 1:
+            continue  # several services read on purpose
+        mine = reading[0]
+        picked = _picked(snapshot, services, mine, question.lower(), question, used, chosen, beside)
+        if picked == [mine] and person is not None:
+            # The calculation's words picked it; the person's may not have.
+            theirs = _picked(snapshot, services, mine, person.lower(), person, (), chosen, beside)
+            if theirs != [mine] and not _all_asked(person.lower()):
+                return note(
+                    "service.assumed",
+                    service=mine.name,
+                    others=", ".join(s.name for s in services if s is not mine),
+                    concept=concept or note_names(snapshot)[table_id],
+                )
+        if picked == [mine]:
+            continue
+        return Unpicked(table_id, services, picked or services, bool(picked))
+    return None
+
+
+def service_choice(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    question: str | None,
+    chosen: Sequence[str] = (),
+    person: str | None = None,
+) -> tuple[QuerySpec, Clarification | None, Note | None]:
+    """The spec as the rule leaves it before it is compiled, with what it says: the same
+    spec; every service's figure side by side (service.each); the question to ask back;
+    or the same spec with service.assumed."""
+    concept = next((m.label for m in spec.measures if m.label), "")
+    tables = set(_read(snapshot, spec, scope_refs=True))
+    decided = _decide(snapshot, question or "", tables, spec.used_terms, chosen, person, concept)
+    if decided is None or isinstance(decided, Note):
+        return spec, None, decided
+    shown = note_names(snapshot)
+    if not decided.named and all(len(s.tables) == 1 for s in decided.services):
+        names = {t: s.name for s in decided.services for t in s.tables}
+        apart = _each_spec(snapshot, spec, decided.table, list(names), names)
+        if apart is not None:
+            each = ", ".join(s.name for s in decided.services)
+            return apart, None, note("service.each", services=each)
+    return spec, _ask(concept or shown[decided.table], decided.options, shown), None
+
+
+def service_gate(
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    tables: set[str],
+    used: Sequence[str] = (),
+    chosen: Sequence[str] = (),
+    person: str | None = None,
+) -> tuple[Clarification | None, Note | None]:
+    """For an answer any path gave, from the tables its SQL read: the question to ask back
+    when it read one service's twin the question did not pick; or service.assumed."""
+    decided = _decide(snapshot, question, tables, used, chosen, person, "")
+    if decided is None or isinstance(decided, Note):
+        return None, decided
+    shown = note_names(snapshot)
+    return _ask(shown[decided.table], decided.options, shown), None

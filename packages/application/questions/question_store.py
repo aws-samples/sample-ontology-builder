@@ -222,6 +222,9 @@ class Question(BaseModel):
     # A calculation requested inside an agent turn, not another message from its user.
     # Separate from parent_id, which belongs to the query engine's split/admission rules.
     agent_turn_id: str = ""
+    # Such a calculation's person's own words (the turn's question and reply): a service
+    # the agent wrote into it and the person never said is said so (service_choice).
+    person_words: str = Field(default="", exclude_if=lambda value: not value)
     # All calculations of a turn use the day the person asked, even across midnight.
     reference_day: date | None = None
     # The model it is answered with, picked by its asker among Settings.model_choices
