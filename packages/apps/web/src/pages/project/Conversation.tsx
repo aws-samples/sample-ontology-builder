@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { locale } from '../../i18n';
 import { isAbsent, LoadError } from '../../components/LoadError';
 import { KnowledgeMark } from '../../components/KnowledgeMark';
 import { ToEndButton, useStickToBottom } from '../../components/StickToBottom';
@@ -70,6 +71,7 @@ export function Conversation({
   onOpenKnowledge: (trace?: AnswerTrace) => void;
 }) {
   const { t } = useTranslation('project');
+  const language = locale();
   const queryClient = useQueryClient();
   const knowledge = useKnowledge(projectId);
   const [current, setCurrent] = useConversationInUrl();
@@ -200,7 +202,10 @@ export function Conversation({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mutate and the callers are stable
     [],
   );
-  const suggestions = useMemo(() => examples(knowledge.data?.snapshot), [knowledge.data?.snapshot]);
+  const suggestions = useMemo(
+    () => examples(knowledge.data?.snapshot, language),
+    [knowledge.data?.snapshot, language],
+  );
   // What asks from elsewhere on the page (a table explored in the sources) asks here.
   useEffect(() => {
     onAskReady?.(send);
@@ -260,7 +265,7 @@ export function Conversation({
               <div className="question-examples">
                 {ready &&
                   !unread &&
-                  examples(knowledge.data?.snapshot).map((example, i) => (
+                  suggestions.map((example, i) => (
                     <button
                       key={example}
                       type="button"

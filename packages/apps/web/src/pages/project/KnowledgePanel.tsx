@@ -1,13 +1,14 @@
 import {
   ArrowRight,
   ArrowUpRight,
-  Braces,
   ChevronDown,
   ChevronRight,
+  ClipboardCheck,
   Database,
   FileText,
   GitBranch,
   LoaderCircle,
+  TrendingUp,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { TFunction } from 'i18next';
@@ -65,24 +66,26 @@ export function summaries(
       caption: t('sources.documentsCaption'),
       value: documents,
     },
-    {
-      kind: 'apis',
-      icon: Braces,
-      title: 'API',
-      caption: t('sources.apisCaption'),
-      value: null,
-    },
   ];
 }
 
 const NO_REACHED: Reached[] = [];
 
+/** The same visual anchor for each card in the knowledge deck. */
+function DeckSymbol({ icon: Icon }: { icon: LucideIcon }) {
+  return (
+    <span className="deck-symbol" aria-hidden="true">
+      <Icon size={18} />
+    </span>
+  );
+}
+
 /** A count said large, with what it counts beneath. */
-function Figure({ value, label }: { value: number; label: string }) {
+function Figure({ value, label }: { value: number | undefined; label: string }) {
   return (
     <span className="deck-figure">
-      <strong>{value.toLocaleString(locale())}</strong>
-      <small>{label}</small>
+      <strong>{displayValue(value)}</strong>
+      <small title={label}>{label}</small>
     </span>
   );
 }
@@ -169,6 +172,22 @@ export function KnowledgePanel({
       snapshot.tables.length > 0 ||
       (snapshot.terms?.length ?? 0) > 0),
   );
+  const hasSourceGraph = Boolean(
+    sourceKnowledge?.has_usable_knowledge && sourceKnowledge.indexed.nodes > 0,
+  );
+  // A recheck can remove the data temporarily. Keep only the last settled layout,
+  // never its contents; a project with no knowledge starts and stays compact.
+  const readyLayout = hasSnapshotGraph
+    ? 'preview'
+    : hasSourceGraph
+      ? 'sources'
+      : loading
+        ? null
+        : 'empty';
+  const [settledLayout, setSettledLayout] = useState(readyLayout ?? 'empty');
+  if (readyLayout !== null && readyLayout !== settledLayout) setSettledLayout(readyLayout);
+  const layout = readyLayout ?? settledLayout;
+  const showPreview = layout === 'preview';
   const pending = changes.filter((c) => c.status === 'pending').length;
   // Counted as the knowledge graph counts them, so the numbers agree where both show.
   const proposals = snapshot
@@ -198,6 +217,11 @@ export function KnowledgePanel({
       count: recent.filter((r) => r.kind === kind && r.how === 'added').length,
     }))
     .filter((g) => g.count > 0);
+  const recentSummary = gained.length
+    ? `${t('panel.recent')} ${gained
+        .map((g) => t(`panel.recentKind.${g.kind}`, { count: g.count }))
+        .join(' · ')}`
+    : '';
   const repeatedRow = { label: t('panel.repeated'), count: repeated, open: onOpenOverlaps };
   const passedOnRow = onOpenPassedOn
     ? [{ label: t('panel.passedOn'), count: passedOn, open: onOpenPassedOn }]
@@ -280,36 +304,70 @@ export function KnowledgePanel({
           onPointerMove={specular}
           onClick={() => onOpenKnowledge()}
         >
-          <span id="deck-knowledge-gist" className="drill-card-gist">
+          <span
+            id="deck-knowledge-gist"
+            className="drill-card-gist deck-knowledge-gist"
+            data-layout={layout}
+          >
             <span className="deck-card-head">
-              <span className="deck-symbol" aria-hidden="true">
-                <GitBranch size={18} />
-              </span>
+              <DeckSymbol icon={GitBranch} />
               <span>
                 <strong>{t('panel.knowledge')}</strong>
                 <small>{t('panel.knowledgeCaption')}</small>
               </span>
               <ArrowUpRight size={16} aria-hidden="true" />
             </span>
-            {snapshot && hasSnapshotGraph ? (
+            {showPreview ? (
               <>
-                <TracedGraphGlance snapshot={snapshot} recent={lit} />
+                <span className="deck-graph-slot">
+                  {snapshot && hasSnapshotGraph ? (
+                    <TracedGraphGlance snapshot={snapshot} recent={lit} />
+                  ) : (
+                    <span className="deck-loading" role="status">
+                      <LoaderCircle className="spin" size={14} aria-hidden="true" />
+                      {t('panel.loading')}
+                    </span>
+                  )}
+                </span>
                 <span className="deck-figures">
-                  <Figure value={graph?.concepts.length ?? 0} label={t('panel.deck.concepts')} />
                   <Figure
-                    value={snapshot.tables.length ? metrics.length : (graph?.links.length ?? 0)}
+                    value={hasSnapshotGraph ? graph?.concepts.length : undefined}
+                    label={t('panel.deck.concepts')}
+                  />
+                  <Figure
+                    value={
+                      hasSnapshotGraph
+                        ? snapshot?.tables.length
+                          ? metrics.length
+                          : (graph?.links.length ?? 0)
+                        : undefined
+                    }
                     label={t(
-                      snapshot.tables.length ? 'panel.deck.metrics' : 'panel.deck.relations',
+                      !snapshot || snapshot.tables.length
+                        ? 'panel.deck.metrics'
+                        : 'panel.deck.relations',
                     )}
                   />
-                  <Figure value={snapshot.terms?.length ?? 0} label={t('panel.deck.terms')} />
+                  <Figure
+                    value={hasSnapshotGraph ? (snapshot?.terms?.length ?? 0) : undefined}
+                    label={t('panel.deck.terms')}
+                  />
                 </span>
               </>
-            ) : sourceKnowledge?.has_usable_knowledge && sourceKnowledge.indexed.nodes > 0 ? (
-              <span className="deck-figures">
-                <Figure value={sourceKnowledge.indexed.nodes} label={t('panel.sourceNodes')} />
-                <Figure value={sourceKnowledge.indexed.edges} label={t('panel.deck.relations')} />
-                <Figure value={sourceKnowledge.indexed.documents} label={t('panel.sourceUnits')} />
+            ) : layout === 'sources' ? (
+              <span className="deck-figures deck-source-figures">
+                <Figure
+                  value={hasSourceGraph ? sourceKnowledge?.indexed.nodes : undefined}
+                  label={t('panel.sourceNodes')}
+                />
+                <Figure
+                  value={hasSourceGraph ? sourceKnowledge?.indexed.edges : undefined}
+                  label={t('panel.deck.relations')}
+                />
+                <Figure
+                  value={hasSourceGraph ? sourceKnowledge?.indexed.documents : undefined}
+                  label={t('panel.sourceUnits')}
+                />
               </span>
             ) : loading ? (
               <span className="deck-loading" role="status">
@@ -319,11 +377,14 @@ export function KnowledgePanel({
             ) : (
               <span className="deck-later">{t('panel.graphLater')}</span>
             )}
-            {gained.length > 0 && (
-              <span className="deck-recent">
-                <span className="knowledge-recent-dot" aria-hidden="true" />
-                {t('panel.recent')}{' '}
-                {gained.map((g) => t(`panel.recentKind.${g.kind}`, { count: g.count })).join(' · ')}
+            {(showPreview || gained.length > 0) && (
+              <span className="deck-recent" aria-hidden={gained.length === 0 || undefined}>
+                {gained.length > 0 && (
+                  <>
+                    <span className="knowledge-recent-dot" aria-hidden="true" />
+                    <span title={recentSummary}>{recentSummary}</span>
+                  </>
+                )}
               </span>
             )}
           </span>
@@ -353,6 +414,7 @@ export function KnowledgePanel({
           onClick={(event) => onOpenSources(undefined, event.currentTarget.getBoundingClientRect())}
         >
           <span className="deck-card-head">
+            <DeckSymbol icon={Database} />
             <span>
               <strong>{t('panel.sources')}</strong>
             </span>
@@ -378,7 +440,10 @@ export function KnowledgePanel({
             aria-busy={holdDecisions || undefined}
           >
             <h2 className="deck-card-head">
-              <strong>{t('panel.toCheck')}</strong>
+              <DeckSymbol icon={ClipboardCheck} />
+              <span>
+                <strong>{t('panel.toCheck')}</strong>
+              </span>
               {decisionsFailed && (
                 <strong className="deck-count" data-tone="warning">
                   {t('panel.checkCategories', { count: checks.length })}
@@ -434,6 +499,7 @@ export function KnowledgePanel({
           >
             <span id="deck-growth-gist" className="drill-card-gist">
               <span className="deck-card-head">
+                <DeckSymbol icon={TrendingUp} />
                 <span>
                   <strong>{t('panel.growth')}</strong>
                   <small>

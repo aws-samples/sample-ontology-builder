@@ -1,0 +1,4 @@
+/* Depth is shaded by the renderer, without the flat preview's overall dimming. */
+.graph-glance.graph-glance-cosmic {
+  filter: none;
+}

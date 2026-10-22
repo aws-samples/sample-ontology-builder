@@ -1,5 +1,5 @@
-import i18n from '../../i18n';
-import type { KnowledgeSnapshot } from '../../lib/knowledge';
+import i18n, { locale, type Language } from '../../i18n';
+import { shown, type KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Question } from '../../lib/questions';
 
 // What the conversation shows means: which questions are its thread, which answer goes on
@@ -7,16 +7,24 @@ import type { Question } from '../../lib/questions';
 // Reading and asking them is useQuestionLifecycle; drawing them is Conversation.
 
 /** A few questions the active knowledge can answer, from its most asked-about metrics. */
-export function examples(snapshot: KnowledgeSnapshot | undefined): string[] {
+export function examples(
+  snapshot: KnowledgeSnapshot | undefined,
+  language: Language = locale(),
+): string[] {
   if (!snapshot) return [];
   const role = new Map(snapshot.tables.map((t) => [t.id, t.role]));
   const valid = snapshot.metrics.filter((m) => m.status === 'valid');
   const events = valid.filter((m) => role.get(m.table) === 'event' && m.time_column);
   const states = valid.filter((m) => role.get(m.table) === 'snapshot');
+  const label = (metric: (typeof valid)[number]) => shown(metric, language).label || metric.name;
   return [
-    ...events.slice(0, 1).map((m) => i18n.t('project:page.exampleLastMonth', { metric: m.label })),
-    ...events.slice(1, 2).map((m) => i18n.t('project:page.exampleDaily', { metric: m.label })),
-    ...states.slice(0, 1).map((m) => m.label),
+    ...events
+      .slice(0, 1)
+      .map((m) => i18n.t('project:page.exampleLastMonth', { lng: language, metric: label(m) })),
+    ...events
+      .slice(1, 2)
+      .map((m) => i18n.t('project:page.exampleDaily', { lng: language, metric: label(m) })),
+    ...states.slice(0, 1).map(label),
   ];
 }
 
