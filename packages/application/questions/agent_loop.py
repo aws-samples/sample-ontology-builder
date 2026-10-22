@@ -13,6 +13,7 @@ from typing import Any, Protocol, runtime_checkable
 from application.questions.agent_context import (
     COMPACT_AT,
     COMPACT_TO,
+    MIN_ROOM,
     compact,
     gathered,
     model_result,
@@ -808,11 +809,13 @@ class AgentLoop:
 
         if left() < turn.limits.result_bytes:
             used = limit - 1000 - left()
-            compact(turn.messages, used - int(limit * COMPACT_TO), keep_last=False)
+            # A small data answer's rows go only when the new result would have no room.
+            needed = MIN_ROOM - left()
+            compact(turn.messages, used - int(limit * COMPACT_TO), keep_last=False, needed=needed)
         room = left()
-        if room < 512:
+        if room < MIN_ROOM:
             turn.wrap_up = True
-            room = 512
+            room = MIN_ROOM
         return min(turn.limits.result_bytes, room)
 
     def _context_bytes(self, turn: AgentTurn, schemas: list[dict[str, Any]]) -> int:
@@ -840,10 +843,11 @@ class AgentLoop:
             return True
         if used > limit * COMPACT_AT:
             target = int(limit * COMPACT_TO)
-            compact(turn.messages, used - target, keep_last=True)
+            # A small data answer's rows go only when the request would pass the bound.
+            compact(turn.messages, used - target, keep_last=True, needed=used - limit)
             used = self._context_bytes(turn, schemas)
             if used > limit:
-                compact(turn.messages, used - target, keep_last=False)
+                compact(turn.messages, used - target, keep_last=False, needed=used - limit)
                 turn.wrap_up = True
                 used = self._context_bytes(turn, schemas)
         if used > limit:
