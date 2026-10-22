@@ -821,34 +821,54 @@ def held_apart(
             continue
         if c.table in twins or c.table in within:
             continue  # a service's own table: service_choice decides
-        value = next(v for v in values if v in said)
-        # Every service's tables with a column for the condition's, measured on it: all of
-        # them (each holder is needed), in parallel and kept across questions
-        # (value_probe.options_holding), each service's first table holding it.
+        # Every service's tables with a column for the condition's, each of its values
+        # measured: all of them (each holder is needed), in parallel and kept across
+        # questions (value_probe.options_holding), each service's first table holding one.
         tables: dict[str, list[str]] = {}
         for table in sorted(twins - {c.table}):
             service = table_service(snapshot, table)
             if service is not None and counterpart(snapshot, c.table, c.column, table):
                 tables.setdefault(service, []).append(table)
-        found: dict[str, tuple[str, str]] = {}
-        options_holding(
-            snapshot, tables, c.table, c.column, value, probe, strict=False, where=found
-        )
+        where: dict[str, tuple[str, str]] = {}
+        ids: dict[str, list[str]] = {}
+        for value in values:
+            found: dict[str, tuple[str, str]] = {}
+            options_holding(
+                snapshot, tables, c.table, c.column, value, probe, strict=False, where=found
+            )
+            for service, at in found.items():
+                where.setdefault(service, at)
+                ids.setdefault(service, []).append(value)
         holders = {
-            service: found[service]
+            service: where[service]
             for service in tables
-            if service in found
-            and (not named or found[service][0] in within)
+            if service in where
+            and (not named or where[service][0] in within)
             and not _excluded(service, question)
         }
         if len(holders) < 2:
             continue  # never asked with fewer than two, nor with one the question left out
-        apart = _apart(snapshot, spec, c.table, value, holders)
+        apart = _apart(snapshot, spec, c, holders)
         if apart is not None:
-            return apart, None, note("service.each", services=", ".join(holders))
-        services = [Service(name, (name,), frozenset({t})) for name, (t, _) in holders.items()]
+            services = ", ".join(holders)
+            unheld = [v for v in values if not any(v in ids[s] for s in holders)]
+            if unheld or any(len(ids[s]) < len(values) for s in holders):
+                # Each part keeps every id asked; which ids each service had, and which
+                # none had, is said.
+                return (
+                    apart,
+                    None,
+                    note(
+                        "service.each_ids",
+                        services=services,
+                        held="; ".join(f"{s}: {', '.join(ids[s])}" for s in holders),
+                        unheld=", ".join(unheld) or "-",
+                    ),
+                )
+            return apart, None, note("service.each", services=services)
+        services_ = [Service(name, (name,), frozenset({t})) for name, (t, _) in holders.items()]
         concept = next((m.label for m in spec.measures if m.label), "")
-        return None, _ask(concept or value, services, note_names(snapshot)), None
+        return None, _ask(concept or values[0], services_, note_names(snapshot)), None
     return None, None, None
 
 
@@ -867,13 +887,14 @@ def _excluded(service: str, question: str) -> bool:
 def _apart(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
-    table_id: str,
-    value: str,
+    condition: Condition,
     holders: dict[str, tuple[str, str]],
 ) -> QuerySpec | None:
-    """`spec`'s counts once per holder service, each of its own table held to the id
-    (`value` in its own column), labelled with the service; None when the spec is no
-    plain count of `table_id` (a breakdown, a ranking, another figure or condition)."""
+    """`spec`'s counts once per holder service, each of its own table held to the ids as
+    the condition holds them (its operator and every value, in its own column), labelled
+    with the service; None when the spec is no plain count of the condition's table (a
+    breakdown, a ranking, another figure or condition on it)."""
+    table_id = condition.table
     metrics = {m.id: m for m in snapshot.metrics}
     if (
         spec.dimensions
@@ -881,7 +902,7 @@ def _apart(
         or spec.top_per_group is not None
         or spec.funnel is not None
         or spec.over is not None
-        or any(f.table == table_id and value not in _values(f.value) for f in spec.filters)
+        or any(f.table == table_id and f != condition for f in spec.filters)
     ):
         return None
     measures = []
@@ -895,7 +916,7 @@ def _apart(
                 or aggregation not in ("count", "count_distinct")
                 or (metric is not None and metric.filters)
                 or m.derive is not None
-                or any(f.table == table_id and value not in _values(f.value) for f in m.filters)
+                or any(f.table == table_id and f != condition for f in m.filters)
             ):
                 return None
             mapped = counterpart(snapshot, table_id, counted, table) if counted else None
@@ -906,7 +927,9 @@ def _apart(
                     update={
                         "metric": None, "table": table, "aggregation": aggregation,
                         "column": mapped,
-                        "filters": [Condition(table=table, column=column, op="=", value=value)],
+                        "filters": [
+                            condition.model_copy(update={"table": table, "column": column})
+                        ],
                         "label": f"{m.label} ({service})",
                     }
                 )
@@ -914,7 +937,3 @@ def _apart(
     return spec.model_copy(
         update={"measures": measures, "filters": [f for f in spec.filters if f.table != table_id]}
     )
-
-
-def _values(value: str | list[str]) -> list[str]:
-    return value if isinstance(value, list) else [value]

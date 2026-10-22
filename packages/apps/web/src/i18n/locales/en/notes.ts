@@ -251,6 +251,8 @@ export default {
       "Read as any of {{options}}, '{{term}}' gives this question the same answer, so it was answered without asking.",
   },
   service: {
+    each_ids:
+      'The question named no service, so the values of {{services}} are shown side by side, not summed. IDs each service holds: {{held}}. IDs no service holds: {{unheld}}.',
     registry:
       'The question named no service, so this was counted from the registry of every service ({{table}}).',
     only: 'The question named no service, but only {{service}} holds this data, so this answer is from {{service}}. {{others}} have no such data.',
