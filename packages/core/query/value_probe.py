@@ -55,6 +55,11 @@ def literals(question: str) -> list[str]:
     return list(dict.fromkeys(v for v in found if v))
 
 
+def quoted(question: str) -> list[str]:
+    """The values a question writes in quotes ("'Kiosk-Plan' 프로파일")."""
+    return list(dict.fromkeys(v for m in _QUOTED.finditer(question) if (v := m.group(1).strip())))
+
+
 def _column(table: TableKnowledge, name: str) -> Any:
     return next((c for c in table.columns if c.name == name), None)
 

@@ -20,7 +20,7 @@ from core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from core.documents.evidence import DocumentEvidence
 from core.knowledge.forms import asked_in
 from core.knowledge.identifiers import canonical_tables, on_source, physical_ids
-from core.knowledge.labels import note_names, table_families
+from core.knowledge.labels import labelled, note_names, table_families
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermRef
 from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
@@ -50,7 +50,7 @@ from core.query.execution_policy import policy
 from core.query.execution_trace import span
 from core.query.grounding import check as grounding_check
 from core.query.intent import IntentError
-from core.query.metric_choice import metric_asked, metric_choice, namesake_choice
+from core.query.metric_choice import asks_service, metric_asked, metric_choice, namesake_choice
 from core.query.notes import Note, note, plain, texts
 from core.query.part_unmet import unmet_note, without_figures
 from core.query.path import (
@@ -110,6 +110,7 @@ from core.query.value_probe import (
     literals,
     options_holding,
     probing,
+    quoted,
     resolved_by_value,
 )
 from core.sources.athena_glue import SourceUnreachable
@@ -633,8 +634,9 @@ def _spec_path(
             failed, why = (spec, settled), "compile"
             continue
         service_said: list[Note] = []
+        deferred: list[bool] = []
         spec, ended = _what_it_asks(
-            result, spec, snapshot, question, chosen, split, part, probe, service_said
+            result, spec, snapshot, question, chosen, split, part, probe, service_said, deferred
         )
         if ended is None:
             # One service's table of several the question did not pick (service_choice):
@@ -643,6 +645,9 @@ def _spec_path(
                 result, spec, snapshot, question, chosen, probe
             )
             service_said += [said_of_service] if said_of_service else []
+            if ended is None and deferred:
+                # The service decided without asking: its own metrics asked among now.
+                spec, ended = _metric_asks(result, spec, snapshot, question, chosen)
         if sense_refused and (ended is None or ended[0].status != "needs_clarification"):
             result.spec = spec
             return result.model_copy(
@@ -802,6 +807,18 @@ def _spec_path(
         # Still review the SQL against the question below; only the empty-result retry
         # and fallback are unnecessary.
         unavailable = any(n.code in _NO_DATA for n in result.notes)
+        absent = (
+            _quoted_absent(snapshot, spec, question, probe)
+            if not unavailable and _says_nothing(rows.rows, len(spec.measures))
+            else None
+        )
+        if absent is not None:
+            # A value the question quotes that the table compared is measured not to hold:
+            # said so, never a count of 0 or no rows (O review, case 3).
+            result.spec = spec
+            return result.model_copy(
+                update={"status": "not_answerable", "message": absent, "rows": []}
+            ), _fell("not_answerable", absent, sql=result.sql)
         none = (
             None
             if unavailable
@@ -921,11 +938,13 @@ def _what_it_asks(
     part: bool,
     probe: Probe | None = None,
     said: list[Note] | None = None,
+    deferred: list[bool] | None = None,
 ) -> tuple[QuerySpec, tuple[Answer, Fallthrough | None] | None]:
     """What a spec read and settled asks for before any SQL: a reply (a greeting), its
     parts, a question back, a refusal, the answer then (no path after tries but a refusal
     of its kind); or the spec to compile, with the family member and the code set the
-    question picked (kept in `result` too)."""
+    question picked (kept in `result` too). The metric choices left for after the service
+    question are marked in `deferred` (_metric_asks)."""
     if not spec.answerable and spec.chat.strip() and not spec.clarify:
         # Not a question about the data (a greeting): replied to, no path after tries.
         return spec, (
@@ -966,32 +985,78 @@ def _what_it_asks(
     if asking is None:
         # Of the code sets one name calls, the one the question named (code_set_choice).
         spec, asking = code_set_choice(snapshot, spec, question)
+    # A service the question leaves open (service_choice would ask it) is asked first: a
+    # metric's question back among several services' figures waits for it, then asks
+    # among the chosen service's alone (_metric_asks after _service_asks; O review 0, 4).
+    later = False
     if asking is None:
-        # Of the metrics one word names apart, the one the question means (metric_choice).
-        spec, asking = metric_choice(snapshot, spec, question)
-    if asking is None and not _COMPARING.get():
-        # The spec's metric beside others of its table the question names too: the one a
-        # decided pair or a term picks, else asked, its readings compared before asking
-        # (namesake_choice, _options_agree). Not within a reading's own run: it reads
-        # the metric its reading names.
-        spec, asking, _ = namesake_choice(snapshot, spec, question)
+        chose, asking = _metric_choices(snapshot, spec, question, chosen)
+        later = (
+            asking is not None
+            and service_choice(snapshot, spec, question, chosen, person_words())[1] is not None
+        )
+        if later:
+            asking = None
+        else:
+            spec = chose
     if asking is None:
         # A document's definition of its word, undecided against the data's (definition_choice).
         asking = definition_choice(snapshot, spec, question)
     result.spec = spec
     if asking is not None:
-        options = grounded_options(asking, snapshot)
-        return spec, (
-            result.model_copy(
-                update={
-                    "status": "needs_clarification",
-                    "clarification": options,
-                    "message": options.question,
-                }
-            ),
-            None,
-        )
+        return spec, _asked_back(result, snapshot, asking)
+    if later and deferred is not None:
+        deferred.append(True)
     return spec, None
+
+
+def _metric_choices(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str, chosen: Sequence[str]
+) -> tuple[QuerySpec, Clarification | None]:
+    """Of the metrics one word names apart, the one the question means (metric_choice);
+    then the spec's metric beside others of its table the question names too: the one a
+    decided pair or a term picks, else asked, its readings compared before asking
+    (namesake_choice, _options_agree). Not within a reading's own run: it reads the
+    metric its reading names."""
+    spec, asking = metric_choice(snapshot, spec, question, chosen)
+    if asking is None and not _COMPARING.get():
+        spec, asking, _ = namesake_choice(snapshot, spec, question)
+    return spec, asking
+
+
+def _asked_back(
+    result: Answer, snapshot: KnowledgeSnapshot, asking: Clarification
+) -> tuple[Answer, Fallthrough | None]:
+    options = grounded_options(asking, snapshot, SERVICE_OPTIONS if asks_service(asking) else 4)
+    asked = result.model_copy(
+        update={
+            "status": "needs_clarification",
+            "clarification": options,
+            "message": options.question,
+        }
+    )
+    return asked, None
+
+
+def _metric_asks(
+    result: Answer,
+    spec: QuerySpec,
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    chosen: Sequence[str],
+) -> tuple[QuerySpec, tuple[Answer, Fallthrough | None] | None]:
+    """The metric choices _what_it_asks left for after the service, once it is decided
+    without asking (a value one service holds, every service apart): among the figures of
+    the service the spec now reads (its tables, the latest picks)."""
+    from core.query.alike_tables import _read as spec_tables
+
+    spec, asking = _metric_choices(
+        snapshot, spec, question, [*chosen, *spec_tables(snapshot, spec)]
+    )
+    result.spec = spec
+    if asking is None:
+        return spec, None
+    return spec, _asked_back(result, snapshot, asking)
 
 
 def _service_asks(
@@ -1117,6 +1182,30 @@ def _held_by(
         yes = [t for t, h in held.items() if h]
         if len(yes) <= 1:
             return yes, c.column, value
+    return None
+
+
+def _quoted_absent(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str, probe: Probe | None
+) -> str | None:
+    """For a value the question quotes that the spec compares a column with (=, in): what
+    to say when its table (any of its region's copies) is measured not to hold it; None
+    when every such value is held or not told (never "held by none" on no measure)."""
+    said = set(quoted(question))
+    if not said or probe is None:
+        return None
+    shown = note_names(snapshot)
+    for c in [*spec.filters, *(f for m in spec.measures for f in m.filters)]:
+        values = c.value if isinstance(c.value, list) else [c.value]
+        if c.op not in ("=", "in"):
+            continue
+        for value in (v for v in values if v in said):
+            held = options_holding(snapshot, {c.table: [c.table]}, c.table, c.column, value, probe)
+            if held is not None and held.get(c.table) is False:
+                where = shown.get(c.table, c.table)
+                return (
+                    f"'{value}'은(는) {where}의 {labelled(snapshot, c.table, c.column)}에 없습니다."
+                )
     return None
 
 

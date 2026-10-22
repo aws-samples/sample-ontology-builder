@@ -1,0 +1,238 @@
+"""Three answer-path gaps (2026-10-23 O review): a metric question back among several
+services' figures asked before the service; a namesake asked on a word most figures are
+named with; a quoted value measured only when a service was asked. Synthetic tables only;
+the model is a fake."""
+
+import sys
+from datetime import date
+from pathlib import Path as FilePath
+
+sys.path.insert(0, str(FilePath(__file__).parent))
+from test_name_collisions import known as gadgets
+from test_name_collisions import metric
+from test_query import FakeModel
+from test_query_semantics import column, snapshot, table
+from test_service_choice import devices, knowing, service
+
+from core.analysis.athena import QueryResult
+from core.analysis.interpret import Filter
+from core.knowledge.model import ColumnKnowledge, MetricKnowledge, TableKnowledge
+from core.knowledge.name_collisions import with_name_collisions
+from core.query.answer import answer
+from core.query.metric_choice import metric_choice, namesake_choice
+from core.query.spec import AssumedTerm, Condition, Dimension, Measure, QuerySpec
+from core.query.value_probe import forget_measured
+
+# --- 1. The service first, then its own metrics ---------------------------------------
+
+
+def _count(table_id: str, name: str, label: str, *, synonyms=(), filters=()) -> MetricKnowledge:
+    return MetricKnowledge(
+        id=f"{table_id}.{name}", name=name, label=label, synonyms=list(synonyms),
+        table=table_id, aggregation="count_distinct", target_column="id",
+        filters=list(filters), time_column=None,
+    )  # fmt: skip
+
+
+WORD = "등록 단말 수"
+# Alpha has two figures of the word (every device, the activated ones), Bravo one: the
+# word is a collision across services, one of them with two members.
+ALPHA_ALL = _count("dw.alpha_devices", "all", "전체 단말 수", synonyms=[WORD])
+ALPHA_ON = _count(
+    "dw.alpha_devices", "on", "활성 단말 수", synonyms=[WORD],
+    filters=[Filter(column="a00", op="=", value="on")],
+)  # fmt: skip
+BRAVO_ON = _count(
+    "dw.bravo_devices", "on", "활성 단말 수", synonyms=[WORD],
+    filters=[Filter(column="b00", op="=", value="on")],
+)  # fmt: skip
+QUESTION = "등록 단말 수 알려줘"
+
+
+def _services_with(*extra_tables: TableKnowledge, metrics=(ALPHA_ALL, ALPHA_ON, BRAVO_ON)):
+    base = knowing()
+    tables = [*base.tables, *extra_tables]
+    terms = base.terms
+    if extra_tables:
+        terms = [
+            service(
+                "alpha", "dw.alpha_devices", "dw.alpha_campaigns", *(t.id for t in extra_tables)
+            ),
+            *(t for t in base.terms if t.term != "Alpha"),
+        ]
+    # The devices are one concept by their ids: the services' figures of one subject.
+    [concept] = base.concepts
+    concept = concept.model_copy(
+        update={"identifiers": [f"{t.id}.id" for t in tables if t.id.endswith(("_devices", "_eu"))]}
+    )
+    return with_name_collisions(
+        base.model_copy(
+            update={
+                "tables": tables, "terms": terms, "metrics": list(metrics), "concepts": [concept]
+            }
+        )
+    )  # fmt: skip
+
+
+def _spec(m: MetricKnowledge, **update) -> QuerySpec:
+    return QuerySpec(answerable=True, measures=[Measure(metric=m.id, label=m.label)], **update)
+
+
+def _asked(data, spec: QuerySpec, question: str = QUESTION, **options):
+    return answer(
+        question, data, client=FakeModel(spec.model_dump(mode="json")), model_id="m",
+        run_sql=lambda *a: QueryResult(["m0"], [["5"]], 0), today=date(2026, 7, 30), **options,
+    )  # fmt: skip
+
+
+def test_a_question_leaving_the_service_open_asks_the_service_before_the_metric():
+    data = _services_with()
+    assert {frozenset(c.metrics) for c in data.name_collisions} >= {
+        frozenset({ALPHA_ALL.id, ALPHA_ON.id, BRAVO_ON.id})
+    }
+    got = _asked(data, _spec(ALPHA_ALL))
+    assert got.status == "needs_clarification"
+    assert got.clarification.question.startswith("어느 서비스")
+    assert {o.label for o in got.clarification.options} >= {"Alpha", "Bravo"}
+
+
+def test_a_metric_ask_spanning_services_asks_the_service_and_its_pick_its_own_metrics():
+    data = _services_with()
+    _, asking = metric_choice(data, _spec(ALPHA_ALL), QUESTION)
+    assert asking is not None and asking.question.startswith("어느 서비스")
+    assert [o.label for o in asking.options] == ["Alpha", "Bravo"]
+    assert [[r.table for r in o.refers] for o in asking.options] == [
+        ["dw.alpha_devices"],
+        ["dw.bravo_devices"],
+    ]
+    # Alpha picked (the conversation's pick, or the question naming it): Alpha's two
+    # figures asked, Bravo's never an option.
+    for chosen, question in ((["dw.alpha_devices"], QUESTION), ([], "Alpha " + QUESTION)):
+        _, asking = metric_choice(data, _spec(ALPHA_ALL), question, chosen)
+        assert asking is not None and "어느 지표" in asking.question
+        assert {r.table for o in asking.options for r in o.refers} == {"dw.alpha_devices"}
+        assert len(asking.options) == 2
+    # Bravo picked: one figure of it, nothing asked.
+    _, asking = metric_choice(data, _spec(BRAVO_ON), QUESTION, ["dw.bravo_devices"])
+    assert asking is None
+
+
+def test_a_region_s_copy_of_a_table_is_one_option_not_one_per_copy():
+    copy = devices("alpha", 3).model_copy(
+        update={"id": "dw.alpha_devices_eu", "name": "alpha_devices_eu", "label": "Alpha 단말(EU)"}
+    )
+    eu_all = _count("dw.alpha_devices_eu", "all", "전체 단말 수", synonyms=[WORD])
+    eu_on = _count(
+        "dw.alpha_devices_eu", "on", "활성 단말 수", synonyms=[WORD],
+        filters=[Filter(column="a00", op="=", value="on")],
+    )  # fmt: skip
+    data = _services_with(copy, metrics=(ALPHA_ALL, ALPHA_ON, eu_all, eu_on))
+    _, asking = metric_choice(data, _spec(ALPHA_ALL), QUESTION)
+    # Two definitions, each on both copies: two options, not four.
+    assert asking is not None and "어느 지표" in asking.question
+    assert [o.label.split(" (")[0] for o in asking.options] == ["전체 단말 수", "활성 단말 수"]
+
+
+# --- 2. A namesake named by a word specific to it -------------------------------------
+
+DONE = Filter(column="state", op="=", value="on")
+CLIENT_OK = Filter(column="state", op="in", value=["on", "off"])
+UPDATED = metric(
+    "d.gadget", "updated", "업데이트 완료율", synonyms=["업데이트 성공률"], filters=[DONE]
+)
+CLIENT_RATE = metric(
+    "d.gadget", "client_ok", "클라이언트 상태 성공률(완료 기기 기준)",
+    synonyms=["업데이트 성공률", "기기 성공률"], filters=[CLIENT_OK],
+)  # fmt: skip
+# The catalog names most of its figures with "기기" (what they count): a word of no one
+# figure.
+FILLER = [metric("d.signup", f"n{i}", f"기기 지표 {i}", aggregation="count") for i in range(30)]
+ASSIGNED = "배정된 기기 중 업데이트가 완료된 기기의 비율은?"
+
+
+def test_a_word_most_of_the_catalog_s_figures_have_names_no_namesake():
+    data = gadgets(UPDATED, CLIENT_RATE, *FILLER)
+    _, asking, _ = namesake_choice(data, _spec(UPDATED), ASSIGNED)
+    assert asking is None
+    # A word few figures have, or the name both share, still names it: asked.
+    for question in ("기기 상태 성공률은?", "업데이트 성공률 알려줘"):
+        _, asking, _ = namesake_choice(data, _spec(UPDATED), question)
+        assert asking is not None, question
+        assert len(asking.options) == 2
+
+
+def test_a_spec_stating_its_metric_s_own_definition_is_not_asked_back():
+    data = gadgets(UPDATED, CLIENT_RATE, *FILLER)
+    question = "업데이트 성공률 알려줘"
+    own = AssumedTerm(
+        term="업데이트가 완료된", meaning="state가 on",
+        refers=[{"table": "d.gadget", "column": "state", "values": ["on"]}],
+    )  # fmt: skip
+    spec, asking, _ = namesake_choice(data, _spec(UPDATED, assumed_terms=[own]), question)
+    assert asking is None and spec.measures[0].metric == UPDATED.id
+    # The same said by the spec's own filter.
+    by_filter = _spec(
+        UPDATED, filters=[Condition(table="d.gadget", column="state", op="=", value="on")]
+    )
+    assert namesake_choice(data, by_filter, question)[1] is None
+    # A condition the alternative has, not the spec's metric: asked as before.
+    theirs = _spec(
+        UPDATED,
+        filters=[Condition(table="d.gadget", column="state", op="in", value=["on", "off"])],
+    )
+    assert namesake_choice(data, theirs, question)[1] is not None
+
+
+# --- 3. A quoted value measured whether or not a service is asked ---------------------
+
+
+def _profiles() -> tuple:
+    devices_table = table(
+        "dw.fleet_devices",
+        [
+            column("device_id", "string", "identifier"),
+            ColumnKnowledge(name="profile_name", type="string", role="dimension"),
+        ],
+        role="dimension",
+        label="단말",
+        partition_bytes=1000,
+    )
+    spec = QuerySpec(
+        answerable=True,
+        dimensions=[Dimension(table="dw.fleet_devices", column="device_id", label="단말")],
+        filters=[
+            Condition(table="dw.fleet_devices", column="profile_name", op="=", value="Kiosk-Plan")
+        ],
+    )
+    return snapshot([devices_table]), spec
+
+
+def test_a_quoted_value_no_table_holds_is_not_found_never_no_rows():
+    forget_measured()
+    data, spec = _profiles()
+    held = {"value": False}
+    probes: list[str] = []
+
+    def run(*a, **k):
+        sql = str(a[1])
+        if "LIMIT 1" in sql and "SELECT 1" in sql.upper():
+            probes.append(sql)
+            return QueryResult(["held"], [["1"]] if held["value"] else [], 0)
+        return QueryResult(["d0"], [], 0)
+
+    question = "'Kiosk-Plan' 프로파일이 적용된 단말을 보여줘"
+    got = answer(
+        question, data, client=FakeModel(spec.model_dump(mode="json")), model_id="m",
+        run_sql=run, today=date(2026, 7, 30),
+    )  # fmt: skip
+    assert probes, "the quoted value is measured"
+    assert got.status == "not_answerable"
+    assert "Kiosk-Plan" in got.message and "없습니다" in got.message
+    # Held: no rows is the answer, as before.
+    forget_measured()
+    held["value"] = True
+    got = answer(
+        question, data, client=FakeModel(spec.model_dump(mode="json")), model_id="m",
+        run_sql=run, today=date(2026, 7, 30),
+    )  # fmt: skip
+    assert got.status == "answered" and got.rows == []

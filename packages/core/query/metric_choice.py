@@ -17,6 +17,8 @@ the figure down or keeps rows by; one alone left is answered.
 """
 
 import re
+from collections import Counter
+from collections.abc import Iterable, Sequence
 
 from core.knowledge.labels import labelled, table_label
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, NameCollision, TermRef
@@ -26,10 +28,14 @@ from core.query.spec import Clarification, Option, QuerySpec
 
 
 def metric_choice(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    question: str | None = None,
+    chosen: Sequence[str] = (),
 ) -> tuple[QuerySpec, Clarification | None]:
     """The spec as it is, and the question to ask back when its figure is one of the
-    metrics a word of the question names apart (module docstring)."""
+    metrics a word of the question names apart (module docstring). A service the question
+    names or the person picked (`chosen`, latest first) keeps its members alone."""
     if not snapshot.name_collisions or not question:
         return spec, None
     said = _norm(question)
@@ -43,10 +49,11 @@ def metric_choice(
         read = [m for m in members if m.id in measured]
         if len(members) < 2 or len(read) != 1:
             continue
-        [chosen] = read
-        if _told_apart(chosen, members, collision, said):
+        [spec_s] = read
+        if _told_apart(spec_s, members, collision, said):
             continue  # the question says the name only it has
-        members = _carrying(snapshot, spec, chosen, members)
+        members = _carrying(snapshot, spec, spec_s, members)
+        members = _one_per_copy(snapshot, _within_picked(snapshot, members, question, chosen))
         if len(members) < 2:
             continue  # no other can give the figure as the spec breaks it down
         return spec, _ask(snapshot, collision, members)
@@ -71,6 +78,86 @@ def _carrying(
         for m in members
         if m.id != chosen.id and all(_carries(snapshot, chosen.table, c, m.table) for c in columns)
     ]
+
+
+def _within_picked(
+    snapshot: KnowledgeSnapshot,
+    members: list[MetricKnowledge],
+    question: str,
+    chosen: Sequence[str],
+) -> list[MetricKnowledge]:
+    """The members (the spec's first, always kept) on the service the question names (or,
+    for a part asked apart, the person did), else on the one the latest pick of the
+    conversation (`chosen`) is a table of: a service picked is asked no more, its own
+    figures are."""
+    from core.query.alike_tables import EACH
+    from core.query.service_choice import named_scopes, person_words, table_service
+
+    first, rest = members[0], members[1:]
+    scopes = named_scopes(snapshot, question) or named_scopes(snapshot, person_words() or "")
+    if scopes:
+        held = set().union(*scopes.values())
+        return [first, *(m for m in rest if _copy_ids(snapshot, m.table) & held)]
+    services = {m.id: table_service(snapshot, m.table) for m in members}
+    for pick in reversed(chosen):
+        tables = pick.removeprefix(EACH).split(",") if pick.startswith(EACH) else [pick]
+        known = {t.id for t in snapshot.tables}
+        hit = {table_service(snapshot, t) for t in tables if t in known} & set(services.values())
+        hit.discard(None)
+        if len(hit) == 1:
+            return [first, *(m for m in rest if services[m.id] in hit)]
+    return members
+
+
+def _copy_ids(snapshot: KnowledgeSnapshot, table_id: str) -> set[str]:
+    """The table and its region copies: its family's members of its own service."""
+    from core.query.service_choice import _copies, table_service
+
+    service = table_service(snapshot, table_id)
+    return {table_id} | {
+        t.id for t in _copies(snapshot, table_id) if table_service(snapshot, t.id) == service
+    }
+
+
+def _one_per_copy(
+    snapshot: KnowledgeSnapshot, members: list[MetricKnowledge]
+) -> list[MetricKnowledge]:
+    """The members with those on a region's copy of another's table (_copy_ids) defined
+    as it is (but for the table) made one, the first kept: one figure split by region is
+    one option, never one per copy."""
+    from core.knowledge.namesakes import _computes
+
+    valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
+
+    def definition(m: MetricKnowledge) -> tuple:
+        own, over = _computes(m, valid)
+        return (own[1:], over[1:] if isinstance(over, tuple) else over)
+
+    kept: list[MetricKnowledge] = []
+    for m in members:
+        if not any(
+            k.table != m.table
+            and m.table in _copy_ids(snapshot, k.table)
+            and definition(k) == definition(m)
+            for k in kept
+        ):
+            kept.append(m)
+    return kept
+
+
+def _by_service(
+    snapshot: KnowledgeSnapshot, members: list[MetricKnowledge]
+) -> dict[str, list[MetricKnowledge]] | None:
+    """The members by their table's service, in their order; None when one is of none."""
+    from core.query.service_choice import table_service
+
+    found: dict[str, list[MetricKnowledge]] = {}
+    for m in members:
+        service = table_service(snapshot, m.table)
+        if service is None:
+            return None
+        found.setdefault(service, []).append(m)
+    return found
 
 
 def _services(snapshot: KnowledgeSnapshot, members: list[MetricKnowledge]) -> list[str] | None:
@@ -187,10 +274,15 @@ def metric_asked(snapshot: KnowledgeSnapshot, question: str) -> Clarification | 
             continue  # said with a word naming none of them: the spec reads what it means
         if held:
             members = [m for m in members if m.table in held]
-            if len(members) < 2:
-                continue  # the service named leaves one, or none: the spec decides
-        if _services(snapshot, members) is not None:
-            # One per service: the spec's service and breakdown decide (metric_choice).
+        members = _one_per_copy(snapshot, members)
+        if len(members) < 2:
+            continue  # the service named leaves one, or none: the spec decides
+        if (
+            _services(snapshot, members) is not None
+            or len(_by_service(snapshot, members) or {}) > 1
+        ):
+            # Of several services: the spec's service and breakdown decide (service_choice,
+            # metric_choice).
             continue
         found.append((collision, members))
     if len(found) != 1:
@@ -255,12 +347,47 @@ def _ask(
             question=f"어느 서비스 기준으로 볼까요? {', '.join(services)}",
             options=options,
         )
+    spread = _by_service(snapshot, members)
+    if spread is not None and len(spread) > 1:
+        # Of several services, some with more than one: the service first (one option
+        # each, its tables), its own metrics asked after it is picked (_within_picked).
+        return _service_asked(snapshot, word, spread)
     return Clarification(
         kind="choice",
         term=word,
         question=f"'{word}'은(는) 어느 지표로 볼까요? " + ", ".join(o.label for o in options),
         options=options,
     )
+
+
+def _service_asked(
+    snapshot: KnowledgeSnapshot, word: str, spread: dict[str, list[MetricKnowledge]]
+) -> Clarification:
+    """Which service, among those the metrics of the word are of: an option a service,
+    referring to its members' tables (a region's copies one: _one_per_copy's first)."""
+    options = []
+    for service, members in spread.items():
+        tables = list(dict.fromkeys(m.table for m in members))
+        shown = ", ".join(table_label(snapshot, t) for t in tables)
+        options.append(
+            Option(
+                label=service,
+                description=f"{service}의 {shown}(으)로 셉니다",
+                refers=[TermRef(table=t) for t in tables],
+            )
+        )
+    return Clarification(
+        kind="choice",
+        term=word,
+        question=f"어느 서비스 기준으로 볼까요? {', '.join(spread)}",
+        options=options,
+    )
+
+
+def asks_service(asking: Clarification) -> bool:
+    """Whether a question back asks which service (its options refer to tables alone)."""
+    refs = [r for o in asking.options for r in o.refers]
+    return bool(refs) and all(r.table and not r.column and not r.values for r in refs)
 
 
 def namesake_choice(
@@ -271,10 +398,13 @@ def namesake_choice(
     one table's "구성 성공률"): the one a decided definition pair or a person's term picks,
     else the question asked back, an option per distinct definition. Each alternative is
     a valid metric of the table computing otherwise, of a name collision or a definition
-    pair with the spec's, a word of whose names the question says ("성공률" of "구성
-    성공률"); one the question tells
+    pair with the spec's, that the question names (_named_by: a name both have, or a word
+    of its names few of the catalog's metrics have, "성공률" of "구성 성공률"; never a
+    word most figures are named with, "단말" of "단말 성공률"); one the question tells
     apart (a name only the spec's has) is none. metric_choice decides first where the
-    question says a collision's own word.
+    question says a collision's own word. Not asked when the spec's own conditions state
+    the spec's metric's definition and no alternative's (_stated): the spec read it from
+    the question's words (O review, case 2).
 
     The spec, edited when a pick was made; the question to ask back; the label of the
     metric picked, if one was (its note). Asked back, the spec says it as its own
@@ -286,6 +416,7 @@ def namesake_choice(
 
     said = _norm(question)
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
+    spread: Counter[str] | None = None
     for index, measure in enumerate(spec.measures):
         chosen = valid.get(measure.metric or "")
         if chosen is None:
@@ -299,7 +430,10 @@ def namesake_choice(
             m = valid.get(i)
             if m is None or m.table != chosen.table or _computes(m, valid) == mine:
                 continue
-            if _words(said) & set().union(*(_words(n) for n in names_of(m))):
+            spread = spread if spread is not None else _word_spread(valid.values())
+            common = max(len(related), SPECIFIC_SHARE * len(valid))
+            specific = {w for w, n in spread.items() if n <= common}
+            if _named_by(said, chosen, m, specific):
                 alternatives.setdefault(_computes(m, valid), m)
         if not alternatives:
             continue
@@ -314,6 +448,8 @@ def namesake_choice(
             measures = list(spec.measures)
             measures[index] = measure.model_copy(update={"metric": picked.id})
             return spec.model_copy(update={"measures": measures}), None, picked.label
+        if _stated(snapshot, spec, index, chosen, list(alternatives.values()), valid):
+            continue  # the spec's own conditions say the spec's metric's definition
         word = next((n for n in names_of(chosen) & others if n in said), chosen.label)
         options = [metric_option(snapshot, word, m) for m in members]
         asking = Clarification(
@@ -329,6 +465,67 @@ def namesake_choice(
 def _words(text: str) -> set[str]:
     """A normalised text's words of two letters or more."""
     return {w for w in re.findall(r"[0-9a-z가-힣]+", text) if len(w) > 1}
+
+
+# A word of a metric's names that this share of the catalog's valid metrics or fewer are
+# named with is specific: it names a figure ("성공률", 3% of one catalog's metrics), not
+# what most figures count ("단말", 24%; "비율", 6%).
+SPECIFIC_SHARE = 0.05
+
+
+def _word_spread(metrics: Iterable[MetricKnowledge]) -> Counter[str]:
+    """Each word (_words) by the number of metrics whose names (names_of) have it."""
+    return Counter(w for m in metrics for w in set().union(*(_words(n) for n in names_of(m))))
+
+
+def _named_by(said: str, mine: MetricKnowledge, other: MetricKnowledge, specific: set[str]) -> bool:
+    """Whether the question (`said`, normalised) names `other` beside the spec's `mine`:
+    it says a name both have as whole words, or a word of `other`'s names that is
+    `specific` (rare among the catalog's metrics: _word_spread)."""
+    if any(_occurrences(n, said) for n in names_of(mine) & names_of(other) if n):
+        return True
+    return bool(_words(said) & specific & set().union(*(_words(n) for n in names_of(other))))
+
+
+def _conditions_of(
+    m: MetricKnowledge, valid: dict[str, MetricKnowledge]
+) -> set[tuple[str, frozenset[str]]]:
+    """A metric's equality conditions (column, values), with those of what it divides by."""
+    over = valid.get(m.divide_by) if m.divide_by else None
+    return {
+        (f.column, frozenset(f.value if isinstance(f.value, list) else [f.value]))
+        for x in [m, *([over] if over is not None else [])]
+        for f in x.filters
+        if f.op in ("=", "in")
+    }
+
+
+def _stated(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    index: int,
+    mine: MetricKnowledge,
+    others: list[MetricKnowledge],
+    valid: dict[str, MetricKnowledge],
+) -> bool:
+    """Whether the spec's own conditions on `mine`'s table (its filters, the measure's,
+    the terms it used or assumed) state a condition of `mine` no alternative has, and none
+    an alternative has that `mine` lacks: the spec read the definition from the question."""
+    table = mine.table
+    stated = {
+        (c.column, frozenset(c.value if isinstance(c.value, list) else [c.value]))
+        for c in [*spec.filters, *spec.measures[index].filters]
+        if c.table == table and c.op in ("=", "in")
+    }
+    refs = [r for a in spec.assumed_terms for r in a.refers] + [
+        r for t in snapshot.terms if t.term in spec.used_terms for r in t.refers
+    ]
+    stated |= {
+        (r.column, frozenset(r.values)) for r in refs if r.table == table and r.column and r.values
+    }
+    own = _conditions_of(mine, valid)
+    theirs = set().union(*(_conditions_of(o, valid) for o in others))
+    return bool(stated & (own - theirs)) and not stated & (theirs - own)
 
 
 def _decided(snapshot: KnowledgeSnapshot, members: list[MetricKnowledge]) -> MetricKnowledge | None:
