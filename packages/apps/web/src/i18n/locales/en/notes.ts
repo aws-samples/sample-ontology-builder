@@ -150,6 +150,8 @@ export default {
     snapshot:
       "Sums over a snapshot table add each day's values; for a balance, ask for the last day.",
     no_data: 'There is no data for {{start}}–{{end}}. The newest data is from {{newest}}.',
+    counted_to_data:
+      "Counted for {{asked}} ({{start}}~{{end}}), back from the data's newest {{column}}, {{newest}}.",
     data_clock:
       "Counted back from the data's newest day ({{newest}}), {{asked}} ({{start}}~{{end}}) is {{figure}}.",
     no_data_before: 'There is no data for {{start}}–{{end}}. The data begins on {{earliest}}.',

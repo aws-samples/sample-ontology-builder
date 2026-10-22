@@ -173,6 +173,10 @@ KO = {
     "period.data_clock": (
         "데이터 최신일({newest}) 기준으로 {asked}({start}~{end})을(를) 세면 {figure}입니다."
     ),
+    # On what basis a recount to the data's newest day counted (answer.py).
+    "period.counted_to_data": (
+        "데이터의 최신 {column} {newest} 기준 {asked}({start}~{end})로 셌습니다."
+    ),
     "period.no_data_before": (
         "요청 기간({start}~{end})에는 데이터가 없습니다. 데이터는 {earliest}부터 있습니다."
     ),

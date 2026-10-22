@@ -415,6 +415,7 @@ COMPUTED_NOTES = frozenset(
         "measure.bucket_on",
         "period.no_data",
         "period.data_clock",
+        "period.counted_to_data",
         "period.no_data_before",
         "period.whole",
         "period.latest",

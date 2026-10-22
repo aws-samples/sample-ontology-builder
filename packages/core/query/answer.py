@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import pathlib
+import re
 import time
 import traceback
 from collections.abc import Callable, Sequence
@@ -2327,11 +2328,132 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         # that figure, said as such: the asked days have none, these are its days.
         update |= {"status": "not_answerable", "rows": [], "message": " ".join(said)}
         if counted is not None:
-            recount, row = counted
-            notes.append(recount)
-            said.append(recount.text)
-            update |= {"status": "answered", "rows": [row], "message": " ".join(said)}
-    return given.model_copy(update=update)
+            # The recount is the answer: its SQL, read, columns and rows (its SQL run
+            # gives its rows); the first reading, over days the data does not hold, is
+            # kept as a fall-through. Said on what basis it counted.
+            notes = [n for n in notes if n.code not in _STALE_ON_RECOUNT]
+            notes += [counted.basis, counted.note]
+            reason = update.get("spec", given.spec).reason if given.spec is not None else ""
+            update |= {
+                "status": "answered",
+                "sql": counted.sql,
+                "sql_pretty": _pretty(counted.sql),
+                "read": counted.read,
+                "columns": counted.columns,
+                "column_types": counted.column_types,
+                "rows": counted.rows,
+                "message": (
+                    f"{counted.basis.text} {counted.note.params['figure']}입니다. {empty.text}"
+                ),
+                "notes": _off_the_recount(notes, counted),
+                "fallthrough": [
+                    *given.fallthrough,
+                    Fallthrough(
+                        engine=given.engine,
+                        kind="period.data_clock",
+                        reason=empty.text,
+                        sql=given.sql,
+                    ),
+                ],
+            }
+            if given.spec is not None:
+                update["spec"] = update.get("spec", given.spec).model_copy(
+                    update={"reason": _off_the_days(reason, counted)}
+                )
+            if given.reason_shown:
+                update["reason_shown"] = _off_the_days(given.reason_shown, counted)
+            return _said_of_rows(given.model_copy(update=update))
+        update["notes"] = notes
+    return _said_of_rows(given.model_copy(update=update))
+
+
+def _said_of_rows(found: Answer) -> Answer:
+    """The answer's words held to its rows (result_claims): a clause saying its rows may
+    repeat beside rows none of which does, distinct beside repeated ones, or another
+    number of rows, dropped."""
+    from core.query.result_claims import held_to_rows
+
+    if found.status != "answered" or not found.rows:
+        return found
+    whole = not any(n.code in ("answer.truncated", "answer.truncated_newest") for n in found.notes)
+
+    def held(text: str) -> str:
+        return held_to_rows(text, found.rows, whole=whole)
+
+    notes = []
+    for n in found.notes:
+        if n.code == "text":
+            text = held(str(n.params.get("text", "")))
+            if not text.strip():
+                continue
+            n = note("text", text=text)
+        notes.append(n)
+    update: dict[str, Any] = {"notes": notes, "reason_shown": held(found.reason_shown)}
+    if found.spec is not None and found.spec.reason:
+        update["spec"] = found.spec.model_copy(update={"reason": held(found.spec.reason)})
+    return found.model_copy(update=update)
+
+
+# A recount's answer drops what was said of the first reading's days alone.
+_STALE_ON_RECOUNT = {"period.relative", "empty.after_newest"}
+
+
+@dataclass(frozen=True)
+class _Recount:
+    """An answer counted once more to the data's newest day: what it is shown as."""
+
+    note: Note
+    basis: Note
+    sql: str
+    read: Any
+    columns: list[str]
+    column_types: list[str]
+    rows: list[list[str | None]]
+    start: date
+    end: date
+
+
+def _pretty(sql: str) -> str:
+    try:
+        return sqlglot.parse_one(sql, dialect="trino").sql(dialect="trino", pretty=True)
+    except sqlglot.errors.ParseError:
+        return sql
+
+
+_ISO_DAY = re.compile(r"(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)")
+_SENTENCE = re.compile(r"(?<=[.!?。])\s+|(?<=다\.)\s*")
+
+
+def _off_the_days(text: str, counted: _Recount) -> str:
+    """`text` (the model's reason, written for the first reading's days) without the
+    sentences that name a day outside the recount's: claims the rows it shows do not
+    hold (today's days, a newest day other than the data's)."""
+    kept = []
+    for sentence in (p for p in _SENTENCE.split(text) if p.strip()):
+        days = []
+        for found in _ISO_DAY.findall(sentence):
+            try:
+                days.append(date.fromisoformat(found))
+            except ValueError:
+                continue
+        if any(not counted.start <= d <= counted.end for d in days):
+            continue
+        kept.append(sentence.strip())
+    return " ".join(kept)
+
+
+def _off_the_recount(notes: list[Note], counted: _Recount) -> list[Note]:
+    """The model's text notes held to the recount's days (_off_the_days); one left empty
+    is dropped."""
+    out = []
+    for n in notes:
+        if n.code == "text":
+            text = _off_the_days(str(n.params.get("text", "")), counted)
+            if not text:
+                continue
+            n = note("text", text=text)
+        out.append(n)
+    return out
 
 
 def _none_known(snapshot: KnowledgeSnapshot, given: Answer) -> bool:
@@ -2427,9 +2549,16 @@ def _read_cover(snapshot: KnowledgeSnapshot, given: Answer) -> list[Note]:
     return []
 
 
+def _day_label(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> str:
+    """The time column's name as the person reads it (주문일), else its own."""
+    table = next((t for t in snapshot.tables if t.id == table_id), None)
+    found = next((c for c in table.columns if c.name == column), None) if table else None
+    return (found.label if found is not None and found.label else column) or column
+
+
 def _sql_to_the_data(
     snapshot: KnowledgeSnapshot, options: dict[str, Any], given: Answer, empty: Note
-) -> tuple[Note, list[str | None]] | None:
+) -> _Recount | None:
     """A later path's SQL run once more with its date range moved to end at the data's
     newest day (the same length), its literals alone rewritten: one figure (a row), said
     as such; else nothing. Only a plain range (two literals the SQL holds once each) on
@@ -2469,14 +2598,41 @@ def _sql_to_the_data(
         )
         if not figure:
             return None
-        return note(
-            "period.data_clock",
-            newest=str(newest),
-            asked=note("text", text="같은 길이의 기간"),
-            start=str(r.start - back),
-            end=str(newest),
-            figure=figure,
-        ), list(found.rows[0])
+        asked = note("text", text="같은 길이의 기간")
+        start, end = r.start - back, newest
+        source_id = tables[r.table].source_id
+        return _Recount(
+            note=note(
+                "period.data_clock",
+                newest=str(newest),
+                asked=asked,
+                start=str(start),
+                end=str(end),
+                figure=figure,
+            ),
+            basis=note(
+                "period.counted_to_data",
+                column=next(
+                    (
+                        f.column_label
+                        for f in (given.read.filters if given.read is not None else [])
+                        if (f.table, f.column) == (r.table, r.column) and f.column_label
+                    ),
+                    _day_label(snapshot, r.table, r.column),
+                ),
+                newest=str(newest),
+                asked=asked,
+                start=str(start),
+                end=str(end),
+            ),
+            sql=sql,
+            read=answer_read(snapshot, sql, None, source_id=source_id),
+            columns=list(given.columns),
+            column_types=list(given.column_types),
+            rows=[list(found.rows[0])],
+            start=start,
+            end=end,
+        )
     return None
 
 
@@ -2502,7 +2658,7 @@ def _to_the_data(
     given: Answer,
     empty: Note,
     relative: Note,
-) -> tuple[Note, list[str | None]] | None:
+) -> _Recount | None:
     """The answer's own spec counted once more with its relative period found back from
     the data's newest day instead of today, said as such: one figure (a row), else
     nothing. The same spec, compiled and run as it was (no model call: the figure is
@@ -2551,16 +2707,57 @@ def _to_the_data(
         return None
     if len(own) != 1:
         return None
+    columns, column_types, rendered = _render(
+        reading.spec, ready, replace(found, rows=own), snapshot
+    )
     figure = ", ".join(
-        f"{c} {v}" for c, v in zip(given.columns, own[0], strict=False) if v is not None
+        f"{c} {v}" for c, v in zip(columns, rendered[0], strict=False) if v is not None
     )
     if not figure:
         return None
-    return note(
-        "period.data_clock",
-        newest=str(newest),
-        asked=asked,
-        start=str(start),
-        end=str(end),
-        figure=figure,
-    ), list(own[0])
+    shown = ready.checked_sql or ready.sql
+    read = answer_read(
+        snapshot,
+        shown,
+        [*ready.notes, *ready.basis],
+        source_id=snapshot.table(ready.base_table).source_id,
+    )
+    # The day column it counted on: the period's, else the one its read holds to the days.
+    period_column = spec.period.column
+    day = (
+        _day_label(snapshot, period_column.table, period_column.column)
+        if period_column is not None
+        else next(
+            (
+                f.column_label or f.column
+                for f in read.filters
+                if any(str(v).startswith(str(start)) for v in f.values)
+            ),
+            "날짜",
+        )
+    )
+    return _Recount(
+        note=note(
+            "period.data_clock",
+            newest=str(newest),
+            asked=asked,
+            start=str(start),
+            end=str(end),
+            figure=figure,
+        ),
+        basis=note(
+            "period.counted_to_data",
+            column=day,
+            newest=str(newest),
+            asked=asked,
+            start=str(start),
+            end=str(end),
+        ),
+        sql=shown,
+        read=read,
+        columns=columns,
+        column_types=column_types,
+        rows=rendered,
+        start=start,
+        end=end,
+    )
