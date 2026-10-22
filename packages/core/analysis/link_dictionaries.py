@@ -37,6 +37,9 @@ from core.stats import wilson
 DOMAIN_AMBIGUOUS = "link.domain_ambiguous"
 
 DICTIONARY_MAX_ROWS = 20_000
+# The share of a dictionary's groups (of two rows or more) the key must be unique in for
+# the column to be one of groups (group_of).
+GROUPED_SHARE = 0.5
 DICTIONARY_MAX_SCOPE = 500
 
 
@@ -382,6 +385,15 @@ def group_of(
                 defined.get(column.name, frozenset()),
             ):
                 groups[held_value].append(row)
+        # A column of groups is one under which the key is a key in its groups (at least
+        # GROUPED_SHARE of those of two rows or more): the group and the key together key
+        # the table, each group a list of codes. One under which it is unique in a few
+        # small groups only (providers' gender within the two with 125 encounters) is no
+        # group: the key is an attribute of its rows, and a row's name no code's.
+        several = [m for m in groups.values() if len(m) >= 2]
+        keyed = [m for m in several if len({tuple(r[j] for j in parents) for r in m}) == len(m)]
+        if several and len(keyed) < GROUPED_SHARE * len(several):
+            continue
         for value, members in groups.items():
             keys = [tuple(r[j] for j in parents) for r in members]
             if len(set(keys)) != len(keys):

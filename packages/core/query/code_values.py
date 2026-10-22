@@ -87,7 +87,14 @@ def _name_column(
     tables = {t.id: t for t in snapshot.tables}
     table = tables[table_id]
     found = next(c for c in table.columns if c.name == column)
-    domain = next((d for d in snapshot.code_domains if d.id == found.code_domain), None)
+    from core.query.plan.resolve_fields import naming_domain
+
+    # A code list that names no code (a row's own name over a non-key column) is none.
+    domain = (
+        next((d for d in snapshot.code_domains if d.id == found.code_domain), None)
+        if naming_domain(snapshot, found.code_domain)
+        else None
+    )
     named: list[tuple[str, str | None, CodeDomain | None]] = [
         (table.id, table.names.get(column), None)
     ]
