@@ -721,7 +721,13 @@ def holds(
     if op == "like":
         if isinstance(literal, list):
             raise Undefined("filter.value", "like takes one pattern")
-        # Containment whatever the letters' case (lower on both sides, as the plan).
+        # Containment whatever the letters' case (lower on both sides, as the plan); one
+        # term contained (%term%) as a word of the text (query/words.py).
+        from core.query.words import bounded, contained_term, is_word_of
+
+        term = contained_term(str(literal))
+        if term is not None and bounded(term):
+            return is_word_of(term, str(value))
         return bool(_like(str(literal).lower()).match(str(value).lower()))
     target = _literal(col, literal)
     if op == ">":
