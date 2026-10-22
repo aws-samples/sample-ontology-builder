@@ -202,8 +202,9 @@ def test_a_word_most_of_the_catalog_s_figures_have_names_no_namesake():
 
 def test_only_the_person_s_words_settle_a_namesake_never_the_model_s_assumption():
     """Review 72ad08d40 F3: a condition the model assumed, which the question does not
-    say, is its guess: the definition is asked. The same condition the question says (a
-    term it assumed in the question's own words, a value the question writes) settles."""
+    say, is its guess: the definition is asked. The same condition said in a word of the
+    question that tells the spec's metric apart by itself settles; a word all options
+    share does not (4dbaad930 F4)."""
     data = gadgets(UPDATED, CLIENT_RATE, *FILLER)
     question = "업데이트 성공률 알려줘"
     own = AssumedTerm(
@@ -217,11 +218,24 @@ def test_only_the_person_s_words_settle_a_namesake_never_the_model_s_assumption(
         UPDATED, filters=[Condition(table="d.gadget", column="state", op="=", value="on")]
     )
     assert namesake_choice(data, by_filter, question)[1] is not None
-    # Said by the person: the spec's metric, nothing asked.
-    said = "업데이트가 완료된 기기의 업데이트 성공률 알려줘"
-    spec, asking, _ = namesake_choice(data, assumed, said)
+    # Said by the person in a word only the spec's metric has ("완료율"): settled.
+    told = AssumedTerm(
+        term="완료율 기준", meaning="state가 on",
+        refers=[{"table": "d.gadget", "column": "state", "values": ["on"]}],
+    )  # fmt: skip
+    spec, asking, _ = namesake_choice(
+        data, _spec(UPDATED, assumed_terms=[told]), "완료율 기준 업데이트 성공률 알려줘"
+    )
     assert asking is None and spec.measures[0].metric == UPDATED.id
-    assert namesake_choice(data, by_filter, "state on 기준 업데이트 성공률")[1] is None
+    # Review 4dbaad930 F4: a word the question says that every option is named by
+    # ("성공률"), or a value both definitions hold ("on"), settles nothing, whatever
+    # meaning the model attached to it.
+    shared = AssumedTerm(
+        term="성공률", meaning="완료 상태만 분모",
+        refers=[{"table": "d.gadget", "column": "state", "values": ["on"]}],
+    )  # fmt: skip
+    assert namesake_choice(data, _spec(UPDATED, assumed_terms=[shared]), question)[1] is not None
+    assert namesake_choice(data, by_filter, "state on 기준 업데이트 성공률")[1] is not None
     # A condition the alternative has, not the spec's metric: asked, even said.
     theirs = _spec(
         UPDATED,

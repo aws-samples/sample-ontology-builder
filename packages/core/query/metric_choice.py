@@ -538,27 +538,34 @@ def _stated(
 ) -> bool:
     """Whether the person's words (`said`, the question normalised) state a condition of
     `mine` no alternative has, and none an alternative has that `mine` lacks, as the
-    spec wrote them on `mine`'s table: a term it assumed or used whose words the question
-    says, a condition whose every value the question says. What the model assumed and the
-    question does not say is its guess, never the person's choice (review 72ad08d40 F3):
-    the definition is asked then."""
+    spec wrote them on `mine`'s table: a term it assumed or used, or a condition's values,
+    said in the question by a word that tells `mine` apart by itself (_apart_by). What
+    the model assumed and the question does not say is its guess, never the person's
+    choice (review 72ad08d40 F3); nor is a word every option is named by, whatever meaning
+    the model gave it ("성공률" read as "완료 기기 기준", review 4dbaad930 F4): the
+    definition is asked then."""
     table = mine.table
+    words = set(re.findall(r"[0-9a-z가-힣]+", said))
+    told = _apart_by(mine, others, valid)
 
     def says(text: str) -> bool:
         return bool(text.strip()) and bool(_occurrences(_norm(text), said))
+
+    def tells(text: str) -> bool:
+        return says(text) and bool(set(re.findall(r"[0-9a-z가-힣]+", _norm(text))) & words & told)
 
     stated = {
         (c.column, frozenset(values))
         for c in [*spec.filters, *spec.measures[index].filters]
         if c.table == table and c.op in ("=", "in")
         for values in [c.value if isinstance(c.value, list) else [c.value]]
-        if values and all(says(v) for v in values)
+        if values and all(says(v) for v in values) and any(tells(v) for v in values)
     }
     terms = {t.term: t for t in snapshot.terms}
-    refs = [r for a in spec.assumed_terms if says(a.term) for r in a.refers] + [
+    refs = [r for a in spec.assumed_terms if tells(a.term) for r in a.refers] + [
         r
         for name in spec.used_terms
-        if (t := terms.get(name)) is not None and any(says(w) for w in [t.term, *t.synonyms])
+        if (t := terms.get(name)) is not None and any(tells(w) for w in [t.term, *t.synonyms])
         for r in t.refers
     ]
     stated |= {
@@ -567,6 +574,24 @@ def _stated(
     own = _conditions_of(mine, valid)
     theirs = set().union(*(_conditions_of(o, valid) for o in others))
     return bool(stated & (own - theirs)) and not stated & (theirs - own)
+
+
+def _apart_by(
+    mine: MetricKnowledge, others: list[MetricKnowledge], valid: dict[str, MetricKnowledge]
+) -> set[str]:
+    """The words of `mine`'s own names and definition (its conditions' values, and those
+    of what it divides by) that no other option's names or definition have: the words
+    that tell it apart by themselves."""
+
+    def own(m: MetricKnowledge) -> set[str]:
+        values = [v for _, vs in _conditions_of(m, valid) for v in vs]
+        return {
+            w
+            for text in [*names_of(m), *values]
+            for w in re.findall(r"[0-9a-z가-힣]+", _norm(text))
+        }
+
+    return own(mine) - set().union(*(own(o) for o in others))
 
 
 def _decided(snapshot: KnowledgeSnapshot, members: list[MetricKnowledge]) -> MetricKnowledge | None:
