@@ -416,6 +416,7 @@ COMPUTED_NOTES = frozenset(
         "period.recent_default",  # how a bare "최근" was read
         "period.month_last_week",  # how "N월 마지막 주" was read
         "period.week_before",
+        "condition.age_reference",  # the day an age or tenure bound was held on
         "measure.partition_range",
         "measure.bucket_on",
         "period.no_data",

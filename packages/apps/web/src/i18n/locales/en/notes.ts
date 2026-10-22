@@ -95,6 +95,8 @@ export default {
     between: '{{measure}}: {{between}}, for each row.',
   },
   condition: {
+    age_reference:
+      'The age or tenure condition on {{column}} is held on the last day of the period ({{day}}).',
     entries:
       '{{value}} in {{column}} is a state that lasts once entered, so this counts those who entered {{value}} that day (not {{value}} the day before). To see everyone holding {{value}} that day, ask for the state.',
     holders:

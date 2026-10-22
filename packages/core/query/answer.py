@@ -24,6 +24,7 @@ from core.knowledge.identifiers import canonical_tables, on_source, physical_ids
 from core.knowledge.labels import labelled, note_names, table_families
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermRef
 from core.query import plan as plan_compiler
+from core.query.age_reference import age_reference
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
 from core.query.code_set_choice import code_set_choice
 from core.query.context import ContextTooLarge, ModelBusy
@@ -603,6 +604,9 @@ def _spec_path(
             failed, why = (spec, str(error)), "relative_days"
             continue
         result._periods = stated_periods(period_said)
+        # An age or tenure bound of the period's subjects, held on its last day (code's).
+        spec, aged = age_reference(snapshot, spec, question, today)
+        period_said = [*period_said, *aged]
         spec = settle(snapshot, spec)
         # Each metric among its namesakes as the question's sense of time says (events,
         # a day's state, a total to date); a sense no metric has is the answer itself,

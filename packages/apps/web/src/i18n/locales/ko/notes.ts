@@ -104,6 +104,7 @@ export default {
     between: '{{measure}}: {{between}}를 행마다 계산했습니다.',
   },
   condition: {
+    age_reference: '{{column}}의 나이·기간 조건은 기간의 마지막 날({{day}}) 기준으로 셌습니다.',
     entries:
       '{{column}}의 {{value}}은(는) 한 번 그 값이 되면 이어지는 상태라, 그날 새로 {{value}}이(가) 된 대상(전날은 {{value}}이(가) 아님)으로 셌습니다. 그날 {{value}}인 대상 전체를 보려면 상태로 물어 주세요.',
     holders:
