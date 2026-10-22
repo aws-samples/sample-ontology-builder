@@ -293,6 +293,32 @@ class InMemoryKnowledgeRepository:
         )
 
 
+# The origin a translation round publishes its version with (knowledge/translation.py):
+# the same knowledge, each item's words in other languages added.
+TRANSLATION_ORIGIN = "translate:"
+# Most translation versions walked back through: a chain publishes one each round.
+TRANSLATIONS_WALKED = 64
+
+
+def same_knowledge(knowledge: KnowledgeRepository, project_id: str, version: int | None) -> bool:
+    """Whether the project's active knowledge is `version`, or reached from it by
+    translation versions alone (each made from the one before, origin TRANSLATION_ORIGIN):
+    the same definitions, in more languages. A turn or a run on `version` goes on
+    over them (eval P side finding: a translation chain publishing every ~9 minutes
+    aborted 2 of 6 agent turns with "지식 버전이 바뀌었습니다"). Any other version on
+    the way is changed knowledge."""
+    current = knowledge.active(project_id)
+    for _ in range(TRANSLATIONS_WALKED):
+        if current is None:
+            return version is None
+        if current.version == version:
+            return True
+        if not current.origin.startswith(TRANSLATION_ORIGIN) or current.base_version is None:
+            return False
+        current = knowledge.get(project_id, current.base_version)
+    return False
+
+
 def _same(a: KnowledgeSnapshot, b: KnowledgeSnapshot) -> bool:
     """The same knowledge, whenever and by whichever run it was made."""
     ignored = {"version", "created_at", "analysis_runs"}
