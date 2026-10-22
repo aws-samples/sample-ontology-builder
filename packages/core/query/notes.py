@@ -464,6 +464,7 @@ KO = {
         "첫 해석이 질문이 날짜로 말하지 않은 기간의 날짜를 직접 적어, 다시 해석했습니다."
     ),
     "answer.retried_compile": "첫 해석을 쿼리로 만들 수 없어 다시 해석했습니다.",
+    "answer.retried_matched_values": "첫 해석의 조건이 맞은 값들을 보고 다시 해석했습니다.",
     "answer.retried_run": "첫 쿼리가 실행되지 않아 다시 해석했습니다.",
     "answer.retried_picked_none": "첫 해석이 고른 기준 시점에 행이 없어 다시 해석했습니다.",
     "answer.retried_empty": "첫 결과의 수치가 모두 비어 다시 해석했습니다.",

@@ -56,7 +56,7 @@ def chosen_of(turns: list[Question], question: Question) -> list[str]:
             # A reading of a term's values (matched_values): its exact values next time.
             from core.query.matched_values import chosen_marker
 
-            found.extend(chosen_marker(r) for r in valued)
+            found.extend(chosen_marker(r, clarification.term) for r in valued)
             continue
         tables = [r.table for r in refers if r.table]
         if len(tables) == 1:

@@ -175,6 +175,111 @@ def test_a_reading_picked_is_counted_as_its_exact_values():
         values=["Diabetes mellitus type 2 (disorder)",
                 "Neuropathy due to type 2 diabetes mellitus (disorder)"],
     )  # fmt: skip
-    found, _ = _asked("당뇨병 환자 수", "%diabetes%", chosen=(chosen_marker(picked),))
+    marker = chosen_marker(picked, "diabetes")
+    found, _ = _asked("당뇨병 환자 수", "%diabetes%", chosen=(marker,))
     assert found.status == "answered" and found.rows == [["2"]]
     assert "filter.matched_picked" in {n.code for n in found.notes}
+    # Review 72ad08d40 finding 1: a later question of another term on the same column is
+    # its own, never the reading picked for "diabetes".
+    other, _ = _asked("고혈당 환자 수", "%hyperglycemia%", chosen=(marker,))
+    assert other.status == "answered" and other.rows == [["1"]]
+    assert "filter.matched_picked" not in {n.code for n in other.notes}
+
+
+class Readings(FakeModel):
+    """Writes each spec in turn (the last one again after them)."""
+
+    def __init__(self, *specs: QuerySpec):
+        super().__init__(specs[0].model_dump(mode="json"))
+        self.specs = [s.model_dump(mode="json") for s in specs]
+
+    def converse(self, **request):
+        self.spec = self.specs[min(len(self.calls), len(self.specs) - 1)]
+        return super().converse(**request)
+
+
+def test_a_containment_matching_several_values_is_read_again_with_them_by_group():
+    """2026-10-22: "2형 당뇨 환자의 성별 분포" written as '%type 2%' over descriptions the
+    catalog lists none of: it also counted another type-2 condition. The values it
+    matched are sent back once; the reading picks the exact value."""
+    from core.knowledge.model import JoinKnowledge
+    from core.query.spec import Dimension
+
+    known = snapshot(
+        [
+            table(
+                "dw.conditions",
+                [
+                    column("patient", "string", "identifier"),
+                    column("description", "string", "attribute"),
+                ],
+            ),
+            table(
+                "dw.patients",
+                [column("id", "string", "identifier"), column("gender", "string", "code")],
+                key_columns=["id"],
+                key_verified=True,
+            ),
+        ]
+    ).model_copy(
+        update={
+            "joins": [
+                JoinKnowledge(
+                    id="j", child_table="dw.conditions", parent_table="dw.patients",
+                    pairs=[("patient", "id")], cardinality="N:1", inner_safe=True,
+                )
+            ]
+        }
+    )  # fmt: skip
+    rows = {
+        "dw.conditions": [
+            ("p1", "Diabetes mellitus type 2 (disorder)"),
+            ("p2", "Diabetes mellitus type 2 (disorder)"),
+            ("p3", "Neuropathy due to type 2 diabetes mellitus (disorder)"),
+            ("p4", "Mucopolysaccharidosis type 2 (disorder)"),
+        ],
+        "dw.patients": [("p1", "F"), ("p2", "M"), ("p3", "F"), ("p4", "M")],
+    }
+    db = loaded(known, rows)
+
+    def asked(condition: Condition) -> QuerySpec:
+        return QuerySpec(
+            answerable=True,
+            measures=[
+                Measure(table="dw.conditions", column="patient", aggregation="count_distinct",
+                        label="환자 수")
+            ],
+            dimensions=[Dimension(table="dw.patients", column="gender", label="성별")],
+            filters=[condition],
+        )  # fmt: skip
+
+    guessed = asked(
+        Condition(table="dw.conditions", column="description", op="like", value="%type 2%")
+    )
+    exact = asked(
+        Condition(
+            table="dw.conditions", column="description", op="in",
+            value=["Diabetes mellitus type 2 (disorder)",
+                   "Neuropathy due to type 2 diabetes mellitus (disorder)"],
+        )
+    )  # fmt: skip
+    model = Readings(guessed, exact)
+    found = answer(
+        "2형 당뇨 환자의 성별 분포는?", known, client=model, model_id="m",
+        run_sql=lambda _t, sql, *c: QueryResult(
+            ["d0", "m0"], [[None if v is None else str(v) for v in r] for r in _ran(db, sql)], 0
+        ),
+        today=date(2026, 10, 22),
+    )  # fmt: skip
+    assert len(model.calls) == 2
+    sent = str(model.calls[1]["messages"])
+    assert "Mucopolysaccharidosis type 2 (disorder)" in sent and "op in" in sent
+    assert found.status == "answered" and sorted(found.rows) == [["F", "2"], ["M", "1"]]
+    assert "answer.retried_matched_values" in {n.code for n in found.notes}
+
+
+def test_an_option_s_count_is_said_group_by_group():
+    from core.query.matched_values import _figure
+
+    assert _figure([["F", "3"], ["M", "3"]]) == "F 3, M 3"
+    assert _figure([["7"]]) == "7"

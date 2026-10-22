@@ -847,9 +847,18 @@ def _spec_path(
         # some values hold only inside a longer word asked back (matched_values).
         from core.query.matched_values import match_check
 
+        seen: list[tuple[str, list[str]]] = []
         matched, asking = match_check(
-            spec, _spec_rows(snapshot, question, today, reading.read, run_sql)
+            spec, _spec_rows(snapshot, question, today, reading.read, run_sql), seen
         )
+        from core.query.matched_values import sent_back
+
+        if asking is None and not attempt and (values := sent_back(seen)):
+            # A containment matching several values, read once more with them: the
+            # question's words against the data's values, never a pattern guessed from a
+            # catalog that lists none (2026-10-22: '%type 2%' for "2형 당뇨").
+            failed, why = (spec, values), "matched_values"
+            continue
         if asking is not None:
             asked = result.model_copy(
                 update={

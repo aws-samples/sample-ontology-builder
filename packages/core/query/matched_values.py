@@ -29,20 +29,26 @@ VALUES = "values:"
 RunSpec = Callable[[QuerySpec], list[list[str | None]] | None]
 
 
-def chosen_marker(ref: TermRef) -> str:
-    return VALUES + json.dumps([ref.table, ref.column, sorted(ref.values)], ensure_ascii=False)
+def chosen_marker(ref: TermRef, term: str) -> str:
+    """A picked reading as the conversation carries it: the term it was asked of (the
+    question back's, contained_term's form), its table and column, the values picked."""
+    return VALUES + json.dumps(
+        [term.strip().lower(), ref.table, ref.column, sorted(ref.values)], ensure_ascii=False
+    )
 
 
-def _picked(chosen: Sequence[str]) -> dict[tuple[str, str], list[str]]:
-    found: dict[tuple[str, str], list[str]] = {}
+def _picked(chosen: Sequence[str]) -> dict[tuple[str, str, str], list[str]]:
+    """(term, table, column) -> the values picked for that term. A reading picked for one
+    term is never another's on the same column (review 72ad08d40, finding 1)."""
+    found: dict[tuple[str, str, str], list[str]] = {}
     for c in chosen:
         if not c.startswith(VALUES):
             continue
         try:
-            table, column, values = json.loads(c[len(VALUES) :])
+            term, table, column, values = json.loads(c[len(VALUES) :])
         except ValueError, TypeError:
             continue
-        found[(str(table), str(column))] = [str(v) for v in values]
+        found[(str(term), str(table), str(column))] = [str(v) for v in values]
     return found
 
 
@@ -83,7 +89,7 @@ def chosen_values(spec: QuerySpec, chosen: Sequence[str]) -> tuple[QuerySpec, li
     picked = _picked(chosen)
     notes: list[Note] = []
     for m, i, c in reversed(_likes(spec)):
-        values = picked.get((c.table or "", c.column))
+        values = picked.get((contained_term(str(c.value)) or "", c.table or "", c.column))
         if not values:
             continue
         exact = c.model_copy(update={"op": "in", "value": values})
@@ -97,19 +103,48 @@ def _listed(values: list[str]) -> str:
     return shown + (f" 외 {len(values) - SHOWN}개" if len(values) > SHOWN else "")
 
 
+# A breakdown of at most this many groups is said group by group in an option's count.
+GROUPS_SAID = 6
+
+
 def _figure(rows: list[list[str | None]] | None) -> str:
-    """One answer's figure: its value when it is one, else how many rows it has."""
+    """One answer's figure: its value when it is one, each group's when a breakdown of a
+    few groups ("F 3, M 3"), else how many rows it has."""
     if rows is None:
         return "?"
     if len(rows) == 1 and len(rows[0]) == 1:
         return str(rows[0][0])
+    if rows and len(rows) <= GROUPS_SAID and all(len(r) == 2 for r in rows):
+        return ", ".join(f"{r[0]} {r[1]}" for r in rows)
     return f"{len(rows)}행"
 
 
-def match_check(spec: QuerySpec, run: RunSpec) -> tuple[list[Note], Clarification | None]:
+# A reading sent back once with the values its containment matched (answer.py): the
+# question's own words read against the data's values, an exact list of those it means.
+SENT_BACK = (
+    "조건 {conditions}이(가) 데이터에서 맞은 값입니다. 질문이 뜻하는 값만 골라 그 값들을 "
+    "그대로 나열한 조건(op in)으로 다시 답하세요. 질문의 말이 여러 낱말이면(예: 종류와 "
+    "대상) 모두에 맞는 값만 고르세요. 모두가 질문이 뜻하는 값이면 같은 조건으로 답하세요."
+)
+
+
+def sent_back(seen: list[tuple[str, list[str]]]) -> str | None:
+    """What a reading is sent back with: each containment matching more than one value,
+    with those values; None when none does (one value read is the one meant)."""
+    many = [(p, v) for p, v in seen if len(v) > 1]
+    if not many:
+        return None
+    said = "; ".join(f"'{p}' → {json.dumps(v[:SHOWN], ensure_ascii=False)}" for p, v in many)
+    return SENT_BACK.format(conditions=said)
+
+
+def match_check(
+    spec: QuerySpec, run: RunSpec, seen: list[tuple[str, list[str]]] | None = None
+) -> tuple[list[Note], Clarification | None]:
     """The notes saying what each like of `spec` matched over the answer's rows, and the
     question back when some values hold its term only inside a longer word; nothing when
-    its values are not read (a failure, too many: the answer stands as compiled)."""
+    its values are not read (a failure, too many: the answer stands as compiled).
+    `seen`, when given, gets each like's pattern and the values it matched as words."""
     notes: list[Note] = []
     for m, i, c in _likes(spec):
         term = contained_term(str(c.value))
@@ -138,6 +173,8 @@ def match_check(spec: QuerySpec, run: RunSpec) -> tuple[list[Note], Clarificatio
         inside = [v for v in held if v not in words]
         if not held:
             continue
+        if seen is not None:
+            seen.append((str(c.value), words or held))
         if not inside:
             notes.append(
                 note(
