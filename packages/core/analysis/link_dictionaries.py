@@ -27,6 +27,7 @@ from core.analysis.link_relationships import (
     Pair,
     Relationship,
 )
+from core.analysis.link_sketches import identifier_like
 from core.analysis.profile import ColumnProfile, TableProfile, ident
 from core.stats import wilson
 
@@ -159,16 +160,43 @@ def records_events(table: TableProfile) -> bool:
     )
 
 
+def keyed_by_identifiers(table: TableProfile) -> bool:
+    """Whether a column of the table holds a value of its own on every row, each an
+    identifier (link_sketches.identifier_like: a UUID, a long token): its rows are
+    entities (patients, providers, payers), not codes, however few."""
+    return any(
+        c.non_null > 0
+        and c.distinct >= UNIQUE_SHARE * c.non_null
+        and c.values
+        and all(identifier_like(v.value) for v in c.values)
+        for c in table.columns
+    )
+
+
 def is_dictionary(table: TableProfile) -> bool:
     """Small enough to read whole for code groups: its newest partition, when it has
     dated partitions (a dimension reloaded every day is a dictionary too; a small log of
-    one day's events is not), and not a table of events (records_events)."""
+    one day's events is not), not a table of events (records_events) nor of entities
+    keyed by identifiers (keyed_by_identifiers: a provider's gender is no code group of
+    its rows, 2026-10-22)."""
     return (
         table.status in {"profiled", "partial"}
         and table.partition_rows is not None
         and 0 < table.partition_rows <= DICTIONARY_MAX_ROWS
         and not logs_its_day(table)
         and not records_events(table)
+        and not keyed_by_identifiers(table)
+    )
+
+
+def _scope_like(column: ColumnProfile) -> bool:
+    """A column a dictionary's groups may be scoped by: key-like codes, not a count or an
+    amount (a provider's number of encounters is no group of codes)."""
+    return (
+        2 <= column.distinct <= DICTIONARY_MAX_SCOPE
+        and _key_like(column)
+        and not measure_named(column.name)
+        and not counts_quantities([v.value for v in column.values])
     )
 
 
@@ -343,11 +371,7 @@ def group_of(
     partition_keys = set(dictionary.partition.last if dictionary.partition else {})
     found: list[tuple[tuple[float, int, int], Condition]] = []
     for i, column in enumerate(dictionary.columns):
-        if (
-            i in parents
-            or not (2 <= column.distinct <= DICTIONARY_MAX_SCOPE)
-            or not _key_like(column)
-        ):
+        if i in parents or not _scope_like(column):
             continue
         groups: dict[str, list[list[str | None]]] = defaultdict(list)
         for row in rows:
@@ -438,11 +462,7 @@ def scoped_candidates(
     marked = [known.get(name, frozenset()) for name in names]
     defined = [(defined_values or {}).get(table_id, {}).get(name, frozenset()) for name in names]
     position = {name: i for i, name in enumerate(names)}
-    single = [
-        (i,)
-        for i, c in enumerate(dictionary.columns)
-        if 2 <= c.distinct <= DICTIONARY_MAX_SCOPE and _key_like(c)
-    ]
+    single = [(i,) for i, c in enumerate(dictionary.columns) if _scope_like(c)]
     partition_keys = tuple(
         position[k]
         for k in (dictionary.partition.last if dictionary.partition else {})

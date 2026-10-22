@@ -165,17 +165,19 @@ def names_agree(child: Column, parent: Column, own: frozenset[str] = frozenset({
 
 
 def names_table_key(child: str, parent: Column) -> bool:
-    """The parent table's name and a key's suffix (vendor_id), the parent column unique
+    """The parent table's name, alone (patient of patients) or with a key's suffix
+    (vendor_id), the parent column unique
     under any name (a vendor's business_entity_id, an id vendors, people and stores
     share): the parent's row by the name of what it is. Evidence beside values already
     shared, not a candidate by itself (a table's other unique columns are named so too)."""
+    if not parent.unique:
+        return False
+    # The table's name alone, as a record names what it is of (patient of patients,
+    # payer of payers).
+    if _names_parent(child.lower(), parent):
+        return True
     head, sep, suffix = child.lower().rpartition("_")
-    return (
-        bool(sep and head)
-        and suffix in KEY_SUFFIXES
-        and parent.unique
-        and _names_parent(head, parent)
-    )
+    return bool(sep and head) and suffix in KEY_SUFFIXES and _names_parent(head, parent)
 
 
 _INTEGER_TEXT = re.compile(r"^-?\d{1,18}$")
