@@ -208,13 +208,17 @@ def options_holding(
     probe: Probe | None,
     *,
     enough: int = 2,
+    strict: bool = True,
+    where: dict[str, tuple[str, str]] | None = None,
 ) -> dict[str, bool | None] | None:
     """Which options (label -> its tables) hold `value` on their own column for
     `source`'s `column` (counterpart), any member of a table's family holding it for the
     table: True, False, or None (not told). Lazily: what the knowledge holds whole first,
     then the probes the rest needs, PROBES_AT_ONCE at a time; stopped (None returned)
     as soon as the value cannot decide (an option not told, or `enough` options hold
-    it)."""
+    it). Not `strict`: every option's answer, an option not told among them (None), and
+    nothing stops it before each is known. `where`, when given, gets each holding
+    option's (table, column) that holds it."""
     from core.query.alike_tables import table_families
     from core.query.service_choice import counterpart
 
@@ -239,15 +243,17 @@ def options_holding(
         known = [holds(snapshot, m, c, value, None) for m, c in pairs]
         if True in known:
             held[label] = True
+            if where is not None:
+                where[label] = pairs[known.index(True)]
             continue
         pending[label] = [(m, c) for (m, c), k in zip(pairs, known, strict=True) if k is None]
-        if label in unmapped:
+        if not pending[label]:
+            held[label] = None if label in unmapped else False
+        elif label in unmapped and strict:
             held[label] = None
-        elif not pending[label]:
-            held[label] = False
 
     def settled() -> bool:
-        return None in held.values() or sum(h is True for h in held.values()) >= enough
+        return strict and (None in held.values() or sum(h is True for h in held.values()) >= enough)
 
     if settled():
         return None
@@ -255,29 +261,37 @@ def options_holding(
         (label, m, c) for label, pairs in pending.items() if label not in held for m, c in pairs
     ]
     if todo and probe is None:
-        return None
+        if strict:
+            return None
+        held |= {label: None for label, _, _ in todo}
+        return held
     waiting = {label for label, _, _ in todo}
     left = {label: sum(1 for x in todo if x[0] == label) for label in waiting}
+    told = {label: label not in unmapped for label in waiting}
     with ThreadPoolExecutor(max_workers=PROBES_AT_ONCE) as pool:
         # Each probe in the asking thread's context (its execution policy, its person).
         running = {
-            pool.submit(contextvars.copy_context().run, probe, m, c, value): label  # type: ignore[misc]
+            pool.submit(contextvars.copy_context().run, probe, m, c, value): (label, m, c)  # type: ignore[misc]
             for label, m, c in todo
         }
         while running:
             done, _ = wait(running, return_when=FIRST_COMPLETED)
             for future in done:
-                label = running.pop(future)
+                label, m, c = running.pop(future)
                 if label in held:
                     continue
                 answer = future.result()
                 left[label] -= 1
                 if answer is True:
                     held[label] = True
+                    if where is not None:
+                        where[label] = (m, c)
                 elif answer is None:
-                    held[label] = None
-                elif left[label] == 0:
-                    held[label] = False
+                    told[label] = False
+                    if strict:
+                        held[label] = None
+                if label not in held and left[label] == 0:
+                    held[label] = False if told[label] else None
             if settled():
                 for future in running:
                     future.cancel()

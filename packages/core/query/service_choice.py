@@ -790,7 +790,7 @@ def held_apart(
     service's figure apart, side by side (service.each), where the spec's shape is a
     count of the table it reads with no breakdown or ranking; else the question back
     among those services. (None, None, None): no such id, or one service at most."""
-    from core.query.value_probe import holds, literals
+    from core.query.value_probe import literals, options_holding
 
     said = set(literals(question))
     terms = _scope_terms(snapshot)
@@ -803,14 +803,19 @@ def held_apart(
         if c.op not in ("=", "in") or not (set(values) & said):
             continue
         value = next(v for v in values if v in said)
-        holders: dict[str, tuple[str, str]] = {}
+        # Every service's tables with a column for the condition's, measured on it: all of
+        # them (each holder is needed), in parallel and kept across questions
+        # (value_probe.options_holding), each service's first table holding it.
+        tables: dict[str, list[str]] = {}
         for table in sorted(twins - {c.table}):
-            column = counterpart(snapshot, c.table, c.column, table)
             service = table_service(snapshot, table)
-            if column is None or service is None or service in holders:
-                continue
-            if holds(snapshot, table, column, value, probe):
-                holders[service] = (table, column)
+            if service is not None and counterpart(snapshot, c.table, c.column, table):
+                tables.setdefault(service, []).append(table)
+        found: dict[str, tuple[str, str]] = {}
+        options_holding(
+            snapshot, tables, c.table, c.column, value, probe, strict=False, where=found
+        )
+        holders = {service: found[service] for service in tables if service in found}
         if len(holders) < 2:
             continue
         apart = _apart(snapshot, spec, c.table, value, holders)
