@@ -405,6 +405,9 @@ KO = {
         "{month}월 마지막 주는 그 달 마지막 날이 든 월~일 주({start}~{end})로 읽었습니다."
     ),
     "period.week_before": "그 전주는 그 앞 월~일 주({start}~{end})입니다.",
+    "condition.age_reference": (
+        "{column}의 나이·기간 조건은 기간의 마지막 날({day}) 기준으로 셌습니다."
+    ),
     "filter.matched_values": "{column}: '{pattern}'를 낱말로 담은 값 {n}개를 셌습니다: {values}.",
     "filter.matched_picked": "'{pattern}'는 고른 값으로 셌습니다: {values}.",
     "period.recent_default": "기간 길이 없이 '최근'이라고 해서 최근 {days}일로 읽었습니다.",

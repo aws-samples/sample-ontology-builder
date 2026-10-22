@@ -95,6 +95,7 @@ export default {
     between: '{{measure}}: {{between}}を行ごとに計算しました。',
   },
   condition: {
+    age_reference: '{{column}}の年齢・期間の条件は、期間の最終日（{{day}}）を基準に数えました。',
     entries:
       '{{column}}の{{value}}は一度なると続く状態のため、その日に新たに{{value}}になった対象（前日は{{value}}ではない）として数えました。その日に{{value}}である対象全体を見るには、状態として尋ねてください。',
     holders:
