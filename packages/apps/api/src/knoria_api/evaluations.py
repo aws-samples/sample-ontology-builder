@@ -28,6 +28,7 @@ from application.knowledge.evaluation_models import (
 from application.knowledge.evaluation_runner import AnswerPath, answer_path, execute
 from application.knowledge.evaluation_store import EvaluationConflict, EvaluationRepository
 from application.knowledge.evaluation_validation import validate_reference
+from application.knowledge.knowledge_store import same_knowledge
 from application.projects.access import Role, require_whole_data
 from application.questions.local_time import today_here
 from core.knowledge.edit import Change, EditError, apply_changes
@@ -420,7 +421,12 @@ def start_run(
         snapshot = runner.snapshot(project_id)
     except LookupError as error:
         raise HTTPException(409, str(error)) from error
-    if body.base_version is not None and body.base_version != snapshot.version:
+    if (
+        body.base_version is not None
+        and body.base_version != snapshot.version
+        # A translation of the version it was asked on is the same knowledge.
+        and not same_knowledge(request.app.state.knowledge, project_id, body.base_version)
+    ):
         raise HTTPException(409, "지식 버전이 바뀌었습니다. 현재 지식에서 다시 평가하세요.")
     waiting = sorted(
         (

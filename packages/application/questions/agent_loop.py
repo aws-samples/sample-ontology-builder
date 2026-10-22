@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol, runtime_checkable
 
+from application.knowledge.knowledge_store import same_knowledge
 from application.questions.agent_context import (
     COMPACT_AT,
     COMPACT_TO,
@@ -504,8 +505,10 @@ class AgentLoop:
             raise TurnLimit("실행 시간 한도에 도달했습니다.")
         if not await asyncio.to_thread(self.service.rescoped, turn):
             raise Refused(403, "데이터 접근 범위가 바뀌어 답변을 중단했습니다.")
-        active = await asyncio.to_thread(self.service.knowledge.active, turn.project_id)
-        if (active.version if active else None) != turn.knowledge_version:
+        # A translation of the turn's knowledge is the same knowledge (same_knowledge).
+        if not await asyncio.to_thread(
+            same_knowledge, self.service.knowledge, turn.project_id, turn.knowledge_version
+        ):
             raise Refused(409, "지식 버전이 바뀌었습니다. 새 질문에서 다시 확인해 주세요.")
         if self.validate_sources:
             await self.validate_sources(turn)

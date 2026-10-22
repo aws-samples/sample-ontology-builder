@@ -17,7 +17,12 @@ from application.analysis.analysis import QueryFactory, ScopedQuery, Stop
 from application.analysis.deadlines import PARTS_AT_ONCE, QUESTION_DEADLINE, START_FAILED
 from application.artifacts import ArtifactStore
 from application.knowledge.change_store import ChangeRepository, InMemoryChangeRepository
-from application.knowledge.knowledge_store import KnowledgeRepository, find_version, load_snapshot
+from application.knowledge.knowledge_store import (
+    KnowledgeRepository,
+    find_version,
+    load_snapshot,
+    same_knowledge,
+)
 from application.projects.source_context_objects import load_revisions
 from application.projects.source_store import SourceRepository
 from application.questions import answer_metrics, cost_metrics
@@ -636,14 +641,15 @@ class QuestionRunner(TermLearning, NewestData):
                     and self.project_open(question.project_id)
                     and self.scopes(question.project_id, question.asked_by) == scope
                     and (
-                        basis := (
-                            self.knowledge.active(question.project_id)
-                            if self.version is None
-                            else find_version(self.knowledge, question.project_id, self.version)
+                        # A translation of the knowledge it runs on is the same knowledge.
+                        same_knowledge(self.knowledge, question.project_id, snapshot.version)
+                        if self.version is None
+                        else (
+                            basis := find_version(self.knowledge, question.project_id, self.version)
                         )
+                        is not None
+                        and basis.version == snapshot.version
                     )
-                    is not None
-                    and basis.version == snapshot.version
                 ),
             )
             if policy().flow and isinstance(snapshot, KnowledgeSnapshot)

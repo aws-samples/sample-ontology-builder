@@ -1,0 +1,89 @@
+"""A translation of a version is the same knowledge (eval P side finding, 2026-10-23: a
+translation chain published a version every ~9 minutes and each aborted the agent turns
+running on the one before with 409 "지식 버전이 바뀌었습니다"). Any other version on the
+way is changed knowledge."""
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from application.knowledge.knowledge_store import (
+    InMemoryKnowledgeRepository,
+    KnowledgeVersion,
+    same_knowledge,
+)
+from application.questions.agent_loop import AgentLoop
+from application.questions.agent_models import AgentLimits, AgentTurn
+from application.questions.question_store import AnsweredScope
+from application.refusals import Refused
+from core.query.firewall import EVERYTHING
+
+
+def version(n: int, origin: str, base: int | None) -> KnowledgeVersion:
+    return KnowledgeVersion(
+        project_id="p", version=n, created_at=datetime.now(UTC), origin=origin,
+        applied="automatic", snapshot_key="s", ontology_key="o", mapping_key="m", tables=0,
+        joins=0, metrics=0, valid_metrics=0, base_version=base,
+    )  # fmt: skip
+
+
+def chain(*versions: KnowledgeVersion) -> InMemoryKnowledgeRepository:
+    repo = InMemoryKnowledgeRepository()
+    replaces = None
+    for v in versions:
+        repo.put_version(v)
+        repo.activate(v, replaces)
+        replaces = v.version
+    return repo
+
+
+def test_a_version_reached_by_translations_alone_is_the_same_knowledge():
+    repo = chain(
+        version(92, "analysis:run-1", None),
+        version(93, "translate:en,ja", 92),
+        version(94, "translate:en,ja", 93),
+    )
+    assert same_knowledge(repo, "p", 92) and same_knowledge(repo, "p", 93)
+    assert same_knowledge(repo, "p", 94)
+    assert not same_knowledge(repo, "p", 91) and not same_knowledge(repo, "p", None)
+
+
+def test_a_change_on_the_way_is_changed_knowledge():
+    repo = chain(
+        version(92, "analysis:run-1", None),
+        version(93, "term:u", 92),  # a person's term: other definitions
+        version(94, "translate:en,ja", 93),
+    )
+    assert same_knowledge(repo, "p", 93) and not same_knowledge(repo, "p", 92)
+    assert same_knowledge(InMemoryKnowledgeRepository(), "p", None)
+
+
+def turn_on(knowledge_version: int) -> AgentTurn:
+    now = datetime.now(UTC)
+    return AgentTurn(
+        id="t", project_id="p", user="owner", request_id="request-00000001",
+        conversation_id="c", question="q", model_id="fake", created_at=now,
+        deadline=now + timedelta(minutes=5), scope=AnsweredScope.of(EVERYTHING),
+        status="running", limits=AgentLimits(), knowledge_version=knowledge_version,
+    )  # fmt: skip
+
+
+def checked(repo: InMemoryKnowledgeRepository, turn: AgentTurn) -> None:
+    service = SimpleNamespace(
+        get=lambda *_: turn,
+        questions=SimpleNamespace(get=lambda *_: None),
+        rescoped=lambda _: True,
+        knowledge=repo,
+    )
+    asyncio.run(AgentLoop(service, None, None).check(turn))  # type: ignore[arg-type]
+
+
+def test_a_running_turn_goes_on_over_a_translation_and_stops_on_changed_knowledge():
+    translated = chain(version(92, "analysis:run-1", None), version(93, "translate:en", 92))
+    checked(translated, turn_on(92))  # no 409
+    changed = chain(version(92, "analysis:run-1", None), version(93, "analysis:run-2", 92))
+    with pytest.raises(Refused) as error:
+        checked(changed, turn_on(92))
+    assert error.value.status_code == 409
