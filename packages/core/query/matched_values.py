@@ -169,11 +169,16 @@ def _held(rows: list[list[str | None]], term: str) -> tuple[list[str], list[str]
     return held, [v for v in held if is_word_of(term, v)]
 
 
-def fragment_values(spec: QuerySpec, run: RunSpec) -> tuple[QuerySpec, list[Note]]:
+def fragment_values(
+    spec: QuerySpec, run: RunSpec, seen: list[tuple[str, list[str]]] | None = None
+) -> tuple[QuerySpec, list[Note]]:
     """`spec` with each like whose term is a word of none of the values holding it (a
     fragment the writer cut out of a word, '%iabetes mellitus type 2%') read as those
     values exactly, said: contained, as written, never a word it is not. As it was
-    otherwise (its values not read, or the term a word of some: match_check)."""
+    otherwise (its values not read, or the term a word of some: match_check). `seen`,
+    when given, gets each fragment holding more than one value instead, left as it is:
+    which of them the question means is the writer's to read again (answer.py), never
+    every one taken silently (2026-10-23: '%ype 2%' took type-2 complications)."""
     notes: list[Note] = []
     for m, i, c in reversed(_likes(spec)):
         term = contained_term(str(c.value))
@@ -183,6 +188,9 @@ def fragment_values(spec: QuerySpec, run: RunSpec) -> tuple[QuerySpec, list[Note
             continue
         held, words = _held(rows, term)
         if not held or words:
+            continue
+        if seen is not None and len(held) > 1:
+            seen.append((str(c.value), held))
             continue
         spec = _with(spec, (m, i), c.model_copy(update={"op": "in", "value": held}))
         notes.append(

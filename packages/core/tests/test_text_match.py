@@ -369,3 +369,80 @@ def test_no_question_back_is_asked_with_fewer_than_two_readings():
     notes, asking = match_check(spec, lambda s: rows)
     assert asking is None
     assert [n.code for n in notes] == ["filter.matched_values"]
+
+
+def _by_gender(condition: Condition) -> QuerySpec:
+    from core.query.spec import Dimension
+
+    return QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="dw.conditions", column="patient", aggregation="count_distinct",
+                    label="환자 수")
+        ],
+        dimensions=[Dimension(table="dw.patients", column="gender", label="성별")],
+        filters=[condition],
+    )  # fmt: skip
+
+
+def _gendered_more():
+    known, _ = _gendered()
+    rows = {
+        "dw.conditions": [
+            ("p1", "Diabetes mellitus type 2 (disorder)"),
+            ("p2", "Diabetes mellitus type 2 (disorder)"),
+            ("p3", "Neuropathy due to type 2 diabetes mellitus (disorder)"),
+            ("p4", "Mucopolysaccharidosis type 2 (disorder)"),
+        ],
+        "dw.patients": [("p1", "F"), ("p2", "M"), ("p3", "F"), ("p4", "M")],
+    }
+    return known, loaded(known, rows)
+
+
+FRAGMENT = Condition(table="dw.conditions", column="description", op="like", value="%ype 2%")
+EXACT = Condition(
+    table="dw.conditions", column="description", op="in",
+    value=["Diabetes mellitus type 2 (disorder)"],
+)  # fmt: skip
+
+
+def _ask(model: FakeModel):
+    known, db = _gendered_more()
+    return answer(
+        "2형 당뇨 환자의 성별 분포는?", known, client=model, model_id="m",
+        run_sql=lambda _t, sql, *c: QueryResult(
+            ["d0", "m0"], [[None if v is None else str(v) for v in r] for r in _ran(db, sql)], 0
+        ),
+        today=date(2026, 10, 23),
+    )  # fmt: skip
+
+
+def test_a_fragment_holding_several_values_is_read_again_with_them_never_taken_whole():
+    """Live 2026-10-23: '%ype 2%' was read as every value holding it, type-2 complications
+    and another type-2 condition among them (F 4 / M 4). Its values are sent back; the
+    reading names those the question means."""
+    model = Readings(_by_gender(FRAGMENT), _by_gender(EXACT))
+    found = _ask(model)
+    assert len(model.calls) == 2
+    sent = str(model.calls[1]["messages"])
+    assert "Mucopolysaccharidosis type 2 (disorder)" in sent
+    assert found.status == "answered" and sorted(found.rows) == [["F", "1"], ["M", "1"]]
+
+
+def test_the_values_are_read_again_even_after_a_compile_retry_one_reading_more():
+    """The second reading spent on a compile failure: the values are still read again,
+    in one reading more (three model calls, the third only for the values)."""
+    broken = _by_gender(
+        Condition(table="dw.conditions", column="no_such_column", op="=", value="x")
+    )
+    model = Readings(broken, _by_gender(FRAGMENT), _by_gender(EXACT))
+    found = _ask(model)
+    assert len(model.calls) == 3
+    assert found.status == "answered" and sorted(found.rows) == [["F", "1"], ["M", "1"]]
+
+
+def test_the_like_field_tells_the_writer_to_write_whole_words():
+    from core.query.spec import Condition as C
+
+    said = C.model_fields["value"].description or ""
+    assert "대소문자를 가리지 않고" in said and "낱말마다 조건" in said
