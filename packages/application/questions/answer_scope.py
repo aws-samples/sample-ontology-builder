@@ -411,6 +411,8 @@ COMPUTED_NOTES = frozenset(
         "measure.period_on",
         "sense.own_date",  # the counted table's own date the period was read on
         "sense.current_rows",  # a day's state read as the table's current rows
+        "filter.matched_values",  # the values of a column read, a like matched
+        "filter.matched_within_word",
         "period.recent_default",  # how a bare "최근" was read
         "period.month_last_week",  # how "N월 마지막 주" was read
         "period.week_before",

@@ -4,6 +4,7 @@ is not SPARQL 1.1, and Ontop fails on it (a 500): refused before translation wit
 code. A translation that drops a projected variable (its GROUP BY lost) would answer a
 total for a breakdown: refused before it runs."""
 
+import contextlib
 from datetime import date
 
 from application.questions.paths import sparql_path
@@ -161,3 +162,15 @@ def test_the_answer_s_columns_are_the_sparql_s_variables_as_ontop_s_head_makes_t
     assert (
         passed.message.startswith("[ontop.projection_unread]") and "n: a constant" in passed.message
     )
+
+
+def test_ontop_s_sql_reads_a_containment_whatever_the_case():
+    """2026-10-22: a text's containment is read whatever its letters' case on every path."""
+    ran: list[str] = []
+    native = 'SELECT r1."d" AS "d1" FROM "dw"."users" r1 WHERE r1."d" LIKE \'%Diabetes%\''
+    run, _ = path(
+        'SELECT ?d WHERE { ?r <urn:x:d> ?d FILTER(CONTAINS(?d, "Diabetes")) }', native, ran
+    )
+    with contextlib.suppress(AttributeError):  # the stub runner returns no rows
+        run("당뇨병 환자", SNAPSHOT)
+    assert ran and "LOWER(" in ran[0] and "LIKE LOWER('%Diabetes%')" in ran[0]

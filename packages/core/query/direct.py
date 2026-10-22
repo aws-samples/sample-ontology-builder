@@ -535,6 +535,7 @@ def answer_directly(
     """SQL the model writes, run once and, when it fails, written again once."""
     from core.query.data_availability import DataUnavailable, ensure_sql_available
     from core.query.row_policy import protect_row_policies
+    from core.query.text_match import insensitive_like
 
     known = physical_ids(snapshot)
     if missing := grounding_check(snapshot, question):
@@ -578,6 +579,8 @@ def answer_directly(
             tables = read_only_tables(sql)
             if any(t.lower() not in known for t in tables):
                 raise StopIteration("Unknown or ambiguous physical table")
+            # A text's containment whatever its letters' case, as the compiler reads it.
+            sql = insensitive_like(sql)
             sql = protect_row_policies(snapshot, sql)
             tables = read_only_tables(sql)
             logical = {known[t.lower()] for t in tables}
