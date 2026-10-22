@@ -1708,3 +1708,49 @@ def test_a_retry_read_before_a_supersede_leaves_the_superseded_turn_shown_failed
     assert returned.status == "failed"
     assert enabled.turns.get(connected, first).status == "failed"
     assert app.state.questions.get(connected, first).status == "failed"
+
+
+def test_a_raced_request_naming_another_conversation_is_refused_not_given_that_turn(
+    app, client, as_user, connected, enabled, monkeypatch
+):
+    """Two intakes share a request id but name different conversations. The one that lost
+    the race is held to the same request as an early retry is: refused, never answered
+    with the other conversation's turn (review 72ad08d40 F6)."""
+    from datetime import UTC, datetime
+
+    from application.questions.agent_models import TurnInput
+    from application.questions.question_store import Conversation
+    from application.refusals import Refused
+
+    one, two = "conversation-one", "conversation-two"
+    now = datetime.now(UTC)
+    for id in (one, two):
+        app.state.conversations.put(
+            Conversation(
+                id=id,
+                project_id=connected,
+                title=id,
+                created_by="alice",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+    first = TurnInput(request_id="agent-request-00001", question="결제 건수", conversation_id=one)
+    second = first.model_copy(update={"conversation_id": two})
+    read = enabled.turns.requested
+    won = []
+
+    def the_other_wins_after_the_miss(project, user, request_id):
+        seen = read(project, user, request_id)
+        if not won:
+            won.append(True)
+            enabled.create(project, user, first)
+        return seen
+
+    monkeypatch.setattr(enabled.turns, "requested", the_other_wins_after_the_miss)
+    with pytest.raises(Refused) as refused:
+        enabled.create(connected, "alice", second)
+    assert refused.value.status_code == 409
+    monkeypatch.undo()
+    assert [t.conversation_id for t in enabled.turns.list(connected, one, "alice")] == [one]
+    assert enabled.turns.list(connected, two, "alice") == []

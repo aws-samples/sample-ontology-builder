@@ -120,20 +120,7 @@ class AgentService:
         require(self.projects, project, user, Role.VIEWER)
         old = self.turns.requested(project, user, body.request_id)
         if old:
-            if (
-                old.question != body.question
-                or old.response_language != body.response_language
-                or old.reply_to != body.reply_to
-                or old.reply != body.reply
-                or (
-                    body.conversation_id is not None and old.conversation_id != body.conversation_id
-                )
-                or (
-                    body.model_id is not None
-                    and old.model_id != picked(self.models, body.model_id).model_id
-                )
-            ):
-                raise Refused(409, "같은 요청 ID를 다른 질문에 사용할 수 없습니다.")
+            self._same_request(old, body)
             self.keep(old)
             # Read again: a newer writer (a supersede, a runner) may have moved the turn
             # on since `requested`. Its projection is written by that writer after its
@@ -225,13 +212,9 @@ class AgentService:
             log.warning("agent.turn_unstarted turn=%s", superseded.id)
             self.project(superseded)
         turn = self.turns.create(turn)
-        if (
-            turn.question != body.question
-            or turn.response_language != body.response_language
-            or turn.reply_to != body.reply_to
-            or turn.reply != body.reply
-        ):
-            raise Refused(409, "같은 요청 ID를 다른 질문에 사용할 수 없습니다.")
+        # A simultaneous intake of the same request id may have won: it is held to this
+        # request as an early retry is, so a turn of another conversation is never given.
+        self._same_request(turn, body)
         if turn.conversation_id != conversation.id:
             # A simultaneous retry may have won with a different generated conversation.
             # Materialize its canonical conversation, never an orphan from this retry.
@@ -256,6 +239,23 @@ class AgentService:
                 lambda q: q.model_copy(update={"status": "clarified"}),
             )
         return turn
+
+    def _same_request(self, turn: AgentTurn, body: TurnInput) -> None:
+        """Refuse `body` unless `turn`, taken in under its request id, is that request:
+        the same words, reply, language, and the conversation and model it names (one it
+        leaves unnamed is whichever the turn was given)."""
+        if (
+            turn.question != body.question
+            or turn.response_language != body.response_language
+            or turn.reply_to != body.reply_to
+            or turn.reply != body.reply
+            or (body.conversation_id is not None and turn.conversation_id != body.conversation_id)
+            or (
+                body.model_id is not None
+                and turn.model_id != picked(self.models, body.model_id).model_id
+            )
+        ):
+            raise Refused(409, "같은 요청 ID를 다른 질문에 사용할 수 없습니다.")
 
     def taught(self, turn: AgentTurn, parent: AgentTurn) -> None:
         """What the person's answer to `parent`'s term clarification teaches, said on
