@@ -1,6 +1,7 @@
 """Turn intake, leases, cancellation and the existing readers' Question projection."""
 
 import hashlib
+import logging
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -11,7 +12,7 @@ from application.projects.access import Role, require
 from application.projects.repository import ProjectRepository
 from application.questions.agent_choices import taught_term
 from application.questions.agent_models import ENDED, AgentLimits, AgentTurn, TurnInput
-from application.questions.agent_store import TurnChanged, TurnRepository
+from application.questions.agent_store import TurnChanged, TurnRepository, supersede_unstarted
 from application.questions.answer_scope import Relations, within_scope
 from application.questions.question_intake import conversation_or_404
 from application.questions.question_models import claude_only, picked
@@ -32,6 +33,7 @@ from core.query.answer import Answer
 from core.query.firewall import DataScope
 
 LEASE_SECONDS = 120
+log = logging.getLogger(__name__)
 
 
 class AgentService:
@@ -211,6 +213,12 @@ class AgentService:
             }
             turn.collection_revisions = dict(parent.collection_revisions)
             self.taught(turn, parent)
+        # A question is never submitted twice (its request id, above); a turn no runner
+        # started gives the person's slot to this one rather than refuse it to its deadline.
+        superseded = supersede_unstarted(self.turns, user, now)
+        if superseded is not None:
+            log.warning("agent.turn_unstarted turn=%s", superseded.id)
+            self.project(superseded)
         turn = self.turns.create(turn)
         if (
             turn.question != body.question

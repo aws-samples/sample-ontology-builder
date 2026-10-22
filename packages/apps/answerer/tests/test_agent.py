@@ -540,6 +540,47 @@ def test_cancel_of_a_turn_whose_runner_is_gone_is_terminal_and_releases_the_slot
     assert create(client, as_user, connected, nonce="agent-request-00002")["turn"]["id"]
 
 
+def test_a_turn_no_runtime_started_gives_its_slot_to_the_next_question(
+    app, client, as_user, connected, enabled
+):
+    """The runtime was unreachable when the web opened the turn's run: the next question
+    is taken in once the claim window passes, and the one never started reads failed."""
+    from datetime import timedelta
+
+    from application.questions.agent_store import CLAIM_SECONDS
+
+    first = create(client, as_user, connected)["turn"]["id"]
+    second = {"request_id": "agent-request-00002", "question": "지표 설명"}
+    path = f"/projects/{connected}/chat/turns"
+    assert client.post(path, headers=as_user("alice"), json=second).status_code == 429
+    turn = enabled.turns.get(connected, first)
+    turn.created_at -= timedelta(seconds=CLAIM_SECONDS + 1)
+    enabled.turns.save(turn)
+    response = client.post(path, headers=as_user("alice"), json=second)
+    assert response.status_code == 202, response.text
+    assert enabled.turns.get(connected, first).status == "failed"
+    assert app.state.questions.get(connected, first).status == "failed"
+    assert enabled.claim(enabled.turns.get(connected, first)) is None
+
+
+def test_a_claimed_turn_keeps_its_slot_past_the_claim_window(client, as_user, connected, enabled):
+    from datetime import timedelta
+
+    from application.questions.agent_store import CLAIM_SECONDS
+
+    first = create(client, as_user, connected)["turn"]["id"]
+    turn = enabled.claim(enabled.get(connected, first, "alice"))
+    assert turn is not None
+    turn.created_at -= timedelta(seconds=CLAIM_SECONDS + 1)
+    enabled.turns.save(turn)
+    response = client.post(
+        f"/projects/{connected}/chat/turns",
+        headers=as_user("alice"),
+        json={"request_id": "agent-request-00002", "question": "지표 설명"},
+    )
+    assert response.status_code == 429
+
+
 def test_second_active_agent_is_refused_even_in_a_different_project(
     client, as_user, connected, enabled
 ):

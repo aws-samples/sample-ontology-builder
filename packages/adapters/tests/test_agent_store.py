@@ -8,7 +8,13 @@ from moto import mock_aws
 
 from adapters.persistence.agent_store import DynamoTurnRepository
 from application.questions.agent_models import AgentTurn
-from application.questions.agent_store import TurnChanged
+from application.questions.agent_store import (
+    CLAIM_SECONDS,
+    UNSTARTED,
+    InMemoryTurnRepository,
+    TurnChanged,
+    supersede_unstarted,
+)
 from application.questions.question_store import AnsweredScope
 from application.refusals import Refused
 
@@ -42,8 +48,16 @@ def store(monkeypatch):
         yield DynamoTurnRepository("agent-test")
 
 
-def turn(id, project="p", user="alice", request="test-request-0001"):
-    now = datetime.now(UTC)
+@pytest.fixture(params=["memory", "dynamo"])
+def repo(request):
+    """The in-memory stand-in and the DynamoDB store, held to the same slot behaviour."""
+    if request.param == "memory":
+        return InMemoryTurnRepository()
+    return request.getfixturevalue("store")
+
+
+def turn(id, project="p", user="alice", request="test-request-0001", age=0):
+    now = datetime.now(UTC) - timedelta(seconds=age)
     return AgentTurn(
         id=id,
         project_id=project,
@@ -121,3 +135,89 @@ def test_concurrent_intake_only_admits_one_agent(store):
     with ThreadPoolExecutor(max_workers=4) as pool:
         outcomes = list(pool.map(submit, range(4)))
     assert len([result for result in outcomes if result]) == 1
+
+
+PAST_WINDOW = CLAIM_SECONDS + 5
+
+
+def claimed(repo, id, project="p"):
+    held = repo.get(project, id)
+    held.status, held.lease = "running", "lease"
+    held.lease_until = datetime.now(UTC) + timedelta(seconds=120)
+    repo.save(held)
+    return held
+
+
+def test_a_turn_no_runner_started_gives_up_the_slot_after_the_claim_window(repo):
+    repo.create(turn("t1", age=PAST_WINDOW))
+    with pytest.raises(Refused):
+        repo.create(turn("t2", project="other", request="test-request-0002"))
+    ended = supersede_unstarted(repo, "alice", datetime.now(UTC))
+    assert ended is not None and ended.id == "t1"
+    assert repo.get("p", "t1").status == "failed"
+    assert repo.get("p", "t1").error == UNSTARTED
+    assert repo.active("alice") is None
+    assert repo.create(turn("t2", project="other", request="test-request-0002")).id == "t2"
+    assert repo.active("alice").id == "t2"
+    # The same question asked again is still the turn it was, never a second one.
+    assert repo.create(turn("t3", request="test-request-0001")).id == "t1"
+
+
+def test_an_unstarted_turn_keeps_the_slot_within_the_claim_window(repo):
+    repo.create(turn("t1", age=CLAIM_SECONDS - 30))
+    assert supersede_unstarted(repo, "alice", datetime.now(UTC)) is None
+    assert repo.get("p", "t1").status == "queued"
+    with pytest.raises(Refused) as denied:
+        repo.create(turn("t2", request="test-request-0002"))
+    assert denied.value.status_code == 429
+
+
+def test_a_claimed_turn_holds_the_slot_past_the_claim_window(repo):
+    """Claiming makes the turn the slot's for its whole deadline: a running turn (and
+    one waiting on its reader) is never superseded, however long since it was taken in."""
+    repo.create(turn("t1", age=PAST_WINDOW))
+    held = claimed(repo, "t1")
+    assert supersede_unstarted(repo, "alice", datetime.now(UTC)) is None
+    held.status = "waiting"
+    repo.save(held)
+    assert supersede_unstarted(repo, "alice", datetime.now(UTC)) is None
+    assert repo.get("p", "t1").status == "waiting"
+    with pytest.raises(Refused):
+        repo.create(turn("t2", request="test-request-0002"))
+
+
+def test_a_claim_between_the_read_and_the_supersede_keeps_the_running_turn(repo, monkeypatch):
+    repo.create(turn("t1", age=PAST_WINDOW))
+    read = repo.active
+
+    def claimed_after_read(user):
+        seen = read(user)
+        claimed(repo, "t1")
+        return seen
+
+    monkeypatch.setattr(repo, "active", claimed_after_read)
+    assert supersede_unstarted(repo, "alice", datetime.now(UTC)) is None
+    monkeypatch.undo()
+    assert repo.get("p", "t1").status == "running"
+    with pytest.raises(Refused):
+        repo.create(turn("t2", request="test-request-0002"))
+
+
+def test_two_intakes_superseding_the_same_turn_admit_one(repo, monkeypatch):
+    """Both read the unstarted turn before either writes: one ends it, the other's write
+    of its read is refused, and the slot's conditional write admits one of the two."""
+    repo.create(turn("t1", age=PAST_WINDOW))
+    reads = [repo.active("alice"), repo.active("alice")]
+    monkeypatch.setattr(repo, "active", lambda user: reads.pop(0))
+    now = datetime.now(UTC)
+    outcomes = [supersede_unstarted(repo, "alice", now) for _ in range(2)]
+    monkeypatch.undo()
+    assert [bool(o) for o in outcomes] == [True, False]
+    admitted = []
+    for index in (2, 3):
+        try:
+            admitted.append(repo.create(turn(f"t{index}", request=f"test-request-000{index}")).id)
+        except Refused as refused:
+            assert refused.status_code == 429
+    assert admitted == ["t2"]
+    assert repo.active("alice").id == "t2"
