@@ -135,6 +135,9 @@ export default {
     lacks: 'Counted only {{subject}} without rows in {{other}}{{later}}.',
   },
   period: {
+    month_last_week:
+      'The last week of month {{month}} was read as the Monday–Sunday week holding its last day ({{start}}~{{end}}).',
+    week_before: 'The week before is the Monday–Sunday week before it ({{start}}~{{end}}).',
     recent_default: 'No length was given with "recent", so it was read as the last {{days}} days.',
     range: 'Counted over {{start}}–{{end}}.',
     relative: 'Counted over {{asked}} ({{start}}–{{end}}).',

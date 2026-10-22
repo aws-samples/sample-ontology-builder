@@ -141,6 +141,9 @@ export default {
     lacks: '{{other}}에{{later}} 행이 없는 {{subject}}만 셌습니다.',
   },
   period: {
+    month_last_week:
+      '{{month}}월 마지막 주는 그 달 마지막 날이 든 월~일 주({{start}}~{{end}})로 읽었습니다.',
+    week_before: '그 전주는 그 앞 월~일 주({{start}}~{{end}})입니다.',
     recent_default: "기간 길이 없이 '최근'이라고 해서 최근 {{days}}일로 읽었습니다.",
     range: '{{start}}~{{end}} 기준입니다.',
     relative: '{{asked}}({{start}}~{{end}}) 기준입니다.',

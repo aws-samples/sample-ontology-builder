@@ -53,7 +53,10 @@ def stated_for_relative(question: str, spec: QuerySpec) -> bool:
 def days_not_stated(question: str, spec: QuerySpec) -> bool:
     """The spec writes days the question does not state: for a relative phrase, or with no
     quote of the question's words naming their year (2026-10-05: "7월" written as
-    07-01..07-29, the data's days, not the question's)."""
+    07-01..07-29, the data's days, not the question's). A month's last week is code's
+    to find whatever the model wrote for it (month_last_week)."""
+    if spec.answerable and _MONTH_LAST_WEEK.search(question or ""):
+        return False
     if stated_for_relative(question, spec):
         return True
     if not spec.answerable or spec.period is None or spec.period_relative is not None:
@@ -147,12 +150,54 @@ def bare_recent(spec: QuerySpec, question: str | None) -> tuple[QuerySpec, list[
     return spec.model_copy(update={"period_relative": fixed}), [said]
 
 
+# "N월 마지막 주": the calendar week (Monday to Sunday, the one week every project counts,
+# plan/periods.py) holding the month's last day; "그 전주", the week before it (L review
+# 2026-10-22, fix 7; No 25: read as the last 7 days).
+_MONTH_LAST_WEEK = re.compile(r"(\d{1,2})\s*월\s*(?:의\s*)?마지막\s*주")
+_WEEK_BEFORE = re.compile(r"(?:그\s*)?전\s*주|그\s*앞\s*주|지난\s*주")
+
+
+def month_last_week(
+    spec: QuerySpec, question: str | None, today: date
+) -> tuple[QuerySpec, list[Note]]:
+    """`spec` with its period the Monday-to-Sunday week holding the last day of the month
+    the question names ("9월 마지막 주"), of the latest year that week has begun by
+    `today`, and the note saying so (the week before it too, when the question says it);
+    as it was otherwise."""
+    from datetime import timedelta
+
+    from core.query.plan.periods import monday, month_end
+
+    found = _MONTH_LAST_WEEK.search(question or "")
+    if not spec.answerable or found is None or not 1 <= int(found.group(1)) <= 12:
+        return spec, []
+    month = int(found.group(1))
+    year = today.year
+    while monday(month_end(date(year, month, 1))) > today:
+        year -= 1
+    start = monday(month_end(date(year, month, 1)))
+    end = start + timedelta(days=6)
+    column = (spec.period or spec.period_relative or Period(start=start, end=end)).column
+    period = Period(start=start, end=end, column=column)
+    said = [note("period.month_last_week", month=str(month), start=str(start), end=str(end))]
+    after = (question or "")[found.end() :]
+    if _WEEK_BEFORE.search(after):
+        before = start - timedelta(days=7)
+        said.append(
+            note("period.week_before", start=str(before), end=str(before + timedelta(days=6)))
+        )
+    return spec.model_copy(update={"period": period, "period_relative": None}), said
+
+
 def resolved(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date, question: str | None = None
 ) -> tuple[QuerySpec, list[Note]]:
     """The spec with its relative period as the days it is, and the note saying them. A
     period said from a stated day (정의 표 period.from_day) is found from that day, the
     question's words naming it (`question`) as a stated period's are."""
+    spec, weeks = month_last_week(spec, question, today)
+    if weeks:
+        return spec, weeks
     spec, recent = bare_recent(spec, question)
     r = spec.period_relative
     if r is None:

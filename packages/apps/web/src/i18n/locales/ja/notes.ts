@@ -130,6 +130,9 @@ export default {
     lacks: '{{other}}に{{later}}行がない{{subject}}だけを数えました。',
   },
   period: {
+    month_last_week:
+      '{{month}}月の最終週は、その月の末日を含む月〜日の週（{{start}}~{{end}}）として読みました。',
+    week_before: 'その前の週は、その前の月〜日の週（{{start}}~{{end}}）です。',
     recent_default: '期間の長さなしに「最近」とあったため、直近{{days}}日として読みました。',
     range: '{{start}}〜{{end}}の値です。',
     relative: '{{asked}}（{{start}}〜{{end}}）の値です。',

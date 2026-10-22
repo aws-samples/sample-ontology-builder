@@ -380,3 +380,92 @@ def test_a_bare_recent_is_read_as_one_length_said(question, n):
         assert "30일" in said[0].text
     else:
         assert read == spec and said == []
+
+
+def _licences(engine: str, measures: bool):
+    """Licences whose expiry dates lie after the table's newest day as measured on its
+    clock (its registration time): a range on the expiry is no period of its data."""
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_query_semantics import column, snapshot, table
+
+    from core.knowledge.model import MetricKnowledge
+    from core.query.read import Read, ReadFilter, ReadTable
+    from core.query.spec import Condition, Measure, QuerySpec
+
+    licences = table(
+        "jc.licences",
+        [
+            column("licence_id", "string", "identifier"),
+            column("created_at", "date", "time"),
+            column("expires_on", "date", "time"),
+        ],
+        newest_date="2026-09-15",
+        earliest_date="2020-01-01",
+    )
+    known = snapshot([licences]).model_copy(
+        update={
+            "metrics": [
+                MetricKnowledge(
+                    id="jc.licences.n",
+                    table="jc.licences",
+                    name="n",
+                    label="라이선스 수",
+                    aggregation="count",
+                    target_column=None,
+                    time_column="created_at",
+                    status="valid",
+                )
+            ]
+        }
+    )
+    sql = (
+        "SELECT licence_id, expires_on FROM jc.licences WHERE expires_on >= "
+        "'2026-10-14' AND expires_on <= '2028-10-14' ORDER BY expires_on"
+    )
+    read = Read(
+        knowledge_version=1,
+        tables=[ReadTable(id="jc.licences", label="licences")],
+        filters=[
+            ReadFilter(table="jc.licences", column="expires_on", column_label="만료일",
+                       op=">=", values=["2026-10-14"]),
+            ReadFilter(table="jc.licences", column="expires_on", column_label="만료일",
+                       op="<=", values=["2028-10-14"]),
+        ],
+    )  # fmt: skip
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="jc.licences.n", label="라이선스 수")] if measures else [],
+        filters=[
+            Condition(table="jc.licences", column="expires_on", op="between",
+                      value=["2026-10-14", "2028-10-14"])
+        ],
+    )  # fmt: skip
+    rows = [["0002", "2027-05-20"], ["0001", "2028-03-05"]]
+    first = given(rows, [], engine).model_copy(update={"read": read, "sql": sql, "spec": spec})
+    return known, first
+
+
+@pytest.mark.parametrize("engine", ["queryspec", "direct"])
+def test_a_range_on_another_date_than_the_data_clock_is_no_period_of_the_data(monkeypatch, engine):
+    """L review No 4/15: the expiry range after the clock's newest day (2026-09-15) was
+    said as no data and the licences thrown away."""
+    known, first = _licences(engine, measures=False)
+    monkeypatch.setattr(answering, "_answer", lambda *a, **k: first)
+    found = answering.answer("만료가 2년 안에 오는 라이선스", known)
+    assert found.status == "answered" and found.rows == first.rows
+    assert not {n.code for n in found.notes} & {"period.no_data", "period.no_data_before"}
+
+
+def test_rows_of_no_measure_are_known_whatever_their_period(monkeypatch):
+    """An answer listing rows (no measure) has its rows: never thrown away as the blank
+    figures of a period the data does not hold."""
+    known, first = _licences("queryspec", measures=False)
+    told = note("period.no_data", newest="2026-09-15", start="2026-10-14", end="2028-10-14")
+    monkeypatch.setattr(
+        answering, "_answer", lambda *a, **k: first.model_copy(update={"notes": [told]})
+    )
+    found = answering.answer("만료가 2년 안에 오는 라이선스", known)
+    assert found.rows == first.rows and found.status == "answered"

@@ -554,3 +554,59 @@ def test_the_period_columns_are_read_off_the_sql_that_ran():
     between = "SELECT 1 FROM t WHERE order_date BETWEEN DATE '2025-04-01' AND DATE '2025-06-30'"
     assert period_columns(between, D(2025, 4, 1), D(2025, 6, 30)) == {"order_date"}
     assert period_columns("SELECT 1", D(2025, 4, 1), D(2025, 6, 30)) == set()
+
+
+@pytest.mark.parametrize(
+    ("question", "asked", "week"),
+    [
+        # 2026-09-30 is a Wednesday: the week from Monday 09-28 to Sunday 10-04.
+        (
+            "9월 마지막 주 업데이트 오류 수",
+            rel("last_n_days", n=7),
+            (D(2026, 9, 28), D(2026, 10, 4)),
+        ),
+        # Written as the month's last seven days, read as the calendar week all the same.
+        (
+            "9월의 마지막 주 업데이트 오류 수",
+            None,
+            (D(2026, 9, 28), D(2026, 10, 4)),
+        ),
+        # A month whose last week has not begun this year: last year's.
+        ("12월 마지막 주 매출", rel("last_n_days", n=7), (D(2025, 12, 29), D(2026, 1, 4))),
+    ],
+)
+def test_a_month_s_last_week_is_the_calendar_week_holding_its_last_day(question, asked, week):
+    """L review fix 7 (No 25): "9월 마지막 주" was read as the last seven days."""
+    stated = Period(start=D(2026, 9, 24), end=D(2026, 9, 30))
+    spec = by_country(**({"period_relative": asked} if asked else {"period": stated}))
+    read, said = resolved(SNAPSHOT, spec, D(2026, 10, 8), question)
+    assert (read.period.start, read.period.end) == week and read.period_relative is None
+    assert [n.code for n in said] == ["period.month_last_week"]
+    assert f"{week[0]}~{week[1]}" in said[0].text
+
+
+def test_the_week_before_a_month_s_last_week_is_said_too():
+    spec = by_country(period_relative=rel("last_n_days", n=7))
+    _, said = resolved(SNAPSHOT, spec, D(2026, 10, 8), "9월 마지막 주와 그 전주 오류 수 비교")
+    assert [n.code for n in said] == ["period.month_last_week", "period.week_before"]
+    assert "2026-09-21~2026-09-27" in said[1].text
+
+
+def test_a_month_s_last_week_is_compiled_as_the_calendar_week_whatever_the_model_wrote():
+    ran: list[str] = []
+
+    def run(*args):
+        ran.append(args[1])
+        return result_rows()
+
+    written = by_country(period=Period(start=D(2026, 9, 24), end=D(2026, 9, 30)))
+    found = answer(
+        "9월 마지막 주 국가별 매출",
+        SNAPSHOT,
+        client=FakeModel(written.model_dump(mode="json")),
+        model_id="m",
+        run_sql=run,
+        today=D(2026, 10, 8),
+    )
+    assert ran and ("2026-09-28" in ran[0] or "20260928" in ran[0])
+    assert "period.month_last_week" in {n.code for n in found.notes}
