@@ -288,6 +288,47 @@ def test_stated_days_are_the_question_s_words_naming_their_year():
     assert not days_not_stated("매출", by_country())
 
 
+@pytest.mark.parametrize(
+    ("question", "quote"),
+    [
+        ("어제(2026-07-31) 신규 등록 단말 수", "2026-07-31"),
+        ("어제(2026-07-31) 신규 등록 단말 수", "어제(2026-07-31)"),
+        ("어제 (2026년 7월 31일) 신규 등록 단말 수", "2026년 7월 31일"),
+        ("2026.07.31(어제) 신규 등록 단말 수", "2026.07.31"),
+        ("new devices yesterday (July 31, 2026)", "July 31, 2026"),
+        ("昨日\uff082026年7月31日\uff09の新規端末", "2026年7月31日"),
+        ("지난달(2026년 7월) 신규 등록 단말 수", "2026년 7월"),
+    ],
+)
+def test_a_relative_word_beside_the_date_it_says_is_stated_by_that_date(question, quote):
+    """O review 2026-10-23, fix 6: "어제(2026-07-31)" was refused twice as unstated days
+    (period.unstated): the date beside the word states them."""
+    spec = by_country(period=Period(start=JUL_END, end=JUL_END, quote=quote))
+    assert not stated_for_relative(question, spec)
+    assert not days_not_stated(question, spec)
+
+
+@pytest.mark.parametrize(
+    ("question", "quote"),
+    [
+        # A relative word with no date beside it is still the kind's.
+        ("어제 신규 등록 단말 수", "2026-07-31"),
+        ("어제 신규 등록 단말 수", None),
+        # A second relative period, apart from the date: its days are not stated.
+        ("어제(2026-07-31)와 지난주 신규 등록 단말 수", "2026-07-31"),
+        ("어제 신규 등록, 2026-07-01 기준 비교", "2026-07-01"),
+        # A date beside it without its year, or a year only as a relative word.
+        ("어제(07-31) 신규 등록 단말 수", "07-31"),
+        ("작년 7월 매출", "작년 7월"),
+        # A quote the question does not say.
+        ("어제(2026-07-31) 신규 등록 단말 수", "2026-07-30"),
+    ],
+)
+def test_a_relative_word_without_its_date_beside_it_is_still_read_as_its_kind(question, quote):
+    spec = by_country(period=Period(start=JUL_END, end=JUL_END, quote=quote))
+    assert days_not_stated(question, spec)
+
+
 def test_days_the_question_does_not_state_are_read_again_then_not_answered_here():
     """Written as days twice, the QuerySpec path does not answer: the days would be the
     model's. The question goes on, coded."""
@@ -305,6 +346,24 @@ def test_days_the_question_does_not_state_are_read_again_then_not_answered_here(
     assert ran == [] and len(model.calls) == 2
     assert [f.kind for f in found.fallthrough] == ["period.unstated"]
     assert "quote" in json.dumps(model.calls[1]["messages"], ensure_ascii=False)
+
+
+def test_a_relative_word_beside_its_date_is_answered_on_that_date_at_once():
+    """O review 2026-10-23, fix 6: "어제(2026-07-31)" written as that day with its quote is
+    answered on it, not read again nor refused (period.unstated)."""
+    written = by_country(period=Period(start=JUL_END, end=JUL_END, quote="2026-07-31"))
+    model = FakeModel(written.model_dump(mode="json"))
+    ran: list[str] = []
+    found = answer(
+        "어제(2026-07-31) 국가별 매출",
+        SNAPSHOT,
+        client=model,
+        model_id="m",
+        run_sql=lambda *a: ran.append(a[1]) or result_rows(),
+        today=D(2026, 10, 14),
+    )
+    assert len(model.calls) == 1 and not found.fallthrough
+    assert len(ran) == 1 and "2026-07-31" in ran[0]
 
 
 def test_a_range_of_days_without_its_year_is_named_and_found_by_code():

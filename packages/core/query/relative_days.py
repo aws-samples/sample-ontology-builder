@@ -23,7 +23,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.sql import coverage
 from core.query.notes import Note, note
 from core.query.plan.errors import ResolveError
-from core.query.plan.periods import check_quote, clock_from, relative_days
+from core.query.plan.periods import check_quote, clock_from, relative_days, states_year
 from core.query.spec import Period, QuerySpec, RelativePeriod
 
 # Words that say a period relative to now, in the languages questions are asked in.
@@ -40,13 +40,53 @@ def says_relative(question: str) -> bool:
     return bool(_RELATIVE.search(question))
 
 
+# What may stand between a relative word and the date beside it: "어제(2026-07-31)",
+# "2026-07-31, 어제", "yesterday (July 31, 2026)", "昨日" with full-width brackets.
+_BESIDE = re.compile(r"[\s()\[\]\uff08\uff09【】,\uff0c:=/~-]{0,3}")
+
+
+def _quoted_at(quote: str, question: str) -> re.Match[str] | None:
+    """Where the question says `quote`, its spacing aside (as check_quote reads it)."""
+    letters = [re.escape(c) for c in quote if not c.isspace()]
+    return re.search(r"\s*".join(letters), question) if letters else None
+
+
+def _dated_words_removed(question: str, spec: QuerySpec) -> str:
+    """The question without each relative word the spec's stated date stands beside or
+    holds: "어제(2026-07-31)" says the day 2026-07-31 (O review 2026-10-23, fix 6). The
+    date is the spec's quote, the question's words, naming its year once its relative
+    words are set aside ("작년 7월" names none: still relative)."""
+    quote = spec.period.quote if spec.period is not None else None
+    if not quote:
+        return question
+    try:
+        check_quote(quote, question)
+    except ResolveError:
+        return question
+    if not states_year(_RELATIVE.sub(" ", quote)):
+        return question
+    at = _quoted_at(quote, question)
+    if at is None:
+        return question
+    start, end = at.span()
+    kept = question
+    for word in reversed(list(_RELATIVE.finditer(question))):
+        inside = word.start() >= start and word.end() <= end
+        before = word.end() <= start and _BESIDE.fullmatch(question[word.end() : start])
+        after = word.start() >= end and _BESIDE.fullmatch(question[end : word.start()])
+        if inside or before or after:
+            kept = kept[: word.start()] + " " + kept[word.end() :]
+    return kept
+
+
 def stated_for_relative(question: str, spec: QuerySpec) -> bool:
-    """The question says a relative period, and the spec writes days instead of its kind."""
+    """The question says a relative period, and the spec writes days instead of its kind.
+    A relative word beside the stated date it says ("어제(2026-07-31)") is that date's."""
     return (
         spec.answerable
         and spec.period is not None
         and spec.period_relative is None
-        and says_relative(question)
+        and says_relative(_dated_words_removed(question, spec))
     )
 
 
