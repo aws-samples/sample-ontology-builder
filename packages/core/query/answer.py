@@ -86,7 +86,6 @@ from core.query.scan_estimate import (
 )
 from core.query.service_choice import (
     SERVICE_OPTIONS,
-    counterpart,
     held_apart,
     person_words,
     service_choice,
@@ -105,7 +104,13 @@ from core.query.shown_values import (
 from core.query.sparql import CONSTRUCT_MISSING, construct_refusal
 from core.query.spec import ROWS_SHOWN, Clarification, Condition, Option, QuerySpec
 from core.query.terms import grounded_options
-from core.query.value_probe import Probe, holds, literals, probing, resolved_by_value
+from core.query.value_probe import (
+    Probe,
+    literals,
+    options_holding,
+    probing,
+    resolved_by_value,
+)
 from core.sources.athena_glue import SourceUnreachable
 from core.stopping import Stopped
 from core.stopping import check as check_stopped
@@ -1026,28 +1031,19 @@ def _held_by(
     if not said:
         return None
     tables = [r.table for o in asking.options for r in o.refers if r.table]
-    members = {t.id: [m.id for m in f] for f in table_families(snapshot.tables) for t in f}
-
-    def option_holds(source: str, table: str, column: str, value: str) -> bool | None:
-        # Each member measured on its own column for what the condition's is (another
-        # service's own name for it: KME's profile_name for KC's profileinfo_name, by
-        # name, label, synonym or concept); one with none told is not known, never
-        # "held by none".
-        found = [
-            holds(snapshot, m, mapped, value, probe)
-            if (mapped := counterpart(snapshot, source, column, m)) is not None
-            else None
-            for m in members.get(table, [table])
-        ]
-        return True if True in found else (None if None in found else False)
 
     for c in [*spec.filters, *(f for m in spec.measures for f in m.filters)]:
         values = c.value if isinstance(c.value, list) else [c.value]
         if c.op not in ("=", "in") or not (set(values) & said):
             continue
         value = next(v for v in values if v in said)
-        held = {t: option_holds(c.table, t, c.column, value) for t in dict.fromkeys(tables)}
-        if not held or None in held.values():
+        # Each option table measured on its own column for the condition's (another
+        # service's own name for it: counterpart), lazily, in parallel, stopped once two
+        # hold it (nothing decided then) or one is not told (never "held by none").
+        held = options_holding(
+            snapshot, {t: [t] for t in dict.fromkeys(tables)}, c.table, c.column, value, probe
+        )
+        if not held:
             continue
         yes = [t for t, h in held.items() if h]
         if len(yes) <= 1:

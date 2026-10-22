@@ -465,3 +465,14 @@ class Scoped:
 @pytest.fixture
 def scoped(app) -> Scoped:
     return Scoped(app)
+
+
+@pytest.fixture(autouse=True)
+def _probes_measured_anew():
+    """A value probe's answers kept across questions (value_probe, by project, version and
+    value) never carry from one test's knowledge to another's."""
+    from core.query.value_probe import forget_measured
+
+    forget_measured()
+    yield
+    forget_measured()
