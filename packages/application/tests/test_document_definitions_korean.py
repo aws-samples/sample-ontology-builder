@@ -514,3 +514,30 @@ def test_a_condition_to_assignee_rule_is_the_documents_definition_of_what_it_ass
         if t.term == "구매본부장 승인"
     ]
     assert "total_due >= 50000" in term.meaning and "자료 기준" in term.meaning
+
+
+def test_two_band_rules_read_as_one_structure_are_one_alternative_cited_twice():
+    """The same rule said twice ("5만 달러 이상이면 구매본부장 승인", "50,000.00달러인
+    구매오더는 구매본부장 승인 대상"), read as total_due >= 50000 and >= 50000.00: one
+    alternative with both citations; another number stays apart."""
+    from application.knowledge.document_definitions import one_per_structure
+    from core.knowledge.document_definitions import DocumentDefinition
+
+    def band(value, segment):
+        structure = StructuredDefinition(
+            mapped=True, table=HEADER, aggregation="count", assigns="구매본부장 승인",
+            conditions=[DefinedCondition(table=HEADER, column="total_due", op=">=", value=value)],
+        )  # fmt: skip
+        return DocumentDefinition(
+            word="구매본부장 승인", meaning=f"총액 {value} 이상 (segment {segment})",
+            document_id="policy", usable=True,
+            citations=[f"document:policy#analysis-1/segment-{segment}"],
+            structure=structure.model_dump(mode="json"),
+        )  # fmt: skip
+
+    [one] = one_per_structure(knowledge(), [band("50000", 1), band("50000.00", 4)])
+    assert one.citations == [
+        "document:policy#analysis-1/segment-1",
+        "document:policy#analysis-1/segment-4",
+    ]
+    assert len(one_per_structure(knowledge(), [band("50000", 1), band("50001", 4)])) == 2

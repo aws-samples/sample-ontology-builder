@@ -343,6 +343,32 @@ def _condition(table: str, column: str, op: str, value: str | list[str]) -> tupl
     return (table, column, op, tuple(sorted(_one(v) for v in values)))
 
 
+def structure_key(definition: StructuredDefinition) -> str:
+    """The structure as it means, to tell two readings the same: each condition as it
+    means (_condition: 50000 and 50000.00 one number, a list's order none), the lists of
+    conditions, comparisons, related rows and code labels unordered; the rest as read."""
+    body = definition.model_dump(
+        mode="json",
+        exclude={"conditions", "comparisons", "related_rows", "code_labels", "unmapped"},
+    )
+    body["conditions"] = sorted(map(str, _conditions_of(definition)))
+    body["comparisons"] = sorted(
+        str((c.table, c.column, c.op, _one(repr(c.factor)), c.other))
+        for c in definition.comparisons
+    )
+    body["related_rows"] = sorted(
+        str((r.table, r.within_days, r.time_column, sorted(
+            str(_condition(c.table, c.column, c.op, c.value)) for c in r.conditions
+        )))
+        for r in definition.related_rows
+    )  # fmt: skip
+    body["code_labels"] = sorted(
+        str((c.table, c.column, _one(c.value), c.label)) for c in definition.code_labels
+    )
+    body["unmapped"] = sorted(definition.unmapped)
+    return json.dumps(body, sort_keys=True, ensure_ascii=False)
+
+
 def _conditions_of(definition: StructuredDefinition) -> set[tuple[Any, ...]]:
     return {_condition(c.table, c.column, c.op, c.value) for c in definition.conditions}
 
