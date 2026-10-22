@@ -3,9 +3,10 @@ else its time column's measured oldest and newest. One reading for the compiler 
 says of a bucket the data does not cover (D6)."""
 
 import re
+from collections.abc import Iterable
 from datetime import date
 
-from core.knowledge.model import TableKnowledge
+from core.knowledge.model import MetricKnowledge, TableKnowledge
 
 _ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _COMPACT_DAY = re.compile(r"^\d{8}$")
@@ -57,3 +58,16 @@ def covered_from(table: TableKnowledge, beside: list[TableKnowledge]) -> date | 
         if theirs is None or theirs < first:
             return first
     return None
+
+
+def clock_column(metrics: Iterable[MetricKnowledge], table: TableKnowledge) -> str | None:
+    """The column a table's newest and first day (newest_date, earliest_date) are measured
+    on when it has no dated partition (application/questions/newest_data.py): the time
+    column of its valid metrics (the last one's, as measured), else its first time
+    column. The one axis its cover is of: a range on another date of its rows is no period
+    of its data (review 2c55ed332 F8)."""
+    timed = None
+    for m in metrics:
+        if m.table == table.id and m.time_column and m.status == "valid":
+            timed = m.time_column
+    return timed or next((c.name for c in table.columns if c.role == "time"), None)

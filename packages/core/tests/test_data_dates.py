@@ -469,3 +469,29 @@ def test_rows_of_no_measure_are_known_whatever_their_period(monkeypatch):
     )
     found = answering.answer("만료가 2년 안에 오는 라이선스", known)
     assert found.rows == first.rows and found.status == "answered"
+
+
+def test_a_metric_counting_by_another_date_makes_it_no_axis_of_the_data_s_cover(monkeypatch):
+    """Review 2c55ed332 F8: a metric counting licences by their expiry beside the one by
+    creation made the expiry a second axis of the cover measured on creation: the
+    licences expiring in the range said as no data."""
+    known, first = _licences("direct", measures=False)
+    clock = known.metrics[0]
+    expiry = clock.model_copy(
+        update={"id": "kc.licences.expiring", "name": "expiring", "time_column": "expires_on"}
+    )
+    known = known.model_copy(update={"metrics": [expiry, *known.metrics]})
+    monkeypatch.setattr(answering, "_answer", lambda *a, **k: first)
+    found = answering.answer("만료가 2년 안에 오는 라이선스", known)
+    assert found.status == "answered" and found.rows == first.rows
+
+
+def test_the_cover_s_axis_is_the_column_its_newest_day_is_measured_on():
+    from core.knowledge.days import clock_column
+
+    known, _ = _licences("direct", measures=False)
+    [licences] = known.tables
+    clock = known.metrics[0]
+    expiry = clock.model_copy(update={"id": "e", "time_column": "expires_on"})
+    assert clock_column([expiry, clock], licences) == "created_at"
+    assert clock_column([], licences) == "created_at"  # its first time column

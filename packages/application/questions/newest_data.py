@@ -456,9 +456,6 @@ class NewestData(ScopedSql):
         when no profile says."""
         whole = self.snapshot(project_id)
         run = self.sql_runner(project_id, whole)
-        timed = {
-            m.table: m.time_column for m in whole.metrics if m.time_column and m.status == "valid"
-        }
         now_day = local_time.now().astimezone(LOCAL_ZONE).date()
         today = min(getattr(self.artifacts, "measurement_day", None) or now_day, now_day)
 
@@ -534,9 +531,9 @@ class NewestData(ScopedSql):
             }
 
         def newest_day(table: TableKnowledge) -> dict[str, Any]:
-            column = timed.get(table.id) or next(
-                (c.name for c in table.columns if c.role == "time"), None
-            )
+            from core.knowledge.days import clock_column
+
+            column = clock_column(whole.metrics, table)
             if column is None:
                 return {}
             size = (

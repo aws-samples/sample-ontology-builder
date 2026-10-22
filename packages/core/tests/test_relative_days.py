@@ -537,7 +537,7 @@ def test_a_later_path_holds_the_period_on_the_column_the_question_s_spec_stated(
     )
     assert kept.engine == "direct"
     assert [n.text for n in kept.notes if n.code == "period.on"] == [
-        "기간은 base_dt 기준으로 셌습니다."
+        "기간은 sales.base_dt 기준으로 셌습니다."
     ]
 
 
@@ -550,9 +550,9 @@ def test_the_period_columns_are_read_off_the_sql_that_ran():
         "CAST('2025-04-01 00:00:00' AS TIMESTAMP)) AND (CAST(r1.\"due_date\" AS TIMESTAMP) < "
         "CAST('2025-07-01 00:00:00' AS TIMESTAMP)) AND r1.\"qty\" > 5"
     )
-    assert period_columns(ontop, D(2025, 4, 1), D(2025, 6, 30)) == {"due_date"}
+    assert period_columns(ontop, D(2025, 4, 1), D(2025, 6, 30)) == {("d.detail", "due_date")}
     between = "SELECT 1 FROM t WHERE order_date BETWEEN DATE '2025-04-01' AND DATE '2025-06-30'"
-    assert period_columns(between, D(2025, 4, 1), D(2025, 6, 30)) == {"order_date"}
+    assert period_columns(between, D(2025, 4, 1), D(2025, 6, 30)) == {("t", "order_date")}
     assert period_columns("SELECT 1", D(2025, 4, 1), D(2025, 6, 30)) == set()
 
 
@@ -610,3 +610,59 @@ def test_a_month_s_last_week_is_compiled_as_the_calendar_week_whatever_the_model
     )
     assert ran and ("2026-09-28" in ran[0] or "20260928" in ran[0])
     assert "period.month_last_week" in {n.code for n in found.notes}
+
+
+def test_a_same_named_date_of_another_table_is_another_column():
+    """Review 2c55ed332 F7: the period stated on the headers' created_at, the SQL holding
+    the details' created_at to its days: another column, passed on."""
+    from test_query_semantics import column, snapshot, table
+
+    from core.query.answer import Answer, _period_column_read, _periods_on
+    from core.query.spec import ColumnRef, QuerySpec
+
+    known = snapshot(
+        [
+            table(
+                name,
+                [column("id", "string", "identifier"), column("created_at", "timestamp", "time")],
+            )
+            for name in ("db.headers", "db.details")
+        ]
+    )
+    period = Period(
+        start=D(2025, 4, 1),
+        end=D(2025, 6, 30),
+        column=ColumnRef(table="db.headers", column="created_at"),
+    )
+    first = Answer(
+        question="q", status="not_answerable", knowledge_version=1,
+        spec=QuerySpec(answerable=True, period=period),
+    )  # fmt: skip
+    _, stated = _periods_on(known, first)
+
+    def held(alias: str) -> PathAnswer:
+        return PathAnswer(
+            status="answered",
+            sql=(
+                "SELECT count(*) FROM db.headers h JOIN db.details d ON h.id = d.id "
+                f"WHERE {alias}.created_at >= TIMESTAMP '2025-04-01 00:00:00' "
+                f"AND {alias}.created_at < TIMESTAMP '2025-07-01 00:00:00'"
+            ),
+            columns=["n"],
+            rows=[["51"]],
+        )
+
+    _, wrong = _period_column_read(known, held("d"), period, stated)
+    assert wrong is not None and "details" in wrong
+    _, right = _period_column_read(known, held("h"), period, stated)
+    assert right is None
+
+
+def test_a_month_s_last_week_of_a_year_the_question_states_keeps_that_year():
+    """Review 2c55ed332 F6: "2025년 9월 마지막 주" asked in 2026 was read as 2026's."""
+    stated = Period(start=D(2025, 9, 29), end=D(2025, 10, 5), quote="2025년 9월 마지막 주")
+    read, said = resolved(
+        SNAPSHOT, by_country(period=stated), D(2026, 10, 22), "2025년 9월 마지막 주 주문 수"
+    )
+    assert (read.period.start, read.period.end) == (D(2025, 9, 29), D(2025, 10, 5))
+    assert "2025-09-29~2025-10-05" in said[0].text
