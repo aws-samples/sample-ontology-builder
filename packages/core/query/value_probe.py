@@ -133,6 +133,31 @@ def one_holder(
     return None
 
 
+def _identity(snapshot: KnowledgeSnapshot) -> str:
+    """A digest of what the knowledge holds that a probe's answer depends on: each table's
+    columns with their row markings, its data as read, its rules (another candidate of
+    the same version, another view, is another digest)."""
+    import hashlib
+
+    from core.knowledge.sql import with_row_rules
+
+    ruled = with_row_rules(snapshot)
+    body = [
+        (
+            t.id,
+            t.database,
+            t.name,
+            t.source_id,
+            str(t.newest_date),
+            json.dumps(t.latest_partition, sort_keys=True, default=str),
+            [(c.name, c.type, c.excludes_rows_when, c.exclusion_scope) for c in t.columns],
+        )
+        for t in snapshot.tables
+    ]
+    rules = repr(getattr(ruled, "_row_rules", None))
+    return hashlib.sha256(json.dumps([body, rules], default=str).encode()).hexdigest()
+
+
 def forget_measured() -> None:
     """Every measured answer kept across questions forgotten (a test's knowledge is
     built anew with the same project and version)."""
@@ -149,27 +174,23 @@ def probing(snapshot: KnowledgeSnapshot, run_sql: Callable[..., Any] | None) -> 
     from core.query.scan_estimate import upper_bound
 
     seen: dict[tuple[str, str, str], bool | None] = {}
-    # Across questions: the same knowledge (project, version), the table's data as read
-    # (its newest day and partition: a pin) and the same value, measured once within
-    # PROBE_TTL_SECONDS.
-    known_as = (snapshot.project_id, snapshot.version)
+    # Kept across questions only for the whole data (a person's narrowed view keeps
+    # nothing for anyone), keyed by all that can change the answer: this knowledge as it
+    # is (its project, version and a digest of what it holds: a candidate of the same
+    # version with other row rules is another), the SQL sent (the row rules it carries),
+    # the table's data as read (a pin) and the value.
+    shared_ok = not snapshot._scoped
+    known_as: list[tuple[Any, ...]] = []  # made on the first probe, once
+
+    def identity() -> tuple[Any, ...]:
+        if not known_as:
+            known_as.append((snapshot.project_id, snapshot.version, _identity(snapshot)))
+        return known_as[0]
 
     def probe(table_id: str, column: str, value: str) -> bool | None:
         key = (table_id, column, value)
         if key in seen:
             return seen[key]
-        read_at = snapshot.table(table_id)
-        shared = (
-            *known_as,
-            str(read_at.newest_date),
-            json.dumps(read_at.latest_partition, sort_keys=True, default=str),
-            *key,
-        )
-        with _measured_lock:
-            kept = _measured.get(shared)
-        if kept is not None and time.monotonic() - kept[0] < PROBE_TTL_SECONDS:
-            seen[key] = kept[1]
-            return kept[1]
         table = snapshot.table(table_id)
         quoted = value.replace("'", "''")
         sql = (
@@ -183,6 +204,19 @@ def probing(snapshot: KnowledgeSnapshot, run_sql: Callable[..., Any] | None) -> 
         except Exception:
             seen[key] = None
             return None
+        shared = (
+            *(identity() if shared_ok else ()),
+            str(table.newest_date),
+            json.dumps(table.latest_partition, sort_keys=True, default=str),
+            sql,
+            *key,
+        )
+        if shared_ok:
+            with _measured_lock:
+                kept = _measured.get(shared)
+            if kept is not None and time.monotonic() - kept[0] < PROBE_TTL_SECONDS:
+                seen[key] = kept[1]
+                return kept[1]
         bound = upper_bound(snapshot, sql)
         if bound is None or bound > PROBE_BYTES:
             seen[key] = None
@@ -190,8 +224,9 @@ def probing(snapshot: KnowledgeSnapshot, run_sql: Callable[..., Any] | None) -> 
         try:
             found = run_sql(table_id, sql)
             seen[key] = bool(found.rows)
-            with _measured_lock:
-                _measured[shared] = (time.monotonic(), seen[key])
+            if shared_ok:
+                with _measured_lock:
+                    _measured[shared] = (time.monotonic(), seen[key])
         except Exception:
             seen[key] = None
         return seen[key]
