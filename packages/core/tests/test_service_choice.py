@@ -814,3 +814,98 @@ def test_an_id_several_services_hold_is_measured_for_every_service_in_parallel()
     assert said is not None and said.code == "service.each"
     assert sorted(asked) == ["dw.alpha_devices", "dw.bravo_devices", "dw.charlie_devices"]
     assert at_once[0] > 1
+
+
+def _uploads_known(upload: str = "up-0001") -> KnowledgeSnapshot:
+    def holding(table: TableKnowledge, values: list[str]) -> TableKnowledge:
+        held = ColumnKnowledge(
+            name="uploadinformation_uploadid", type="string", role="identifier", values=values
+        )
+        return table.model_copy(update={"columns": [*table.columns, held], "rows": 50})
+
+    base = knowing()
+    tables = {
+        "dw.alpha_devices": [upload, "up-0002"], "dw.bravo_devices": [upload],
+        "dw.charlie_devices": [upload],
+    }  # fmt: skip
+    uploads = TableKnowledge(
+        id="dw.hub_uploads", source_id="s", database="dw", name="hub_uploads", role="event",
+        label="업로드",
+        columns=[ColumnKnowledge(name="uploadid", type="string", role="identifier")],
+    )  # fmt: skip
+    return base.model_copy(
+        update={
+            "tables": [
+                *(holding(t, tables[t.id]) if t.id in tables else t for t in base.tables),
+                uploads,
+            ],
+            "terms": [*base.terms, service("hub", "dw.hub_uploads")],
+        }
+    )
+
+
+def _counted_by(table: str, column: str, value: str) -> QuerySpec:
+    return QuerySpec(
+        answerable=True,
+        measures=[Measure(table=table, aggregation="count", label="단말 수")],
+        filters=[Condition(table=table, column=column, op="=", value=value)],
+    )
+
+
+def test_an_id_held_apart_never_overrides_a_named_service_its_default_or_its_own_table():
+    """Live M regression: an id held in several services is looked for only where the
+    question leaves it open: a named service, a default filter's value, a service's own
+    table read, a service left out, several read on purpose: never asked among all."""
+    from core.query.service_choice import held_apart
+
+    known = _uploads_known()
+    hub = _counted_by("dw.hub_uploads", "uploadid", "up-0001")
+    # Open: every holder apart.
+    assert held_apart(known, hub, "업로드 up-0001 단말 수")[2] is not None
+    # Named: only that service's tables are looked in, one holder: nothing to do.
+    assert held_apart(known, hub, "Alpha 업로드 up-0001 단말 수") == (None, None, None)
+    with asked_by_person("Bravo 업로드 up-0001 단말 수"):
+        assert held_apart(known, hub, "업로드 up-0001 단말 수") == (None, None, None)
+    # Left out: the rest.
+    _, _, said = held_apart(known, hub, "Charlie 제외 업로드 up-0001 단말 수")
+    assert said is not None and said.params["services"] == "Alpha, Bravo"
+    # A default filter's value, written in the question too: no id it asks by.
+    ours = TermKnowledge(
+        term="우리 업로드", meaning="우리 업로드", default_filter=True,
+        refers=[TermRef(table="dw.hub_uploads", column="uploadid", values=["up-0001"])],
+        source="person", added_by="alice", added_at=datetime.now(UTC),
+    )  # fmt: skip
+    with_default = known.model_copy(update={"terms": [*known.terms, ours]})
+    assert held_apart(with_default, hub, "업로드 up-0001 단말 수") == (None, None, None)
+    # A service's own table, the service named: answered from it, never asked.
+    own = _counted_by("dw.alpha_devices", "uploadinformation_uploadid", "up-0001")
+    found = answer(
+        "Alpha 업로드 up-0001 단말 수", known, client=FakeModel(own.model_dump(mode="json")),
+        model_id="m", run_sql=lambda *a: QueryResult(["m0"], [["9"]], 0),
+        today=date(2026, 7, 30),
+    )  # fmt: skip
+    assert found.status == "answered" and "alpha_devices" in found.sql
+    # Several services read on purpose, each held to the value ("서비스별 비교").
+    each = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table=f"dw.{s}_devices", aggregation="count", label=f"{s} 단말 수",
+                filters=[
+                    Condition(table=f"dw.{s}_devices", column="uploadinformation_uploadid",
+                              op="=", value="up-0001")
+                ],
+            )
+            for s in SERVICES
+        ],
+    )  # fmt: skip
+    assert held_apart(known, each, "up-0001 업로드 단말이 서비스별로 몇 대인지 비교") == (
+        None, None, None,
+    )  # fmt: skip
+    compared = answer(
+        "up-0001 업로드 단말이 서비스별로 몇 대인지 비교", known,
+        client=FakeModel(each.model_dump(mode="json")), model_id="m",
+        run_sql=lambda *a: QueryResult(["m0", "m1", "m2"], [["1", "2", "3"]], 0),
+        today=date(2026, 7, 30),
+    )  # fmt: skip
+    assert compared.status == "answered"

@@ -792,16 +792,35 @@ def held_apart(
     among those services. (None, None, None): no such id, or one service at most."""
     from core.query.value_probe import literals, options_holding
 
-    said = set(literals(question))
+    # The asker's own scope (a default filter's values) is no id the question asks by.
+    defaults = {v for t in snapshot.terms if t.default_filter for r in t.refers for v in r.values}
+    said = set(literals(question)) - defaults
     terms = _scope_terms(snapshot)
     if not said or not terms:
         return None, None, None
     identity = _identity(snapshot)
     twins = {t.id for t in snapshot.tables if _twins(snapshot, t.id, terms, identity)}
+    read = set(_read(snapshot, spec, scope_refs=True))
+    if len({table_service(snapshot, t) for t in read & twins}) > 1:
+        return None, None, None  # several services read on purpose: as it asks
+    # The services the question or the person named: the id is looked for in theirs only;
+    # a spec reading only their tables is theirs, never asked.
+    named = {
+        name: tables
+        for name, tables in (
+            named_scopes(snapshot, question) or named_scopes(snapshot, person_words() or "")
+        ).items()
+        if not _excluded(name, question)
+    }
+    within = set().union(*named.values()) if named else set()
+    if named and read <= within:
+        return None, None, None
     for c in [*spec.filters, *(f for m in spec.measures for f in m.filters)]:
         values = c.value if isinstance(c.value, list) else [c.value]
         if c.op not in ("=", "in") or not (set(values) & said):
             continue
+        if c.table in twins or c.table in within:
+            continue  # a service's own table: service_choice decides
         value = next(v for v in values if v in said)
         # Every service's tables with a column for the condition's, measured on it: all of
         # them (each holder is needed), in parallel and kept across questions
@@ -815,9 +834,15 @@ def held_apart(
         options_holding(
             snapshot, tables, c.table, c.column, value, probe, strict=False, where=found
         )
-        holders = {service: found[service] for service in tables if service in found}
+        holders = {
+            service: found[service]
+            for service in tables
+            if service in found
+            and (not named or found[service][0] in within)
+            and not _excluded(service, question)
+        }
         if len(holders) < 2:
-            continue
+            continue  # never asked with fewer than two, nor with one the question left out
         apart = _apart(snapshot, spec, c.table, value, holders)
         if apart is not None:
             return apart, None, note("service.each", services=", ".join(holders))
@@ -825,6 +850,18 @@ def held_apart(
         concept = next((m.label for m in spec.measures if m.label), "")
         return None, _ask(concept or value, services, note_names(snapshot)), None
     return None, None, None
+
+
+def _excluded(service: str, question: str) -> bool:
+    """Whether the question leaves the service out ("KC 제외", "KE는 빼고", "KME 말고")."""
+    return (
+        re.search(
+            rf"(?<![A-Za-z0-9]){re.escape(service)}\s*(?:을|를|은|는|이|가)?\s*(?:제외|빼고|말고|빼서)",
+            question,
+            re.IGNORECASE,
+        )
+        is not None
+    )
 
 
 def _apart(
