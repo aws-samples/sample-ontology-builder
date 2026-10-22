@@ -73,6 +73,7 @@ from core.analysis.link_relationships import (
 from core.analysis.link_sketches import Lookups, drop_widespread, fill_sketches, look_up_thin
 from core.analysis.profile import TableProfile, dominant_shape
 from core.query.join_contract import JoinVerification, comparison_supported, signature
+from core.sources.json_files import PARENT_ID
 
 log = logging.getLogger(__name__)
 
@@ -174,7 +175,12 @@ def discover(
     keyed, partial = find_candidates(columns, looked_up)
     reference = {f"{p.database}.{p.table}" for p in profiles if is_reference(p)}
     own = row_numbers(columns)
-    relationships = best_per_child(keyed) + composites(partial, keyed, reference, own=own)
+    # The tables of an array's elements, each holding its parent's key: where a source's
+    # own position of an element is one (element_position).
+    arrays = frozenset(
+        f"{p.database}.{p.table}" for p in profiles if any(c.name == PARENT_ID for c in p.columns)
+    )
+    relationships = best_per_child(keyed, arrays) + composites(partial, keyed, reference, own=own)
     lap("candidates", keyed=len(keyed), partial=len(partial), relationships=len(relationships))
     if measure:
         joined = {

@@ -17,6 +17,7 @@ from core.analysis.link_keys import (
     _named_after,
     _numeric,
     _singular,
+    element_position,
     names_agree,
     names_table_key,
     row_numbers,
@@ -614,10 +615,17 @@ def _without_redundant_composites(relationships: list[Relationship]) -> list[Rel
     ]
 
 
-def best_per_child(candidates: list[Candidate]) -> list[Relationship]:
-    """One relationship per (child column, parent table): the best-contained parent column."""
+def best_per_child(
+    candidates: list[Candidate], arrays: frozenset[str] = frozenset()
+) -> list[Relationship]:
+    """One relationship per (child column, parent table): the best-contained parent column.
+    Never one element position to another (element_position, `arrays` the tables of an
+    array's elements: v81, 2026-10-22, 46 arrays' _index joined to that of an array of
+    one parent's 3 elements); as a part of a composite key it may still be."""
     best: dict[tuple[str, str], Candidate] = {}
     for child, parent, evidence in candidates:
+        if element_position(child, arrays) and element_position(parent, arrays):
+            continue
         key = (str(child), parent.table_id)
         current = best.get(key)
         rank = (evidence.containment, evidence.shared)
