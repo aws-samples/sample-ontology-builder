@@ -21,7 +21,6 @@ Additive records only: a release before this reads the case as it read any regis
 case, and the context's need as any analysis decision's.
 """
 
-import json
 import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -42,6 +41,7 @@ from core.knowledge.definition_structure import (
     measured,
     measurement,
     rivals,
+    structure_key,
     tables_for,
 )
 from core.knowledge.definitions import WHOLE_ROWS
@@ -273,7 +273,8 @@ def one_per_structure(
         if d.structure is None:
             kept.append(d)
             continue
-        key = (canon(d.word), json.dumps(d.structure, sort_keys=True))
+        # The same structure as it means (50000 and 50000.00 one number: structure_key).
+        key = (canon(d.word), structure_key(StructuredDefinition.model_validate(d.structure)))
         if key not in by_key:
             by_key[key] = len(kept)
             kept.append(d)
