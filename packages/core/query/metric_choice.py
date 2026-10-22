@@ -261,3 +261,112 @@ def _ask(
         question=f"'{word}'은(는) 어느 지표로 볼까요? " + ", ".join(o.label for o in options),
         options=options,
     )
+
+
+def namesake_choice(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None
+) -> tuple[QuerySpec, Clarification | None, str | None]:
+    """A spec's metric that has alternatives on its own table the question's words name
+    too (2026-10-22 N review, No 6: runs read 89.7% or 87.96% by the model's pick among
+    one table's "구성 성공률"): the one a decided definition pair or a person's term picks,
+    else the question asked back, an option per distinct definition. Each alternative is
+    a valid metric of the table computing otherwise, of a name collision or a definition
+    pair with the spec's, a word of whose names the question says ("성공률" of "구성
+    성공률"); one the question tells
+    apart (a name only the spec's has) is none. metric_choice decides first where the
+    question says a collision's own word.
+
+    The spec, edited when a pick was made; the question to ask back; the label of the
+    metric picked, if one was (its note). Asked back, the spec says it as its own
+    question (answerable false, its clarify the question): the readings are then compared
+    by edits alone and answered when they give one figure (answer._options_agree)."""
+    if not question:
+        return spec, None, None
+    from core.knowledge.namesakes import _computes
+
+    said = _norm(question)
+    valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
+    for index, measure in enumerate(spec.measures):
+        chosen = valid.get(measure.metric or "")
+        if chosen is None:
+            continue
+        related = {
+            i for c in snapshot.name_collisions if chosen.id in c.metrics for i in c.metrics
+        } | {i for p in snapshot.definition_pairs if chosen.id in p.metrics for i in p.metrics}
+        mine = _computes(chosen, valid)
+        alternatives: dict[tuple, MetricKnowledge] = {}
+        for i in sorted(related - {chosen.id}):
+            m = valid.get(i)
+            if m is None or m.table != chosen.table or _computes(m, valid) == mine:
+                continue
+            if _words(said) & set().union(*(_words(n) for n in names_of(m))):
+                alternatives.setdefault(_computes(m, valid), m)
+        if not alternatives:
+            continue
+        others = set().union(*(names_of(m) for m in alternatives.values()))
+        if any(n in said for n in names_of(chosen) - others if n):
+            continue  # the question says a name only the spec's has
+        members = [chosen, *alternatives.values()]
+        picked = _decided(snapshot, members) or _by_term(snapshot, members, said)
+        if picked is not None:
+            if picked.id == chosen.id:
+                continue
+            measures = list(spec.measures)
+            measures[index] = measure.model_copy(update={"metric": picked.id})
+            return spec.model_copy(update={"measures": measures}), None, picked.label
+        word = next((n for n in names_of(chosen) & others if n in said), chosen.label)
+        options = [metric_option(snapshot, word, m) for m in members]
+        asking = Clarification(
+            kind="choice",
+            term=word,
+            question=f"'{word}'은(는) 어느 지표로 볼까요? " + ", ".join(o.label for o in options),
+            options=options,
+        )
+        return spec.model_copy(update={"answerable": False, "clarify": asking}), asking, None
+    return spec, None, None
+
+
+def _words(text: str) -> set[str]:
+    """A normalised text's words of two letters or more."""
+    return {w for w in re.findall(r"[0-9a-z가-힣]+", text) if len(w) > 1}
+
+
+def _decided(snapshot: KnowledgeSnapshot, members: list[MetricKnowledge]) -> MetricKnowledge | None:
+    """The member a person decided as the project's definition of a pair among them."""
+    ids = {m.id: m for m in members}
+    for pair in snapshot.definition_pairs:
+        if pair.decided in ids and set(pair.metrics) <= set(ids):
+            return ids[pair.decided]
+    return None
+
+
+def _by_term(
+    snapshot: KnowledgeSnapshot, members: list[MetricKnowledge], said: str
+) -> MetricKnowledge | None:
+    """The member a term the question says defines: its references are that metric's own
+    conditions, on its table, and no other member's."""
+
+    def conditions(m: MetricKnowledge) -> set[tuple[str, frozenset[str]]]:
+        return {
+            (f.column, frozenset(f.value if isinstance(f.value, list) else [f.value]))
+            for f in m.filters
+            if f.op in ("=", "in")
+        }
+
+    picked = None
+    for term in snapshot.terms:
+        if not any(w.strip() and _norm(w) in said for w in [term.term, *term.synonyms]):
+            continue
+        refs = {
+            (r.column, frozenset(r.values))
+            for r in term.refers
+            if r.table == members[0].table and r.column and r.values
+        }
+        if not refs:
+            continue
+        held = [m for m in members if refs <= conditions(m)]
+        if len(held) == 1:
+            if picked is not None and picked.id != held[0].id:
+                return None
+            picked = held[0]
+    return picked
