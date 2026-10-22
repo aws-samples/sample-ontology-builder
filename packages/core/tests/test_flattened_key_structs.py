@@ -89,10 +89,10 @@ def joins(result):
 UNIT_KEY = (
     "tpch.unit",
     (
-        ("model", "id_model"),
         ("build", "id_build"),
-        ("sales_region", "id_region"),
+        ("model", "id_model"),
         ("patch", "id_patch"),
+        ("sales_region", "id_region"),
     ),
     "tpch.advisory",
 )
@@ -321,3 +321,44 @@ def test_a_compact_catalog_keeps_key_join_and_candidate_columns():
     [kept] = [t for t in shown.tables if t.id == "d.advisory"]
     assert {"id_model", "id_build"} <= {c.name for c in kept.columns}
     assert "summary" not in {c.name for c in kept.columns}
+
+
+def _codes():
+    """Records keyed by (code, subcode), each part repeating; units naming one by
+    other_code and subcode, both of which end in the leaf `code`."""
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA tpch")
+    db.execute(
+        "CREATE TABLE tpch.mapping AS SELECT 'r' || CAST(i AS VARCHAR) AS _record_id, "
+        "'A' || CAST(i // 300 AS VARCHAR) AS id_code, "
+        "'A' || CAST(i % 300 AS VARCHAR) AS id_subcode FROM range(30000) t(i)"
+    )
+    db.execute(
+        "CREATE TABLE tpch.unit AS SELECT 'u' || CAST(i AS VARCHAR) AS unit_id, "
+        "'A' || CAST(i % 2 AS VARCHAR) AS other_code, "
+        "'A' || CAST(i % 100 AS VARCHAR) AS subcode FROM range(300) t(i)"
+    )
+    return db
+
+
+CODES = ("tpch.unit", (("other_code", "id_code"), ("subcode", "id_subcode")), "tpch.mapping")
+
+
+@pytest.mark.parametrize("parent_order", [(0, 1, 2), (0, 2, 1), (2, 1, 0)])
+@pytest.mark.parametrize("child_order", [(0, 1, 2), (0, 2, 1), (1, 0, 2)])
+def test_leaves_are_matched_as_a_set_whatever_the_columns_order(parent_order, child_order):
+    # `code` alone would take subcode (more values shared); the subcode leaf has only
+    # that column, so as a set code takes other_code, in every order of the columns.
+    db = _codes()
+    orders = {"mapping": parent_order, "unit": child_order}
+    profiles = [
+        p.model_copy(update={"columns": [p.columns[i] for i in orders[p.table]]})
+        for p in linkbench.profiles(db)
+    ]
+    proposed = [
+        (r.child_table, tuple((x.child, x.parent) for x in r.pairs), r.parent_table)
+        for r in struct_candidates(profiles)
+    ]
+    assert proposed == [CODES]
+    rel = joins(link.discover(profiles, {}, linkbench.querier(db)))[CODES]
+    assert rel.cardinality == "N:1" and rel.measurement.child_matched_rows == 300
