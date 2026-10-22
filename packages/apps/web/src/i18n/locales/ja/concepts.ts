@@ -2,6 +2,24 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/concepts';
 
 export default {
+  toolbar: {
+    explore: 'ナレッジの探索ツール',
+    search: 'ナレッジを検索',
+    display: '表示形式',
+    graph: 'グラフ',
+    model: '3Dモデル',
+    browse: 'ナレッジの種類',
+    history: 'バージョンと変更履歴',
+    manage: 'レビューと管理',
+    reviews: '確認する概念',
+    proposals: '変更提案',
+    changes: '変更履歴',
+    evidence: '文書の根拠',
+    hidden: '非表示の提案',
+    evaluate: 'ナレッジ評価',
+    refreshHint: '接続済み資料の最新の状態からナレッジグラフを更新します。',
+    refreshing: '更新中…',
+  },
   projectGraph: {
     scopeLabels: {
       namespace: '資料の範囲',
@@ -35,14 +53,14 @@ export default {
     documentOrigin: '文書',
     webOrigin: 'ウェブ',
     databaseOrigin: 'DB',
-    perspective: '表示',
+    perspective: '観点',
     businessView: '業務概念',
     dataView: 'データ構造',
     apiView: 'API',
     allKnowledge: '知識の全一覧',
     title: 'プロジェクト知識',
     subtitle: '文書・ウェブ・データの概念と根拠を一緒に探索します。',
-    refresh: '新しい資料を反映',
+    refresh: 'ナレッジを更新',
     edit: 'プロジェクト基準を編集',
     search: 'プロジェクト全体の知識を検索',
     kind: '知識の種類',
@@ -332,6 +350,9 @@ export default {
     more: 'ほか {{count}} 件 · 検索語を絞り込んでください',
   },
   diorama: {
+    chooseLayer: '表示する概念層',
+    camera: 'モデルの視点',
+    interact: 'ドラッグで回転 · スクロールで拡大 · 項目を選んで詳細表示',
     show: '模型で見る',
     hide: '地図で見る',
     modes: '模型の見方',

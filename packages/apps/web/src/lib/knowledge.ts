@@ -131,6 +131,7 @@ export type TableKnowledge = {
   description: string;
   role: 'event' | 'snapshot' | 'dimension' | 'dictionary' | 'other';
   grain: string;
+  grain_columns?: string[];
   temporal_partition_keys: string[];
   latest_partition: Record<string, string>;
   rows: number | null;

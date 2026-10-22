@@ -241,6 +241,10 @@ export default {
       '{{elapsed}} · When it finishes, the table map switches to the new version. View progress',
   },
   table: {
+    grainOne: 'One {{entity}}',
+    grainCombination: 'One combination of {{entities}}',
+    grainColumns: 'Defined by {{columns}}',
+    grainOriginal: 'View original row description',
     tab: {
       overview: 'Overview',
       metrics: 'Metrics',

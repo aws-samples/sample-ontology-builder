@@ -72,7 +72,9 @@ i18n.on('languageChanged', setDocumentLanguage);
 
 /** The current language, for Intl formats (numbers, dates). */
 export function locale(): Language {
-  const current = i18n.resolvedLanguage;
+  // Stored knowledge forms use primary language codes, even when the browser
+  // resolves a regional tag such as en-US or ja-JP.
+  const current = i18n.resolvedLanguage?.split('-')[0];
   return LANGUAGES.some((l) => l.code === current) ? (current as Language) : 'en';
 }
 

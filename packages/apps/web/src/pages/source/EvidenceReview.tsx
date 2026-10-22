@@ -14,7 +14,15 @@ import {
 import { keys } from '../../lib/query-keys';
 import './evidence-review.css';
 
-export function EvidenceReview({ projectId, canEdit }: { projectId: string; canEdit: boolean }) {
+export function EvidenceReview({
+  projectId,
+  canEdit,
+  label,
+}: {
+  projectId: string;
+  canEdit: boolean;
+  label?: string;
+}) {
   const { t } = useTranslation('knowledge');
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -34,8 +42,19 @@ export function EvidenceReview({ projectId, canEdit }: { projectId: string; canE
   const refresh = () => client.resetQueries({ queryKey, exact: true });
   return (
     <>
-      <button type="button" className="knowledge-version-changes" onClick={() => setOpen(true)}>
-        {t('evidence.title')}
+      <button
+        type="button"
+        className="knowledge-version-changes"
+        aria-label={
+          label
+            ? `${t('evidence.title')}${first && first.needs_review > 0 ? ` · ${first.needs_review}` : ''}`
+            : undefined
+        }
+        title={t('evidence.title')}
+        onClick={() => setOpen(true)}
+      >
+        <FileCheck2 size={15} aria-hidden="true" />
+        {label ?? t('evidence.title')}
         {first && first.needs_review > 0 && ` · ${first.needs_review}`}
       </button>
       <Dialog

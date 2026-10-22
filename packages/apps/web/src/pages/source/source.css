@@ -3609,3 +3609,13 @@
     animation: none;
   }
 }
+
+.grain-original summary {
+  color: var(--link);
+  cursor: pointer;
+}
+
+.grain-original p {
+  margin-top: 6px;
+  color: var(--muted);
+}

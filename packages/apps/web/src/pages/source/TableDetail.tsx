@@ -43,6 +43,7 @@ import type { Focus, TableTab } from './knowledge-focus';
 import { useDraft } from './DraftContext';
 import { ColumnEdit, DraftButton, MetricAddButton, MetricEdit, TableEdit } from './KnowledgeEditor';
 import { panelId, TabList, tabId } from '../../components/Tabs';
+import { tableGrain } from './table-grain';
 
 type Go = (focus: Focus, replace?: boolean) => void;
 
@@ -159,7 +160,7 @@ export function TableDetail({
         id={panelId(tabsId, tab)}
         aria-labelledby={tabId(tabsId, tab)}
       >
-        {tab === 'overview' && <Overview table={table} />}
+        {tab === 'overview' && <Overview table={table} snapshot={snapshot} />}
         {tab === 'metrics' && (
           <Metrics
             projectId={snapshot.project_id}
@@ -188,8 +189,9 @@ export function TableDetail({
   );
 }
 
-function Overview({ table }: { table: TableKnowledge }) {
+function Overview({ table, snapshot }: { table: TableKnowledge; snapshot: KnowledgeSnapshot }) {
   const { t } = useTranslation('sources');
+  const grain = tableGrain(table, snapshot);
   const exclusions = table.columns.filter((c) => Boolean(c.excludes_rows_when));
   const proposals = table.columns.filter((c) => Boolean(c.proposed_exclusion));
   const noValue = table.columns.filter(
@@ -203,7 +205,16 @@ function Overview({ table }: { table: TableKnowledge }) {
       {table.grain && (
         <div>
           <dt>{t('table.grain')}</dt>
-          <dd>{table.grain}</dd>
+          <dd>
+            {grain !== null ? (
+              grain
+            ) : (
+              <details className="grain-original">
+                <summary>{t('table.grainOriginal')}</summary>
+                <p lang={snapshot.base_language}>{table.grain}</p>
+              </details>
+            )}
+          </dd>
         </div>
       )}
       {table.rows !== null && (

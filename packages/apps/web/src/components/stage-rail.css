@@ -54,12 +54,12 @@
   background: rgb(var(--glass-edge-rgb) / 12%);
 }
 
-/* The light along the rail (StageRail's rail-lit): its width is moved by motion. */
+/* Motion animates the progress percentage in either rail direction. */
 .rail-lit {
   position: absolute;
   top: 0;
   left: 0;
-  width: 0;
+  width: var(--rail-progress, 0%);
   height: 100%;
   border-radius: 1px;
   background: linear-gradient(90deg, rgb(87 196 216 / 70%), rgb(217 243 246 / 95%));
@@ -204,4 +204,15 @@
   color: var(--muted);
   font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail-lit::after,
+  .rail-stations [data-state='now'] .rail-node::after {
+    animation: none;
+  }
+
+  .rail-node {
+    transition: none;
+  }
 }

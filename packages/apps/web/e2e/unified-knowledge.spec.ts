@@ -110,11 +110,12 @@ test('document knowledge joins the existing DB map and inspector', async ({ page
       Math.abs(loaderBox.y + loaderBox.height / 2 - canvasBox.y - canvasBox.height / 2),
     ).toBeLessThan(35);
     await page.evaluate(() => (window as unknown as { releaseLayout: () => void }).releaseLayout());
-    const refresh = (await dialog.getByRole('button', { name: '새 자료 반영' }).boundingBox())!;
+    const refresh = (await dialog.getByRole('button', { name: '지식 새로고침' }).boundingBox())!;
     const origin = dialog.getByRole('combobox', { name: '출처' });
     const filter = (await origin.locator('..').boundingBox())!;
     expect(Math.abs(refresh.height - filter.height)).toBeLessThan(1);
-    await expect(origin).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(origin).toHaveClass('combo-control');
+    await expect(origin.locator('..')).toHaveClass(/select-control/);
     await expect(dialog.locator('.knowledge-summary')).toBeVisible();
     await expect(dialog.locator('.graph-ring').first()).toBeVisible();
     await expect(dialog.locator('.graph-table').first()).toBeVisible();

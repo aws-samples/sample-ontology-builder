@@ -2,6 +2,24 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/concepts';
 
 export default {
+  toolbar: {
+    explore: 'Knowledge exploration tools',
+    search: 'Search knowledge',
+    display: 'Display',
+    graph: 'Graph',
+    model: '3D model',
+    browse: 'Knowledge categories',
+    history: 'Versions and changes',
+    manage: 'Review and manage',
+    reviews: 'Needs review',
+    proposals: 'Proposals',
+    changes: 'Changes',
+    evidence: 'Document evidence',
+    hidden: 'Hidden proposals',
+    evaluate: 'Evaluate',
+    refreshHint: 'Update the knowledge graph from the current state of connected sources.',
+    refreshing: 'Refreshing…',
+  },
   projectGraph: {
     scopeLabels: {
       namespace: 'Source scope',
@@ -35,14 +53,14 @@ export default {
     documentOrigin: 'Documents',
     webOrigin: 'Web',
     databaseOrigin: 'DB',
-    perspective: 'View',
+    perspective: 'Perspective',
     businessView: 'Business concepts',
     dataView: 'Data structures',
     apiView: 'API',
     allKnowledge: 'All knowledge',
     title: 'Project knowledge',
     subtitle: 'Explore concepts and evidence across documents, websites, and data.',
-    refresh: 'Include new sources',
+    refresh: 'Refresh knowledge',
     edit: 'Edit project definitions',
     search: 'Search all project knowledge',
     kind: 'Knowledge type',
@@ -357,6 +375,9 @@ export default {
     more: '{{count}} more · narrow the search',
   },
   diorama: {
+    chooseLayer: 'Concept layer',
+    camera: 'Model camera',
+    interact: 'Drag to rotate · Scroll to zoom · Select an item for details',
     show: 'View as a model',
     hide: 'View as a map',
     modes: 'Ways to look at the model',

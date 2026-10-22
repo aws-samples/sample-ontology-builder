@@ -1,9 +1,19 @@
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
-import { Box, FlaskConical, History, Map as MapIcon, RefreshCw, Search, X } from 'lucide-react';
+import {
+  Box,
+  FlaskConical,
+  History,
+  List,
+  Map as MapIcon,
+  RefreshCw,
+  Search,
+  X,
+} from 'lucide-react';
 import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isAbsent, LoadError } from '../../components/LoadError';
 import { Button } from '../../components/Button';
+import { Select } from '../../components/Select';
 import { Dialog } from '../../components/Dialog';
 import { KnowledgeReviewInbox } from '../project/KnowledgeReviewInbox';
 import { PendingReview } from '../project/PendingReview';
@@ -56,6 +66,7 @@ import { EvidenceReview } from './EvidenceReview';
 import { RejectionMemory } from './RejectionMemory';
 import type { AnalysisRun } from '../../lib/analyses';
 import { useRealtimeQuery } from '../../lib/useRealtime';
+import './knowledge-toolbar.css';
 
 // three.js comes only with the model, when it is asked for.
 const KnowledgeDiorama = lazy(() => import('./KnowledgeDiorama'));
@@ -166,6 +177,12 @@ export function CanonicalKnowledgeView({
   // An earlier version, looked back at: read only, without what waits for the active one.
   const [at, setAt] = useState<number | null>(initialVersion ?? null);
   const [told, setTold] = useState(initialVersion !== undefined);
+  // Open a requested version dialog after the containing knowledge dialog has mounted.
+  const [dialogsReady, setDialogsReady] = useState(false);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setDialogsReady(true));
+    return () => cancelAnimationFrame(frame);
+  }, []);
   const [shownTrace, setShownTrace] = useState<AnswerTrace | null>(trace ?? null);
   // The overview as a model to turn over, beside the map (knowledge-diorama.ts).
   const [model, setModel] = useState(false);
@@ -543,145 +560,216 @@ export function CanonicalKnowledgeView({
 
   const body = (
     <div className="knowledge-view">
-      <div className="knowledge-summary">
-        {CHIPS[mode].map((list) => {
-          const count = listCount(list, scope);
-          if (!scope.tables.length && (list === 'tables' || list === 'metrics')) return null;
-          if ((list === 'proposals' || list === 'reviews') && !count) return null;
-          return (
-            <button
-              key={list}
-              type="button"
-              className="summary-chip"
-              data-list={list}
-              data-some={count > 0}
-              aria-pressed={view.focus?.kind === 'list' && view.focus.list === list}
-              onClick={() => openList(list)}
+      <div className="knowledge-toolbar">
+        <div className="knowledge-control-row" role="group" aria-label={t('toolbar.explore')}>
+          <label className="knowledge-field knowledge-search-field">
+            <span className="knowledge-field-label">{t('toolbar.search')}</span>
+            <span className="map-search">
+              <Search size={16} aria-hidden="true" />
+              <input
+                type="search"
+                aria-label={mode === 'graph' ? t('view.searchGraph') : t('view.searchMap')}
+                placeholder={mode === 'graph' ? t('view.findGraph') : t('view.findMap')}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+              {found && <small>{t('view.found', { count: foundCount(found) })}</small>}
+            </span>
+          </label>
+          {mode === 'graph' && !past && unifiedRead && (
+            <>
+              <label className="knowledge-field">
+                <span className="knowledge-field-label">{t('projectGraph.origin')}</span>
+                <Select
+                  aria-label={t('projectGraph.origin')}
+                  value={origin}
+                  onChange={(event) => {
+                    setOrigin(event.target.value);
+                    setHistory([{ focus: null, drill: null }]);
+                    setModel(false);
+                  }}
+                >
+                  <option value="">{t('projectGraph.allOrigins')}</option>
+                  <option value="document">{t('projectGraph.documentOrigin')}</option>
+                  <option value="web">{t('projectGraph.webOrigin')}</option>
+                  <option value="database">{t('projectGraph.databaseOrigin')}</option>
+                </Select>
+              </label>
+              <label className="knowledge-field">
+                <span className="knowledge-field-label">{t('projectGraph.perspective')}</span>
+                <Select
+                  aria-label={t('projectGraph.perspective')}
+                  value={perspective}
+                  onChange={(event) => {
+                    setPerspective(event.target.value);
+                    setHistory([{ focus: null, drill: null }]);
+                    setModel(false);
+                  }}
+                >
+                  <option value="business">{t('projectGraph.businessView')}</option>
+                  <option value="data">{t('projectGraph.dataView')}</option>
+                  <option value="api">{t('projectGraph.apiView')}</option>
+                </Select>
+              </label>
+            </>
+          )}
+          <div className="knowledge-field knowledge-display-field">
+            <span className="knowledge-field-label">{t('toolbar.display')}</span>
+            <div
+              className="knowledge-display-switch"
+              role="group"
+              aria-label={t('toolbar.display')}
             >
-              {LIST_TITLE[list]} <strong>{count}</strong>
+              <button
+                type="button"
+                aria-pressed={!model}
+                aria-label={t('diorama.hide')}
+                onClick={() => setModel(false)}
+              >
+                <MapIcon size={15} aria-hidden="true" />
+                {t('toolbar.graph')}
+              </button>
+              <button
+                type="button"
+                aria-pressed={model}
+                aria-label={t('diorama.show')}
+                onClick={() => {
+                  setModel(true);
+                  if (view.drill) overview();
+                }}
+              >
+                <Box size={15} aria-hidden="true" />
+                {t('toolbar.model')}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="knowledge-summary" role="group" aria-label={t('toolbar.browse')}>
+          {mode === 'graph' && !past && unifiedRead && (
+            <button
+              type="button"
+              className="summary-chip summary-chip-all"
+              aria-pressed={view.focus?.kind === 'list' && view.focus.list === 'project'}
+              onClick={() => openList('project')}
+            >
+              <List size={15} aria-hidden="true" />
+              {t('projectGraph.allKnowledge')}
             </button>
-          );
-        })}
-        {!scope.tables.length && (
-          <span className="summary-chip">
-            {t('lists.relations')} <strong>{scope.snapshot.relation_types?.length ?? 0}</strong>
-          </span>
-        )}
-        <label className="map-search">
-          <Search size={15} aria-hidden="true" />
-          <input
-            type="search"
-            aria-label={mode === 'graph' ? t('view.searchGraph') : t('view.searchMap')}
-            placeholder={mode === 'graph' ? t('view.findGraph') : t('view.findMap')}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          {found && <small>{t('view.found', { count: foundCount(found) })}</small>}
-        </label>
-        <button
-          type="button"
-          className="knowledge-version-changes"
-          aria-pressed={model}
-          onClick={() => setModel((on) => !on)}
-        >
-          {model ? <MapIcon size={14} aria-hidden="true" /> : <Box size={14} aria-hidden="true" />}
-          {model ? t('diorama.hide') : t('diorama.show')}
-        </button>
-        {version && (
-          <KnowledgeVersionPicker
-            versions={versions.data ?? [version]}
-            current={version.version}
-            active={active.data?.version.version}
-            onPick={(picked) => {
-              setAt(picked === active.data?.version.version ? null : picked);
-              setHistory([{ focus: null, drill: null }]);
-              // A candidate is looked at to be reviewed: what it changes opens with it.
-              if (versions.data?.find((v) => v.version === picked)?.status === 'candidate')
-                setTold(true);
-            }}
-          />
-        )}
-      </div>
-      <div className="knowledge-actions">
-        {mode === 'graph' && !past && canEdit && (
-          <button
-            type="button"
-            className="knowledge-version-changes"
-            disabled={rebuild.isPending}
-            onClick={() => rebuild.mutate()}
-          >
-            <RefreshCw size={14} className={rebuild.isPending ? 'spin' : undefined} />
-            {t('projectGraph.refresh')}
-          </button>
-        )}
-        {mode === 'graph' && !past && unifiedRead && (
-          <>
-            <label className="knowledge-version-changes">
-              {t('projectGraph.origin')}
-              <select
-                aria-label={t('projectGraph.origin')}
-                value={origin}
-                onChange={(event) => {
-                  setOrigin(event.target.value);
-                  setHistory([{ focus: null, drill: null }]);
-                  setModel(false);
-                }}
+          )}
+          {CHIPS[mode].map((list) => {
+            const count = listCount(list, scope);
+            if (!scope.tables.length && (list === 'tables' || list === 'metrics')) return null;
+            if ((list === 'proposals' || list === 'reviews') && !count) return null;
+            return (
+              <button
+                key={list}
+                type="button"
+                className="summary-chip"
+                data-list={list}
+                data-some={count > 0}
+                aria-label={`${LIST_TITLE[list]} ${count}`}
+                title={LIST_TITLE[list]}
+                aria-pressed={view.focus?.kind === 'list' && view.focus.list === list}
+                onClick={() => openList(list)}
               >
-                <option value="">{t('projectGraph.allOrigins')}</option>
-                <option value="document">{t('projectGraph.documentOrigin')}</option>
-                <option value="web">{t('projectGraph.webOrigin')}</option>
-                <option value="database">{t('projectGraph.databaseOrigin')}</option>
-              </select>
-            </label>
-            <label className="knowledge-version-changes">
-              {t('projectGraph.perspective')}
-              <select
-                aria-label={t('projectGraph.perspective')}
-                value={perspective}
-                onChange={(event) => {
-                  setPerspective(event.target.value);
+                {list === 'reviews'
+                  ? t('toolbar.reviews')
+                  : list === 'proposals'
+                    ? t('toolbar.proposals')
+                    : LIST_TITLE[list]}
+                <strong>{count.toLocaleString(locale())}</strong>
+              </button>
+            );
+          })}
+          {!scope.tables.length && (
+            <span className="summary-chip">
+              {t('lists.relations')} <strong>{scope.snapshot.relation_types?.length ?? 0}</strong>
+            </span>
+          )}
+        </div>
+
+        <div className="knowledge-actions">
+          <div className="knowledge-version-tools" role="group" aria-label={t('toolbar.history')}>
+            {version && (
+              <KnowledgeVersionPicker
+                versions={versions.data ?? [version]}
+                current={version.version}
+                active={active.data?.version.version}
+                onPick={(picked) => {
+                  setAt(picked === active.data?.version.version ? null : picked);
                   setHistory([{ focus: null, drill: null }]);
-                  setModel(false);
+                  if (versions.data?.find((v) => v.version === picked)?.status === 'candidate')
+                    setTold(true);
                 }}
-              >
-                <option value="business">{t('projectGraph.businessView')}</option>
-                <option value="data">{t('projectGraph.dataView')}</option>
-                <option value="api">{t('projectGraph.apiView')}</option>
-              </select>
-            </label>
+              />
+            )}
             <button
               type="button"
               className="knowledge-version-changes"
-              onClick={() => openList('project')}
+              aria-expanded={told}
+              aria-haspopup="dialog"
+              aria-label={
+                told
+                  ? t('versions.hideChanges', { ns: 'knowledge' })
+                  : t('versions.changes', { ns: 'knowledge' })
+              }
+              onClick={() => setTold((open) => !open)}
             >
-              {t('projectGraph.allKnowledge')}
+              <History size={15} aria-hidden="true" />
+              {t('toolbar.changes')}
             </button>
-          </>
+          </div>
+          <div className="knowledge-management-tools" role="group" aria-label={t('toolbar.manage')}>
+            {!past && (
+              <EvidenceReview
+                projectId={projectId}
+                canEdit={canEdit}
+                label={t('toolbar.evidence')}
+              />
+            )}
+            {!past && (
+              <RejectionMemory
+                projectId={projectId}
+                canEdit={canEdit}
+                label={t('toolbar.hidden')}
+              />
+            )}
+            {mode === 'graph' && !past && (
+              <button
+                type="button"
+                className="knowledge-version-changes knowledge-evaluation-open"
+                aria-label={t('title', { ns: 'evaluation' })}
+                onClick={() => setEvaluating(true)}
+              >
+                <FlaskConical size={15} aria-hidden="true" />
+                {t('toolbar.evaluate')}
+              </button>
+            )}
+            {mode === 'graph' && !past && canEdit && (
+              <button
+                type="button"
+                className="knowledge-version-changes knowledge-refresh"
+                title={t('toolbar.refreshHint')}
+                disabled={rebuild.isPending}
+                aria-busy={rebuild.isPending}
+                onClick={() => rebuild.mutate()}
+              >
+                <RefreshCw
+                  size={15}
+                  aria-hidden="true"
+                  className={rebuild.isPending ? 'spin' : undefined}
+                />
+                {rebuild.isPending ? t('toolbar.refreshing') : t('projectGraph.refresh')}
+              </button>
+            )}
+          </div>
+        </div>
+        {!past && version && (
+          <div className="knowledge-toolbar-status">
+            <TranslationStatus projectId={projectId} canEdit={canEdit} />
+          </div>
         )}
-        {!past && <EvidenceReview projectId={projectId} canEdit={canEdit} />}
-        {!past && <RejectionMemory projectId={projectId} canEdit={canEdit} />}
-        <button
-          type="button"
-          className="knowledge-version-changes"
-          aria-expanded={told}
-          onClick={() => setTold((open) => !open)}
-        >
-          <History size={14} aria-hidden="true" />
-          {told
-            ? t('versions.hideChanges', { ns: 'knowledge' })
-            : t('versions.changes', { ns: 'knowledge' })}
-        </button>
-        {mode === 'graph' && !past && (
-          <button
-            type="button"
-            className="knowledge-version-changes knowledge-evaluation-open"
-            onClick={() => setEvaluating(true)}
-          >
-            <FlaskConical size={14} aria-hidden="true" />
-            {t('title', { ns: 'evaluation' })}
-          </button>
-        )}
-        {!past && version && <TranslationStatus projectId={projectId} canEdit={canEdit} />}
       </div>
       {rebuild.isError && <LoadError error={rebuild.error} onRetry={() => rebuild.mutate()} />}
       <EvaluationDialog
@@ -691,19 +779,29 @@ export function CanonicalKnowledgeView({
         open={evaluating}
         onClose={() => setEvaluating(false)}
       />
-      {told && active.data && version && (
-        <VersionChanges
-          key={version.version}
-          projectId={projectId}
-          version={version.version}
-          current={active.data.version.version}
-          canEdit={canEdit}
-          onSettled={() => {
-            setAt(null);
-            setTold(false);
-          }}
-        />
-      )}
+      <Dialog
+        open={dialogsReady && told && Boolean(active.data && version)}
+        title={t('toolbar.changes')}
+        onClose={() => setTold(false)}
+        className="knowledge-changes-dialog"
+      >
+        {active.data && version && (
+          <div className="knowledge-changes-content">
+            <VersionChanges
+              key={version.version}
+              projectId={projectId}
+              version={version.version}
+              current={active.data.version.version}
+              snapshot={knowledge.data?.snapshot}
+              canEdit={canEdit}
+              onSettled={() => {
+                setAt(null);
+                setTold(false);
+              }}
+            />
+          </div>
+        )}
+      </Dialog>
       {past && active.data && version ? (
         <div className="knowledge-past" role="status">
           <History size={15} aria-hidden="true" />
@@ -724,7 +822,11 @@ export function CanonicalKnowledgeView({
       ) : version ? (
         <DraftBar projectId={projectId} snapshot={scope.snapshot} />
       ) : null}
-      <div className="knowledge-body">
+      <div
+        className="knowledge-body"
+        data-model={model || undefined}
+        data-focused={(model && Boolean(view.focus)) || undefined}
+      >
         <div className="knowledge-canvas">
           {traced && shownTrace && !found && !view.drill && (
             <p className="knowledge-lit" role="status">
