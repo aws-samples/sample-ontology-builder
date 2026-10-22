@@ -296,6 +296,13 @@ KO = {
         "질문이 서비스를 말하지 않아 {services} 각각의 값을 나란히 보였습니다(합치지 않았습니다). "
         "서비스마다 가진 ID: {held}. 어느 서비스에도 없는 ID: {unheld}."
     ),
+    # The services answered for an id, and those it could not be looked for in (no
+    # column for it), not in the answer (service_choice.held_apart).
+    "service.each_unchecked": (
+        "질문이 서비스를 말하지 않아 {services} 각각의 값을 나란히 보였습니다(합치지 않았습니다). "
+        "서비스마다 가진 ID: {held}. {unchecked}에는 이 ID를 찾을 열이 없어 확인하지 못했고 "
+        "답에서 빠졌습니다."
+    ),
     "service.registry": (
         "서비스를 정하지 않아 모든 서비스를 모은 등록 대장({table}) 기준으로 셌습니다."
     ),

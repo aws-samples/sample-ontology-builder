@@ -462,6 +462,7 @@ COMPUTED_NOTES = frozenset(
         "table.each",
         "service.each",
         "service.each_ids",  # the ids each service held, as the answer counted them
+        "service.each_unchecked",  # and the services the id could not be looked for in
         "clarify.options_agree",  # the readings it measured, by their labels
         "service.registry",  # the registry it read, by its label
         "table.combined",
