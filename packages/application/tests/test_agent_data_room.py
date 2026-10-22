@@ -1,0 +1,167 @@
+"""A turn whose question has a data part keeps room for it (eval P case 0, 2026-10-23:
+ten document calls used up the turn, the wrap-up dropped the data question, and the answer
+said the data was never read, in 3 of 4 runs). Synthetic tools and a scripted model."""
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_agent_context import answered, loop_for, tool_use
+
+from application.questions.agent_loop import (
+    DOCUMENTS_SPENT,
+    WRAP_UP,
+    WRAP_UP_UNASKED,
+    ModelReply,
+    spent,
+)
+from application.questions.agent_models import AgentLimits
+
+ASK = {"toolSpec": {"name": "ask", "inputSchema": {"json": {"type": "object"}}}}
+COMPOSE = {"toolSpec": {"name": "compose_answer", "inputSchema": {"json": {"type": "object"}}}}
+DEFAULT = AgentLimits(context_bytes=160_000)
+
+
+def said(messages, text):
+    return any(b.get("text") == text for b in messages[-1]["content"])
+
+
+class DocumentReader:
+    """Searches the documents and reads four evidence records each response, whatever the
+    turn has left; asks the data part only when told the documents are spent (`obeys`;
+    else it explores the knowledge on) or, `ask_at_wrap_up`, when told to wrap up."""
+
+    def __init__(self, obeys=True, ask_at_wrap_up=False):
+        self.obeys, self.ask_at_wrap_up = obeys, ask_at_wrap_up
+        self.calls = 0
+        self.told: list[str] = []
+
+    async def complete(self, model_id, messages, tools, output_tokens, *, forced=None):
+        self.calls += 1
+        n = self.calls
+        asked = any(
+            b.get("toolUse", {}).get("name") == "ask" for m in messages for b in m["content"]
+        )
+        if forced:
+            self.told.append("forced")
+            return ModelReply(content=[tool_use("compose_answer", f"compose-{n}", {"s": 1})])
+        if said(messages, WRAP_UP) or said(messages, WRAP_UP_UNASKED):
+            self.told.append("wrap_up" if said(messages, WRAP_UP) else "wrap_up_unasked")
+            if self.ask_at_wrap_up and not asked:
+                return ModelReply(content=[tool_use("ask", f"ask-{n}", {"question": "q"})])
+            return ModelReply(content=[{"text": "정리한 답입니다."}])
+        if said(messages, DOCUMENTS_SPENT) or "documents_spent" in self.told:
+            self.told.append("documents_spent")
+            if self.obeys and not asked:
+                return ModelReply(content=[tool_use("ask", f"ask-{n}", {"question": "q"})])
+            if not self.obeys:
+                # It reads the project's knowledge instead, until it is told to wrap up.
+                return ModelReply(content=[tool_use("explore_project_knowledge", f"k-{n}")])
+        else:
+            self.told.append("")
+        return ModelReply(
+            content=[
+                tool_use("search_documents", f"search-{n}", {"query": "q"}),
+                *(tool_use("get_document_evidence", f"ev-{n}-{i}", {"id": i}) for i in range(4)),
+            ]
+        )
+
+
+def reader_turn(model, limits=DEFAULT):
+    loop, turn = loop_for(model, limits)
+
+    async def schemas():
+        return [ASK, COMPOSE]
+
+    async def execute(turn, call):
+        if call.name == "ask":
+            return answered("Red의 라이선스는 Setup Edition 3개입니다.", rows=2)
+        if call.name == "compose_answer":
+            return {"status": "grounded_answer", "sections": [], "message": "자료로 정리한 답."}
+        id = f"guide-{call.id}"
+        turn.source_revisions[id] = {"analysis_version": 1}
+        return {"status": "completed", "matches": [{"document_id": id, "document_name": "안내서"}]}
+
+    loop.tools.schemas, loop.tools.execute = schemas, execute
+    return loop, turn
+
+
+def asks(turn):
+    return [c for c in turn.calls if c.name == "ask"]
+
+
+def test_the_documents_leave_room_for_the_data_question():
+    model = DocumentReader()
+    loop, turn = reader_turn(model)
+    asyncio.run(loop._run(turn))
+    assert turn.status == "completed", turn.error
+    # Told once the documents were spent, it asked the data part, then answered.
+    assert "documents_spent" in model.told and len(asks(turn)) == 1
+    assert turn.documents_spent
+    # No document call ran after the documents were spent.
+    names = [c.name for c in turn.calls]
+    assert names.index("ask") == len(names) - 1 or names[names.index("ask") + 1 :] == []
+    assert turn.model_calls <= DEFAULT.model_calls and spent(turn) <= DEFAULT.tool_calls
+
+
+def test_an_evidence_batch_is_one_call():
+    model = DocumentReader()
+    loop, turn = reader_turn(model)
+    asyncio.run(loop._run(turn))
+    reads = [c for c in turn.calls if c.name == "get_document_evidence"]
+    searches = [c for c in turn.calls if c.name == "search_documents"]
+    # Each response's four reads counted as one call: more were read than the limit.
+    assert len(reads) == 4 * len(searches) and len(turn.calls) > DEFAULT.tool_calls
+    assert spent(turn) == 2 * len(searches) + len(asks(turn))
+
+
+def test_a_data_question_called_at_the_wrap_up_is_kept_when_no_data_was_read():
+    model = DocumentReader(obeys=False, ask_at_wrap_up=True)
+    loop, turn = reader_turn(model)
+    asyncio.run(loop._run(turn))
+    assert turn.status == "completed", turn.error
+    assert "wrap_up_unasked" in model.told and len(asks(turn)) == 1
+    # Answered from the data it read, not "not checked".
+    assert "Red의 라이선스" in json.dumps(turn.messages, ensure_ascii=False)
+
+
+def test_a_turn_that_has_its_data_reads_documents_on_to_its_limit():
+    class AskedFirst(DocumentReader):
+        async def complete(self, model_id, messages, tools, output_tokens, *, forced=None):
+            if self.calls == 0:
+                self.calls += 1
+                return ModelReply(content=[tool_use("ask", "ask-0", {"question": "q"})])
+            return await super().complete(model_id, messages, tools, output_tokens, forced=forced)
+
+    model = AskedFirst()
+    loop, turn = reader_turn(model)
+    asyncio.run(loop._run(turn))
+    assert turn.status == "completed", turn.error
+    assert "documents_spent" not in model.told and not turn.documents_spent
+
+
+def test_a_turn_wrapped_up_before_its_data_question_is_told_it_may_still_ask():
+    """Live A/B (tool_calls 3): one response of two document calls reached the wrap-up at
+    once, before the documents' share could be said, and the model, told to call no tool,
+    composed without the data."""
+
+    class Lister(DocumentReader):
+        async def complete(self, model_id, messages, tools, output_tokens, *, forced=None):
+            if self.calls == 0:
+                self.calls += 1
+                self.told.append("")
+                return ModelReply(
+                    content=[tool_use("list_documents", "l-0"), tool_use("search_documents", "s-0")]
+                )
+            return await super().complete(model_id, messages, tools, output_tokens, forced=forced)
+
+    model = Lister(obeys=False, ask_at_wrap_up=True)
+    loop, turn = reader_turn(model, AgentLimits(context_bytes=160_000, model_calls=4, tool_calls=3))
+    asyncio.run(loop._run(turn))
+    assert turn.status == "completed", turn.error
+    assert model.told[1] == "wrap_up_unasked" and len(asks(turn)) == 1
+    assert "Red의 라이선스" in json.dumps(turn.messages, ensure_ascii=False)
+    # Once the data was asked, the wrap-up is the plain one.
+    assert "wrap_up" in model.told[2:] or "forced" in model.told[2:]

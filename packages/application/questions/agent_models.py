@@ -168,6 +168,9 @@ class AgentTurn(BaseModel):
         validation_alias=AliasChoices("wrap_up", "context_wrap_up"),
         exclude_if=lambda v: not v,
     )
+    # The documents' share of the turn is spent while no data question has run: the
+    # room left is kept for one (agent_loop.DATA_ROOM); document tools are not run.
+    documents_spent: bool = Field(default=False, exclude_if=lambda v: not v)
     # Legacy readers see scope=EVERYTHING and safely withhold independently granted
     # source answers from scoped readers; current readers recheck the original scope.
     source_scope: AnsweredScope | None = Field(default=None, exclude_if=lambda v: v is None)

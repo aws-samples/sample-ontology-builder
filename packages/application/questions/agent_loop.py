@@ -154,6 +154,30 @@ WRAP_UP = (
     "Answer now from the results already gathered, saying what remains unchecked; call no "
     "further tool except compose_answer."
 )
+# The wrap-up of a turn that has asked no data question: its one ask is still admitted
+# (_admitted), so the model is told it may still ask the data part (eval P case 0: told
+# to call no tool, it composed "the data was not read").
+WRAP_UP_UNASKED = (
+    "This turn is at its limit: its context is nearly full or this is its last response. "
+    "If the question asks for figures or records from the database and no ask has run, "
+    "call ask once now for that part. Otherwise answer now from the results already "
+    "gathered, saying what remains unchecked; call no further tool except compose_answer."
+)
+# Said once the documents' share of a turn is spent while no data question has run
+# (eval P case 0: ten document calls used up the turn, the wrap-up dropped the data
+# question, and the answer said the data was never read).
+DOCUMENTS_SPENT = (
+    "Document reading for this turn is at its limit. If the question asks for figures "
+    "or records from the database, call ask now for that part; otherwise answer from what "
+    "was read. Call no further document tool."
+)
+# The turn's room kept for a data question while none has run: its tool call, and the
+# response that asks it (the compose after it is RESERVED's).
+DATA_ROOM = 1
+# get_document_evidence reads of one response counted as one tool call, up to this many:
+# a batch is one look at the documents.
+EVIDENCE_BATCH = 4
+DATA_TOOLS = frozenset({"ask", "reply"})
 # What a turn answered from what it gathered says, by the limit it reached.
 GATHERED_NOTES = {
     "context": {
@@ -189,6 +213,34 @@ def reserved(schemas: list[dict[str, Any]]) -> int:
 
 
 CONTEXT_FULL = "이번 질문의 문맥 한도에 도달했습니다."
+
+
+def _counted(names: list[str]) -> int:
+    """The tool calls one response's calls count as: its document evidence reads one per
+    EVIDENCE_BATCH, every other call one."""
+    evidence = sum(n == "get_document_evidence" for n in names)
+    return len(names) - evidence + -(-evidence // EVIDENCE_BATCH)
+
+
+def spent(turn: AgentTurn) -> int:
+    """The tool calls the turn has spent toward its limit (_counted per response); a call
+    the host ran for the person (their reply) is one."""
+    used = 0
+    for message in turn.messages:
+        if message.get("role") == "assistant":
+            used += _counted(
+                [b["toolUse"]["name"] for b in message.get("content", []) if "toolUse" in b]
+            )
+    return used + sum(c.id == "user-reply" for c in turn.calls)
+
+
+def offers(schemas: list[dict[str, Any]], name: str) -> bool:
+    return any(s.get("toolSpec", {}).get("name") == name for s in schemas)
+
+
+def data_asked(turn: AgentTurn) -> bool:
+    """Whether the turn ran a data question, or holds a data answer."""
+    return any(c.name in DATA_TOOLS for c in turn.calls) or bool(gathered(turn.messages))
 
 
 # The keys a tool's result says the data's ends by (an answer's notes: period.no_data,
@@ -694,6 +746,7 @@ class AgentLoop:
                 if turn.model_calls + reserved(schemas) + 1 >= turn.limits.model_calls:
                     # The next response is the last before the one kept for a final compose.
                     turn.wrap_up = True
+                self._keep_data_room(turn, schemas)
                 if not await self._within_context(turn, schemas):
                     break
                 forced = "compose_answer" if turn.final_compose == "due" else None
@@ -758,7 +811,7 @@ class AgentLoop:
                     if call.name == "ask":
                         call.question_id = turn.question_id_for(call.id)
                     turn.calls.append(call)
-                if len(turn.calls) + 1 >= turn.limits.tool_calls:
+                if spent(turn) + 1 >= turn.limits.tool_calls:
                     turn.wrap_up = True  # one tool call left: the final one
                 await self.checkpoint(turn)
             await self.check(turn)
@@ -827,6 +880,24 @@ class AgentLoop:
             room = MIN_ROOM
         return min(turn.limits.result_bytes, room)
 
+    def _keep_data_room(self, turn: AgentTurn, schemas: list[dict[str, Any]]) -> None:
+        """While no data question has run, the documents leave room for one: the next
+        response may still ask it (DATA_ROOM responses before the wrap-up's) and its call
+        fits (DATA_ROOM tool calls before the last). Past that, document tools are not
+        run, and the model is told (DOCUMENTS_SPENT): ask for the data part, or answer."""
+        if turn.documents_spent or turn.wrap_up or not offers(schemas, "ask"):
+            return
+        if not turn.calls or data_asked(turn):
+            return
+        responses = turn.model_calls + reserved(schemas) + 1 + DATA_ROOM
+        calls = spent(turn) + 1 + DATA_ROOM
+        if responses < turn.limits.model_calls and calls < turn.limits.tool_calls:
+            return
+        turn.documents_spent = True
+        content = turn.messages[-1].setdefault("content", [])
+        if not any(block.get("text") == DOCUMENTS_SPENT for block in content):
+            content.append({"text": DOCUMENTS_SPENT})
+
     def _context_bytes(self, turn: AgentTurn, schemas: list[dict[str, Any]]) -> int:
         return len(
             json.dumps(
@@ -863,9 +934,15 @@ class AgentLoop:
             await self._answer_gathered(turn)
             return False
         if turn.wrap_up and not any(
-            block.get("text") == WRAP_UP for block in turn.messages[-1].get("content", [])
+            block.get("text") in (WRAP_UP, WRAP_UP_UNASKED)
+            for block in turn.messages[-1].get("content", [])
         ):
-            turn.messages[-1]["content"].append({"text": WRAP_UP})
+            unasked = (
+                offers(schemas, "ask")
+                and not data_asked(turn)
+                and spent(turn) < turn.limits.tool_calls
+            )
+            turn.messages[-1]["content"].append({"text": WRAP_UP_UNASKED if unasked else WRAP_UP})
         await self.checkpoint(turn)
         return True
 
@@ -884,34 +961,54 @@ class AgentLoop:
             ("calls", "모델 호출 한도에 도달했습니다.")
             if turn.model_calls + kept_back >= turn.limits.model_calls
             else ("calls", "도구 호출 한도에 도달했습니다.")
-            if len(turn.calls) + 1 >= turn.limits.tool_calls
+            if spent(turn) + 1 >= turn.limits.tool_calls
             else ("context", CONTEXT_FULL)
         )
-        calls = len(turn.calls)
-        asks = sum(c.name in {"ask", "reply"} for c in turn.calls)
+        calls = spent(turn)
+        asks = sum(c.name in DATA_TOOLS for c in turn.calls)
+        # A turn with no data answer keeps its one data question past the wrap-up: the
+        # model's own call to ask, never dropped for documents read before it.
+        unasked = not data_asked(turn)
+        evidence = 0
         for block in content:
             name = block.get("toolUse", {}).get("name")
             if name is None:
                 kept.append(block)
                 continue
-            if turn.wrap_up and name not in FINAL_TOOLS:
+            counts = name != "get_document_evidence" or evidence % EVIDENCE_BATCH == 0
+            if (
+                turn.wrap_up
+                and name not in FINAL_TOOLS
+                and not (name == "ask" and unasked and calls < turn.limits.tool_calls)
+            ):
                 dropped = dropped or told
-            elif calls >= turn.limits.tool_calls and not (
-                name == "compose_answer" and turn.final_compose == "sent"
+            elif turn.documents_spent and tool_phase(name) == "documents":
+                # The documents' share is spent (_keep_data_room): not run. A response
+                # left with nothing else ignored DOCUMENTS_SPENT and is answered as one
+                # past a limit; the turn is not wrapped up for it.
+                dropped = dropped or ("calls", "도구 호출 한도에 도달했습니다.")
+                continue
+            elif (
+                counts
+                and calls >= turn.limits.tool_calls
+                and not (name == "compose_answer" and turn.final_compose == "sent")
             ):
                 dropped = dropped or ("calls", "도구 호출 한도에 도달했습니다.")
             elif name == "ask" and asks >= turn.limits.asks:
                 dropped = dropped or ("calls", "이번 턴의 데이터 질문 한도에 도달했습니다.")
             else:
                 kept.append(block)
-                calls += 1
+                calls += counts
+                evidence += name == "get_document_evidence"
                 asks += name == "ask"
+                unasked = unasked and name != "ask"
                 continue
             turn.wrap_up = True
         if dropped and not any(
-            block.get("toolUse", {}).get("name") in FINAL_TOOLS for block in kept
+            block.get("toolUse", {}).get("name") in {*FINAL_TOOLS, "ask"} for block in kept
         ):
-            # A text beside a dropped call is its preface, not an answer.
+            # A text beside a dropped call is its preface, not an answer. A data question
+            # kept beside it runs: the turn's data part is never dropped for documents.
             return kept, dropped
         if turn.wrap_up and not any("text" in b or "toolUse" in b for b in kept):
             return kept, told
