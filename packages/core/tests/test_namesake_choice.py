@@ -99,3 +99,31 @@ def test_readings_giving_one_figure_are_answered_with_a_note_and_two_figures_ask
     )  # fmt: skip
     assert apart.status == "needs_clarification"
     assert len(apart.clarification.options) == 2
+
+
+def test_namesake_readings_keep_the_spec_s_conditions_and_compare_whole_results():
+    """Review 2c55ed332 F3-F4 through namesake_choice: each reading's run keeps the spec's
+    own condition, and readings cut to the rows shown are asked, never agreed."""
+    from core.query.spec import Condition, Dimension
+
+    data = known(OVER_ALL, FINISHED_RATE)
+    held = spec_of(OVER_ALL).model_copy(
+        update={"filters": [Condition(table="d.gadget", column="gadget_id", op="=", value="g1")]}
+    )
+    sqls: list[str] = []
+    same = answer(
+        QUESTION, data, client=FakeModel(held.model_dump(mode="json")), model_id="m",
+        run_sql=lambda *a: sqls.append(str(a[1])) or QueryResult(["m0"], [["30"]], 0),
+        today=date(2026, 7, 30),
+    )  # fmt: skip
+    assert same.status == "answered" and len(sqls) >= 2
+    assert all("'g1'" in q for q in sqls)
+    wide = spec_of(OVER_ALL).model_copy(
+        update={"dimensions": [Dimension(table="d.gadget", column="gadget_id", label="기기")]}
+    )
+    rows = [[f"g{i:04}", "1"] for i in range(1001)]
+    cut = answer(
+        QUESTION, data, client=FakeModel(wide.model_dump(mode="json")), model_id="m",
+        run_sql=lambda *a: QueryResult(["d0", "m0"], rows, 0), today=date(2026, 7, 30),
+    )  # fmt: skip
+    assert cut.status == "needs_clarification"
