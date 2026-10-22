@@ -6,7 +6,11 @@ The bound (AgentLimits.context_bytes) is a wire size. A result is shortened by s
 (a list's tail, a long text's end) so that what the model still reads is valid data with
 its ids, and every cut says where it is. Compaction replaces the oldest results first and
 goes well below the trigger, so it happens rarely in a turn and a cached transcript prefix
-is rewritten once from the oldest compacted result, not on every model call.
+is rewritten once from the oldest compacted result, not on every model call. A small data
+answer keeps its rows through the first round (documents and large results go first): an
+answer composed after compaction still reads the figures it fetched (O review 2026-10-23,
+fix 5: a 2-row license answer compacted to its row count, and the answer said it could not
+see them). Only when that is not enough are those rows dropped as well.
 """
 
 import json
@@ -20,12 +24,18 @@ from application.questions.agent_words import RESULT, tool_results, untrusted
 # Compaction starts above this share of the bound and goes down to the lower share.
 COMPACT_AT = 0.8
 COMPACT_TO = 0.6
+# The least room a new tool result is given; with less, the turn is asked to answer.
+MIN_ROOM = 512
 # Keys a shortened result never cuts: what it is, its resource and a person's choice.
 KEPT_WHOLE = frozenset(
     {"status", "question_id", "uri", "tool_error", "clarification", "host_truncated"}
 )
 # What a compacted data answer keeps of its message: enough to answer from it.
 KEPT_MESSAGE = 2000
+# A data answer this small (its complete rows, with their columns) keeps its rows when
+# compacted, until compacting everything else is not enough.
+KEPT_ROWS = 20
+KEPT_ROWS_BYTES = 2000
 SHORTENED = (
     "Shortened by the host to fit the context. Each cut says where it is and how much "
     "was kept; the uri, when present, holds the complete result."
@@ -144,19 +154,55 @@ def _labels(value: Any, out: dict[str, str]) -> None:
             _labels(item, out)
 
 
-def compacted(result: Any) -> dict[str, Any]:
+def small_rows(result: dict[str, Any]) -> dict[str, Any] | None:
+    """The columns and rows of a data answer small enough to keep when compacted: all its
+    rows (none cut), at most KEPT_ROWS of them in KEPT_ROWS_BYTES."""
+    rows = result.get("rows")
+    if result.get("status") != "answered" or not isinstance(rows, list) or not rows:
+        return None
+    if len(rows) > KEPT_ROWS or result.get("rows_available", len(rows)) != len(rows):
+        return None
+    if result.get("next_offset") is not None:
+        return None
+    shown = {"columns": result.get("columns") or [], "rows": rows}
+    return shown if size(shown) <= KEPT_ROWS_BYTES else None
+
+
+def _rows_dropped(result: dict[str, Any]) -> dict[str, Any]:
+    """A compacted result without the rows it kept (in its parts too)."""
+    kept = {k: v for k, v in result.items() if k not in ("columns", "rows")}
+    if isinstance(result.get("part_results"), list):
+        kept["part_results"] = [
+            _rows_dropped(part) if isinstance(part, dict) else part
+            for part in result["part_results"]
+        ]
+    return kept
+
+
+def _keeps_rows(result: dict[str, Any]) -> bool:
+    return "rows" in result or any(
+        isinstance(part, dict) and _keeps_rows(part) for part in result.get("part_results") or []
+    )
+
+
+def compacted(result: Any, *, keep_rows: bool = False) -> dict[str, Any]:
     """What an older tool result keeps once compacted: its status and resource, a data
-    answer's message, and the references an option of `clarify` may stand for."""
-    if not isinstance(result, dict) or result.get("compacted_by_host"):
-        return result if isinstance(result, dict) else {"compacted_by_host": COMPACTED}
+    answer's message (and its rows, when `keep_rows` and they are small), and the
+    references an option of `clarify` may stand for."""
+    if not isinstance(result, dict):
+        return {"compacted_by_host": COMPACTED}
+    if result.get("compacted_by_host"):
+        return result if keep_rows else _rows_dropped(result)
     kept: dict[str, Any] = {"compacted_by_host": COMPACTED}
     for key in ("status", "question_id", "uri", "tool_error", "total_rows", "rows_available"):
         if result.get(key) is not None:
             kept[key] = result[key]
     if isinstance(result.get("message"), str) and result["message"]:
         kept["message"] = result["message"][:KEPT_MESSAGE]
+    if keep_rows and (rows := small_rows(result)):
+        kept.update(rows)
     parts = [
-        compacted(part)
+        compacted(part, keep_rows=keep_rows)
         for part in result.get("part_results") or []
         if isinstance(part, dict) and part.get("status") == "answered"
     ]
@@ -173,9 +219,14 @@ def compacted(result: Any) -> dict[str, Any]:
     return kept
 
 
-def compact(messages: list[dict[str, Any]], over: int, *, keep_last: bool) -> int:
+def compact(
+    messages: list[dict[str, Any]], over: int, *, keep_last: bool, needed: int | None = None
+) -> int:
     """Compact tool results, oldest first, until `over` bytes are saved (or none is left):
-    the latest batch of results stays whole when `keep_last`. Returns the bytes saved."""
+    the latest batch of results stays whole when `keep_last`. Small data answers keep their
+    rows; only while fewer than `needed` bytes (`over` when not given: what the transcript
+    must lose to fit its bound) are saved are their rows dropped too, oldest first, in a
+    second round. Returns the bytes saved."""
     batches = [
         i
         for i, message in enumerate(messages)
@@ -185,26 +236,36 @@ def compact(messages: list[dict[str, Any]], over: int, *, keep_last: bool) -> in
     if keep_last and batches and batches[-1] == len(messages) - 1:
         batches = batches[:-1]
     saved = 0
-    for index in batches:
-        for block in messages[index]["content"]:
-            if saved >= over:
-                return saved
-            result = block.get("toolResult")
-            if not result:
-                continue
-            for part in result.get("content", []):
-                matched = RESULT.match(str(part.get("text", "")))
-                if not matched:
-                    continue
-                try:
-                    decoded = json.loads(matched.group(1))
-                except ValueError:
-                    continue
-                if isinstance(decoded, dict) and decoded.get("compacted_by_host"):
-                    continue
-                before = len(part["text"].encode())
-                part["text"] = untrusted(compacted(decoded))
-                saved += before - len(part["text"].encode())
+    for keep_rows, goal in ((True, over), (False, over if needed is None else needed)):
+        for index in batches:
+            for block in messages[index]["content"]:
+                if saved >= goal:
+                    break
+                result = block.get("toolResult")
+                if result:
+                    saved += _compact_block(result, keep_rows=keep_rows)
+    return saved
+
+
+def _compact_block(result: dict[str, Any], *, keep_rows: bool) -> int:
+    saved = 0
+    for part in result.get("content", []):
+        matched = RESULT.match(str(part.get("text", "")))
+        if not matched:
+            continue
+        try:
+            decoded = json.loads(matched.group(1))
+        except ValueError:
+            continue
+        if (
+            isinstance(decoded, dict)
+            and decoded.get("compacted_by_host")
+            and (keep_rows or not _keeps_rows(decoded))
+        ):
+            continue
+        before = len(part["text"].encode())
+        part["text"] = untrusted(compacted(decoded, keep_rows=keep_rows))
+        saved += before - len(part["text"].encode())
     return saved
 
 

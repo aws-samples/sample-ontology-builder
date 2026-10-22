@@ -10,7 +10,13 @@ from types import SimpleNamespace
 import pytest
 
 from application.questions.agent_choices import asked_back, grounds, grounds_of
-from application.questions.agent_context import compact, gathered, model_result
+from application.questions.agent_context import (
+    KEPT_ROWS,
+    KEPT_ROWS_BYTES,
+    compact,
+    gathered,
+    model_result,
+)
 from application.questions.agent_loop import WRAP_UP, AgentLoop, ModelReply
 from application.questions.agent_models import AgentLimits, AgentTurn
 from application.questions.agent_words import tool_results, untrusted
@@ -126,6 +132,91 @@ def test_compaction_starts_from_the_oldest_result_and_keeps_references_and_answe
     assert json.dumps(messages, ensure_ascii=False) == settled
 
 
+def licenses():
+    """A small data answer as an `ask` returns it: two rows, their labels, no message."""
+    return {
+        **answered("", rows=0),
+        "columns": ["라이선스 종류", "라이선스 종류 이름", "라이선스 상태"],
+        "rows": [
+            ["PER_DEVICE_PLUS", "단말 단위로 쓰는 Setup Edition 라이선스", "ACTIVE"],
+            ["PER_SEAT", "사용자 seat 단위로 쓰는 Dynamic Edition 라이선스", "ACTIVE"],
+        ],
+        "rows_available": 2,
+        "total_rows": 2,
+        "notes": [{"code": "text", "text": "설명 " * 200}],
+    }
+
+
+def test_a_small_data_answer_keeps_its_rows_while_documents_are_compacted_first():
+    """O review 2026-10-23, fix 5: a 2-row answer compacted to its row count, and the
+    composed answer said it could not see the rows it had fetched."""
+    messages = [
+        {"role": "user", "content": [{"text": "질문"}]},
+        batch(licenses(), start=0),
+        batch(model_result(documents(40, "old"), 12_000), start=1),
+        batch(model_result(documents(40, "new"), 12_000), start=2),
+    ]
+    data_before = size(next(tool_results(messages[1:2])))
+    # Enough to need the data answer compacted too, not its rows.
+    over = size(messages) - 6_000
+    saved = compact(messages, over, keep_last=False)
+    assert saved >= over
+    kept = next(tool_results(messages[1:2]))
+    assert kept["compacted_by_host"] and kept["total_rows"] == 2
+    assert kept["rows"] == licenses()["rows"] and kept["columns"] == licenses()["columns"]
+    assert size(kept) < data_before  # its notes and SQL went
+    assert all(r["compacted_by_host"] for r in tool_results(messages[2:]))
+
+
+def test_the_rows_kept_go_too_when_nothing_else_is_left_to_compact():
+    messages = [
+        {"role": "user", "content": [{"text": "질문"}]},
+        batch(licenses(), start=0),
+        batch(model_result(documents(40, "old"), 12_000), start=1),
+    ]
+    # Short of the goal but within the bound (nothing needed): the rows stay.
+    compact(messages, size(messages), keep_last=False, needed=0)
+    assert next(tool_results(messages[1:2]))["rows"] == licenses()["rows"]
+    compact(messages, size(messages), keep_last=False)
+    kept = next(tool_results(messages[1:2]))
+    assert kept["compacted_by_host"] and kept["total_rows"] == 2
+    assert "rows" not in kept and "columns" not in kept
+    # Settled: compacting again changes nothing.
+    settled = json.dumps(messages, ensure_ascii=False)
+    assert compact(messages, size(messages), keep_last=False) == 0
+    assert json.dumps(messages, ensure_ascii=False) == settled
+
+
+def test_only_a_small_and_complete_data_answer_keeps_its_rows():
+    many = answered("", rows=KEPT_ROWS + 1)
+    wide = {**answered("", rows=2), "rows": [["가" * KEPT_ROWS_BYTES, "1"], ["나", "2"]]}
+    cut = {**answered("", rows=0), "rows": [["a", "1"]], "rows_available": 50}
+    for result in (many, wide, cut):
+        messages = [batch(result), batch(documents(40)), batch(documents(1))]
+        compact(messages, 1_000, keep_last=True)
+        kept = next(tool_results(messages[:1]))
+        assert kept["compacted_by_host"] and "rows" not in kept
+    within = answered("", rows=KEPT_ROWS)
+    whole = {"status": "answered", "part_results": [within]}
+    messages = [batch(whole), batch(documents(40)), batch(documents(1))]
+    compact(messages, 1_000, keep_last=True)
+    (part,) = next(tool_results(messages[:1]))["part_results"]
+    assert part["rows"] == within["rows"]
+
+
+def test_an_answer_composed_after_compaction_still_reads_the_rows_it_fetched():
+    model = Script(obeys=True)
+    roomy = LIMITS.model_copy(update={"context_bytes": 45_000})
+    loop, turn = loop_for(model, roomy, data=licenses())
+    asyncio.run(loop._run(turn))
+    assert turn.status == "completed" and model.told[-1]
+    assert max(model.requests) <= roomy.context_bytes
+    results = list(tool_results(model.last))
+    assert any(r.get("compacted_by_host") for r in results)
+    (data,) = [r for r in results if r.get("total_rows") == 2]
+    assert data["rows"] == licenses()["rows"]
+
+
 def tool_use(name, id, arguments=None):
     return {"toolUse": {"toolUseId": id, "name": name, "input": arguments or {}}}
 
@@ -136,10 +227,11 @@ class Script:
 
     def __init__(self, obeys=False, asks=True, always_asks=False):
         self.obeys, self.asks, self.always_asks = obeys, asks, always_asks
-        self.requests, self.told = [], []
+        self.requests, self.told, self.last = [], [], []
 
     async def complete(self, model_id, messages, tools, output_tokens):
         self.requests.append(size(messages))
+        self.last = json.loads(json.dumps(messages))
         told = any(b.get("text") == WRAP_UP for b in messages[-1]["content"])
         self.told.append(told)
         if told and self.obeys:
@@ -150,7 +242,7 @@ class Script:
         return ModelReply(content=[tool_use(name, f"call-{n}", {"question": "q"})])
 
 
-def loop_for(model, limits):
+def loop_for(model, limits, data=None):
     async def nothing(*_):
         pass
 
@@ -159,7 +251,7 @@ def loop_for(model, limits):
 
     async def execute(turn, call):
         if call.name == "ask":
-            return answered("사용 중인 프로파일은 30개입니다.")
+            return data or answered("사용 중인 프로파일은 30개입니다.")
         return documents(60, call.id)
 
     loop = AgentLoop(
