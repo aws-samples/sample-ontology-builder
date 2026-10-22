@@ -76,17 +76,24 @@ def _values(column: ColumnProfile, held: dict[int, set[str]]) -> set[str]:
     return found
 
 
-def _part(
-    leaf: ColumnProfile, child: TableProfile, taken: set[str], values: dict[int, set[str]]
-) -> tuple[ColumnProfile, int, float] | None:
-    """The child's column for one leaf (module docstring), with the profiled values the
-    two share and that share of the fewer of them; None when no column, or two alike."""
+# A leaf's columns weighed, at most: its best few by name, else by values.
+MAX_OPTIONS = 4
+
+Option = tuple[
+    int, int, str, float
+]  # (tier: 0 same name, 1 ending in it, 2 values; shared, column, share)
+
+
+def _options(leaf: ColumnProfile, child: TableProfile, values: dict[int, set[str]]) -> list[Option]:
+    """The child's columns one leaf may be (module docstring), best first, whatever the
+    other leaves take: those of its name (the same name, then one ending in it), each
+    sharing a profiled value with it; only where none is alike by name, those sharing
+    the most values (MIN_VALUE_SHARED, MIN_VALUE_SHARE). Ties by the column's name."""
     held = _values(leaf, values)
     comparable = [
         c
         for c in child.columns
         if c.name not in SYSTEM
-        and c.name not in taken
         and _leafy(c.type)
         and comparison_supported(c.type, leaf.type)
         and comparison_supported(leaf.type, c.type)
@@ -99,29 +106,57 @@ def _part(
         return both, both / fewer if fewer else 0.0
 
     name = _leaf(leaf.name)
-    exact = [c for c in comparable if _norm(c.name) == name]
-    alike = exact or [c for c in comparable if _alike(name, _norm(c.name))]
-    if alike:
-        ranked = sorted(((shared(c), c) for c in alike), key=lambda x: (-x[0][0], x[1].name))
-        if len(ranked) > 1 and ranked[0][0][0] == ranked[1][0][0]:
-            return None  # two alike, their values not telling them apart
-        (count, share), column = ranked[0]
-        return (column, count, share) if count else None
-    ranked = sorted(((shared(c), c) for c in comparable), key=lambda x: (-x[0][0], x[1].name))
-    if not ranked:
-        return None
-    (count, share), column = ranked[0]
-    if count < MIN_VALUE_SHARED or share < MIN_VALUE_SHARE:
-        return None
-    if len(ranked) > 1 and ranked[1][0][0] == count:
-        return None
-    return column, count, share
+    tiers = {
+        c.name: 0 if _norm(c.name) == name else 1
+        for c in comparable
+        if _norm(c.name) == name or _alike(name, _norm(c.name))
+    }
+    found: list[Option] = []
+    for column in comparable:
+        count, share = shared(column)
+        if tiers:
+            if column.name in tiers and count:
+                found.append((tiers[column.name], count, column.name, share))
+        elif count >= MIN_VALUE_SHARED and share >= MIN_VALUE_SHARE:
+            found.append((2, count, column.name, share))
+    found.sort(key=lambda o: (o[0], -o[1], o[2]))
+    return found[:MAX_OPTIONS]
+
+
+def _assigned(options: dict[str, list[Option]]) -> dict[str, Option] | None:
+    """One column for every leaf, no column twice, chosen as a set (never in the order the
+    leaves stand): the fewest weaker tiers, then the most values shared, then the
+    smallest column names in the leaves' name order. None when no column fits a leaf."""
+    leaves = sorted(options)
+    best: tuple[tuple[int, int, tuple[str, ...]], dict[str, Option]] | None = None
+
+    def walk(at: int, chosen: dict[str, Option], used: set[str]) -> None:
+        nonlocal best
+        if at == len(leaves):
+            rank = (
+                sum(o[0] for o in chosen.values()),
+                -sum(o[1] for o in chosen.values()),
+                tuple(chosen[leaf][2] for leaf in leaves),
+            )
+            if best is None or rank < best[0]:
+                best = (rank, dict(chosen))
+            return
+        leaf = leaves[at]
+        for option in options[leaf]:
+            if option[2] not in used:
+                chosen[leaf] = option
+                walk(at + 1, chosen, used | {option[2]})
+                del chosen[leaf]
+
+    walk(0, {}, set())
+    return best[1] if best else None
 
 
 def struct_candidates(profiles: Sequence[TableProfile]) -> list[Relationship]:
     """The joins each flattened key struct proposes toward its table (module docstring):
-    one per other table holding a column for each of its leaves, the parts in the
-    struct's order. Not directed: the measurement says whether the struct is a key."""
+    one per other table holding a column for each of its leaves (_assigned), the
+    parts in the leaves' name order. Not directed: the measurement says whether the
+    struct is a key."""
     found: list[Relationship] = []
     values: dict[int, set[str]] = {}
     for parent in profiles:
@@ -130,25 +165,20 @@ def struct_candidates(profiles: Sequence[TableProfile]) -> list[Relationship]:
             for child in profiles:
                 if child is parent:
                     continue
-                pairs: list[Pair] = []
-                evidence: list[Evidence] = []
-                taken: set[str] = set()
-                for leaf in key:
-                    part = _part(by_name[leaf], child, taken, values)
-                    if part is None:
-                        break
-                    column, count, share = part
-                    taken.add(column.name)
-                    pairs.append(Pair(child=column.name, parent=leaf))
-                    evidence.append(
-                        Evidence(
-                            child=column.name,
-                            parent=leaf,
-                            shared=count,
-                            containment=round(share, 4),
-                            sketch_level=0,
-                        )
+                chosen = _assigned({leaf: _options(by_name[leaf], child, values) for leaf in key})
+                if chosen is None:
+                    continue
+                pairs = [Pair(child=chosen[leaf][2], parent=leaf) for leaf in sorted(key)]
+                evidence = [
+                    Evidence(
+                        child=chosen[leaf][2],
+                        parent=leaf,
+                        shared=chosen[leaf][1],
+                        containment=round(chosen[leaf][3], 4),
+                        sketch_level=0,
                     )
+                    for leaf in sorted(key)
+                ]
                 if len(pairs) == len(key):
                     found.append(
                         Relationship(
