@@ -658,6 +658,78 @@ def test_a_same_named_date_of_another_table_is_another_column():
     assert right is None
 
 
+def test_a_date_column_is_followed_through_star_derived_tables_and_unions():
+    """c550633f2 review: the details' created_at read through `(SELECT * ...)` or a UNION
+    fell to a column of no table, and was taken for the headers' created_at stated."""
+    from test_query_semantics import column, snapshot, table
+
+    from core.query.answer import Answer, _period_column_read, _periods_on
+    from core.query.period_columns import period_columns
+    from core.query.spec import ColumnRef, QuerySpec
+
+    names = ("db.headers", "db.details", "db.old_details")
+    known = snapshot(
+        [
+            table(
+                name,
+                [
+                    column("id", "string", "identifier"),
+                    column("header_id", "string", "identifier"),
+                    column("created_at", "timestamp", "time"),
+                ],
+            )
+            for name in names
+        ]
+    )
+    columns = {"db": {n.split(".")[1]: ["id", "header_id", "created_at"] for n in names}}
+    period = Period(
+        start=D(2025, 4, 1),
+        end=D(2025, 6, 30),
+        column=ColumnRef(table="db.headers", column="created_at"),
+    )
+    first = Answer(
+        question="q", status="not_answerable", knowledge_version=1,
+        spec=QuerySpec(answerable=True, period=period),
+    )  # fmt: skip
+    _, stated = _periods_on(known, first)
+    held = " WHERE d.created_at BETWEEN DATE '2025-04-01' AND DATE '2025-06-30'"
+    star = (
+        "SELECT count(*) FROM db.headers h JOIN (SELECT * FROM db.details) d ON h.id = d.header_id"
+    )
+    union = (
+        "SELECT count(*) FROM db.headers h JOIN (SELECT header_id, created_at FROM db.details"
+        " UNION ALL SELECT header_id, created_at FROM db.old_details) d ON h.id = d.header_id"
+    )
+    cte = (
+        "WITH d AS (SELECT * FROM db.details)"
+        " SELECT count(*) FROM db.headers h JOIN d ON h.id = d.header_id"
+    )
+    days = (D(2025, 4, 1), D(2025, 6, 30))
+    assert period_columns(star + held, *days, columns) == {("db.details", "created_at")}
+    assert period_columns(cte + held, *days, columns) == {("db.details", "created_at")}
+    assert period_columns(union + held, *days) == {
+        ("db.details", "created_at"),
+        ("db.old_details", "created_at"),
+    }
+
+    def read(sql: str) -> str | None:
+        got = PathAnswer(status="answered", sql=sql, columns=["n"], rows=[["1"]])
+        return _period_column_read(known, got, period, stated)[1]
+
+    for wrong in (star, union, cte):
+        assert read(wrong + held) is not None, wrong
+    # The headers' own created_at through a star stays confirmed.
+    mine = "SELECT count(*) FROM (SELECT * FROM db.headers) d"
+    assert read(mine + held) is None
+    # A created_at no table is told of (two tables have one) confirms nothing.
+    bare = (
+        "SELECT count(*) FROM db.headers h JOIN db.details d ON h.id = d.id"
+        " WHERE created_at BETWEEN DATE '2025-04-01' AND DATE '2025-06-30'"
+    )
+    assert period_columns(bare, *days, columns) == {("", "created_at")}
+    assert read(bare) is not None and "확인하지 못했습니다" in read(bare)
+
+
 def test_a_month_s_last_week_of_a_year_the_question_states_keeps_that_year():
     """Review 2c55ed332 F6: "2025년 9월 마지막 주" asked in 2026 was read as 2026's."""
     stated = Period(start=D(2025, 9, 29), end=D(2025, 10, 5), quote="2025년 9월 마지막 주")
