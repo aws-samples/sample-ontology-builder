@@ -252,6 +252,8 @@ export default {
       "Read as any of {{options}}, '{{term}}' gives this question the same answer, so it was answered without asking.",
   },
   service: {
+    each_unchecked:
+      'The question named no service, so the values of {{services}} are shown side by side, not summed. IDs each service holds: {{held}}. {{unchecked}} has no column to look the ID up in: not checked, and not in the answer.',
     each_ids:
       'The question named no service, so the values of {{services}} are shown side by side, not summed. IDs each service holds: {{held}}. IDs no service holds: {{unheld}}.',
     registry:

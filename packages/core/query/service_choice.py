@@ -825,20 +825,35 @@ def held_apart(
         # measured: all of them (each holder is needed), in parallel and kept across
         # questions (value_probe.options_holding), each service's first table holding one.
         tables: dict[str, list[str]] = {}
+        # A service whose tables have no column for the condition's: not checked.
+        columnless: set[str] = set()
         for table in sorted(twins - {c.table}):
             service = table_service(snapshot, table)
-            if service is not None and counterpart(snapshot, c.table, c.column, table):
+            if service is None:
+                continue
+            if counterpart(snapshot, c.table, c.column, table):
                 tables.setdefault(service, []).append(table)
+            else:
+                columnless.add(service)
+        columnless -= set(tables)
         where: dict[str, tuple[str, str]] = {}
         ids: dict[str, list[str]] = {}
+        # A service measured for none of the ids (a probe failed, past its cap): it may
+        # hold them as well as any.
+        untold = set(tables)
         for value in values:
             found: dict[str, tuple[str, str]] = {}
-            options_holding(
-                snapshot, tables, c.table, c.column, value, probe, strict=False, where=found
+            held = (
+                options_holding(
+                    snapshot, tables, c.table, c.column, value, probe, strict=False, where=found
+                )
+                or {}
             )
+            untold &= {s for s, h in held.items() if h is None}
             for service, at in found.items():
                 where.setdefault(service, at)
                 ids.setdefault(service, []).append(value)
+        untold -= set(where)
         holders = {
             service: where[service]
             for service in tables
@@ -846,11 +861,37 @@ def held_apart(
             and (not named or where[service][0] in within)
             and not _excluded(service, question)
         }
-        if len(holders) < 2:
+        unchecked = sorted(
+            service
+            for service in columnless | untold
+            if not _excluded(service, question)
+            and (not named or set(tables.get(service, [])) & within or service in named)
+        )
+        maybe = [s for s in sorted(untold) if s in unchecked]
+        if len(holders) < 2 and not (holders and maybe):
             continue  # never asked with fewer than two, nor with one the question left out
+        if maybe:
+            # A service that has the id's column but could not be measured may hold it as
+            # well: which of them is asked, those it holds and those not told.
+            asked = {**holders, **{s: (tables[s][0], "") for s in maybe}}
+            services_ = [Service(name, (name,), frozenset({t})) for name, (t, _) in asked.items()]
+            concept = next((m.label for m in spec.measures if m.label), "")
+            return None, _ask(concept or values[0], services_, note_names(snapshot)), None
         apart = _apart(snapshot, spec, c, holders)
         if apart is not None:
             services = ", ".join(holders)
+            if unchecked:
+                # A service with no column for the id is not in the answer: said.
+                return (
+                    apart,
+                    None,
+                    note(
+                        "service.each_unchecked",
+                        services=services,
+                        held="; ".join(f"{s}: {', '.join(ids[s])}" for s in holders),
+                        unchecked=", ".join(unchecked),
+                    ),
+                )
             unheld = [v for v in values if not any(v in ids[s] for s in holders)]
             if unheld or any(len(ids[s]) < len(values) for s in holders):
                 # Each part keeps every id asked; which ids each service had, and which

@@ -977,3 +977,45 @@ def test_a_day_s_state_of_a_table_of_no_time_is_its_current_rows():
         today=date(2026, 7, 30),
     )  # fmt: skip
     assert refused.status == "not_answerable" and "기간을 읽을 시간이 없습니다" in refused.message
+
+
+def test_a_service_the_id_could_not_be_checked_in_is_said_or_asked():
+    """Review 2c55ed332 NEW 2: a service not checked was dropped from the answer, unsaid.
+    One with no column for the id: the others answered, it named (service.each_unchecked);
+    one that has the column but could not be measured may hold it: asked among them."""
+    from core.query.service_choice import held_apart
+
+    known = _uploads_known()
+    for table in known.tables:
+        if table.id.endswith("_devices"):
+            table.rows = 1_000_000
+            next(c for c in table.columns if c.name == "uploadinformation_uploadid").values = []
+    hub = _counted_by("dw.hub_uploads", "uploadid", "up-0001")
+    question = "업로드 up-0001 단말이 각 서비스에 몇 대인지 비교해줘"
+
+    def unmeasured(table, column, value):
+        return None if table == "dw.charlie_devices" else True
+
+    moved, asked, said = held_apart(known, hub, question, unmeasured)
+    assert moved is None and said is None and asked is not None
+    assert sorted(o.label for o in asked.options) == ["Alpha", "Bravo", "Charlie"]
+
+    # Charlie's device list has no column for the upload id: answered without it, said.
+    columnless = known.model_copy(
+        update={
+            "tables": [
+                t.model_copy(
+                    update={
+                        "columns": [c for c in t.columns if c.name != "uploadinformation_uploadid"]
+                    }
+                )
+                if t.id == "dw.charlie_devices"
+                else t
+                for t in known.tables
+            ]
+        }
+    )
+    moved, asked, said = held_apart(columnless, hub, question, lambda *a: True)
+    assert asked is None and said is not None and said.code == "service.each_unchecked"
+    assert said.params["services"] == "Alpha, Bravo" and said.params["unchecked"] == "Charlie"
+    assert [m.table for m in moved.measures] == ["dw.alpha_devices", "dw.bravo_devices"]
