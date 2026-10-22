@@ -23,6 +23,7 @@ from core.analysis.outcomes import operations, outcome_values
 from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
 from core.knowledge.assemble import assemble
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
+from core.knowledge.namesakes import one_per_definition
 from core.knowledge.verify import CHANGED_AFTER_VERIFICATION, held_as_verified
 from core.sources.catalog import Catalog, Column, SourceValueLabel, Table
 
@@ -252,11 +253,13 @@ def test_a_metric_needing_a_comparison_of_two_columns_is_not_published_valid():
             )
         },
     )
-    status = {m.name: m.status for m in snapshot.metrics}
+    # Made one per definition at publish, once the rows are counted (namesakes.py).
+    metrics = one_per_definition(snapshot.metrics, snapshot.tables)
+    status = {m.name: m.status for m in metrics}
     # The three valid ones compute alike (a count of every row): one, the others' labels
     # its synonyms (namesakes.py); the invalid one keeps its own words and its problem.
     assert status == {"newest_patch_devices": "invalid", "orders": "valid"}
-    [orders] = [m for m in snapshot.metrics if m.name == "orders"]
+    [orders] = [m for m in metrics if m.name == "orders"]
     assert {"orders", "단말 수"} <= set(orders.synonyms)
 
 

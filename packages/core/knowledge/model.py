@@ -334,7 +334,8 @@ class TableKnowledge(Persisted):
     key_columns: list[str] = []
     key_verified: bool = False
     # Other column sets counted unique within the newest partition: the columns the
-    # analysis said identify a concept, when they are not the key (knowledge/concepts.py).
+    # analysis said identify a concept, when they are not the key (knowledge/concepts.py),
+    # and the identifiers its metrics count, counted in the key's read (verify.counted_ids).
     unique_sets: list[list[str]] = []
     # A key column -> the column naming each of its values (a country code -> the country's
     # name), measured on the profile: text as varied as the keys (assemble.label_column).

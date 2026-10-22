@@ -402,3 +402,64 @@ def test_a_wide_source_is_assembled_measuring_each_column_once(monkeypatch):
     # Each column's marker: for its proposal, and once for each key it may name: never
     # once a sampled value (that was 200 times a column here).
     assert len(measured) <= 3 * columns
+
+
+def test_a_time_an_identifier_or_a_measure_is_never_a_keys_name():
+    """2026-10-23 review O, side finding: a device's key was named by its update time (an
+    ISO time with a zone, as varied as the keys) and a license by its transaction id. A
+    name is a text label: what the interpretation calls a time, an identifier or a
+    measure, or a column of a time or number type, names nothing."""
+    from datetime import UTC, datetime
+
+    from core.analysis.interpret import ColumnMeaning, InterpretationResult, TableInterpretation
+    from core.knowledge.assemble import assemble
+    from core.sources.catalog import Catalog, Column, Table
+
+    stamps = column("touched", [f"2025-0{i + 1}-30T21:13:04.825Z" for i in range(6)])
+    receipt = column("txn_ref", [f"t{i}x" for i in range(6)])
+    weight = column("weight", [f"{i}.5 kg" for i in range(6)])
+    title = column("member_title", ["가람", "나래", "다솜", "라온", "마루", "바다"])
+    clock = column("seen_at", [f"2025-01-0{i + 1} 10:00:00" for i in range(6)])
+    clock = clock.model_copy(update={"type": "timestamp"})
+
+    def names(*extra, roles):
+        profile = _members(*extra)
+        member = Table(
+            database="d",
+            name="member",
+            columns=[Column(name=c.name, type=c.type) for c in profile.columns],
+        )
+        meaning = TableInterpretation(
+            description="",
+            role="dimension",
+            grain="회원 한 명",
+            grain_columns=["member_id"],
+            concepts=[],
+            columns=[
+                ColumnMeaning(column=c, label=c, description="", role=r) for c, r in roles.items()
+            ],
+        )
+        snapshot = assemble(
+            project_id="p",
+            version=1,
+            source_id="s",
+            run_id="r",
+            catalog=Catalog(captured_at=datetime.now(UTC), databases=["d"], tables=[member]),
+            profiles={"d.member": profile},
+            relationships=[],
+            interpretations={
+                "d.member": InterpretationResult(
+                    database="d", table="member", status="interpreted", interpretation=meaning
+                )
+            },
+        )
+        return snapshot.tables[0].names
+
+    assert names(stamps, roles={"touched": "time"}) == {}
+    assert names(receipt, roles={"txn_ref": "identifier"}) == {}
+    assert names(weight, roles={"weight": "measure"}) == {}
+    assert names(clock, roles={"seen_at": "other"}) == {}
+    # A text label beside them is the name.
+    assert names(stamps, receipt, title, roles={"touched": "time", "txn_ref": "identifier"}) == {
+        "member_id": "member_title"
+    }

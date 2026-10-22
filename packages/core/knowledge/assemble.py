@@ -29,7 +29,6 @@ from core.knowledge.model import (
     TableKnowledge,
     UnconfirmedPair,
 )
-from core.knowledge.namesakes import one_per_definition
 from core.source_context.project import comment_value_labels
 from core.sources.catalog import Catalog
 from core.sources.comment_codes import profiled
@@ -199,22 +198,48 @@ def names_nothing_read(name: str, values: list[str]) -> bool:
     return sum(_short_code(v) for v in values) >= CODE_SHARE * len(values)
 
 
+# What a column is, as interpreted, that is no one's name: an identifier (a transaction
+# id), a time (an update time), a measure. A name is a text label (2026-10-23 review O:
+# a device id was "named" by its update time, an ISO time with a zone the date pattern
+# does not read, and a license by its transaction id).
+NOT_NAME_ROLES = frozenset({"identifier", "time", "measure"})
+# Types whose values are no text, however varied: times and numbers.
+_NOT_TEXT_TYPE = re.compile(
+    r"^(?:timestamp|date|time|interval|tinyint|smallint|int|integer|bigint|"
+    r"double|float|real|decimal|numeric|boolean)\b",
+    re.I,
+)
+
+
+def not_names(columns: list[ColumnMeaning] | list[ColumnKnowledge]) -> frozenset[str]:
+    """The columns whose interpreted role says they are no name (NOT_NAME_ROLES)."""
+    return frozenset(
+        c.column if isinstance(c, ColumnMeaning) else c.name
+        for c in columns
+        if c.role in NOT_NAME_ROLES
+    )
+
+
 def label_column(
     dictionary: TableProfile,
     code_column: str,
     condition_columns: set[str],
     keys: frozenset[str] = frozenset(),
+    unnamed: frozenset[str] = frozenset(),
 ) -> str | None:
     """The column naming each code: text, as varied as the codes, preferably one whose
     name says it is a name, then Korean; never a join key (`keys`: the columns other
-    tables join on), the system's own column, nor opaque tokens or short codes
-    (names_nothing_read)."""
+    tables join on), a column of a type holding no text (a time, a number), one
+    interpreted as no name (`unnamed`: not_names), the system's own column, nor opaque
+    tokens or short codes (names_nothing_read)."""
     found: list[tuple[ColumnProfile, float]] = []
     for column in dictionary.columns:
         if column.name in condition_columns or column.name == code_column:
             continue
         if column.name in keys:
             continue  # a key joined on is what is named, not its name
+        if column.name in unnamed or _NOT_TEXT_TYPE.match(column.type.strip()):
+            continue  # an id, a time or a measure is not what a value is called
         # Measured once a column: each value asking again was quadratic in the values (2026-10-17:
         # a source's 231 tables took 15 minutes of each publish round, before any read).
         marker = _measured(column)
@@ -245,6 +270,7 @@ def name_column(
     key: str,
     condition_columns: set[str],
     keys: frozenset[str] = frozenset(),
+    unnamed: frozenset[str] = frozenset(),
 ) -> str | None:
     """The column naming each value of a key: what label_column picks among the columns
     about as varied as the key (a name per key: not a grouping of them, nor free text
@@ -261,7 +287,7 @@ def name_column(
         c for c in profile.columns if c.name == key or 0.8 * keys_seen <= c.distinct <= 1.05 * whole
     ]
     return label_column(
-        profile.model_copy(update={"columns": fitting}), key, condition_columns, keys
+        profile.model_copy(update={"columns": fitting}), key, condition_columns, keys, unnamed
     )
 
 
@@ -341,11 +367,15 @@ def assemble(
             code_column = rel.pairs[0].parent
             domain_id = rel.parent_table + ":" + ",".join(f"{c}={v}" for c, v in conditions)
             if domain_id not in code_domains and dictionary is not None:
+                parent = interpretations.get(rel.parent_table)
                 label = label_column(
                     dictionary,
                     code_column,
                     {c for c, _ in conditions},
                     keys_of.get(rel.parent_table, frozenset()),
+                    not_names(parent.interpretation.columns)
+                    if parent and parent.interpretation
+                    else frozenset(),
                 )
                 values = _domain_values(
                     dictionary,
@@ -559,8 +589,9 @@ def assemble(
             code_of,
         ),
         concepts=sorted(concepts.values(), key=lambda c: c.name),
-        # One per definition on each table, namesakes told apart (namesakes.py).
-        metrics=one_per_definition(metrics),
+        # Made one per definition, namesakes told apart, once the rows are counted
+        # (namesakes.one_per_definition, at publish).
+        metrics=metrics,
     )
 
 
@@ -579,7 +610,10 @@ def _names(
     grain = getattr(meaning, "grain_columns", None) or []
     if len(grain) == 1:
         keys.setdefault(grain[0], set())
-    found = {key: name_column(profile, key, beside, joined_on) for key, beside in keys.items()}
+    unnamed = not_names(columns)
+    found = {
+        key: name_column(profile, key, beside, joined_on, unnamed) for key, beside in keys.items()
+    }
     return {key: name for key, name in found.items() if name and name != key}
 
 

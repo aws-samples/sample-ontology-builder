@@ -47,7 +47,7 @@ def test_an_edit_applied_while_an_analysis_verifies_is_replayed_on_what_it_publi
     edited = []
     relabel = scoped(project_id, RELABEL)
 
-    def while_verifying(snapshot, query):
+    def while_verifying(snapshot, query, *published):
         if not edited:
             applied = client.post(
                 f"/projects/{project_id}/knowledge/changes",
@@ -55,7 +55,7 @@ def test_an_edit_applied_while_an_analysis_verifies_is_replayed_on_what_it_publi
                 headers=as_user("alice"),
             )
             edited.append(applied.status_code)
-        return verify_keys(snapshot, query)
+        return verify_keys(snapshot, query, *published)
 
     monkeypatch.setattr(analysis, "verify_keys", while_verifying)
     run = reanalysed(app, project_id, client, as_user, connector)
