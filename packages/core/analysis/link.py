@@ -20,7 +20,9 @@ Names follow conventions only some warehouses keep (`country_iso2_cd` joins
    key's level to tell: where its name points at the key, its own values are looked
    up in the key's column exactly;
 5. a composite key is formed only when the single best column is not unique on
-   the parent side, and only from columns of the same parent table;
+   the parent side, and only from columns of the same parent table; or from a key
+   struct an importer flattened into columns, toward the tables holding its leaves
+   (link_struct_keys);
 6. every relationship is measured: matched rows and fan-out in both directions.
    N:M results are shared value domains, not joins.
 """
@@ -71,6 +73,7 @@ from core.analysis.link_relationships import (
     witnesses,
 )
 from core.analysis.link_sketches import Lookups, drop_widespread, fill_sketches, look_up_thin
+from core.analysis.link_struct_keys import struct_candidates
 from core.analysis.profile import TableProfile, dominant_shape
 from core.query.join_contract import JoinVerification, comparison_supported, signature
 from core.sources.json_files import PARENT_ID
@@ -118,9 +121,11 @@ def discover(
     `provided`: candidates beside the values' own, measured as any; `directed`, those of
     them that say which side is the parent (a column comment, a structural link), not
     peers a key note pairs: they decide a column's parent (one_parent_per_column).
-    Arrays flattened into tables of their own (flattened_candidates) are both."""
+    Arrays flattened into tables of their own (flattened_candidates) are both. A key
+    struct flattened into columns of its own proposes the tables holding its leaves
+    (struct_candidates): candidates beside the values', not directed."""
     flattened = flattened_candidates(profiles)
-    provided = [*provided, *flattened]
+    provided = [*provided, *flattened, *struct_candidates(profiles)]
     directed = [*directed, *flattened]
     scanned: dict[str, int] = defaultdict(int)
     lock = threading.Lock()

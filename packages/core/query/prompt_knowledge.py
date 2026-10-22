@@ -73,6 +73,27 @@ def needed_tables(snapshot: KnowledgeSnapshot, seeds: Iterable[str], question: s
     return rule_tables(with_row_rules(snapshot), selected)
 
 
+def joined_columns(snapshot: KnowledgeSnapshot) -> dict[str, set[str]]:
+    """Each table's columns a compact catalog never leaves out: the parts of every join it
+    is on (to a table shown or not), of every pair kept as a join candidate
+    (unconfirmed_pairs), and of every column set counted unique (unique_sets: a key struct
+    the importer flattened, id_model, id_code, ...). Left out, the model reads a table
+    with no way to its parent (2026-10-23 review P, No 41: a device table shown with its
+    customer and model only, its firmware and patch level pruned)."""
+    found: dict[str, set[str]] = defaultdict(set)
+    for join in snapshot.joins:
+        for child, parent in join.pairs:
+            found[join.child_table].add(child)
+            found[join.parent_table].add(parent)
+    for pair in snapshot.unconfirmed_pairs:
+        found[pair.table].add(pair.column)
+        found[pair.other_table].add(pair.other_column)
+    for table in snapshot.tables:
+        for unique in table.unique_sets:
+            found[table.id].update(unique)
+    return found
+
+
 def detail(
     snapshot: KnowledgeSnapshot, tables: Iterable[str], question: str, *, compact: bool = False
 ) -> KnowledgeSnapshot:
@@ -173,10 +194,8 @@ def detail(
             if ref.table and ref.column:
                 fields[ref.table].add(ref.column)
                 values[f"{ref.table}.{ref.column}"].update(ref.values)
-    for join in shown.joins:
-        for child, parent in join.pairs:
-            fields[join.child_table].add(child)
-            fields[join.parent_table].add(parent)
+    for table_id, columns in joined_columns(snapshot).items():
+        fields[table_id] |= columns
     coded: dict[str, set[str]] = defaultdict(set)
     tables_shown = []
     for table in sorted(shown.tables, key=lambda table: table.id):

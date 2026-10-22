@@ -7,7 +7,9 @@ up in the newest partition; found, the doubt is lifted, not found, it stays.
 Each table's row key (the grain the model stated, plus the temporal partition
 keys) is counted on the newest partition: rows against distinct keys. So are the
 columns said to identify a concept, when they are not the key: counted unique, the
-table's rows are that concept's instances.
+table's rows are that concept's instances. So is a key struct an importer flattened into
+columns beside its own row key (a document's `_id`): counted unique, it is the table's
+composite business key (unique_sets).
 
 A check the engine turned away (athena QueryFailed.transient, after retrying) is no
 verdict: the metric or the table says it as `unverified`, and carry_unverified holds the
@@ -24,6 +26,7 @@ from sqlglot import exp
 
 from core.analysis.athena import QueryFailed, QueryResult
 from core.analysis.interpret import TIME_COLUMN_PROBLEM
+from core.analysis.link_struct_keys import struct_keys
 from core.analysis.unseen import unseen_values
 from core.knowledge.concepts import uniqueness_candidates
 from core.knowledge.edit import EditError, check_denominator, check_metric
@@ -354,18 +357,43 @@ def verify_exclusions(
     return snapshot.model_copy(update={"tables": tables})
 
 
+def _count_struct_keys(
+    table: TableKnowledge, query: Callable[[str], QueryResult]
+) -> TableKnowledge:
+    """A key struct the importer flattened into columns beside its own row key
+    (link_struct_keys.struct_keys: a document's `_id` written id_model, id_code, ...),
+    counted over every row the table's key is (its newest partition, the whole table
+    when it has none): unique, it is one of the table's unique_sets, its composite
+    business key. Not counted (the engine turning it away): said so, as a key is."""
+    found = [list(u) for u in table.unique_sets]
+    for leaves in struct_keys([(c.name, c.type) for c in table.columns]):
+        if leaves in found:
+            continue
+        try:
+            unique = _unique(table, [*table.temporal_partition_keys, *leaves], query)
+        except QueryFailed as error:
+            table = table.model_copy(update=_turned_away(table, "unique_sets", error))
+            continue
+        if unique:
+            found.append(leaves)
+    return table.model_copy(update={"unique_sets": found})
+
+
 def verify_keys(
     snapshot: KnowledgeSnapshot,
     query: Callable[[str], QueryResult],
     published: KnowledgeSnapshot | None = None,
 ) -> KnowledgeSnapshot:
-    """Each table's key counted (_verify_key), and the identifiers its metrics, or
-    `published`'s of it, count beside the key (counted_ids)."""
+    """Each table's key counted (_verify_key), the identifiers its metrics, or
+    `published`'s of it, count beside the key (counted_ids), and the key structs an
+    importer flattened (_count_struct_keys)."""
     counted = counted_ids(snapshot, published)
+
+    def verified(table: TableKnowledge) -> TableKnowledge:
+        return _count_struct_keys(_verify_key(table, query, counted.get(table.id, [])), query)
+
     with ThreadPoolExecutor(max_workers=6) as pool:
-        tables = list(
-            pool.map(lambda t: _verify_key(t, query, counted.get(t.id, [])), snapshot.tables)
-        )
+        tables = list(pool.map(verified, snapshot.tables))
     return snapshot.model_copy(update={"tables": tables})
 
 
