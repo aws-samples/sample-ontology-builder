@@ -29,6 +29,7 @@ from core.knowledge.model import (
     TableKnowledge,
     UnconfirmedPair,
 )
+from core.knowledge.namesakes import one_per_definition
 from core.source_context.project import comment_value_labels
 from core.sources.catalog import Catalog
 from core.sources.comment_codes import profiled
@@ -558,7 +559,8 @@ def assemble(
             code_of,
         ),
         concepts=sorted(concepts.values(), key=lambda c: c.name),
-        metrics=metrics,
+        # One per definition on each table, namesakes told apart (namesakes.py).
+        metrics=one_per_definition(metrics),
     )
 
 

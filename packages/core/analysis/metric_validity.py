@@ -13,6 +13,8 @@
   when the warning names no use). Not its own description: what a metric says it leaves
   out ("refund rows are not for revenue") is its definition, not a warning on it.
 
+- A ratio counting apart: a count of one key over a count of another (counted_apart).
+
 Each is a problem of the metric (interpret.check): published invalid, never valid. The
 phrase lists are small on purpose: a warning they miss is a metric not flagged, as
 before; one they read too widely needs a word of the metric's own besides.
@@ -20,7 +22,7 @@ before; one they read too widely needs a word of the metric's own besides.
 
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from core.analysis.outcomes import Operation
 
@@ -136,3 +138,32 @@ def mixed_operations(filtered: Iterable[str], found: list[Operation]) -> list[st
     of = {v: i for i, o in enumerate(found) for v in [*o.success, *o.failure]}
     named = [found[i].name or "?" for i in sorted({of[v] for v in filtered if v in of})]
     return named if len(named) > 1 else []
+
+
+_COUNTS = frozenset({"count", "count_distinct"})
+
+
+def counted_apart(
+    numerator: tuple[str, str | None],
+    denominator: tuple[str, str | None],
+    grain: list[str],
+    same_entity: Callable[[str, str], bool],
+) -> tuple[str, str] | None:
+    """What a ratio of two counts counts on each side, when not the same thing: a count of
+    one key over a count of another (devices by `id` over devices by `koid`) is no rate
+    of either (2026-10-22 N review, No 6). Each side is (aggregation, column). A row count
+    is the count of the table's key when that key is one column; two keys of one entity
+    (`same_entity`) count it alike. None: they count the same, or one is not a count."""
+    (n_agg, n_col), (d_agg, d_col) = numerator, denominator
+    if n_agg not in _COUNTS or d_agg not in _COUNTS:
+        return None
+
+    def key(aggregation: str, column: str | None) -> str:
+        if aggregation == "count" or column is None:
+            return grain[0] if len(grain) == 1 else "*"
+        return column
+
+    a, b = key(n_agg, n_col), key(d_agg, d_col)
+    if a == b or ("*" not in (a, b) and same_entity(a, b)):
+        return None
+    return a, b

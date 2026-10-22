@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from core.analysis.link_relationships import Relationship
 from core.analysis.metric_validity import (
+    counted_apart,
     forbidding,
     metric_words,
     mixed_operations,
@@ -480,6 +481,7 @@ def check(result: TableInterpretation, table: Table, profile: TableProfile) -> l
 MIXED_OPERATIONS = "서로 다른 동작의 결과를 한 지표에 섞음"
 UNEXPRESSED_CONDITION = "표현하지 못한 조건이 빠짐"
 FORBIDDEN_USE = "설명이 금지한 용도에 씀"
+COUNTED_APART = "분자와 분모가 다른 대상을 셈"
 
 
 def _meaning_problems(
@@ -504,6 +506,16 @@ def _meaning_problems(
         ]
         if mixed := mixed_operations(filtered, found):
             problems.append(f"{MIXED_OPERATIONS}: {name} ({', '.join(mixed)})")
+    if over is not None and over is not metric:
+        entity = [set(c.identifier_columns) for c in result.concepts]
+        apart = counted_apart(
+            (metric.aggregation, metric.target_column),
+            (over.aggregation, over.target_column),
+            result.grain_columns,
+            lambda a, b: any({a, b} <= ids for ids in entity),
+        )
+        if apart:
+            problems.append(f"{COUNTED_APART}: {apart[0]} / {apart[1]}")
     if metric.unexpressed_conditions:
         problems.append(f"{UNEXPRESSED_CONDITION}: {metric.unexpressed_conditions[0]}"[:300])
     read = {metric.target_column, metric.time_column, *(f.column for f in metric.filters)}

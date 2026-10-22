@@ -253,12 +253,11 @@ def test_a_metric_needing_a_comparison_of_two_columns_is_not_published_valid():
         },
     )
     status = {m.name: m.status for m in snapshot.metrics}
-    assert status == {
-        "newest_patch_devices": "invalid",
-        "orders": "valid",
-        "orders_2": "valid",
-        "devices": "valid",
-    }
+    # The three valid ones compute alike (a count of every row): one, the others' labels
+    # its synonyms (namesakes.py); the invalid one keeps its own words and its problem.
+    assert status == {"newest_patch_devices": "invalid", "orders": "valid"}
+    [orders] = [m for m in snapshot.metrics if m.name == "orders"]
+    assert {"orders", "단말 수"} <= set(orders.synonyms)
 
 
 def test_a_use_the_description_forbids_makes_the_metric_invalid():

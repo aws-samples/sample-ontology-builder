@@ -268,7 +268,13 @@ def test_a_label_the_model_gave_that_names_nothing_is_never_written_and_the_run_
         ],
         metrics=[
             Metric(name="pay_count", label=long_name, description="", aggregation="count"),
-            Metric(name="pay_sum", label="결제액", description="합", aggregation="count"),
+            Metric(
+                name="pay_sum",
+                label="결제액",
+                description="합",
+                aggregation="sum",
+                target_column="amt",
+            ),
         ],
     )
     result = InterpretationResult(
