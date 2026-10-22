@@ -8,6 +8,7 @@ import re
 import time
 import traceback
 from collections.abc import Callable, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any, Self
@@ -49,7 +50,7 @@ from core.query.execution_policy import policy
 from core.query.execution_trace import span
 from core.query.grounding import check as grounding_check
 from core.query.intent import IntentError
-from core.query.metric_choice import metric_asked, metric_choice
+from core.query.metric_choice import metric_asked, metric_choice, namesake_choice
 from core.query.notes import Note, note, plain, texts
 from core.query.part_unmet import unmet_note, without_figures
 from core.query.path import (
@@ -906,6 +907,12 @@ def _what_it_asks(
     if asking is None:
         # Of the metrics one word names apart, the one the question means (metric_choice).
         spec, asking = metric_choice(snapshot, spec, question)
+    if asking is None and not _COMPARING.get():
+        # The spec's metric beside others of its table the question names too: the one a
+        # decided pair or a term picks, else asked, its readings compared before asking
+        # (namesake_choice, _options_agree). Not within a reading's own run: it reads
+        # the metric its reading names.
+        spec, asking, _ = namesake_choice(snapshot, spec, question)
     if asking is None:
         # A document's definition of its word, undecided against the data's (definition_choice).
         asking = definition_choice(snapshot, spec, question)
@@ -1785,6 +1792,9 @@ def _columns_read(
 
 # The options of a model's own question back measured against each other, at most.
 AGREE_OPTIONS = 3
+# Set while one reading of a question back is run (_options_agree): that run reads the
+# metric the reading names, and asks no namesake choice of it again.
+_COMPARING: ContextVar[bool] = ContextVar("comparing_readings", default=False)
 
 
 def _edited(snapshot: KnowledgeSnapshot, spec: QuerySpec, option: Option) -> QuerySpec | None:
@@ -1862,11 +1872,15 @@ def _options_agree(
     found: list[Answer] = []
     outcome = "agree"
     for edit in edits:
-        got = answer(
-            question, snapshot,
-            **{**options, "engine": ReplayEngine(edit), "later": (), "check": False,
-               "agree": False},
-        )  # fmt: skip
+        comparing = _COMPARING.set(True)
+        try:
+            got = answer(
+                question, snapshot,
+                **{**options, "engine": ReplayEngine(edit), "later": (), "check": False,
+                   "agree": False},
+            )  # fmt: skip
+        finally:
+            _COMPARING.reset(comparing)
         if got.status != "answered":
             outcome = "unanswered"
             break
