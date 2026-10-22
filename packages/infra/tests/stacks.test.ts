@@ -385,6 +385,8 @@ describe('app', () => {
       EphemeralStorage: { Size: 4096 },
     });
     expect(id).not.toBe(workerId);
+    // A large source's publish writes its version beside 1.6 GB of what it read.
+    expect(worker.Properties.MemorySize).toBe(4096);
     expect(json.Properties.Role).toEqual(worker.Properties.Role);
     expect(json.Properties.LoggingConfig.LogGroup).not.toEqual(
       worker.Properties.LoggingConfig.LogGroup,

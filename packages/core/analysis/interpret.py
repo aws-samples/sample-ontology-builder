@@ -513,6 +513,8 @@ def _meaning_problems(
             (over.aggregation, over.target_column),
             result.grain_columns,
             lambda a, b: any({a, b} <= ids for ids in entity),
+            metric.filters,
+            over.filters,
         )
         if apart:
             problems.append(f"{COUNTED_APART}: {apart[0]} / {apart[1]}")

@@ -1450,7 +1450,21 @@ def _handle(event: dict[str, Any], context: Any) -> dict[str, Any]:
     except Exception:
         log.exception("action failed", extra=said | {"ms": _since(started), "outcome": "raised"})
         raise
-    log.info("action", extra=said | {"ms": _since(started), "outcome": "done"})
+    finally:
+        # What this job left is not the next one's to start from: a warm container ran a
+        # publish's four rounds from 1617 to 2047 of 2048 MB, the last one thrashing past
+        # its 15 minutes inside the version's write (2026-10-22, v80).
+        process_memory.release()
+    log.info(
+        "action",
+        extra=said
+        | {
+            "ms": _since(started),
+            "outcome": "done",
+            "peak_mb": process_memory.peak_mb(),
+            "resident_mb": process_memory.resident_mb(),
+        },
+    )
     return done
 
 

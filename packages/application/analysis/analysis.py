@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
+from application import process_memory
 from application.analysis import table_inputs
 from application.analysis.analysis_store import (
     AnalysisRepository,
@@ -186,6 +187,8 @@ ANSWERS_SAMPLED = 500
 # source takes about 30 s of it locally since its quadratic parts went (2026-10-21: over
 # 12 minutes before, past the worker's 15).
 FINAL_RESERVE_S = 300.0
+# The share of the function's memory past which a round does not begin the final work.
+FINAL_MEMORY_SHARE = 0.7
 
 
 class ProfilesRefused(Exception):
@@ -912,6 +915,19 @@ class Pipeline:
             # measurement kept, and the next one comes back to it from its reads. The last
             # round measures nothing new and comes here first.
             if not measures.last and remaining_s() < FINAL_RESERVE_S:
+                raise RoundPaused
+            # The version's write builds its graphs beside everything read so far: started
+            # near the function's memory, it thrashes past the invocation's end without a
+            # word (2026-10-22, v80: 2047 of 2048 MB, 7 minutes in its graph modules). What
+            # the measurements left unreachable is freed first; still past
+            # FINAL_MEMORY_SHARE, the round stops here and the next does it from its reads.
+            process_memory.release()
+            memory = {
+                "resident_mb": process_memory.resident_mb(),
+                "share": round(process_memory.share_used(), 2),
+            }
+            log.info("publish.memory %s", json.dumps({"run": run.id, **memory}))
+            if not measures.last and memory["share"] >= FINAL_MEMORY_SHARE:
                 raise RoundPaused
             final = time.monotonic()
             unverified = unverified_counts(snapshot, {t.id for t in effective.tables})
