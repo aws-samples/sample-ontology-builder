@@ -25,7 +25,9 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, str]:
         headers={"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"},
     )
     try:
-        with urlopen(request, timeout=50) as response:
+        # Within what the caller gives it (lambda_translator), else the old 50 s: a
+        # translation failing fast passes the question on to the next path.
+        with urlopen(request, timeout=float(event.get("timeout_s") or 50)) as response:
             reformulation = response.read().decode()
             # Beside the SQL, the head that maps its columns to the SPARQL's variables (read
             # by nothing yet: measured first, 2026-10-05).

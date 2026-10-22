@@ -654,7 +654,9 @@ def execute(
             query_factory=control.factory(runner.query_factory),
             scoped_query=control.scoped(runner.scoped_query),
             model_client=control.client(runner.model_client),
+            # Parts answered here, PARTS_AT_ONCE at a time as the worker runs them.
             start_part=None,
+            parts_together=True,
         )
         if run.model_id not in private.choices or run.candidate_model_id not in private.choices:
             raise ValueError("평가에 선택한 모델이 더 이상 허용되지 않습니다.")

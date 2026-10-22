@@ -529,3 +529,47 @@ def test_a_default_filters_customer_decides_no_service():
         ),
     )
     assert resolved_by_value(regions, "라이선스 수", by_region, None) is not None
+
+
+def test_a_question_its_spec_splits_probes_nothing_its_parts_do():
+    """N-review fix 8: a spec splitting the question (its parts) and asking which service
+    measured the value in every option first (about 14 s on case 30), and dropped it with
+    the split. Split first: no probe in the whole; each part probes for itself."""
+    from datetime import date
+
+    from test_query import FakeModel
+
+    from core.analysis.athena import QueryResult
+    from core.query.answer import answer
+    from core.query.spec import Clarification, Option
+
+    snapshot, _, _ = _two_services()
+    splits = QuerySpec(
+        answerable=False,
+        parts=["'dev-0042' 단말 상태 수", "'dev-0042' 단말 등록일"],
+        filters=[Condition(table="kc.devices", column="device_id", op="=", value="dev-0042")],
+        clarify=Clarification(
+            kind="choice", term="단말", question="어느 서비스?",
+            options=[
+                Option(label="KC", refers=[TermRef(table="kc.devices")]),
+                Option(label="KME", refers=[TermRef(table="kme.devices")]),
+            ],
+        ),
+    )  # fmt: skip
+    probed: list[str] = []
+
+    def run(table, sql, *_):
+        probed.append(sql)
+        return QueryResult(["held"], [["1"]] if table == "kme.devices" else [], 0)
+
+    result = answer(
+        "'dev-0042' 단말 상태 수와 등록일",
+        snapshot,
+        client=FakeModel(splits.model_dump(mode="json")),
+        model_id="m",
+        run_sql=run,
+        today=date(2026, 10, 22),
+        split=True,
+    )
+    assert result.status == "split" and len(result.parts) == 2
+    assert probed == []
