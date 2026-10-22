@@ -194,8 +194,12 @@ def bare_recent(spec: QuerySpec, question: str | None) -> tuple[QuerySpec, list[
 # plan/periods.py) holding the month's last day; "그 전주", the week before it (L review
 # 2026-10-22, fix 7; No 25: read as the last 7 days).
 _MONTH_LAST_WEEK = re.compile(
-    r"(?:(\d{4})\s*년\s*(?:의\s*)?)?(\d{1,2})\s*월\s*(?:의\s*)?마지막\s*주"
+    r"(?:(?:(\d{4})\s*년|(재작년|작년|지난\s*해|전년|올해|금년|이번\s*해))\s*(?:의\s*)?)?"
+    r"(\d{1,2})\s*월\s*(?:의\s*)?마지막\s*주"
 )
+# A year said relative to today's, before the month (4dbaad930 review F3: "작년 9월
+# 마지막 주" was read in this year): how many years back.
+_YEARS_BACK = {"재작년": 2, "작년": 1, "지난해": 1, "전년": 1, "올해": 0, "금년": 0, "이번해": 0}
 _WEEK_BEFORE = re.compile(r"(?:그\s*)?전\s*주|그\s*앞\s*주|지난\s*주")
 
 
@@ -210,13 +214,15 @@ def month_last_weeks(question: str | None, today: date) -> list[Note]:
     from core.query.plan.periods import monday, month_end
 
     found = _MONTH_LAST_WEEK.search(question or "")
-    if found is None or not 1 <= int(found.group(2)) <= 12:
+    if found is None or not 1 <= int(found.group(3)) <= 12:
         return []
-    month = int(found.group(2))
+    month = int(found.group(3))
     if found.group(1):
         # A year the question states is its own, never moved to today's (review
         # 2c55ed332 F6: "2025년 9월 마지막 주" read as 2026's).
         year = int(found.group(1))
+    elif found.group(2):
+        year = today.year - _YEARS_BACK[re.sub(r"\s", "", found.group(2))]
     else:
         year = today.year
         while monday(month_end(date(year, month, 1))) > today:
@@ -234,7 +240,10 @@ def month_last_weeks(question: str | None, today: date) -> list[Note]:
 
 
 def month_last_week(
-    spec: QuerySpec, question: str | None, today: date
+    spec: QuerySpec,
+    question: str | None,
+    today: date,
+    snapshot: KnowledgeSnapshot | None = None,
 ) -> tuple[QuerySpec, list[Note]]:
     """`spec` with its period the week month_last_weeks finds, and its notes; as it was
     otherwise. A measure's own range of days (the model's weeks written as its filters,
@@ -242,13 +251,16 @@ def month_last_week(
     always 0) moves with it: the latest range's measures read the period, the one
     before's the week before it (period_shift previous). Ranges that map onto no such
     pair (more than two, two without the week before said, two beside a time breakdown)
-    keep the spec as it was: the period is never laid over them."""
+    keep the spec as it was: the period is never laid over them. Only ranges on a column
+    the period is read on move (_period_columns); a condition on any other date column
+    is the person's own and stays (4dbaad930 review F2: a signup-date bound was
+    dropped)."""
     said = month_last_weeks(question, today) if spec.answerable else []
     if not said:
         return spec, []
     start = date.fromisoformat(str(said[0].params["start"]))
     end = date.fromisoformat(str(said[0].params["end"]))
-    measures = _ranges_moved(spec, start, before=len(said) > 1)
+    measures = _ranges_moved(spec, start, _period_columns(spec, snapshot), before=len(said) > 1)
     if measures is None:
         return spec, []
     column = (spec.period or spec.period_relative or Period(start=start, end=end)).column
@@ -301,12 +313,50 @@ def _near(c: Condition, start: date) -> bool:
     return first is not None and abs((first - start).days) <= WEEK_NEAR
 
 
-def _ranges_moved(spec: QuerySpec, start: date, *, before: bool) -> list[Measure] | None:
+def _period_columns(spec: QuerySpec, snapshot: KnowledgeSnapshot | None) -> set[tuple[str, str]]:
+    """The (table, column) pairs the spec's period is read on: the column it names, else
+    each measure's metric's time column; with the date partition keys of those tables
+    (the period prunes them). Without the knowledge, only a column the period names."""
+    named = spec.period or spec.period_relative
+    on = named.column if named is not None else None
+    found: set[tuple[str, str]] = {(on.table, on.column)} if on is not None else set()
+    if snapshot is None:
+        return found
+    metrics = {m.id: m for m in snapshot.metrics}
+    tables = {t.id: t for t in snapshot.tables}
+    if on is None:
+        for m in spec.measures:
+            metric = metrics.get(m.metric or "")
+            if metric is not None and metric.time_column:
+                found.add((metric.table, metric.time_column))
+    for table_id in (
+        {t for t, _ in found}
+        | {metrics[m.metric].table for m in spec.measures if m.metric in metrics}
+        | {m.table for m in spec.measures if m.table}
+    ):
+        table = tables.get(table_id or "")
+        if table is None:
+            continue
+        keys = set(table.temporal_partition_keys) | {
+            c.name for c in table.columns if c.partition_key and c.role == "time"
+        }
+        found |= {(table.id, k) for k in keys}
+    return found
+
+
+def _ranges_moved(
+    spec: QuerySpec, start: date, columns: set[tuple[str, str]], *, before: bool
+) -> list[Measure] | None:
     """The spec's measures with their own day ranges near the week found (`start`, its
-    Monday) taken off, the latest range's read on the period and the one before's on the
-    week before it; None when they map onto no such pair (month_last_week)."""
+    Monday) on a column the period is read on (`columns`) taken off, the latest range's
+    read on the period and the one before's on the week before it; None when they map
+    onto no such pair (month_last_week)."""
     ranged = {
-        i: [c for c in m.filters if _is_range(c) and _near(c, start)]
+        i: [
+            c
+            for c in m.filters
+            if _is_range(c) and _near(c, start) and (c.table, c.column) in columns
+        ]
         for i, m in enumerate(spec.measures)
     }
     ranged = {i: cs for i, cs in ranged.items() if cs}
@@ -341,7 +391,7 @@ def resolved(
     """The spec with its relative period as the days it is, and the note saying them. A
     period said from a stated day (정의 표 period.from_day) is found from that day, the
     question's words naming it (`question`) as a stated period's are."""
-    spec, weeks = month_last_week(spec, question, today)
+    spec, weeks = month_last_week(spec, question, today, snapshot)
     if weeks:
         return spec, weeks
     spec, recent = bare_recent(spec, question)

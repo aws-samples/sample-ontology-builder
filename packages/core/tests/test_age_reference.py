@@ -139,3 +139,26 @@ def test_the_answer_runs_the_bound_on_the_period_s_last_day_and_says_it():
 
 
 _ = Filter  # the metric's filters type, kept for the fixture's shape
+
+
+def test_a_date_the_question_states_is_never_moved():
+    """4dbaad930 review F1: a contract date the question wrote moved with the tenure
+    bound beside it (2023-06-01 to 2023-01-01, one row to none)."""
+    asked = "가입 3년 이상 회원의 2025년 방문 중 가입일이 2023-06-01 이전인 수"
+    for written in ("2023-06-01", "2023-06-01 00:00:00"):
+        stated = spec(written, op="<", col="joined")
+        assert age_reference(KNOWN, stated, asked, TODAY) == (stated, []), written
+    in_words = spec("2023-06-01", op="<", col="joined")
+    question = "가입 3년 이상 회원의 2025년 방문 중 2023년 6월 1일 전 가입자 수"
+    assert age_reference(KNOWN, in_words, question, TODAY) == (in_words, [])
+    # Beside it, the bound the model derived from "3년 이상" still moves.
+    both = spec("2023-10-23", col="joined").model_copy(
+        update={
+            "filters": [
+                Condition(table="h.people", column="joined", op="<=", value="2023-10-23"),
+                Condition(table="h.people", column="born", op="<", value="2023-06-01"),
+            ]
+        }
+    )
+    moved, _ = age_reference(KNOWN, both, asked, TODAY)
+    assert [c.value for c in moved.filters] == ["2022-12-31", "2023-06-01"]
