@@ -34,9 +34,10 @@ PLAIN = snapshot(
 # question it is for, N=3 on it and nine others with their gold, N=5 on the fixture);
 # all three with the calendar reference day (2026-10-11, prompt-ab; intent's final schema
 # measured N=3 on the fixture); intent's with an ask-back option saying the words it leaves
-# unread (2026-10-22, prompt-ab N=3 on the fixture).
+# unread (2026-10-22, prompt-ab N=3 on the fixture); intent's with words saying who asks
+# setting no condition (2026-10-22, prompt-ab N=3 on the fixture: asked 3 -> 0).
 BEFORE = {
-    intent: "e54e2a645627dc779f85a9c84e8c13dfb689c9bbe648e2ac7b09fe2aa05bf82d",
+    intent: "ecc047b07a08d044736ec3ef66e1fba136a53cba6945ebc877815d8efbd35b6a",
     sparql: "03c9b6bc5bf2ba64030de006fad3246e7fbc58632ab8446d9600769d2da1812d",
     direct: "a3576db042f6a9950896dc03e23f18366d09ee4c4e1ccb2b557e1f1c69d713ed",
 }

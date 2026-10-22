@@ -113,14 +113,15 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
     # set rule, the lifecycle rule (STICKY), the time breakdown asked only when the
     # question asks one, a population picked first, the top percents of subjects, and
     # the question's calendar reference day instead of the data clock, an ask-back
-    # option saying the words it leaves unread, each measured by prompt-ab).
+    # option saying the words it leaves unread, words saying who asks setting no condition,
+    # each measured by prompt-ab).
     # Every rule written (SYSTEM_ALL); knowledge showing no dynamics and no code set is
     # sent it without those two (test_prompt_rules_shown).
     assert COVERED in sparql.SYSTEM and COVERED not in intent.SYSTEM
     assert "Write the period the question asks" in intent.SYSTEM
     assert (
         hashlib.sha256(intent.SYSTEM_ALL.encode()).hexdigest()
-        == "3af6ae5120c2f60121e30c12b98d91dc3f99aa2933949e90f040577f28779e32"
+        == "45a56487001884798894b811ff763d3a364a76531079e473a7f9d403ed88b1cd"
     )
 
 
@@ -226,3 +227,10 @@ def test_the_sparql_writer_alone_is_told_a_repeated_thing_is_counted_by_its_id()
 
     assert sparql.COUNTED in sparql.SYSTEM and "COUNT(?row)" in sparql.SYSTEM
     assert "rows repeat" not in direct.SYSTEM
+
+
+def test_words_saying_who_asks_set_no_condition_and_are_not_asked_back():
+    """L review fix 5 (case 35): "(관리자 계정 기준)" was asked back as a term. Who asks is
+    the session's to say; the rule says such words set no row condition."""
+    assert "Words saying who is asking or as whom" in intent.SYSTEM
+    assert "never asked\n  back" in intent.SYSTEM
