@@ -555,17 +555,28 @@ def scoped_candidates(
                 if code in groups[key]:
                     duplicated.add(key)
                 groups[key][code] = at
-    if whole_scopes(dictionary):
-        # A scope that splits the entities into no lists of a code column: none of its
-        # groups of that column is one.
-        sizes: dict[tuple[tuple[int, ...], int], list[int]] = defaultdict(list)
-        for key, group in groups.items():
-            sizes[(key[0], key[2])].append(len(group))
-        repeated = {(scope, c_index) for scope, _, c_index in duplicated}
-        unsplit = {
-            pair for pair, counts in sizes.items() if not split_into_lists(counts, pair in repeated)
-        }
-        duplicated |= {key for key in groups if (key[0], key[2]) in unsplit}
+    # A scope under which a code column is a key in few of its groups is no column of
+    # groups of that code, as group_of reads it (GROUPED_SHARE of those of two rows or
+    # more): the code is an attribute of the rows, unique among a few of them (a region
+    # among the users of one rare service). One of a table of entities (whole_scopes)
+    # must split all of it into lists. Either way none of its groups of that column is
+    # one.
+    sizes: dict[tuple[tuple[int, ...], int], list[int]] = defaultdict(list)
+    several: dict[tuple[tuple[int, ...], int], list[bool]] = defaultdict(list)
+    for key, group in groups.items():
+        pair = (key[0], key[2])
+        sizes[pair].append(len(group))
+        if len(group) >= 2 or key in duplicated:
+            several[pair].append(key not in duplicated)
+    repeated = {(scope, c_index) for scope, _, c_index in duplicated}
+    whole = whole_scopes(dictionary)
+    unsplit = {
+        pair
+        for pair, counts in sizes.items()
+        if (whole and not split_into_lists(counts, pair in repeated))
+        or (several[pair] and sum(several[pair]) < GROUPED_SHARE * len(several[pair]))
+    }
+    duplicated |= {key for key in groups if (key[0], key[2]) in unsplit}
     held_by = held or {}
 
     def tie_break(child: Column, key: GroupKey) -> tuple[int, tuple[str, ...], int]:

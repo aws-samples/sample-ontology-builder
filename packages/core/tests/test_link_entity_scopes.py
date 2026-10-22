@@ -20,12 +20,14 @@ import linkbench
 from test_link_uuid_records import uuid
 
 from core.analysis import link
+from core.analysis.link_columns import candidate_columns
 from core.analysis.link_dictionaries import (
     is_dictionary,
     keyed_by_identifiers,
     split_into_lists,
     whole_scopes,
 )
+from core.analysis.link_keys import element_position
 from core.analysis.link_relationships import Condition, Pair
 
 GROUPS = {"COLOR": ("RD", "GN", "BL", "BK", "WH"), "SIZE": ("SM", "MD", "LG", "XL", "WH")}
@@ -126,3 +128,87 @@ def test_a_scope_of_one_row_per_value_splits_entities_into_no_lists():
     assert not split_into_lists([5, 5, 4], repeated=True)
     assert not split_into_lists([1, 1, 1, 2], repeated=False)
     assert not split_into_lists([], repeated=False)
+
+
+def plain_joins(db: duckdb.DuckDBPyConnection) -> set[tuple[str, str, str, str]]:
+    result = link.discover(linkbench.profiles(db), {}, linkbench.querier(db))
+    return {
+        (r.child_table, r.pairs[0].child, r.parent_table, r.pairs[0].parent)
+        for r in result.relationships
+        if r.status == "join" and len(r.pairs) == 1 and not r.parent_conditions
+    }
+
+
+def arrays(db: duckdb.DuckDBPyConnection, position: str) -> None:
+    """Flattened arrays numbering their elements from 0, one of them of one parent's 3
+    elements: its positions, unique, are every other array's."""
+    for name, parents, size in (("managed", 1, 3), ("uploads", 400, 3), ("tags", 300, 2)):
+        db.execute(
+            f"CREATE TABLE tpch.{name} AS SELECT 'r{name}' || (p * 10 + i) AS _record_id, "
+            f"'p{name}' || p AS _parent_id, i AS {position}, 'v' || ((p + i) % 7) AS value "
+            f"FROM range(1, {parents + 1}) a(p), range(0, {size}) b(i)"
+        )
+
+
+def test_two_element_positions_are_never_joined_plainly():
+    # v81 (2026-10-22): 46 arrays' _index joined to that of an array of one parent.
+    # The importer's position, or the source's own of an element, alike.
+    for position in ("_index", "itemIndex"):
+        db = duckdb.connect()
+        db.execute("CREATE SCHEMA tpch")
+        arrays(db, position)
+        assert not [j for j in plain_joins(db) if j[1] == j[3] == position], position
+
+
+def test_a_column_numbered_as_a_position_outside_an_array_is_judged_as_any():
+    # A pick's slot, of the slots numbered 0..2: a reference, named and numbered alike.
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA tpch")
+    db.execute(
+        "CREATE TABLE tpch.slots AS SELECT i AS slot_idx, 'slot ' || i AS label "
+        "FROM range(0, 3) t(i)"
+    )
+    db.execute(
+        "CREATE TABLE tpch.picks AS SELECT p AS pick_id, p % 3 AS slot_idx FROM range(1, 2001) t(p)"
+    )
+    assert ("tpch.picks", "slot_idx", "tpch.slots", "slot_idx") in plain_joins(db)
+
+
+def test_element_position_reads_a_position_s_name_and_its_numbers():
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA tpch")
+    db.execute(
+        "CREATE TABLE tpch.t AS SELECT 'p' || (i % 40) AS _parent_id, i % 5 AS itemIndex, "
+        "1 + i % 5 AS ordinal, 100 + i % 5 AS pos, i % 5 AS battery_level, i AS _index "
+        "FROM range(0, 200) t(i)"
+    )
+    [table] = linkbench.profiles(db)
+    columns = {c.name: c for c in candidate_columns([table])}
+    inside = frozenset({"tpch.t"})
+    assert element_position(columns["itemIndex"], inside)
+    assert element_position(columns["ordinal"], inside)
+    assert element_position(columns["_index"]) and not element_position(columns["ordinal"])
+    # Counted from 100, or named for something else, it is no position.
+    assert not element_position(columns["pos"], inside)
+    assert not element_position(columns["battery_level"], inside)
+
+
+def test_a_code_unique_among_a_few_groups_only_is_no_code_of_one():
+    # Each user's state per service and region (no identifiers of its own): the common
+    # services list a region per user, many times over; one rare service, two users, one
+    # region each. Its regions are no code list of that service.
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA tpch")
+    regions = "ARRAY['EU', 'US', 'KR', 'JP']"
+    db.execute(
+        "CREATE TABLE tpch.user_states AS SELECT s AS service, "
+        f"{regions}[1 + (u % 4)] AS region, CASE WHEN u % 3 = 0 THEN 'Blocked' ELSE 'Active' "
+        "END AS state FROM (VALUES ('SVC_A'), ('SVC_B'), ('SVC_C'), ('SVC_D')) v(s), "
+        "range(1, 41) t(u) UNION ALL SELECT 'SVC_RARE', 'EU', 'Active' UNION ALL "
+        "SELECT 'SVC_RARE', 'US', 'Active'"
+    )
+    db.execute(
+        "CREATE TABLE tpch.user_region AS SELECT u AS user_no, "
+        "CASE WHEN u % 2 = 0 THEN 'EU' ELSE 'US' END AS value FROM range(1, 3001) t(u)"
+    )
+    assert scoped(db) == []

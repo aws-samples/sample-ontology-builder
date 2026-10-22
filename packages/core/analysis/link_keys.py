@@ -8,6 +8,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 
 from core.analysis.link_columns import Column
+from core.sources.json_files import POSITION
 
 
 def _singular(name: str) -> str:
@@ -202,6 +203,29 @@ def _dense(column: Column) -> bool:
         return False
     span = max(numbers) - min(numbers) + 1
     return max(column.distinct, len(numbers)) >= DENSE_SHARE * span
+
+
+# A name for an element's place in its list (idx, position, ordinal, itemIndex).
+_POSITION_NAME = re.compile(r"(?:^|_)(?:index|idx|position|pos|ordinal)$")
+
+
+def element_position(column: Column, arrays: frozenset[str] = frozenset()) -> bool:
+    """A column that only numbers an element's place in its list: the JSON importer's
+    (json_files.POSITION, 0 based), or, in a table of an array's elements (`arrays`:
+    the tables holding their parent's key, json_files.PARENT_ID), the source's own
+    position of it, named so (_POSITION_NAME) and counted from 0 or 1 over its range
+    (_dense). Two of them hold one another's values whatever lists they number: no
+    reference. Elsewhere a column so named and numbered may be one (a pick's slot_idx
+    of the slots numbered so), and is judged as any."""
+    if column.name == POSITION:
+        return True
+    if column.table_id not in arrays:
+        return False
+    name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", column.name).lower()
+    if not _POSITION_NAME.search(name) or not _numeric(column) or not _dense(column):
+        return False
+    numbers = [int(v.value) for v in column.profile.values if _INTEGER_TEXT.match(v.value)]
+    return min(numbers) in (0, 1)
 
 
 def _integer(column: Column) -> bool:
