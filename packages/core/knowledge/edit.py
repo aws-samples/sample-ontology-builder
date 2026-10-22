@@ -444,6 +444,19 @@ def check_denominator(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> N
         raise EditError("분모 지표는 같은 테이블의 지표여야 합니다.")
     if denominator.divide_by is not None:
         raise EditError("분모 지표가 다시 비율일 수는 없습니다.")
+    from core.analysis.interpret import COUNTED_APART
+    from core.analysis.metric_validity import counted_apart
+
+    table = next((t for t in snapshot.tables if t.id == metric.table), None)
+    entity = [set(c.identifiers) for c in snapshot.concepts]
+    apart = counted_apart(
+        (metric.aggregation, metric.target_column),
+        (denominator.aggregation, denominator.target_column),
+        table.grain_columns if table is not None else [],
+        lambda a, b: any({f"{metric.table}.{a}", f"{metric.table}.{b}"} <= ids for ids in entity),
+    )
+    if apart:
+        raise EditError(f"{COUNTED_APART}: {apart[0]} / {apart[1]}")
 
 
 def check_metric(metric: MetricKnowledge, table: TableKnowledge) -> None:

@@ -1,23 +1,12 @@
 """Review 2026-10-22 findings on document definitions and the data's dates (docs/local/
 review-2026-10-22: F1, F2, F7, F16, F23, F25). Synthetic."""
 
+import importlib.util
 import sys
 from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_document_definitions import (
-    ACTIVE,
-    ACTIVE_DOC,
-    LINES,
-    PREFERRED,
-    PREFERRED_DOC,
-    cond,
-    held,
-    known,
-    metric,
-    with_held,
-)
 from test_query import FakeModel
 from test_query_semantics import column, snapshot, table
 
@@ -28,6 +17,19 @@ from core.knowledge.definition_structure import StructuredDefinition, compare
 from core.knowledge.document_definitions import DocumentDefinition, still_held
 from core.query.data_dates import checked
 from core.query.spec import Measure, QuerySpec, RelativePeriod
+
+# This folder's helpers by their file: the application's tests hold a module of the same
+# name, and a run collecting both imports whichever comes first under it.
+_spec = importlib.util.spec_from_file_location(
+    "core_test_document_definitions", Path(__file__).parent / "test_document_definitions.py"
+)
+assert _spec is not None and _spec.loader is not None
+_definitions = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_definitions)
+ACTIVE, ACTIVE_DOC, LINES = _definitions.ACTIVE, _definitions.ACTIVE_DOC, _definitions.LINES
+PREFERRED, PREFERRED_DOC = _definitions.PREFERRED, _definitions.PREFERRED_DOC
+cond, held, known = _definitions.cond, _definitions.held, _definitions.known
+metric, with_held = _definitions.metric, _definitions.with_held
 
 MEASURED = {"2024-01-01", "2025-09-21"}
 
