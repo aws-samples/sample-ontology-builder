@@ -138,6 +138,65 @@ def sent_back(seen: list[tuple[str, list[str]]]) -> str | None:
     return SENT_BACK.format(conditions=said)
 
 
+def _probed(
+    spec: QuerySpec, at: tuple[int | None, int], c: Condition, run: RunSpec
+) -> list[list[str | None]] | None:
+    """The distinct values of the condition's column over the answer's rows (the spec
+    without the condition, broken down by the column): their rows, None when not read."""
+    m, i = at
+    taken = _with(spec, (m, i), None)
+    probe = taken.model_copy(
+        update={
+            "measures": [Measure(table=c.table, aggregation="count", label="n")],
+            "dimensions": [Dimension(table=c.table, column=c.column, label="v")],
+            "top": None,
+            "offset": 0,
+            "compare": [],
+            "top_per_group": None,
+            "time_sense": "unstated",
+        }
+    )
+    if m is not None:
+        probe = probe.model_copy(update={"filters": [*probe.filters, *taken.measures[m].filters]})
+    return run(probe)
+
+
+def _held(rows: list[list[str | None]], term: str) -> tuple[list[str], list[str]]:
+    """The values holding `term` (whatever its case), and those of them holding it as a
+    word."""
+    values = sorted({str(r[0]) for r in rows if r and r[0] is not None})
+    held = [v for v in values if term in v.lower()]
+    return held, [v for v in held if is_word_of(term, v)]
+
+
+def fragment_values(spec: QuerySpec, run: RunSpec) -> tuple[QuerySpec, list[Note]]:
+    """`spec` with each like whose term is a word of none of the values holding it (a
+    fragment the writer cut out of a word, '%iabetes mellitus type 2%') read as those
+    values exactly, said: contained, as written, never a word it is not. As it was
+    otherwise (its values not read, or the term a word of some: match_check)."""
+    notes: list[Note] = []
+    for m, i, c in reversed(_likes(spec)):
+        term = contained_term(str(c.value))
+        assert term is not None
+        rows = _probed(spec, (m, i), c, run)
+        if rows is None or len(rows) > PROBE_MOST:
+            continue
+        held, words = _held(rows, term)
+        if not held or words:
+            continue
+        spec = _with(spec, (m, i), c.model_copy(update={"op": "in", "value": held}))
+        notes.append(
+            note(
+                "filter.matched_values",
+                column=c.column,
+                pattern=str(c.value),
+                n=str(len(held)),
+                values=_listed(held),
+            )
+        )
+    return spec, notes
+
+
 def match_check(
     spec: QuerySpec, run: RunSpec, seen: list[tuple[str, list[str]]] | None = None
 ) -> tuple[list[Note], Clarification | None]:
@@ -149,62 +208,39 @@ def match_check(
     for m, i, c in _likes(spec):
         term = contained_term(str(c.value))
         assert term is not None
-        probe = _with(spec, (m, i), None).model_copy(
-            update={
-                "measures": [Measure(table=c.table, aggregation="count", label="n")],
-                "dimensions": [Dimension(table=c.table, column=c.column, label="v")],
-                "top": None,
-                "offset": 0,
-                "compare": [],
-                "top_per_group": None,
-                "time_sense": "unstated",
-            }
-        )
-        if m is not None:
-            probe = probe.model_copy(
-                update={"filters": [*probe.filters, *_with(spec, (m, i), None).measures[m].filters]}
-            )
-        rows = run(probe)
+        rows = _probed(spec, (m, i), c, run)
         if rows is None or len(rows) > PROBE_MOST:
             continue
-        values = sorted({str(r[0]) for r in rows if r and r[0] is not None})
-        held = [v for v in values if term in v.lower()]
-        words = [v for v in held if is_word_of(term, v)]
+        held, words = _held(rows, term)
         inside = [v for v in held if v not in words]
         if not held:
             continue
         if seen is not None:
             seen.append((str(c.value), words or held))
-        if not inside:
+        if not inside or not words:
+            # One reading only (every value holds it as a word, or none: a fragment,
+            # fragment_values): said, never asked with fewer than two options.
             notes.append(
                 note(
                     "filter.matched_values",
                     column=c.column,
                     pattern=str(c.value),
-                    n=str(len(words)),
-                    values=_listed(words),
+                    n=str(len(words or held)),
+                    values=_listed(words or held),
                 )
             )
             continue
-        as_words = (
-            run(_with(spec, (m, i), c.model_copy(update={"op": "in", "value": words})))
-            if words
-            else [["0"]]
-        )
+        as_words = run(_with(spec, (m, i), c.model_copy(update={"op": "in", "value": words})))
         as_held = run(_with(spec, (m, i), c.model_copy(update={"op": "in", "value": held})))
         ref = TermRef(table=c.table, column=c.column)
+        # Two readings, each of values the other is not: words, and words with the
+        # values holding the term only inside a longer word.
         options = [
-            *(
-                [
-                    Option(
-                        label=f"'{term}'가 낱말로 든 값만 ({_figure(as_words)})",
-                        description=_listed(words),
-                        meaning=f"'{term}'가 낱말로 든 값: {_listed(words)}",
-                        refers=[ref.model_copy(update={"values": words})],
-                    )
-                ]
-                if words
-                else []
+            Option(
+                label=f"'{term}'가 낱말로 든 값만 ({_figure(as_words)})",
+                description=_listed(words),
+                meaning=f"'{term}'가 낱말로 든 값: {_listed(words)}",
+                refers=[ref.model_copy(update={"values": words})],
             ),
             Option(
                 label=f"다른 낱말 안에 든 값까지 ({_figure(as_held)}: {_listed(inside[:3])})",

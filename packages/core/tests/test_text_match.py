@@ -283,3 +283,89 @@ def test_an_option_s_count_is_said_group_by_group():
 
     assert _figure([["F", "3"], ["M", "3"]]) == "F 3, M 3"
     assert _figure([["7"]]) == "7"
+
+
+def _gendered():
+    from core.knowledge.model import JoinKnowledge
+
+    known = snapshot(
+        [
+            table(
+                "dw.conditions",
+                [
+                    column("patient", "string", "identifier"),
+                    column("description", "string", "attribute"),
+                ],
+            ),
+            table(
+                "dw.patients",
+                [column("id", "string", "identifier"), column("gender", "string", "code")],
+                key_columns=["id"],
+                key_verified=True,
+            ),
+        ]
+    ).model_copy(
+        update={
+            "joins": [
+                JoinKnowledge(
+                    id="j", child_table="dw.conditions", parent_table="dw.patients",
+                    pairs=[("patient", "id")], cardinality="N:1", inner_safe=True,
+                )
+            ]
+        }
+    )  # fmt: skip
+    rows = {
+        "dw.conditions": [
+            ("p1", "Diabetes mellitus type 2 (disorder)"),
+            ("p2", "Diabetes mellitus type 2 (disorder)"),
+            ("p3", "Neuropathy due to type 2 diabetes mellitus (disorder)"),
+        ],
+        "dw.patients": [("p1", "F"), ("p2", "M"), ("p3", "F")],
+    }
+    return known, loaded(known, rows)
+
+
+def test_a_fragment_cut_out_of_a_word_is_read_as_contained_never_asked():
+    """Live 2026-10-23: '%iabetes mellitus type 2%' (the first letter dropped to dodge
+    its case) held as a word nowhere: it was asked back with one option. A term a word
+    of none of the values holding it is read as those values, said."""
+    from core.query.spec import Dimension
+
+    known, db = _gendered()
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="dw.conditions", column="patient", aggregation="count_distinct",
+                    label="환자 수")
+        ],
+        dimensions=[Dimension(table="dw.patients", column="gender", label="성별")],
+        filters=[Condition(table="dw.conditions", column="description", op="like",
+                           value="%iabetes mellitus type 2%")],
+    )  # fmt: skip
+    model = FakeModel(spec.model_dump(mode="json"))
+    found = answer(
+        "2형 당뇨 환자의 성별 분포는?", known, client=model, model_id="m",
+        run_sql=lambda _t, sql, *c: QueryResult(
+            ["d0", "m0"], [[None if v is None else str(v) for v in r] for r in _ran(db, sql)], 0
+        ),
+        today=date(2026, 10, 23),
+    )  # fmt: skip
+    assert found.status == "answered" and sorted(found.rows) == [["F", "1"], ["M", "1"]]
+    [said] = [n for n in found.notes if n.code == "filter.matched_values"]
+    assert said.params["values"] == "Diabetes mellitus type 2 (disorder)"
+    assert len(model.calls) == 1  # one value: nothing to read again
+
+
+def test_no_question_back_is_asked_with_fewer_than_two_readings():
+    from core.query.matched_values import match_check
+
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.conditions", aggregation="count", label="n")],
+        filters=[Condition(table="dw.conditions", column="description", op="like",
+                           value="%iabetes%")],
+    )  # fmt: skip
+    rows = [["Diabetes mellitus type 2 (disorder)", "2"], ["Prediabetes (finding)", "1"]]
+    notes, asking = match_check(spec, lambda s: rows)
+    assert asking is None
+    assert [n.code for n in notes] == ["filter.matched_values"]

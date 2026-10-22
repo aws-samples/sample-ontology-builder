@@ -674,6 +674,13 @@ def _spec_path(
         from core.query.matched_values import chosen_values
 
         spec, picked_said = chosen_values(spec, chosen)
+        # A pattern the writer cut out of a word ('%iabetes mellitus type 2%') is read as
+        # contained, its matched values exactly (matched_values.fragment_values).
+        from core.query.matched_values import fragment_values
+
+        rows_of = _spec_rows(snapshot, question, today, reading.read, run_sql)
+        spec, fragment_said = fragment_values(spec, rows_of)
+        picked_said = [*picked_said, *fragment_said]
         undefaulted, spec = spec, with_default_filters(snapshot, spec, question)
         result.spec = spec
         # One the question (or the spec's breakdown) lifted is said, never silent.
@@ -848,9 +855,7 @@ def _spec_path(
         from core.query.matched_values import match_check
 
         seen: list[tuple[str, list[str]]] = []
-        matched, asking = match_check(
-            spec, _spec_rows(snapshot, question, today, reading.read, run_sql), seen
-        )
+        matched, asking = match_check(spec, rows_of, seen)
         from core.query.matched_values import sent_back
 
         if asking is None and not attempt and (values := sent_back(seen)):
@@ -915,10 +920,19 @@ def _spec_rows(
     run_sql: Callable[..., QueryResult],
 ) -> Callable[[QuerySpec], list[list[str | None]] | None]:
     """A spec compiled and run as the answer's is, the person's rules applied: its rows
-    as the answer shows them; None when it is not compiled or not run."""
+    as the answer shows them; None when it is not compiled or not run. A spec read once
+    is not read again (the probe before the compile and the check after it)."""
     from core.query.row_policy import certified_sql
 
+    read_before: dict[str, list[list[str | None]] | None] = {}
+
     def run(spec: QuerySpec) -> list[list[str | None]] | None:
+        key = spec.model_dump_json()
+        if key not in read_before:
+            read_before[key] = read_spec(spec)
+        return read_before[key]
+
+    def read_spec(spec: QuerySpec) -> list[list[str | None]] | None:
         read = sense_read if spec.time_sense != "unstated" else ()
         try:
             ready = _compiled(snapshot, spec, question, today, sense_read=read).ready
