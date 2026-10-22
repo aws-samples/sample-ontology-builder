@@ -132,6 +132,68 @@ def _scope(snapshot: KnowledgeSnapshot, concept: str, table: str, columns: list[
     )
 
 
+def joined_attribute_scopes(
+    snapshot: KnowledgeSnapshot, concept: str, bindings: list[ConceptBinding]
+) -> dict[str, str]:
+    """One scope for the stated references of an attribute concept that a verified join
+    pairs column to column (a unit's model and an advisory's id_model, two
+    parts of the composite join between them): binding key -> the scope they share, the
+    least of their own. Only for a concept no table is the identity of (a model code:
+    nobody's issued instance list, so no issuer's scope is merged, and independent
+    identities stay apart), single-column stated references (no join of their own, no
+    scope a person granted), and a join measured as an inherited reference is (same
+    source, parent unique, 0 < coverage <= 1, keys of one IRI type): the join's raw
+    equality over its tuple says the two columns hold one value domain, not their names
+    or a sample. Empty when nothing is joined."""
+    if any(b.identity for b in bindings):
+        return {}
+    tables = {t.id: t for t in snapshot.tables}
+    stated: dict[tuple[str, str], str] = {}
+    for b in bindings:
+        key = binding_key(concept, b.table, b.columns)
+        if len(b.columns) == 1 and b.join is None and key not in snapshot.identity_scopes:
+            stated[(b.table, b.columns[0])] = key
+    root = {key: key for key in stated.values()}
+
+    def find(key: str) -> str:
+        while root[key] != key:
+            root[key] = root[root[key]]
+            key = root[key]
+        return key
+
+    for join in snapshot.joins:
+        child, parent = tables.get(join.child_table), tables.get(join.parent_table)
+        if (
+            child is None
+            or parent is None
+            or join.parent_conditions
+            or child.source_id != parent.source_id
+            or not child.source_id
+            or join.parent_unique is not True
+            or join.coverage is None
+            or not 0 < join.coverage <= 1
+        ):
+            continue
+        child_types = {c.name: _key_type(c.type) for c in child.columns}
+        parent_types = {c.name: _key_type(c.type) for c in parent.columns}
+        for child_column, parent_column in join.pairs:
+            a = stated.get((join.child_table, child_column))
+            b = stated.get((join.parent_table, parent_column))
+            kind = child_types.get(child_column)
+            if a and b and kind and kind == parent_types.get(parent_column):
+                root[find(a)] = find(b)
+    groups: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for place, key in stated.items():
+        groups[find(key)].append(place)
+    shared: dict[str, str] = {}
+    for places in groups.values():
+        if len(places) < 2:
+            continue
+        least = min(_scope(snapshot, concept, table, [column]) for table, column in places)
+        shared.update((binding_key(concept, table, [column]), least) for table, column in places)
+    return shared
+
+
 def derive_concepts(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
     tables = {t.id: t for t in snapshot.tables}
     concepts = {c.name: c for c in snapshot.concepts}
@@ -268,6 +330,7 @@ def derive_concepts(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
         sizes = Counter(len(b.columns) for b in mine if b.identity)
         key_size = min(sizes, key=lambda n: (-sizes[n], n)) if sizes else 1
         problems = list(reference_problems[name])
+        joined = joined_attribute_scopes(snapshot, name, mine) if scoped else {}
         aligned = []
         for binding in mine:
             fits = binding.aligned and (scoped or len(binding.columns) == key_size)
@@ -277,6 +340,7 @@ def derive_concepts(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
                 scope = (
                     snapshot.identity_scopes.get(key)
                     or reference_scopes.get(key)
+                    or joined.get(key)
                     or _scope(snapshot, name, binding.table, binding.columns)
                 )
             aligned.append(binding.model_copy(update={"aligned": fits, "identity_scope": scope}))
