@@ -1802,45 +1802,65 @@ _COMPARING: ContextVar[bool] = ContextVar("comparing_readings", default=False)
 
 
 def _edited(snapshot: KnowledgeSnapshot, spec: QuerySpec, option: Option) -> QuerySpec | None:
-    """The spec read as the option says, by an edit of it alone (no model): another
-    metric (one valid metric id its meaning names), another member or twin of a table it
-    reads (a table alone it refers to), or a term bound (a column of a table it reads,
-    held to the values it refers to). None: no edit says it."""
+    """The spec read as the option says, by an edit of it alone (no model), every one of
+    its own conditions and members kept: another metric (one valid metric id its meaning
+    names), another member or twin of a table it reads (a table alone it refers to), and
+    each term bound (a column of a table it reads, held to the values it refers to), all
+    the option says together. None: no edit says it, or not all of it."""
     if not spec.measures:
         return None
-    base = spec.model_copy(update={"answerable": True, "clarify": None})
+    edited = spec.model_copy(update={"answerable": True, "clarify": None})
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     named = [i for i in valid if i in (option.meaning or "")]
-    if len(named) == 1 and len(base.measures) == 1 and base.measures[0].metric:
-        [m] = base.measures
-        return base.model_copy(update={"measures": [m.model_copy(update={"metric": named[0]})]})
+    changed = False
+    if len(named) == 1:
+        if len(edited.measures) != 1 or not edited.measures[0].metric:
+            return None
+        [m] = edited.measures
+        metric = valid[named[0]]
+        edited = edited.model_copy(
+            update={"measures": [m.model_copy(update={"metric": metric.id})]}
+        )
+        changed = True
     refs = [r for r in option.refers if r.table]
-    if not refs:
-        return None
+    if named:
+        # A ref naming the metric's own column with no value is the metric, said again.
+        refs = [r for r in refs if r.values or not r.column]
     from core.query.alike_tables import _read, _retarget
 
-    read = _read(snapshot, base, scope_refs=True)
-    if all(not r.column for r in refs) and len(refs) == 1:
-        [ref] = refs
-        if ref.table in read:
-            return base
-        families = [{t.id for t in f} for f in table_families(snapshot.tables)]
-        old = next((t for t in read if any({t, ref.table} <= f for f in families)), None)
-        return _retarget(snapshot, base, old, ref.table) if old else None
-    held = [r for r in refs if r.column and r.values and r.table in read]
-    if len(held) != len(refs):
+    members = [r for r in refs if not r.column]
+    bound = [r for r in refs if r.column]
+    if len(members) > 1:
         return None
-    return base.model_copy(
-        update={
-            "filters": [
-                *base.filters,
-                *(
-                    Condition(table=r.table or "", column=r.column or "", op="in", value=r.values)
-                    for r in held
-                ),
-            ]
-        }
-    )
+    for ref in members:
+        read = _read(snapshot, edited, scope_refs=True)
+        if ref.table not in read:
+            families = [{t.id for t in f} for f in table_families(snapshot.tables)]
+            old = next((t for t in read if any({t, ref.table} <= f for f in families)), None)
+            moved = _retarget(snapshot, edited, old, ref.table) if old else None
+            if moved is None:
+                return None
+            edited = moved
+        changed = True
+    read = _read(snapshot, edited, scope_refs=True)
+    if any(not r.values or r.table not in read for r in bound):
+        return None
+    if bound:
+        edited = edited.model_copy(
+            update={
+                "filters": [
+                    *edited.filters,
+                    *(
+                        Condition(
+                            table=r.table or "", column=r.column or "", op="in", value=r.values
+                        )
+                        for r in bound
+                    ),
+                ]
+            }
+        )
+        changed = True
+    return edited if changed else None
 
 
 def _options_agree(
@@ -1889,6 +1909,11 @@ def _options_agree(
             outcome = "unanswered"
             break
         found.append(got)
+    if outcome == "agree" and any(
+        n.code.startswith("answer.truncated") for f in found for n in f.notes
+    ):
+        # Rows cut to what is shown are no whole result: never judged the same.
+        outcome = "truncated"
     if outcome == "agree":
         rows = [sorted(map(tuple, f.rows)) for f in found]
         if any(len(f.columns) != len(found[0].columns) for f in found) or any(

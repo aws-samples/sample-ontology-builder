@@ -192,3 +192,68 @@ def test_readings_a_spec_edit_says_are_compared_with_no_model_call_and_logged(ca
         run_sql=lambda *a: QueryResult(["m0"], [next(counts)], 0), today=date(2026, 7, 30),
     )  # fmt: skip
     assert apart.status == "needs_clarification" and len(model.calls) == 1
+
+
+def _regions() -> object:
+    snapshot = known(ON, ALL)
+    gadget = snapshot.table("d.gadget")
+    region = ColumnKnowledge(name="region", type="string", role="code", values=["EU", "US"])
+    return snapshot.model_copy(
+        update={
+            "tables": [
+                gadget.model_copy(update={"columns": [*gadget.columns, region]})
+                if t.id == gadget.id
+                else t
+                for t in snapshot.tables
+            ]
+        }
+    )
+
+
+def test_a_reading_s_metric_and_its_conditions_are_compared_together():
+    """Review 2c55ed332 F3: an option naming a metric and a region keeps the region: EU 10
+    and US 20 differ, asked back (never "agree" on the metric alone)."""
+    model = Asks(
+        [
+            {
+                "label": region, "meaning": f"{ALL.id} in {region}",
+                "refers": [{"table": "d.gadget", "column": "region", "values": [region]}],
+            }
+            for region in ("EU", "US")
+        ]
+    )  # fmt: skip
+    sqls: list[str] = []
+
+    def by_region(*args):
+        sqls.append(str(args[1]))
+        value = "10" if "'EU'" in sqls[-1] else "20" if "'US'" in sqls[-1] else "30"
+        return QueryResult(["m0"], [[value]], 0)
+
+    got = answer(
+        "쓰는 기기 몇 대야", _regions(), client=model, model_id="m", run_sql=by_region,
+        today=date(2026, 7, 30),
+    )  # fmt: skip
+    assert got.status == "needs_clarification"
+    assert any("'EU'" in q for q in sqls) and any("'US'" in q for q in sqls)
+
+
+def test_readings_whose_rows_were_cut_to_what_is_shown_are_never_judged_the_same():
+    """Review 2c55ed332 F4: the first rows shown alike say nothing of the rest: asked."""
+    model = Asks(
+        [
+            {"label": "켜진 기기", "meaning": f"켜진 기기({ON.id})"},
+            {"label": "등록된 기기", "meaning": f"등록된 기기({ALL.id})"},
+        ]
+    )
+    model.spec["dimensions"] = [{"table": "d.gadget", "column": "gadget_id", "label": "기기"}]
+
+    def many(*args):
+        tail = "on" if "'on'" in str(args[1]) else "all"
+        rows = [[f"id-{i:04}", "1"] for i in range(1000)] + [[f"id-{tail}", "1"]]
+        return QueryResult(["d0", "m0"], rows, 0)
+
+    got = answer(
+        "쓰는 기기 몇 대야", known(ON, ALL), client=model, model_id="m", run_sql=many,
+        today=date(2026, 7, 30),
+    )  # fmt: skip
+    assert got.status == "needs_clarification"

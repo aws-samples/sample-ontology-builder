@@ -923,3 +923,25 @@ def test_a_term_assumed_of_another_service_is_no_service_read():
     spec = counting("bravo", patched_before=OLD).model_copy(update={"assumed_terms": [assumed]})
     _, asked, _ = service_choice(knowing(), spec, "패치 이전 단말 수")
     assert asked is not None and len(asked.options) == 3
+
+
+def test_ids_held_apart_keep_every_id_in_every_part_and_say_who_held_which():
+    """Review 2c55ed332 F2: `IN (up-0001, up-0002, up-0009)` split by service keeps the
+    whole condition in each part; which ids each service had, and which none had, is said."""
+    from core.query.service_choice import held_apart
+
+    known = _uploads_known()
+    ids = ["up-0001", "up-0002", "up-0009"]
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.hub_uploads", aggregation="count", label="단말 수")],
+        filters=[Condition(table="dw.hub_uploads", column="uploadid", op="in", value=ids)],
+    )
+    moved, asked, said = held_apart(
+        known, spec, "업로드 up-0001, up-0002, up-0009로 등록된 단말 수"
+    )
+    assert asked is None and moved is not None and said is not None
+    assert all([(f.op, f.value) for f in m.filters] == [("in", ids)] for m in moved.measures)
+    assert said.code == "service.each_ids"
+    assert said.params["held"] == "Alpha: up-0001, up-0002; Bravo: up-0001; Charlie: up-0001"
+    assert said.params["unheld"] == "up-0009"
