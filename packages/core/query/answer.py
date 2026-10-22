@@ -2462,7 +2462,10 @@ def _none_known(snapshot: KnowledgeSnapshot, given: Answer) -> bool:
 
     if given.engine == "queryspec" and given.spec is not None:
         width = len(given.spec.measures)
-        return all(v in (None, "") for row in given.rows for v in row[-width:] if width)
+        if not width:
+            # Rows listed, no figure: they are what the data holds, never blank figures.
+            return not given.rows
+        return all(v in (None, "") for row in given.rows for v in row[-width:])
     ranges = _read_ranges(snapshot, given)
     if not ranges:
         return True  # the path's own period said no data: its figures are of it
@@ -2477,6 +2480,25 @@ def _none_known(snapshot: KnowledgeSnapshot, given: Answer) -> bool:
         and c[0] in _NO_DATA
         for r in ranges
     )
+
+
+def _clock_columns(snapshot: KnowledgeSnapshot, table: Any) -> set[str]:
+    """The columns a table's cover (table_cover) is measured on: its dated partition's
+    keys when it has one, else the time columns its valid metrics count by, else its
+    first time column (newest_data's choice). A range on another date of its rows (a
+    licence's expiry) is no period of its data: never judged against that cover (L
+    review 2026-10-22, No 4 and 15)."""
+    if table.latest_partition and table.temporal_partition_keys:
+        return set(table.temporal_partition_keys)
+    timed = {
+        m.time_column
+        for m in snapshot.metrics
+        if m.table == table.id and m.time_column and m.status == "valid"
+    }
+    if timed:
+        return timed
+    first = next((c.name for c in table.columns if c.role == "time"), None)
+    return {first} if first else set()
 
 
 @dataclass(frozen=True)
@@ -2521,10 +2543,7 @@ def _read_ranges(snapshot: KnowledgeSnapshot, given: Answer) -> list[_ReadRange]
         table = tables.get(table_id)
         if table is None or "low" not in side or "high" not in side:
             continue
-        timed = {c.name for c in table.columns if c.role == "time"} | set(
-            table.temporal_partition_keys
-        )
-        if column in timed:
+        if column in _clock_columns(snapshot, table):
             (start, low), (end, high) = side["low"], side["high"]
             found.append(_ReadRange(table_id, column, start, end, low, high))
     return found

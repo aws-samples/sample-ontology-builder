@@ -383,6 +383,10 @@ KO = {
     "relative.named_range": "{month}월 {day}일~{to_month}월 {to_day}일",
     "relative.from_day": "{day}로부터 {asked}",
     "period.range": "{start}~{end} 기준입니다.",
+    "period.month_last_week": (
+        "{month}월 마지막 주는 그 달 마지막 날이 든 월~일 주({start}~{end})로 읽었습니다."
+    ),
+    "period.week_before": "그 전주는 그 앞 월~일 주({start}~{end})입니다.",
     "period.recent_default": "기간 길이 없이 '최근'이라고 해서 최근 {days}일로 읽었습니다.",
     "period.relative": "{asked}({start}~{end}) 기준입니다.",
     "period.unstated": (
