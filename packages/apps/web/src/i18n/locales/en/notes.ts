@@ -61,6 +61,7 @@ export default {
     sense_missing: '{{metric}}: no metric counts it as {{sense}} (only {{have}}).',
   },
   sense: {
+    current_rows: '{{measure}}: a table not split by date, so its current rows were counted.',
     no_time: '{{measure}} has no time to read a period by.',
     own_date: '{{measure}}: counted the rows whose {{column}} falls in the period.',
     event_period:

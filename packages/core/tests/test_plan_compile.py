@@ -843,3 +843,70 @@ def test_a_period_holds_its_first_and_last_day_whole_on_every_grain(grain, on):
         assert bounds[(on, "<")] == [f"{after} 00:00:00"]
     else:
         assert bounds[(on, "between")] == [str(start), str(end)]
+
+
+# Days on a text time column (N review fix 1, No 43): its day as written, by its form.
+TEXT_SEEN = "dw.text_seen"
+
+
+def _text_seen(form_values: list[str], rows: list[tuple]):
+    known = snapshot(
+        [
+            table(
+                TEXT_SEEN,
+                [
+                    column("device_id", "string", "identifier"),
+                    column("created", "string", "time", values=form_values),
+                ],
+            )
+        ]
+    )
+    return known, {TEXT_SEEN: rows}
+
+
+ISO_TIMES = [
+    ("a", "2026-07-30 23:59:59"),
+    ("b", "2026-07-31 00:00:00"),
+    ("c", "2026-07-31 04:58:44"),  # compared as text, > '2026-07-31': left out
+    ("d", "2026-08-01 00:00:00"),
+]
+COMPACT_TIMES = [(i, v.replace("-", "").replace(":", "").replace(" ", "")) for i, v in ISO_TIMES]
+
+
+@pytest.mark.parametrize(
+    ("samples", "rows"),
+    [
+        (["2026-07-31 04:58:44"], ISO_TIMES),
+        (["20260731045844"], COMPACT_TIMES),
+        ([], ISO_TIMES),  # not measured: read as either
+    ],
+)
+@pytest.mark.parametrize(
+    ("op", "value", "n"),
+    [
+        ("between", ["2026-07-31", "2026-07-31"], 2),
+        ("=", "2026-07-31", 2),
+        ("<=", "2026-07-31", 3),
+        (">", "2026-07-30", 3),
+        (">=", "2026-07-31", 3),
+        ("<", "2026-07-31", 1),
+        ("in", ["2026-07-30", "2026-08-01"], 2),
+    ],
+)
+def test_days_on_a_text_time_column_read_its_rows_days(samples, rows, op, value, n):
+    known, data = _text_seen(samples, rows)
+    asked = spec(
+        measures=[Measure(table=TEXT_SEEN, aggregation="count", label="n")],
+        filters=[Condition(table=TEXT_SEEN, column="created", op=op, value=value)],
+    )
+    assert answer(asked, known, data) == [(n,)]
+
+
+def test_days_on_an_iso_day_text_column_stay_a_text_comparison_that_prunes():
+    known, data = _text_seen(["2026-07-31"], [("a", "2026-07-31"), ("b", "2026-08-01")])
+    asked = spec(
+        measures=[Measure(table=TEXT_SEEN, aggregation="count", label="n")],
+        filters=[Condition(table=TEXT_SEEN, column="created", op="=", value="2026-07-31")],
+    )
+    assert answer(asked, known, data) == [(1,)]
+    assert "\"created\" = '2026-07-31'" in compiled(asked, known).sql

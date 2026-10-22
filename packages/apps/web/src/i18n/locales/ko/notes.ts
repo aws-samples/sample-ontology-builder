@@ -70,6 +70,7 @@ export default {
     sense_missing: '{{metric}}: {{sense}} 기준으로 센 지표가 없습니다({{have}} 기준만 있습니다).',
   },
   sense: {
+    current_rows: '{{measure}}: 날짜로 나뉘지 않는 표라 지금 있는 행으로 셌습니다.',
     no_time: '{{measure}}에는 기간을 읽을 시간이 없습니다.',
     own_date: '{{measure}}: {{column}}이(가) 기간 안인 행을 셌습니다.',
     event_period:

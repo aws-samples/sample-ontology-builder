@@ -584,6 +584,15 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
             note("metric.read_as", metric=chosen.label, sense=_SAID[wanted], others=others)
         )
         measures.append(measure)
+    if spec.time_sense == "day_state" and spec.measures and not read:
+        # A day's state asked of figures of no time (the subjects themselves): their rows
+        # as they are now, the current state, said; not a refusal (N review 2026-10-22,
+        # fix 3; No 42). Over a period or to date it stays one: all of it would be
+        # answered as what happened then.
+        named = [m.label for m in spec.measures if not m.derive] or [spec.measures[0].label]
+        current = spec.model_copy(update={"time_sense": "unstated", "measures": measures})
+        said = note("sense.current_rows", measure=", ".join(named))
+        return SenseReading(current, (*notes, said), read=tuple(read))
     if spec.time_sense != "unstated" and spec.measures and not read:
         # A sense of time stated, and no figure has a time to read it by (a count of a
         # table of no time, figures made of others): read as all of it, "over the period"

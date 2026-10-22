@@ -599,11 +599,9 @@ def _spec_path(
         # a day's state, a total to date); a sense no metric has is the answer itself,
         # not passed on: another path would read another figure for it.
         reading = by_sense(snapshot, spec) if spec.answerable else SenseReading(spec)
-        if reading.refused:
-            result.spec = spec
-            return result.model_copy(
-                update={"status": "not_answerable", "message": reading.refused}
-            ), None
+        # A sense refused is said after the family and service gates: a question back
+        # they allow is asked, never lost to it (N review 2026-10-22, fix 3; No 42).
+        sense_refused = reading.refused
         spec = reading.spec
         result.spec = spec
         if not spec.answerable and spec.clarify:
@@ -645,6 +643,11 @@ def _spec_path(
                 result, spec, snapshot, question, chosen, probe
             )
             service_said += [said_of_service] if said_of_service else []
+        if sense_refused and (ended is None or ended[0].status != "needs_clarification"):
+            result.spec = spec
+            return result.model_copy(
+                update={"status": "not_answerable", "message": sense_refused}
+            ), None
         if ended is not None:
             return ended
         from core.query.alike_tables import _read as spec_tables

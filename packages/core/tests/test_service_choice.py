@@ -945,3 +945,35 @@ def test_ids_held_apart_keep_every_id_in_every_part_and_say_who_held_which():
     assert said.code == "service.each_ids"
     assert said.params["held"] == "Alpha: up-0001, up-0002; Bravo: up-0001; Charlie: up-0001"
     assert said.params["unheld"] == "up-0009"
+
+
+@pytest.mark.parametrize("sense", ["day_state", "period"])
+def test_a_sense_of_time_is_refused_only_after_the_service_question_back(sense):
+    """N review fix 3 (No 42): a stated sense no figure has a time for was refused before
+    the service gate, and the allowed question back was never asked."""
+    spec = counting("bravo", patched_before=OLD).model_copy(update={"time_sense": sense})
+    back = answer(
+        "현재 보안 패치 2024년 이전 단말 수", knowing(),
+        client=FakeModel(spec.model_dump(mode="json")), model_id="m",
+        run_sql=lambda *a: QueryResult(["m0"], [["1"]], 0), today=date(2026, 7, 30),
+    )  # fmt: skip
+    assert back.status == "needs_clarification" and len(back.clarification.options) == 3
+
+
+def test_a_day_s_state_of_a_table_of_no_time_is_its_current_rows():
+    spec = counting("bravo").model_copy(update={"time_sense": "day_state"})
+    found = answer(
+        "Bravo 현재 단말 수", knowing(), client=FakeModel(spec.model_dump(mode="json")),
+        model_id="m", run_sql=lambda *a: QueryResult(["m0"], [["4"]], 0),
+        today=date(2026, 7, 30),
+    )  # fmt: skip
+    assert found.status == "answered" and found.rows == [["4"]]
+    assert "sense.current_rows" in {n.code for n in found.notes}
+    # Over a period it stays refused: all of it would be answered as what happened then.
+    over = spec.model_copy(update={"time_sense": "period"})
+    refused = answer(
+        "Bravo 이번 기간 단말 수", knowing(), client=FakeModel(over.model_dump(mode="json")),
+        model_id="m", run_sql=lambda *a: QueryResult(["m0"], [["4"]], 0),
+        today=date(2026, 7, 30),
+    )  # fmt: skip
+    assert refused.status == "not_answerable" and "기간을 읽을 시간이 없습니다" in refused.message

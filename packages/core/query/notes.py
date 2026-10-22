@@ -84,6 +84,7 @@ KO = {
         "다시 활동한 대상은 빠지므로 실제보다 적을 수 있습니다(기간을 담은 활동 이력이 없습니다)."
     ),
     "sense.no_time": "{measure}에는 기간을 읽을 시간이 없습니다.",
+    "sense.current_rows": "{measure}: 날짜로 나뉘지 않는 표라 지금 있는 행으로 셌습니다.",
     "sense.own_date": "{measure}: {column}이(가) 기간 안인 행을 셌습니다.",
     "sense.state_newest": (
         "{measure}: 조건이나 기준을 그날 상태로 읽을 표({table})가 행마다 그 행의 날과 이어지지 "

@@ -98,6 +98,8 @@ def compare(p: BoundPredicate, ref: exp.Expr) -> exp.Expr:
     kind = p.column.type
     if (whole := _whole_days(p, ref)) is not None:
         return whole
+    if (written := _text_days(p, ref)) is not None:
+        return written
     if p.op == "between":
         low, high = (typed(kind, v) for v in p.values)
         return exp.Between(this=ref.copy(), low=low, high=high)
@@ -143,6 +145,41 @@ def _whole_days(p: BoundPredicate, ref: exp.Expr) -> exp.Expr | None:
     if p.op == "<=":
         return exp.LT(this=ref.copy(), expression=at(days[0] + timedelta(days=1)))
     return exp.GTE(this=ref.copy(), expression=at(days[0] + timedelta(days=1)))  # ">"
+
+
+# Text forms a day is read off as a DATE (as_day); an ISO day's text compares as its day.
+_READ_AS_DAY = ("iso_time", "compact_time", "iso_or_compact")
+_TEXT_DAY_OPS = ("between", "=", "in", "<", "<=", ">", ">=")
+
+
+def _text_days(p: BoundPredicate, ref: exp.Expr) -> exp.Expr | None:
+    """§2.3: a condition of days (YYYY-MM-DD) on a text time column reads each row's day
+    as its form writes it (date_form, by the profile): a time of day's text
+    ("2026-07-31 04:58:44", "20260731045844", either when not measured) as its DATE; a
+    compact day's text with the days written compact, as text, so a partition prunes. An
+    ISO day's text compares as written already. Compared as text, BETWEEN '2026-07-31'
+    AND '2026-07-31' left that day's rows out (N review 2026-10-22, No 43). None: not
+    such a condition."""
+    form = p.column.form
+    if form not in (*_READ_AS_DAY, "compact_date") or p.op not in _TEXT_DAY_OPS:
+        return None
+    if not p.values or not all(_DAY.fullmatch(v) for v in p.values):
+        return None
+    try:
+        days = [date.fromisoformat(v) for v in p.values]
+    except ValueError:
+        return None
+    literals: list[exp.Expr]
+    if form == "compact_date":
+        this, literals = ref.copy(), [string(d.strftime("%Y%m%d")) for d in days]
+    else:
+        this, literals = as_day(p.column, ref), [_day_literal(d) for d in days]
+    if p.op == "between":
+        return exp.Between(this=this, low=literals[0], high=literals[1])
+    if p.op == "in" or (p.op == "=" and len(literals) > 1):
+        return exp.In(this=this, expressions=literals)
+    ops = {"=": exp.EQ, ">": exp.GT, ">=": exp.GTE, "<": exp.LT, "<=": exp.LTE}
+    return ops[p.op](this=this, expression=literals[0])
 
 
 _DAY_OPS = ("between", "=", "in", "<=", ">")
