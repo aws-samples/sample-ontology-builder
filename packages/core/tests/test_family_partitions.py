@@ -635,3 +635,19 @@ def test_a_column_the_import_wrote_is_never_the_measure_of_who_the_rows_are(writ
 
     assert identity_key([keyed("orders_kr"), keyed("orders_jp")]) is None
     assert overlap_query([keyed("orders_kr"), keyed("orders_jp")]) is None
+
+
+def test_a_term_assumed_of_every_member_is_no_member_read_and_the_family_is_combined():
+    """N-review fix 2: the spec assumed a term referring to both members and reads one;
+    the term's refers are no table read, so the confirmed family is read combined."""
+    from core.knowledge.model import TermRef
+    from core.query.alike_tables import _read
+    from core.query.spec import AssumedTerm
+
+    assumed = AssumedTerm(
+        term="주문", meaning="두 지역의 주문", refers=[TermRef(table=KR), TermRef(table=JP)]
+    )
+    asked = spec(amount(), combined=(), period=JULY).model_copy(update={"assumed_terms": [assumed]})
+    assert JP not in _read(knowing(), asked, scope_refs=True)
+    moved, clarification = family_choice(knowing(), asked, "7월 주문 금액")
+    assert clarification is None and moved.combined == [KR]

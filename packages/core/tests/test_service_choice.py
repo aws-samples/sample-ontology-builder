@@ -909,3 +909,17 @@ def test_an_id_held_apart_never_overrides_a_named_service_its_default_or_its_own
         today=date(2026, 7, 30),
     )  # fmt: skip
     assert compared.status == "answered"
+
+
+def test_a_term_assumed_of_another_service_is_no_service_read():
+    """N-review fix 2: a term the spec assumed, referring to another service's table, does
+    not make one service's read "several on purpose": it is asked as before."""
+    from core.query.spec import AssumedTerm
+
+    assumed = AssumedTerm(
+        term="단말", meaning="두 서비스의 단말",
+        refers=[TermRef(table="dw.alpha_devices"), TermRef(table="dw.bravo_devices")],
+    )  # fmt: skip
+    spec = counting("bravo", patched_before=OLD).model_copy(update={"assumed_terms": [assumed]})
+    _, asked, _ = service_choice(knowing(), spec, "패치 이전 단말 수")
+    assert asked is not None and len(asked.options) == 3

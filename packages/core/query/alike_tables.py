@@ -48,7 +48,16 @@ from core.knowledge.model import KnowledgeSnapshot, TableKnowledge, TermRef
 from core.knowledge.partitions import confirmed
 from core.query.execution_policy import policy
 from core.query.notes import Note, note
-from core.query.spec import Clarification, DatePoint, During, Option, QuerySpec, RowsIn, Window
+from core.query.spec import (
+    AssumedTerm,
+    Clarification,
+    DatePoint,
+    During,
+    Option,
+    QuerySpec,
+    RowsIn,
+    Window,
+)
 from core.query.value_probe import Probe, one_holder
 
 _selection: ContextVar[tuple[str, tuple[str, ...]] | None] = ContextVar(
@@ -137,7 +146,9 @@ def _table_fields(model: BaseModel) -> set[str]:
 
 
 def _read(snapshot: KnowledgeSnapshot, spec: QuerySpec, *, scope_refs: bool = False) -> list[str]:
-    """The tables the answer's figures and groups are read from, in order."""
+    """The tables the answer's figures and groups are read from, in order; with
+    `scope_refs`, the tables its conditions, nested figures and windows read too. Never
+    the tables a term it assumed or a question back refers to."""
     metrics = {m.id: m for m in snapshot.metrics}
     tables: list[str] = []
     for measure in spec.measures:
@@ -151,6 +162,10 @@ def _read(snapshot: KnowledgeSnapshot, spec: QuerySpec, *, scope_refs: bool = Fa
         # Filters, nested measures and windows also read a scope, even when they
         # contribute no output column.
         def visit(value: Any) -> None:
+            # What a term refers to (an assumed term, a question back's options) is no
+            # table read: a term naming every member would hide the one a spec reads.
+            if isinstance(value, TermRef | AssumedTerm | Clarification):
+                return
             if isinstance(value, BaseModel):
                 for field in _table_fields(value):
                     ref = getattr(value, field)
