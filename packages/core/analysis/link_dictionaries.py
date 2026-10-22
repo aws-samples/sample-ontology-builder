@@ -29,6 +29,7 @@ from core.analysis.link_relationships import (
 )
 from core.analysis.link_sketches import identifier_like
 from core.analysis.profile import ColumnProfile, TableProfile, ident
+from core.sources.json_files import SYSTEM
 from core.stats import wilson
 
 # A column of numbers held alike by two groups of a dictionary (10001 is a code of many):
@@ -166,9 +167,13 @@ def records_events(table: TableProfile) -> bool:
 def keyed_by_identifiers(table: TableProfile) -> bool:
     """Whether a column of the table holds a value of its own on every row, each an
     identifier (link_sketches.identifier_like: a UUID, a long token): its rows are
-    entities (patients, providers, payers), not codes, however few."""
+    entities (patients, providers, payers), not codes, however few. A key the JSON
+    importer writes into every row (json_files.SYSTEM: _record_id, _parent_id) is
+    unique and token-like by construction, and says nothing of what the rows are: a
+    4-row code list read from JSON carries one too (c550633f2 review, 2026-10-22)."""
     return any(
-        c.non_null > 0
+        c.name.lower() not in SYSTEM
+        and c.non_null > 0
         and c.distinct >= UNIQUE_SHARE * c.non_null
         and c.values
         and all(identifier_like(v.value) for v in c.values)

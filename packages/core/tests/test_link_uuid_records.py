@@ -21,6 +21,8 @@ import linkbench
 from core.analysis import link
 from core.analysis.link_dictionaries import is_dictionary, keyed_by_identifiers
 from core.analysis.link_sketches import identifier_like
+from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
+from core.sources.json_files import ROW_ID, _record_key
 
 PATIENTS, PAYERS, PROVIDERS = 111, 10, 267
 RECORDS = ("conditions", "observations", "medications", "procedures", "immunizations")
@@ -105,3 +107,39 @@ def test_identifiers_are_never_values_that_say_nothing():
     assert identifier_like("a1B2c3D4e5F6g7H8")
     for value in ("0", "Y", "KR", "unknown", "2026-10-22", "abcdefghijklmnopq", "1234567890123456"):
         assert not identifier_like(value), value
+
+
+def test_a_json_code_list_stays_a_dictionary_beside_the_importers_row_key():
+    """c550633f2 review: the JSON importer writes its own `_record_id` (j + hex, unique)
+    into every row. A 4-row code list read from JSON is still a code list: that key
+    is the importer's, no identifier of the source's entities."""
+
+    def profiled(name: str, values: list[str]) -> ColumnProfile:
+        return ColumnProfile(
+            name=name,
+            type="string",
+            distinct=len(set(values)),
+            non_null=len(values),
+            values_complete=True,
+            values=[ValueCount(value=v, count=values.count(v)) for v in dict.fromkeys(values)],
+        )
+
+    codes = TableProfile(
+        database="d",
+        table="code_list",
+        status="profiled",
+        sample_rows=4,
+        partition_rows=4,
+        columns=[
+            profiled("family", ["gender", "gender", "status", "status"]),
+            profiled("code", ["A", "B", "A", "B"]),
+            profiled("label", ["Female", "Male", "Active", "Blocked"]),
+        ],
+    )
+    keys = [_record_key(str(i)) for i in range(4)]
+    imported = codes.model_copy(update={"columns": [profiled(ROW_ID, keys), *codes.columns]})
+    assert is_dictionary(codes)
+    assert not keyed_by_identifiers(imported) and is_dictionary(imported)
+    # The source's own identifier column, of the same values, still says entities.
+    sourced = codes.model_copy(update={"columns": [profiled("record_key", keys), *codes.columns]})
+    assert keyed_by_identifiers(sourced) and not is_dictionary(sourced)
