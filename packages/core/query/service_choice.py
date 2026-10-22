@@ -47,9 +47,11 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
+from core.knowledge.concept_roles import role_of, scope_terms, service_groups
 from core.knowledge.labels import name_words, note_names, table_families
 from core.knowledge.model import (
     ColumnKnowledge,
+    Concept,
     KnowledgeSnapshot,
     TableKnowledge,
     TermKnowledge,
@@ -109,19 +111,9 @@ class Service:
 
 
 def _scope_terms(snapshot: KnowledgeSnapshot) -> list[TermKnowledge]:
-    """Terms naming a set of tables and nothing in them: a service or group. Not a pick
-    the person made in a conversation, nor a family's default (those pick, not group)."""
-    known = {t.id for t in snapshot.tables}
-    return [
-        t
-        for t in snapshot.terms
-        if t.refers
-        and all(r.table and not r.column and not r.values for r in t.refers)
-        and any(r.table in known for r in t.refers)
-        and not t.default_scope
-        and not t.default_filter
-        and not t.source.startswith("conversation:")
-    ]
+    """Terms naming a set of tables and nothing in them: a service or group
+    (concept_roles.scope_terms)."""
+    return scope_terms(snapshot)
 
 
 def table_service(snapshot: KnowledgeSnapshot, table_id: str) -> str | None:
@@ -370,6 +362,9 @@ class Unpicked:
     services: list[Service]
     options: list[Service]
     named: bool
+    # Asked for a role's bindings (concept_roles), not for twins: each service's tables of
+    # the role, never one figure each read alike.
+    role: bool = False
 
 
 def _all_asked(words: str) -> bool:
@@ -404,6 +399,32 @@ def spec_columns(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, set[
                 visit(child)
 
     visit(spec.model_dump(mode="json"))
+    return found
+
+
+def figure_columns(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, set[str]]:
+    """Table -> the columns the spec's figures are defined by: its measures' own and their
+    metrics' (target, time, conditions, a ratio's denominator's), not a breakdown's or a
+    condition's of the whole spec."""
+    found: dict[str, set[str]] = {}
+    metrics = {m.id: m for m in snapshot.metrics}
+
+    def metric(metric_id: str | None, seen: set[str]) -> None:
+        m = metrics.get(metric_id or "")
+        if m is None or m.id in seen:
+            return
+        seen.add(m.id)
+        held = found.setdefault(m.table, set())
+        held |= {c for c in (m.target_column, m.time_column) if c}
+        held |= {f.column for f in m.filters}
+        metric(m.divide_by, seen)
+
+    for measure in spec.measures:
+        if measure.table and measure.column:
+            found.setdefault(measure.table, set()).add(measure.column)
+        for f in measure.filters:
+            found.setdefault(f.table, set()).add(f.column)
+        metric(measure.metric, set())
     return found
 
 
@@ -620,10 +641,13 @@ def _decide(
     person: str | None,
     concept: str,
     columns: dict[str, set[str]] | None = None,
+    figures: dict[str, set[str]] | None = None,
 ) -> Unpicked | Note | None:
     """The first table read that is one service's of several and that the question did
     not pick (Unpicked); the note service.assumed when only the calculation's words picked
-    it, not the person's (an agent's own pick); None: nothing to decide."""
+    it, not the person's (an agent's own pick); None: nothing to decide. A table with no
+    twin is one service's of several where it is one binding of a role the question asks
+    about (_role_services)."""
     terms = _scope_terms(snapshot)
     if not terms:
         return None
@@ -633,6 +657,8 @@ def _decide(
     # Tables read with no twin anywhere.
     beside = [t for t, twins in found.items() if twins is None and t not in every]
     said: list[Note] = []
+    # A table no other service's twin can answer for (service.only): its roles read below.
+    only: dict[str, Note] = {}
     for table_id, twins in found.items():
         if twins is None:
             continue
@@ -679,17 +705,168 @@ def _decide(
             a for s in services if s is not mine if (a := _able(snapshot, s, table_id, read))
         ]
         if len(able) == 1:
-            said.append(
-                note(
-                    "service.only",
-                    service=mine.name,
-                    others=", ".join(s.name for s in services if s is not mine),
-                )
+            only[table_id] = note(
+                "service.only",
+                service=mine.name,
+                others=", ".join(s.name for s in services if s is not mine),
             )
+            said.append(only[table_id])
             continue
         return Unpicked(table_id, able, able, False)
+    # A table no other service's twin can answer for may still be one binding of a role
+    # other services hold (an agent's error log beside another service's device log).
+    for table_id, twins in found.items():
+        if (twins is not None and table_id not in only) or (twins is None and table_id in every):
+            continue
+        roled = _role_services(
+            snapshot, table_id, question, person, (columns or {}), (figures or {})
+        )
+        if roled is None:
+            continue
+        services, mine, role_columns, _ = roled
+        others = [t for t in beside if t != table_id]
+        picked = _picked(snapshot, services, mine, question.lower(), question, used, chosen, others)
+        if not picked and person is not None:
+            picked = _picked(snapshot, services, mine, person.lower(), person, (), chosen, others)
+        if picked == [mine] and person is not None:
+            theirs = _picked(snapshot, services, mine, person.lower(), person, (), chosen, others)
+            if theirs != [mine] and not _all_asked(person.lower()):
+                said.append(
+                    note(
+                        "service.assumed",
+                        service=mine.name,
+                        others=", ".join(s.name for s in services if s is not mine),
+                        concept=concept or note_names(snapshot)[table_id],
+                    )
+                )
+        if picked == [mine]:
+            continue
+        if picked:
+            options = picked if len(picked) > 1 else [*picked, mine]
+            return Unpicked(table_id, services, options, True, role=True)
+        # The role's column read in another service's table is its own binding there; the
+        # period is read on that table's own time. The rest it must hold (_carries).
+        table = snapshot.table(table_id)
+        times = {c.name for c in table.columns if _kind(c.type) == "instant"}
+        read = (columns or {}).get(table_id, set()) - role_columns - times
+        able = [mine] + [
+            a for s in services if s is not mine if (a := _able(snapshot, s, table_id, read))
+        ]
+        if len(able) == 1:
+            if table_id not in only:
+                said.append(
+                    note(
+                        "service.only",
+                        service=mine.name,
+                        others=", ".join(s.name for s in services if s is not mine),
+                    )
+                )
+            continue
+        return Unpicked(table_id, able, able, False, role=True)
     # Every table read decided before anything is said.
     return said[0] if said else None
+
+
+def _says(names: list[str], words: str) -> bool:
+    """Whether the words say one of the names of two words or more, its spacing aside."""
+    plain = _plain(words)
+    return any(
+        len(name_words(n)) >= 2 and _plain(n) and _plain(n) in plain for n in names if n.strip()
+    )
+
+
+def role_names(snapshot: KnowledgeSnapshot, concept_name: str) -> list[str]:
+    """What a question may call a role by: its concept's label and synonyms, and its
+    bound columns' labels and synonyms."""
+    concept = next(c for c in snapshot.concepts if c.name == concept_name)
+    columns = {(t.id, c.name): c for t in snapshot.tables for c in t.columns}
+    found = [concept.label, *concept.synonyms]
+    for b in concept.role_bindings:
+        column = columns.get((b.table, b.column))
+        if column is not None:
+            found += [column.label, *column.synonyms]
+    return list(dict.fromkeys(n for n in found if n.strip()))
+
+
+def _role_services(
+    snapshot: KnowledgeSnapshot,
+    table_id: str,
+    question: str,
+    person: str | None,
+    columns: dict[str, set[str]],
+    figures: dict[str, set[str]],
+) -> tuple[list[Service], Service, set[str], Concept] | None:
+    """For a table with no twin, a column of which the answer reads as one binding of a
+    role spanning services (concept_roles): the services holding the role, each held to
+    its tables of it (those of the read table's role, where it has any), the read table's
+    first, the role's columns read, and its concept. Only a role the question asks about:
+    one it names (a name of two words or more of the concept or of a column bound to it),
+    or a result status a figure is defined by (a success rate's state column). None
+    otherwise."""
+    groups = service_groups(snapshot)
+    if table_id not in groups:
+        return None
+    table = snapshot.table(table_id)
+    words = " ".join(w for w in (question, person or "") if w)
+    read = columns.get(table_id, set()) | figures.get(table_id, set())
+    for column in sorted(read):
+        concept = role_of(snapshot, table_id, column)
+        if concept is None:
+            continue
+        binding = next(
+            b for b in concept.role_bindings if b.table == table_id and b.column == column
+        )
+        result = column in figures.get(table_id, set()) and _is_result(snapshot, binding)
+        if not result and not _says(role_names(snapshot, concept.name), words):
+            continue
+        held: dict[str, list[str]] = {}
+        for b in concept.role_bindings:
+            if b.table in groups:
+                held.setdefault(groups[b.table].name, []).append(b.table)
+        mine_group = groups[table_id]
+        if len(held) < 2 or mine_group.name not in held:
+            continue
+        services = []
+        for name in [mine_group.name, *(n for n in held if n != mine_group.name)]:
+            tables = list(dict.fromkeys(held[name]))
+            alike = [t for t in tables if snapshot.table(t).role == table.role]
+            kept = [table_id] if name == mine_group.name else (alike or tables)
+            group = next(g for t, g in groups.items() if g.name == name and t in tables)
+            words_of = [*group.words, *(snapshot.table(t).name for t in kept)]
+            services.append(Service(name, tuple(dict.fromkeys(words_of)), frozenset(kept)))
+        role_columns = {b.column for b in concept.role_bindings if b.table == table_id} & read
+        return services, services[0], role_columns, concept
+    return None
+
+
+def empty_elsewhere(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str) -> Note | None:
+    """For an answer of no rows: the note saying the role it read in one service's table
+    is held by other services too (service.elsewhere_empty), so "none" is that service's
+    answer, not the question's; None when the spec read no such role (_role_services)."""
+    columns, figures = spec_columns(snapshot, spec), figure_columns(snapshot, spec)
+    for table_id in sorted({*columns, *figures}):
+        roled = _role_services(snapshot, table_id, question, person_words(), columns, figures)
+        if roled is None:
+            continue
+        services, mine, _, concept = roled
+        return note(
+            "service.elsewhere_empty",
+            service=mine.name,
+            table=note_names(snapshot)[table_id],
+            concept=concept.label,
+            others=", ".join(s.name for s in services if s is not mine),
+        )
+    return None
+
+
+def _is_result(snapshot: KnowledgeSnapshot, binding: Any) -> bool:
+    """Whether a role binding is a result status: values marking success and failure."""
+    from core.knowledge.concept_roles import marks_outcomes
+
+    column = next(
+        (c for c in snapshot.table(binding.table).columns if c.name == binding.column), None
+    )
+    return column is not None and marks_outcomes(column)
 
 
 def _held_per_figure(spec: QuerySpec, table_id: str) -> QuerySpec:
@@ -729,6 +906,7 @@ def service_choice(
         person,
         concept,
         spec_columns(snapshot, spec),
+        figure_columns(snapshot, spec),
     )
     if decided is None or isinstance(decided, Note):
         return spec, None, decided
@@ -741,6 +919,7 @@ def service_choice(
     }
     if (
         not decided.named
+        and not decided.role
         and all(len(s.tables) == 1 for s in decided.services)
         # Nothing else of its service read beside it: another service's figure would be
         # read with this one's table.

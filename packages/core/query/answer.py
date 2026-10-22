@@ -88,6 +88,7 @@ from core.query.scan_estimate import (
 )
 from core.query.service_choice import (
     SERVICE_OPTIONS,
+    empty_elsewhere,
     held_apart,
     person_words,
     service_choice,
@@ -1313,6 +1314,9 @@ def _found(
     result.notes += no_value_notes(columns, rendered) + document_label_notes(
         snapshot, [(d.label, d.table, d.column) for d in spec.dimensions]
     )
+    if not rows.rows and (elsewhere := empty_elsewhere(snapshot, spec, result.question)):
+        # None in one service's binding of a role others hold: said where else it is.
+        result.notes.append(elsewhere)
     found = result.model_copy(
         update={
             "status": "answered",

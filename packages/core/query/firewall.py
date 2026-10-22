@@ -644,8 +644,16 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
         bindings = [b for b in concept.bindings if ok(b.table, *b.columns)]
         if concept.bindings and not bindings:
             continue
+        # A role's bindings in columns the person may see only (concept_roles).
+        roles = [b for b in concept.role_bindings if ok(b.table, b.column)]
+        if not concept.bindings and concept.role_bindings and not roles:
+            continue
         # What was found wrong with it is said of every binding it had.
-        concepts.append(concept.model_copy(update={"bindings": bindings, "problems": []}))
+        concepts.append(
+            concept.model_copy(
+                update={"bindings": bindings, "role_bindings": roles, "problems": []}
+            )
+        )
     names = {c.name for c in concepts}
     relations = [
         r

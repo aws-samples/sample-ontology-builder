@@ -15,6 +15,9 @@ for any database:
 - relation: a table the concept is the identity of, holding a reference to another
   concept. Each instance has one (a character's user, a user's first country).
 
+- role: columns of one role across services' tables, bound by role, not by identity
+  (concept_roles): no instance IRI, no join.
+
 An instance gets one IRI wherever it appears (`entity/user/{guid}`), so the tables
 that name the same user, and later documents and APIs, meet at one node.
 """
@@ -22,6 +25,7 @@ that name the same user, and later documents and APIs, meet at one node.
 from collections import Counter, defaultdict
 from urllib.parse import quote
 
+from core.knowledge.concept_roles import ROLE_SOURCE, with_roles
 from core.knowledge.identifiers import binding_key, column_parts, independent_scope
 from core.knowledge.model import (
     ConceptBinding,
@@ -195,6 +199,19 @@ def joined_attribute_scopes(
 
 
 def derive_concepts(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
+    # A concept of a role only is derived again below (concept_roles), its words in other
+    # languages kept with its name.
+    # One an analysis has since named columns of is the analysis's concept.
+    roles_worded = {c.name: c.i18n for c in snapshot.concepts if c.source == ROLE_SOURCE}
+    snapshot = snapshot.model_copy(
+        update={
+            "concepts": [
+                c.model_copy(update={"source": ""}) if c.source == ROLE_SOURCE else c
+                for c in snapshot.concepts
+                if c.source != ROLE_SOURCE or c.identifiers
+            ]
+        }
+    )
     tables = {t.id: t for t in snapshot.tables}
     concepts = {c.name: c for c in snapshot.concepts}
     scoped = snapshot.identifier_format == "scoped-v1"
@@ -383,6 +400,14 @@ def derive_concepts(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
                         )
                     )
     result = snapshot.model_copy(update={"concepts": derived, "concept_relations": relations})
+    # Columns of one role across services: a concept's, or one of its own (concept_roles).
+    roled = [
+        c.model_copy(update={"i18n": roles_worded.get(c.name, {})})
+        if c.source == ROLE_SOURCE and not c.i18n
+        else c
+        for c in with_roles(result)
+    ]
+    result = result.model_copy(update={"concepts": roled})
     result._reference_cases = review_cases
     return result
 

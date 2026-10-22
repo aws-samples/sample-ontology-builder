@@ -4930,6 +4930,8 @@ export interface components {
              * @default []
              */
             problems: string[];
+            /** Role Bindings */
+            role_bindings?: components["schemas"]["RoleBinding"][];
             /**
              * I18N
              * @default {}
@@ -10491,6 +10493,29 @@ export interface components {
          */
         Role: "owner" | "editor" | "viewer";
         /**
+         * RoleBinding
+         * @description A column holding what a concept is in one service's table, by role, not by
+         *     identity: an error code of each service's error log, each service's result of
+         *     applying a configuration (knowledge/concept_roles.py). Values of two role bindings may
+         *     differ (one service's 502 is not another's 502), so a role binding is no reference:
+         *     no instance IRI, no join. Derived again at every publish.
+         */
+        RoleBinding: {
+            /** Table */
+            table: string;
+            /** Column */
+            column: string;
+            /**
+             * Service
+             * @default
+             */
+            service: string;
+            /** Success */
+            success?: string[];
+            /** Failure */
+            failure?: string[];
+        };
+        /**
          * RowIdentity
          * @description Who a row of the table is: `column`, except on the rows where it holds its no-value
          *     `marker`, where `instead` (another identifier of the same thing) says it: measured
@@ -12331,6 +12356,11 @@ export interface components {
              * @default
              */
             category: string;
+            /**
+             * Term
+             * @default
+             */
+            term: string;
         };
         /** ValueObservation */
         ValueObservation: {

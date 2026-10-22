@@ -15973,6 +15973,13 @@
       "title": "Problems",
       "default": []
      },
+     "role_bindings": {
+      "items": {
+       "$ref": "#/components/schemas/RoleBinding"
+      },
+      "type": "array",
+      "title": "Role Bindings"
+     },
      "i18n": {
       "additionalProperties": {
        "$ref": "#/components/schemas/TextForm"
@@ -28090,6 +28097,45 @@
     ],
     "title": "Role"
    },
+   "RoleBinding": {
+    "properties": {
+     "table": {
+      "type": "string",
+      "title": "Table"
+     },
+     "column": {
+      "type": "string",
+      "title": "Column"
+     },
+     "service": {
+      "type": "string",
+      "title": "Service",
+      "default": ""
+     },
+     "success": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Success"
+     },
+     "failure": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Failure"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "table",
+     "column"
+    ],
+    "title": "RoleBinding",
+    "description": "A column holding what a concept is in one service's table, by role, not by\nidentity: an error code of each service's error log, each service's result of\napplying a configuration (knowledge/concept_roles.py). Values of two role bindings may\ndiffer (one service's 502 is not another's 502), so a role binding is no reference:\nno instance IRI, no join. Derived again at every publish."
+   },
    "RowIdentity": {
     "properties": {
      "column": {
@@ -32068,6 +32114,11 @@
      "category": {
       "type": "string",
       "title": "Category",
+      "default": ""
+     },
+     "term": {
+      "type": "string",
+      "title": "Term",
       "default": ""
      }
     },

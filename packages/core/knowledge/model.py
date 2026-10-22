@@ -114,6 +114,11 @@ class ValueLabel(Persisted):
     meaning: str = ""
     display: str = ""
     category: str = ""
+    # The project term the label was read from, when the value is that term's word (the
+    # code a term defines: knowledge/term_labels.py), derived again at every publish; ""
+    # for a code table's, a comment's or a person's label, which a derived one never
+    # replaces.
+    term: str = Field(default="", exclude_if=lambda value: not value)
 
 
 class ColumnKnowledge(Persisted):
@@ -479,6 +484,23 @@ class ConceptBinding(Persisted):
     identity_scope: str = Field(default="", exclude_if=lambda value: not value)
 
 
+class RoleBinding(Persisted):
+    """A column holding what a concept is in one service's table, by role, not by
+    identity: an error code of each service's error log, each service's result of
+    applying a configuration (knowledge/concept_roles.py). Values of two role bindings may
+    differ (one service's 502 is not another's 502), so a role binding is no reference:
+    no instance IRI, no join. Derived again at every publish."""
+
+    table: str
+    column: str
+    # The service or group term holding the table (service_choice's), "" when none does.
+    service: str = ""
+    # Its values marking the success and the failure of one operation, where the data or
+    # the catalog identify both (analysis/outcomes.py): a result-status column.
+    success: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+    failure: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+
+
 class Concept(Persisted):
     name: str
     label: str
@@ -493,6 +515,9 @@ class Concept(Persisted):
     bindings: list[ConceptBinding] = []
     key_size: int = 1
     problems: list[str] = []
+    # Columns of one role across services' tables (knowledge/concept_roles.py). Additive:
+    # a release that does not know it reads the concept without it.
+    role_bindings: list[RoleBinding] = Field(default_factory=list, exclude_if=lambda v: not v)
     # Its words in the knowledge's other languages (TextForm), by language.
     i18n: dict[str, TextForm] = {}
 

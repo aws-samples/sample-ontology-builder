@@ -519,6 +519,7 @@ SAID_NOTES = frozenset(
         "table.default_scope",
         "service.assumed",  # the other services that hold the concept
         "service.only",  # the other services that lack its data
+        "service.elsewhere_empty",  # the other services that hold the role
         "scope.default_filter",
         "scope.default_filter_unapplied",
         "scope.default_filter_unreached",

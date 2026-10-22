@@ -260,6 +260,8 @@ export default {
       'The question named no service, so this was counted from the registry of every service ({{table}}).',
     only: 'The question named no service, but only {{service}} holds this data, so this answer is from {{service}}. {{others}} have no such data.',
     each: 'The question named no service, so the values of {{services}} are shown side by side, not summed.',
+    elsewhere_empty:
+      '{{service}}’s {{table}} had no matching rows. {{others}} hold {{concept}} too: name one of them in the question to see it.',
     assumed:
       'The question named no service, yet this was counted from {{service}}. {{others}} hold {{concept}} apart too.',
   },
