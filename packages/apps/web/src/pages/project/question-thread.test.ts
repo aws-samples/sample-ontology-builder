@@ -29,6 +29,75 @@ test('examples come from the valid metrics: two over time on event tables, one s
   expect(examples(undefined)).toEqual([]);
 });
 
+test('quick questions localize both their metric names and sentence templates', async () => {
+  const form = (label: string) => ({
+    label,
+    description: '',
+    synonyms: [],
+    origin: 'generated',
+    basis: '',
+    needs_review: false,
+  });
+  const snapshot = {
+    tables: [
+      { id: 'rates', role: 'event' },
+      { id: 'stock', role: 'snapshot' },
+    ],
+    metrics: [
+      {
+        label: '환율 기록 수',
+        table: 'rates',
+        status: 'valid',
+        time_column: 'day',
+        i18n: { en: form('Exchange Rate Record Count'), ja: form('為替レート記録数') },
+      },
+      {
+        label: '평균 환율의 평균',
+        table: 'rates',
+        status: 'valid',
+        time_column: 'day',
+        i18n: { en: form('Average Exchange Rate'), ja: form('平均為替レート') },
+      },
+      {
+        label: '총 재고 수량',
+        table: 'stock',
+        status: 'valid',
+        i18n: { en: form('Total Inventory Quantity'), ja: form('総在庫数量') },
+      },
+    ],
+  } as unknown as KnowledgeSnapshot;
+  try {
+    await i18n.changeLanguage('en');
+    const english = [
+      'Exchange Rate Record Count last month',
+      'Daily Average Exchange Rate over the last 7 days',
+      'Total Inventory Quantity',
+    ];
+    expect(examples(snapshot)).toEqual(english);
+    await i18n.changeLanguage('ja');
+    expect(examples(snapshot)).toEqual([
+      '先月の為替レート記録数',
+      '直近7日間の日別平均為替レート',
+      '総在庫数量',
+    ]);
+    expect(examples(snapshot, 'en')).toEqual(english);
+    await i18n.changeLanguage('ja-JP');
+    expect(examples(snapshot)).toEqual([
+      '先月の為替レート記録数',
+      '直近7日間の日別平均為替レート',
+      '総在庫数量',
+    ]);
+    await i18n.changeLanguage('ko');
+    expect(examples(snapshot)).toEqual([
+      '지난달 환율 기록 수',
+      '최근 7일 일별 평균 환율의 평균',
+      '총 재고 수량',
+    ]);
+  } finally {
+    await i18n.changeLanguage('ko');
+  }
+});
+
 test('the question just sent is shown until the conversation read back holds it', () => {
   const read = [q('a', 'c1')];
   expect(threadOf(read, null, 'c1')).toEqual({ pending: null, thread: read });

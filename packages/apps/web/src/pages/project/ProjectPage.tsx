@@ -186,11 +186,15 @@ export function ProjectPage() {
         <div className="glass-workspace" data-arriving={arriving || undefined}>
           <div className="arrival-part" inert={arriving}>
             <KnowledgePanel
+              key={projectId}
               sourceKnowledge={sourcePage}
               decisions={decisions.data?.items ? decisions.data : undefined}
               onOpenDecision={(_kind, id) => setDecisionTarget(id)}
               decisionsLoading={decisions.isPending}
-              loading={panelLoading}
+              loading={
+                panelLoading ||
+                (sourceKnowledge.isPending && sourceKnowledge.fetchStatus === 'fetching')
+              }
               snapshot={retainedData(knowledge)?.snapshot}
               changes={changes.data?.changes ?? []}
               versions={versions.data?.versions ?? []}

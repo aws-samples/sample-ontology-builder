@@ -1,12 +1,14 @@
 import { useAmbient } from '../../components/useAmbient';
-import { paintMarker, paintStrands } from '../../components/viz/strands';
+import { paintStrands } from '../../components/viz/strands';
 import type { KnowledgeVersion } from '../../lib/knowledge';
 
-const TEAL = '87 196 216';
+const TEAL = '102 166 181';
+const GOLD = '226 203 158';
 
 /**
  * How the knowledge grew: checked metrics per version, as light (components/viz/strands).
- * It draws itself in from the left when it first shows, and marks the version in force.
+ * A quiet constellation of actual version values, with the current version in soft gold.
+ * It draws itself in from the left; decoration never moves or smooths a measured value.
  * The numbers are said beside it in words; this is aria-hidden.
  */
 export function GrowthStrands({ versions }: { versions: KnowledgeVersion[] }) {
@@ -18,17 +20,48 @@ export function GrowthStrands({ versions }: { versions: KnowledgeVersion[] }) {
       if (points.length < 2) return;
       const max = Math.max(...values, 1);
       const min = Math.min(...values, 0);
-      const pad = { x: 6, top: 10, bottom: 4 };
+      const pad = { x: 8, top: 10, bottom: 8 };
       const pts = values.map((v, i) => ({
         x: pad.x + (i / (values.length - 1)) * (width - pad.x * 2),
         y: pad.top + (1 - (v - min) / Math.max(max - min, 1)) * (height - pad.top - pad.bottom),
       }));
       const reveal = still ? 1 : Math.min(1, t / 1.2);
-      paintStrands(ctx, pts, { rgb: TEAL, baseline: height, t, reveal, strands: 4, width: 1.6 });
-      if (reveal >= 1) paintMarker(ctx, pts[pts.length - 1], TEAL, t);
+      ctx.save();
+      ctx.globalAlpha = 0.72;
+      paintStrands(ctx, pts, {
+        rgb: TEAL,
+        baseline: height,
+        t,
+        reveal,
+        strands: 0,
+        curtain: false,
+        width: 1,
+      });
+      ctx.restore();
+
+      // Sparse stars on the measured line, with no oscillating strands or radiating rings.
+      const step = Math.max(1, Math.ceil(pts.length / 8));
+      const peak = values.indexOf(max);
+      const right = pts[0].x + (pts[pts.length - 1].x - pts[0].x) * reveal;
+      pts.forEach((point, index) => {
+        const latest = index === pts.length - 1;
+        if (point.x > right || (!latest && index !== peak && index % step !== 0)) return;
+        const rgb = latest ? GOLD : TEAL;
+        const halo = latest ? 7 : 4;
+        const light = latest ? 0.22 : 0.12;
+        const glow = ctx.createRadialGradient(point.x, point.y, 0, point.x, point.y, halo);
+        glow.addColorStop(0, `rgb(${rgb} / ${light})`);
+        glow.addColorStop(1, `rgb(${rgb} / 0)`);
+        ctx.fillStyle = glow;
+        ctx.fillRect(point.x - halo, point.y - halo, halo * 2, halo * 2);
+        ctx.fillStyle = `rgb(${rgb} / ${latest ? 0.82 : 0.6})`;
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, latest ? 1.8 : 1, 0, Math.PI * 2);
+        ctx.fill();
+      });
     },
     [key],
-    // A shimmer, not a motion to follow: twenty frames a second.
+    // The reveal is gentle; the settled values and their markers remain still.
     { fps: 20 },
   );
   if (points.length < 2) return null;

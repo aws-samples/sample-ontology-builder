@@ -1,3 +1,4 @@
+import { CosmicGraphGlance } from './CosmicGraphGlance';
 import { useAnswerTrace } from '../../lib/answer-trace';
 import { useMemo, useRef } from 'react';
 import { prefersReducedMotion } from '../../components/motion';
@@ -238,7 +239,6 @@ export function GraphGlance({
       className="graph-glance"
       aria-hidden="true"
       data-laid={layout ? '' : undefined}
-      data-dense={scene.nodes.length > 80 ? '' : undefined}
       // How many nodes an answer being looked at lights (for the tests, and a look in devtools).
       data-traced={traced?.size}
     />
@@ -247,5 +247,5 @@ export function GraphGlance({
 
 /** The glance beside the thread: lit by the answer pointed at there (lib/answer-trace). */
 export function TracedGraphGlance(props: Omit<Parameters<typeof GraphGlance>[0], 'tracing'>) {
-  return <GraphGlance {...props} tracing={useAnswerTrace()} />;
+  return <CosmicGraphGlance {...props} tracing={useAnswerTrace()} />;
 }
