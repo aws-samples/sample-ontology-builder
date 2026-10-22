@@ -40,7 +40,7 @@ export function StageRail({
       className="rail"
       data-last={last || undefined}
       data-badge={badge ? '' : undefined}
-      style={{ ['--at' as string]: station / 100 }}
+      style={{ ['--at' as string]: station / 100, ['--station-count' as string]: stations.length }}
     >
       <div className="rail-track" aria-hidden="true">
         {badge && (
@@ -52,7 +52,7 @@ export function StageRail({
           <motion.span
             className="rail-lit"
             initial={false}
-            animate={{ width: `${station}%` }}
+            animate={{ '--rail-progress': `${station}%` }}
             transition={still ? { duration: 0 } : { duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
           />
         </span>

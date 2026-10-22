@@ -51,6 +51,10 @@ export class Stage {
     this.controls.minPolarAngle = 0.35;
     this.controls.maxPolarAngle = 1.15;
     this.controls.addEventListener('change', () => this.wake());
+    this.controls.addEventListener('start', () => {
+      this.tweens.delete('camera');
+      this.tweens.delete('model-zoom');
+    });
     this.scene.add(new THREE.AmbientLight(0xffffff, 1));
     this.resize = new ResizeObserver(() => this.fit());
     this.resize.observe(host);
@@ -97,7 +101,11 @@ export class Stage {
     const from = this.controls.target.clone();
     const size = this.size;
     this.tween('camera', 0, 1, ms, (t) => {
+      // Translate the eye with its target. Moving only the target rotates the camera
+      // and invalidates the screen-space bounds used by fitTo (especially after a layer).
+      const previous = this.controls.target.clone();
       this.controls.target.lerpVectors(from, view.target, t);
+      this.camera.position.add(this.controls.target.clone().sub(previous));
       this.size = size + (view.size - size) * t;
       // The camera alone: the canvas keeps its size (resizing it each frame reallocates it).
       this.project();
@@ -118,6 +126,11 @@ export class Stage {
   ) {
     const { clientWidth: w, clientHeight: h } = this.host;
     if (!w || !h || box.isEmpty()) return;
+    // Finish a drag's remaining inertia before measuring the new arrangement.
+    const damping = this.controls.enableDamping;
+    this.controls.enableDamping = false;
+    this.controls.update();
+    this.controls.enableDamping = damping;
     this.camera.updateMatrixWorld();
     const across = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
     const up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);

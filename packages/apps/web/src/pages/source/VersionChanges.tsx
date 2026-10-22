@@ -1,16 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, RotateCcw, X } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { knowledgeApi, type Reached } from '../../lib/knowledge';
+import { knowledgeApi, type KnowledgeSnapshot, type Reached } from '../../lib/knowledge';
 import { locale } from '../../i18n';
 import './impact.css';
 import { keys } from '../../lib/query-keys';
+import { KnowledgeLoader } from '../../components/KnowledgeLoader';
+import { LoadError } from '../../components/LoadError';
+import { VersionChangeList, type ChangeFilter } from './VersionChangeList';
+import { changeLabels } from './version-change-labels';
 
 const ORDER: Reached['how'][] = ['added', 'changed', 'removed', 'depends'];
 // What people name first; columns, joins and code lists are the detail under them.
 const NAMED: Reached['kind'][] = ['concept', 'relation_type', 'metric', 'term'];
-const NAMES = 8;
+const NAMES = 4;
 
 /** "새로 지표 6 · 바뀐 컬럼 30": how many of each kind, each way. */
 function tally(
@@ -48,21 +52,26 @@ export function VersionChanges({
   current,
   canEdit,
   onSettled,
+  snapshot,
 }: {
   projectId: string;
   version: number;
   current: number;
   canEdit: boolean;
+  /** The snapshot of this version, used only to resolve readable names. */
+  snapshot?: KnowledgeSnapshot;
   /** The active version moved (gone back, a candidate applied) or the candidate was set
    * aside: what was looked at is done with. */
   onSettled: (active: number) => void;
 }) {
   const { t } = useTranslation('knowledge');
+  const language = locale();
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
   const [deciding, setDeciding] = useState<Decision | null>(null);
   const [reason, setReason] = useState('');
   const [detail, setDetail] = useState(false);
+  const [filter, setFilter] = useState<ChangeFilter>({ kind: 'all', how: 'all' });
   const changes = useQuery({
     queryKey: keys.knowledge.versionChanges(projectId, version),
     queryFn: () => knowledgeApi.versionChanges(projectId, version),
@@ -81,6 +90,22 @@ export function VersionChanges({
       knowledgeApi[action](projectId, version, reason.trim() || t(`versions.${action}Reason`)),
     onSuccess: (decidedOn, action) => settled(action === 'promote' ? decidedOn.version : current),
   });
+  const labelFor = useMemo(
+    () => changeLabels(snapshot, changes.data?.reached ?? [], language),
+    [snapshot, changes.data?.reached, language],
+  );
+  if (changes.isPending)
+    return (
+      <div className="version-changes-state" aria-busy="true">
+        <KnowledgeLoader label={t('versions.loading')} />
+      </div>
+    );
+  if (changes.isError && !changes.data)
+    return (
+      <div className="version-changes-state">
+        <LoadError error={changes.error} onRetry={() => void changes.refetch()} />
+      </div>
+    );
   const data = changes.data;
   const status = data?.version.status ?? 'published';
   // A candidate never was the knowledge: it is applied or discarded, not gone back to.
@@ -115,7 +140,7 @@ export function VersionChanges({
           ...g,
           names: data.reached
             .filter((r) => r.kind === g.kind && r.how === g.how)
-            .map((r) => r.label),
+            .map((r) => labelFor(r).title),
         }))
     : [];
   return (
@@ -127,11 +152,7 @@ export function VersionChanges({
             {t(`versions.status.${status}`)}
           </span>
         )}
-        {changes.isPending ? (
-          <span className="activity-dot" aria-hidden="true" />
-        ) : (
-          <span>{origin}</span>
-        )}
+        <span>{origin}</span>
         {data && data.reached.length > 0 && (
           <span className="version-total">
             {t('versions.total', { count: data.reached.length })}
@@ -143,7 +164,10 @@ export function VersionChanges({
               type="button"
               className="impact-run"
               aria-expanded={detail}
-              onClick={() => setDetail((open) => !open)}
+              onClick={() => {
+                setFilter({ kind: 'all', how: 'all' });
+                setDetail((open) => !open);
+              }}
             >
               {detail ? t('versions.lessDetail') : t('versions.moreDetail')}
             </button>
@@ -223,15 +247,30 @@ export function VersionChanges({
       {data && data.reached.length === 0 && <p className="inspector-note">{t('versions.none')}</p>}
       {data && data.reached.length > 0 && (
         <>
-          <ul className="impact-reach">
-            {tally(data.reached).map((g) => (
-              <li key={`${g.how}:${g.kind}`} data-how={g.how}>
-                <em>{t(`impact.how.${g.how}`)}</em>
-                {t(`impact.kind.${g.kind}`)} {g.count}
-              </li>
-            ))}
-          </ul>
-          {groups.length > 0 && (
+          {!detail && (
+            <ul className="impact-reach">
+              {tally(data.reached).map((g) => (
+                <li key={`${g.how}:${g.kind}`} data-how={g.how}>
+                  <button
+                    type="button"
+                    aria-label={t('versions.browser.openKind', {
+                      kind: t(`impact.kind.${g.kind}`),
+                      how: t(`impact.how.${g.how}`),
+                      count: g.count,
+                    })}
+                    onClick={() => {
+                      setFilter({ kind: g.kind, how: g.how });
+                      setDetail(true);
+                    }}
+                  >
+                    <em>{t(`impact.how.${g.how}`)}</em>
+                    {t(`impact.kind.${g.kind}`)} {g.count}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {!detail && groups.length > 0 && (
             <dl className="version-groups">
               {groups.map((g) => (
                 <div key={`${g.how}:${g.kind}`} data-how={g.how}>
@@ -249,18 +288,17 @@ export function VersionChanges({
             </dl>
           )}
           {detail && (
-            <ul className="impact-reach version-detail">
-              {[...data.reached]
-                .sort((a, b) => ORDER.indexOf(a.how) - ORDER.indexOf(b.how))
-                .map((r) => (
-                  <li key={`${r.kind}:${r.id}`} data-how={r.how}>
-                    <em>{t(`impact.how.${r.how}`)}</em>
-                    {t(`impact.kind.${r.kind}`)} {r.label}
-                  </li>
-                ))}
-            </ul>
+            <VersionChangeList
+              key={`${filter.kind}:${filter.how}`}
+              items={data.reached}
+              labelFor={labelFor}
+              initial={filter}
+            />
           )}
         </>
+      )}
+      {changes.isError && (
+        <LoadError error={changes.error} onRetry={() => void changes.refetch()} compact />
       )}
       {restore.isError && (
         <p className="form-error" role="alert">

@@ -236,6 +236,10 @@ export default {
       '{{elapsed}} · 完了するとテーブルマップが新しいバージョンに切り替わります。進捗を見る',
   },
   table: {
+    grainOne: '{{entity}}単位',
+    grainCombination: '{{entities}}の組み合わせ',
+    grainColumns: '基準列: {{columns}}',
+    grainOriginal: '元の行の説明を表示',
     tab: {
       overview: '概要',
       metrics: '指標',

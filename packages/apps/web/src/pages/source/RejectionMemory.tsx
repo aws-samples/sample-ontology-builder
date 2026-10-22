@@ -14,7 +14,15 @@ import './rejection-memory.css';
 type Rejections = components['schemas']['RejectionList'];
 type Rejection = components['schemas']['ReviewRejection'];
 
-export function RejectionMemory({ projectId, canEdit }: { projectId: string; canEdit: boolean }) {
+export function RejectionMemory({
+  projectId,
+  canEdit,
+  label,
+}: {
+  projectId: string;
+  canEdit: boolean;
+  label?: string;
+}) {
   const { t } = useTranslation('review');
   const [open, setOpen] = useState(false);
   const client = useQueryClient();
@@ -46,10 +54,11 @@ export function RejectionMemory({ projectId, canEdit }: { projectId: string; can
         type="button"
         className="knowledge-version-changes"
         title={t('rememberedExclusionsHint')}
+        aria-label={label ? t('rememberedExclusions') : undefined}
         onClick={() => setOpen(true)}
       >
         <EyeOff size={14} aria-hidden="true" />
-        {t('rememberedExclusions')}
+        {label ?? t('rememberedExclusions')}
       </button>
       <Dialog
         open={open}

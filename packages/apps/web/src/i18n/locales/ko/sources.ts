@@ -229,6 +229,10 @@ export default {
     bannerBody: '{{elapsed}} · 끝나면 테이블 지도가 새 버전으로 바뀝니다. 진행 보기',
   },
   table: {
+    grainOne: '{{entity}} 단위',
+    grainCombination: '{{entities}}의 조합',
+    grainColumns: '기준 컬럼: {{columns}}',
+    grainOriginal: '행 단위 원문 설명 보기',
     tab: {
       overview: '개요',
       metrics: '지표',
