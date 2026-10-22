@@ -360,3 +360,49 @@ def test_a_value_probe_reads_through_the_approved_row_rules():
     assert probe("d.users", "uid", "u-kept") is True
     assert all(type(s).__name__ != "_CompiledSql" for s in sent)
     assert all('"test"' in str(s) for s in sent)
+
+
+def test_a_kept_probe_answer_is_never_shared_across_row_rules_or_access_scopes():
+    """Review 2c55ed332: the kept probe answers crossed a candidate of the same version
+    with other row rules, and a narrowed view reused the whole data's answer."""
+    from core.knowledge.edit import ExclusionSet, apply_changes
+    from core.query.firewall import DataScope, visible
+    from core.query.value_probe import forget_measured, probing
+
+    before = policy_knowledge()
+    for t in before.tables:
+        t.partition_bytes = 1000
+    after = apply_changes(before, [ExclusionSet(table="d.users", column="test", value=None)])
+    assert before.version == after.version
+    calls = []
+
+    def warehouse(sql):
+        calls.append(str(sql))
+        return QueryResult(["held"], [] if "<> 'Y'" in sql else [["1"]], 0)
+
+    forget_measured()
+    # The baseline (an excluded row holds it) measured first: the candidate is its own.
+    assert probing(before, scoped_runner(before, warehouse))("d.users", "uid", "test") is False
+    assert probing(after, scoped_runner(after, warehouse))("d.users", "uid", "test") is True
+    assert len(calls) == 2
+    # The same knowledge asked again: kept.
+    assert probing(before, scoped_runner(before, warehouse))("d.users", "uid", "test") is False
+    assert len(calls) == 2
+
+    # A narrowed view never takes the whole data's answer, nor leaves one.
+    limited = visible(before, DataScope(denied_columns=frozenset({"d.users.uid"})))
+    narrow = visible(before, DataScope(denied_columns=frozenset({"d.sales.amount"})))
+    sent = []
+
+    def positive(sql):
+        sent.append(str(sql))
+        return QueryResult(["held"], [["1"]], 0)
+
+    forget_measured()
+    assert probing(before, scoped_runner(before, positive))("d.users", "uid", "u-1") is True
+    assert len(sent) == 1
+    assert probing(narrow, scoped_runner(narrow, positive))("d.users", "uid", "u-1") is True
+    assert len(sent) == 2  # measured for that view, not the whole data's answer
+    assert probing(narrow, scoped_runner(narrow, positive))("d.users", "uid", "u-1") is True
+    assert len(sent) == 3  # and kept for no one, itself again included
+    assert limited._scoped and narrow._scoped and not before._scoped

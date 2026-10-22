@@ -735,6 +735,9 @@ class KnowledgeSnapshot(Persisted):
     # Of those, the columns whose catalog labels the document's are shown beside (in the
     # question's language, the catalog's in another). Never stored or sent.
     _labels_beside_catalog: frozenset[str] = PrivateAttr(default=frozenset())
+    # A view one person's data scope narrowed (firewall.visible): what is measured on it is
+    # theirs alone, never kept for another. Never stored or sent.
+    _scoped: bool = PrivateAttr(default=False)
     # Changes people applied (knowledge/edit.py), in order. Each analysis replays them
     # over what it found, so a person's correction outlives the next re-analysis.
     edits: list[dict[str, Any]] = []

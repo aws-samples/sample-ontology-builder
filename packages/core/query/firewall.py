@@ -727,6 +727,8 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
     seen = _known_only(seen)
     seen._source_context = None
     seen._row_rules = _rules_seen(snapshot, {t.id: t for t in tables})
+    # One person's view: nothing measured on it is shared (value_probe's kept answers).
+    seen._scoped = True
     return seen
 
 
