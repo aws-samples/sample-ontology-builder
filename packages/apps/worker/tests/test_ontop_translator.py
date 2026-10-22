@@ -19,3 +19,18 @@ def test_the_sql_comes_back_with_the_head_that_maps_its_columns(monkeypatch):
     )
     got = ontop_translator.handler({"sparql": "SELECT ...", "project_id": "p"}, None)
     assert got == {"sql": SQL, "head": HEAD}
+
+
+def test_ontop_is_given_the_time_its_caller_says_else_fifty_seconds(monkeypatch):
+    """N-review fix 9: a translation within the caller's time (lambda_translator)."""
+    monkeypatch.setenv("KNORIA_ONTOP_URL", "http://ontop")
+    given: list[float] = []
+
+    def opened(request, timeout):
+        given.append(timeout)
+        return io.BytesIO(f"{HEAD}\n{SQL}\n".encode())
+
+    monkeypatch.setattr(ontop_translator, "urlopen", opened)
+    ontop_translator.handler({"sparql": "S", "project_id": "p", "timeout_s": 12}, None)
+    ontop_translator.handler({"sparql": "S", "project_id": "p"}, None)
+    assert given == [12.0, 50.0]

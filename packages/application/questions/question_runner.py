@@ -2,10 +2,12 @@
 SQL the model writes), each step shown as it runs, the answer and its parts kept.
 """
 
+import contextvars
 import json
 import logging
 import time
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from copy import copy
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
@@ -31,6 +33,7 @@ from application.questions.evidence import Evidence, partial_note
 from application.questions.execution_trace import keep as keep_trace
 from application.questions.local_time import LOCAL_ZONE
 from application.questions.newest_data import NewestData, _with_newest, _with_unmeasured
+from application.questions.ontop_guard import guarded, ontop_turn, skipping
 from application.questions.paths import Translate, sparql_path
 from application.questions.pins import Pins, pinned
 from application.questions.question_models import Picked, picked
@@ -142,6 +145,9 @@ class QuestionRunner(TermLearning, NewestData):
     scopes: Callable[[str, str], DataScope] = lambda _project, _user: EVERYTHING
     # SPARQL -> SQL through Ontop, where it is deployed: the path after the QuerySpec.
     translate: Translate | None = None
+    # A turn whose Ontop translation failed on Ontop's side asks it nothing more
+    # (ontop_guard.py); off: every question asks it.
+    ontop_skip_after_error: bool = True
     # Questions answered and confirmed, with their SQL: examples for SQL the model writes.
     verified: VerifiedRepository = field(default_factory=InMemoryVerifiedRepository)
     # Whether a question the earlier paths cannot answer goes on to SQL the model writes.
@@ -156,6 +162,10 @@ class QuestionRunner(TermLearning, NewestData):
     # How a part is started as a question of its own (the worker invokes itself); None:
     # answered here (local development and tests).
     start_part: Callable[[Question], None] | None = None
+    # Without start_part: the parts answered here PARTS_AT_ONCE at a time, each line in a
+    # thread of its own, as the worker runs them (an evaluation measures what the product
+    # does); off: one after another (local development and tests).
+    parts_together: bool = False
     # What the documents say about an answer, from the graph; None: no graph here.
     evidence: Evidence | None = None
     # Whether the question's project is not deleted: its answer is not written after it.
@@ -352,8 +362,20 @@ class QuestionRunner(TermLearning, NewestData):
         if kept is not None:
             finished["status"] = kept.status
         # The first parts start now; each part, done, starts the one PARTS_AT_ONCE after it.
-        for part in parts[:PARTS_AT_ONCE]:
-            self._start_part(part)
+        first = parts[:PARTS_AT_ONCE]
+        if self.start_part is None and self.parts_together and len(first) > 1:
+            # Each line answers its part, then the one PARTS_AT_ONCE after it (_next_part),
+            # all done before this returns; each thread in this run's context (its trace,
+            # its policy).
+            with ThreadPoolExecutor(max_workers=len(first)) as pool:
+                for done in [
+                    pool.submit(contextvars.copy_context().run, self._start_part, part)
+                    for part in first
+                ]:
+                    done.result()
+        else:
+            for part in first:
+                self._start_part(part)
         return ended(finished["status"])
 
     def _parts(self, question: Question, answer: Answer) -> list[Question]:
@@ -631,6 +653,7 @@ class QuestionRunner(TermLearning, NewestData):
             reusing(reuse),
             selected_scope(question.question, chosen),
             asked_by_person(question.person_words),
+            ontop_turn(question.project_id, logical_task),
         ):
             result = self.ask(
                 question.project_id,
@@ -1007,14 +1030,19 @@ class QuestionRunner(TermLearning, NewestData):
 
         paths = []
         if self.translate is not None:
+            guard = self.ontop_skip_after_error
             ontop = sparql_path(
                 project_id=project_id,
                 client=self.model_client(),
                 model_id=self.model_id,
                 today=today,
-                translate=self.translate,
+                translate=guarded(self.translate)
+                if self.ontop_skip_after_error
+                else self.translate,
                 run_sql=run_sql,
             )
+            if guard:
+                ontop = skipping(ontop)
             paths.append(Path("ontop", shown(ontop)))
         if self.direct:
 

@@ -619,11 +619,15 @@ def _spec_path(
                     "scope.already_resolved", scope
                 )
         # A value the question names, found in the table that holds it (value_probe).
-        probe = probing(snapshot, run_sql)
+        # Not in a question its spec splits: each part, asked on its own, probes for
+        # itself; what the whole would measure is dropped with the split (N-review fix 8).
+        splits = not spec.answerable and len(spec.parts) >= 2
+        probe = None if splits else probing(snapshot, run_sql)
         # The model's own question back among tables a value tells apart: read again in
         # the options holding it (one, or each apart), not asked.
         if (
             not spec.answerable
+            and not splits
             and spec.clarify
             and not attempt
             and (settled := resolved_by_value(snapshot, question, spec, probe))

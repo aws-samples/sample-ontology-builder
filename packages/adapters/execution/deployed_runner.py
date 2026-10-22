@@ -63,10 +63,11 @@ def deployed_runner(
         changes=DynamoChangeRepository(settings.table_name),
         scopes=DynamoProjectRepository(settings.table_name).scope_of,
         translate=(
-            lambda_translator(settings.ontop_function_name)
+            lambda_translator(settings.ontop_function_name, settings.ontop_timeout_s)
             if settings.ontop_function_name
             else None
         ),
+        ontop_skip_after_error=settings.ontop_skip_after_error,
         verified=DynamoVerifiedRepository(settings.table_name),
         definitions=partial(
             pending_definitions, expansion, usable=usable_documents(documents, expansion)

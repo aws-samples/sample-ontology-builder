@@ -142,6 +142,10 @@ class Settings(BaseSettings):
     json_function_name: str = ""
     # The Ontop translator, when the Ontop comparison is deployed.
     ontop_function_name: str = ""
+    # What one Ontop translation may take (seconds), and whether a turn whose translation
+    # failed on Ontop's side asks it nothing more (application/questions/ontop_guard.py).
+    ontop_timeout_s: int = 25
+    ontop_skip_after_error: bool = True
     # Loads a published version into the graph; empty when there is no graph (locally).
     graph_loader_function_name: str = ""
     # Reads what the documents say about an answer from the graph; empty: answers go without.

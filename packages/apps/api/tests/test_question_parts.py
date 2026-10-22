@@ -392,3 +392,34 @@ def test_a_part_that_splits_again_is_said_so_and_a_question_splitting_is_off_for
         f"/projects/{project_id}/questions/{parent['parts'][0]}", headers=as_user("alice")
     ).json()
     assert part["answer"]["message"].startswith("이 질문은 다시 여러 계산으로 나뉩니다:")
+
+
+def test_parts_answered_here_together_run_two_at_a_time_as_the_worker_runs_them(
+    app, client, as_user, scoped
+):
+    """N-review fix 6: an evaluation answers a split question's parts here (no worker run
+    of their own), one after another, while the product runs PARTS_AT_ONCE at once. With
+    parts_together the first two answer at the same time, the third after one of them,
+    all before the question's run returns."""
+    import threading
+
+    runner = _split_runner(app, None)
+    runner.parts_together = True
+    run = runner.run
+    both = threading.Barrier(2, timeout=3)
+    answered: list[str] = []
+
+    def answering(event):
+        part = runner.questions.get(event["project_id"], event["question_id"])
+        if part is not None and part.parent_id and part.question != "환불 건수":
+            both.wait()  # the two first parts at once, or this times out
+        run(event)
+        if part is not None and part.parent_id:
+            answered.append(part.question)
+
+    runner.run = answering
+    project_id = project(client, as_user, scoped)
+    parent = ask(client, project_id, THREE, as_user("alice"))
+    assert sorted(answered) == ["결제 건수", "유저 수", "환불 건수"]
+    for part_id in parent["parts"]:
+        assert runner.questions.get(project_id, part_id).status == "answered"
