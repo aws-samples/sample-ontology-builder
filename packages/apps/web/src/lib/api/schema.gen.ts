@@ -5115,7 +5115,7 @@ export interface components {
             op: "=" | "!=" | "in" | "not in" | ">" | ">=" | "<" | "<=" | "between" | "like" | "not like" | "is null" | "is not null";
             /**
              * Value
-             * @description 코드 컬럼이면 이름이 아니라 코드 값. between은 [낮은 값, 높은 값], like는 %를 쓴 패턴, is null·is not null은 비움
+             * @description 코드 컬럼이면 이름이 아니라 코드 값. between은 [낮은 값, 높은 값], like는 %를 쓴 패턴: 대소문자를 가리지 않고 '%낱말%'은 그 낱말 전체로 맞추므로 낱말의 일부(첫 글자를 뺀 꼴)가 아니라 개념의 낱말을 온전히 쓰고, 여러 낱말로 된 개념은 낱말마다 조건을 따로 둔다. is null·is not null은 비움
              * @default
              */
             value: string | string[];

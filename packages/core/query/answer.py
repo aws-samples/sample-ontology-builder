@@ -1,6 +1,7 @@
 """Answer a question: spec, SQL, execution, and results with code names."""
 
 import hashlib
+import itertools
 import json
 import logging
 import pathlib
@@ -538,7 +539,13 @@ def _spec_path(
     # A spec that does not compile or run, or whose answer is doubted, is sent back once
     # with the reason: the engine names a metric that does not exist more often than it
     # misreads a question.
-    for attempt in range(2):
+    # Two readings; one more only to read a containment again with the values it matched
+    # when the second was spent on another retry (matched_values, read once a question).
+    readings = 2
+    values_read = False
+    for attempt in itertools.count():
+        if attempt >= readings:
+            break
         on_step("retry" if attempt else "interpret")
         started = time.monotonic()
         try:
@@ -679,7 +686,18 @@ def _spec_path(
         from core.query.matched_values import fragment_values
 
         rows_of = _spec_rows(snapshot, question, today, reading.read, run_sql)
-        spec, fragment_said = fragment_values(spec, rows_of)
+        several: list[tuple[str, list[str]]] = []
+        reread = not values_read
+        fragment = fragment_values(spec, rows_of, several if reread else None)
+        spec, fragment_said = fragment
+        if several:
+            # A fragment holding several values: which the question means is the
+            # writer's, read again with them (one reading more when the last was spent).
+            from core.query.matched_values import sent_back
+
+            values_read, readings = True, max(readings, attempt + 2)
+            failed, why = (spec, sent_back(several) or ""), "matched_values"
+            continue
         picked_said = [*picked_said, *fragment_said]
         undefaulted, spec = spec, with_default_filters(snapshot, spec, question)
         result.spec = spec
@@ -858,10 +876,11 @@ def _spec_path(
         matched, asking = match_check(spec, rows_of, seen)
         from core.query.matched_values import sent_back
 
-        if asking is None and not attempt and (values := sent_back(seen)):
+        if asking is None and not values_read and (values := sent_back(seen)):
             # A containment matching several values, read once more with them: the
             # question's words against the data's values, never a pattern guessed from a
             # catalog that lists none (2026-10-22: '%type 2%' for "2형 당뇨").
+            values_read, readings = True, max(readings, attempt + 2)
             failed, why = (spec, values), "matched_values"
             continue
         if asking is not None:
