@@ -164,7 +164,7 @@ def test_the_answer_s_columns_are_the_sparql_s_variables_as_ontop_s_head_makes_t
     )
 
 
-def test_ontop_s_sql_reads_a_containment_whatever_the_case():
+def test_ontop_s_sql_reads_a_containment_as_a_word_whatever_the_case():
     """2026-10-22: a text's containment is read whatever its letters' case on every path."""
     ran: list[str] = []
     native = 'SELECT r1."d" AS "d1" FROM "dw"."users" r1 WHERE r1."d" LIKE \'%Diabetes%\''
@@ -173,4 +173,5 @@ def test_ontop_s_sql_reads_a_containment_whatever_the_case():
     )
     with contextlib.suppress(AttributeError):  # the stub runner returns no rows
         run("당뇨병 환자", SNAPSHOT)
-    assert ran and "LOWER(" in ran[0] and "LIKE LOWER('%Diabetes%')" in ran[0]
+    # The term as a word of the text, whatever its case (query/words.py).
+    assert ran and "REGEXP_LIKE(LOWER(r1." in ran[0] and ")diabetes(" in ran[0]

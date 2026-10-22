@@ -50,7 +50,15 @@ def chosen_of(turns: list[Question], question: Question) -> list[str]:
             continue
         if not 0 <= reply.option < len(clarification.options):
             continue
-        tables = [r.table for r in clarification.options[reply.option].refers if r.table]
+        refers = clarification.options[reply.option].refers
+        valued = [r for r in refers if r.table and r.column and r.values]
+        if valued:
+            # A reading of a term's values (matched_values): its exact values next time.
+            from core.query.matched_values import chosen_marker
+
+            found.extend(chosen_marker(r) for r in valued)
+            continue
+        tables = [r.table for r in refers if r.table]
         if len(tables) == 1:
             found.append(tables[0])
         elif tables:

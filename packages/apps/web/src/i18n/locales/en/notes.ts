@@ -284,9 +284,9 @@ export default {
       "This project's definition is {{project}} ({{project_table}}). This answer counted the other one, {{metric}} ({{table}}).",
   },
   filter: {
-    matched_values: "{{column}}: counted the {{n}} values holding '{{pattern}}': {{values}}.",
-    matched_within_word:
-      "Values where '{{word}}' is part of another word ({{values}}) were included too. Say so to leave them out.",
+    matched_values:
+      "{{column}}: counted the {{n}} values holding '{{pattern}}' as a word: {{values}}.",
+    matched_picked: "'{{pattern}}' was counted as the values picked: {{values}}.",
     value_unnamed:
       '{{table}}.{{column}}: the knowledge does not tie the value {{values}} to a name. Filtering by the name could lose the rows its list of names lacks, so the code was counted as given.',
     null_kept:

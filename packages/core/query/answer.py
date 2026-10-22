@@ -665,6 +665,10 @@ def _spec_path(
             ), None
         # A person's default filter, for a question naming no value of its column (정의 표
         # scope.default_filter): its condition added, compiled as the spec's own.
+        # A reading of a term's values the person picked earlier, as its exact values.
+        from core.query.matched_values import chosen_values
+
+        spec, picked_said = chosen_values(spec, chosen)
         undefaulted, spec = spec, with_default_filters(snapshot, spec, question)
         result.spec = spec
         # One the question (or the spec's breakdown) lifted is said, never silent.
@@ -822,11 +826,27 @@ def _spec_path(
             result.notes.append(note(f"answer.retried_{why}"))
             _log_retried(question, why, failed[1])
         found, rows = _found(result, spec, compiled, rows, said, snapshot, shown, sized, authored)
-        # The values a text's containment matched, said (matched_values).
-        from core.query.matched_values import matched_notes
+        # The values a text's containment matched over the answer's own rows, said; a term
+        # some values hold only inside a longer word asked back (matched_values).
+        from core.query.matched_values import match_check
 
-        if matched := matched_notes(snapshot, spec, run_sql):
-            found = found.model_copy(update={"notes": [*found.notes, *matched]})
+        matched, asking = match_check(
+            spec, _spec_rows(snapshot, question, today, reading.read, run_sql)
+        )
+        if asking is not None:
+            asked = result.model_copy(
+                update={
+                    "status": "needs_clarification",
+                    "clarification": asking,
+                    "message": asking.question,
+                    "rows": [],
+                    "columns": [],
+                    "column_types": [],
+                }
+            )
+            return asked, None
+        if matched or picked_said:
+            found = found.model_copy(update={"notes": [*found.notes, *picked_said, *matched]})
         rendered = found.rows
         if not unavailable and rendered and _all_empty(rendered, len(spec.measures)):
             return found, _fell("empty", "행은 있지만 수치가 모두 비어 있습니다.", sql=result.sql)
@@ -859,6 +879,36 @@ def _spec_path(
     if doubted:
         return doubted
     return _not_answered(result, failed, why, last_refusal, last_said)
+
+
+def _spec_rows(
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    today: date,
+    sense_read: tuple[int, ...],
+    run_sql: Callable[..., QueryResult],
+) -> Callable[[QuerySpec], list[list[str | None]] | None]:
+    """A spec compiled and run as the answer's is, the person's rules applied: its rows
+    as the answer shows them; None when it is not compiled or not run."""
+    from core.query.row_policy import certified_sql
+
+    def run(spec: QuerySpec) -> list[list[str | None]] | None:
+        read = sense_read if spec.time_sense != "unstated" else ()
+        try:
+            ready = _compiled(snapshot, spec, question, today, sense_read=read).ready
+            if ready is None:
+                return None
+            checked = [ready.checked_sql] if ready.checked_sql else []
+            found = run_sql(
+                ready.base_table, certified_sql(snapshot, ready.sql, ready.base_table), *checked
+            )
+            own, _ = ready.rows(found.rows)
+        except Exception:  # what was matched is read when it can be, never required
+            log.warning("filter.matched_unread")
+            return None
+        return [list(r) for r in own]
+
+    return run
 
 
 def _what_it_asks(
