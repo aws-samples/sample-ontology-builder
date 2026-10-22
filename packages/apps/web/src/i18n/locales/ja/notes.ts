@@ -333,6 +333,7 @@ export default {
     retried_unreadable: '最初の解釈が形式に合わなかったため、解釈し直しました。',
     retried_relative_days:
       '最初の解釈が質問の述べていない期間の日付を直接書いたため、解釈し直しました。',
+    retried_matched_values: '最初の解釈の条件に合った値を見て、もう一度解釈しました。',
     retried_compile: '最初の解釈をクエリにできなかったため、解釈し直しました。',
     retried_run: '最初のクエリが実行できなかったため、解釈し直しました。',
     retried_picked_none: '最初の解釈が選んだ基準時点に行がなかったため、解釈し直しました。',

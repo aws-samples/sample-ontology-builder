@@ -484,6 +484,7 @@ COMPUTED_NOTES = frozenset(
         # How the run went, naming nothing.
         "answer.retried_unreadable",
         "answer.retried_relative_days",
+        "answer.retried_matched_values",
         "answer.retried_compile",
         "answer.retried_run",
         "answer.retried_picked_none",

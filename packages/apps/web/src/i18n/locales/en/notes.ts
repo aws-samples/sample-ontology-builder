@@ -341,6 +341,8 @@ export default {
     retried_unreadable:
       'The first reading was not in the expected form, so the question was read again.',
     retried_relative_days: 'The first reading wrote days the question does not state; read again.',
+    retried_matched_values:
+      'Read again after seeing the values the first reading’s condition matched.',
     retried_compile:
       'The first reading could not be made into a query, so the question was read again.',
     retried_run: 'The first query did not run, so the question was read again.',

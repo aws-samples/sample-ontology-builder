@@ -64,3 +64,26 @@ def test_every_member_apart_picked_is_carried_as_one_pick_of_them_all():
     assert chosen_of([asked, picked], turn("q3", 2)) == [
         EACH + "dw.alpha_user_mst,dw.bravo_user_mst"
     ]
+
+
+def test_a_reading_of_a_term_s_values_is_carried_with_its_term():
+    """A matched-values reading picked (matched_values) is carried keyed by the term it
+    was asked of, so a later question of another term is never read by it (review
+    72ad08d40, finding 1)."""
+    import json
+
+    from core.query.matched_values import VALUES
+
+    ref = TermRef(table="dw.conditions", column="description", values=["Diabetes mellitus"])
+    asked = turn("q1", 0)
+    assert asked.answer is not None and asked.answer.clarification is not None
+    asked.answer.clarification = Clarification(
+        kind="choice", term="diabetes", question="어디까지 셀까요?",
+        options=[Option(label="낱말로 든 값만", refers=[ref])],
+    )  # fmt: skip
+    picked = turn("q2", 1, reply=TermAnswer(question_id="q1", option=0))
+    [carried] = chosen_of([asked, picked], turn("q3", 2))
+    assert carried.startswith(VALUES)
+    assert json.loads(carried[len(VALUES) :]) == [
+        "diabetes", "dw.conditions", "description", ["Diabetes mellitus"],
+    ]  # fmt: skip
