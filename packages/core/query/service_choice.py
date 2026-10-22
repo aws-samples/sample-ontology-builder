@@ -838,9 +838,10 @@ def held_apart(
         columnless -= set(tables)
         where: dict[str, tuple[str, str]] = {}
         ids: dict[str, list[str]] = {}
-        # A service measured for none of the ids (a probe failed, past its cap): it may
-        # hold them as well as any.
-        untold = set(tables)
+        # A service holding none of the ids is left out only when each id was measured
+        # absent from it; one id not told (a probe failed, past its cap) and it may hold
+        # that one as well as any (review c550633f2 C3).
+        absent = set(tables)
         for value in values:
             found: dict[str, tuple[str, str]] = {}
             held = (
@@ -849,11 +850,11 @@ def held_apart(
                 )
                 or {}
             )
-            untold &= {s for s, h in held.items() if h is None}
+            absent &= {s for s, h in held.items() if h is False}
             for service, at in found.items():
                 where.setdefault(service, at)
                 ids.setdefault(service, []).append(value)
-        untold -= set(where)
+        untold = set(tables) - set(where) - absent
         holders = {
             service: where[service]
             for service in tables
@@ -934,7 +935,11 @@ def _apart(
     """`spec`'s counts once per holder service, each of its own table held to the ids as
     the condition holds them (its operator and every value, in its own column), labelled
     with the service; None when the spec is no plain count of the condition's table (a
-    breakdown, a ranking, another figure or condition on it)."""
+    breakdown, a ranking, another figure or condition on it), or when a part would not be
+    counted with every other condition the spec has (one on another table its table
+    reaches by no join: kept_conditions.unkept): never split without it."""
+    from core.query.kept_conditions import unkept
+
     table_id = condition.table
     metrics = {m.id: m for m in snapshot.metrics}
     if (
@@ -963,18 +968,27 @@ def _apart(
             mapped = counterpart(snapshot, table_id, counted, table) if counted else None
             if counted and mapped is None:
                 return None
+            # The id held in the service's own column; every condition on another table
+            # (the measure's own and the spec's) kept as it is.
+            moved = condition.model_copy(update={"table": table, "column": column})
+            others = [f for f in m.filters if f.table != table_id]
             measures.append(
                 m.model_copy(
                     update={
                         "metric": None, "table": table, "aggregation": aggregation,
-                        "column": mapped,
-                        "filters": [
-                            condition.model_copy(update={"table": table, "column": column})
-                        ],
+                        "column": mapped, "filters": [moved, *others],
                         "label": f"{m.label} ({service})",
                     }
                 )
             )  # fmt: skip
-    return spec.model_copy(
+    split = spec.model_copy(
         update={"measures": measures, "filters": [f for f in spec.filters if f.table != table_id]}
     )
+    # Each part against the measure it was split from: every condition it had, and the
+    # spec's, but the id's own (moved to the service's column), still holds its rows.
+    kept = [f for f in spec.filters if f != condition]
+    for part, m in zip(split.measures, [m for _ in holders for m in spec.measures], strict=True):
+        required = [*(f for f in m.filters if f != condition), *kept]
+        if unkept(snapshot, required, split, part):
+            return None
+    return split
