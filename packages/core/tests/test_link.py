@@ -1426,3 +1426,38 @@ def test_a_join_onto_few_keys_stands_when_named_declared_or_the_parent_is_large(
     rel, columns, own = _low_cardinality_case("is_gift", "tier_no", LOW_CARDINALITY)
     unconfirm_low_cardinality_parents([rel], columns, own)
     assert rel.status == "join"
+
+
+def test_a_key_unique_only_in_a_few_small_groups_of_a_master_is_not_grouped():
+    """Synthea 2026-10-22: providers' gender was unique only among the two providers with
+    125 encounters, so patients' gender was joined to it as a code list, and 'F' named by
+    one provider. A column of groups keys the codes in its groups, not in a few."""
+    import sys
+    from pathlib import Path
+
+    import duckdb
+
+    from core.analysis.link_columns import candidate_columns
+    from core.analysis.link_dictionaries import group_of
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    import linkbench
+
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA tpch")
+    db.execute("CREATE TABLE tpch.providers (id VARCHAR, name VARCHAR, gender VARCHAR, n VARCHAR)")
+    rows = [(f"p{i}", f"Name{i}", "F" if i % 3 else "M", str(100 + i // 4)) for i in range(40)]
+    rows += [("p-a", "Margrett284 Davis923", "F", "125"), ("p-b", "Otha286 Roberts511", "M", "125")]
+    db.executemany("INSERT INTO tpch.providers VALUES (?, ?, ?, ?)", rows)
+    db.execute(
+        "CREATE TABLE tpch.patients AS SELECT 'x' || i AS id, "
+        "(ARRAY['F', 'M'])[CAST(1 + hash(i) % 2 AS BIGINT)] AS gender FROM range(300) t(i)"
+    )
+    profiles = linkbench.profiles(db)
+    providers = next(p for p in profiles if p.table == "providers")
+    table_rows = [list(r) for r in db.execute("SELECT * FROM tpch.providers").fetchall()]
+    rel = Relationship(
+        child_table="tpch.patients", parent_table="tpch.providers",
+        pairs=[Pair(child="gender", parent="gender")], evidence=[],
+    )  # fmt: skip
+    assert group_of(rel, providers, table_rows, candidate_columns(profiles)) is None

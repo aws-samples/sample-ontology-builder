@@ -430,13 +430,20 @@ def _name_beside(
         if d.column not in keys or not set(keys) - {d.column} <= grouped:
             continue
         parent = _table(snapshot, join.parent_table)
-        if parent.role not in ("dictionary", "dimension"):
+        if parent.role not in ("dictionary", "dimension") or join.parent_unique is False:
             continue
         name = parent.names.get(keys[d.column])
         if name:
             return bound_column(parent, name, (*column.via, _bound_join(snapshot, join)))
+    # A key of the table's rows: its own, or one another table joins to plainly (a join
+    # within a group of the table keys a group's rows, not the column alone: no row's
+    # name is its group's).
     keyed = d.column in table.key_columns or any(
-        j.parent_table == d.table and d.column in dict(j.pairs).values() for j in snapshot.joins
+        j.parent_table == d.table
+        and not j.parent_conditions
+        and j.parent_unique is not False
+        and d.column in dict(j.pairs).values()
+        for j in snapshot.joins
     )
     own = table.names.get(d.column) if keyed else None
     return bound_column(table, own, column.via) if own else None
@@ -488,12 +495,37 @@ def _dimension(
         edges = tuple(sorted(set(d.bins)))
         return BoundDimension(i, d.label, column, None, False, source, bins=edges)
     name = None
-    if known.code_domain is None:
+    # A code list names its codes only where its code column is a key of its table
+    # (naming_domain): a row's own name is never a group's label.
+    domain = known.code_domain if naming_domain(snapshot, known.code_domain) else None
+    if domain is None:
         grouped = {x.column for x in spec.dimensions if x.table == d.table and x.column}
         name = _name_beside(snapshot, d, column, grouped)
-    return BoundDimension(
-        i, d.label, column, None, False, source, name=name, code_domain=known.code_domain
+    return BoundDimension(i, d.label, column, None, False, source, name=name, code_domain=domain)
+
+
+def naming_domain(snapshot: KnowledgeSnapshot, domain_id: str | None) -> bool:
+    """Whether a code list names its codes: its code column, within its conditions, keys
+    its table. Not when the table is one of rows of their own (a verified key the code
+    column is not in) whose label is a row's own name (the table's name of its key), nor
+    when a condition is on a measure: the label is then one row's, not the code's
+    (2026-10-22: providers' gender within 125 encounters named 'F' by a provider)."""
+    if domain_id is None:
+        return False
+    domain = next((x for x in snapshot.code_domains if x.id == domain_id), None)
+    if domain is None:
+        return False
+    table = next((t for t in snapshot.tables if t.id == domain.table), None)
+    if table is None:
+        return True
+    roles = {c.name: c.role for c in table.columns}
+    if any(roles.get(c) == "measure" for c, _ in domain.conditions):
+        return False
+    keyed = set(table.key_columns) <= {domain.code_column, *(c for c, _ in domain.conditions)}
+    row_name = domain.label_column is not None and any(
+        k in table.key_columns and n == domain.label_column for k, n in table.names.items()
     )
+    return not (table.key_verified and table.key_columns and not keyed and row_name)
 
 
 def _covered_until(tables: list[TableKnowledge]) -> date | None:
