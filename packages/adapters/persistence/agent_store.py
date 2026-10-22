@@ -135,6 +135,17 @@ class DynamoTurnRepository(DynamoTurnReader):
             ) from error
         return turn
 
+    def active(self, user: str) -> AgentTurn | None:
+        slot = self._table.get_item(
+            Key={"PK": f"AGENT_USER#{user}", "SK": "ACTIVE"}, ConsistentRead=True
+        ).get("Item", {})
+        if not slot.get("turn_id") or not slot.get("project_id"):
+            return None
+        if int(slot.get("deadline", 0)) < int(datetime.now(UTC).timestamp()):
+            return None
+        held = self.get(slot["project_id"], slot["turn_id"])
+        return held if held is not None and held.status not in ENDED else None
+
     def save(self, turn: AgentTurn) -> None:
         previous = turn.revision
         saved = turn.model_copy(update={"revision": previous + 1})
