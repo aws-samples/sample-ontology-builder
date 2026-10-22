@@ -61,7 +61,7 @@ from core.analysis.athena import (
     every_row,
     retrying,
 )
-from core.analysis.family_metrics import align_family_metrics
+from core.analysis.family_metrics import align_family_metrics, align_role_rates
 from core.analysis.interpret import (
     InterpretationResult,
     holds_time,
@@ -80,6 +80,7 @@ from core.analysis.period_active import with_period_active
 from core.analysis.profile import ScanMeter, TableProfile, partition_filter
 from core.knowledge.assemble import assemble, label_notes
 from core.knowledge.code_sets import by_scope
+from core.knowledge.concepts import derive_concepts
 from core.knowledge.definitions import measure_definition_pairs
 from core.knowledge.discriminator import measure_scope_values
 from core.knowledge.edit import replay
@@ -689,6 +690,16 @@ class Pipeline:
         # one call apiece, under one metric contract: every member's metrics where its
         # columns hold them, one time column per metric (family_metrics.py).
         interpretations = align_family_metrics(catalog, interpretations, profiles)
+        # Each service's success rate of a role the knowledge binds across services, where a
+        # table holds its result status and no rate of it (family_metrics.py).
+        known = self.knowledge.active(run.project_id)
+        interpretations = align_role_rates(
+            catalog,
+            interpretations,
+            profiles,
+            derive_concepts(load_snapshot(self.artifacts, known)) if known else None,
+            self.languages(run.project_id)[0],
+        )
         with report.phase("assemble", "version"):
             fresh = assemble(
                 project_id=run.project_id,

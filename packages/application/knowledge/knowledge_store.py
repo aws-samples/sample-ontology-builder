@@ -37,6 +37,7 @@ from core.knowledge.ontop_rows import MAPPING_FORMAT_FILE, mapping_format
 from core.knowledge.publication import requires_review
 from core.knowledge.rdf import mapping_graph, ontology_graph, validate_iri_names
 from core.knowledge.references import annotate_missing_denominators, validate_references
+from core.knowledge.term_labels import with_term_labels
 from core.outside_errors import answered, error_code, sdk_failed
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -340,9 +341,10 @@ def prepare_snapshot(
     # The words naming several metrics defined apart follow from the metrics as they now
     # are, whoever changed them (an analysis, a person's synonym): asked back at question
     # time (query/metric_choice.py).
-    snapshot = with_name_collisions(settled(derive_concepts(snapshot))).model_copy(
-        update={"schema_version": required_schema}
-    )
+    # A code that is a project term's word is labelled by that term (term_labels.py).
+    snapshot = with_name_collisions(
+        settled(derive_concepts(with_term_labels(snapshot)))
+    ).model_copy(update={"schema_version": required_schema})
     if snapshot.identifier_format == "scoped-v1":
         tables = {table.id for table in snapshot.tables}
         snapshot = snapshot.model_copy(

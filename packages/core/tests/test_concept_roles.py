@@ -1,0 +1,362 @@
+"""Columns of one role across services (knowledge/concept_roles.py), and what reads them:
+the service asked back for a role a question names (query/service_choice.py), an empty
+answer saying where else the role is, a metric's question back waiting for the service
+when every service is asked (query/metric_choice.py), each service's success rate of a
+result status (analysis/family_metrics.align_role_rates), and a list of services' codes
+named by the project's terms (knowledge/term_labels.py). Synthetic tables only: three
+services, each with its own error log and its own device list."""
+
+from datetime import UTC, datetime
+
+from core.analysis.family_metrics import align_role_rates
+from core.analysis.interpret import (
+    ColumnMeaning,
+    Filter,
+    InterpretationResult,
+    Metric,
+    TableInterpretation,
+)
+from core.analysis.interpret import Concept as Meant
+from core.analysis.profile import TableProfile
+from core.knowledge.concept_roles import ROLE_SOURCE, role_groups
+from core.knowledge.concepts import derive_concepts
+from core.knowledge.model import (
+    ColumnKnowledge,
+    Concept,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    NameCollision,
+    TableKnowledge,
+    TermKnowledge,
+    TermRef,
+    ValueLabel,
+)
+from core.knowledge.model import (
+    Filter as KnownFilter,
+)
+from core.knowledge.term_labels import with_term_labels
+from core.query.metric_choice import metric_asked
+from core.query.service_choice import empty_elsewhere, service_choice
+from core.query.spec import Dimension, Measure, QuerySpec
+from core.sources.catalog import Catalog, Column, Table
+
+
+def column(name, role="code", label="", synonyms=(), values=(), labels=None, type_="string"):
+    return ColumnKnowledge(
+        name=name, type=type_, role=role, label=label, synonyms=list(synonyms),
+        values=list(values), value_labels=labels or {},
+    )  # fmt: skip
+
+
+def log(service, code, label, synonyms, values, *, names=("event_id", "tenant", "created")):
+    """A service's error log: an event per row, its columns and its error code named its
+    own way (no twin of another's by structure)."""
+    event, tenant, created = names
+    return TableKnowledge(
+        id=f"dw.{service}_log", source_id="s", database="dw", name=f"{service}_log",
+        role="event", label=f"{service.title()} 오류 로그",
+        columns=[
+            column(event, role="identifier", label="이벤트 ID"),
+            column(tenant, role="identifier", label="고객사 ID"),
+            column(created, role="time", type_="timestamp", label="발생 시각"),
+            column(f"{service}_model", role="dimension", label="단말 모델", synonyms=["모델명"]),
+            column(code, label=label, synonyms=synonyms, values=values),
+            column(f"{service}_kind", label="상태", values=["a", "b"]),
+        ],
+    )  # fmt: skip
+
+
+OK = ValueLabel(meaning="적용에 성공한 단말")
+FAILED = ValueLabel(meaning="적용에 실패한 단말")
+
+
+def devices(service, state, values, labels):
+    """A service's device list, its result of applying a configuration in a column of its
+    own name, no name shared with the others'."""
+    return TableKnowledge(
+        id=f"dw.{service}_devices", source_id="s", database="dw", name=f"{service}_devices",
+        role="dimension", label=f"{service.title()} 단말",
+        columns=[
+            column("device_id", role="identifier", label="단말 ID"),
+            column(state, role="dimension", label=f"{service} 고유 상태", values=values,
+                   labels=labels),
+        ],
+    )  # fmt: skip
+
+
+def service(name, *tables, synonyms=()):
+    return TermKnowledge(
+        term=name, meaning=f"{name} 서비스", refers=[TermRef(table=t) for t in tables],
+        synonyms=list(synonyms), source="knowledge-edit:test", added_by="t",
+        added_at=datetime.now(UTC),
+    )  # fmt: skip
+
+
+def knowing(*extra_terms, metrics=(), collisions=()):
+    tables = [
+        log("alpha", "err_code", "에러 코드", ["오류 코드"], ["E1", "E2"]),
+        log("bravo", "agent_error", "에이전트 오류 코드", ["오류 코드", "에러 코드"], ["501"],
+            names=("log_id", "customer", "logged")),
+        log("charlie", "fail_code", "실패 사유 코드", ["오류 코드"], ["NO_LICENSE"],
+            names=("row_id", "owner", "at")),
+        # Alpha's result is its policy record's, a record per device apart from its list.
+        TableKnowledge(
+            id="dw.alpha_status", source_id="s", database="dw", name="alpha_status",
+            role="snapshot", label="Alpha 정책 상태",
+            columns=[
+                column("record_id", role="identifier", label="기록 ID"),
+                column("device_id", role="identifier", label="단말 ID"),
+                column("laststatus", role="dimension", label="최종 적용 상태",
+                       values=["Success", "Fail", "Pending"]),
+            ],
+        ),
+        devices("alpha", "lifecycle", ["Active", "Retired"], {}),
+        devices("bravo", "state", ["Applied", "ApplyFailed", "New"],
+                {"Applied": OK, "ApplyFailed": FAILED}),
+        devices("charlie", "detail", ["Done", "Broken"], {}),
+    ]  # fmt: skip
+    return derive_concepts(
+        KnowledgeSnapshot(
+            project_id="p", version=1, created_at=datetime.now(UTC), analysis_runs=[],
+            tables=tables, joins=[], code_domains=[],
+            concepts=[
+                # The analysis named an error code in one service's log only.
+                Concept(
+                    name="error_code", label="에러 코드", identifiers=["dw.alpha_log.err_code"]
+                ),
+                Concept(
+                    name="device", label="단말",
+                    identifiers=[
+                        *(f"dw.{s}_devices.device_id" for s in ("alpha", "bravo", "charlie")),
+                        "dw.alpha_status.device_id",
+                    ],
+                ),
+                Concept(name="policy_record", label="정책 기록",
+                        identifiers=["dw.alpha_status.record_id"]),
+            ],
+            metrics=list(metrics), name_collisions=list(collisions),
+            terms=[
+                service("Alpha", "dw.alpha_log", "dw.alpha_devices", "dw.alpha_status",
+                        synonyms=["Alpha Suite"]),
+                service("Bravo", "dw.bravo_log", "dw.bravo_devices", synonyms=["BRV"]),
+                service("Charlie", "dw.charlie_log", "dw.charlie_devices"),
+                *extra_terms,
+            ],
+        )
+    )  # fmt: skip
+
+
+def concept(snapshot, name):
+    return next(c for c in snapshot.concepts if c.name == name)
+
+
+def unique_ids(snapshot):
+    """Each device list's id and each policy record's id counted unique, as
+    verify_identities measures them."""
+    keys = {"alpha_status": ["record_id"]}
+    return snapshot.model_copy(
+        update={
+            "tables": [
+                t.model_copy(update={"unique_sets": [keys.get(t.name, ["device_id"])]})
+                if t.name.endswith(("_devices", "_status"))
+                else t
+                for t in snapshot.tables
+            ]
+        }
+    )
+
+
+def test_each_services_error_code_is_one_concepts_role_binding_never_its_identity():
+    snapshot = knowing()
+    error = concept(snapshot, "error_code")
+    assert {(b.table, b.column, b.service) for b in error.role_bindings} == {
+        ("dw.alpha_log", "err_code", "Alpha"),
+        ("dw.bravo_log", "agent_error", "Bravo"),
+        ("dw.charlie_log", "fail_code", "Charlie"),
+    }
+    # Bound by role: no reference into another service's codes, no instance IRI.
+    assert [b.table for b in error.bindings] == ["dw.alpha_log"]
+    # A one-word name ("상태"), a dimension (a model), an identifier: no role of their own.
+    grouped = {c for group in role_groups(snapshot) for _, c in group}
+    assert not grouped & {"alpha_kind", "alpha_model", "tenant", "event_id"}
+
+
+def test_result_statuses_of_one_concepts_rows_are_a_role_of_their_own():
+    snapshot = derive_concepts(unique_ids(knowing()))
+    roles = [c for c in snapshot.concepts if c.source == ROLE_SOURCE]
+    assert len(roles) == 1
+    [state] = roles
+    by_table = {b.table: b for b in state.role_bindings}
+    assert set(by_table) == {"dw.alpha_status", "dw.bravo_devices"}
+    # The success and failure values, where the values or their labels say them.
+    assert (by_table["dw.alpha_status"].success, by_table["dw.alpha_status"].failure) == (
+        ["Success"],
+        ["Fail"],
+    )
+    assert by_table["dw.bravo_devices"].success == ["Applied"]
+    # Derived again the same, its words kept; gone with the columns that made it.
+    again = derive_concepts(snapshot)
+    assert concept(again, state.name).role_bindings == state.role_bindings
+    bare = again.model_copy(
+        update={"tables": [t for t in again.tables if t.name != "bravo_devices"]}
+    )
+    assert not [c for c in derive_concepts(bare).concepts if c.source == ROLE_SOURCE]
+
+
+def top_codes(table="dw.alpha_log", code="err_code"):
+    return QuerySpec(
+        answerable=True,
+        measures=[Measure(table=table, aggregation="count", label="오류 건수")],
+        dimensions=[Dimension(table=table, column=code, label="오류 코드")],
+    )
+
+
+def test_a_role_the_question_names_with_no_service_is_asked_back_per_service():
+    spec, asked, said = service_choice(knowing(), top_codes(), "9월 오류 코드 상위 5개")
+    assert spec == top_codes() and said is None and asked is not None
+    assert asked.question == "어느 서비스 기준으로 볼까요? Alpha, Bravo, Charlie"
+    assert [[r.table for r in o.refers] for o in asked.options] == [
+        ["dw.alpha_log"],
+        ["dw.bravo_log"],
+        ["dw.charlie_log"],
+    ]
+
+
+def test_a_service_named_or_a_role_not_asked_about_is_answered():
+    snapshot = knowing()
+    assert service_choice(snapshot, top_codes(), "Alpha 9월 오류 코드 상위 5개")[1] is None
+    assert service_choice(snapshot, top_codes(), "Alpha Suite의 오류 코드 상위 5개")[1] is None
+    # Named another service: asked between it and the one read.
+    asked = service_choice(snapshot, top_codes(), "BRV 오류 코드 상위 5개")[1]
+    assert asked is not None and [o.label for o in asked.options] == ["Bravo", "Alpha"]
+    # A breakdown the question does not name as the role: as before, nothing asked.
+    by_model = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.alpha_log", aggregation="count", label="이벤트 수")],
+        dimensions=[Dimension(table="dw.alpha_log", column="alpha_model", label="단말 모델")],
+    )
+    assert service_choice(snapshot, by_model, "단말 모델별 이벤트 수") == (by_model, None, None)
+
+
+def test_an_empty_answer_on_one_binding_says_the_other_services_hold_the_role():
+    said = empty_elsewhere(knowing(), top_codes(), "Alpha 9월 오류 코드 상위 5개")
+    assert said is not None and said.code == "service.elsewhere_empty"
+    assert said.params["others"] == "Bravo, Charlie"
+    assert said.params["concept"] == "에러 코드"
+    assert empty_elsewhere(knowing(), top_codes(), "9월 이벤트 수") is None
+
+
+def rates(*labels):
+    return [
+        MetricKnowledge(
+            id=f"dw.alpha_status.rate_{i}", name=f"rate_{i}", label=label,
+            synonyms=["적용 성공률"], table="dw.alpha_status", aggregation="count",
+            target_column=None, time_column=None,
+            filters=[KnownFilter(column="laststatus", op="=", value="Success")],
+        )
+        for i, label in enumerate(labels)
+    ]  # fmt: skip
+
+
+def test_every_service_asked_waits_for_the_service_before_one_services_two_definitions():
+    metrics = rates("적용 성공률(전체)", "적용 성공률(완료)")
+    collision = NameCollision(word="적용 성공률", metrics=[m.id for m in metrics])
+    snapshot = derive_concepts(unique_ids(knowing(metrics=metrics, collisions=[collision])))
+    # One service's question: its two definitions asked, as before.
+    assert metric_asked(snapshot, "적용 성공률 알려줘") is not None
+    # Every service asked: the service first, from the spec's figure.
+    assert metric_asked(snapshot, "서비스별 적용 성공률 알려줘") is None
+    spec = QuerySpec(answerable=True, measures=[Measure(metric=metrics[0].id, label="성공률")])
+    asked = service_choice(snapshot, spec, "서비스별 적용 성공률 알려줘")[1]
+    assert asked is not None and [o.label for o in asked.options] == ["Alpha", "Bravo"]
+
+
+def interpreted(name, *metrics):
+    return InterpretationResult(
+        database="dw", table=name, status="interpreted",
+        interpretation=TableInterpretation(
+            label=name, description="", role="dimension", grain="단말 하나",
+            grain_columns=["device_id"],
+            concepts=[Meant(name="device", label="단말", identifier_columns=["device_id"])],
+            columns=[ColumnMeaning(column="state", label="적용 상태", description="",
+                                   role="dimension")],
+            metrics=list(metrics),
+        ),
+    )  # fmt: skip
+
+
+def test_a_services_result_status_with_no_rate_gets_the_roles_rate_named_alike():
+    known = derive_concepts(unique_ids(knowing()))
+    catalog = Catalog(
+        captured_at=datetime.now(UTC), databases=["dw"],
+        tables=[
+            Table(database="dw", name=n, columns=[Column(name="device_id", type="string"),
+                                                  Column(name=c, type="string")])
+            for n, c in (("bravo_devices", "state"), ("alpha_status", "laststatus"))
+        ],
+    )  # fmt: skip
+    own = Metric(
+        name="ok_rate", label="성공률", description="", aggregation="count",
+        filters=[Filter(column="laststatus", op="=", value="Success")], divide_by="all",
+    )  # fmt: skip
+    every = Metric(name="all", label="전체", description="", aggregation="count")
+    results = {
+        "dw.bravo_devices": interpreted("bravo_devices"),
+        "dw.alpha_status": interpreted("alpha_status", own, every),
+    }
+    profiles = {
+        k: TableProfile(database="dw", table=k.split(".")[1], status="profiled") for k in results
+    }
+    out = align_role_rates(catalog, results, profiles, known)
+    added = out["dw.bravo_devices"].interpretation.metrics
+    assert [(m.aggregation, m.filters, m.divide_by) for m in added] == [
+        ("count", [Filter(column="state", op="in", value=["Applied"])], "state_finished"),
+        ("count", [Filter(column="state", op="in", value=["Applied", "ApplyFailed"])], None),
+    ]
+    role = next(c for c in known.concepts if c.source == ROLE_SOURCE)
+    assert added[0].label == f"{role.label} 성공률(결과 확정 기준)"
+    # A table with its own rate on the column, and no knowledge yet: as they were.
+    assert out["dw.alpha_status"] is results["dw.alpha_status"]
+    assert align_role_rates(catalog, results, profiles, None) is results
+
+
+def test_a_list_of_services_codes_is_named_by_the_terms_naming_them():
+    registry = TableKnowledge(
+        id="dw.registry", source_id="s", database="dw", name="registry", role="dimension",
+        columns=[
+            column("service_code", values=["ALP", "BRV", "INTERNAL_C", "ZZ"]),
+            column("country", values=["BRV", "KR"]),
+            column("named", values=["ALP", "BRV"], labels={"ALP": ValueLabel(meaning="코드표")}),
+        ],
+    )  # fmt: skip
+    alias = TermKnowledge(
+        term="INTERNAL_C", meaning="Charlie는 내부적으로 INTERNAL_C로 표기된다.",
+        source="source-context:s:1", added_by="ctx", added_at=datetime.now(UTC),
+    )  # fmt: skip
+    snapshot = knowing(alias).model_copy(update={"tables": [*knowing().tables, registry]})
+    snapshot = snapshot.model_copy(
+        update={
+            "terms": [
+                t.model_copy(update={"synonyms": [*t.synonyms, "ALP"]}) if t.term == "Alpha" else t
+                for t in snapshot.terms
+            ]
+        }
+    )
+    labelled = with_term_labels(snapshot).table("dw.registry")
+    codes = {c.name: c.value_labels for c in labelled.columns}
+    assert {v: label.display for v, label in codes["service_code"].items()} == {
+        "ALP": "Alpha (Alpha Suite)",
+        "BRV": "Bravo",
+        "INTERNAL_C": "Charlie",
+    }
+    assert codes["service_code"]["BRV"].term == "Bravo"
+    # One value alone that is a service's word is no list of services; a code table's
+    # label is never replaced.
+    assert codes["country"] == {}
+    assert codes["named"]["ALP"] == ValueLabel(meaning="코드표")
+    # Derived again from the terms: a term gone takes its labels with it.
+    gone = with_term_labels(snapshot).model_copy(
+        update={"terms": [t for t in snapshot.terms if t.term != "Bravo"]}
+    )
+    again = {c.name: c.value_labels for c in with_term_labels(gone).table("dw.registry").columns}
+    assert "BRV" not in again["service_code"]

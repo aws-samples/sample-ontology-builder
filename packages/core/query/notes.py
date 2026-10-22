@@ -310,6 +310,12 @@ KO = {
         "질문이 서비스를 말하지 않았지만 이 데이터는 {service}에만 있어 {service} 기준으로 "
         "답했습니다. {others}에는 이런 데이터가 없습니다."
     ),
+    # A result of no rows read from one service's binding of a role other services hold
+    # (concept_roles): where else it is (service_choice.empty_elsewhere).
+    "service.elsewhere_empty": (
+        "{service}의 {table}에서는 해당하는 행이 없었습니다. {concept}은(는) {others}에도 "
+        "있습니다. 다른 서비스로 보려면 질문에 그 서비스를 넣어 주세요."
+    ),
     "service.assumed": (
         "질문이 서비스를 말하지 않았는데 {service} 기준으로 셌습니다. "
         "{others}에도 {concept}이(가) 따로 있습니다."

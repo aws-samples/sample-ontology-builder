@@ -264,6 +264,8 @@ export default {
     registry: '서비스를 정하지 않아 모든 서비스를 모은 등록 대장({{table}}) 기준으로 셌습니다.',
     only: '질문이 서비스를 말하지 않았지만 이 데이터는 {{service}}에만 있어 {{service}} 기준으로 답했습니다. {{others}}에는 이런 데이터가 없습니다.',
     each: '질문이 서비스를 말하지 않아 {{services}} 각각의 값을 나란히 보였습니다(합치지 않았습니다).',
+    elsewhere_empty:
+      '{{service}}의 {{table}}에서는 해당하는 행이 없었습니다. {{concept}}은(는) {{others}}에도 있습니다. 다른 서비스로 보려면 질문에 그 서비스를 넣어 주세요.',
     assumed:
       '질문이 서비스를 말하지 않았는데 {{service}} 기준으로 셌습니다. {{others}}에도 {{concept}}이(가) 따로 있습니다.',
   },

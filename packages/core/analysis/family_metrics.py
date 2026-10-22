@@ -27,11 +27,19 @@ grain's, read 30 as 20 where a row out of the sample had none). Counts of the ro
 keys are made one at publish, on the keys as counted (knowledge/namesakes.py). A
 denominator carried under a name of its own is labelled by what tells it apart, never by
 that name; and a figure has one label across the family, the first member's.
+
+Beside the families, a role the knowledge binds across services (knowledge/concept_roles:
+an apply or enrol result status in each service's table) has one success rate in each
+service, labelled alike by the role (align_role_rates): proposed where a table holds
+such a result status the knowledge identified the success and failure values of, and the
+model gave no rate on it.
 """
 
 from collections import Counter
+from collections.abc import Container
 
 from core.analysis.interpret import (
+    Filter,
     InterpretationResult,
     Issue,
     Metric,
@@ -41,7 +49,7 @@ from core.analysis.interpret import (
 )
 from core.analysis.profile import TableProfile
 from core.knowledge.labels import table_families
-from core.knowledge.model import ColumnKnowledge, TableKnowledge
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.sources.catalog import Catalog, Table
 from core.sources.value_definitions import defined_values
 
@@ -68,7 +76,7 @@ def _figure(metric: Metric, over: Metric | None = None) -> tuple:
     )
 
 
-def _free_name(name: str, taken: dict[str, Metric]) -> str:
+def _free_name(name: str, taken: Container[str]) -> str:
     """`name`, or it numbered, not one of `taken`."""
     found, n = name, 2
     while found in taken:
@@ -337,3 +345,127 @@ def _checked_again(
     )
     kept = [i for i in result.issues if not i.where.startswith("metric ")]
     return [*kept, *(i for i in check(meaning, table, profile) if i.where.startswith("metric "))]
+
+
+# A role's success rate, said in the knowledge's base language: the rate, and the count of
+# its finished rows it is over (concept label, column label).
+_RATE_WORDS = {
+    "ko": ("{role} 성공률(결과 확정 기준)", "{column} 결과 확정 건수"),
+    "en": ("{role} success rate (finished)", "{column} finished count"),
+    "ja": ("{role}成功率(結果確定基準)", "{column}結果確定件数"),
+}
+_RATE_TEXT = {
+    "ko": (
+        "{column}이(가) 성공({success})인 행을 성공 또는 실패({failure})로 끝난 행으로 나눈 "
+        "비율. 서비스마다 같은 이름으로 둔 {role}의 성공률이다."
+    ),
+    "en": (
+        "Rows whose {column} is a success ({success}) over those that finished in a success "
+        "or a failure ({failure}): the success rate of {role}, named alike in every service."
+    ),
+    "ja": (
+        "{column}が成功({success})の行を、成功または失敗({failure})で終わった行で割った比率。"
+        "サービスごとに同じ名前で置いた{role}の成功率。"
+    ),
+}
+
+
+def _has_rate(meaning: TableInterpretation, column: str, success: set[str]) -> bool:
+    """Whether the table has a rate over a count, its numerator held to the column's
+    success values."""
+    for metric in meaning.metrics:
+        if not metric.divide_by:
+            continue
+        for f in metric.filters:
+            named = f.value if isinstance(f.value, list) else [f.value]
+            if f.column == column and f.op in ("=", "in") and {str(v) for v in named} <= success:
+                return True
+    return False
+
+
+def align_role_rates(
+    catalog: Catalog,
+    interpretations: dict[str, InterpretationResult],
+    profiles: dict[str, TableProfile],
+    known: KnowledgeSnapshot | None,
+    language: str = "ko",
+) -> dict[str, InterpretationResult]:
+    """Each service's success rate of a role the knowledge binds across services
+    (knowledge/concept_roles.py), where a table of this analysis holds one of its result
+    statuses and has none (2026-10-23 review P, case 1): the successes over the finished
+    rows (successes and failures) of that column, labelled alike in every service by the
+    role, the count it is over beside it. Only where the knowledge identified the column's
+    success and failure values (RoleBinding.success, .failure: the data's or the catalog's
+    words, never a guess); a table's own rate on it, or a column gone, is left as it is.
+    `known`: the knowledge as derived (its concepts' role bindings), None for a first
+    analysis."""
+    if known is None:
+        return interpretations
+    rate, finished = _RATE_WORDS.get(language, _RATE_WORDS["ko"])
+    text = _RATE_TEXT.get(language, _RATE_TEXT["ko"])
+    tables = {f"{t.database}.{t.name}": t for t in catalog.tables}
+    out = dict(interpretations)
+    for concept in known.concepts:
+        services = {b.service for b in concept.role_bindings if b.service}
+        if len(services) < 2:
+            continue
+        for binding in concept.role_bindings:
+            if not binding.success or not binding.failure:
+                continue
+            published = known.table(binding.table)
+            table_id = f"{published.database}.{published.name}"
+            result = out.get(table_id)
+            table = tables.get(table_id)
+            if (
+                result is None
+                or table is None
+                or result.status != "interpreted"
+                or result.interpretation is None
+                or binding.column not in {c.name for c in [*table.columns, *table.partition_keys]}
+            ):
+                continue
+            meaning = result.interpretation
+            if _has_rate(meaning, binding.column, set(binding.success)):
+                continue
+            label = next(
+                (c.label for c in meaning.columns if c.column == binding.column), binding.column
+            )
+            times = Counter(m.time_column for m in meaning.metrics if m.time_column)
+            time_column = times.most_common(1)[0][0] if times else None
+            taken = {m.name: m for m in meaning.metrics}
+            over = _free_name(f"{binding.column}_finished", taken)
+            ratio = _free_name(f"{binding.column}_success_rate", {*taken, over})
+            outcome = [*binding.success, *binding.failure]
+            said = {
+                "column": label,
+                "role": concept.label,
+                "success": ", ".join(binding.success),
+                "failure": ", ".join(binding.failure),
+            }
+            added = [
+                Metric(
+                    name=ratio,
+                    label=rate.format(**said),
+                    description=text.format(**said),
+                    aggregation="count",
+                    filters=[Filter(column=binding.column, op="in", value=list(binding.success))],
+                    time_column=time_column,
+                    divide_by=over,
+                ),
+                Metric(
+                    name=over,
+                    label=finished.format(**said),
+                    description=text.format(**said),
+                    aggregation="count",
+                    filters=[Filter(column=binding.column, op="in", value=outcome)],
+                    time_column=time_column,
+                ),
+            ]
+            meaning = meaning.model_copy(update={"metrics": [*meaning.metrics, *added]})
+            out[table_id] = result.model_copy(
+                update={
+                    "interpretation": meaning,
+                    "issues": _checked_again(result, meaning, table, profiles),
+                }
+            )
+    return out

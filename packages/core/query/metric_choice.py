@@ -248,7 +248,7 @@ def metric_asked(snapshot: KnowledgeSnapshot, question: str) -> Clarification | 
     said = _norm(question)
     defined = {_norm(w) for t in snapshot.terms for w in [t.term, *t.synonyms] if w.strip()}
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
-    from core.query.service_choice import named_scopes, person_words
+    from core.query.service_choice import _all_asked, named_scopes, person_words
 
     found = []
     # The services the question or, for a part asked apart, the person named.
@@ -286,10 +286,32 @@ def metric_asked(snapshot: KnowledgeSnapshot, question: str) -> Clarification | 
             # Of several services: the spec's service and breakdown decide (service_choice,
             # metric_choice).
             continue
+        if not held and _all_asked(said) and _role_elsewhere(snapshot, members):
+            # Every service asked for, the figures one service's, of a role other services
+            # hold too (concept_roles): which service decides first (service_choice), the
+            # definitions after it, among that service's (2026-10-23 review P, case 1).
+            continue
         found.append((collision, members))
     if len(found) != 1:
         return None
     return _ask(snapshot, *found[0])
+
+
+def _role_elsewhere(snapshot: KnowledgeSnapshot, members: list[MetricKnowledge]) -> bool:
+    """Whether a column the metrics are defined by is a role binding whose role another
+    service's table holds too (concept_roles)."""
+    from core.knowledge.concept_roles import role_of, service_groups
+
+    groups = service_groups(snapshot)
+    for m in members:
+        own = groups.get(m.table)
+        for column in {m.target_column, *(f.column for f in m.filters)} - {None}:
+            concept = role_of(snapshot, m.table, column or "")
+            if concept is not None and any(
+                b.table in groups and groups[b.table] != own for b in concept.role_bindings
+            ):
+                return True
+    return False
 
 
 def _word(collision: NameCollision, members: list[MetricKnowledge]) -> str:
