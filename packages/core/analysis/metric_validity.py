@@ -178,23 +178,32 @@ def counted_apart(
     return a, b
 
 
+# One condition however it is spelled: an equality is a list of one value (as
+# interpret.condition_key, which imports this module).
+_AS_LIST = {"=": "in", "!=": "not in"}
+
+
+def _condition(f: Any) -> tuple[str, str, tuple[str, ...] | frozenset[str]]:
+    """`state = 'active'` and `state IN ('active')` alike: a list's values as a set, any
+    other operator's (between's bounds) in their order."""
+    said = [str(v) for v in (f.value if isinstance(f.value, list) else [f.value])]
+    op = _AS_LIST.get(f.op, f.op)
+    return (f.column, op, frozenset(said) if op in ("in", "not in") else tuple(said))
+
+
 def _narrows(numerator: Sequence[Any], denominator: Sequence[Any]) -> bool:
     """Whether the numerator's conditions are the denominator's narrowed, and not the
     same: each of the denominator's held (an equality or a list as one of its own values
-    or fewer), at least one more or narrower."""
-
-    def values(f: Any) -> set[str]:
-        return set(map(str, f.value if isinstance(f.value, list) else [f.value]))
-
-    for wanted in denominator:
-        if wanted.op in ("=", "in"):
-            same = [g for g in numerator if g.column == wanted.column and g.op in ("=", "in")]
-            if not same or not all(values(g) <= values(wanted) for g in same):
+    or fewer), at least one more or narrower. Compared as conditions, not as spelled:
+    `= 'active'` on one side and `IN ('active')` on the other is one population
+    (c550633f2 review, 2026-10-22)."""
+    said = {_condition(g) for g in numerator}
+    for wanted in map(_condition, denominator):
+        column, op, values = wanted
+        if op == "in":
+            same = [v for c, o, v in said if c == column and o == "in"]
+            if not same or not all(v <= values for v in same):
                 return False
-        elif not any(
-            (g.column, g.op, values(g)) == (wanted.column, wanted.op, values(wanted))
-            for g in numerator
-        ):
+        elif wanted not in said:
             return False
-    said = sorted((f.column, f.op, sorted(values(f))) for f in numerator)
-    return said != sorted((f.column, f.op, sorted(values(f))) for f in denominator)
+    return said != {_condition(f) for f in denominator}

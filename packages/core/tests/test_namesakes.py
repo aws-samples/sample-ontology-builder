@@ -152,3 +152,25 @@ def test_a_figure_per_entity_counts_two_things_by_design_and_is_no_mixed_share()
     assert apart(("count_distinct", "id"), ("count_distinct", "koid"), [DONE]) == ("id", "koid")
     # The same conditions on both sides: a figure per entity, not a share.
     assert apart(("count_distinct", "id"), ("count_distinct", "koid"), [DONE], [DONE]) is None
+    # The same condition spelled `=` on one side and `IN` of its one value on the other
+    # is one population, no share (c550633f2 review).
+    one = Filter(column="state", op="in", value=["OK"])
+    assert apart(("count_distinct", "id"), ("count_distinct", "koid"), [DONE], [one]) is None
+    assert apart(("count_distinct", "id"), ("count_distinct", "koid"), [one], [DONE]) is None
+    both = Filter(column="state", op="in", value=["FAIL", "OK", "OK"])
+    assert apart(("count_distinct", "id"), ("count_distinct", "koid"), [both], [FINISHED]) is None
+    # Narrowed still is: `= 'OK'` within `IN ('OK','FAIL')`, and a further condition.
+    assert apart(("count_distinct", "id"), ("count_distinct", "koid"), [DONE], [both]) == (
+        "id",
+        "koid",
+    )
+    other = Filter(column="kind", op="!=", value="test")
+    other_in = Filter(column="kind", op="not in", value=["test"])
+    assert (
+        apart(("count_distinct", "id"), ("count_distinct", "koid"), [one, other], [DONE, other_in])
+        is None
+    )
+    assert apart(("count_distinct", "id"), ("count_distinct", "koid"), [one, other], [DONE]) == (
+        "id",
+        "koid",
+    )
