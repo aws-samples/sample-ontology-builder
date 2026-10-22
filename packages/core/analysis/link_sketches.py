@@ -5,6 +5,7 @@ dropped from comparison (part of link).
 """
 
 import hashlib
+import re
 from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Callable
@@ -232,12 +233,29 @@ def look_up_thin(
     return found, errors
 
 
+# An identifier: a UUID, or a long token of letters and digits. Held by many columns it
+# is one subject's key every table names (a patient's id in each of a record's tables),
+# not a value that says nothing ("0", "Y").
+_IDENTIFIER = re.compile(
+    r"^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+    r"|(?=[A-Za-z0-9_-]*[0-9])(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{16,})$"
+)
+
+
+def identifier_like(value: str) -> bool:
+    return bool(_IDENTIFIER.match(value))
+
+
 def drop_widespread(columns: list[Column]) -> list[str]:
+    """The values held by more columns than a share of them (SPREAD_SHARE), dropped from
+    comparison: they say nothing of a reference ("0", "1", "Y"). Never an identifier
+    (identifier_like): one many tables name is a hub's key."""
     holders: dict[str, int] = defaultdict(int)
     for column in columns:
         if column.complete:
             for value in column.values:
-                holders[value] += 1
+                if not identifier_like(value):
+                    holders[value] += 1
     limit = max(SPREAD_MIN, min(int(len(columns) * SPREAD_SHARE), SPREAD_MAX))
     widespread = {v for v, n in holders.items() if n > limit}
     for column in columns:

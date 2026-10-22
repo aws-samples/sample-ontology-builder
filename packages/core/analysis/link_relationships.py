@@ -135,7 +135,7 @@ ROLE_REFERENCE = "link.role_reference"
 # means, so holding them ties nothing. Kept with why, unconfirmed, unless something
 # beside the values says it refers there: the importer declared it, it is one group of a
 # dictionary's codes (parent conditions), or its name points at the parent key
-# (link_keys.names_agree: game_id -> games.game_id).
+# (link_keys.names_agree: game_id -> games.game_id; names_table_key: payer -> payers.id).
 LOW_CARDINALITY_PARENT = "link.low_cardinality_parent"
 LOW_CARDINALITY = 20
 
@@ -280,7 +280,11 @@ def unconfirm_low_cardinality_parents(
             by.get((rel.child_table, pair.child)),
             by.get((rel.parent_table, pair.parent)),
         )
-        if child is not None and parent is not None and names_agree(child, parent, own):
+        if (
+            child is not None
+            and parent is not None
+            and (names_agree(child, parent, own) or names_table_key(child.name, parent))
+        ):
             continue
         rel.status, rel.why = "shared_domain", LOW_CARDINALITY_PARENT
 
