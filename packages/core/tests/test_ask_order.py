@@ -133,6 +133,45 @@ def test_a_region_s_copy_of_a_table_is_one_option_not_one_per_copy():
     assert [o.label.split(" (")[0] for o in asking.options] == ["전체 단말 수", "활성 단말 수"]
 
 
+def test_a_copy_counting_its_rows_by_another_key_is_the_same_option():
+    """Eval O review No 3: one region's copy counts its devices by its key, another by a
+    second identifier counted one a row: one figure, one option per definition."""
+    keyed = {"key_columns": ["id"], "key_verified": True}
+    copy = devices("alpha", 3).model_copy(
+        update={
+            "id": "dw.alpha_devices_eu",
+            "name": "alpha_devices_eu",
+            "label": "Alpha 단말(EU)",
+            "unique_sets": [["ref"]],
+            **keyed,
+        }
+    )
+    ref = ColumnKnowledge(name="ref", type="string", role="identifier")
+    copy = copy.model_copy(update={"columns": [*copy.columns, ref]})
+    by_ref = {"target_column": "ref"}
+    eu_all = _count("dw.alpha_devices_eu", "all", "전체 단말 수", synonyms=[WORD]).model_copy(
+        update=by_ref
+    )
+    eu_on = _count(
+        "dw.alpha_devices_eu", "on", "활성 단말 수", synonyms=[WORD],
+        filters=[Filter(column="a00", op="=", value="on")],
+    ).model_copy(update=by_ref)  # fmt: skip
+    data = _services_with(copy, metrics=(ALPHA_ALL, ALPHA_ON, eu_all, eu_on))
+    data = data.model_copy(
+        update={
+            "tables": [
+                t.model_copy(update={**keyed, "columns": [*t.columns, ref]})
+                if t.id == "dw.alpha_devices"
+                else t
+                for t in data.tables
+            ]
+        }
+    )
+    _, asking = metric_choice(data, _spec(ALPHA_ALL), QUESTION)
+    assert asking is not None and "어느 지표" in asking.question
+    assert [o.label.split(" (")[0] for o in asking.options] == ["전체 단말 수", "활성 단말 수"]
+
+
 # --- 2. A namesake named by a word specific to it -------------------------------------
 
 DONE = Filter(column="state", op="=", value="on")

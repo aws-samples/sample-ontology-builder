@@ -174,3 +174,87 @@ def test_a_figure_per_entity_counts_two_things_by_design_and_is_no_mixed_share()
         "id",
         "koid",
     )
+
+
+def _gadgets(**extra):
+    return table(
+        "d.devices",
+        [
+            column("id", "string", "identifier"),
+            column("ref", "string", "identifier"),
+            column("owner", "string", "identifier"),
+            column("state", "string", "code"),
+        ],
+        grain_columns=["id"],
+        key_columns=["id"],
+        key_verified=True,
+        **extra,
+    )
+
+
+def test_a_count_of_the_rows_is_one_figure_whichever_key_it_counts():
+    """2026-10-23 review O, No 3: the distinct values of the verified key, of another
+    column counted one a row, and the rows themselves are one count under one condition
+    and time column: one metric, its other labels synonyms, never two namesakes told
+    apart by their names."""
+    metrics = [
+        known("ready", "준비 완료 단말 수", DONE),
+        known("ready_by_ref", "준비 시작 단말 수", DONE, target="ref", synonyms=["준비 단말"]),
+        MetricKnowledge(
+            id="d.devices.ready_rows",
+            name="ready_rows",
+            label="준비 완료 단말 수",
+            table="d.devices",
+            aggregation="count",
+            target_column=None,
+            filters=[DONE],
+            time_column=None,
+        ),
+        known("all", "전체 단말 수"),
+        known("all_by_ref", "전체 단말 수", target="ref"),
+        known("rate", "준비율", DONE, over="all_by_ref"),
+    ]
+    counted = _gadgets(unique_sets=[["ref"]])
+    out = {m.name: m for m in one_per_definition(metrics, [counted])}
+    assert set(out) == {"ready", "all", "rate"}
+    assert out["ready"].label == "준비 완료 단말 수"
+    assert out["ready"].synonyms == ["준비 시작 단말 수", "준비 단말"]
+    assert out["all"].label == "전체 단말 수"
+    assert out["rate"].divide_by == "d.devices.all"
+    # Another column, not counted one a row (an owner has many devices), is another count.
+    owners = known("owners", "준비 완료 단말 수", DONE, target="owner")
+    assert {m.name for m in one_per_definition([metrics[0], owners], [counted])} == {
+        "ready",
+        "owners",
+    }
+    # Not counted unique, or the rows of a dated table (a device's day each): apart.
+    assert len(one_per_definition(metrics[:2], [_gadgets()])) == 2
+    dated = _gadgets(unique_sets=[["ref"]], temporal_partition_keys=["day"])
+    assert len(one_per_definition(metrics[:3], [dated])) == 3
+    # Without what was counted, as before: by the key each names.
+    assert len(one_per_definition(metrics[:2])) == 2
+
+
+def test_name_collisions_and_namesake_asks_see_one_count_of_the_rows():
+    """The same counts published apart (an older analysis's by one key, a newer's by
+    another): no word of theirs collides, and a question saying one is not asked which."""
+    from core.knowledge.name_collisions import name_collisions
+    from core.query.metric_choice import namesake_choice
+    from core.query.spec import Measure, QuerySpec
+
+    by_id = known("ready", "준비 단말 수", DONE)
+    by_ref = known("ready_by_ref", "준비 단말 수", DONE, target="ref")
+    other = known("ready_owners", "준비 단말 수", DONE, target="owner")
+    counted = snapshot([_gadgets(unique_sets=[["ref"]])], metrics=[by_id, by_ref])
+    assert name_collisions(counted) == []
+    apart = snapshot([_gadgets()], metrics=[by_id, by_ref])
+    assert [c.metrics for c in name_collisions(apart)] == [[by_id.id, by_ref.id]]
+    held = snapshot([_gadgets(unique_sets=[["ref"]])], metrics=[by_id, by_ref, other])
+    held = held.model_copy(update={"name_collisions": name_collisions(held)})
+    spec = QuerySpec(answerable=True, measures=[Measure(metric=by_id.id, label=by_id.label)])
+    _, asked, _ = namesake_choice(held, spec, "준비 단말 수 알려줘")
+    # Asked between the spec's count and the owners' only, not its own figure by `ref`.
+    assert asked is not None and len(asked.options) == 2
+    lone = held.model_copy(update={"metrics": [by_id, by_ref]})
+    lone = lone.model_copy(update={"name_collisions": name_collisions(apart)})
+    assert namesake_choice(lone, spec, "준비 단말 수 알려줘")[1] is None

@@ -19,6 +19,14 @@ Aligned before the knowledge is assembled, from the interpretations alone (no ca
 What can differ between members stays theirs: their values and coverage are measured on
 each member as published (verify_metrics, scope values); a metric copied that a member's
 data does not support is found invalid there.
+
+A figure is compared by its definition, its denominator's included, not by its name; a
+count is never taken for another by its key here: a column seen once a row in a sample is
+no key (2026-10-23 review D1: a denominator by a second identifier, swapped for the
+grain's, read 30 as 20 where a row out of the sample had none). Counts of the rows by two
+keys are made one at publish, on the keys as counted (knowledge/namesakes.py). A
+denominator carried under a name of its own is labelled by what tells it apart, never by
+that name; and a figure has one label across the family, the first member's.
 """
 
 from collections import Counter
@@ -43,13 +51,20 @@ def _columns(metric: Metric) -> set[str]:
     return {c for c in named if c}
 
 
-def _definition(metric: Metric) -> tuple:
+def _norm(label: str) -> str:
+    """A label as compared with another: its words, case aside (namesakes.py's)."""
+    return " ".join(label.split()).casefold()
+
+
+def _figure(metric: Metric, over: Metric | None = None) -> tuple:
+    """What a metric computes: its definition, conditions however spelled, and its
+    denominator's, when given, for its name."""
     return (
         metric.aggregation,
         metric.target_column,
         metric.time_column,
         tuple(sorted(condition_key(f) for f in metric.filters)),
-        metric.divide_by,
+        _figure(over) if over is not None else metric.divide_by,
     )
 
 
@@ -148,6 +163,9 @@ def _aligned(
                     return metric.time_column
         return first[name].time_column
 
+    def figures(metrics: dict[str, Metric]) -> dict[str, tuple]:
+        return {n: _figure(m, metrics.get(m.divide_by or "")) for n, m in metrics.items()}
+
     out: dict[str, list[Metric]] = {}
     for member in members:
         held = columns[member]
@@ -156,12 +174,13 @@ def _aligned(
         metrics = {name: _harmonized(m, time_of(name), held) for name, m in own.items()}
         for name, template in first.items():
             metric = _harmonized(template, time_of(name), held)
+            denominator = over.get(name)
             # Carried where the member holds its columns and values, and not one it has under
-            # another name.
+            # another name (a ratio's denominator by its definition).
             if (
                 name not in metrics
                 and _held(metric, held, values[member])
-                and _definition(metric) not in {_definition(m) for m in metrics.values()}
+                and _figure(metric, denominator) not in figures(metrics).values()
             ):
                 metrics[name] = metric
         # A ratio carried divides by the template's denominator, not by one of the member's
@@ -177,12 +196,12 @@ def _aligned(
                 continue
             wanted = _harmonized(over[name], time_of(metric.divide_by), held)
             wanted_of[name] = wanted
-            same = next(
-                (n for n, m in metrics.items() if _definition(m) == _definition(wanted)), None
-            )
+            same = next((n for n, m in metrics.items() if _figure(m) == _figure(wanted)), None)
             if same is None and _held(wanted, held, values[member]):
-                same = _free_name(f"{wanted.name}_family", metrics)
-                metrics[same] = wanted.model_copy(update={"name": same})
+                minted = _minted(wanted, metrics, meanings[member])
+                if minted is not None:
+                    same = _free_name(f"{wanted.name}_family", metrics)
+                    metrics[same] = minted.model_copy(update={"name": same})
             if same is not None and same != metric.divide_by:
                 metrics[name] = metric.model_copy(update={"divide_by": same})
             elif same is None:
@@ -202,12 +221,66 @@ def _aligned(
             ratio = metrics.get(name)
             if ratio is not None and (
                 ratio.divide_by not in metrics
-                or _definition(metrics[ratio.divide_by]) != _definition(wanted)
+                or _figure(metrics[ratio.divide_by]) != _figure(wanted)
             ):
                 del metrics[name]
         # The member's own metrics first, as the model listed them; those carried after.
         out[member] = list(metrics.values())
-    return out
+    return _one_label_each(members, out)
+
+
+def _minted(
+    wanted: Metric, metrics: dict[str, Metric], meaning: TableInterpretation
+) -> Metric | None:
+    """The template's denominator carried under a name of its own, labelled as no metric
+    of the member is: told apart by the values its conditions name, else by the column it
+    counts, never by the name minted for it (2026-10-23 review O: "단말 수
+    (device_count_family)"). None: nothing tells it apart, and it is not carried."""
+    labels = {_norm(m.label) for m in metrics.values()}
+    if _norm(wanted.label) not in labels:
+        return wanted
+    said = [
+        str(v)
+        for f in wanted.filters
+        for v in (f.value if isinstance(f.value, list) else [f.value])
+        if str(v).strip()
+    ]
+    named = {c.column: c.label for c in meaning.columns}
+    counted = wanted.target_column
+    by = ", ".join(dict.fromkeys(said)) or (named.get(counted) or counted if counted else "")
+    told = f"{wanted.label} ({by})" if by else ""
+    if not told or _norm(told) in labels:
+        return None
+    return wanted.model_copy(update={"label": told, "synonyms": [*wanted.synonyms, wanted.label]})
+
+
+def _one_label_each(members: list[str], out: dict[str, list[Metric]]) -> dict[str, list[Metric]]:
+    """Each figure under the label the first member having it gives it, on every member
+    (a region's "등록 시작" is another's "등록 완료" of one condition), its own label kept
+    as a synonym; not where that label is the member's name of another figure."""
+    first: dict[tuple, str] = {}
+    shown: dict[str, dict[str, tuple]] = {}
+    for member in members:
+        named = {m.name: m for m in out[member]}
+        shown[member] = {m.name: _figure(m, named.get(m.divide_by or "")) for m in out[member]}
+        for m in out[member]:
+            first.setdefault(shown[member][m.name], m.label)
+    relabelled: dict[str, list[Metric]] = {}
+    for member in members:
+        by_label: dict[str, set[tuple]] = {}
+        for m in out[member]:
+            by_label.setdefault(_norm(m.label), set()).add(shown[member][m.name])
+        kept = []
+        for m in out[member]:
+            figure = shown[member][m.name]
+            label = first[figure]
+            if _norm(label) != _norm(m.label) and by_label.get(_norm(label), set()) <= {figure}:
+                said = {_norm(label), *(_norm(w) for w in m.synonyms)}
+                synonyms = [*m.synonyms, *([m.label] if _norm(m.label) not in said else [])]
+                m = m.model_copy(update={"label": label, "synonyms": synonyms})
+            kept.append(m)
+        relabelled[member] = kept
+    return relabelled
 
 
 def align_family_metrics(

@@ -4,6 +4,7 @@ import json
 from collections import Counter
 from collections.abc import Callable
 
+from core.knowledge.counted import counts_rows
 from core.knowledge.edit import no_value_basis
 from core.knowledge.identifiers import binding_key, column_parts
 from core.knowledge.model import (
@@ -15,6 +16,7 @@ from core.knowledge.model import (
     KnowledgeSnapshot,
     MetricComputation,
     MetricKnowledge,
+    TableKnowledge,
 )
 from core.sources.value_definitions import defined_code
 
@@ -111,8 +113,10 @@ def replace_source(
                 }
             )
         )
+    # A table's rows as counted: the fresh analysis's for the tables it read.
+    counted = {**{t.id: t for t in active.tables}, **{t.id: t for t in fresh.tables}}
     metrics = _one_per_definition(
-        [*metrics, *fresh_metrics.values()], {m.id for m in active.metrics}
+        [*metrics, *fresh_metrics.values()], {m.id for m in active.metrics}, counted
     )
     published = {(t.id, c.name): c for t in active.tables for c in t.columns}
     tables = [
@@ -443,7 +447,9 @@ def _definition(metric: MetricKnowledge | MetricComputation) -> tuple:
 
 
 def _one_per_definition(
-    metrics: list[MetricKnowledge], published: set[str]
+    metrics: list[MetricKnowledge],
+    published: set[str],
+    tables: dict[str, TableKnowledge] | None = None,
 ) -> list[MetricKnowledge]:
     """A second metric computing the same thing is a second name for it, not a new metric.
 
@@ -457,28 +463,60 @@ def _one_per_definition(
     the new analysis's "paying users" folded into the published one leaves the new ARPPU
     divided by the published id, not by an id no longer in the knowledge. Divided so, it
     may compute what a published ratio does, and is folded into it in turn.
+
+    A count of a table's rows is one definition however keyed (counted.counts_rows, on
+    `tables` as counted): the published "등록 완료 단말 수" by the key takes the new "등록
+    시작 단말 수" by a second identifier, of one condition, as a name of its own
+    (2026-10-23 review O).
     """
     while True:
-        kept, folded = _fold(metrics, published)
+        kept, folded = _fold(metrics, published, tables or {})
         if not folded:
             return kept
         metrics = [_divided_as_folded(m, folded) for m in kept]
 
 
+def _counted_definition(
+    metric: MetricKnowledge,
+    tables: dict[str, TableKnowledge],
+    by_id: dict[str, MetricKnowledge],
+) -> tuple:
+    """_definition, a count of the table's rows one however keyed (counts_rows), and a
+    ratio's denominator by its definition so read, not by its id."""
+    found = _definition(metric)
+    table = tables.get(metric.table)
+    if table is not None and counts_rows(table, metric):
+        found = ("rows", None, *found[2:])
+    over = by_id.get(metric.divide_by) if metric.divide_by else None
+    if over is not None and over is not metric:
+        found = (
+            *found[:-1],
+            _counted_definition(over.model_copy(update={"divide_by": None}), tables, {}),
+        )
+    return found
+
+
 def _fold(
-    metrics: list[MetricKnowledge], published: set[str]
+    metrics: list[MetricKnowledge], published: set[str], tables: dict[str, TableKnowledge]
 ) -> tuple[list[MetricKnowledge], dict[str, str]]:
     """One pass of _one_per_definition, and each id folded away -> the id it went into."""
     kept: list[MetricKnowledge] = []
+    # By definition as written, then as counted: one of the same definition as written is
+    # folded into that one, before another counting the rows by another key (a ratio
+    # divided by it then meets a published ratio divided by the same id).
     first: dict[tuple, int] = {}
+    counted: dict[tuple, int] = {}
     folded: dict[str, str] = {}
+    by_id = {m.id: m for m in metrics}
     for metric in metrics:
         key = (metric.table, metric.status, _definition(metric))
-        if key not in first or metric.id in published:
+        rows = (metric.table, metric.status, _counted_definition(metric, tables, by_id))
+        if (key not in first and rows not in counted) or metric.id in published:
             first.setdefault(key, len(kept))
+            counted.setdefault(rows, len(kept))
             kept.append(metric)
             continue
-        at = first[key]
+        at = first[key] if key in first else counted[rows]
         folded[metric.id] = kept[at].id
         names = [metric.label, *metric.synonyms]
         synonyms = [*kept[at].synonyms, *(n for n in names if n != kept[at].label)]

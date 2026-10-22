@@ -87,6 +87,7 @@ from core.knowledge.forms import carried
 from core.knowledge.labels import label_collisions
 from core.knowledge.merge import replace_source
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from core.knowledge.namesakes import one_per_definition
 from core.knowledge.row_identity import measure_row_identities
 from core.knowledge.scan_floor import answered, propose_floors
 from core.knowledge.scope_coverage import measure_scope_coverage
@@ -715,7 +716,14 @@ class Pipeline:
         with report.phase("verify_metrics"):
             fresh = verify_metrics(fresh, planned)
         with report.phase("verify_keys"):
-            fresh = verify_keys(fresh, query)
+            # The identifiers the active version's metrics of these tables count are counted
+            # too: a published count of the rows by another key is one figure with a new one.
+            active_version = self.knowledge.active(run.project_id)
+            fresh = verify_keys(
+                fresh,
+                query,
+                load_snapshot(self.artifacts, active_version) if active_version else None,
+            )
         # What each metric's number is in time (events, a day's state, a total to date),
         # from how its columns move across the newest days: one query per snapshot table,
         # all of them within a cap of their own, a share of the run's budget.
@@ -754,6 +762,11 @@ class Pipeline:
             fresh = verify_exclusions(fresh, query)
         with report.phase("verify_identities"):
             fresh = verify_identities(fresh, query)
+        # One metric per definition on each table, namesakes told apart, on the rows as
+        # counted: a count of them is one whichever key it names (namesakes.py).
+        fresh = fresh.model_copy(
+            update={"metrics": one_per_definition(fresh.metrics, fresh.tables)}
+        )
         # What is left, for the row identities and the definition pairs read on the knowledge
         # as published (below), each measured once whatever the publish tries.
         left -= sum(s.scanned_bytes or 0 for s in scopes)

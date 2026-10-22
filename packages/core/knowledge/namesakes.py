@@ -3,12 +3,16 @@
 An analysis names each metric on its own, and a family's members are given each other's
 (family_metrics): one table then holds several metrics of one label, some computing the
 same figure, some another (2026-10-22 N review, No 6: nine "구성 성공률" on one table, and
-runs read 89.7% or 87.96% as the model picked). Here, before they are verified:
+runs read 89.7% or 87.96% as the model picked). Here, once their tables' rows are
+counted (keys verified, columns counted unique), before the knowledge is merged:
 
 - valid metrics of one table computing alike (the same aggregation, column, conditions
   however spelled, time column, and a denominator computing alike) are one: the first is kept,
   the others' labels and synonyms become its synonyms, and what divided by them divides
-  by it;
+  by it. A count of the table's rows is one however keyed (counted.counts_rows: count(*),
+  the verified key's distinct values, another column counted one a row): 2026-10-23 review
+  O, No 3, "등록 완료 단말 수" by the key and "등록 시작 단말 수" by a second identifier,
+  one filter, asked back as two figures;
 - metrics of one table sharing a label and computing apart each keep their own, told
   apart by their name after it ("구성 성공률 (config_success_rate_finished)"): a word they
   still share (a synonym) is a name collision (name_collisions), asked back when a
@@ -16,18 +20,28 @@ runs read 89.7% or 87.96% as the model picked). Here, before they are verified:
 """
 
 from collections import defaultdict
+from collections.abc import Iterable
 
 from core.analysis.interpret import condition_key
-from core.knowledge.model import MetricKnowledge
+from core.knowledge.counted import counts_rows
+from core.knowledge.model import MetricKnowledge, TableKnowledge
 from core.knowledge.semantics import _norm
 
 
-def _computes(metric: MetricKnowledge, by_id: dict[str, MetricKnowledge]) -> tuple:
+def _computes(
+    metric: MetricKnowledge,
+    by_id: dict[str, MetricKnowledge],
+    tables: dict[str, TableKnowledge] | None = None,
+) -> tuple:
+    tables = tables or {}
+
     def own(m: MetricKnowledge) -> tuple:
+        table = tables.get(m.table)
+        rows = table is not None and counts_rows(table, m)
         return (
             m.table,
-            m.aggregation,
-            m.target_column,
+            "rows" if rows else m.aggregation,
+            None if rows else m.target_column,
             tuple(sorted(condition_key(f) for f in m.filters)),
             m.time_column,
         )
@@ -36,10 +50,14 @@ def _computes(metric: MetricKnowledge, by_id: dict[str, MetricKnowledge]) -> tup
     return (own(metric), own(over) if over is not None else metric.divide_by)
 
 
-def one_per_definition(metrics: list[MetricKnowledge]) -> list[MetricKnowledge]:
+def one_per_definition(
+    metrics: list[MetricKnowledge], tables: Iterable[TableKnowledge] = ()
+) -> list[MetricKnowledge]:
     """`metrics` with each table's alike ones made one and its namesakes told apart
-    (module docstring), in their order."""
+    (module docstring), in their order. `tables`: what was counted of their rows (keys
+    verified, unique columns); without them a count is one with another of its own key."""
     by_id = {m.id: m for m in metrics}
+    counted = {t.id: t for t in tables}
     # Denominators first (they divide by nothing), so a ratio's own reads them merged.
     kept: dict[tuple, str] = {}
     merged: dict[str, str] = {}
@@ -49,10 +67,10 @@ def one_per_definition(metrics: list[MetricKnowledge]) -> list[MetricKnowledge]:
             # a valid one computing alike ("최신 패치 단말 수", its condition not written, is
             # no name of every device).
             continue
-        computes = _computes(metric, by_id)
+        computes = _computes(metric, by_id, counted)
         if metric.divide_by in merged:
             over = by_id[merged[metric.divide_by]]
-            computes = (computes[0], _computes(over, by_id)[0])
+            computes = (computes[0], _computes(over, by_id, counted)[0])
         first = kept.setdefault(computes, metric.id)
         if first != metric.id:
             merged[metric.id] = first

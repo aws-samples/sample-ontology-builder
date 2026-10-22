@@ -16,7 +16,7 @@ previous version's finding for it until the next analysis counts it.
 
 import re
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 
 from pydantic import BaseModel, ConfigDict
@@ -174,6 +174,17 @@ MAX_KEY_TRIES = 5
 
 
 def _unique(table: TableKnowledge, key: list[str], query: Callable[[str], QueryResult]) -> bool:
+    return _unique_with(table, key, [], query)[0]
+
+
+def _unique_with(
+    table: TableKnowledge,
+    key: list[str],
+    also: Sequence[str],
+    query: Callable[[str], QueryResult],
+) -> tuple[bool, list[str]]:
+    """Whether `key` is unique within the newest partition, and which of the single
+    columns `also` are too, counted in the same read."""
     from core.knowledge.ontop_rows import _key_value
 
     where = all_of(newest_partition(table))
@@ -186,35 +197,100 @@ def _unique(table: TableKnowledge, key: list[str], query: Callable[[str], QueryR
         if len(key) == 1
         else exp.Tuple(expressions=parts)
     )
+    each = [exp.cast(exp.column(c, quoted=True), "VARCHAR").sql(dialect="trino") for c in also]
     counting = exp.select(
-        "count(*)", f"count(DISTINCT {key_expression.sql(dialect='trino')})"
+        "count(*)",
+        f"count(DISTINCT {key_expression.sql(dialect='trino')})",
+        *(f"count(DISTINCT {e})" for e in each),
     ).from_(table_ref(table.database, table.name))
     sql = render(counting.where(where) if where is not None else counting)
     try:
-        rows, distinct = (int(v or 0) for v in query(sql).rows[0])
+        rows, distinct, *others = (int(v or 0) for v in query(sql).rows[0])
     except QueryFailed as error:
         if error.transient:
             raise  # not counted: no verdict
-        return False
-    return rows == distinct > 0
+        return False, []
+    return rows == distinct > 0, [c for c, n in zip(also, others, strict=True) if rows == n > 0]
 
 
-def _verify_key(table: TableKnowledge, query: Callable[[str], QueryResult]) -> TableKnowledge:
+# Columns besides the key a key's read counts the distinct values of, at most.
+MAX_COUNTED_IDS = 6
+
+
+def counted_ids(
+    snapshot: KnowledgeSnapshot, published: KnowledgeSnapshot | None = None
+) -> dict[str, list[str]]:
+    """Each table's identifier columns, not its key, that a valid metric counts, its own or
+    one `published` holds of the same table (2026-10-23 review O, No 3): counted unique in
+    the key's read, a count of one is a count of the rows (counted.counts_rows), one
+    figure with the key's. Only where a row is no day of an entity (no dated partition)."""
+    found: dict[str, list[str]] = {}
+    tables = {t.id: t for t in snapshot.tables}
+    by_place = {(t.database, t.name): t.id for t in snapshot.tables}
+    before = {
+        t.id: by_place[(t.database, t.name)]
+        for t in (published.tables if published else [])
+        if (t.database, t.name) in by_place
+    }
+    metrics = [
+        *snapshot.metrics,
+        *(
+            m.model_copy(update={"table": before[m.table]})
+            for m in (published.metrics if published else [])
+            if m.table in before
+        ),
+    ]
+    for metric in metrics:
+        table = tables.get(metric.table)
+        column = metric.target_column
+        if (
+            table is None
+            or table.temporal_partition_keys
+            or table.latest_partition
+            or metric.status != "valid"
+            or metric.aggregation not in ("count", "count_distinct")
+            or column is None
+            or column in row_key(table)
+        ):
+            continue
+        roles = {c.name: c.role for c in table.columns}
+        held = found.setdefault(table.id, [])
+        if roles.get(column) == "identifier" and column not in held:
+            held.append(column)
+    return {t: sorted(c)[:MAX_COUNTED_IDS] for t, c in found.items() if c}
+
+
+def _verify_key(
+    table: TableKnowledge, query: Callable[[str], QueryResult], also: Sequence[str] = ()
+) -> TableKnowledge:
     """The stated grain, or the grain plus one more identifier when the grain repeats
-    (a payment line id is unique only within its payment)."""
+    (a payment line id is unique only within its payment). `also`: single columns counted
+    in the first read too, those unique kept as unique_sets (counted_ids)."""
     key = row_key(table)
     if not key or key == table.temporal_partition_keys:
         return table.model_copy(update={"key_columns": key, "key_verified": False})
     extra = [c.name for c in table.columns if c.role == "identifier" and c.name not in key]
     away = None
-    for candidate in [key, *([*key, c] for c in extra[: MAX_KEY_TRIES - 1])]:
+    unique: list[list[str]] = []
+    for at, candidate in enumerate([key, *([*key, c] for c in extra[: MAX_KEY_TRIES - 1])]):
         try:
-            if _unique(table, candidate, query):
-                return table.model_copy(update={"key_columns": candidate, "key_verified": True})
+            found, ids = _unique_with(table, candidate, list(also) if at == 0 else [], query)
         except QueryFailed as error:
             away = error
+            continue
+        if at == 0:
+            unique = [[c] for c in ids]
+        if found:
+            return table.model_copy(
+                update={"key_columns": candidate, "key_verified": True, "unique_sets": unique}
+            )
     return table.model_copy(
-        update={"key_columns": key, "key_verified": False, **_turned_away(table, "key", away)}
+        update={
+            "key_columns": key,
+            "key_verified": False,
+            "unique_sets": unique,
+            **_turned_away(table, "key", away),
+        }
     )
 
 
@@ -279,10 +355,17 @@ def verify_exclusions(
 
 
 def verify_keys(
-    snapshot: KnowledgeSnapshot, query: Callable[[str], QueryResult]
+    snapshot: KnowledgeSnapshot,
+    query: Callable[[str], QueryResult],
+    published: KnowledgeSnapshot | None = None,
 ) -> KnowledgeSnapshot:
+    """Each table's key counted (_verify_key), and the identifiers its metrics, or
+    `published`'s of it, count beside the key (counted_ids)."""
+    counted = counted_ids(snapshot, published)
     with ThreadPoolExecutor(max_workers=6) as pool:
-        tables = list(pool.map(lambda t: _verify_key(t, query), snapshot.tables))
+        tables = list(
+            pool.map(lambda t: _verify_key(t, query, counted.get(t.id, [])), snapshot.tables)
+        )
     return snapshot.model_copy(update={"tables": tables})
 
 
@@ -466,7 +549,11 @@ def verify_identities(
             "tables": [
                 t.model_copy(
                     update={
-                        "unique_sets": unique_sets.get(t.id, []),
+                        # The columns the key's read counted unique (counted_ids) stay.
+                        "unique_sets": [
+                            *(u for u in t.unique_sets if u not in unique_sets.get(t.id, [])),
+                            *unique_sets.get(t.id, []),
+                        ],
                         **_turned_away(t, "unique_sets", away.get(t.id)),
                     }
                 )

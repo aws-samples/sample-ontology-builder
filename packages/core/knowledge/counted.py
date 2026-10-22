@@ -39,3 +39,31 @@ def counted_entity(table: TableKnowledge, metric: MetricKnowledge) -> Counted:
     if key == (column,):
         return Counted(column, "whole_key", key)
     return Counted(column, "key_part" if column in key else "not_key", key)
+
+
+def one_per_row(table: TableKnowledge) -> frozenset[str]:
+    """The columns counted, over every row of the table, to hold one value a row (2026-10-23
+    review O, No 3): its verified key of one column and the single columns counted unique
+    (unique_sets), each by count(*) = count(DISTINCT column), a NULL failing it. Never one
+    seen once a row in a sample (review D1: a row out of the sample without it read 30 as
+    20). None on a table read by its newest partition: counted there, a row is an entity's
+    day, and a count over days is not one of rows."""
+    if table.temporal_partition_keys or table.latest_partition:
+        return frozenset()
+    key = table.key_columns if table.key_verified else []
+    single = [u[0] for u in table.unique_sets if len(u) == 1]
+    return frozenset([*(key if len(key) == 1 else []), *single])
+
+
+def counts_rows(table: TableKnowledge, metric: MetricKnowledge) -> bool:
+    """Whether `metric` counts `table`'s rows: count(*), or the values (distinct or not) of a
+    column holding one a row (one_per_row). Two such counts under the same conditions and
+    time column are one figure, whichever key they name: count_distinct(key) is count(*)
+    is count_distinct(any unique id)."""
+    if metric.aggregation not in ("count", "count_distinct"):
+        return False
+    if table.temporal_partition_keys or table.latest_partition:
+        return False
+    if metric.target_column is None:
+        return metric.aggregation == "count"
+    return metric.target_column in one_per_row(table)

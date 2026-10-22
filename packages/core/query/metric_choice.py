@@ -128,9 +128,11 @@ def _one_per_copy(
     from core.knowledge.namesakes import _computes
 
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
+    # A copy's count of its rows by another key is the same figure (namesakes.py).
+    tables = {t.id: t for t in snapshot.tables}
 
     def definition(m: MetricKnowledge) -> tuple:
-        own, over = _computes(m, valid)
+        own, over = _computes(m, valid, tables)
         return (own[1:], over[1:] if isinstance(over, tuple) else over)
 
     kept: list[MetricKnowledge] = []
@@ -418,6 +420,7 @@ def namesake_choice(
     said = _norm(question)
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     spread: Counter[str] | None = None
+    tables = {t.id: t for t in snapshot.tables}
     for index, measure in enumerate(spec.measures):
         chosen = valid.get(measure.metric or "")
         if chosen is None:
@@ -425,17 +428,18 @@ def namesake_choice(
         related = {
             i for c in snapshot.name_collisions if chosen.id in c.metrics for i in c.metrics
         } | {i for p in snapshot.definition_pairs if chosen.id in p.metrics for i in p.metrics}
-        mine = _computes(chosen, valid)
+        # A count of the rows by another key is the spec's own figure (namesakes.py).
+        mine = _computes(chosen, valid, tables)
         alternatives: dict[tuple, MetricKnowledge] = {}
         for i in sorted(related - {chosen.id}):
             m = valid.get(i)
-            if m is None or m.table != chosen.table or _computes(m, valid) == mine:
+            if m is None or m.table != chosen.table or _computes(m, valid, tables) == mine:
                 continue
             spread = spread if spread is not None else _word_spread(valid.values())
             common = max(len(related), SPECIFIC_SHARE * len(valid))
             specific = {w for w, n in spread.items() if n <= common}
             if _named_by(said, chosen, m, specific):
-                alternatives.setdefault(_computes(m, valid), m)
+                alternatives.setdefault(_computes(m, valid, tables), m)
         if not alternatives:
             continue
         others = set().union(*(names_of(m) for m in alternatives.values()))

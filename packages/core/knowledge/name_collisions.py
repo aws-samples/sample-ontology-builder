@@ -19,7 +19,8 @@ from collections import defaultdict
 from collections.abc import Callable
 
 from core.analysis.interpret import condition_key
-from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, NameCollision
+from core.knowledge.counted import counts_rows
+from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, NameCollision, TableKnowledge
 from core.knowledge.semantics import _heads, _norm
 
 
@@ -60,15 +61,20 @@ def _subjects(snapshot: KnowledgeSnapshot) -> Callable[[MetricKnowledge], set[tu
     return keys
 
 
-def _apart(group: list[MetricKnowledge]) -> set[str]:
+def _apart(group: list[MetricKnowledge], tables: dict[str, TableKnowledge]) -> set[str]:
     """The metrics of one subject group each defined apart from another of it (other
     conditions, or on one table another aggregation, column or ratio): every one, when
-    the group holds two conditions; else those of a table holding two computations."""
+    the group holds two conditions; else those of a table holding two computations. A
+    count of a table's rows is one computation whichever key it names (counts_rows)."""
     if len({_conditions(m) for m in group}) > 1:
         return {m.id for m in group}
     by_table: dict[str, set[tuple[str, str | None, str | None]]] = defaultdict(set)
     for m in group:
-        by_table[m.table].add((m.aggregation, m.target_column, m.divide_by))
+        table = tables.get(m.table)
+        rows = table is not None and counts_rows(table, m)
+        by_table[m.table].add(
+            ("rows", None, m.divide_by) if rows else (m.aggregation, m.target_column, m.divide_by)
+        )
     return {m.id for m in group if len(by_table[m.table]) > 1}
 
 
@@ -82,6 +88,7 @@ def name_collisions(snapshot: KnowledgeSnapshot) -> list[NameCollision]:
         for word in names_of(m):
             by_word[word].append(m)
     keys = _subjects(snapshot)
+    tables = {t.id: t for t in snapshot.tables}
     found = []
     for word, named in sorted(by_word.items()):
         if len(named) < 2:
@@ -90,7 +97,7 @@ def name_collisions(snapshot: KnowledgeSnapshot) -> list[NameCollision]:
         for m in named:
             for key in keys(m):
                 groups[key].append(m)
-        clash = set().union(*(_apart(g) for g in groups.values() if len(g) > 1))
+        clash = set().union(*(_apart(g, tables) for g in groups.values() if len(g) > 1))
         if len(clash) > 1:
             found.append(NameCollision(word=word, metrics=sorted(clash)))
     return found

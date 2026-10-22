@@ -395,3 +395,140 @@ def test_a_carried_ratio_keeps_its_own_member_s_denominator_not_the_first_of_tha
         rate = found["success_rate"]
         assert found[rate.divide_by].filters == [finished], member
     assert metrics_of(results, "d.orders_a")["finished"].filters == []
+
+
+def _claimed(name, *metrics):
+    """A member whose order concept is claimed by its grain and a second identifier."""
+    result = interpreted(name, *metrics)
+    meaning = result.interpretation.model_copy(
+        update={
+            "concepts": [
+                Concept(name="order", label="주문", identifier_columns=["order_id", "attr_1"])
+            ]
+        }
+    )
+    return result.model_copy(update={"interpretation": meaning})
+
+
+def _sampled(name):
+    """A member's profile: two rows sampled of three, its grain and second identifier each
+    seen once a row there."""
+    from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
+
+    def seen(column, values):
+        return ColumnProfile(
+            name=column,
+            type="string",
+            non_null=len(values),
+            distinct=len(set(values)),
+            values_complete=True,
+            values=[ValueCount(value=v, count=1) for v in values],
+        )
+
+    return TableProfile(
+        database="d",
+        table=name,
+        status="profiled",
+        sample_rows=2,
+        partition_rows=3,
+        columns=[seen("order_id", ["o1", "o2"]), seen("attr_1", ["a1", "a2"])],
+    )
+
+
+def test_a_denominator_by_a_second_identifier_seen_unique_in_a_sample_is_kept():
+    """2026-10-23 review D1: a column seen once a row in a sample is no key. The average
+    over the second identifier's count, carried, divides by that count, never by the
+    member's count of its grain: a row out of the sample without the identifier makes
+    them 30 and 20. Made one only at publish, on the keys as counted (namesakes.py)."""
+    results = align_family_metrics(
+        catalog(table("orders_a"), table("orders_b")),
+        {
+            "d.orders_a": _claimed(
+                "orders_a",
+                metric("alt_count", target="attr_1"),
+                metric("average", aggregation="sum", target="amount", divide_by="alt_count"),
+            ),
+            "d.orders_b": _claimed("orders_b", metric("rows_count")),
+        },
+        {"d.orders_a": _sampled("orders_a"), "d.orders_b": _sampled("orders_b")},
+    )
+    b = metrics_of(results, "d.orders_b")
+    assert b[b["average"].divide_by].target_column == "attr_1"
+    assert b["rows_count"].target_column == "order_id"
+    assert "alt_count" in b
+
+
+def test_one_definition_has_the_first_member_s_label_on_every_member():
+    """2026-10-23 review O, No 3: one condition labelled "등록 완료" on one region's copy and
+    "등록 시작" on another's. The first member's label, the other's kept as a synonym; not
+    where that label is the member's name of another figure."""
+    done = Filter(column="attr_0", op="=", value="S")
+
+    def labelled(name, label, *filters):
+        return metric(name, filters=list(filters)).model_copy(update={"label": label})
+
+    results = align_family_metrics(
+        catalog(
+            table("orders_a"),
+            table("orders_b"),
+            table("orders_c", [Column(name="bonus", type="double")]),
+        ),
+        {
+            "d.orders_a": interpreted("orders_a", labelled("done", "주문 완료 수", done)),
+            "d.orders_b": interpreted("orders_b", labelled("taken", "주문 접수 수", done)),
+            # Its "주문 완료 수" is a sum of its own column: the label is another figure's here.
+            "d.orders_c": interpreted(
+                "orders_c",
+                metric("bonus_total", aggregation="sum", target="bonus").model_copy(
+                    update={"label": "주문 완료 수"}
+                ),
+                labelled("taken", "주문 접수 수", done),
+            ),
+        },
+        {f"d.orders_{m}": profile(f"orders_{m}", attr_0=["S", "F"]) for m in "abc"},
+    )
+    b, c = metrics_of(results, "d.orders_b"), metrics_of(results, "d.orders_c")
+    assert "done" not in b  # its own under another name
+    assert (b["taken"].label, b["taken"].synonyms) == ("주문 완료 수", ["주문 접수 수"])
+    assert c["taken"].label == "주문 접수 수"
+
+
+def test_a_denominator_carried_under_a_name_of_its_own_is_never_labelled_by_that_name():
+    """2026-10-23 review O: "단말 수 (device_count_family)". A template's denominator the
+    member defines otherwise under the same label is told apart by its conditions' values,
+    or by the column it counts."""
+    done = Filter(column="attr_0", op="=", value="S")
+    finished = Filter(column="attr_0", op="in", value=["S", "F"])
+
+    def count(name, label, *filters, **more):
+        made = metric(name, aggregation="count", target=None, filters=list(filters), **more)
+        return made.model_copy(update={"label": label})
+
+    results = align_family_metrics(
+        catalog(table("orders_a"), table("orders_b")),
+        {
+            "d.orders_a": interpreted(
+                "orders_a",
+                count("finished", "결과 확정 수", finished),
+                count("success_rate", "성공률", done, divide_by="finished"),
+                metric("buyers", target="attr_2").model_copy(update={"label": "구매자 수"}),
+                metric(
+                    "buyer_share", target="attr_2", filters=[done], divide_by="buyers"
+                ).model_copy(update={"label": "구매자 비율"}),
+            ),
+            "d.orders_b": interpreted(
+                "orders_b",
+                count("finished", "결과 확정 수"),
+                count("buyers", "구매자 수"),
+            ),
+        },
+        {f"d.orders_{m}": profile(f"orders_{m}", attr_0=["S", "F", "W"]) for m in "ab"},
+    )
+    b = metrics_of(results, "d.orders_b")
+    minted = b[b["success_rate"].divide_by]
+    assert minted.filters == [finished]
+    assert minted.label == "결과 확정 수 (S, F)"
+    # No condition tells the buyers counted by `attr_2` from the member's rows of that
+    # label: the column it counts does.
+    assert b[b["buyer_share"].divide_by].label == "구매자 수 (attr_2)"
+    assert not any("_family" in m.label for m in b.values())
