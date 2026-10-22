@@ -2214,7 +2214,10 @@ def _period_column_read(
     table's of the same name is another column (review 2c55ed332 F7)."""
     from core.query.period_columns import period_columns
 
-    found = period_columns(got.sql, period.start, period.end)
+    tables: dict[str, dict[str, list[str]]] = {}
+    for t in snapshot.tables:
+        tables.setdefault(t.database, {})[t.name] = [c.name for c in t.columns]
+    found = period_columns(got.sql, period.start, period.end, tables)
     if not found:
         return got, None
     labels: dict[tuple[str, str], str] = {}
@@ -2232,8 +2235,13 @@ def _period_column_read(
         return got, None
     table, name, label = stated
     elsewhere = {k for k in found if k[1] == name and k[0] not in ("", table)}
-    if ((table, name) in found or ("", name) in found) and not elsewhere:
+    if (table, name) in found and not elsewhere and ("", name) not in found:
         return got, None
+    if not elsewhere and ("", name) in found:
+        # A column of that name the SQL does not tell the table of (lineage lost in a
+        # derived table it cannot follow) is no confirmation of the stated one: another
+        # table's created_at reads alike (c550633f2 review, 2026-10-22).
+        return got, f"기간을 건 {used}이(가) {label}인지 SQL에서 확인하지 못했습니다."
     return got, f"기간을 {label} 대신 {used}에 걸었습니다."
 
 
