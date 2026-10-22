@@ -2175,9 +2175,10 @@ PERIOD_COLUMN = "period.column_differs"
 
 def _periods_on(
     snapshot: KnowledgeSnapshot, first: Answer
-) -> tuple[tuple[StatedPeriod, ...], tuple[str, str] | None]:
+) -> tuple[tuple[StatedPeriod, ...], tuple[str, str, str] | None]:
     """The periods a later path is told, each with the date column the QuerySpec path
-    stated the period on, and that column (its name, its label): a stated period with a
+    stated the period on, and that column (its table "database.table" and its name, in
+    lower case; its label): a stated period with a
     column is told too, its days and quote, so that every path holds that column."""
     periods = first._periods
     period = first.spec.period if first.spec is not None else None
@@ -2193,33 +2194,42 @@ def _periods_on(
     told = tuple(replace(p, column=physical) for p in periods) or (
         StatedPeriod(said=period.quote or "", start=period.start, end=period.end, column=physical),
     )
-    return told, (on.column.lower(), label)
+    return told, (f"{table.database}.{table.name}".lower(), on.column.lower(), label)
 
 
 def _period_column_read(
-    snapshot: KnowledgeSnapshot, got: PathAnswer, period: Any, stated: tuple[str, str] | None
+    snapshot: KnowledgeSnapshot,
+    got: PathAnswer,
+    period: Any,
+    stated: tuple[str, str, str] | None,
 ) -> tuple[PathAnswer, str | None]:
     """`got` with the column its SQL holds to the period said (period.on, from the SQL
     that ran), and, when that is not the column stated, why (None when it is, or when
-    no column was stated or the SQL's is not read)."""
+    no column was stated or the SQL's is not read). A column is its table's: another
+    table's of the same name is another column (review 2c55ed332 F7)."""
     from core.query.period_columns import period_columns
 
     found = period_columns(got.sql, period.start, period.end)
     if not found:
         return got, None
-    labels = {
-        c.name.lower(): c.label or c.name
-        for t in snapshot.tables
-        for c in t.columns
-        if c.name.lower() in found
-    }
-    used = ", ".join(sorted(labels.get(n, n) for n in found))
+    labels: dict[tuple[str, str], str] = {}
+    for t in snapshot.tables:
+        for c in t.columns:
+            key = (f"{t.database}.{t.name}".lower(), c.name.lower())
+            if key in found:
+                labels[key] = f"{t.label or t.name}.{c.label or c.name}"
+            labels.setdefault(("", c.name.lower()), c.label or c.name)
+    used = ", ".join(sorted({labels.get(k, k[1]) for k in found}))
     if not any(Note.model_validate(n).code == "period.on" for n in got.notes):
         said = note("period.on", column=used).model_dump(mode="json")
         got = got.model_copy(update={"notes": [*got.notes, said]})
-    if stated is None or stated[0] in found:
+    if stated is None:
         return got, None
-    return got, f"기간을 {stated[1]} 대신 {used}에 걸었습니다."
+    table, name, label = stated
+    elsewhere = {k for k in found if k[1] == name and k[0] not in ("", table)}
+    if ((table, name) in found or ("", name) in found) and not elsewhere:
+        return got, None
+    return got, f"기간을 {label} 대신 {used}에 걸었습니다."
 
 
 def _unmet_read(
@@ -2530,21 +2540,16 @@ def _none_known(snapshot: KnowledgeSnapshot, given: Answer) -> bool:
 
 def _clock_columns(snapshot: KnowledgeSnapshot, table: Any) -> set[str]:
     """The columns a table's cover (table_cover) is measured on: its dated partition's
-    keys when it has one, else the time columns its valid metrics count by, else its
-    first time column (newest_data's choice). A range on another date of its rows (a
-    licence's expiry) is no period of its data: never judged against that cover (L
-    review 2026-10-22, No 4 and 15)."""
+    keys when it has one, else the one column its newest day is measured on
+    (days.clock_column). A range on another date of its rows (a licence's expiry) is no
+    period of its data: never judged against that cover (L review No 4 and 15; review
+    2c55ed332 F8: a metric counting by the expiry made it a second axis)."""
+    from core.knowledge.days import clock_column
+
     if table.latest_partition and table.temporal_partition_keys:
         return set(table.temporal_partition_keys)
-    timed = {
-        m.time_column
-        for m in snapshot.metrics
-        if m.table == table.id and m.time_column and m.status == "valid"
-    }
-    if timed:
-        return timed
-    first = next((c.name for c in table.columns if c.role == "time"), None)
-    return {first} if first else set()
+    column = clock_column(snapshot.metrics, table)
+    return {column} if column else set()
 
 
 @dataclass(frozen=True)

@@ -153,7 +153,9 @@ def bare_recent(spec: QuerySpec, question: str | None) -> tuple[QuerySpec, list[
 # "N월 마지막 주": the calendar week (Monday to Sunday, the one week every project counts,
 # plan/periods.py) holding the month's last day; "그 전주", the week before it (L review
 # 2026-10-22, fix 7; No 25: read as the last 7 days).
-_MONTH_LAST_WEEK = re.compile(r"(\d{1,2})\s*월\s*(?:의\s*)?마지막\s*주")
+_MONTH_LAST_WEEK = re.compile(
+    r"(?:(\d{4})\s*년\s*(?:의\s*)?)?(\d{1,2})\s*월\s*(?:의\s*)?마지막\s*주"
+)
 _WEEK_BEFORE = re.compile(r"(?:그\s*)?전\s*주|그\s*앞\s*주|지난\s*주")
 
 
@@ -161,20 +163,25 @@ def month_last_week(
     spec: QuerySpec, question: str | None, today: date
 ) -> tuple[QuerySpec, list[Note]]:
     """`spec` with its period the Monday-to-Sunday week holding the last day of the month
-    the question names ("9월 마지막 주"), of the latest year that week has begun by
-    `today`, and the note saying so (the week before it too, when the question says it);
-    as it was otherwise."""
+    the question names ("9월 마지막 주"), of the year it states, else the latest year
+    that week has begun by `today`, and the note saying so (the week before it too,
+    when the question says it); as it was otherwise."""
     from datetime import timedelta
 
     from core.query.plan.periods import monday, month_end
 
     found = _MONTH_LAST_WEEK.search(question or "")
-    if not spec.answerable or found is None or not 1 <= int(found.group(1)) <= 12:
+    if not spec.answerable or found is None or not 1 <= int(found.group(2)) <= 12:
         return spec, []
-    month = int(found.group(1))
-    year = today.year
-    while monday(month_end(date(year, month, 1))) > today:
-        year -= 1
+    month = int(found.group(2))
+    if found.group(1):
+        # A year the question states is its own, never moved to today's (review
+        # 2c55ed332 F6: "2025년 9월 마지막 주" read as 2026's).
+        year = int(found.group(1))
+    else:
+        year = today.year
+        while monday(month_end(date(year, month, 1))) > today:
+            year -= 1
     start = monday(month_end(date(year, month, 1)))
     end = start + timedelta(days=6)
     column = (spec.period or spec.period_relative or Period(start=start, end=end)).column
