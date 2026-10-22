@@ -33,8 +33,26 @@ TRIPPED_KEPT = 1024
 _turn: ContextVar[tuple[str, str] | None] = ContextVar("ontop_turn", default=None)
 _tripped: OrderedDict[tuple[str, str], float] = OrderedDict()
 _lock = threading.Lock()
-# A failure on Ontop's side: a 5xx, a timeout, a connection or the translator failing.
-_SERVICE = re.compile(r"^Ontop 5\d\d|timed out|timeout|connection|refused|errno", re.I)
+# Ontop's HTTP answer as the translator says it (ontop_translator: "Ontop <status>: body").
+_ANSWERED = re.compile(r"^Ontop (\d{3}):")
+# Statuses of the 4xx Ontop's side gives, not the question's: it timed out, or is busy.
+_BUSY = frozenset({408, 429})
+# With no status: a timeout, a connection or the translator failing.
+_SERVICE = re.compile(r"timed out|timeout|connection|refused|errno", re.I)
+
+
+def service_failed(error: str) -> bool:
+    """Whether a translation's error is Ontop's side failing, not the question's. A status
+    Ontop answered with decides: a 5xx (or 408/429) is the service, any other 4xx the
+    question it was asked (a SPARQL it cannot read), whatever its body says, "this query
+    was refused" too (c550633f2 review, 2026-10-22: a 400 of one question skipped Ontop
+    for the turn's valid ones). With none, the request never got an answer: a timeout or
+    a connection failing is the service."""
+    answered = _ANSWERED.match(error)
+    if answered:
+        status = int(answered.group(1))
+        return status >= 500 or status in _BUSY
+    return bool(_SERVICE.search(error))
 
 
 @contextmanager
@@ -85,7 +103,7 @@ def guarded(
             _trip(said)
             return {"error": said}
         error = translated.get("error") if "sql" not in translated else None
-        if error is not None and _SERVICE.search(str(error)):
+        if error is not None and service_failed(str(error)):
             _trip(str(error))
         return translated
 
