@@ -184,24 +184,51 @@ def keyed_by_identifiers(table: TableProfile) -> bool:
 def is_dictionary(table: TableProfile) -> bool:
     """Small enough to read whole for code groups: its newest partition, when it has
     dated partitions (a dimension reloaded every day is a dictionary too; a small log of
-    one day's events is not), not a table of events (records_events) nor of entities
-    keyed by identifiers (keyed_by_identifiers: a provider's gender is no code group of
-    its rows, 2026-10-22)."""
+    one day's events is not), and not a table of events (records_events). A table of
+    entities keyed by identifiers (keyed_by_identifiers) is read too, its groups held to
+    whole_scopes: a code table under a surrogate id is a code table."""
     return (
         table.status in {"profiled", "partial"}
         and table.partition_rows is not None
         and 0 < table.partition_rows <= DICTIONARY_MAX_ROWS
         and not logs_its_day(table)
         and not records_events(table)
-        and not keyed_by_identifiers(table)
     )
+
+
+# The share of a table of entities' rows a scope's groups of two codes or more must
+# hold (whole_scopes): a column of values one row each is no split into lists.
+LISTED_SHARE = 0.9
+
+
+def whole_scopes(table: TableProfile) -> bool:
+    """Whether a scope of the table's groups must split all of it into lists of codes
+    (split_into_lists): so for a table keyed by identifiers of its own
+    (keyed_by_identifiers). Its rows are entities, and a column unique among some of
+    them is an attribute, not a code (a tenant's id among its PRIMARY admins, one admin
+    each, beside its SECONDARY ones, many; a provider's gender among the two of 125
+    encounters, 2026-10-22). A code table under a surrogate id (a UUID, a document
+    store's ObjectId beside group, code and label) is split so by its group."""
+    return keyed_by_identifiers(table)
+
+
+def split_into_lists(sizes: Iterable[int], repeated: bool) -> bool:
+    """Whether a scope's groups, of `sizes` codes each, split a table into lists: no code
+    `repeated` within a group, and LISTED_SHARE of the rows in groups of two codes or
+    more (not a column of one value per row or so: a profile's name, a count of 5)."""
+    sizes = list(sizes)
+    total = sum(sizes)
+    return not repeated and total > 0 and sum(n for n in sizes if n >= 2) >= LISTED_SHARE * total
 
 
 def _scope_like(column: ColumnProfile) -> bool:
     """A column a dictionary's groups may be scoped by: key-like codes, not a count or an
-    amount (a provider's number of encounters is no group of codes)."""
+    amount (a provider's number of encounters is no group of codes), nor a column an
+    importer wrote (core.sources.json_files.SYSTEM: a parent record's key, a position in
+    its array, is no group of codes; one record's array is no code list)."""
     return (
         2 <= column.distinct <= DICTIONARY_MAX_SCOPE
+        and column.name not in SYSTEM
         and _key_like(column)
         and not measure_named(column.name)
         and not counts_quantities([v.value for v in column.values])
@@ -377,6 +404,7 @@ def group_of(
     if quantities and any(measure_named(p.child) for p in rel.pairs):
         return None
     partition_keys = set(dictionary.partition.last if dictionary.partition else {})
+    whole = whole_scopes(dictionary)
     found: list[tuple[tuple[float, int, int], Condition]] = []
     for i, column in enumerate(dictionary.columns):
         if i in parents or not _scope_like(column):
@@ -398,6 +426,10 @@ def group_of(
         several = [m for m in groups.values() if len(m) >= 2]
         keyed = [m for m in several if len({tuple(r[j] for j in parents) for r in m}) == len(m)]
         if several and len(keyed) < GROUPED_SHARE * len(several):
+            continue
+        if whole and not split_into_lists(
+            (len(m) for m in groups.values()), len(keyed) < len(several)
+        ):
             continue
         for value, members in groups.items():
             keys = [tuple(r[j] for j in parents) for r in members]
@@ -493,7 +525,7 @@ def scoped_candidates(
     codes = [
         i
         for i, c in enumerate(dictionary.columns)
-        if _key_like(c) and c.distinct > 1 and i not in own_keys
+        if _key_like(c) and c.distinct > 1 and i not in own_keys and c.name not in SYSTEM
     ]
 
     def preference(scope: tuple[int, ...]) -> tuple[int, int]:
@@ -523,6 +555,17 @@ def scoped_candidates(
                 if code in groups[key]:
                     duplicated.add(key)
                 groups[key][code] = at
+    if whole_scopes(dictionary):
+        # A scope that splits the entities into no lists of a code column: none of its
+        # groups of that column is one.
+        sizes: dict[tuple[tuple[int, ...], int], list[int]] = defaultdict(list)
+        for key, group in groups.items():
+            sizes[(key[0], key[2])].append(len(group))
+        repeated = {(scope, c_index) for scope, _, c_index in duplicated}
+        unsplit = {
+            pair for pair, counts in sizes.items() if not split_into_lists(counts, pair in repeated)
+        }
+        duplicated |= {key for key in groups if (key[0], key[2]) in unsplit}
     held_by = held or {}
 
     def tie_break(child: Column, key: GroupKey) -> tuple[int, tuple[str, ...], int]:
