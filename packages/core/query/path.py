@@ -91,16 +91,29 @@ class StatedPeriod:
 
 def stated_periods(notes: Iterable[Note]) -> tuple[StatedPeriod, ...]:
     """The relative periods the QuerySpec path found the days of (its period.relative
-    notes)."""
+    notes), a month's last week and the week before it among them (eval P case 2: the
+    SQL writer, not told them, read its own seven-day weeks)."""
     return tuple(
         StatedPeriod(
-            said=asked.text if isinstance(asked := n.params["asked"], Note) else str(asked),
+            said=_said(n),
             start=date.fromisoformat(str(n.params["start"])),
             end=date.fromisoformat(str(n.params["end"])),
         )
         for n in notes
-        if n.code == "period.relative"
+        if n.code in _PERIODS
     )
+
+
+_PERIODS = ("period.relative", "period.month_last_week", "period.week_before")
+
+
+def _said(n: Note) -> str:
+    if n.code == "period.month_last_week":
+        return f"{n.params['month']}월 마지막 주"
+    if n.code == "period.week_before":
+        return "그 전주"
+    asked = n.params["asked"]
+    return asked.text if isinstance(asked, Note) else str(asked)
 
 
 # A later path's run: the question, the knowledge it is read with, the periods stated.
