@@ -21,7 +21,7 @@ from core.documents.evidence import DocumentEvidence
 from core.knowledge.forms import asked_in
 from core.knowledge.identifiers import canonical_tables, on_source, physical_ids
 from core.knowledge.labels import note_names, table_families
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermRef
 from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
 from core.query.code_set_choice import code_set_choice
@@ -1903,6 +1903,9 @@ def _edited(snapshot: KnowledgeSnapshot, spec: QuerySpec, option: Option) -> Que
     read = _read(snapshot, edited, scope_refs=True)
     if any(not r.values or r.table not in read for r in bound):
         return None
+    bound = _scope_refs(valid, edited, bound, valid.get(named[0]) if len(named) == 1 else None)
+    if bound is None:
+        return None
     if bound:
         edited = edited.model_copy(
             update={
@@ -1918,7 +1921,78 @@ def _edited(snapshot: KnowledgeSnapshot, spec: QuerySpec, option: Option) -> Que
             }
         )
         changed = True
+    if changed and _lost_conditions(snapshot, spec, edited):
+        return None
     return edited if changed else None
+
+
+def _metric_conditions(
+    valid: dict[str, MetricKnowledge], metric: MetricKnowledge
+) -> list[tuple[str, str, str, frozenset[str]]]:
+    """A metric's own conditions, its numerator's and, a ratio, its denominator's: each
+    (table, column, op, values)."""
+    found = []
+    for m in [metric, valid.get(metric.divide_by or "")]:
+        if m is None:
+            continue
+        for f in m.filters:
+            values = f.value if isinstance(f.value, list) else [f.value]
+            found.append((m.table, f.column, f.op, frozenset(values)))
+    return found
+
+
+def _scope_refs(
+    valid: dict[str, MetricKnowledge],
+    edited: QuerySpec,
+    bound: list[TermRef],
+    named: MetricKnowledge | None,
+) -> list[TermRef] | None:
+    """The option's column refs that keep the spec's rows (its WHERE), apart from those
+    describing a metric's own conditions (review c550633f2 C1: an option names a metric
+    and refers to its numerator's condition; held as the spec's, that keeps the
+    denominator's rows to it too, and ratios over different rows read alike). A ref
+    saying the named metric's own condition is the metric, said again: no condition of
+    the spec. None when a ref would keep the rows by a column a ratio the spec reads
+    conditions its numerator or denominator by: the ratio would be another figure, so the
+    reading is not compared (asked back)."""
+    own = {
+        (table, column, values)
+        for table, column, op, values in (_metric_conditions(valid, named) if named else [])
+        if op in ("=", "in")
+    }
+    ratios = {
+        (table, column)
+        for m in edited.measures
+        if (metric := valid.get(m.metric or "")) is not None and metric.divide_by
+        for table, column, _, _ in _metric_conditions(valid, metric)
+    }
+    kept = []
+    for ref in bound:
+        key = (ref.table or "", ref.column or "")
+        if (*key, frozenset(ref.values)) in own:
+            continue
+        if key in ratios:
+            return None
+        kept.append(ref)
+    return kept
+
+
+def _lost_conditions(snapshot: KnowledgeSnapshot, before: QuerySpec, after: QuerySpec) -> bool:
+    """Whether a reading edited (_edited) counts a figure without a condition the spec had
+    on a table the reading still reads (kept_conditions.unkept), each measure against the
+    one it was edited from. A condition on a table the reading moved to its member or twin
+    is that edit's own (alike_tables._retarget)."""
+    from core.query.alike_tables import _read
+    from core.query.kept_conditions import unkept
+
+    if len(before.measures) != len(after.measures):
+        return True
+    read = set(_read(snapshot, after, scope_refs=True))
+    shared = [f for f in before.filters if f.table in read]
+    return any(
+        unkept(snapshot, [*(f for f in b.filters if f.table in read), *shared], after, a)
+        for b, a in zip(before.measures, after.measures, strict=True)
+    )
 
 
 def _options_agree(
