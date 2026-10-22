@@ -822,6 +822,11 @@ def _spec_path(
             result.notes.append(note(f"answer.retried_{why}"))
             _log_retried(question, why, failed[1])
         found, rows = _found(result, spec, compiled, rows, said, snapshot, shown, sized, authored)
+        # The values a text's containment matched, said (matched_values).
+        from core.query.matched_values import matched_notes
+
+        if matched := matched_notes(snapshot, spec, run_sql):
+            found = found.model_copy(update={"notes": [*found.notes, *matched]})
         rendered = found.rows
         if not unavailable and rendered and _all_empty(rendered, len(spec.measures)):
             return found, _fell("empty", "행은 있지만 수치가 모두 비어 있습니다.", sql=result.sql)

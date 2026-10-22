@@ -721,7 +721,8 @@ def holds(
     if op == "like":
         if isinstance(literal, list):
             raise Undefined("filter.value", "like takes one pattern")
-        return bool(_like(str(literal)).match(str(value)))
+        # Containment whatever the letters' case (lower on both sides, as the plan).
+        return bool(_like(str(literal).lower()).match(str(value).lower()))
     target = _literal(col, literal)
     if op == ">":
         return v > target

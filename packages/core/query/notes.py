@@ -399,6 +399,10 @@ KO = {
         "{month}월 마지막 주는 그 달 마지막 날이 든 월~일 주({start}~{end})로 읽었습니다."
     ),
     "period.week_before": "그 전주는 그 앞 월~일 주({start}~{end})입니다.",
+    "filter.matched_values": "{column}: '{pattern}'에 든 값 {n}개를 셌습니다: {values}.",
+    "filter.matched_within_word": (
+        "'{word}'가 다른 낱말 안에 든 값({values})도 포함했습니다. 빼려면 말씀해 주세요."
+    ),
     "period.recent_default": "기간 길이 없이 '최근'이라고 해서 최근 {days}일로 읽었습니다.",
     "period.relative": "{asked}({start}~{end}) 기준입니다.",
     "period.unstated": (

@@ -277,6 +277,9 @@ export default {
       'このプロジェクトの定義は {{project}}({{project_table}})です。この回答はもう一方の定義 {{metric}}({{table}})で数えました。',
   },
   filter: {
+    matched_values: "{{column}}：'{{pattern}}'を含む値{{n}}件を数えました：{{values}}。",
+    matched_within_word:
+      "'{{word}}'が別の語の中にある値（{{values}}）も含めました。除く場合はお知らせください。",
     value_unnamed:
       '{{table}}.{{column}}: 値 {{values}} は、知識が名前で確かめられなかったコードです。名前で絞ると名前の一覧にない行を失うおそれがあるため、コードのまま数えました。',
     null_kept:

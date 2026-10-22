@@ -910,3 +910,48 @@ def test_days_on_an_iso_day_text_column_stay_a_text_comparison_that_prunes():
     )
     assert answer(asked, known, data) == [(1,)]
     assert "\"created\" = '2026-07-31'" in compiled(asked, known).sql
+
+
+# A text's containment (like) is read whatever its letters' case (2026-10-22, Synthea:
+# '%Diabetes%' missed "... due to type 2 diabetes mellitus").
+NOTED = "dw.conditions"
+NOTED_KNOWN = snapshot(
+    [
+        table(
+            NOTED,
+            [
+                column("patient", "string", "identifier"),
+                column("description", "string", "attribute"),
+                column("code", "string", "code"),
+            ],
+        )
+    ]
+)
+NOTED_ROWS = {
+    NOTED: [
+        ("p1", "Diabetes mellitus type 2 (disorder)", "44054006"),
+        ("p2", "Neuropathy due to type 2 diabetes mellitus (disorder)", "368581000119106"),
+        ("p3", "Hypertension (disorder)", "38341003"),
+        ("p4", "DIABETES (finding)", "73211009"),
+    ]
+}
+
+
+@pytest.mark.parametrize(
+    ("op", "value", "n"),
+    [("like", "%Diabetes%", 3), ("like", "%diabetes%", 3), ("not like", "%diabetes%", 1)],
+)
+def test_a_text_containment_reads_every_case_of_its_letters(op, value, n):
+    asked = spec(
+        measures=[Measure(table=NOTED, aggregation="count", label="n")],
+        filters=[Condition(table=NOTED, column="description", op=op, value=value)],
+    )
+    assert answer(asked, NOTED_KNOWN, NOTED_ROWS) == [(n,)]
+
+
+def test_an_exact_code_stays_exact():
+    asked = spec(
+        measures=[Measure(table=NOTED, aggregation="count", label="n")],
+        filters=[Condition(table=NOTED, column="description", op="=", value="diabetes (finding)")],
+    )
+    assert answer(asked, NOTED_KNOWN, NOTED_ROWS) == [(0,)]

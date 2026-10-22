@@ -288,6 +288,9 @@ export default {
       '이 프로젝트의 정의는 {{project}}({{project_table}})입니다. 이 답은 다른 정의인 {{metric}}({{table}})으로 셌습니다.',
   },
   filter: {
+    matched_values: "{{column}}: '{{pattern}}'에 든 값 {{n}}개를 셌습니다: {{values}}.",
+    matched_within_word:
+      "'{{word}}'가 다른 낱말 안에 든 값({{values}})도 포함했습니다. 빼려면 말씀해 주세요.",
     value_unnamed:
       '{{table}}.{{column}}: 값 {{values}}은(는) 지식이 이름으로 확인하지 못한 코드입니다. 이름으로 거르면 이름 목록에 없는 행을 잃을 수 있어 코드 그대로 셌습니다.',
     null_kept:

@@ -36,6 +36,7 @@ from core.query.sparql import (
     ungrouped,
     unmapped_namesakes,
 )
+from core.query.text_match import insensitive_like
 
 # (project, knowledge version, SPARQL) -> {"sql": ...} or {"error": ...}: Ontop's SQL
 # over that version's mapping.
@@ -142,7 +143,8 @@ def sparql_path(
             return PathAnswer(
                 status="failed", source=written.sparql, message=str(message)[:500], tokens=tokens
             )
-        sql = translated["sql"]
+        # A text's containment whatever its letters' case, as the compiler reads it.
+        sql = insensitive_like(translated["sql"]) if translated["sql"] else translated["sql"]
         if sql and snapshot._source_context:
             try:
                 missing = grounding_check(snapshot, question, read_only_tables(sql))

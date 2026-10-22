@@ -104,7 +104,12 @@ def compare(p: BoundPredicate, ref: exp.Expr) -> exp.Expr:
         low, high = (typed(kind, v) for v in p.values)
         return exp.Between(this=ref.copy(), low=low, high=high)
     if p.op == "like":
-        return exp.Like(this=cast(ref, "VARCHAR"), expression=string(p.values[0]))
+        # A text's containment whatever its letters' case: '%Diabetes%' read "... type 2
+        # diabetes mellitus" too (2026-10-22). An exact value (=, in) stays exact.
+        return exp.Like(
+            this=exp.Lower(this=cast(ref, "VARCHAR")),
+            expression=exp.Lower(this=string(p.values[0])),
+        )
     if p.op == "in" or (p.op == "=" and len(p.values) > 1):
         return exp.In(this=ref.copy(), expressions=[typed(kind, v) for v in p.values])
     ops = {"=": exp.EQ, ">": exp.GT, ">=": exp.GTE, "<": exp.LT, "<=": exp.LTE}
