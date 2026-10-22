@@ -87,6 +87,7 @@ from core.query.scan_estimate import (
 from core.query.service_choice import (
     SERVICE_OPTIONS,
     counterpart,
+    held_apart,
     person_words,
     service_choice,
     service_gate,
@@ -933,6 +934,16 @@ def _service_asks(
     none, said so; else asked."""
     spec, asking, said = service_choice(snapshot, spec, question, chosen, person_words())
     result.spec = spec
+    if asking is not None or said is None:
+        # An id several services' own tables hold: each apart, or which (held_apart).
+        held = _held_by(snapshot, spec, question, asking, probe) if asking else None
+        if held is None:
+            apart, among, each = held_apart(snapshot, spec, question, probe)
+            if apart is not None:
+                result.spec = apart
+                return apart, None, each
+            if among is not None:
+                asking = among
     if asking is None:
         return spec, None, said
     held = _held_by(snapshot, spec, question, asking, probe)
@@ -1780,10 +1791,6 @@ def _columns_read(
 AGREE_OPTIONS = 3
 
 
-# A full answer run per reading (no spec edit says it) is measured only within this.
-AGREE_FULL_SECONDS = 20.0
-
-
 def _edited(snapshot: KnowledgeSnapshot, spec: QuerySpec, option: Option) -> QuerySpec | None:
     """The spec read as the option says, by an edit of it alone (no model): another
     metric (one valid metric id its meaning names), another member or twin of a table it
@@ -1832,10 +1839,9 @@ def _options_agree(
     """For a question the spec asked back itself (its own clarify, a reading of a word),
     the answer when every option reads the same rows, the first said
     (clarify.options_agree). Each reading is the spec edited as it says (_edited),
-    compiled and run with no model call; only when no edit says one is it answered in
-    full as if picked, and then only within AGREE_FULL_SECONDS overall. Each run keeps
-    its own scan caps. None when one is not answered, they differ, there are too many,
-    or the time is spent. Logged: clarify.options_compared."""
+    compiled and run on the QuerySpec path alone: no model call, no later path, each run
+    within its own scan caps. A reading no edit says, or a spec with no figure to edit,
+    is not compared: asked back. Logged: clarify.options_compared."""
     asked = given.clarification
     if (
         given.status != "needs_clarification"
@@ -1843,37 +1849,32 @@ def _options_agree(
         or given.spec is None
         or given.spec.answerable
         or given.spec.clarify is None
+        or not given.spec.measures
         or not 2 <= len(asked.options) <= AGREE_OPTIONS
     ):
+        return None
+    edits = [_edited(snapshot, given.spec, o) for o in asked.options]
+    if None in edits:
+        log.info(
+            "clarify.options_compared options=%d edited=%d outcome=unedited elapsed_ms=0",
+            len(asked.options), len(edits) - edits.count(None),
+        )  # fmt: skip
         return None
     from core.query.engines import ReplayEngine
 
     started = time.monotonic()
-    edits = [_edited(snapshot, given.spec, o) for o in asked.options]
     found: list[Answer] = []
-    full = 0
     outcome = "agree"
-    for option, edit in zip(asked.options, edits, strict=True):
-        if edit is not None:
-            got = answer(
-                question, snapshot,
-                **{**options, "engine": ReplayEngine(edit), "later": (), "check": False,
-                   "agree": False},
-            )  # fmt: skip
-        elif time.monotonic() - started < AGREE_FULL_SECONDS:
-            full += 1
-            meaning = option.meaning or " ".join(p for p in (option.label, option.description) if p)
-            picked = [*(options.get("answered") or []), {"term": asked.term, "meaning": meaning}]
-            got = answer(question, snapshot, **{**options, "answered": picked, "agree": False})
-        else:
-            outcome = "out_of_time"
-            break
+    for edit in edits:
+        got = answer(
+            question, snapshot,
+            **{**options, "engine": ReplayEngine(edit), "later": (), "check": False,
+               "agree": False},
+        )  # fmt: skip
         if got.status != "answered":
             outcome = "unanswered"
             break
         found.append(got)
-    if outcome == "agree" and time.monotonic() - started > AGREE_FULL_SECONDS and full:
-        outcome = "out_of_time"
     if outcome == "agree":
         rows = [sorted(map(tuple, f.rows)) for f in found]
         if any(len(f.columns) != len(found[0].columns) for f in found) or any(
@@ -1881,9 +1882,8 @@ def _options_agree(
         ):
             outcome = "differ"
     log.info(
-        "clarify.options_compared options=%d edited=%d full=%d outcome=%s elapsed_ms=%d",
-        len(asked.options), len(asked.options) - edits.count(None), full, outcome,
-        int((time.monotonic() - started) * 1000),
+        "clarify.options_compared options=%d edited=%d outcome=%s elapsed_ms=%d",
+        len(asked.options), len(edits), outcome, int((time.monotonic() - started) * 1000),
     )  # fmt: skip
     if outcome != "agree":
         return None

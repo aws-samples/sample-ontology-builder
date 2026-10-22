@@ -57,7 +57,7 @@ from core.knowledge.model import (
 )
 from core.query.alike_tables import EACH, _each_spec, _mentioned, _read
 from core.query.notes import Note, note
-from core.query.spec import Clarification, Option, QuerySpec
+from core.query.spec import Clarification, Condition, Option, QuerySpec
 
 _person: ContextVar[str | None] = ContextVar("person_words", default=None)
 
@@ -777,3 +777,102 @@ def service_gate(
         return None, decided
     shown = note_names(snapshot)
     return _ask(shown[decided.table], decided.options, shown), None
+
+
+def held_apart(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    question: str,
+    probe: Any = None,
+) -> tuple[QuerySpec | None, Clarification | None, Note | None]:
+    """For a spec keeping rows by an id the question writes (value_probe.literals) that
+    several services' own tables (twins: their device lists) hold, measured: each
+    service's figure apart, side by side (service.each), where the spec's shape is a
+    count of the table it reads with no breakdown or ranking; else the question back
+    among those services. (None, None, None): no such id, or one service at most."""
+    from core.query.value_probe import holds, literals
+
+    said = set(literals(question))
+    terms = _scope_terms(snapshot)
+    if not said or not terms:
+        return None, None, None
+    identity = _identity(snapshot)
+    twins = {t.id for t in snapshot.tables if _twins(snapshot, t.id, terms, identity)}
+    for c in [*spec.filters, *(f for m in spec.measures for f in m.filters)]:
+        values = c.value if isinstance(c.value, list) else [c.value]
+        if c.op not in ("=", "in") or not (set(values) & said):
+            continue
+        value = next(v for v in values if v in said)
+        holders: dict[str, tuple[str, str]] = {}
+        for table in sorted(twins - {c.table}):
+            column = counterpart(snapshot, c.table, c.column, table)
+            service = table_service(snapshot, table)
+            if column is None or service is None or service in holders:
+                continue
+            if holds(snapshot, table, column, value, probe):
+                holders[service] = (table, column)
+        if len(holders) < 2:
+            continue
+        apart = _apart(snapshot, spec, c.table, value, holders)
+        if apart is not None:
+            return apart, None, note("service.each", services=", ".join(holders))
+        services = [Service(name, (name,), frozenset({t})) for name, (t, _) in holders.items()]
+        concept = next((m.label for m in spec.measures if m.label), "")
+        return None, _ask(concept or value, services, note_names(snapshot)), None
+    return None, None, None
+
+
+def _apart(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    table_id: str,
+    value: str,
+    holders: dict[str, tuple[str, str]],
+) -> QuerySpec | None:
+    """`spec`'s counts once per holder service, each of its own table held to the id
+    (`value` in its own column), labelled with the service; None when the spec is no
+    plain count of `table_id` (a breakdown, a ranking, another figure or condition)."""
+    metrics = {m.id: m for m in snapshot.metrics}
+    if (
+        spec.dimensions
+        or spec.top is not None
+        or spec.top_per_group is not None
+        or spec.funnel is not None
+        or spec.over is not None
+        or any(f.table == table_id and value not in _values(f.value) for f in spec.filters)
+    ):
+        return None
+    measures = []
+    for service, (table, column) in holders.items():
+        for m in spec.measures:
+            metric = metrics.get(m.metric) if m.metric else None
+            aggregation = metric.aggregation if metric else m.aggregation
+            counted = metric.target_column if metric else m.column
+            if (
+                (metric.table if metric else m.table) != table_id
+                or aggregation not in ("count", "count_distinct")
+                or (metric is not None and metric.filters)
+                or m.derive is not None
+                or any(f.table == table_id and value not in _values(f.value) for f in m.filters)
+            ):
+                return None
+            mapped = counterpart(snapshot, table_id, counted, table) if counted else None
+            if counted and mapped is None:
+                return None
+            measures.append(
+                m.model_copy(
+                    update={
+                        "metric": None, "table": table, "aggregation": aggregation,
+                        "column": mapped,
+                        "filters": [Condition(table=table, column=column, op="=", value=value)],
+                        "label": f"{m.label} ({service})",
+                    }
+                )
+            )  # fmt: skip
+    return spec.model_copy(
+        update={"measures": measures, "filters": [f for f in spec.filters if f.table != table_id]}
+    )
+
+
+def _values(value: str | list[str]) -> list[str]:
+    return value if isinstance(value, list) else [value]

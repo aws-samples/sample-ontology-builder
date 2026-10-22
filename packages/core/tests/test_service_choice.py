@@ -21,7 +21,7 @@ from core.knowledge.model import (
 from core.query.answer import answer
 from core.query.path import Path, PathAnswer
 from core.query.service_choice import asked_by_person, service_choice, service_gate
-from core.query.spec import Condition, Measure, QuerySpec
+from core.query.spec import Condition, Dimension, Measure, QuerySpec
 
 sys.path.insert(0, str(FilePath(__file__).parent))
 from test_query import FakeModel
@@ -698,3 +698,61 @@ def test_a_column_s_synonym_and_an_instant_of_another_type_are_the_same_field():
     stamp = beat.model_copy(update={"name": "lastseen", "synonyms": [], "label": "서버 접속 시각"})
     known = _with(_bare("delta", pinged), _bare("echo", stamp))
     assert _carries(known, "dw.delta_devices", "serverpingtime", "dw.echo_devices")
+
+
+def test_an_id_several_services_hold_is_counted_for_each_or_asked_among_them():
+    """L-review fix 6: the spec counts a cross-service table by an upload id the question
+    writes; two services' device lists hold it: each service's count side by side, or,
+    with a breakdown no count of theirs has, which of them."""
+    upload = "up-0001"
+
+    def holding(table: TableKnowledge, values: list[str]) -> TableKnowledge:
+        held = ColumnKnowledge(
+            name="uploadinformation_uploadid", type="string", role="identifier", values=values
+        )
+        return table.model_copy(update={"columns": [*table.columns, held], "rows": 50})
+
+    base = knowing()
+    tables = {
+        "dw.alpha_devices": [upload, "up-0002"], "dw.bravo_devices": [upload],
+        "dw.charlie_devices": ["up-0003"],
+    }  # fmt: skip
+    uploads = TableKnowledge(
+        id="dw.hub_uploads", source_id="s", database="dw", name="hub_uploads", role="event",
+        label="업로드",
+        columns=[
+            ColumnKnowledge(name="uploadid", type="string", role="identifier"),
+            ColumnKnowledge(name="status", type="string", role="dimension"),
+        ],
+    )  # fmt: skip
+    known = base.model_copy(
+        update={
+            "tables": [
+                *(holding(t, tables[t.id]) if t.id in tables else t for t in base.tables),
+                uploads,
+            ],
+            "terms": [*base.terms, service("hub", "dw.hub_uploads")],
+        }
+    )
+    counted = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.hub_uploads", aggregation="count", label="단말 수")],
+        filters=[Condition(table="dw.hub_uploads", column="uploadid", op="=", value=upload)],
+    )
+    question = f"업로드 {upload}로 등록된 단말 수"
+    found = answer(
+        question, known, client=FakeModel(counted.model_dump(mode="json")), model_id="m",
+        run_sql=lambda *a: QueryResult(["m0", "m1"], [["78", "78"]], 0), today=date(2026, 7, 30),
+    )  # fmt: skip
+    assert found.status == "answered" and "service.each" in {n.code for n in found.notes}
+    assert [m.label for m in found.spec.measures] == ["단말 수 (Alpha)", "단말 수 (Bravo)"]
+    assert "charlie" not in found.sql
+    by_status = counted.model_copy(
+        update={"dimensions": [Dimension(table="dw.hub_uploads", column="status", label="상태")]}
+    )
+    asked = answer(
+        question, known, client=FakeModel(by_status.model_dump(mode="json")), model_id="m",
+        run_sql=lambda *a: QueryResult(["d0", "m0"], [["x", "1"]], 0), today=date(2026, 7, 30),
+    )  # fmt: skip
+    assert asked.status == "needs_clarification"
+    assert [o.label for o in asked.clarification.options] == ["Alpha", "Bravo"]

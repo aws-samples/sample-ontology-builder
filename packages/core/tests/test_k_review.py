@@ -110,20 +110,17 @@ class Readings(FakeModel):
         return super().converse(**request)
 
 
-def test_an_ask_whose_readings_give_the_same_rows_is_answered_and_said():
-    """Fix 7: every reading measured as if picked gives the same rows: answered, said."""
-    same = answer(
-        "쓰는 기기 몇 대야", known(ON, ALL), client=Readings(), model_id="m",
-        run_sql=lambda *a: QueryResult(["m0"], [["30"]], 0), today=date(2026, 7, 30),
+def test_an_ask_no_spec_edit_reads_is_asked_with_no_run_at_all():
+    """L-review fix 3: a question back whose spec has no figure to edit is asked, with
+    no model call past its own and no query (never a full answer per reading)."""
+    model = Readings()
+    ran: list[str] = []
+    got = answer(
+        "쓰는 기기 몇 대야", known(ON, ALL), client=model, model_id="m",
+        run_sql=lambda *a: ran.append(a[1]) or QueryResult(["m0"], [["30"]], 0),
+        today=date(2026, 7, 30),
     )  # fmt: skip
-    assert same.status == "answered" and same.rows == [["30"]]
-    assert "clarify.options_agree" in {n.code for n in same.notes}
-    counts = iter([["30"], ["31"]])
-    apart = answer(
-        "쓰는 기기 몇 대야", known(ON, ALL), client=Readings(), model_id="m",
-        run_sql=lambda *a: QueryResult(["m0"], [next(counts)], 0), today=date(2026, 7, 30),
-    )  # fmt: skip
-    assert apart.status == "needs_clarification"
+    assert got.status == "needs_clarification" and len(model.calls) == 1 and ran == []
 
 
 def test_a_literal_value_in_a_question_back_is_never_rewritten():
@@ -181,17 +178,17 @@ def test_readings_a_spec_edit_says_are_compared_with_no_model_call_and_logged(ca
     assert got.status == "answered" and "clarify.options_agree" in {n.code for n in got.notes}
     assert len(model.calls) == 1
     [logged] = [r.getMessage() for r in caplog.records if "clarify.options_compared" in r.message]
-    assert "edited=2 full=0 outcome=agree" in logged and "elapsed_ms=" in logged
-
-
-def test_a_reading_no_edit_says_is_answered_in_full_only_within_the_time(monkeypatch):
-    """Bounded fix 7: with no time left for a full answer run, it is asked back."""
-    import core.query.answer as answering
-
-    monkeypatch.setattr(answering, "AGREE_FULL_SECONDS", 0.0)
-    model = Readings()
-    got = answer(
+    assert "edited=2 outcome=agree" in logged and "elapsed_ms=" in logged
+    # Readings that differ: asked, still with no model call past the first.
+    model = Asks(
+        [
+            {"label": "켜진 기기", "meaning": f"켜진 기기({ON.id})"},
+            {"label": "등록된 기기", "meaning": f"등록된 기기({ALL.id})"},
+        ]
+    )
+    counts = iter([["1"], ["2"]])
+    apart = answer(
         "쓰는 기기 몇 대야", known(ON, ALL), client=model, model_id="m",
-        run_sql=lambda *a: QueryResult(["m0"], [["30"]], 0), today=date(2026, 7, 30),
+        run_sql=lambda *a: QueryResult(["m0"], [next(counts)], 0), today=date(2026, 7, 30),
     )  # fmt: skip
-    assert got.status == "needs_clarification" and len(model.calls) == 1
+    assert apart.status == "needs_clarification" and len(model.calls) == 1

@@ -25,7 +25,11 @@ PROBE_BYTES = 1024**3
 # A literal a question quotes or writes as an identifier (letters with digits, dashes).
 _MARKS = "'\"“”\u2018\u2019「」『』"
 _QUOTED = re.compile(rf"[{_MARKS}]([^{_MARKS}\n]{{2,80}})[{_MARKS}]")
-_ID_LIKE = re.compile(r"(?<![\w-])([A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+|[0-9a-f]{8,})(?![\w-])")
+# A particle written right after it ("up-0001로") ends it: only Latin letters, digits and
+# joints continue one.
+_ID_LIKE = re.compile(
+    r"(?<![A-Za-z0-9_-])([A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+|[0-9a-f]{8,})(?![A-Za-z0-9_-])"
+)
 
 # (table, column, value) -> held (True / False), or None: not known (not measured).
 Probe = Callable[[str, str, str], bool | None]
