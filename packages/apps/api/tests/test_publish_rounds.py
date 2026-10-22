@@ -421,7 +421,9 @@ def test_the_steps_after_the_version_resume_in_the_next_round_and_publish_nothin
     assert run.status == "succeeded" and run.knowledge_version == 1
     # Said as each step ends, and the version's final line before them.
     steps = [r.getMessage() for r in caplog.records if r.getMessage().startswith("publish.")]
-    assert [s.split(" ")[0] for s in steps if not s.startswith("publish.paused")] == [
+    assert [
+        s.split(" ")[0] for s in steps if not s.startswith(("publish.paused", "publish.memory"))
+    ] == [
         "publish.final",
         "publish.step",
         "publish.step",
@@ -502,3 +504,29 @@ def test_a_republish_changing_nothing_registers_the_version_stored_not_the_next_
     assert again["version"] == 1
     assert [v.version for v in app.state.knowledge.list(run.project_id)] == [1]
     assert expansion.calls == [1, 1]
+
+
+def test_a_round_near_the_function_s_memory_does_not_begin_the_version_s_write(
+    app, client, as_user, monkeypatch, caplog
+):
+    """2026-10-22 v80: a round began the version's write at 1.8 of 2 GB and thrashed past
+    its 15 minutes. Past FINAL_MEMORY_SHARE (after freeing what is unreachable) a round
+    stops before the final work; the last one does it whatever."""
+    import application.analysis.analysis as analysis_module
+    from application.analysis.deadlines import PUBLISH_ROUNDS
+
+    caplog.set_level("INFO")
+    monkeypatch.setattr(analysis_module.process_memory, "share_used", lambda: 0.95)
+    pipeline = app.state.analysis_starter._pipeline
+    said = []
+    publish = pipeline.publish
+
+    def counted(event):
+        said.append(publish(event))
+        return said[-1]
+
+    monkeypatch.setattr(pipeline, "publish", counted)
+    run = only_run(app, connected(client, as_user, "memory"))
+    assert [s["continue"] for s in said] == [True] * (PUBLISH_ROUNDS - 1) + [False]
+    assert run.status == "succeeded" and run.knowledge_version == 1
+    assert "publish.memory" in caplog.text

@@ -454,6 +454,8 @@ def check_denominator(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> N
         (denominator.aggregation, denominator.target_column),
         table.grain_columns if table is not None else [],
         lambda a, b: any({f"{metric.table}.{a}", f"{metric.table}.{b}"} <= ids for ids in entity),
+        metric.filters,
+        denominator.filters,
     )
     if apart:
         raise EditError(f"{COUNTED_APART}: {apart[0]} / {apart[1]}")

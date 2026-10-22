@@ -345,7 +345,11 @@ export class AppStack extends Stack {
       timeout: Duration.minutes(15),
       // Room to convert a large CSV to UTF-8 before uploading it again.
       ephemeralStorageSize: Size.gibibytes(4),
-      memorySize: 2048,
+      // A 233-table publish holds about 1.6 GB of what it read before it writes the
+      // version, whose graphs take a few hundred MB more: at 2048 MB its last round
+      // thrashed past 15 minutes twice (2026-10-21, 2026-10-22). The final work starts
+      // only under analysis.FINAL_MEMORY_SHARE of this.
+      memorySize: 4096,
       // Questions arrive as async invocations; the worker records its own failures, and a
       // retry would run the question's query again.
       retryAttempts: 0,

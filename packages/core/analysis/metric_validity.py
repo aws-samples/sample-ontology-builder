@@ -22,7 +22,8 @@ before; one they read too widely needs a word of the metric's own besides.
 
 import re
 import unicodedata
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
+from typing import Any
 
 from core.analysis.outcomes import Operation
 
@@ -148,12 +149,20 @@ def counted_apart(
     denominator: tuple[str, str | None],
     grain: list[str],
     same_entity: Callable[[str, str], bool],
+    numerator_filters: Sequence[Any] = (),
+    denominator_filters: Sequence[Any] = (),
 ) -> tuple[str, str] | None:
-    """What a ratio of two counts counts on each side, when not the same thing: a count of
-    one key over a count of another (devices by `id` over devices by `koid`) is no rate
-    of either (2026-10-22 N review, No 6). Each side is (aggregation, column). A row count
-    is the count of the table's key when that key is one column; two keys of one entity
-    (`same_entity`) count it alike. None: they count the same, or one is not a count."""
+    """What a share of two counts counts on each side, when not the same thing: some of
+    the devices by `id` over all of them by `koid` is no share of either (2026-10-22 N
+    review, No 6). Each side is (aggregation, column), with its conditions. Only a share
+    is read so: the numerator's rows some of the denominator's (its conditions those
+    narrowed). A figure per entity (rows, or one key's count, over another key's count:
+    roles per user, users per customer) counts two things by design, and is none
+    (2026-10-22, v80: 151 of 153 so flagged were these). A row count is the count of the
+    table's key when that key is one column; two keys of one entity (`same_entity`) count
+    it alike. None: not a share, they count the same, or one is not a count."""
+    if not _narrows(numerator_filters, denominator_filters):
+        return None
     (n_agg, n_col), (d_agg, d_col) = numerator, denominator
     if n_agg not in _COUNTS or d_agg not in _COUNTS:
         return None
@@ -167,3 +176,25 @@ def counted_apart(
     if a == b or ("*" not in (a, b) and same_entity(a, b)):
         return None
     return a, b
+
+
+def _narrows(numerator: Sequence[Any], denominator: Sequence[Any]) -> bool:
+    """Whether the numerator's conditions are the denominator's narrowed, and not the
+    same: each of the denominator's held (an equality or a list as one of its own values
+    or fewer), at least one more or narrower."""
+
+    def values(f: Any) -> set[str]:
+        return set(map(str, f.value if isinstance(f.value, list) else [f.value]))
+
+    for wanted in denominator:
+        if wanted.op in ("=", "in"):
+            same = [g for g in numerator if g.column == wanted.column and g.op in ("=", "in")]
+            if not same or not all(values(g) <= values(wanted) for g in same):
+                return False
+        elif not any(
+            (g.column, g.op, values(g)) == (wanted.column, wanted.op, values(wanted))
+            for g in numerator
+        ):
+            return False
+    said = sorted((f.column, f.op, sorted(values(f))) for f in numerator)
+    return said != sorted((f.column, f.op, sorted(values(f))) for f in denominator)

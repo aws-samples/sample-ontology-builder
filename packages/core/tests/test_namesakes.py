@@ -130,3 +130,25 @@ def test_a_ratio_counting_one_key_over_another_is_invalid_unless_one_entity():
     )
     with pytest.raises(EditError, match="id / koid"):
         check_denominator(held, held.metrics[0])
+
+
+def test_a_figure_per_entity_counts_two_things_by_design_and_is_no_mixed_share():
+    """2026-10-22 v80: 151 of 153 ratios flagged as counting apart were figures per
+    entity (rows per parent, users per customer). Only a share, its numerator the
+    denominator's rows narrowed, is read for its keys."""
+    from core.analysis.metric_validity import counted_apart
+
+    def apart(n, d, nf=(), df=()):
+        return counted_apart(n, d, ["_record_id"], lambda a, b: False, nf, df)
+
+    # Roles per user, users per customer: no conditions narrowed, no share.
+    assert apart(("count", None), ("count_distinct", "_parent_id")) is None
+    assert apart(("count_distinct", "id"), ("count_distinct", "customerid")) is None
+    # A share of one key over all of another: some of the ids over every koid.
+    assert apart(("count_distinct", "id"), ("count_distinct", "koid"), [DONE], [FINISHED]) == (
+        "id",
+        "koid",
+    )
+    assert apart(("count_distinct", "id"), ("count_distinct", "koid"), [DONE]) == ("id", "koid")
+    # The same conditions on both sides: a figure per entity, not a share.
+    assert apart(("count_distinct", "id"), ("count_distinct", "koid"), [DONE], [DONE]) is None
