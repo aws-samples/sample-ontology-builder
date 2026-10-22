@@ -756,3 +756,61 @@ def test_an_id_several_services_hold_is_counted_for_each_or_asked_among_them():
     )  # fmt: skip
     assert asked.status == "needs_clarification"
     assert [o.label for o in asked.clarification.options] == ["Alpha", "Bravo"]
+
+
+def test_an_id_several_services_hold_is_measured_for_every_service_in_parallel():
+    """held_apart on options_holding: each service's device list measured on its own
+    column, at once, all of them (each holder is needed), the answers kept for the next
+    question on the same knowledge."""
+    import threading
+    import time
+
+    from core.query.service_choice import held_apart
+
+    upload = "up-0001"
+
+    def holding(table: TableKnowledge) -> TableKnowledge:
+        held = ColumnKnowledge(name="uploadinformation_uploadid", type="string", role="identifier")
+        return table.model_copy(
+            update={"columns": [*table.columns, held], "rows": 10**6, "partition_bytes": 1000}
+        )
+
+    base = knowing()
+    uploads = TableKnowledge(
+        id="dw.hub_uploads", source_id="s", database="dw", name="hub_uploads", role="event",
+        label="업로드",
+        columns=[ColumnKnowledge(name="uploadid", type="string", role="identifier")],
+    )  # fmt: skip
+    known = base.model_copy(
+        update={
+            "tables": [
+                *(holding(t) if t.id.endswith("_devices") else t for t in base.tables),
+                uploads,
+            ],
+            "terms": [*base.terms, service("hub", "dw.hub_uploads")],
+        }
+    )
+    counted = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.hub_uploads", aggregation="count", label="단말 수")],
+        filters=[Condition(table="dw.hub_uploads", column="uploadid", op="=", value=upload)],
+    )
+    asked: list[str] = []
+    at_once, running = [0], [0]
+    lock = threading.Lock()
+
+    def probe(table, column, value):
+        with lock:
+            asked.append(table)
+            running[0] += 1
+            at_once[0] = max(at_once[0], running[0])
+        time.sleep(0.05)
+        with lock:
+            running[0] -= 1
+        return table != "dw.charlie_devices"
+
+    question = f"업로드 {upload}로 등록된 단말 수"
+    _, _, said = held_apart(known, counted, question, probe)
+    assert said is not None and said.code == "service.each"
+    assert sorted(asked) == ["dw.alpha_devices", "dw.bravo_devices", "dw.charlie_devices"]
+    assert at_once[0] > 1
