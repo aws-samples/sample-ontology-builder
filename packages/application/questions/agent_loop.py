@@ -5,7 +5,6 @@ import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol, runtime_checkable
@@ -780,7 +779,6 @@ class AgentLoop:
         finally:
             if turn.status in {"failed", "cancelled"}:
                 turn.text = ""
-                await asyncio.to_thread(self.service.cancel_children, turn)
             if turn.status in {"completed", "failed", "cancelled"}:
                 if (
                     turn.status == "completed"
@@ -794,8 +792,16 @@ class AgentLoop:
                 for call in turn.calls:
                     call.result = None  # results are in the transcript or their scoped resources
                 turn.finished_at = datetime.now(UTC)
-                with suppress(TurnChanged):
+                # Its end is written only while this runner holds the turn, and its
+                # children stopped only after (as AgentService.end): a runner taken over
+                # leaves both to the one that took the turn.
+                try:
                     await self.checkpoint(turn)
+                    written = True
+                except TurnChanged:
+                    written = False
+                if written and turn.status in {"failed", "cancelled"}:
+                    await asyncio.to_thread(self.service.cancel_children, turn)
 
     def _room(self, turn: AgentTurn, results: list[dict[str, Any]]) -> int:
         """The bytes a new tool result may take: older results are compacted to make room

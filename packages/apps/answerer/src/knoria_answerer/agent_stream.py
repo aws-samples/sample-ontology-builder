@@ -68,11 +68,9 @@ async def _work(services: AgentServices, turn: AgentTurn) -> None:
         log.exception("agent.session_failed turn=%s", turn.id)
         turn.status, turn.error = "failed", "에이전트 연결을 완료하지 못했습니다."
         turn.finished_at = datetime.now(UTC)
-        try:
-            await asyncio.to_thread(services.agent.cancel_children, turn)
-            await asyncio.to_thread(services.agent.save, turn)
-        except TurnChanged, Refused:
-            pass
+        # Its end is written only while it still holds the turn; then its children stop.
+        with suppress(Refused):
+            await asyncio.to_thread(services.agent.end, turn)
     finally:
         ended()
 
