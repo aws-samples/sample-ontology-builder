@@ -508,6 +508,20 @@ def test_a_confirmation_outlives_a_re_analysis_and_one_no_longer_true_is_named()
     assert len(skipped) == 1 and "family.partition_not_family" in skipped[0]
 
 
+def test_a_confirmation_carried_by_a_re_analysis_is_not_named_lost_for_its_place():
+    # 2026-10-22: a candidate holding every confirmed family as the active one did was
+    # said to have lost four of five, each confirmed again moved after the others.
+    from core.knowledge.edit import lost_edits, recorded
+
+    kept = recorded(
+        knowing(partitioned=()), [FamilyPartitioned(members=MEMBERS, measured=MEASURED)]
+    )
+    other = MEASURED.model_copy(update={"members": ["dw.a", "dw.b"]})
+    both = kept.model_copy(update={"partitioned_families": [MEASURED, other]})
+    assert apply_change(both, FamilyPartitioned(members=MEMBERS, measured=MEASURED)) == both
+    assert lost_edits(both, both) == []
+
+
 # --- the measurement -------------------------------------------------------------------
 
 

@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import linkbench
 
 from core.analysis import link
-from core.analysis.link_dictionaries import is_dictionary, keyed_by_identifiers
+from core.analysis.link_dictionaries import is_dictionary, keyed_by_identifiers, whole_scopes
 from core.analysis.link_sketches import identifier_like
 from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
 from core.sources.json_files import ROW_ID, _record_key
@@ -98,8 +98,9 @@ def test_record_tables_join_the_patient_payer_and_provider_their_uuids_name():
         for r in result.relationships
     )
     by_name = {p.table: p for p in profiles}
-    assert keyed_by_identifiers(by_name["providers"]) and not is_dictionary(by_name["providers"])
-    assert keyed_by_identifiers(by_name["payers"]) and not is_dictionary(by_name["payers"])
+    # Read as tables of entities: a group of them is a list only where it splits them all.
+    assert keyed_by_identifiers(by_name["providers"]) and whole_scopes(by_name["providers"])
+    assert keyed_by_identifiers(by_name["payers"]) and whole_scopes(by_name["payers"])
 
 
 def test_identifiers_are_never_values_that_say_nothing():
@@ -140,6 +141,8 @@ def test_a_json_code_list_stays_a_dictionary_beside_the_importers_row_key():
     imported = codes.model_copy(update={"columns": [profiled(ROW_ID, keys), *codes.columns]})
     assert is_dictionary(codes)
     assert not keyed_by_identifiers(imported) and is_dictionary(imported)
-    # The source's own identifier column, of the same values, still says entities.
+    # The source's own identifier column, of the same values, still says entities: the
+    # table is read, its groups held to splitting it whole (a code list under a
+    # surrogate id is one: test_link_entity_scopes).
     sourced = codes.model_copy(update={"columns": [profiled("record_key", keys), *codes.columns]})
-    assert keyed_by_identifiers(sourced) and not is_dictionary(sourced)
+    assert keyed_by_identifiers(sourced) and whole_scopes(sourced) and is_dictionary(sourced)

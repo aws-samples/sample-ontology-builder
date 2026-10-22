@@ -1129,7 +1129,15 @@ def _family_partitioned(
     if problems := partition_problems(snapshot, members, change.measured):
         raise EditError(" ".join(problems))
     assert change.measured is not None
-    return snapshot.model_copy(update={"partitioned_families": [*kept, change.measured]})
+    # In its place when confirmed again (a re-analysis carrying the edit): applied twice,
+    # the families read as applied once (lost_edits compares the snapshots whole).
+    families = [
+        change.measured if sorted(p.members) == members else p
+        for p in snapshot.partitioned_families
+    ]
+    if len(kept) == len(families):
+        families.append(change.measured)
+    return snapshot.model_copy(update={"partitioned_families": families})
 
 
 def _form_set(snapshot: KnowledgeSnapshot, change: FormSet) -> KnowledgeSnapshot:
