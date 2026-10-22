@@ -420,3 +420,47 @@ def test_the_agent_span_says_how_the_turn_ended():
     (agent,) = [s for s in traces[0].spans if s["kind"] == "agent"]
     assert agent["turn_status"] == "failed" and "도구 호출 한도" in agent["turn_error"]
     assert agent["tool_calls"] == len(turn.calls) and agent["tools"][0] == "search_documents"
+
+
+class CutDrafter:
+    """A reader whose second response is cut at the output cap (a long drafted answer);
+    `cut_again`: the forced compose is cut too."""
+
+    def __init__(self, cut_again=False):
+        self.cut_again, self.forced, self.caps = cut_again, [], []
+
+    async def complete(self, model_id, messages, tools, output_tokens, *, forced=None):
+        self.forced.append(forced)
+        self.caps.append(output_tokens)
+        n = len(self.forced)
+        if forced:
+            if self.cut_again:
+                return ModelReply(content=[{"text": "…"}], stop="max_tokens")
+            return ModelReply(content=[tool_use("compose_answer", f"compose-{n}", {"s": 1})])
+        if n == 1:
+            return ModelReply(content=[tool_use("search_documents", f"call-{n}", {"query": "q"})])
+        return ModelReply(content=[{"text": "긴 답" * 900}], stop="max_tokens")
+
+
+def test_a_response_cut_at_the_output_cap_is_composed_once_with_a_larger_cap():
+    """N review fix 5: the sixth call hit the 2,048-token cap and failed the turn. Now one
+    last compose_answer, with FORCED_COMPOSE_TOKENS, from what the turn read."""
+    from application.questions.agent_loop import FORCED_COMPOSE_TOKENS
+
+    model = CutDrafter()
+    loop, turn = reader_loop(model, READER)
+    asyncio.run(loop._run(turn))
+    assert turn.status == "completed", turn.error
+    assert turn.text == "자료로 정리한 답." and turn.final_compose == "sent"
+    assert model.forced == [None, None, "compose_answer"]
+    assert model.caps == [READER.output_tokens, READER.output_tokens, FORCED_COMPOSE_TOKENS]
+    # The cut response never entered the transcript.
+    assert not any("긴 답" in str(b.get("text", "")) for m in turn.messages for b in m["content"])
+
+
+def test_a_compose_cut_again_fails_the_turn():
+    model = CutDrafter(cut_again=True)
+    loop, turn = reader_loop(model, READER)
+    asyncio.run(loop._run(turn))
+    assert turn.status == "failed" and "응답 길이 한도" in (turn.error or "")
+    assert model.forced == [None, None, "compose_answer"]
