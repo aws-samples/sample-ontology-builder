@@ -495,3 +495,53 @@ def test_the_cover_s_axis_is_the_column_its_newest_day_is_measured_on():
     expiry = clock.model_copy(update={"id": "e", "time_column": "expires_on"})
     assert clock_column([expiry, clock], licences) == "created_at"
     assert clock_column([], licences) == "created_at"  # its first time column
+
+
+def test_a_recounts_reason_shown_drops_the_first_readings_outcome():
+    """Live ce91b31e: the recount answered 79 over the six months to 2025-09-21, its
+    message right, but the reason shown kept the first reading's "오늘 기준 … 0일 수
+    있습니다". Every shown text is held to the recount."""
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_query import FakeModel
+    from test_query_semantics import column, snapshot, table
+
+    from core.analysis.athena import QueryResult
+    from core.query.spec import AssumedTerm, Measure, QuerySpec, RelativePeriod
+
+    orders = table(
+        "shop.orders",
+        [column("vendor_id", "string", "identifier"), column("order_date", "date", "time")],
+        newest_date="2025-09-21",
+        earliest_date="2011-04-16",
+    )
+    first = (
+        "'활성 공급사' 정의에 따라 활성 여부=true인 공급업체를 셉니다. "
+        "오늘 기준 최근 6개월에는 데이터가 없어 결과가 0일 수 있습니다."
+    )
+    spec = QuerySpec(
+        answerable=True, reason=first,
+        measures=[Measure(table="shop.orders", column="vendor_id", aggregation="count_distinct",
+                          label="활성 공급사 수")],
+        period_relative=RelativePeriod(relative="last_n_months", n=6),
+        assumed_terms=[AssumedTerm(term="활성", meaning="오늘 기준 최근 6개월 주문이 있는 공급사")],
+    )  # fmt: skip
+
+    def run(_table, sql, *checked):
+        return QueryResult(["m0"], [["79"] if "2025-" in sql else [None]], 0)
+
+    found = answering.answer(
+        "활성 공급사는 몇 곳?", snapshot([orders]),
+        client=FakeModel(spec.model_dump(mode="json")), model_id="m", run_sql=run,
+        today=date(2026, 10, 22), check=False, count_to_the_data=True,
+    )  # fmt: skip
+    assert found.status == "answered" and found.rows == [["79"]]
+    assert "2025-09-21 기준" in found.message
+    assert found.reason_shown == "'활성 공급사' 정의에 따라 활성 여부=true인 공급업체를 셉니다."
+    assert "0일 수" not in found.spec.reason and "오늘 기준" not in found.spec.reason
+    # An assumed word's meaning is kept whole rather than left empty (it may become a term).
+    assert found.spec.assumed_terms[0].meaning
+    shown = " ".join(str(n.params.get("text", "")) for n in found.notes if n.code == "text")
+    assert "0일 수" not in shown and "데이터가 없어" not in shown

@@ -2355,10 +2355,22 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         for n in given.notes
     ]
     notes = [n for n in notes if n.code != "text" or str(n.params.get("text", "")).strip()]
-    update: dict[str, Any] = {"notes": notes, "message": checked(given.message, measured)}
-    if given.spec is not None and given.spec.reason:
+    update: dict[str, Any] = {
+        "notes": notes,
+        "message": checked(given.message, measured),
+        # Every model-written text shown is held to the measured days alike: the reason
+        # shown beside the answer, its question back.
+        "reason_shown": checked(given.reason_shown, measured),
+    }
+    if given.clarification is not None:
+        update["clarification"] = _clarification_checked(given.clarification, measured)
+    if given.spec is not None and (given.spec.reason or given.spec.assumed_terms):
         reason = checked(given.spec.reason, measured)
-        update["spec"] = given.spec.model_copy(update={"reason": reason})
+        assumed = [
+            a.model_copy(update={"meaning": checked(a.meaning, measured)})
+            for a in given.spec.assumed_terms
+        ]
+        update["spec"] = given.spec.model_copy(update={"reason": reason, "assumed_terms": assumed})
     if given.status == "answered" and not any(n.code in _COVERS for n in notes):
         # A later path's SQL holding a table's date to a range: its cover said as the
         # compiler's is (knowledge.sql.coverage), the one rule.
@@ -2409,14 +2421,39 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
                 ],
             }
             if given.spec is not None:
-                update["spec"] = update.get("spec", given.spec).model_copy(
-                    update={"reason": _off_the_days(reason, counted)}
+                current = update.get("spec", given.spec)
+                update["spec"] = current.model_copy(
+                    update={
+                        "reason": _off_the_days(reason, counted),
+                        "assumed_terms": [
+                            # A meaning is what the word is read as: kept whole where
+                            # nothing of it is left (the person confirms it as a term).
+                            a.model_copy(
+                                update={"meaning": _off_the_days(a.meaning, counted) or a.meaning}
+                            )
+                            for a in current.assumed_terms
+                        ],
+                    }
                 )
-            if given.reason_shown:
-                update["reason_shown"] = _off_the_days(given.reason_shown, counted)
+            # The reason shown beside it (written for the first reading) held to the
+            # recount: its sentences of the first reading's days or outcome dropped.
+            update["reason_shown"] = _off_the_days(
+                update.get("reason_shown", given.reason_shown), counted
+            )
             return _said_of_rows(given.model_copy(update=update))
         update["notes"] = notes
     return _said_of_rows(given.model_copy(update=update))
+
+
+def _clarification_checked(asked: Clarification, measured: set[str]) -> Clarification:
+    """A question back's words held to the measured days (data_dates.checked)."""
+    options = [
+        o.model_copy(update={"description": checked(o.description, measured)})
+        for o in asked.options
+    ]
+    return asked.model_copy(
+        update={"question": checked(asked.question, measured), "options": options}
+    )
 
 
 def _said_of_rows(found: Answer) -> Answer:
@@ -2441,8 +2478,14 @@ def _said_of_rows(found: Answer) -> Answer:
             n = note("text", text=text)
         notes.append(n)
     update: dict[str, Any] = {"notes": notes, "reason_shown": held(found.reason_shown)}
-    if found.spec is not None and found.spec.reason:
-        update["spec"] = found.spec.model_copy(update={"reason": held(found.spec.reason)})
+    if found.spec is not None and (found.spec.reason or found.spec.assumed_terms):
+        assumed = [
+            a.model_copy(update={"meaning": held(a.meaning) or a.meaning})
+            for a in found.spec.assumed_terms
+        ]
+        update["spec"] = found.spec.model_copy(
+            update={"reason": held(found.spec.reason), "assumed_terms": assumed}
+        )
     return found.model_copy(update=update)
 
 
@@ -2476,12 +2519,26 @@ _ISO_DAY = re.compile(r"(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)")
 _SENTENCE = re.compile(r"(?<=[.!?。])\s+|(?<=다\.)\s*")
 
 
+# A sentence of the first reading's outcome: its days counted from today, none found, a
+# figure that may be 0 or empty. The recount answers otherwise.
+_FIRST_READING = re.compile(
+    r"오늘\s*(?:\d{4}-\d{2}-\d{2}\s*)?기준|(?:데이터|자료)(?:가|는)?\s*없|"
+    r"0\s*(?:일|으로|이|건|곳|개)?\s*(?:수\s*있|나올|될|나타날)|비어\s*있을|결과가\s*없|"
+    r"\bno data\b|\b(?:may|might|could) be (?:0|zero|empty)\b|\bas of today\b|"
+    r"今日(?:基準|時点)|データがな",
+    re.IGNORECASE,
+)
+
+
 def _off_the_days(text: str, counted: _Recount) -> str:
     """`text` (the model's reason, written for the first reading's days) without the
-    sentences that name a day outside the recount's: claims the rows it shows do not
-    hold (today's days, a newest day other than the data's)."""
+    sentences that name a day outside the recount's, or say the first reading's outcome
+    (its days counted from today, no data, a figure that may be 0): claims the rows it
+    shows do not hold."""
     kept = []
     for sentence in (p for p in _SENTENCE.split(text) if p.strip()):
+        if _FIRST_READING.search(sentence):
+            continue
         days = []
         for found in _ISO_DAY.findall(sentence):
             try:
