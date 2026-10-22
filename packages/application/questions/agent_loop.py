@@ -174,6 +174,9 @@ READ_NOTES = {
     "ja": "回答をまとめられませんでした。この質問で確認した資料は次のとおりです。",
 }
 FINAL_TOOLS = frozenset({"compose_answer", "clarify"})
+# The output cap of the forced last compose: the whole answer is its one tool input, and
+# a response cut at the turn's cap is what forced it (N review fix 5).
+FORCED_COMPOSE_TOKENS = 4096
 # Model calls kept back from the agent's own choices for the host's final compose.
 RESERVED = 1
 
@@ -478,7 +481,7 @@ class AgentLoop:
                     turn.model_id,
                     turn.messages,
                     schemas,
-                    turn.limits.output_tokens,
+                    max(turn.limits.output_tokens, FORCED_COMPOSE_TOKENS),
                     forced=forced,
                 )
             if isinstance(model, StreamingAgentModel):
@@ -706,6 +709,14 @@ class AgentLoop:
                     else None
                 )
                 if reply.stop == "max_tokens":
+                    if self._can_compose(turn, schemas):
+                        # Cut at the output cap (a long draft): one last response, made to
+                        # compose from what the turn read, with a larger cap
+                        # (FORCED_COMPOSE_TOKENS). The cut response is dropped; only a
+                        # compose cut again fails the turn.
+                        turn.final_compose = "due"
+                        await self.checkpoint(turn)
+                        continue
                     raise TurnLimit("모델의 응답 길이 한도에 도달했습니다.")
                 if not reply.content:
                     raise ValueError("모델이 응답을 반환하지 않았습니다.")
