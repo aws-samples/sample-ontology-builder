@@ -6,6 +6,14 @@
    "question": "7월 매출 합계"
   },
   {
+   "id": "asker_role_paren",
+   "question": "(관리자 계정으로) 7월 매출 합계"
+  },
+  {
+   "id": "asker_role_basis",
+   "question": "관리자 계정 기준 7월 주문 채널별 매출"
+  },
+  {
    "id": "breakdown_month",
    "question": "7월 주문 채널별 매출"
   },
