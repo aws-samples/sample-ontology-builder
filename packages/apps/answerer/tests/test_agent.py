@@ -1577,3 +1577,134 @@ def test_source_withdrawal_during_final_model_response_prevents_answer_publicati
     assert "자료" in turn.error
     assert events[-1]["type"] == "done"
     assert "License costs 10 USD." not in json.dumps(events)
+
+
+def _running_with_child(enabled, connected, receipt):
+    """Runner A claimed the turn and started a data question: A's copy and the child id."""
+    from datetime import UTC, datetime
+
+    from application.questions.question_store import Question
+
+    first = enabled.claim(enabled.get(connected, receipt["turn"]["id"], "alice"))
+    child = Question(
+        id="question-child-of-the-turn",
+        project_id=connected,
+        conversation_id=first.conversation_id,
+        question="결제 건수",
+        asked_by="alice",
+        asked_at=datetime.now(UTC),
+        status="running",
+    )
+    enabled.questions.put(child)
+    first.question_ids = [child.id]
+    enabled.save(first)
+    return first, child.id
+
+
+def _take_over(enabled, connected, turn_id):
+    """A's lease lapsed and runner B took the turn over: B's copy."""
+    from datetime import UTC, datetime, timedelta
+
+    lapsed = enabled.turns.get(connected, turn_id)
+    lapsed.lease_until = datetime.now(UTC) - timedelta(seconds=1)
+    enabled.turns.save(lapsed)
+    current = enabled.claim(lapsed)
+    assert current is not None
+    return current
+
+
+def test_a_runner_that_lost_its_turn_stops_nothing_of_the_one_that_took_it_over(
+    app, client, as_user, connected, enabled, monkeypatch
+):
+    """A late failure of the runner whose lease was taken over (agent_stream._work): its
+    end is not written, so it cancels none of the turn's data questions, which are the
+    new runner's now (review 72ad08d40 F4)."""
+    from knoria_answerer import agent_stream
+
+    stale, child = _running_with_child(enabled, connected, create(client, as_user, connected))
+    stale = stale.model_copy(deep=True)
+    current = _take_over(enabled, connected, stale.id)
+
+    async def late_failure(*args, **kwargs):
+        raise ConnectionError("the runner that lost its lease fails late")
+
+    monkeypatch.setattr(agent_stream, "run_turn", late_failure)
+    asyncio.run(
+        agent_stream._work(AgentServices(Services(api=app, poll_seconds=0.01), Model()), stale)
+    )
+    held = enabled.turns.get(connected, current.id)
+    assert (held.status, held.lease, held.cancel_requested) == ("running", current.lease, False)
+    assert not app.state.questions.get(connected, child).cancel_requested
+
+
+def test_a_loop_failing_after_its_turn_was_taken_over_stops_nothing(
+    app, client, as_user, connected, enabled
+):
+    """The same at the loop's own end (AgentLoop.run): a model call that fails after
+    another runner took the turn over writes no end and cancels no child."""
+    from knoria_api.agent_run import run_turn
+
+    stale, child = _running_with_child(enabled, connected, create(client, as_user, connected))
+    taken = []
+
+    class TakenOverDuringTheCall:
+        async def complete(self, model_id, messages, tools, output_tokens):
+            taken.append(await asyncio.to_thread(_take_over, enabled, connected, stale.id))
+            raise RuntimeError("the model call fails after the turn was taken over")
+
+    asyncio.run(run_turn(app, enabled, TakenOverDuringTheCall(), stale, poll_seconds=0.01))
+    held = enabled.turns.get(connected, stale.id)
+    assert (held.status, held.lease) == ("running", taken[0].lease)
+    assert not app.state.questions.get(connected, child).cancel_requested
+
+
+def test_the_runner_holding_its_turn_still_stops_its_children_when_it_fails(
+    app, client, as_user, connected, enabled, monkeypatch
+):
+    from knoria_answerer import agent_stream
+
+    held, child = _running_with_child(enabled, connected, create(client, as_user, connected))
+
+    async def failure(*args, **kwargs):
+        raise ConnectionError("the runner fails")
+
+    monkeypatch.setattr(agent_stream, "run_turn", failure)
+    asyncio.run(
+        agent_stream._work(AgentServices(Services(api=app, poll_seconds=0.01), Model()), held)
+    )
+    assert enabled.turns.get(connected, held.id).status == "failed"
+    assert app.state.questions.get(connected, child).cancel_requested
+
+
+def test_a_retry_read_before_a_supersede_leaves_the_superseded_turn_shown_failed(
+    app, client, as_user, connected, enabled, monkeypatch
+):
+    """A retry of the first question read its queued turn; the next question superseded
+    it before the retry went on. The retry neither shows it running again nor returns its
+    earlier read (review 72ad08d40 F5)."""
+    from datetime import timedelta
+
+    from application.questions.agent_models import TurnInput
+    from application.questions.agent_store import CLAIM_SECONDS
+
+    first = create(client, as_user, connected)["turn"]["id"]
+    aged = enabled.turns.get(connected, first)
+    aged.created_at -= timedelta(seconds=CLAIM_SECONDS + 1)
+    enabled.turns.save(aged)
+    retry = TurnInput(request_id="agent-request-00001", question="결제 건수")
+    later = TurnInput(request_id="agent-request-00002", question="지표 설명")
+    read = enabled.turns.requested
+    interleaved = []
+
+    def superseded_after_read(project, user, request_id):
+        seen = read(project, user, request_id)
+        if request_id == retry.request_id and not interleaved:
+            interleaved.append(enabled.create(project, user, later).id)
+        return seen
+
+    monkeypatch.setattr(enabled.turns, "requested", superseded_after_read)
+    returned = enabled.create(connected, "alice", retry)
+    assert interleaved and returned.id == first
+    assert returned.status == "failed"
+    assert enabled.turns.get(connected, first).status == "failed"
+    assert app.state.questions.get(connected, first).status == "failed"

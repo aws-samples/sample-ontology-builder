@@ -135,8 +135,13 @@ class AgentService:
             ):
                 raise Refused(409, "같은 요청 ID를 다른 질문에 사용할 수 없습니다.")
             self.keep(old)
-            self.project(old)
-            return old
+            # Read again: a newer writer (a supersede, a runner) may have moved the turn
+            # on since `requested`. Its projection is written by that writer after its
+            # own write; this read only fills one a crash left unwritten.
+            latest = self.turns.get(project, old.id) or old
+            if self.questions.get(project, old.id) is None:
+                self.project(latest)
+            return latest
         now = datetime.now(UTC)
         if body.conversation_id:
             conversation = conversation_or_404(
@@ -353,6 +358,20 @@ class AgentService:
         self.turns.save(turn)
         if project or turn.cancel_requested:
             self.project(turn)
+
+    def end(self, turn: AgentTurn) -> bool:
+        """Write `turn`'s end as the runner holding it, and only then stop its data
+        questions: the write is the ownership check (`save`: its lease, its revision). A
+        runner whose lease another took over writes nothing and stops nothing, since the
+        turn's children (fixed ids per call) are the new runner's now. An ended turn is
+        never claimed again, so the children it stops are no one else's. Whether written."""
+        try:
+            self.save(turn)
+        except TurnChanged:
+            return False
+        if turn.status in {"failed", "cancelled"}:
+            self.cancel_children(turn)
+        return True
 
     def cancel_children(self, turn: AgentTurn) -> None:
         pending = list(
