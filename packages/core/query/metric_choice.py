@@ -402,9 +402,10 @@ def namesake_choice(
     of its names few of the catalog's metrics have, "성공률" of "구성 성공률"; never a
     word most figures are named with, "단말" of "단말 성공률"); one the question tells
     apart (a name only the spec's has) is none. metric_choice decides first where the
-    question says a collision's own word. Not asked when the spec's own conditions state
-    the spec's metric's definition and no alternative's (_stated): the spec read it from
-    the question's words (O review, case 2).
+    question says a collision's own word. Not asked when the question's own words, as the
+    spec wrote them (a term it assumed that the question says), state the spec's metric's
+    definition and no alternative's (_stated, O review case 2); a model's assumption the
+    question does not say settles nothing.
 
     The spec, edited when a pick was made; the question to ask back; the label of the
     metric picked, if one was (its note). Asked back, the spec says it as its own
@@ -448,7 +449,7 @@ def namesake_choice(
             measures = list(spec.measures)
             measures[index] = measure.model_copy(update={"metric": picked.id})
             return spec.model_copy(update={"measures": measures}), None, picked.label
-        if _stated(snapshot, spec, index, chosen, list(alternatives.values()), valid):
+        if _stated(snapshot, spec, index, chosen, list(alternatives.values()), valid, said):
             continue  # the spec's own conditions say the spec's metric's definition
         word = next((n for n in names_of(chosen) & others if n in said), chosen.label)
         options = [metric_option(snapshot, word, m) for m in members]
@@ -507,18 +508,32 @@ def _stated(
     mine: MetricKnowledge,
     others: list[MetricKnowledge],
     valid: dict[str, MetricKnowledge],
+    said: str,
 ) -> bool:
-    """Whether the spec's own conditions on `mine`'s table (its filters, the measure's,
-    the terms it used or assumed) state a condition of `mine` no alternative has, and none
-    an alternative has that `mine` lacks: the spec read the definition from the question."""
+    """Whether the person's words (`said`, the question normalised) state a condition of
+    `mine` no alternative has, and none an alternative has that `mine` lacks, as the
+    spec wrote them on `mine`'s table: a term it assumed or used whose words the question
+    says, a condition whose every value the question says. What the model assumed and the
+    question does not say is its guess, never the person's choice (review 72ad08d40 F3):
+    the definition is asked then."""
     table = mine.table
+
+    def says(text: str) -> bool:
+        return bool(text.strip()) and bool(_occurrences(_norm(text), said))
+
     stated = {
-        (c.column, frozenset(c.value if isinstance(c.value, list) else [c.value]))
+        (c.column, frozenset(values))
         for c in [*spec.filters, *spec.measures[index].filters]
         if c.table == table and c.op in ("=", "in")
+        for values in [c.value if isinstance(c.value, list) else [c.value]]
+        if values and all(says(v) for v in values)
     }
-    refs = [r for a in spec.assumed_terms for r in a.refers] + [
-        r for t in snapshot.terms if t.term in spec.used_terms for r in t.refers
+    terms = {t.term: t for t in snapshot.terms}
+    refs = [r for a in spec.assumed_terms if says(a.term) for r in a.refers] + [
+        r
+        for name in spec.used_terms
+        if (t := terms.get(name)) is not None and any(says(w) for w in [t.term, *t.synonyms])
+        for r in t.refers
     ]
     stated |= {
         (r.column, frozenset(r.values)) for r in refs if r.table == table and r.column and r.values

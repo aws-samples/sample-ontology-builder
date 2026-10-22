@@ -937,8 +937,9 @@ def _apart(
     with the service; None when the spec is no plain count of the condition's table (a
     breakdown, a ranking, another figure or condition on it), or when a part would not be
     counted with every other condition the spec has (one on another table its table
-    reaches by no join: kept_conditions.unkept): never split without it."""
-    from core.query.kept_conditions import unkept
+    reaches by no join: kept_conditions.unkept) or as the measure computes (a metric's
+    ratio, its time: kept_conditions.lost_shape): never split without it."""
+    from core.query.kept_conditions import lost_shape, unkept
 
     table_id = condition.table
     metrics = {m.id: m for m in snapshot.metrics}
@@ -989,6 +990,6 @@ def _apart(
     kept = [f for f in spec.filters if f != condition]
     for part, m in zip(split.measures, [m for _ in holders for m in spec.measures], strict=True):
         required = [*(f for f in m.filters if f != condition), *kept]
-        if unkept(snapshot, required, split, part):
-            return None
+        if unkept(snapshot, required, split, part) or lost_shape(snapshot, spec, m, part):
+            return None  # a part that would count otherwise (a ratio as a sum): asked
     return split

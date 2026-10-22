@@ -161,26 +161,72 @@ def test_a_word_most_of_the_catalog_s_figures_have_names_no_namesake():
         assert len(asking.options) == 2
 
 
-def test_a_spec_stating_its_metric_s_own_definition_is_not_asked_back():
+def test_only_the_person_s_words_settle_a_namesake_never_the_model_s_assumption():
+    """Review 72ad08d40 F3: a condition the model assumed, which the question does not
+    say, is its guess: the definition is asked. The same condition the question says (a
+    term it assumed in the question's own words, a value the question writes) settles."""
     data = gadgets(UPDATED, CLIENT_RATE, *FILLER)
     question = "업데이트 성공률 알려줘"
     own = AssumedTerm(
         term="업데이트가 완료된", meaning="state가 on",
         refers=[{"table": "d.gadget", "column": "state", "values": ["on"]}],
     )  # fmt: skip
-    spec, asking, _ = namesake_choice(data, _spec(UPDATED, assumed_terms=[own]), question)
-    assert asking is None and spec.measures[0].metric == UPDATED.id
-    # The same said by the spec's own filter.
+    assumed = _spec(UPDATED, assumed_terms=[own])
+    # Not said: asked, whatever the model assumed or filtered by.
+    assert namesake_choice(data, assumed, question)[1] is not None
     by_filter = _spec(
         UPDATED, filters=[Condition(table="d.gadget", column="state", op="=", value="on")]
     )
-    assert namesake_choice(data, by_filter, question)[1] is None
-    # A condition the alternative has, not the spec's metric: asked as before.
+    assert namesake_choice(data, by_filter, question)[1] is not None
+    # Said by the person: the spec's metric, nothing asked.
+    said = "업데이트가 완료된 기기의 업데이트 성공률 알려줘"
+    spec, asking, _ = namesake_choice(data, assumed, said)
+    assert asking is None and spec.measures[0].metric == UPDATED.id
+    assert namesake_choice(data, by_filter, "state on 기준 업데이트 성공률")[1] is None
+    # A condition the alternative has, not the spec's metric: asked, even said.
     theirs = _spec(
         UPDATED,
         filters=[Condition(table="d.gadget", column="state", op="in", value=["on", "off"])],
     )
-    assert namesake_choice(data, theirs, question)[1] is not None
+    assert namesake_choice(data, theirs, "state on off 업데이트 성공률")[1] is not None
+
+
+# --- 2b. A per-service split keeps the measure's whole computation ---------------------
+
+
+def test_a_ratio_metric_is_never_split_by_service_into_a_sum():
+    """Review 72ad08d40 F2: an average per upload (rows over distinct uploads) split per
+    service lost its denominator (3 became 6): the split is refused, the service asked;
+    a plain count still splits."""
+    from test_service_choice import _counted_by, _uploads_known
+
+    from core.query.service_choice import held_apart
+
+    known = _uploads_known()
+    hub = "dw.hub_uploads"
+    uploads = MetricKnowledge(
+        id="m.uploads", name="uploads", label="업로드 수", table=hub,
+        aggregation="count_distinct", target_column="uploadid", time_column=None,
+    )  # fmt: skip
+    per_upload = MetricKnowledge(
+        id="m.per_upload", name="per_upload", label="업로드당 평균 단말 수", table=hub,
+        aggregation="count", target_column=None, time_column=None, divide_by=uploads.id,
+    )  # fmt: skip
+    known = known.model_copy(update={"metrics": [*known.metrics, uploads, per_upload]})
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric=per_upload.id, label=per_upload.label)],
+        filters=[Condition(table=hub, column="uploadid", op="in", value=["up-0001", "up-0002"])],
+    )
+    moved, asking, _ = held_apart(
+        known, spec, "up-0001과 up-0002의 업로드당 평균 단말 수를 서비스별로 비교"
+    )
+    assert moved is None and asking is not None
+    # A plain count of the same rows: split, one per service, as before.
+    moved, asking, said = held_apart(
+        known, _counted_by(hub, "uploadid", "up-0001"), "업로드 up-0001 단말 수"
+    )
+    assert moved is not None and asking is None and said is not None
 
 
 # --- 3. A quoted value measured whether or not a service is asked ---------------------

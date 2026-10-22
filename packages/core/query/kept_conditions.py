@@ -4,7 +4,10 @@ A rewrite of a spec made by code alone (a reading of an option compared, answer.
 one count split per service, service_choice._apart) changes some conditions on purpose
 and must keep every other one: on the rewritten figure, and on a table that figure
 reaches by its joins, so the condition still holds its rows. A rewrite that cannot keep
-one is refused (its caller asks back or says so), never answered without it.
+one is refused (its caller asks back or says so), never answered without it. A part
+rewritten to count another table keeps the measure's whole shape too (lost_shape): what
+its metric divides by, the metric's own conditions and time, and every other part of the
+measure (review 72ad08d40 F2: an average per upload split into a sum per service).
 """
 
 from collections.abc import Iterable
@@ -40,6 +43,39 @@ def unkept(
         for c in required
         if c not in held or (start is not None and not _reaches(snapshot, start, c.table))
     ]
+
+
+# What a part may change of the measure it was rewritten from: the table it counts and
+# how it names it there. Anything else of the measure is its shape.
+_REWRITTEN = frozenset({"metric", "table", "column", "aggregation", "filters", "label"})
+
+
+def lost_shape(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, original: Measure, part: Measure
+) -> list[str]:
+    """What of `original`'s computation `part`, a rewrite of it, no longer computes: its
+    metric's ratio (divide_by), the metric's own conditions, the metric's time column for
+    a spec reading a period, once the part reads no metric; a field of the measure besides
+    those a rewrite moves (_REWRITTEN) that differs. Empty: the same computation."""
+    lost: list[str] = []
+    metric = (
+        next((m for m in snapshot.metrics if m.id == original.metric), None)
+        if original.metric
+        else None
+    )
+    if metric is not None and part.metric != metric.id:
+        if metric.divide_by:
+            lost.append("divide_by")
+        if metric.filters:
+            lost.append("filters")
+        if metric.time_column and (spec.period is not None or spec.period_relative is not None):
+            lost.append("time_column")
+    lost += [
+        name
+        for name in Measure.model_fields
+        if name not in _REWRITTEN and getattr(original, name) != getattr(part, name)
+    ]
+    return lost
 
 
 def _reaches(snapshot: KnowledgeSnapshot, start: str, goal: str) -> bool:
