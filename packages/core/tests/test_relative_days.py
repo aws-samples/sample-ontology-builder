@@ -869,3 +869,34 @@ def test_a_later_path_is_told_a_month_s_last_week_and_the_week_before():
     # A spec whose shape the fields cannot say: the later path is told the weeks too.
     refused = by_country(answerable=False, reason="-", unsupported="집계 후 재집계")
     assert _later_after(asked, refused, _empty, today=WED) == [weeks]
+
+
+def test_a_date_condition_off_the_period_s_column_is_kept():
+    """4dbaad930 review F2: a signup-date bound near the week was taken for one of the
+    weeks and dropped (one row to two)."""
+    from core.query.spec import ColumnRef, Condition, Measure
+
+    joined = Condition(table="dw.sales", column="payment_time", op=">=", value="2026-09-20")
+    spec = by_country(
+        measures=[Measure(metric="dw.sales.revenue", label="매출", filters=[joined])],
+        period=Period(
+            start=D(2026, 9, 24), end=D(2026, 9, 30),
+            column=ColumnRef(table="dw.sales", column="base_dt"),
+        ),
+    )  # fmt: skip
+    read, said = resolved(SNAPSHOT, spec, D(2026, 10, 8), "9월 20일부터 결제한 9월 마지막 주 매출")
+    assert read.measures[0].filters == [joined]
+    assert (read.period.start, read.period.end) == (D(2026, 9, 28), D(2026, 10, 4)) and said
+
+
+def test_a_relative_year_before_the_month_is_its_year():
+    """4dbaad930 review F3: "작년 9월 마지막 주" was read in this year."""
+    spec = by_country(period_relative=rel("last_n_days", 7))
+    for question, monday in (
+        ("작년 9월 마지막 주 매출", D(2025, 9, 29)),
+        ("지난해 9월 마지막 주 매출", D(2025, 9, 29)),
+        ("올해 9월 마지막 주 매출", D(2026, 9, 28)),
+        ("재작년 9월 마지막 주 매출", D(2024, 9, 30)),
+    ):
+        read, _ = resolved(SNAPSHOT, spec, D(2026, 10, 22), question)
+        assert read.period.start == monday, question
