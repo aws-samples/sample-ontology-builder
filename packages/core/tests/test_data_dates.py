@@ -155,8 +155,21 @@ def test_the_relative_period_is_counted_to_the_datas_newest_day_too(sense):
     assert found.status == "answered"
     [clock] = [n for n in found.notes if n.code == "period.data_clock"]
     assert clock.params["newest"] == "2025-09-21" and clock.params["end"] == "2025-09-21"
-    assert found.message.startswith("요청 기간(2026-04-22~2026-10-21)에는 데이터가 없습니다.")
-    assert found.message.endswith("을(를) 세면 주문 수 79입니다.")
+    # The recount is the answer: its basis said first, the asked days' none after.
+    assert found.message.startswith(
+        "데이터의 최신 order_date 2025-09-21 기준 최근 6개월(2025-03-22~2025-09-21)로 셌습니다. "
+        "주문 수 79입니다."
+    )
+    assert found.message.endswith("요청 기간(2026-04-22~2026-10-21)에는 데이터가 없습니다. "
+                                  "최신 데이터는 2025-09-21까지입니다.")  # fmt: skip
+    # Invariant: its stored SQL is the recount's, and run gives its rows; the first
+    # reading is a fall-through.
+    assert "2025-03-22" in found.sql and "2026-04-22" not in found.sql
+    assert run("shop.orders", found.sql).rows == found.rows
+    assert "2025-03-22" in found.sql_pretty and found.read is not None
+    assert [f.kind for f in found.fallthrough][-1] == "period.data_clock"
+    assert "2026-04-22" in found.fallthrough[-1].sql
+    assert {"period.relative", "empty.after_newest"}.isdisjoint(n.code for n in found.notes)
     # Not asked for (a replay, a test): one pass only.
     ran.clear()
     again = answering.answer(
@@ -283,10 +296,16 @@ def test_a_later_paths_sql_is_counted_to_the_datas_newest_day_too(monkeypatch):
     [again] = ran
     assert "'2025-03-22 00:00:00'" in again and "'2025-09-22 00:00:00'" in again
     assert found.status == "answered" and found.rows == [["79"]]
-    assert found.message.endswith(
-        "데이터 최신일(2025-09-21) 기준으로 같은 길이의 기간(2025-03-22~2025-09-21)을(를) 세면 "
-        "활성 공급사 수 79입니다."
+    assert found.message.startswith(
+        "데이터의 최신 주문일 2025-09-21 기준 같은 길이의 기간(2025-03-22~2025-09-21)로 "
+        "셌습니다. 활성 공급사 수 79입니다."
     )
+    # Invariant: the stored SQL is the one that gave its rows, its read the recount's.
+    assert found.sql == again and run("shop.orders", found.sql).rows == found.rows
+    assert {(f.op, tuple(f.values)) for f in found.read.filters} >= {
+        (">=", ("2025-03-22 00:00:00",)), ("<", ("2025-09-22 00:00:00",)),
+    }  # fmt: skip
+    assert found.fallthrough[-1].sql == sql
 
 
 def test_the_data_s_end_is_measured_on_the_tables_the_answer_read(monkeypatch):

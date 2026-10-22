@@ -158,6 +158,8 @@ export default {
       '스냅샷 테이블의 합계는 기준일마다의 값을 더했습니다. 잔액처럼 쌓인 값이면 마지막 기준일로 물어 주세요.',
     no_data:
       '요청 기간({{start}}~{{end}})에는 데이터가 없습니다. 최신 데이터는 {{newest}}까지입니다.',
+    counted_to_data:
+      '데이터의 최신 {{column}} {{newest}} 기준 {{asked}}({{start}}~{{end}})로 셌습니다.',
     data_clock:
       '데이터 최신일({{newest}}) 기준으로 {{asked}}({{start}}~{{end}})을(를) 세면 {{figure}}입니다.',
     no_data_before:
