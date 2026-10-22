@@ -797,3 +797,75 @@ def test_a_month_s_last_week_of_a_year_the_question_states_keeps_that_year():
     )
     assert (read.period.start, read.period.end) == (D(2025, 9, 29), D(2025, 10, 5))
     assert "2025-09-29~2025-10-05" in said[0].text
+
+
+def _weekly(*ranges: tuple[str, str], grain: bool = False):
+    """Two figures of dw.sales, each on its own range of base_dt as the model wrote it."""
+    from core.query.spec import Condition, Dimension, Measure
+
+    measures = [
+        Measure(
+            metric="dw.sales.revenue",
+            label=f"매출{i}",
+            filters=[Condition(table="dw.sales", column="base_dt", op="between", value=list(r))],
+        )
+        for i, r in enumerate(ranges)
+    ]
+    dims = [Dimension(table="dw.sales", column="base_dt", label="주", time_grain="week")]
+    return by_country(measures=measures, **({"dimensions": dims} if grain else {}))
+
+
+def test_a_month_s_last_week_moves_the_measures_own_ranges_with_the_period():
+    """Eval P case 2: the measures' own 09-24~30 and 09-17~23 stayed beside the period
+    09-28~10-04, ANDed: the week before was always 0."""
+    asked = "9월 마지막 주 대비 그 전주 매출 증감"
+    spec = _weekly(("2026-09-24", "2026-09-30"), ("2026-09-17", "2026-09-23"))
+    read, said = resolved(SNAPSHOT, spec, D(2026, 10, 8), asked)
+    assert (read.period.start, read.period.end) == (D(2026, 9, 28), D(2026, 10, 4))
+    assert [m.filters for m in read.measures] == [[], []]
+    assert [m.period_shift for m in read.measures] == [None, "previous"]
+    assert [n.code for n in said] == ["period.month_last_week", "period.week_before"]
+    # A range far from the weeks is a condition of its own, kept.
+    from core.query.spec import Condition
+
+    since = Condition(table="dw.sales", column="base_dt", op=">=", value="2026-01-01")
+    cohort = spec.model_copy(
+        update={"measures": [m.model_copy(update={"filters": [*m.filters, since]})
+                             for m in spec.measures]}
+    )  # fmt: skip
+    kept, _ = resolved(SNAPSHOT, cohort, D(2026, 10, 8), asked)
+    assert [m.filters for m in kept.measures] == [[since], [since]]
+    # Compiled, no measure holds the model's days.
+    sql = compiled(SNAPSHOT, read).sql
+    assert "2026-09-17" not in sql and "2026-09-24" not in sql
+
+
+def test_ranges_that_map_onto_no_week_pair_keep_the_spec_as_written():
+    three = _weekly(
+        ("2026-09-24", "2026-09-30"), ("2026-09-17", "2026-09-23"), ("2026-09-10", "2026-09-16")
+    )
+    two = _weekly(("2026-09-24", "2026-09-30"), ("2026-09-17", "2026-09-23"))
+    for spec, asked in (
+        (three, "9월 마지막 주와 그 전주 매출"),  # three weeks: two to move them onto
+        (two, "9월 마지막 주 매출"),  # two weeks, the week before not said
+        (
+            _weekly(("2026-09-24", "2026-09-30"), ("2026-09-17", "2026-09-23"), grain=True),
+            "9월 마지막 주와 그 전주 주별 매출",
+        ),  # a breakdown by week beside them: period_shift is not read with it
+    ):
+        read, said = resolved(SNAPSHOT, spec, D(2026, 10, 8), asked)
+        assert read == spec and said == [], asked
+
+
+def test_a_later_path_is_told_a_month_s_last_week_and_the_week_before():
+    """Eval P case 2: the direct SQL fell through and read its own seven-day weeks."""
+    asked = "6월 마지막 주 대비 그 전주 국가별 매출"  # dw.sales holds to 07-29
+    weeks = (
+        StatedPeriod("6월 마지막 주", D(2026, 6, 29), D(2026, 7, 5)),
+        StatedPeriod("그 전주", D(2026, 6, 22), D(2026, 6, 28)),
+    )
+    spec = by_country(period_relative=rel("last_n_days", 7))
+    assert _later_after(asked, spec, _empty, today=WED) == [weeks]
+    # A spec whose shape the fields cannot say: the later path is told the weeks too.
+    refused = by_country(answerable=False, reason="-", unsupported="집계 후 재집계")
+    assert _later_after(asked, refused, _empty, today=WED) == [weeks]

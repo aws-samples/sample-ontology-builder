@@ -68,7 +68,7 @@ from core.query.plan.resolve_tables import DATA_UNMET, dead_joins, scope_orphans
 from core.query.plan_only import plan_only
 from core.query.read import Read, answer_read
 from core.query.refusals import KO
-from core.query.relative_days import as_written, days_not_stated, resolved
+from core.query.relative_days import as_written, days_not_stated, month_last_weeks, resolved
 from core.query.retry_policy import SelectionMismatch, semantic_failure
 from core.query.review import (
     REFUSED_KINDS,
@@ -2317,7 +2317,7 @@ def _cascade(
     # A later path reads the newest data as measured (fresh), as the QuerySpec compiled.
     seen = fresh(snapshot) if fresh is not None else snapshot
     used = first.spec.used_terms if first.spec else []
-    periods, stated = _periods_on(snapshot, first)
+    periods, stated = _periods_on(snapshot, first, question, today)
     for path in later:
         check_stopped(stopped)
         if start_by is not None and time.monotonic() > start_by:
@@ -2438,13 +2438,17 @@ PERIOD_COLUMN = "period.column_differs"
 
 
 def _periods_on(
-    snapshot: KnowledgeSnapshot, first: Answer
+    snapshot: KnowledgeSnapshot, first: Answer, question: str = "", today: date | None = None
 ) -> tuple[tuple[StatedPeriod, ...], tuple[str, str, str] | None]:
     """The periods a later path is told, each with the date column the QuerySpec path
     stated the period on, and that column (its table "database.table" and its name, in
     lower case; its label): a stated period with a
-    column is told too, its days and quote, so that every path holds that column."""
+    column is told too, its days and quote, so that every path holds that column. A
+    month's last week the question names is told even when the QuerySpec path found no
+    days (its spec not answerable): code's week, never the writer's (eval P case 2)."""
     periods = first._periods
+    if not periods and today is not None:
+        periods = stated_periods(month_last_weeks(question, today))
     period = first.spec.period if first.spec is not None else None
     if period is None or period.column is None:
         return periods, None

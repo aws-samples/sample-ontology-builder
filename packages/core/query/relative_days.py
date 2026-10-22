@@ -16,7 +16,7 @@ not answer it (period.unstated): its days would be the model's.
 """
 
 import re
-from datetime import date
+from datetime import date, datetime
 
 from core.knowledge.days import newest_day
 from core.knowledge.model import KnowledgeSnapshot
@@ -24,7 +24,7 @@ from core.knowledge.sql import coverage
 from core.query.notes import Note, note
 from core.query.plan.errors import ResolveError
 from core.query.plan.periods import check_quote, clock_from, relative_days, states_year
-from core.query.spec import Period, QuerySpec, RelativePeriod
+from core.query.spec import Condition, Measure, Period, QuerySpec, RelativePeriod
 
 # Words that say a period relative to now, in the languages questions are asked in.
 _RELATIVE = re.compile(
@@ -199,20 +199,19 @@ _MONTH_LAST_WEEK = re.compile(
 _WEEK_BEFORE = re.compile(r"(?:그\s*)?전\s*주|그\s*앞\s*주|지난\s*주")
 
 
-def month_last_week(
-    spec: QuerySpec, question: str | None, today: date
-) -> tuple[QuerySpec, list[Note]]:
-    """`spec` with its period the Monday-to-Sunday week holding the last day of the month
-    the question names ("9월 마지막 주"), of the year it states, else the latest year
-    that week has begun by `today`, and the note saying so (the week before it too,
-    when the question says it); as it was otherwise."""
+def month_last_weeks(question: str | None, today: date) -> list[Note]:
+    """The notes saying the Monday-to-Sunday week holding the last day of the month the
+    question names ("9월 마지막 주"), of the year it states, else the latest year that
+    week has begun by `today`, and the week before it when the question says it ("그
+    전주"); none when it names no month's last week. Every path is told these days
+    (path.stated_periods), not only the QuerySpec's."""
     from datetime import timedelta
 
     from core.query.plan.periods import monday, month_end
 
     found = _MONTH_LAST_WEEK.search(question or "")
-    if not spec.answerable or found is None or not 1 <= int(found.group(2)) <= 12:
-        return spec, []
+    if found is None or not 1 <= int(found.group(2)) <= 12:
+        return []
     month = int(found.group(2))
     if found.group(1):
         # A year the question states is its own, never moved to today's (review
@@ -224,8 +223,6 @@ def month_last_week(
             year -= 1
     start = monday(month_end(date(year, month, 1)))
     end = start + timedelta(days=6)
-    column = (spec.period or spec.period_relative or Period(start=start, end=end)).column
-    period = Period(start=start, end=end, column=column)
     said = [note("period.month_last_week", month=str(month), start=str(start), end=str(end))]
     after = (question or "")[found.end() :]
     if _WEEK_BEFORE.search(after):
@@ -233,7 +230,109 @@ def month_last_week(
         said.append(
             note("period.week_before", start=str(before), end=str(before + timedelta(days=6)))
         )
-    return spec.model_copy(update={"period": period, "period_relative": None}), said
+    return said
+
+
+def month_last_week(
+    spec: QuerySpec, question: str | None, today: date
+) -> tuple[QuerySpec, list[Note]]:
+    """`spec` with its period the week month_last_weeks finds, and its notes; as it was
+    otherwise. A measure's own range of days (the model's weeks written as its filters,
+    eval P case 2: 09-24~30 and 09-17~23 kept beside the period, ANDed, the week before
+    always 0) moves with it: the latest range's measures read the period, the one
+    before's the week before it (period_shift previous). Ranges that map onto no such
+    pair (more than two, two without the week before said, two beside a time breakdown)
+    keep the spec as it was: the period is never laid over them."""
+    said = month_last_weeks(question, today) if spec.answerable else []
+    if not said:
+        return spec, []
+    start = date.fromisoformat(str(said[0].params["start"]))
+    end = date.fromisoformat(str(said[0].params["end"]))
+    measures = _ranges_moved(spec, start, before=len(said) > 1)
+    if measures is None:
+        return spec, []
+    column = (spec.period or spec.period_relative or Period(start=start, end=end)).column
+    period = Period(start=start, end=end, column=column)
+    return spec.model_copy(
+        update={"period": period, "period_relative": None, "measures": measures}
+    ), said
+
+
+def _day(value: str) -> date | None:
+    """The calendar day a condition's value writes (2026-09-24, 20260924, with a time
+    after it or not); None for any other value."""
+    text = value.strip()
+    for size, shape in ((10, "%Y-%m-%d"), (8, "%Y%m%d")):
+        head = text[:size]
+        if len(head) == size and (len(text) == size or not text[size].isdigit()):
+            try:
+                return datetime.strptime(head, shape).date()
+            except ValueError:
+                continue
+    return None
+
+
+def _is_range(c: Condition) -> bool:
+    """Whether a condition bounds its column by calendar days (between, or a comparison
+    with a day)."""
+    if c.op == "between":
+        return isinstance(c.value, list) and len(c.value) == 2 and all(_day(v) for v in c.value)
+    return c.op in (">", ">=", "<", "<=") and isinstance(c.value, str) and _day(c.value) is not None
+
+
+def _range_start(conditions: list[Condition]) -> date | None:
+    """The earliest day a measure's day bounds start from (None: no lower bound)."""
+    starts = [
+        _day(c.value[0] if isinstance(c.value, list) else c.value)
+        for c in conditions
+        if c.op in ("between", ">", ">=")
+    ]
+    found = [d for d in starts if d is not None]
+    return min(found) if found else None
+
+
+# A measure's range of days is one of the weeks asked when its first day lies this near
+# the week found: farther, it is a condition of its own (signed up since January).
+WEEK_NEAR = 21
+
+
+def _near(c: Condition, start: date) -> bool:
+    first = _day(c.value[0] if isinstance(c.value, list) else c.value)
+    return first is not None and abs((first - start).days) <= WEEK_NEAR
+
+
+def _ranges_moved(spec: QuerySpec, start: date, *, before: bool) -> list[Measure] | None:
+    """The spec's measures with their own day ranges near the week found (`start`, its
+    Monday) taken off, the latest range's read on the period and the one before's on the
+    week before it; None when they map onto no such pair (month_last_week)."""
+    ranged = {
+        i: [c for c in m.filters if _is_range(c) and _near(c, start)]
+        for i, m in enumerate(spec.measures)
+    }
+    ranged = {i: cs for i, cs in ranged.items() if cs}
+    if not ranged:
+        return list(spec.measures)
+    starts = {i: _range_start(cs) for i, cs in ranged.items()}
+    if any(s is None for s in starts.values()):
+        return None
+    latest_first = sorted({s for s in starts.values() if s is not None}, reverse=True)
+    if len(latest_first) > (2 if before else 1):
+        return None
+    if len(latest_first) == 2 and any(d.time_grain for d in spec.dimensions):
+        return None  # period_shift is not read beside a time breakdown
+    measures = list(spec.measures)
+    for i, conditions in ranged.items():
+        m = measures[i]
+        shift = "previous" if starts[i] != latest_first[0] else m.period_shift
+        if shift is not None and m.period_shift not in (None, shift):
+            return None
+        measures[i] = m.model_copy(
+            update={
+                "filters": [c for c in m.filters if c not in conditions],
+                "period_shift": shift,
+            }
+        )
+    return measures
 
 
 def resolved(
