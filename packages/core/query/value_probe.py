@@ -11,9 +11,13 @@ column = value LIMIT 1`, its bound within PROBE_BYTES before it runs, scan_estim
 never a guess from a sample.
 """
 
+import contextvars
 import json
 import re
+import threading
+import time
 from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from typing import Any
 
 from core.analysis.profile import SAMPLE_ROWS
@@ -33,6 +37,13 @@ _ID_LIKE = re.compile(
 
 # (table, column, value) -> held (True / False), or None: not known (not measured).
 Probe = Callable[[str, str, str], bool | None]
+# Probes run at once for one decision, at most.
+PROBES_AT_ONCE = 4
+# How long a measured answer (held or not) stands for later questions on the same
+# knowledge: rows arrive, so not for ever.
+PROBE_TTL_SECONDS = 600
+_measured: dict[tuple[Any, ...], tuple[float, bool]] = {}
+_measured_lock = threading.Lock()
 
 
 def literals(question: str) -> list[str]:
@@ -122,6 +133,13 @@ def one_holder(
     return None
 
 
+def forget_measured() -> None:
+    """Every measured answer kept across questions forgotten (a test's knowledge is
+    built anew with the same project and version)."""
+    with _measured_lock:
+        _measured.clear()
+
+
 def probing(snapshot: KnowledgeSnapshot, run_sql: Callable[..., Any] | None) -> Probe | None:
     """A probe running one bounded query a table, each asked once (`run_sql(table, sql)`,
     the answer's own runner): None without one."""
@@ -131,11 +149,27 @@ def probing(snapshot: KnowledgeSnapshot, run_sql: Callable[..., Any] | None) -> 
     from core.query.scan_estimate import upper_bound
 
     seen: dict[tuple[str, str, str], bool | None] = {}
+    # Across questions: the same knowledge (project, version), the table's data as read
+    # (its newest day and partition: a pin) and the same value, measured once within
+    # PROBE_TTL_SECONDS.
+    known_as = (snapshot.project_id, snapshot.version)
 
     def probe(table_id: str, column: str, value: str) -> bool | None:
         key = (table_id, column, value)
         if key in seen:
             return seen[key]
+        read_at = snapshot.table(table_id)
+        shared = (
+            *known_as,
+            str(read_at.newest_date),
+            json.dumps(read_at.latest_partition, sort_keys=True, default=str),
+            *key,
+        )
+        with _measured_lock:
+            kept = _measured.get(shared)
+        if kept is not None and time.monotonic() - kept[0] < PROBE_TTL_SECONDS:
+            seen[key] = kept[1]
+            return kept[1]
         table = snapshot.table(table_id)
         quoted = value.replace("'", "''")
         sql = (
@@ -156,11 +190,99 @@ def probing(snapshot: KnowledgeSnapshot, run_sql: Callable[..., Any] | None) -> 
         try:
             found = run_sql(table_id, sql)
             seen[key] = bool(found.rows)
+            with _measured_lock:
+                _measured[shared] = (time.monotonic(), seen[key])
         except Exception:
             seen[key] = None
         return seen[key]
 
     return probe
+
+
+def options_holding(
+    snapshot: KnowledgeSnapshot,
+    options: dict[str, list[str]],
+    source: str,
+    column: str,
+    value: str,
+    probe: Probe | None,
+    *,
+    enough: int = 2,
+) -> dict[str, bool | None] | None:
+    """Which options (label -> its tables) hold `value` on their own column for
+    `source`'s `column` (counterpart), any member of a table's family holding it for the
+    table: True, False, or None (not told). Lazily: what the knowledge holds whole first,
+    then the probes the rest needs, PROBES_AT_ONCE at a time; stopped (None returned)
+    as soon as the value cannot decide (an option not told, or `enough` options hold
+    it)."""
+    from core.query.alike_tables import table_families
+    from core.query.service_choice import counterpart
+
+    members = {t.id: [m.id for m in f] for f in table_families(snapshot.tables) for t in f}
+    # Each option's (member, its column), mapped; a member with none: the option not told
+    # unless another of its members holds it.
+    pending: dict[str, list[tuple[str, str]]] = {}
+    held: dict[str, bool | None] = {}
+    unmapped: set[str] = set()
+    for label, tables in options.items():
+        pairs = []
+        # A table's family members are its own, but for those another option names (the
+        # options are the regions themselves then).
+        others = {t for o, ts in options.items() if o != label for t in ts}
+        for t in tables:
+            for m in [x for x in members.get(t, [t]) if x == t or x not in others]:
+                mapped = counterpart(snapshot, source, column, m)
+                if mapped is None:
+                    unmapped.add(label)
+                else:
+                    pairs.append((m, mapped))
+        known = [holds(snapshot, m, c, value, None) for m, c in pairs]
+        if True in known:
+            held[label] = True
+            continue
+        pending[label] = [(m, c) for (m, c), k in zip(pairs, known, strict=True) if k is None]
+        if label in unmapped:
+            held[label] = None
+        elif not pending[label]:
+            held[label] = False
+
+    def settled() -> bool:
+        return None in held.values() or sum(h is True for h in held.values()) >= enough
+
+    if settled():
+        return None
+    todo = [
+        (label, m, c) for label, pairs in pending.items() if label not in held for m, c in pairs
+    ]
+    if todo and probe is None:
+        return None
+    waiting = {label for label, _, _ in todo}
+    left = {label: sum(1 for x in todo if x[0] == label) for label in waiting}
+    with ThreadPoolExecutor(max_workers=PROBES_AT_ONCE) as pool:
+        # Each probe in the asking thread's context (its execution policy, its person).
+        running = {
+            pool.submit(contextvars.copy_context().run, probe, m, c, value): label  # type: ignore[misc]
+            for label, m, c in todo
+        }
+        while running:
+            done, _ = wait(running, return_when=FIRST_COMPLETED)
+            for future in done:
+                label = running.pop(future)
+                if label in held:
+                    continue
+                answer = future.result()
+                left[label] -= 1
+                if answer is True:
+                    held[label] = True
+                elif answer is None:
+                    held[label] = None
+                elif left[label] == 0:
+                    held[label] = False
+            if settled():
+                for future in running:
+                    future.cancel()
+                return None
+    return held
 
 
 def resolved_by_value(
@@ -180,18 +302,19 @@ def resolved_by_value(
     An option holds it when any of its tables or their family's members does."""
     from core.query.alike_tables import table_families
     from core.query.default_filter import kept_defaults
-    from core.query.service_choice import counterpart
 
     asking = spec.clarify
     if asking is None or asking.kind != "choice" or len(asking.options) < 2:
         return None
     refs = [ref for option in asking.options for ref in option.refers]
-    if not refs or any(not ref.table or ref.column or ref.values for ref in refs):
+    # Each option's tables (a column or values it names besides are the model's reading
+    # of it: its values more literals, its table the one measured).
+    if not refs or any(not ref.table for ref in refs):
         return None
     tables = {t.id for t in snapshot.tables}
     if any(ref.table not in tables for ref in refs):
         return None
-    said = set(literals(question))
+    said = set(literals(question)) | {v for ref in refs for v in ref.values if v.strip()}
     wanted = [
         (c.table, c.column, v)
         for c in [*spec.filters, *(f for m in spec.measures for f in m.filters)]
@@ -211,29 +334,27 @@ def resolved_by_value(
         for v in c.values
         if v.casefold() in folded
     ]
-    wanted += [
-        (r.table, r.column, v)
-        for _, r in kept_defaults(snapshot, question)
-        if r.table and r.column
-        for v in r.values
-    ]
-
-    def option_holds(option_tables: list[str], source: str, column: str, value: str) -> bool | None:
-        found = [
-            holds(snapshot, m, mapped, value, probe)
-            if (mapped := counterpart(snapshot, source, column, m)) is not None
-            else None
-            for t in option_tables
-            for m in members.get(t, [t])
+    # A default filter's value (the asker's customer) tells apart a family's members (a
+    # region's copy holds it, the other not), never services: every service holds it.
+    family = {m for ref in refs for m in members.get(ref.table or "", [])}
+    if (
+        family
+        and all(ref.table in family for ref in refs)
+        and len({frozenset(members[ref.table or ""]) for ref in refs}) == 1
+    ):
+        wanted += [
+            (r.table, r.column, v)
+            for _, r in kept_defaults(snapshot, question)
+            if r.table and r.column
+            for v in r.values
         ]
-        return True if True in found else (None if None in found else False)
+    options = {o.label: [r.table for r in o.refers if r.table] for o in asking.options}
+    # Two options holding it decide nothing among two; among more, the ones holding it.
+    enough = 2 if len(options) == 2 else len(options)
 
     for source, column, value in dict.fromkeys(wanted):
-        held = {
-            o.label: option_holds([r.table for r in o.refers if r.table], source, column, value)
-            for o in asking.options
-        }
-        if None in held.values():
+        held = options_holding(snapshot, options, source, column, value, probe, enough=enough)
+        if held is None:
             continue
         yes = [label for label, h in held.items() if h]
         if not yes or len(yes) == len(held):

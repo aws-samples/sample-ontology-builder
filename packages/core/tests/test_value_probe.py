@@ -120,6 +120,11 @@ def test_a_quoted_value_one_service_holds_is_answered_from_it_and_none_is_said()
     )
     assert ended is None and said is not None and said.code == "table.picked_by_value"
     holders["jc.devices"] = False
+    # The data changed under the same knowledge: measured anew once the kept answers go
+    # (PROBE_TTL_SECONDS; forgotten here).
+    from core.query.value_probe import forget_measured
+
+    forget_measured()
     probe = answering.probing(snapshot, run)
     _, ended, _ = answering._service_asks(
         result, spec, snapshot, "'dev-0042' 단말의 상태", [], probe
@@ -390,3 +395,137 @@ def test_an_ask_back_option_says_the_words_it_leaves_unread():
 
     assert "승인권자\n  구분 없음" in SYSTEM or "승인권자 구분 없음" in SYSTEM
     assert "still leaves a word of the question unread" in SYSTEM
+
+
+def _three_services():
+    """Three services' device tables, each with the customer column."""
+    from test_query_semantics import column, snapshot, table
+
+    def devices(service):
+        return table(
+            f"{service}.devices",
+            [
+                column("device_id", "string", "identifier"),
+                column("customer_id", "string", "identifier", label="고객"),
+            ],
+            role="dimension",
+            partition_bytes=1000,
+        )
+
+    return snapshot([devices("jc"), devices("jme"), devices("jai")])
+
+
+def test_options_are_probed_lazily_in_parallel_and_stop_once_two_hold_it():
+    import threading
+    import time
+
+    from core.query.value_probe import options_holding
+
+    known = _three_services()
+    asked: list[str] = []
+    at_once, running = [0], [0]
+    lock = threading.Lock()
+
+    def probe(table, column, value):
+        with lock:
+            asked.append(table)
+            running[0] += 1
+            at_once[0] = max(at_once[0], running[0])
+        time.sleep(0.05)
+        with lock:
+            running[0] -= 1
+        return table != "jai.devices"
+
+    options = {"JC": ["jc.devices"], "JME": ["jme.devices"], "JAI": ["jai.devices"]}
+    # Two hold it of three, two enough: nothing decided, stopped.
+    assert options_holding(known, options, "jc.devices", "customer_id", "c-1", probe) is None
+    assert at_once[0] > 1  # in parallel
+    # Every option asked for: each its answer, measured once.
+    asked.clear()
+    held = options_holding(known, options, "jc.devices", "customer_id", "c-2", probe, enough=3)
+    assert held == {"JC": True, "JME": True, "JAI": False}
+    assert sorted(asked) == ["jai.devices", "jc.devices", "jme.devices"]
+
+
+def test_a_probe_answer_is_kept_across_questions_on_the_same_knowledge():
+    from core.analysis.athena import QueryResult
+    from core.query.value_probe import probing
+
+    known = licences(["customerId-0001"], ["customerId-0003"], rows=1_000_000)
+    ran: list[str] = []
+
+    def run(table, sql):
+        ran.append(sql)
+        return QueryResult(["held"], [["1"]], 0)
+
+    assert probing(known, run)("dw.eu_user_mst", "customerid", "x") is True
+    # Another question (a new probe) on the same knowledge: not measured again.
+    assert probing(known, run)("dw.eu_user_mst", "customerid", "x") is True and len(ran) == 1
+    # Another version of the knowledge, or the table read at another day: measured.
+    later = known.model_copy(update={"version": known.version + 1})
+    assert probing(later, run)("dw.eu_user_mst", "customerid", "x") is True and len(ran) == 2
+
+
+def test_the_models_ask_back_options_naming_a_column_are_settled_too():
+    """L-review fix 2: the model's options name a table with its column and values (as
+    every clarify does); the option's table is measured, its values are literals."""
+    from core.query.spec import Clarification, Option
+    from core.query.value_probe import resolved_by_value
+
+    known = licences(["customerId-0001"], ["customerId-0003"])
+    eu, us = "dw.eu_user_mst", "dw.us_user_mst"
+    c = "customerId-0001"
+    asks = QuerySpec(
+        answerable=False,
+        clarify=Clarification(
+            kind="choice", term="지역", question="어느 지역?",
+            options=[
+                Option(label=label, refers=[TermRef(table=t, column="customerid", values=[c])])
+                for label, t in (("EU", eu), ("US", us))
+            ],
+        ),
+    )  # fmt: skip
+    said = resolved_by_value(known, "customerId-0001 라이선스 수", asks, None)
+    assert said is not None and '"option": "EU"' in said and '"not_held_by": ["US"]' in said
+
+
+def test_a_default_filters_customer_decides_no_service():
+    """Every service holds the asker's customer: its value is no probe among services
+    (L-review fix 4); among a family's regions it still decides."""
+    from core.query.spec import Clarification, Option
+    from core.query.value_probe import resolved_by_value
+
+    known = _three_services()
+    known.terms = [
+        TermKnowledge(
+            term="우리 회사", meaning="c-1", default_filter=True,
+            refers=[
+                TermRef(table=t.id, column="customer_id", values=["c-1"]) for t in known.tables
+            ],
+            source="t", added_by="a", added_at=datetime.now(UTC),
+        )
+    ]  # fmt: skip
+    asks = QuerySpec(
+        answerable=False,
+        clarify=Clarification(
+            kind="choice",
+            term="서비스",
+            question="어느 서비스?",
+            options=[Option(label=t.id, refers=[TermRef(table=t.id)]) for t in known.tables],
+        ),
+    )
+    probed = []
+    assert resolved_by_value(known, "단말 수", asks, lambda *a: probed.append(a) or True) is None
+    assert probed == []
+    regions = licences(["customerId-0001"], ["customerId-0003"])
+    regions.terms = [default_customer(regions)]
+    by_region = QuerySpec(
+        answerable=False,
+        clarify=Clarification(
+            kind="choice",
+            term="지역",
+            question="어느 지역?",
+            options=[Option(label=t.id, refers=[TermRef(table=t.id)]) for t in regions.tables],
+        ),
+    )
+    assert resolved_by_value(regions, "라이선스 수", by_region, None) is not None

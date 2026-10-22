@@ -8,6 +8,7 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
 from hypothesis import settings
 
 import core.query.plan as plan
@@ -39,3 +40,14 @@ def pytest_collection_modifyitems(items):
     # executing SQL. Mutations try those first; every other test remains selected.
     if os.environ.get("MUTANT_UNDER_TEST"):
         items.sort(key=lambda item: item.path.name != "test_plan_approval.py")
+
+
+@pytest.fixture(autouse=True)
+def _probes_measured_anew():
+    """A value probe's answers kept across questions (value_probe, by project, version and
+    value) never carry from one test's knowledge to another's."""
+    from core.query.value_probe import forget_measured
+
+    forget_measured()
+    yield
+    forget_measured()
