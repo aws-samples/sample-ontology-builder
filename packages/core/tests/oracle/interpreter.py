@@ -659,10 +659,14 @@ def _like(pattern: str) -> re.Pattern:
 
 
 def _day_holds(op: str, col: ColumnKnowledge, value: Any, literal: Any) -> bool | None:
-    """§2.3: days (YYYY-MM-DD) on a time-of-day column are whole days: the row's day is
-    compared with them (`<= d` holds all of day d, `= d` every instant of it). None: not
-    such a condition."""
-    if not col.type.lower().startswith(("timestamp", "datetime")):
+    """§2.3: days (YYYY-MM-DD) on a time-of-day column, or a text time column, are whole
+    days: the row's day is compared with them (`<= d` holds all of day d, `= d` every
+    instant of it). None: not such a condition."""
+    instants = col.type.lower().startswith(("timestamp", "datetime"))
+    # A text time column (N review fix 1): each row's day as its text writes it, ISO or
+    # compact, with a time of day or without; a value of no day form, as text.
+    text_time = not instants and col.type.lower().startswith(("string", "varchar", "char"))
+    if not instants and not (text_time and col.role == "time"):
         return None
     if op not in ("=", "in", "between", "<", "<=", ">", ">="):
         return None
@@ -674,7 +678,7 @@ def _day_holds(op: str, col: ColumnKnowledge, value: Any, literal: Any) -> bool 
         return False
     d = day(value)
     if d is None:
-        return False
+        return None if text_time else False
     if op in ("=", "in"):
         return d in days
     if op == "between":
@@ -2369,7 +2373,8 @@ def _read_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
             continue
         code = "sense.snapshot_state" if own == "day_state" else "sense.event_period"
         raise Undefined(code, f"{m.label}: {asked}")
-    if not read:
+    if not read and asked != "day_state":
+        # A day's state of figures of no time is their current rows (N review fix 3).
         raise Undefined("sense.no_time", asked)
 
 

@@ -61,6 +61,7 @@ export default {
     sense_missing: '{{metric}}: {{sense}}の基準で数えた指標がありません（{{have}}の基準のみ）。',
   },
   sense: {
+    current_rows: '{{measure}}：日付で分かれない表なので、今ある行で数えました。',
     no_time: '{{measure}}には期間を読む時間がありません。',
     own_date: '{{measure}}：{{column}}が期間内の行を数えました。',
     event_period:
