@@ -72,7 +72,13 @@ from core.analysis.link_relationships import (
     unconfirm_role_references,
     witnesses,
 )
-from core.analysis.link_sketches import Lookups, drop_widespread, fill_sketches, look_up_thin
+from core.analysis.link_sketches import (
+    Lookups,
+    drop_widespread,
+    fill_sketches,
+    look_up_roles,
+    look_up_thin,
+)
 from core.analysis.link_struct_keys import counted_candidates, counted_keys, struct_candidates
 from core.analysis.profile import TableProfile, dominant_shape
 from core.query.join_contract import JoinVerification, comparison_supported, signature
@@ -178,6 +184,15 @@ def discover(
     scopes = {c.name.lower() for d in dictionary_tables(profiles) for c in d.columns}
     fixed = fixed_values(profiles, reading("fixed") if measure else None, filters, scopes, errors)
     keyed, partial = find_candidates(columns, looked_up)
+    if measure:
+        # A key named in a second role (origin beside dest): looked up from the candidates.
+        roles, missed = look_up_roles(columns, keyed, looked_up, filters, reading("lookup"))
+        errors += missed
+        # Candidates again only where a role was found (a lookup finding none adds none).
+        if any(shared for shared, _ in roles.values()):
+            looked_up = {**looked_up, **roles}
+            keyed, partial = find_candidates(columns, looked_up)
+    lap("roles", looked_up=len(looked_up))
     reference = {f"{p.database}.{p.table}" for p in profiles if is_reference(p)}
     own = row_numbers(columns)
     # The tables of an array's elements, each holding its parent's key: where a source's
