@@ -41,6 +41,20 @@ export default {
     verifyTooMany:
       '한 번에 확인할 수 있는 지표는 {{most}}개입니다({{edited}}개). 나눠서 적용해 주세요.',
   },
+  agentError: {
+    failed: '에이전트 실행을 완료하지 못했습니다.',
+    timeLimit: '실행 시간 한도에 도달했습니다.',
+    contextLimit: '이번 질문의 문맥 한도에 도달했습니다.',
+    modelCallLimit: '모델 호출 한도에 도달했습니다.',
+    toolCallLimit: '도구 호출 한도에 도달했습니다.',
+    questionLimit: '이번 턴의 데이터 질문 한도에 도달했습니다.',
+    responseLimit: '모델의 응답 길이 한도에 도달했습니다.',
+    scopeChanged: '데이터 접근 범위가 바뀌어 답변을 중단했습니다.',
+    knowledgeChanged: '지식 버전이 바뀌었습니다. 새 질문에서 다시 확인해 주세요.',
+    clarificationScopeChanged: '되묻기의 데이터 접근 범위가 바뀌었습니다.',
+    choiceMissing: '이어갈 선택지를 찾을 수 없습니다.',
+    evidenceMissing: '답변 구간의 근거를 확인하지 못했습니다.',
+  },
   job: {
     deadlinePassed: '제한 시간 안에 끝나지 않아 중단된 것으로 봅니다. 다시 시도해 주세요.',
     startFailed: '시작하지 못했습니다. 잠시 뒤 다시 시도해 주세요.',

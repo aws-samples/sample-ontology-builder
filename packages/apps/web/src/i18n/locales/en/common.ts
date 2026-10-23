@@ -42,6 +42,20 @@ export default {
     verifyTooMany:
       'One apply checks at most {{most}} metrics ({{edited}} here). Apply them in parts.',
   },
+  agentError: {
+    failed: 'The agent could not complete its run.',
+    timeLimit: 'The execution time limit was reached.',
+    contextLimit: 'The context limit for this question was reached.',
+    modelCallLimit: 'The model call limit was reached.',
+    toolCallLimit: 'The tool call limit was reached.',
+    questionLimit: 'The data question limit for this turn was reached.',
+    responseLimit: 'The model response length limit was reached.',
+    scopeChanged: 'The answer was stopped because the data access scope changed.',
+    knowledgeChanged: 'The knowledge version changed. Please ask a new question to check again.',
+    clarificationScopeChanged: 'The data access scope for the clarification changed.',
+    choiceMissing: 'The choice needed to continue could not be found.',
+    evidenceMissing: 'The evidence for part of the answer could not be verified.',
+  },
   job: {
     deadlinePassed:
       'It did not finish within its time limit and is taken as stopped. Please try again.',
