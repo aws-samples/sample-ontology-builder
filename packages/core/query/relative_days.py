@@ -453,6 +453,10 @@ def resolved(
     if r is None:
         return spec, []
     start, end = relative_days(r, clock_from(r, clock_of(r, snapshot, spec, today), question))
+    held = _in_data_year(snapshot, spec, r, start)
+    if held is not None:
+        start, end, year_said = held
+        recent = [*recent, year_said]
     said = [*recent, note("period.relative", asked=_asked(r), start=str(start), end=str(end))]
     if covered := coverage(start, end, data_clock(snapshot, spec, today)):
         # A requested period past the data's newest day: the part it holds (the one cover
@@ -460,6 +464,83 @@ def resolved(
         said.append(note(covered[0], **covered[1]))
     period = Period(start=start, end=end, column=r.column)
     return spec.model_copy(update={"period": period, "period_relative": None}), said
+
+
+def data_span(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[date | None, date] | None:
+    """The first and newest days the spec's measured tables hold (the first unknown:
+    None), measured; None when no newest day is known."""
+    from core.knowledge.days import earliest_day
+
+    metrics = {m.id: m for m in snapshot.metrics}
+    tables = {t.id: t for t in snapshot.tables}
+    firsts: list[date] = []
+    newests: list[date] = []
+    for m in spec.measures:
+        table = tables.get(metrics[m.metric].table if m.metric in metrics else m.table or "")
+        if table is None:
+            continue
+        if (newest := newest_day(table)) is not None:
+            newests.append(newest)
+            if (first := earliest_day(table)) is not None:
+                firsts.append(first)
+    if not newests:
+        return None
+    return (min(firsts) if len(firsts) == len(newests) else None), max(newests)
+
+
+def _named_in(r: RelativePeriod, year: int) -> tuple[date, date] | None:
+    """The named period (a month, a day, a range of days said without a year) in `year`;
+    None when that year has no such day (29 February)."""
+    from core.query.plan.periods import month_end
+
+    try:
+        if r.relative == "named" and r.day is None and r.month:
+            start = date(year, r.month, 1)
+            return start, month_end(start)
+        if r.relative == "named" and r.month and r.day:
+            day = date(year, r.month, r.day)
+            return day, day
+        if r.relative == "named_range" and r.month and r.day and r.to_month and r.to_day:
+            first, last = (r.month, r.day), (r.to_month, r.to_day)
+            return date(year, *first), date(year + (last < first), *last)
+    except ValueError:
+        return None
+    return None
+
+
+def _in_data_year(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, r: RelativePeriod, start: date
+) -> tuple[date, date, Note] | None:
+    """A month, a day or a range of days said without a year, read in a year the data
+    holds when the calendar's year (the latest begun by today) lies outside the data's
+    years altogether (nycflights13, 2026-10-28: "7월 평균 도착 지연" read as July 2026
+    over data of 2013 alone, not answerable). The latest year whose named days the data
+    holds is read and said (period.data_year, the other years the data holds them in
+    named too); None when the calendar's year is a year of the data, the data's span is
+    not measured, or no year of it holds the days (the coverage note says so then)."""
+    if r.relative not in ("named", "named_range") or r.from_day is not None:
+        return None
+    span = data_span(snapshot, spec)
+    if span is None:
+        return None
+    first, newest = span
+    if (first or newest).year <= start.year <= newest.year:
+        return None
+    years = []
+    for year in range(newest.year, (first or newest).year - 1, -1):
+        found = _named_in(r, year)
+        if found is not None and found[0] <= newest and (first is None or found[1] >= first):
+            years.append((year, found))
+    if not years:
+        return None
+    (year, (begin, end)), others = years[0], [str(y) for y, _ in years[1:]]
+    said = note(
+        "period.data_year_others" if others else "period.data_year",
+        asked=_asked(r),
+        year=str(year),
+        **({"others": ", ".join(others)} if others else {}),
+    )
+    return begin, end, said
 
 
 def as_written(spec: QuerySpec, written: QuerySpec) -> QuerySpec:

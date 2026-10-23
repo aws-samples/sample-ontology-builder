@@ -420,6 +420,11 @@ KO = {
     "filter.matched_picked": "'{pattern}'는 고른 값으로 셌습니다: {values}.",
     "period.recent_default": "기간 길이 없이 '최근'이라고 해서 최근 {days}일로 읽었습니다.",
     "period.relative": "{asked}({start}~{end}) 기준입니다.",
+    "period.data_year": "연도 없이 말한 {asked}은(는) 데이터가 있는 {year}년으로 읽었습니다.",
+    "period.data_year_others": (
+        "연도 없이 말한 {asked}은(는) 데이터가 있는 가장 최근 해인 {year}년으로 읽었습니다. "
+        "{others}년 데이터도 있습니다."
+    ),
     "period.unstated": (
         "질문의 기간을 질문이 말한 날짜로 읽지 못했습니다. 연도를 넣은 날짜(2026년 7월)나 "
         "지난달·최근 7일처럼 다시 물어 주세요."
