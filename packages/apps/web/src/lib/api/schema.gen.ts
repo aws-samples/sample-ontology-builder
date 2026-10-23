@@ -9435,6 +9435,12 @@ export interface components {
              * @default []
              */
             assumed_terms: components["schemas"]["AssumedTerm"][];
+            /**
+             * Asked As
+             * @description 질문이 누가 묻는지·누구로서 묻는지 말한 말(계정·역할·관점), 질문 그대로. 행에 조건을 걸지 않는다. 없으면 비움
+             * @default
+             */
+            asked_as: string;
             /** @description 모르는 말이 있어 되물어야 할 때. 이때 answerable=false */
             clarify?: components["schemas"]["Clarification"] | null;
             /**

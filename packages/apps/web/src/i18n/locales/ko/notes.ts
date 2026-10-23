@@ -279,6 +279,8 @@ export default {
       "기본 필터로 정해 둔 '{{term}}'({{column}}: {{values}})을(를) 이 질문의 수치마다 걸 수 없어, 걸지 않은 채로는 답하지 않았습니다.",
     default_filter_uncovered:
       "기본 필터로 정해 둔 '{{term}}'({{values}})이(가) {{tables}}에는 정해져 있지 않아, 그 표의 행은 이 필터 없이 셌습니다. 그 표에도 걸려면 '{{term}}'에 그 컬럼을 더해 주세요.",
+    default_filter_picked_all:
+      "'{{asked_as}}' 기준으로 고른 대로 기본 필터 '{{term}}'({{values}})을(를) 걸지 않고 전체를 셌습니다.",
     default_filter_lifted:
       "질문이 {{column}}의 다른 값이나 전체, 또는 그 값별로 나눠 묻는 것으로 보고, 기본 필터로 정해 둔 '{{term}}'({{values}})을(를) 걸지 않았습니다.",
   },

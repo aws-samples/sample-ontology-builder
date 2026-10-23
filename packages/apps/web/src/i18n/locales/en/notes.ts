@@ -276,6 +276,8 @@ export default {
       "The default filter '{{term}}' ({{column}}: {{values}}) could not be applied to every figure of this question, so it was not answered without it.",
     default_filter_uncovered:
       "The default filter '{{term}}' ({{values}}) is not set on {{tables}}, so that table's rows were counted without it. Add its column to '{{term}}' to apply it there too.",
+    default_filter_picked_all:
+      "As picked for '{{asked_as}}', the default filter '{{term}}' ({{values}}) was not applied: every row was counted.",
     default_filter_lifted:
       "The question was read as asking for another {{column}}, all of them, or a breakdown by it, so the default filter '{{term}}' ({{values}}) was not applied.",
   },

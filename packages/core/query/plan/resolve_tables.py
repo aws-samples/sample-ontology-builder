@@ -65,6 +65,8 @@ ANSWER_FIELDS = frozenset(
         "assumed_terms",
         "clarify",
         "defaulted",
+        # Who the question says asks (query/scope_choice.py): no condition of its rows.
+        "asked_as",
     }
 )
 

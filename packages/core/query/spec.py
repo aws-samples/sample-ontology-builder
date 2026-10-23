@@ -589,6 +589,11 @@ class QuerySpec(BaseModel):
         description="terms에 없는 말을 스스로 판단해 카탈로그에 이었을 때 그 판단들"
         "(사용자가 확인하면 지식이 된다)",
     )
+    asked_as: str = Field(
+        default="",
+        description="질문이 누가 묻는지·누구로서 묻는지 말한 말(계정·역할·관점), 질문 그대로. "
+        "행에 조건을 걸지 않는다. 없으면 비움",
+    )
     clarify: Clarification | None = Field(
         default=None, description="모르는 말이 있어 되물어야 할 때. 이때 answerable=false"
     )

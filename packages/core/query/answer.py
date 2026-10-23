@@ -715,12 +715,34 @@ def _spec_path(
         picked_said = [*picked_said, *fragment_said]
         undefaulted, spec = spec, with_default_filters(snapshot, spec, question)
         result.spec = spec
+        # A question saying who asks, of a default filter that would decide whose rows: the
+        # conversation's pick, else asked back (scope_choice; user ruling 2026-10-23).
+        from core.query.scope_choice import every_reading, picked, picked_all_notes, scope_choice
+
+        every: list[Note] = []
+        if picked(snapshot, spec) == "all":
+            # Only the asker's scope lifted: every other default kept (b94768e6c review).
+            every = picked_all_notes(snapshot, spec)
+            spec = every_reading(snapshot, spec, undefaulted, question)
+            result.spec = spec
+        elif (
+            scope := scope_choice(
+                snapshot,
+                spec,
+                undefaulted,
+                [question, person_words() or ""],
+                rows_of,
+                question,
+            )
+        ) is not None:
+            return _asked_back(result, snapshot, scope)
         # One the question (or the spec's breakdown) lifted is said, never silent.
         scoped: list[Note] = [
             *service_said,
             *lifted_notes(snapshot, undefaulted, question),
+            *every,
             # A table read that the asker's default does not reach: said (Q review No 47).
-            *uncovered_notes(snapshot, spec, question),
+            *([] if every else uncovered_notes(snapshot, spec, question)),
         ]
         with span("spec.validate", correction=bool(failed)):
             made = _compiled(snapshot, spec, question, today, sense_read=reading.read)

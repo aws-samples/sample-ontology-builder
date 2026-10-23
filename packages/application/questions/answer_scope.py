@@ -244,6 +244,8 @@ SAID_SPEC = frozenset(
         "parts",
         # The default filters' terms (their conditions are in `filters`, computed).
         "defaulted",
+        # The question's words saying who asks (query/scope_choice.py), no condition.
+        "asked_as",
     }
 )
 # The question's own record (who asked it, when, how its run went: the path and step
@@ -525,6 +527,7 @@ SAID_NOTES = frozenset(
         "scope.default_filter_unapplied",
         "scope.default_filter_unreached",
         "scope.default_filter_uncovered",
+        "scope.default_filter_picked_all",
         "scope.default_filter_lifted",
         "metric.read_as",  # the senses of namesake metrics it did not count
         "measure.namesake_period",  # a namesake metric it did not count
