@@ -391,7 +391,11 @@ def spec_columns(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, set[
                         found.setdefault(table, set()).add(value[key])
             metric = metrics.get(value.get("metric") or "")
             if metric is not None:
-                visit(metric.model_dump(mode="json"))
+                # Its live definition only: never a pending proposal's (2026-10-23 review
+                # R, No 31: a proposed count_distinct id read as a column of the figure).
+                found.setdefault(metric.table, set()).update(
+                    c for c in (metric.target_column, metric.time_column) if c
+                )
             for child in value.values():
                 visit(child)
         elif isinstance(value, list):
@@ -399,6 +403,34 @@ def spec_columns(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, set[
                 visit(child)
 
     visit(spec.model_dump(mode="json"))
+    return found
+
+
+def _carried(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, set[str]]:
+    """The columns another service's table must hold to answer as the spec reads its own:
+    spec_columns less the keys its figures count (counted_keys)."""
+    keys = counted_keys(snapshot, spec)
+    return {t: cs - keys.get(t, set()) for t, cs in spec_columns(snapshot, spec).items()}
+
+
+def counted_keys(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, set[str]]:
+    """Table -> the identifiers the spec's figures count the distinct values of on it: each
+    service's own rows are counted by its own key, never a column another must carry."""
+    found: dict[str, set[str]] = {}
+    metrics = {m.id: m for m in snapshot.metrics}
+    for measure in spec.measures:
+        m = metrics.get(measure.metric or "")
+        table, column, aggregation = (
+            (m.table, m.target_column, m.aggregation)
+            if m is not None
+            else (measure.table, measure.column, measure.aggregation)
+        )
+        if aggregation != "count_distinct" or not table or not column:
+            continue
+        held = next((t for t in snapshot.tables if t.id == table), None)
+        role = next((c.role for c in held.columns if c.name == column), None) if held else None
+        if role == "identifier" or (held is not None and column in held.key_columns):
+            found.setdefault(table, set()).add(column)
     return found
 
 
@@ -937,7 +969,7 @@ def service_choice(
         chosen,
         person,
         concept,
-        spec_columns(snapshot, spec),
+        _carried(snapshot, spec),
         figure_columns(snapshot, spec),
         by_service(snapshot, spec),
     )

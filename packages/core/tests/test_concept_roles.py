@@ -434,3 +434,37 @@ def test_a_family_choice_after_the_spec_said_it_cannot_compute_the_shape_is_not_
     )
     # The member is all it read (the figure's own table): which one is the question.
     assert _shape_refused(given, unpicked, asked, {"dw.roles_a"}) is None
+
+
+def test_a_metrics_pending_proposal_and_its_own_count_key_are_no_column_others_must_hold():
+    """Review R No 31: a proposal to count distinct Alpha's own key, read as a column every
+    service must carry, left only Alpha: answered from it, 0 rows."""
+    live = MetricKnowledge(
+        id="dw.alpha_log.errors", name="errors", label="오류 건수", table="dw.alpha_log",
+        aggregation="count", target_column=None, time_column="created",
+    )  # fmt: skip
+    proposal = live.model_copy(update={"aggregation": "count_distinct", "target_column": "a_key"})
+
+    def keyed(*metrics):
+        known = knowing(metrics=list(metrics))
+        own = column("a_key", role="identifier", label="알파 고유 키")
+        return known.model_copy(
+            update={
+                "tables": [
+                    t.model_copy(update={"columns": [*t.columns, own]})
+                    if t.id == "dw.alpha_log"
+                    else t
+                    for t in known.tables
+                ]
+            }
+        )
+
+    spec = top_codes().model_copy(update={"measures": [Measure(metric=live.id, label="오류 건수")]})
+    for snapshot in (
+        keyed(live.model_copy(update={"proposed": proposal})),
+        # The live definition counting Alpha's own key: each service counts by its own.
+        keyed(proposal),
+    ):
+        asked = service_choice(snapshot, spec, "9월 오류 코드 상위 5개")[1]
+        assert asked is not None
+        assert [o.label for o in asked.options] == ["Alpha", "Bravo", "Charlie"]
