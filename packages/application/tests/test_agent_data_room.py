@@ -267,3 +267,26 @@ def test_the_documents_leave_room_for_the_coverage_repair_too():
     asyncio.run(loop2._run(turn2))
     # Told one response earlier when a repair may need one.
     assert model.told.index("documents_spent") == plain.told.index("documents_spent") - 1
+
+
+def test_a_split_shows_its_answered_parts_with_the_part_that_asks():
+    """R review No 16: one part answered (KME, Greece 9,034), the other asked which
+    metric; the turn showed only the ask and dropped the answered part."""
+
+    class AsksOnce:
+        async def complete(self, model_id, messages, tools, output_tokens, *, forced=None):
+            return ModelReply(content=[tool_use("ask", "data", {"question": "q"})])
+
+    loop, turn = reader_turn(AsksOnce())
+    answered = {"status": "answered", "message": "", "columns": ["국가", "n"],
+                "rows": [["Greece", "9034"]]}  # fmt: skip
+    which = "'등록 단말 수'은(는) 어느 지표로 볼까요?"
+    asking = {"status": "needs_clarification", "message": "", "clarification": {"question": which}}
+
+    async def execute(turn, call):
+        return {"status": "split", "message": "", "part_results": [answered, asking]}
+
+    loop.tools.execute = execute
+    asyncio.run(loop._run(turn))
+    assert turn.status == "completed", turn.error
+    assert turn.text == "- 국가: Greece, n: 9034\n\n'등록 단말 수'은(는) 어느 지표로 볼까요?"

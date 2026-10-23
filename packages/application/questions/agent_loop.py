@@ -14,6 +14,7 @@ from application.questions.agent_context import (
     COMPACT_AT,
     COMPACT_TO,
     MIN_ROOM,
+    answered_text,
     compact,
     gathered,
     model_result,
@@ -1145,10 +1146,18 @@ class AgentLoop:
                 if asked is not None:
                     # The engine's choice card is the person's to answer, as the engine
                     # asked it: the model is not shown it to answer or paraphrase.
+                    # A split's parts answered beside the one asking are shown with
+                    # its ask, never dropped (R review No 16).
+                    answered = [
+                        text
+                        for part in result.get("part_results") or []
+                        if isinstance(part, dict) and (text := answered_text(part))
+                    ]
                     result = {
                         "status": "needs_clarification",
                         "question_id": result.get("question_id"),
                         "clarification": asked,
+                        **({"answered_parts": answered} if answered else {}),
                     }
                 call.result = model_result(result, self._room(turn, results))
                 call.status = (
@@ -1162,7 +1171,8 @@ class AgentLoop:
                     turn.question_ids.append(call.question_id)
                 await self.checkpoint(turn)
             if call.result and call.result.get("status") == "needs_clarification":
-                turn.text = str((call.result.get("clarification") or {}).get("question", ""))
+                asking = str((call.result.get("clarification") or {}).get("question", ""))
+                turn.text = "\n\n".join([*call.result.get("answered_parts", []), asking])
                 return False
             if call.result and call.result.get("status") == "cancelled":
                 raise StopTurn()

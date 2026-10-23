@@ -197,3 +197,18 @@ def test_metrics_apart_by_their_service_alone_are_asked_as_a_service_without_the
         }
     )
     assert metric_choice(lone, by_country, "국가별 등록 단말 수") == (by_country, None)
+
+
+def test_a_question_naming_a_member_s_condition_tells_it_apart():
+    """R review No 16: a part saying the column and value of one member's condition
+    ("단말 상태(state)" and its value) was still asked which "등록 단말 수" it meant."""
+    from core.query.metric_choice import metric_choice
+
+    known = collided(ON, ALL)
+    for question in ("state가 on인 등록 기기 몇 대야?", "등록 기기 중 state on 몇 대야?"):
+        assert metric_asked(known, question) is None, question
+        spec = QuerySpec(answerable=True, measures=[Measure(metric=ON.id, label="등록 기기")])
+        assert metric_choice(known, spec, question)[1] is None, question
+    # The column alone, or the value alone, tells nothing apart.
+    assert metric_asked(known, "state별 등록 기기 몇 대야?") is not None
+    assert metric_asked(known, "on 등록 기기 몇 대야?") is not None
