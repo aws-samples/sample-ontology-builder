@@ -632,6 +632,9 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             m = n.measure
             for text in m.caveats:
                 said.add(n, note("metric.caveat", metric=m.label, text=text))
+            if m.divided_by is not None and m.divided_by.defined_on:
+                named = ", ".join(c.label or c.name for c in m.divided_by.defined_on)
+                said.add(n, note("ratio.defined_rows", measure=m.label, columns=named))
             for p in n.own:
                 _null_kept(said, n, p)
             if n.empty.past_data is not None:

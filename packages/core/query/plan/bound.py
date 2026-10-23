@@ -187,6 +187,9 @@ class TimedMeasure:
     caveats: tuple[str, ...] = ()
     # A ratio's denominator, read on the same rows' table.
     divided_by: BoundMeasure | None = None
+    # A denominator's: the measures a numerator's comparison reads, counted only where they
+    # hold a value (resolve_fields._defined_rows; said: ratio.defined_rows).
+    defined_on: tuple[BoundColumn, ...] = ()
     # Its place among the spec's measures (derived figures take the others).
     index: int = 0
     # The spec's fields read for it before planning (time_sense, by settle.by_sense):
@@ -223,6 +226,7 @@ class TimelessMeasure:
     own_date: BoundColumn | None = None
     caveats: tuple[str, ...] = ()
     divided_by: BoundMeasure | None = None
+    defined_on: tuple[BoundColumn, ...] = ()
     index: int = 0
     read_with: tuple[SpecPath, ...] = ()
     name: str = ""

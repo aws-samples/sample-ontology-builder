@@ -64,6 +64,10 @@ export default {
     lookback_only_more:
       '{{names}} 등 {{n}}개 그룹은 질문 기간에 행이 없어 뺐습니다. 기간을 {{start}}부터로 잡으면 보입니다.',
   },
+  ratio: {
+    defined_rows:
+      '{{measure}}: 분모는 {{columns}} 값이 있는 행만 셌습니다(값이 없는 행은 비교할 수 없어 분자에도 들지 않습니다).',
+  },
   metric: {
     caveat: '{{metric}}: {{text}}',
     read_as: '{{metric}}: {{sense}} 기준으로 셌습니다. {{others}} 기준 지표도 있습니다.',
