@@ -206,7 +206,7 @@ test('one user message owns its progress, streamed words and data results', asyn
     await expect(thread.getByText('관련 지표 찾기', { exact: true })).toBeVisible();
     await expect(thread.getByText('데이터 조회', { exact: true })).toBeVisible();
     await expect(thread.locator('.qa-question')).toHaveText([c.root.question]);
-    await expect(thread.locator('.agent-results .answer-figure strong')).toHaveText('12');
+    await expect(thread.locator('.agent-results')).toHaveCount(0);
     await page.screenshot({
       path: info.outputPath('progress-desktop.png'),
       animations: 'disabled',
@@ -217,9 +217,14 @@ test('one user message owns its progress, streamed words and data results', asyn
     await expect(thread.locator('.agent-response')).toHaveAttribute('aria-busy', 'true');
     await c.progress({ draft: '확인한 **사업 AU는 12명**입니다.' });
     await expect(thread.locator('.agent-response strong')).toHaveText('사업 AU는 12명');
+    await expect(thread.locator('.agent-results')).toHaveCount(0);
     await c.finish();
     await expect(thread.locator('.agent-response')).toHaveCount(0);
     await expect(thread.locator('.answer-chat-text strong')).toHaveText('사업 AU는 12명');
+    await expect(thread.locator('.agent-results .answer-figure strong')).toHaveText('12');
+    const response = await thread.locator('.answer-chat-text').boundingBox();
+    const results = await thread.locator('.agent-results').boundingBox();
+    expect(results!.y).toBeGreaterThan(response!.y + response!.height);
     await expect(thread.locator('.qa-question')).toHaveText([c.root.question]);
     expect(c.posts()).toBe(1);
 
