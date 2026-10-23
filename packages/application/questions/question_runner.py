@@ -34,7 +34,7 @@ from application.questions.conversation_state import (
     history_of,
     with_document_terms,
 )
-from application.questions.evidence import Evidence, partial_note
+from application.questions.evidence import EarlyEvidence, Evidence, partial_note
 from application.questions.execution_trace import keep as keep_trace
 from application.questions.local_time import LOCAL_ZONE
 from application.questions.newest_data import NewestData, _with_newest, _with_unmeasured
@@ -83,6 +83,7 @@ from core.query.execution_trace import Trace, fingerprint, span, tracing
 from core.query.firewall import EVERYTHING, DataScope, visible
 from core.query.path import Fallthrough, Path, PathAnswer, PathRun, StatedPeriod
 from core.query.service_choice import asked_by_person
+from core.query.spec_running import hearing_specs
 from core.response_language import ResponseLanguageClient
 from core.source_context.project import runtime_view
 from core.sources import scope_policy
@@ -655,11 +656,20 @@ class QuestionRunner(TermLearning, NewestData):
             if policy().flow and isinstance(snapshot, KnowledgeSnapshot)
             else None
         )
+        # The documents' evidence is for an answer read on the whole knowledge: begun as
+        # each spec runs, read once the answer is done.
+        whole = scope == EVERYTHING
+        early = (
+            EarlyEvidence(self.evidence, question.project_id, snapshot)
+            if self.evidence and whole
+            else None
+        )
         with (
             reusing(reuse),
             selected_scope(question.question, chosen),
             asked_by_person(question.person_words),
             ontop_turn(question.project_id, logical_task),
+            hearing_specs(early.begin if early is not None else None),
         ):
             result = self.ask(
                 question.project_id,
@@ -704,11 +714,12 @@ class QuestionRunner(TermLearning, NewestData):
         # The question as the spec read it (its words, the instances it picked), whichever
         # path wrote the SQL: what the documents say is most wanted where the paths differ.
         # Documents describe every table: a member kept to part of the data is not shown them.
-        whole = scope == EVERYTHING
-        if self.evidence and whole and result.status == "answered" and result.spec is not None:
-            evidence_read = self.evidence(question.project_id, snapshot, result.spec)
+        if early is not None and result.status == "answered" and result.spec is not None:
+            evidence_read = early.read(result.spec)
             result.evidence = evidence_read.found
             result.notes += partial_note(evidence_read)
+        elif early is not None:
+            early.close()
         return {
             "status": result.status,
             "answer": result,

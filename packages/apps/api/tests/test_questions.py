@@ -1180,6 +1180,46 @@ def test_an_answer_carries_what_the_documents_say_and_stands_without_it(
     assert partial in [n["code"] for n in kept["answer"]["notes"]]
 
 
+def test_the_documents_evidence_is_read_beside_the_answers_query(
+    app, client, project_id, as_user, model, source_queries, monkeypatch
+):
+    # Begun as the spec's SQL starts to run, not once the answer is done (2026-10-23 eval
+    # S review: 5-30 s after each answered question, in series).
+    import threading
+
+    from application.questions.evidence import with_evidence
+    from core.documents.evidence import EvidenceRead
+
+    connected(client, project_id, as_user)
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
+    begun = threading.Event()
+    beside: list[bool] = []
+
+    def read(project, snapshot, spec):
+        begun.set()
+        return EvidenceRead()
+
+    counted = type(source_queries).__call__
+
+    def waiting(self, source, consume, max_scanned_bytes=None, *, stop=None):
+        query = counted(self, source, consume, max_scanned_bytes, stop=stop)
+
+        def run(sql):
+            if "count(" in sql.lower():
+                beside.append(begun.wait(timeout=5))
+            return query(sql)
+
+        return run
+
+    monkeypatch.setattr(type(source_queries), "__call__", waiting)
+    app.state.question_starter._runner.evidence = with_evidence(read)
+
+    found = ask(client, project_id, as_user("alice")).json()
+
+    assert found["status"] == "answered"
+    assert beside and all(beside)
+
+
 def test_a_scope_is_set_in_the_knowledge_s_names_or_refused(
     app, client, project_id, as_user, scoped
 ):
