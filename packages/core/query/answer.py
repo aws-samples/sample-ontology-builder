@@ -892,7 +892,10 @@ def _spec_path(
         from core.query.matched_values import match_check
 
         seen: list[tuple[str, list[str]]] = []
-        matched, asking = match_check(spec, rows_of, seen)
+        # The values are read again before any question back: asked only when the
+        # reading of them still holds the term inside longer words (2026-10-23:
+        # '%diabetes%' for "2형 당뇨" asked Prediabetes or not, "2형" never applied).
+        matched, asking = match_check(spec, rows_of, seen, ask=values_read)
         from core.query.matched_values import sent_back
 
         if asking is None and not values_read and (values := sent_back(seen)):

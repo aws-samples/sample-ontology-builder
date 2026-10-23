@@ -446,3 +446,44 @@ def test_the_like_field_tells_the_writer_to_write_whole_words():
 
     said = C.model_fields["value"].description or ""
     assert "대소문자를 가리지 않고" in said and "낱말마다 조건" in said
+
+
+def test_the_values_are_read_again_before_any_question_back():
+    """Live 2026-10-23: '%diabetes%' written for "2형 당뇨" (the catalog listing no
+    descriptions) asked whether to count Prediabetes, "2형" never applied. The values are
+    read again first, said as the column's measured values; the exact type-2 reading is
+    answered and nothing is asked."""
+    known, _ = _gendered()
+    rows = {
+        "dw.conditions": [
+            ("p1", "Diabetes mellitus type 2 (disorder)"),
+            ("p2", "Diabetes mellitus type 2 (disorder)"),
+            ("p3", "Neuropathy due to type 2 diabetes mellitus (disorder)"),
+            ("p4", "Diabetes mellitus type 1 (disorder)"),
+            ("p5", "Prediabetes (finding)"),
+            ("p6", "Prediabetes (finding)"),
+        ],
+        "dw.patients": [("p1", "F"), ("p2", "M"), ("p3", "F"), ("p4", "M"), ("p5", "F"),
+                        ("p6", "M")],
+    }  # fmt: skip
+    db = loaded(known, rows)
+    whole = Condition(table="dw.conditions", column="description", op="like", value="%diabetes%")
+    exact = Condition(
+        table="dw.conditions", column="description", op="in",
+        value=["Diabetes mellitus type 2 (disorder)",
+               "Neuropathy due to type 2 diabetes mellitus (disorder)"],
+    )  # fmt: skip
+    model = Readings(_by_gender(whole), _by_gender(exact))
+    found = answer(
+        "2형 당뇨 환자의 성별 분포는?", known, client=model, model_id="m",
+        run_sql=lambda _t, sql, *c: QueryResult(
+            ["d0", "m0"], [[None if v is None else str(v) for v in r] for r in _ran(db, sql)], 0
+        ),
+        today=date(2026, 10, 23),
+    )  # fmt: skip
+    assert len(model.calls) == 2
+    sent = str(model.calls[1]["messages"])
+    assert "측정한 값" in sent and "Prediabetes (finding)" in sent
+    assert "Diabetes mellitus type 1 (disorder)" in sent
+    assert found.status == "answered" and found.clarification is None
+    assert sorted(found.rows) == [["F", "2"], ["M", "1"]]
