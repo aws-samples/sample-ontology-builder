@@ -165,3 +165,105 @@ def test_a_turn_wrapped_up_before_its_data_question_is_told_it_may_still_ask():
     assert "Red의 라이선스" in json.dumps(turn.messages, ensure_ascii=False)
     # Once the data was asked, the wrap-up is the plain one.
     assert "wrap_up" in model.told[2:] or "forced" in model.told[2:]
+
+
+class OneBatch:
+    """Three document calls and an ask in one response (`ask_last`: the ask after them),
+    then a compose."""
+
+    def __init__(self, ask_last=True):
+        self.ask_last, self.calls = ask_last, 0
+
+    async def complete(self, model_id, messages, tools, output_tokens, *, forced=None):
+        self.calls += 1
+        if self.calls == 1:
+            docs = [
+                tool_use("list_document_collections", "collections"),
+                tool_use("list_documents", "documents"),
+                tool_use("search_documents", "search", {"query": "guide"}),
+            ]
+            ask = tool_use("ask", "data", {"question": "q"})
+            return ModelReply(content=[*docs, ask] if self.ask_last else [ask, *docs])
+        return ModelReply(content=[tool_use("compose_answer", f"compose-{self.calls}", {"s": 1})])
+
+
+def test_the_data_question_is_admitted_wherever_the_response_puts_it():
+    """4dbaad930 review F7: three document calls before the ask at a limit of three
+    dropped the ask, and with it the response: the turn failed on its tool limit."""
+    for ask_last in (True, False):
+        loop, turn = reader_turn(
+            OneBatch(ask_last), AgentLimits(context_bytes=160_000, model_calls=5, tool_calls=3)
+        )
+        asyncio.run(loop._run(turn))
+        assert turn.status == "completed", (ask_last, turn.error)
+        assert len(asks(turn)) == 1
+
+
+class ComposesThenSearches:
+    """Asks a split data question (its parts answered, no message: rows only), composes,
+    and after the coverage review's repair request searches on instead of composing."""
+
+    def __init__(self):
+        self.calls = 0
+
+    async def complete(self, model_id, messages, tools, output_tokens, *, forced=None):
+        self.calls += 1
+        if self.calls == 1:
+            return ModelReply(content=[tool_use("ask", "data", {"question": "q"})])
+        if self.calls == 2:
+            return ModelReply(content=[tool_use("compose_answer", "compose-2", {"s": 1})])
+        return ModelReply(content=[tool_use("search_documents", f"s-{self.calls}", {"query": "q"})])
+
+
+def split_rows():
+    part = {"status": "answered", "message": "", "columns": ["type", "n"], "rows": [["A", "3"]]}
+    return {"status": "split", "message": "", "part_results": [part, dict(part)]}
+
+
+def test_a_coverage_repair_that_cannot_land_answers_with_the_composed_answer():
+    """Q review No 7: the data was asked, the first compose was cleared by the coverage
+    repair, the repair's compose did not land within the model calls, and the turn
+    failed "모델 호출 한도" with nothing said."""
+    loop, turn = reader_turn(
+        ComposesThenSearches(), AgentLimits(context_bytes=160_000, model_calls=4, tool_calls=12)
+    )
+    executed = loop.tools.execute
+
+    async def execute(turn, call):
+        if call.name == "ask":
+            return split_rows()
+        return await executed(turn, call)
+
+    async def coverage(turn):
+        return {"state": "partial", "requirements": [{"requested": "좌석 수", "status": "missing"}]}
+
+    loop.tools.execute, loop.review_coverage = execute, coverage
+    asyncio.run(loop._run(turn))
+    assert turn.status == "completed", turn.error
+    assert turn.text.startswith("자료로 정리한 답.")
+    assert "아직 확인하지 못한 요청: 좌석 수" in turn.text
+
+
+def test_a_data_answer_in_rows_alone_is_gathered():
+    from application.questions.agent_context import gathered
+    from application.questions.agent_words import untrusted
+
+    result = {"toolResult": {"toolUseId": "a", "content": [{"text": untrusted(split_rows())}]}}
+    messages = [{"role": "user", "content": [result]}]
+    assert gathered(messages) == ["- type: A, n: 3"]
+
+
+def test_the_documents_leave_room_for_the_coverage_repair_too():
+    model = DocumentReader()
+    loop, turn = reader_turn(model)
+
+    async def coverage(turn):
+        return {"state": "complete", "requirements": []}
+
+    loop.review_coverage = coverage
+    asyncio.run(loop._run(turn))
+    plain = DocumentReader()
+    loop2, turn2 = reader_turn(plain)
+    asyncio.run(loop2._run(turn2))
+    # Told one response earlier when a repair may need one.
+    assert model.told.index("documents_spent") == plain.told.index("documents_spent") - 1

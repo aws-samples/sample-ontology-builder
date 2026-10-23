@@ -467,6 +467,13 @@ class AgentLoop:
                 ]
             else:
                 turn.messages.append({"role": "user", "content": content})
+            # The composed answer stays the fallback: a repair that cannot land (its
+            # model calls spent, a tool error) answers with it and says what is missing
+            # (Q review No 7: the repair cleared it and the turn failed on its limit).
+            turn.composed_fallback = {
+                "text": turn.text,
+                "sections": getattr(turn, "answer_sections", []),
+            }
             turn.text = ""
             await self.checkpoint(turn)
             return False
@@ -773,6 +780,9 @@ class AgentLoop:
                         turn.final_compose = "due"
                         await self.checkpoint(turn)
                         continue
+                    if turn.composed_fallback.get("text"):
+                        await self._answer_gathered(turn, "calls")
+                        break
                     raise TurnLimit("모델의 응답 길이 한도에 도달했습니다.")
                 if not reply.content:
                     raise ValueError("모델이 응답을 반환하지 않았습니다.")
@@ -889,7 +899,9 @@ class AgentLoop:
             return
         if not turn.calls or data_asked(turn):
             return
-        responses = turn.model_calls + reserved(schemas) + 1 + DATA_ROOM
+        # The coverage review's repair needs its response too (Q review No 7).
+        repair = int(self.review_coverage is not None and not turn.coverage_repair_attempted)
+        responses = turn.model_calls + reserved(schemas) + 1 + DATA_ROOM + repair
         calls = spent(turn) + 1 + DATA_ROOM
         if responses < turn.limits.model_calls and calls < turn.limits.tool_calls:
             return
@@ -954,7 +966,6 @@ class AgentLoop:
         limit a call is dropped, not failed; after the host asked it to answer (wrap_up),
         only a final call stands. A response left with no final call or text has to be
         answered from what the turn gathered."""
-        kept: list[dict[str, Any]] = []
         dropped: tuple[str, str] | None = None
         # Why it was asked to answer: its last responses, its last tool call, or its context.
         told = (
@@ -970,10 +981,18 @@ class AgentLoop:
         # model's own call to ask, never dropped for documents read before it.
         unasked = not data_asked(turn)
         evidence = 0
-        for block in content:
+        admitted: set[int] = set()
+        # A data question is admitted first, wherever the response put it: the documents
+        # beside it never take its room (4dbaad930 review F7: three document calls before
+        # an ask at a limit of three dropped the ask, and with it the whole response).
+        order = sorted(
+            range(len(content)), key=lambda i: content[i].get("toolUse", {}).get("name") != "ask"
+        )
+        for index in order:
+            block = content[index]
             name = block.get("toolUse", {}).get("name")
             if name is None:
-                kept.append(block)
+                admitted.add(index)
                 continue
             counts = name != "get_document_evidence" or evidence % EVIDENCE_BATCH == 0
             if (
@@ -997,13 +1016,14 @@ class AgentLoop:
             elif name == "ask" and asks >= turn.limits.asks:
                 dropped = dropped or ("calls", "이번 턴의 데이터 질문 한도에 도달했습니다.")
             else:
-                kept.append(block)
+                admitted.add(index)
                 calls += counts
                 evidence += name == "get_document_evidence"
                 asks += name == "ask"
                 unasked = unasked and name != "ask"
                 continue
             turn.wrap_up = True
+        kept = [block for index, block in enumerate(content) if index in admitted]
         if dropped and not any(
             block.get("toolUse", {}).get("name") in {*FINAL_TOOLS, "ask"} for block in kept
         ):
@@ -1031,7 +1051,17 @@ class AgentLoop:
         failure: str = CONTEXT_FULL,
     ) -> None:
         """The turn's answer when it cannot ask the model again: the data answers it
-        gathered, said as such; with none, the limit it reached fails the turn."""
+        gathered, said as such; with none, the limit it reached fails the turn. An answer
+        composed before a coverage repair that did not land is that answer, its missing
+        parts said (_coverage_ready)."""
+        fallback = turn.composed_fallback
+        if fallback.get("text"):
+            turn.text = str(fallback["text"])
+            turn.answer_sections = list(fallback.get("sections") or [])
+            turn.coverage_repair_attempted = True
+            await self._coverage_ready(turn)
+            said(turn)
+            return
         found = gathered(turn.messages)
         language = turn.response_language or "ko"
         if not found:

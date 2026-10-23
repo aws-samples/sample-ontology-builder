@@ -279,12 +279,31 @@ def gathered(messages: list[dict[str, Any]]) -> list[str]:
             return
         if result.get("status") == "answered" and str(result.get("message") or "").strip():
             found.append(str(result["message"]).strip())
+        elif result.get("status") == "answered" and result.get("rows"):
+            # A data answer says itself in its rows: its message is empty (Q review No 7:
+            # an answered split ask left nothing to answer from).
+            found.append(_rows_text(result))
         for part in result.get("part_results") or []:
             take(part)
 
     for result in tool_results(messages):
         take(result)
     return list(dict.fromkeys(found))
+
+
+# Rows of a data answer said in the turn's text when it answers from what it gathered.
+GATHERED_ROWS = 20
+
+
+def _rows_text(result: dict[str, Any]) -> str:
+    columns = [str(c) for c in result.get("columns") or []]
+    rows = result.get("rows") or []
+    lines = [
+        ", ".join(f"{c}: {'' if v is None else v}" for c, v in zip(columns, row, strict=False))
+        for row in rows[:GATHERED_ROWS]
+    ]
+    more = len(rows) - GATHERED_ROWS
+    return "\n".join(f"- {line}" for line in lines) + (f"\n- … (+{more})" if more > 0 else "")
 
 
 def read_anything(messages: list[dict[str, Any]]) -> bool:

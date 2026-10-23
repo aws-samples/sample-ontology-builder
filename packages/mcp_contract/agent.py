@@ -244,7 +244,18 @@ class ModelTools:
                     "label": "Project definitions",
                 }
             if call.name == "explore_project_knowledge":
-                if result["basis"]["knowledge_version"] != turn.knowledge_version:
+                basis = result["basis"]["knowledge_version"]
+                if (
+                    basis != turn.knowledge_version
+                    and turn.knowledge_version is not None
+                    and basis is not None
+                    and basis > turn.knowledge_version
+                ):
+                    # A newer version than the turn's: the same knowledge only when the
+                    # turn's check admits it (a translation, same_knowledge); else it
+                    # stops the turn (4dbaad930 review F8: refused after a translation).
+                    await self.check(turn)
+                elif basis != turn.knowledge_version:
                     return {
                         "tool_error": True,
                         "code": "knowledge.changed",

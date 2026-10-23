@@ -364,7 +364,13 @@ class AgentService:
         questions: the write is the ownership check (`save`: its lease, its revision). A
         runner whose lease another took over writes nothing and stops nothing, since the
         turn's children (fixed ids per call) are the new runner's now. An ended turn is
-        never claimed again, so the children it stops are no one else's. Whether written."""
+        never claimed again, so the children it stops are no one else's. An end already
+        written is never written over: a cleanup error after a completed turn was saved
+        (closing the runtime session) does not turn it failed (4dbaad930 review F9).
+        Whether written."""
+        stored = self.turns.get(turn.project_id, turn.id)
+        if stored is not None and stored.status in ENDED and stored.finished_at is not None:
+            return False
         try:
             self.save(turn)
         except TurnChanged:
