@@ -43,6 +43,7 @@ from core.knowledge.sql import (
     rule_only,
     with_row_rules,
 )
+from core.sources.json_files import PARENT_ID, ROW_ID, SYSTEM
 from core.sqltree import all_of, render
 from core.sqltree import table as table_ref
 
@@ -379,18 +380,73 @@ def _count_struct_keys(
     return table.model_copy(update={"unique_sets": found})
 
 
+def _business_key(
+    table: TableKnowledge,
+    query: Callable[[str], QueryResult],
+) -> TableKnowledge:
+    """A record table of the importer's (its row key `_record_id`, no `_parent_id`, no dated
+    partition) keyed by a business key wherever one is counted unique over every row: its
+    identifier columns, counted in one read, and its key structs (_count_struct_keys).
+    Whatever key the analysis stated: that is the model's reading, and two analyses read
+    one table's grain as `_record_id` once and its `id` the next (2026-10-23 review Q,
+    No 42: 7 tables' keys flipped between runs, and a concept bound to the importer's key
+    lost its service twins). The key is chosen by what was counted, the same each run:
+    one column before several, `id` (a document's own `_id`, its primary key as a
+    document store writes it), then by name. `_record_id` stays the key only where no business
+    key is unique; every unique set counted stays in unique_sets."""
+    names = {c.name for c in table.columns}
+    if (
+        ROW_ID not in names
+        or PARENT_ID in names
+        or table.temporal_partition_keys
+        or table.latest_partition
+    ):
+        return table
+    identifiers = sorted(
+        c.name for c in table.columns if c.role == "identifier" and c.name not in SYSTEM
+    )[:MAX_COUNTED_IDS]
+    singles: list[str] = []
+    if identifiers:
+        try:
+            _, singles = _unique_with(table, [identifiers[0]], identifiers, query)
+        except QueryFailed as error:
+            return table.model_copy(update=_turned_away(table, "key", error))
+    sets = [[c] for c in singles] + [
+        list(u) for u in table.unique_sets if len(u) > 1 and not set(u) & SYSTEM
+    ]
+    if not sets:
+        return table
+    chosen = min(sets, key=lambda s: (len(s), s != ["id"], s))
+    held = [list(u) for u in table.unique_sets]
+    if table.key_verified and table.key_columns:
+        held.append(list(table.key_columns))
+    unique = [
+        u for i, u in enumerate([*held, *sets]) if u != chosen and u not in [*held, *sets][:i]
+    ]
+    return table.model_copy(
+        update={
+            "key_columns": chosen,
+            "grain_columns": chosen,
+            "key_verified": True,
+            "unique_sets": unique,
+        }
+    )
+
+
 def verify_keys(
     snapshot: KnowledgeSnapshot,
     query: Callable[[str], QueryResult],
     published: KnowledgeSnapshot | None = None,
 ) -> KnowledgeSnapshot:
     """Each table's key counted (_verify_key), the identifiers its metrics, or
-    `published`'s of it, count beside the key (counted_ids), and the key structs an
-    importer flattened (_count_struct_keys)."""
+    `published`'s of it, count beside the key (counted_ids), the key structs an
+    importer flattened (_count_struct_keys), and an importer's record table keyed by
+    the business key counted unique (_business_key)."""
     counted = counted_ids(snapshot, published)
 
     def verified(table: TableKnowledge) -> TableKnowledge:
-        return _count_struct_keys(_verify_key(table, query, counted.get(table.id, [])), query)
+        keyed = _verify_key(table, query, counted.get(table.id, []))
+        return _business_key(_count_struct_keys(keyed, query), query)
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         tables = list(pool.map(verified, snapshot.tables))

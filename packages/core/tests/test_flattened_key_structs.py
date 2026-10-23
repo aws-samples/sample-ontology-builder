@@ -182,11 +182,14 @@ def test_the_key_step_counts_a_flattened_struct_over_every_row(repeated):
     db = warehouse(repeated=repeated)
     query, asked = _counting(db)
     [counted] = verify_keys(snapshot([advisory_knowledge()]), query).tables
-    assert counted.key_verified and counted.key_columns == ["_record_id"]
+    # The struct counted unique is the record's business key, the importer's row key
+    # beside it; repeating, the row key stays the key.
+    assert counted.key_verified
+    assert counted.key_columns == (["_record_id"] if repeated else list(STRUCT))
     # Counted in a read of its own, over the whole table (no sample, no LIMIT).
     struct_reads = [sql for sql in asked if '"id_build"' in sql]
     assert len(struct_reads) == 1 and "LIMIT" not in struct_reads[0]
-    assert counted.unique_sets == ([] if repeated else [list(STRUCT)])
+    assert counted.unique_sets == ([] if repeated else [["_record_id"]])
 
 
 def scoped(tables, joins_, concepts):
@@ -362,3 +365,75 @@ def test_leaves_are_matched_as_a_set_whatever_the_columns_order(parent_order, ch
     assert proposed == [CODES]
     rel = joins(link.discover(profiles, {}, linkbench.querier(db)))[CODES]
     assert rel.cardinality == "N:1" and rel.measurement.child_matched_rows == 300
+
+
+def records(*, stated: list[str], koid_unique: bool = True):
+    """An importer's record table whose grain the analysis stated as `stated`: `id` and
+    `koid` each one a row (koid repeating when not `koid_unique`)."""
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA tpch")
+    koid = "i" if koid_unique else "i % 50"
+    db.execute(
+        "CREATE TABLE tpch.unit AS SELECT 'j' || CAST(i AS VARCHAR) AS _record_id, "
+        f"'d' || CAST(i AS VARCHAR) AS id, 'k' || CAST({koid} AS VARCHAR) AS koid, "
+        "CAST(i % 3 AS VARCHAR) AS state FROM range(500) t(i)"
+    )
+    known = table(
+        "tpch.unit",
+        [
+            column("_record_id", "string", "identifier"),
+            column("id", "string", "identifier"),
+            column("koid", "string", "identifier"),
+            column("state", "string", "code"),
+        ],
+        role="dimension",
+        grain_columns=stated,
+    )
+    return db, known
+
+
+@pytest.mark.parametrize("stated", [["_record_id"], ["id"], ["koid"]])
+def test_a_record_table_is_keyed_by_its_business_key_whatever_grain_was_stated(stated):
+    db, known = records(stated=stated)
+    query, _ = _counting(db)
+    [counted] = verify_keys(snapshot([known]), query).tables
+    # The same key from every reading of the grain: `id`, counted one a row; the others
+    # counted unique stay beside it.
+    assert counted.key_verified and counted.key_columns == ["id"]
+    assert counted.grain_columns == ["id"]
+    held = {tuple(u) for u in counted.unique_sets}
+    assert ("koid",) in held and ("id",) not in held
+    assert ("_record_id",) in held or stated != ["_record_id"]
+
+
+def test_the_importers_row_key_stays_the_key_where_no_business_key_is_unique():
+    db, known = records(stated=["_record_id"])
+    known = known.model_copy(
+        update={"columns": [c for c in known.columns if c.name not in ("id", "koid")]}
+    )
+    query, _ = _counting(db)
+    [counted] = verify_keys(snapshot([known]), query).tables
+    assert counted.key_columns == ["_record_id"] and counted.key_verified
+    db, known = records(stated=["_record_id"], koid_unique=False)
+    known = known.model_copy(update={"columns": [c for c in known.columns if c.name != "id"]})
+    query, _ = _counting(db)
+    [counted] = verify_keys(snapshot([known]), query).tables
+    assert counted.key_columns == ["_record_id"]
+
+
+def test_a_concept_claiming_the_importers_row_key_is_the_identity_by_the_business_key():
+    from core.query.service_choice import _identity
+
+    keyed = records(stated=["id"])[1].model_copy(
+        update={"key_columns": ["id"], "key_verified": True, "unique_sets": [["_record_id"]]}
+    )
+    known = scoped(
+        [keyed],
+        [],
+        [Concept(name="unit", label="Unit", identifiers=["tpch.unit._record_id"])],
+    )
+    [unit] = derive_concepts(known).concepts
+    [binding] = [b for b in unit.bindings if b.identity]
+    assert binding.columns == ["id"]
+    # Seen as the table's own concept, not a structural column (service twins).
+    assert _identity(derive_concepts(known)) == {"tpch.unit": {"unit"}}
