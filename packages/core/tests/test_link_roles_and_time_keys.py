@@ -97,3 +97,28 @@ def test_a_time_and_entity_key_is_counted_and_joined(repeated):
         assert KEY in found
         assert found[KEY].cardinality == "N:1"
         assert found[KEY].measurement.child_matched_rows == 4000
+
+
+def test_role_lookups_are_made_from_the_candidates_one_read_a_parent(monkeypatch):
+    # The second role is looked for only beside a candidate already found, in one read of
+    # each parent table: not by comparing every column with every key beside it.
+    db = trips()
+    asked: list[str] = []
+    real = linkbench.querier(db)
+
+    def query(sql):
+        asked.append(sql)
+        return real(sql)
+
+    calls = []
+    original = link.look_up_roles
+
+    def counted(*args, **kwargs):
+        before = len(asked)
+        found = original(*args, **kwargs)
+        calls.append(len(asked) - before)
+        return found
+
+    monkeypatch.setattr(link, "look_up_roles", counted)
+    link.discover(linkbench.profiles(db), {}, query)
+    assert calls == [1]

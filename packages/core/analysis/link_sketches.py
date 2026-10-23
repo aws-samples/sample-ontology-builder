@@ -159,33 +159,9 @@ def lookup_sql(
     )
 
 
-# A column of the child's table found in the parent's key at a common level: at least
-# MIN_SHARED values, and this share of its own (link_relationships.MIN_CONTAINMENT).
-BESIDE_CONTAINMENT = 0.5
-
-
-def _beside(child: Column, parent: Column, siblings: Sequence[Column]) -> bool:
-    """Whether another column of the child's table is found in the parent's key at a common
-    level (flights' dest in the airports' code): the child, a column of text codes, may be
-    another role of the same key (its origin), however few values it holds to meet the
-    key's sketch. Not for numbers: a line number's 1 to 7 is in every key counted from 1."""
-    if _numeric(child) or child.name in SYSTEM or parent.name in SYSTEM:
-        return False  # an importer's row and parent keys join by structure, not role
-    for other in siblings:
-        if other is child or other.name == child.name:
-            continue
-        shared, share = compare(other, parent)
-        if shared >= MIN_SHARED and share >= BESIDE_CONTAINMENT:
-            return True
-    return False
-
-
-def _thin(
-    child: Column, parent: Column, own: frozenset[str], siblings: Sequence[Column] = ()
-) -> bool:
+def _thin_at(child: Column, parent: Column) -> bool:
     """Whether the child's sketch, compared at the parent's coarser level, keeps too few
-    values to tell whether the parent holds them, the child's name pointing at it or a
-    column beside it found in the parent's key (_beside: a role-playing key)."""
+    values to tell whether the parent holds them."""
     if child.table_id == parent.table_id or parent.complete:
         return False
     if not parent.unique or parent.shift <= child.shift or len(child.values) < MIN_SHARED:
@@ -193,46 +169,26 @@ def _thin(
     if child.shape is not None and parent.shape is not None and child.shape != parent.shape:
         return False
     limit = sketch_limit(parent.shift)
-    thin = sum(hash64(v) <= limit for v in child.values) < THIN_SKETCH
-    return thin and (names_agree(child, parent, own) or _beside(child, parent, siblings))
+    return sum(hash64(v) <= limit for v in child.values) < THIN_SKETCH
 
 
-def look_up_thin(
-    columns: list[Column], filters: dict[str, str], query: Callable[[str], QueryResult]
+def _thin(child: Column, parent: Column, own: frozenset[str]) -> bool:
+    """_thin_at, the child's name pointing at the parent."""
+    return _thin_at(child, parent) and names_agree(child, parent, own)
+
+
+def _looked_up(
+    pairs: list[tuple[Column, Column]],
+    filters: dict[str, str],
+    query: Callable[[str], QueryResult],
 ) -> tuple[Lookups, list[str]]:
-    """(child, parent) -> (shared, share of the child's sketch the parent holds), for the
-    pairs whose sketches are too thin at a common level: the child's own sketch looked up
-    in the parent's column, one query per parent table (and per LOOKUP_VALUES values)."""
+    """Each pair's child values looked up in its parent's column: one query per parent
+    table (and per LOOKUP_VALUES values)."""
     wanted: dict[str, dict[str, Column]] = defaultdict(dict)
     asked: dict[str, set[str]] = defaultdict(set)
-    pairs: list[tuple[Column, Column]] = []
-    own = row_numbers(columns)
-    # Only coarser, incomplete unique parents of a compatible shape can need a lookup.
-    # No name filter here: _thin still uses the existing evidence, including aliases.
-    parents: dict[Shape | None, list[tuple[int, int]]] = defaultdict(list)
-    for index, parent in enumerate(columns):
-        if parent.unique and not parent.complete:
-            parents[parent.shape].append((parent.shift, index))
-    for group in parents.values():
-        group.sort()
-    by_table: dict[str, list[Column]] = defaultdict(list)
-    for column in columns:
-        by_table[column.table_id].append(column)
-    for child in columns:
-        if len(child.values) < MIN_SHARED:
-            continue
-        shapes = parents.keys() if child.shape is None else (None, child.shape)
-        candidates: list[int] = []
-        for shape in shapes:
-            group = parents.get(shape, [])
-            start = bisect_right(group, (child.shift, len(columns)))
-            candidates.extend(index for _, index in group[start:])
-        for index in sorted(candidates):
-            parent = columns[index]
-            if _thin(child, parent, own, by_table[child.table_id]):
-                wanted[parent.table_id][parent.name] = parent
-                asked[parent.table_id] |= child.values
-                pairs.append((child, parent))
+    for child, parent in pairs:
+        wanted[parent.table_id][parent.name] = parent
+        asked[parent.table_id] |= child.values
     held: dict[str, set[str]] = defaultdict(set)  # parent column -> values found
     errors: list[str] = []
 
@@ -259,6 +215,91 @@ def look_up_thin(
         shared = len(child.values & held[str(parent)])
         found[(str(child), str(parent))] = (shared, shared / len(child.values))
     return found, errors
+
+
+# A candidate whose child holds at least MIN_SHARED values, this share found in the
+# parent's key (link_relationships.MIN_CONTAINMENT): its table's other columns may be
+# other roles of the same key (look_up_roles).
+ROLE_CONTAINMENT = 0.5
+# Role lookups a run makes, at most (pairs): the link stage's time is its rounds'.
+MAX_ROLE_LOOKUPS = 200
+
+
+def look_up_roles(
+    columns: list[Column],
+    keyed: Sequence[tuple[Column, Column, object]],
+    looked_up: Lookups,
+    filters: dict[str, str],
+    query: Callable[[str], QueryResult],
+) -> tuple[Lookups, list[str]]:
+    """A key a child names in two roles (flights' origin and dest, both airports' codes):
+    where one column of a table is a candidate of a parent's key (`keyed`, found in it at
+    ROLE_CONTAINMENT), the table's other columns of text codes too thin for the key's
+    sketch (_thin_at) are looked up in it, however their names read: one lookup per
+    parent table, after the candidates, from those candidates only (MAX_ROLE_LOOKUPS
+    pairs). Never a number (1 to 7 is in every key counted from 1), nor an importer's
+    structural column (its row and parent keys join by structure, not role)."""
+    by_table: dict[str, list[Column]] = defaultdict(list)
+    for column in columns:
+        by_table[column.table_id].append(column)
+    pairs: list[tuple[Column, Column]] = []
+    seen: set[tuple[str, str]] = set(looked_up)
+    for found, parent, evidence in sorted(keyed, key=lambda k: (str(k[0]), str(k[1]))):
+        shared = getattr(evidence, "shared", 0)
+        share = getattr(evidence, "containment", 0.0)
+        if shared < MIN_SHARED or share < ROLE_CONTAINMENT or parent.name in SYSTEM:
+            continue
+        for other in by_table[found.table_id]:
+            pair = (str(other), str(parent))
+            if (
+                other is found
+                or pair in seen
+                or other.name in SYSTEM
+                or _numeric(other)
+                or not _thin_at(other, parent)
+            ):
+                continue
+            seen.add(pair)
+            pairs.append((other, parent))
+            if len(pairs) >= MAX_ROLE_LOOKUPS:
+                break
+        if len(pairs) >= MAX_ROLE_LOOKUPS:
+            break
+    if not pairs:
+        return {}, []
+    return _looked_up(pairs, filters, query)
+
+
+def look_up_thin(
+    columns: list[Column], filters: dict[str, str], query: Callable[[str], QueryResult]
+) -> tuple[Lookups, list[str]]:
+    """(child, parent) -> (shared, share of the child's sketch the parent holds), for the
+    pairs whose sketches are too thin at a common level: the child's own sketch looked up
+    in the parent's column, one query per parent table (and per LOOKUP_VALUES values)."""
+    pairs: list[tuple[Column, Column]] = []
+    own = row_numbers(columns)
+    # Only coarser, incomplete unique parents of a compatible shape can need a lookup.
+    # No name filter here: _thin still uses the existing evidence, including aliases.
+    parents: dict[Shape | None, list[tuple[int, int]]] = defaultdict(list)
+    for index, parent in enumerate(columns):
+        if parent.unique and not parent.complete:
+            parents[parent.shape].append((parent.shift, index))
+    for group in parents.values():
+        group.sort()
+    for child in columns:
+        if len(child.values) < MIN_SHARED:
+            continue
+        shapes = parents.keys() if child.shape is None else (None, child.shape)
+        candidates: list[int] = []
+        for shape in shapes:
+            group = parents.get(shape, [])
+            start = bisect_right(group, (child.shift, len(columns)))
+            candidates.extend(index for _, index in group[start:])
+        for index in sorted(candidates):
+            parent = columns[index]
+            if _thin(child, parent, own):
+                pairs.append((child, parent))
+    return _looked_up(pairs, filters, query)
 
 
 # An identifier: a UUID, or a long token of letters and digits. Held by many columns it

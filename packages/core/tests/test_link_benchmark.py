@@ -245,7 +245,7 @@ def test_the_link_stage_logs_what_it_worked_on_and_how_long_each_stage_took(capl
     found = json.loads(line.removeprefix("link.candidates "))
     assert found["tables"] == 8 and found["columns"] > 0
     assert found["measured"] + found["regrouped"] + found["again"] >= len(result.relationships)
-    order = ["sketch", "lookup", "candidates", "dictionary", "fanout", "align"]
+    order = ["sketch", "lookup", "roles", "candidates", "dictionary", "fanout", "align"]
     assert set(found["ms"]) == set(order)
     # Each stage said as it ends, in order, with its time and what it worked on: a link cut
     # off says how far it came.
