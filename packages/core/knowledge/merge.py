@@ -25,6 +25,54 @@ class SourceConflict(ValueError):
     """Another source already holds a table of the same name; the message says which."""
 
 
+# Rows of a table as counted again that still read as the same table: within this
+# factor of the last count, either way (a device list a month on, not a copy refilled).
+ROWS_ALIKE = 2.0
+
+
+def _same_evidence(before: TableKnowledge, after: TableKnowledge) -> bool:
+    """Whether what a role is read from is unchanged: the same columns of the same types,
+    the same dated partitions, and rows comparable in number (ROWS_ALIKE)."""
+
+    def columns(t: TableKnowledge) -> set[tuple[str, str]]:
+        return {(c.name.lower(), c.type.lower()) for c in t.columns}
+
+    if columns(before) != columns(after):
+        return False
+    if before.temporal_partition_keys != after.temporal_partition_keys:
+        return False
+    if before.rows is None or after.rows is None:
+        return before.rows == after.rows
+    small, large = sorted((before.rows, after.rows))
+    return large <= ROWS_ALIKE * small if small else large == 0
+
+
+def _held_roles(active: KnowledgeSnapshot, tables: list[TableKnowledge]) -> list[TableKnowledge]:
+    """A table's published role (and the time character read with it) kept over a
+    re-analysis whose evidence of it is unchanged (_same_evidence): the role is the
+    interpret model's reading of the same columns and rows, and two analyses of one
+    unchanged table read it differently (2026-10-23 v118 to v119: 51 of 233 tables),
+    which moved its family and its service twins, and so a question's ask, from one
+    analysis to the next. Read again where the table changed; a person's role edit is
+    replayed after the merge as before."""
+    published = {t.id: t for t in active.tables}
+    held = []
+    for table in tables:
+        before = published.get(table.id)
+        if (
+            before is None
+            or before.source_id != table.source_id
+            or before.role == table.role
+            or not _same_evidence(before, table)
+        ):
+            held.append(table)
+            continue
+        held.append(
+            table.model_copy(update={"role": before.role, "time_character": before.time_character})
+        )
+    return held
+
+
 def _confirmed_roles(
     active: KnowledgeSnapshot, tables: list[TableKnowledge]
 ) -> list[TableKnowledge]:
@@ -161,7 +209,7 @@ def replace_source(
         )
         for table in fresh.tables
     ]
-    tables = _confirmed_roles(active, tables)
+    tables = _confirmed_roles(active, _held_roles(active, tables))
     merged = fresh.model_copy(
         update={
             # A republish of the same run is one run.
