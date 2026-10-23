@@ -24,6 +24,13 @@ at all otherwise.
 Two rates of one table over one numerator, one over the outcomes it counts among (the
 successes over the finished ones) and one over every row, are such a pair too
 (outcome_rate_pairs): found from their computations, measured the same way.
+
+So are two rates of one name on a result-status column whose success and failure values
+the knowledge identified (a concept's role binding, knowledge/concept_roles.py), one
+counting within those values and one counting another value as a success or a finished
+outcome (a "locked" device among the configured ones: role_rate_pairs, 2026-10-23 Q
+review No 6). Which one is the business's success rate is a person's decision: asked,
+never one kept silently.
 """
 
 import hashlib
@@ -144,6 +151,89 @@ def outcome_rate_pairs(
             and all(f.column in numerator for f in extra)
         ):
             pairs.append((a, b))
+    return pairs
+
+
+def _values_on(m: MetricKnowledge, column: str) -> frozenset[str] | None:
+    """The values `m`'s conditions hold `column` to (=, in); None when none holds it, or
+    one compares it otherwise (not a set of outcomes)."""
+    found: frozenset[str] | None = None
+    for f in m.filters:
+        if f.column != column:
+            continue
+        if f.op not in ("=", "in"):
+            return None
+        values = frozenset(f.value if isinstance(f.value, list) else [f.value])
+        found = values if found is None else found & values
+    return found
+
+
+def _within_role(
+    m: MetricKnowledge, over: MetricKnowledge, column: str, success: set[str], failure: set[str]
+) -> bool | None:
+    """Whether rate `m` (over `over`) counts within the role's outcomes on `column`: its
+    numerator all successes or all failures, its denominator, when held on the column,
+    successes and failures only. None: no rate of that column (its numerator not held
+    to values of it)."""
+    counted = _values_on(m, column)
+    if not counted:
+        return None
+    if not (counted <= success or counted <= failure):
+        return False
+    among = _values_on(over, column)
+    return among is None or among <= success | failure
+
+
+def role_rate_pairs(
+    snapshot: KnowledgeSnapshot,
+) -> list[tuple[MetricKnowledge, MetricKnowledge]]:
+    """For each result-status role binding whose success and failure values are known,
+    each valid rate of its table and column counting another value as a success or an
+    outcome, beside a rate of one name with it (a name collision both are of, or
+    namesakes) that counts within them: one pair each, the one within first, the partner
+    over a denominator of the same kind (held on the column or not) preferred."""
+    valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
+    collided = [set(c.metrics) for c in snapshot.name_collisions]
+
+    def related(a: MetricKnowledge, b: MetricKnowledge) -> bool:
+        return namesakes(a, b) or any({a.id, b.id} <= ids for ids in collided)
+
+    pairs: list[tuple[MetricKnowledge, MetricKnowledge]] = []
+    seen: set[frozenset[str]] = set()
+    for concept in snapshot.concepts:
+        for binding in concept.role_bindings:
+            if not binding.success or not binding.failure:
+                continue
+            success, failure = set(binding.success), set(binding.failure)
+            rates = sorted(
+                (
+                    m
+                    for m in valid.values()
+                    if m.table == binding.table and m.divide_by in valid and m.divide_by != m.id
+                ),
+                key=lambda m: m.id,
+            )
+            judged = {
+                m.id: _within_role(m, valid[m.divide_by], binding.column, success, failure)  # type: ignore[index]
+                for m in rates
+            }
+            within = [m for m in rates if judged[m.id] is True]
+            for other in (m for m in rates if judged[m.id] is False):
+                partners = [m for m in within if related(m, other)]
+                if not partners:
+                    continue
+                held = _values_on(valid[other.divide_by], binding.column) is not None  # type: ignore[index]
+                partners.sort(
+                    key=lambda m: (
+                        (_values_on(valid[m.divide_by], binding.column) is not None) != held,  # type: ignore[index]
+                        m.target_column != other.target_column,
+                        m.id,
+                    )
+                )
+                pair = (partners[0], other)
+                if frozenset(p.id for p in pair) not in seen:
+                    seen.add(frozenset(p.id for p in pair))
+                    pairs.append(pair)
     return pairs
 
 
@@ -287,7 +377,10 @@ def measure_definition_pairs(
         pairs.append(pair.model_copy(update={"decided": decided}))
         reads.append(read)
 
-    for pair in [*candidate_pairs(snapshot), *outcome_rate_pairs(snapshot)]:
+    candidates = [*candidate_pairs(snapshot), *outcome_rate_pairs(snapshot)]
+    found = {frozenset(m.id for m in pair) for pair in candidates}
+    candidates += [p for p in role_rate_pairs(snapshot) if frozenset(m.id for m in p) not in found]
+    for pair in candidates:
         ids = (pair[0].id, pair[1].id)
         if sources.get(pair[0].table) != source_id:
             continue

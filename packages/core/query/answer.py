@@ -37,6 +37,7 @@ from core.query.default_filter import (
     sql_scope,
     unapplied_defaults,
     unapplied_notes,
+    uncovered_notes,
     with_default_filters,
 )
 from core.query.definition_choice import (
@@ -316,6 +317,14 @@ def _compiled(
     not answered (the model's retry told it, coded), or the plan's own mistake. A crash,
     or a result the answer cannot lay out, is logged at ERROR by its digest (never the
     spec), coded, its record kept with the answer, and ends the path for a later one."""
+    from core.query.ratio_keys import counted_apart_ratio
+    from core.query.refusals import KO
+
+    if (apart := counted_apart_ratio(snapshot, spec)) is not None:
+        # A ratio of its own counting two things (query/ratio_keys.py): told, read again.
+        code, params = apart
+        text = KO[code].format(**params)
+        return _Compile(told=f"[{code}] {text}", said=text, refusal=_refusal(code, params))
     try:
         planned = plan_compiler.compile_plan(
             snapshot, spec, today_is=today, question=question, sense_read=sense_read
@@ -707,7 +716,12 @@ def _spec_path(
         undefaulted, spec = spec, with_default_filters(snapshot, spec, question)
         result.spec = spec
         # One the question (or the spec's breakdown) lifted is said, never silent.
-        scoped: list[Note] = [*service_said, *lifted_notes(snapshot, undefaulted, question)]
+        scoped: list[Note] = [
+            *service_said,
+            *lifted_notes(snapshot, undefaulted, question),
+            # A table read that the asker's default does not reach: said (Q review No 47).
+            *uncovered_notes(snapshot, spec, question),
+        ]
         with span("spec.validate", correction=bool(failed)):
             made = _compiled(snapshot, spec, question, today, sense_read=reading.read)
             if made.figures and (
@@ -839,7 +853,7 @@ def _spec_path(
         unavailable = any(n.code in _NO_DATA for n in result.notes)
         absent = (
             _quoted_absent(snapshot, spec, question, probe)
-            if not unavailable and _says_nothing(rows.rows, len(spec.measures))
+            if quoted(question) and not unavailable and _says_nothing(rows.rows, len(spec.measures))
             else None
         )
         if absent is not None:
@@ -1795,9 +1809,11 @@ def _says_nothing(rows: Sequence[Sequence[str | None]], measures: int) -> bool:
     """No rows, or a figure empty or 0 in every row."""
     if not rows:
         return True
+    # A row narrower than the measures (no column for some of them) says only of those
+    # it has.
+    width = min(measures, min(len(row) for row in rows))
     return any(
-        all(row[-measures + j] is None or _zero(row[-measures + j]) for row in rows)
-        for j in range(measures)
+        all(row[-width + j] is None or _zero(row[-width + j]) for row in rows) for j in range(width)
     )
 
 

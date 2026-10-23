@@ -91,6 +91,56 @@ def default_filters(snapshot: KnowledgeSnapshot) -> list[tuple[TermKnowledge, Te
     return found
 
 
+def uncovered(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> list[TermRef]:
+    """The columns a default filter term does not reach: each column of one key bound to a
+    concept (Concept.bindings) one of the term's own columns is bound to, on a table none
+    of its refers names, with the values of that refer (a customer id in a table the
+    person did not list). Never applied from here: default filters are opt-in, so these
+    are proposed to a person (application/knowledge/expansion_intake) and said beside an
+    answer that read such a table (scope.default_filter_uncovered)."""
+    if not term.default_filter:
+        return []
+    known = {t.id: {c.name: c for c in t.columns} for t in snapshot.tables}
+    named = {r.table for r in term.refers if r.table}
+    # The column is the term's kind of column: named as its own are by their last part
+    # ("customerinformation_customerid" as "customerid"), or listing its value; never a
+    # structural one (a flattened child's _parent_id) nor another key of the concept
+    # (a tenant id beside the customer id).
+    leaves = {_leaf(r.column) for r in term.refers if r.column}
+
+    def alike(table: str, column: str, values: list[str]) -> bool:
+        found = known.get(table, {}).get(column)
+        if found is None or column.startswith("_"):
+            return False
+        return _leaf(column) in leaves or bool(set(values) & set(found.values))
+
+    found: dict[tuple[str, str], TermRef] = {}
+    for ref in term.refers:
+        if not ref.table or not ref.column or not ref.values:
+            continue
+        for concept in snapshot.concepts:
+            if not any(
+                b.table == ref.table and b.columns == [ref.column] for b in concept.bindings
+            ):
+                continue
+            for b in concept.bindings:
+                if (
+                    len(b.columns) != 1
+                    or b.table in named
+                    or not alike(b.table, b.columns[0], ref.values)
+                ):
+                    continue
+                found.setdefault(
+                    (b.table, b.columns[0]),
+                    TermRef(table=b.table, column=b.columns[0], values=list(ref.values)),
+                )
+    return [found[k] for k in sorted(found)]
+
+
+def _leaf(name: str) -> str:
+    return re.split(r"[_.\[\]]+", name.lower().strip("_.[]"))[-1]
+
+
 def _conditions(value: Any) -> list[Condition]:
     if isinstance(value, Condition):
         return [value]
@@ -489,6 +539,31 @@ def sql_scope(
         for term, ref, read in _judged(snapshot, question, tables, sql, used_terms)
         if read == "held"
     ]
+
+
+def uncovered_notes(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None
+) -> list[Note]:
+    """What an answer of `spec` says of each default filter the question keeps that does
+    not reach a table it reads, though that table holds the term's kind of column
+    (uncovered): counted without it, said, never silently (Q review No 47)."""
+    kept = {term.term: term for term, _ in kept_defaults(snapshot, question or "", spec)}
+    read = set(_read(snapshot, spec, scope_refs=True))
+    shown = note_names(snapshot)
+    said: list[Note] = []
+    for term in kept.values():
+        missing = sorted({r.table for r in uncovered(snapshot, term) if r.table in read})
+        if missing:
+            values = sorted({v for r in term.refers for v in r.values})
+            said.append(
+                note(
+                    "scope.default_filter_uncovered",
+                    term=term.term,
+                    values=", ".join(values),
+                    tables=", ".join(shown.get(t, t) for t in missing),
+                )
+            )
+    return said
 
 
 def lifted_notes(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None) -> list[Note]:

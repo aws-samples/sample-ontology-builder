@@ -35,7 +35,7 @@ from test_plan_routed import PER_DAY
 from test_query_semantics import column, join, snapshot, table
 from test_row_identity import SALES, _known_with_identity, knowing
 
-BLOCKS = ("PLAN", "SNAPSHOT", "REVIEW")
+BLOCKS = ("PLAN", "SNAPSHOT", "SPEC", "REVIEW")
 
 
 def _met_on_who() -> tuple[KnowledgeSnapshot, QuerySpec]:
