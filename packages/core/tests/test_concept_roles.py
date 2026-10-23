@@ -37,7 +37,7 @@ from core.knowledge.model import (
 from core.knowledge.term_labels import with_term_labels
 from core.query.metric_choice import metric_asked
 from core.query.service_choice import empty_elsewhere, service_choice
-from core.query.spec import Dimension, Measure, QuerySpec
+from core.query.spec import Condition, Dimension, Measure, QuerySpec
 from core.sources.catalog import Catalog, Column, Table
 
 
@@ -468,3 +468,29 @@ def test_a_metrics_pending_proposal_and_its_own_count_key_are_no_column_others_m
         asked = service_choice(snapshot, spec, "9월 오류 코드 상위 5개")[1]
         assert asked is not None
         assert [o.label for o in asked.options] == ["Alpha", "Bravo", "Charlie"]
+
+
+def test_a_counted_key_the_spec_also_filters_on_is_a_column_others_must_hold():
+    """Review b94768e6c #6: counted and held to one value, Alpha's own key is a condition
+    the other services cannot apply: Alpha's alone, not offered as theirs."""
+    own = column("a_key", role="identifier", label="알파 고유 키")
+    known = knowing()
+    snapshot = known.model_copy(
+        update={
+            "tables": [
+                t.model_copy(update={"columns": [*t.columns, own]}) if t.id == "dw.alpha_log" else t
+                for t in known.tables
+            ]
+        }
+    )
+    counted = Measure(
+        table="dw.alpha_log", column="a_key", aggregation="count_distinct", label="오류 건수"
+    )
+    spec = top_codes().model_copy(update={"measures": [counted]})
+    asked = service_choice(snapshot, spec, "오류 코드 상위 5개")[1]
+    assert asked is not None and [o.label for o in asked.options] == ["Alpha", "Bravo", "Charlie"]
+    held = spec.model_copy(
+        update={"filters": [Condition(table="dw.alpha_log", column="a_key", op="=", value="k-1")]}
+    )
+    asked, said = service_choice(snapshot, held, "k-1의 오류 코드 상위 5개")[1:]
+    assert asked is None and said is not None and said.code == "service.only"

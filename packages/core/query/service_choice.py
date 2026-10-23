@@ -408,9 +408,23 @@ def spec_columns(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, set[
 
 def _carried(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, set[str]]:
     """The columns another service's table must hold to answer as the spec reads its own:
-    spec_columns less the keys its figures count (counted_keys)."""
+    spec_columns less the keys its figures count (counted_keys) and nothing else reads."""
     keys = counted_keys(snapshot, spec)
-    return {t: cs - keys.get(t, set()) for t, cs in spec_columns(snapshot, spec).items()}
+    # Only as what is counted: a key the spec also filters or breaks down by is a column
+    # the other service must hold (review b94768e6c #6).
+    held: dict[str, set[str]] = {}
+    metrics = {m.id: m for m in snapshot.metrics}
+    for f in [*spec.filters, *(f for m in spec.measures for f in m.filters)]:
+        held.setdefault(f.table, set()).add(f.column)
+    for d in spec.dimensions:
+        held.setdefault(d.table, set()).add(d.column)
+    for measure in spec.measures:
+        if (m := metrics.get(measure.metric or "")) is not None:
+            held.setdefault(m.table, set()).update(f.column for f in m.filters)
+    return {
+        t: cs - (keys.get(t, set()) - held.get(t, set()))
+        for t, cs in spec_columns(snapshot, spec).items()
+    }
 
 
 def counted_keys(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, set[str]]:
