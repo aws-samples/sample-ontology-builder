@@ -16,3 +16,28 @@ test('a coded error is said in the reader language, an unknown code by its own w
   expect(jobError('Athena timed out')).toBe('Athena timed out');
   expect(jobError('')).toBe('');
 });
+
+test('stored agent failures follow the current language without masking unknown diagnostics', async () => {
+  const { default: i18n } = await import('../i18n');
+  const { default: ko } = await import('../i18n/locales/ko/common');
+  const { default: en } = await import('../i18n/locales/en/common');
+  const { default: ja } = await import('../i18n/locales/ja/common');
+  try {
+    for (const [language, messages] of [
+      ['en', en],
+      ['ja', ja],
+      ['ko', ko],
+    ] as const) {
+      await i18n.changeLanguage(language);
+      for (const key of Object.keys(ko.agentError) as (keyof typeof ko.agentError)[]) {
+        expect(jobError(ko.agentError[key])).toBe(messages.agentError[key]);
+      }
+      expect(jobError('Upstream request timed out: request-123')).toBe(
+        'Upstream request timed out: request-123',
+      );
+      expect(jobError('새로운 오류 진단')).toBe('새로운 오류 진단');
+    }
+  } finally {
+    await i18n.changeLanguage('ko');
+  }
+});

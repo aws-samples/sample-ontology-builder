@@ -46,6 +46,20 @@ export default {
     verifyTooMany:
       '一度に確認できる指標は {{most}} 件までです({{edited}} 件)。分けて適用してください。',
   },
+  agentError: {
+    failed: 'エージェントの実行を完了できませんでした。',
+    timeLimit: '実行時間の上限に達しました。',
+    contextLimit: 'この質問のコンテキスト上限に達しました。',
+    modelCallLimit: 'モデルの呼び出し回数の上限に達しました。',
+    toolCallLimit: 'ツールの呼び出し回数の上限に達しました。',
+    questionLimit: 'このターンのデータ質問数の上限に達しました。',
+    responseLimit: 'モデルの応答の長さが上限に達しました。',
+    scopeChanged: 'データへのアクセス範囲が変わったため、回答を中断しました。',
+    knowledgeChanged: 'ナレッジのバージョンが変わりました。新しい質問で再度確認してください。',
+    clarificationScopeChanged: '確認質問のデータへのアクセス範囲が変わりました。',
+    choiceMissing: '続行に必要な選択肢が見つかりません。',
+    evidenceMissing: '回答の一部の根拠を確認できませんでした。',
+  },
   job: {
     deadlinePassed:
       '制限時間内に終わらなかったため、中断したものとみなします。もう一度お試しください。',
