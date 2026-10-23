@@ -66,9 +66,12 @@ def _defaults(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[tuple[TermKn
 def every_reading(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, undefaulted: QuerySpec, question: str
 ) -> QuerySpec:
-    """`spec` read over every one of its scoping defaults' kind: the spec before the
-    defaults, given every other default again (only the asker's scope lifted)."""
-    lifted = {term.term for term, _ in _defaults(snapshot, spec)}
+    """`spec` read over every one of the asked default's kind: the spec before the
+    defaults, given every other default again (another identifier's, a branch, too) and
+    every condition of its own: only the default the question back names is lifted
+    (363ff596b review)."""
+    defaults = _defaults(snapshot, spec)
+    lifted = {defaults[0][0].term} if defaults else set()
     others = snapshot.model_copy(
         update={"terms": [t for t in snapshot.terms if t.term not in lifted]}
     )
@@ -81,7 +84,8 @@ def picked(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Reading | None:
     asked = spec.asked_as.strip()
     if not asked:
         return None
-    defaults = _defaults(snapshot, spec)
+    # The default asked of (the question back names the first): only its readings.
+    defaults = _defaults(snapshot, spec)[:1]
     for t in snapshot.terms:
         if not t.source.startswith("conversation:"):
             continue
@@ -156,5 +160,5 @@ def picked_all_notes(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Note]
             asked_as=spec.asked_as.strip(),
             values=", ".join(sorted({v for r in term.refers for v in r.values})),
         )
-        for term, _ in _defaults(snapshot, spec)
+        for term, _ in _defaults(snapshot, spec)[:1]
     ]
