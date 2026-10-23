@@ -465,6 +465,10 @@ def create_app(
         usable=usable_documents(app.state.documents, app.state.expansion_records),
     )
     # The API learns a confirmed term itself; questions are answered in the worker.
+    from application.questions.answer_wording import AnswerTranslator
+
+    app.state.answer_translation_enabled = settings.answer_translation
+    app.state.answer_translator = AnswerTranslator(runner.model_client, runner.model_id)
     app.state.question_runner = runner
     app.state.table_samples = (
         local_samples(app.state.artifacts, query_factory)

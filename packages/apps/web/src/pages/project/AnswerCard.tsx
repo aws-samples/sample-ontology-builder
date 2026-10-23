@@ -1,3 +1,4 @@
+import { AnswerWordingProject, useAnswerWording } from './AnswerWording';
 import {
   AlertTriangle,
   BookPlus,
@@ -15,7 +16,7 @@ import {
   FileText,
   CalendarRange,
 } from 'lucide-react';
-import { useState, type CSSProperties, type ReactNode } from 'react';
+import { useContext, useLayoutEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Dialog } from '../../components/Dialog';
 import { ModelMarkdown } from '../../components/ModelMarkdown';
@@ -594,21 +595,48 @@ function DocumentsSay({ evidence }: { evidence: DocumentEvidence[] }) {
         {t('answer.documentsSay')}
       </h4>
       <ul>
-        {evidence.map((item) => (
-          <li key={`${item.document_id}:${item.text}`}>
-            <p>
-              <span className="answer-documents-kind">
-                {t(`answer.statementKind.${item.kind}`)}
-              </span>
-              {item.about && <strong>{item.about}</strong>}
-              {item.text}
-            </p>
-            <blockquote>{item.quote}</blockquote>
-            <small>
-              {t('answer.documentAt', { document: item.document, segment: item.segment + 1 })}
-            </small>
-          </li>
-        ))}
+        {evidence.map((item) => {
+          // Evidence.text is an analysis explanation, not the verbatim source quote.
+          // The API has no translated forms for it. Only identify unambiguous scripts;
+          // Latin text and Han characters alone do not establish a language.
+          const language = /[\uac00-\ud7a3]/.test(item.text)
+            ? 'ko'
+            : /[\u3040-\u30ff]/.test(item.text)
+              ? 'ja'
+              : undefined;
+          const explanationLabel = language
+            ? t('answer.analysisExplanationIn', {
+                language: t(`languages.${language}`, { ns: 'knowledge' }),
+              })
+            : t('answer.analysisExplanation');
+          return (
+            <li key={`${item.document_id}:${item.text}`}>
+              <p>
+                <span className="answer-documents-kind">
+                  {t(`answer.statementKind.${item.kind}`)}
+                </span>
+                {item.about && <strong>{item.about}</strong>}
+              </p>
+              {item.text && (
+                <div className="answer-document-explanation">
+                  <small>{explanationLabel}</small>
+                  <p lang={language}>{item.text}</p>
+                </div>
+              )}
+              {item.quote.trim() && (
+                <div className="answer-document-quote">
+                  <small>{t('answer.documentQuote')}</small>
+                  <blockquote>
+                    <ModelMarkdown text={item.quote} />
+                  </blockquote>
+                </div>
+              )}
+              <small>
+                {t('answer.documentAt', { document: item.document, segment: item.segment + 1 })}
+              </small>
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
@@ -627,7 +655,7 @@ export function inCard(question: Question): boolean {
   return question.status === 'answered' && Boolean(question.answer);
 }
 
-export function AnswerCard({
+function AnswerCardContent({
   question,
   canReply = false,
   replying = false,
@@ -942,5 +970,57 @@ export function AnswerCard({
           question.status !== 'running' && <DiscussButton onDiscuss={onDiscuss} />}
       </div>
     </article>
+  );
+}
+
+type PresentedAnswerProps = Parameters<typeof AnswerCardContent>[0] & {
+  onContentReady?: (ready: boolean) => void;
+};
+
+function ContentReady({ ready, onReady }: { ready: boolean; onReady?: (ready: boolean) => void }) {
+  useLayoutEffect(() => {
+    onReady?.(ready);
+  }, [ready, onReady]);
+  return null;
+}
+
+export function AnswerCard({ onContentReady, ...props }: PresentedAnswerProps) {
+  const projectId = useContext(AnswerWordingProject);
+  return projectId ? (
+    <TranslatedAnswerCard {...props} projectId={projectId} onContentReady={onContentReady} />
+  ) : (
+    <>
+      <AnswerCardContent {...props} />
+      <ContentReady ready onReady={onContentReady} />
+    </>
+  );
+}
+
+function TranslatedAnswerCard({
+  projectId,
+  onContentReady,
+  ...props
+}: PresentedAnswerProps & { projectId: string }) {
+  const { t } = useTranslation('project');
+  const wording = useAnswerWording(projectId, props.question);
+  return (
+    <>
+      {wording.pending && (
+        <p className="answer-wording-status" role="status">
+          <Loader2 size={14} className="spin" />
+          {t('answer.translating')}
+        </p>
+      )}
+      {wording.failed && (
+        <p className="answer-wording-status" role="alert">
+          {t('answer.translationFailed')}{' '}
+          <button type="button" onClick={wording.retry}>
+            {t('answer.translationRetry')}
+          </button>
+        </p>
+      )}
+      <AnswerCardContent {...props} question={wording.question} />
+      <ContentReady ready={!wording.pending} onReady={onContentReady} />
+    </>
   );
 }

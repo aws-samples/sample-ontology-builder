@@ -87,6 +87,8 @@ class Settings(BaseSettings):
     stop_questions: bool = False
     # Opt-in only after paired accuracy/latency/cost evaluation of the same references.
     agent_chat: bool = False
+    # Saved answer prose is sent to the configured model only when explicitly enabled.
+    answer_translation: bool = False
     # Document/website knowledge can answer without SQL tables. Projects with only
     # databases keep the existing agent rollout switch.
     document_chat: bool = True

@@ -3,6 +3,14 @@ import type ko from '../ko/project';
 
 export default {
   answer: {
+    translating: '回答の説明を翻訳しています…',
+    translationFailed: '説明を翻訳できなかったため、元の回答を表示しています。',
+    translationRetry: '翻訳を再試行',
+
+    analysisExplanation: '分析による説明',
+    analysisExplanationIn: '分析による説明・{{language}}',
+    documentQuote: '文書からの引用',
+
     progressTitle: '回答を準備しています',
     table: '結果の表',
     notes: '解釈ノート {{count}}',

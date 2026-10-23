@@ -10,6 +10,15 @@ export default defineConfig({
     // The API runs separately (`mise run backend`); proxying keeps the browser same-origin.
     // KNORIA_API_URL points a second dev server at another local API (default: `mise run backend`).
     proxy: {
+      // An isolated local API may serve new answer translation routes during UI work.
+      ...(process.env.KNORIA_WORDING_API_URL
+        ? {
+            '^/api/projects/[^/]+/chat/questions/[^/]+/wording$': {
+              target: process.env.KNORIA_WORDING_API_URL,
+              rewrite: (path: string) => path.replace(/^\/api/, ''),
+            },
+          }
+        : {}),
       '/api': {
         target: process.env.KNORIA_API_URL ?? 'http://localhost:8400',
         rewrite: (path) => path.replace(/^\/api/, ''),

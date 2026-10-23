@@ -5,6 +5,7 @@ type Answering = {
   /** Questions are streamed from the answerer only when this is on; else the API polled. */
   answerStream?: boolean;
   agentChat?: boolean;
+  answerTranslation?: boolean;
   fileUploads?: boolean;
   realtime?: boolean;
 };
@@ -31,6 +32,7 @@ function answering(config: Record<string, unknown>): Answering {
     found.evaluatorRuntimeArn = config.evaluatorRuntimeArn;
   if (config.answerStream === true) found.answerStream = true;
   if (typeof config.agentChat === 'boolean') found.agentChat = config.agentChat;
+  if (config.answerTranslation === true) found.answerTranslation = true;
   if (typeof config.fileUploads === 'boolean') found.fileUploads = config.fileUploads;
   if (typeof config.realtime === 'boolean') found.realtime = config.realtime;
   return found;
@@ -52,7 +54,16 @@ export async function loadConfig(): Promise<RuntimeConfig> {
   delete settings.answererRuntimeArn;
   delete settings.answerStream;
   delete settings.agentChat;
+  delete settings.answerTranslation;
   delete settings.evaluatorRuntimeArn;
   delete settings.realtime;
   return { ...(settings as RuntimeConfig), ...answering(config) };
+}
+
+let translateAnswers = false;
+export function setAnswerTranslation(enabled: boolean | undefined) {
+  translateAnswers = enabled === true;
+}
+export function answerTranslationEnabled() {
+  return translateAnswers;
 }

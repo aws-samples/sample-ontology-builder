@@ -53,3 +53,10 @@ test('rejects a missing config file', async () => {
   serve({}, 404);
   await expect(loadConfig()).rejects.toThrow('404');
 });
+
+test('saved answer translation is enabled only by an explicit boolean', async () => {
+  serve({ auth: 'dev', answerTranslation: true });
+  expect(await loadConfig()).toEqual({ auth: 'dev', answerTranslation: true });
+  serve({ ...cognito, answerTranslation: 'true' });
+  expect(await loadConfig()).toEqual(cognito);
+});

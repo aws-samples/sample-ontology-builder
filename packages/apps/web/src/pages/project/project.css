@@ -3397,3 +3397,30 @@ button.sources-panel-preview:hover .mini-graph circle {
     --project-content-top: 14px;
   }
 }
+
+.answer-document-explanation,
+.answer-document-quote {
+  margin-top: 6px;
+}
+.answer-document-explanation summary {
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.answer-document-explanation[open] summary {
+  margin-bottom: 4px;
+}
+.answer-document-explanation p,
+.answer-document-quote p {
+  display: block;
+}
+.answer-wording-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.answer-wording-status button {
+  text-decoration: underline;
+}

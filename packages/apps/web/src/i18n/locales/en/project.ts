@@ -3,6 +3,14 @@ import type ko from '../ko/project';
 
 export default {
   answer: {
+    translating: 'Translating the answer explanations…',
+    translationFailed: 'The explanations could not be translated. Showing the original answer.',
+    translationRetry: 'Retry translation',
+
+    analysisExplanation: 'Analysis explanation',
+    analysisExplanationIn: 'Analysis explanation · {{language}}',
+    documentQuote: 'Quoted from the document',
+
     progressTitle: 'Preparing your answer',
     table: 'Result table',
     notes: '{{count}} notes on how it was read',

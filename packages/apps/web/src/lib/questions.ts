@@ -156,6 +156,7 @@ export type Question = {
   reference_day?: string | null;
   /** The model it is answered with, picked by its asker; '' or absent: the default. */
   model_id?: string;
+  response_language?: 'ko' | 'en' | 'ja' | null;
   /** Its asker stopped it while it ran: the answer loop stops at its next path or query. */
   cancel_requested?: boolean;
   /** While it runs: the path now trying, and its step (empty while a later path runs). */

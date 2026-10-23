@@ -142,6 +142,8 @@ export interface AppStackProps extends StackProps {
   answerStream?: boolean;
   /** Default remains the existing chatbot until a paired agent comparison is reviewed. */
   agentChat?: boolean;
+  /** Allow translating saved answer explanations through the configured model. */
+  answerTranslation?: boolean;
   /** Writers turn on after all deployed apps can read file_upload sources. */
   fileUploads?: boolean;
   /** New context writers are enabled only after every reader understands snapshot schema 2. */
@@ -2172,6 +2174,7 @@ export class AppStack extends Stack {
       KNORIA_REALTIME_URL: realtime.url,
     };
     apiFunction.addEnvironment('KNORIA_AGENT_CHAT', props.agentChat ? '1' : '0');
+    apiFunction.addEnvironment('KNORIA_ANSWER_TRANSLATION', props.answerTranslation ? '1' : '0');
     // Whether an evaluation answers through the agent is the API's setting (its fingerprint).
     evaluationWorker.addEnvironment('KNORIA_AGENT_CHAT', props.agentChat ? '1' : '0');
     const answerer = new Runtime(this, 'Answerer', {
@@ -2351,6 +2354,7 @@ export class AppStack extends Stack {
       answererRuntimeArn: answerer.agentRuntimeArn,
       answerStream: props.answerStream ?? false,
       agentChat: props.agentChat ?? false,
+      answerTranslation: props.answerTranslation ?? false,
       fileUploads: props.fileUploads ?? false,
       realtime: props.realtime ?? false,
     };

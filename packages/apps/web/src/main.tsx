@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './app/App';
 import i18n, { ready } from './i18n';
 import { AuthBoundary, clearKeptTokens } from './app/auth';
-import { loadConfig } from './lib/config';
+import { loadConfig, setAnswerTranslation } from './lib/config';
 import { setAnswerer } from './lib/answerStream';
 import { setAgentChat } from './lib/agentChat';
 import { setStewardRuntime } from './lib/knowledgeChat';
@@ -21,6 +21,7 @@ const root = createRoot(document.getElementById('root')!);
 
 Promise.all([loadConfig(), ready]).then(
   ([config]) => {
+    setAnswerTranslation(config.answerTranslation);
     setFileUploads(config.fileUploads ?? config.auth === 'dev');
     setRealtimeEnabled(config.realtime === true);
     setStewardRuntime(config.auth === 'cognito' ? config.stewardRuntimeArn : undefined);
