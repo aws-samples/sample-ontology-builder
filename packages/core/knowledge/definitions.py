@@ -334,7 +334,8 @@ def summary_query(snapshot: KnowledgeSnapshot, found: Summary) -> str:
     query = (
         select(
             fragment("count(*)"),
-            fragment("count_if(CAST(:c AS BIGINT) = r.n)", c=column("s", found.counted)),
+            # Exactly: a count of 2.4 is no group's two rows (review b94768e6c No 5).
+            fragment("count_if(:c = r.n)", c=column("s", found.counted)),
         )
         .with_("r", as_=grouped)
         .from_(table_ref(summary.database, summary.name, "s"))
@@ -506,15 +507,33 @@ def measure_definition_pairs(
     found = {frozenset(m.id for m in pair) for pair in candidates}
     # A summary's rate and the rows' sharing a name: a pair once one is measured to count
     # the other's rows by group, each table pair's groups read once.
-    groups: dict[str, SummaryMatch | PairRead] = {}
+    # What each summary's groups read is kept with the pairs (`done`, under its own key): a
+    # publish paused and resumed reads it there, not again, nor loses it (review
+    # b94768e6c No 4: a pair measured, then none in a resumed round with no time left).
+    groups: dict[str, tuple[SummaryMatch | PairRead, int]] = {}
     for summary in summary_pairs(snapshot):
         ids = (summary.a.id, summary.b.id)
         if frozenset(ids) in found or sources.get(summary.a.table) != source_id:
             continue
-        sql = summary_query(snapshot, summary)
-        if sql not in groups:
-            groups[sql] = _summary_read(sql, summary, budget, time_left)
-        match = groups[sql]
+        kept_as = f"summary|{pair_key(snapshot, (summary.a, summary.b))}"
+        match: SummaryMatch | PairRead | None = (
+            done[kept_as][0].summary if kept_as in done else None
+        )
+        if match is None:
+            sql = summary_query(snapshot, summary)
+            if sql not in groups:
+                groups[sql] = _summary_read(sql, summary, budget, time_left)
+            match, scanned = groups[sql]
+            if isinstance(match, SummaryMatch):
+                outcome: Literal["measured", "pair.not_summary"] = (
+                    "measured" if summarizes(match) else "pair.not_summary"
+                )
+                done[kept_as] = (
+                    DefinitionPair(metrics=ids, summary=match),
+                    # Its bytes counted once a table pair, against what is left later.
+                    PairRead(metrics=ids, outcome=outcome, scanned_bytes=scanned),
+                )
+                groups[sql] = (match, 0)
         if isinstance(match, PairRead):
             old = before.get(ids)
             if old is None or old.summary is None:
@@ -585,18 +604,19 @@ def _summary_read(
     summary: Summary,
     budget: ReadBudget,
     time_left: Callable[[], float],
-) -> SummaryMatch | PairRead:
-    """What a summary candidate's groups read, or why they were not read."""
+) -> tuple[SummaryMatch | PairRead, int]:
+    """What a summary candidate's groups read and the bytes it scanned, or why they were
+    not read."""
     ids = (summary.a.id, summary.b.id)
     if time_left() <= 0:
-        return PairRead(metrics=ids, outcome="pair.over_budget", reason=TIME_SPENT)
+        return PairRead(metrics=ids, outcome="pair.over_budget", reason=TIME_SPENT), 0
     if budget.spent:
-        return PairRead(metrics=ids, outcome="pair.over_budget")
+        return PairRead(metrics=ids, outcome="pair.over_budget"), 0
     try:
         result = budget.run(sql)
     except QueryFailed as error:
-        return PairRead(metrics=ids, outcome="pair.failed", reason=str(error)[:300])
-    return summary_match(summary, result.rows)
+        return PairRead(metrics=ids, outcome="pair.failed", reason=str(error)[:300]), 0
+    return summary_match(summary, result.rows), result.scanned_bytes or 0
 
 
 def catalog_marks(
