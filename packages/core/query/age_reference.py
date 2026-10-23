@@ -114,36 +114,48 @@ def age_reference(
     said = _norm(question)
     start, end = spec.period.start, spec.period.end
     period_on = spec.period.column
-    moved: list[Condition] = []
     notes: list[Note] = []
     written: list[str] = []
-    for c in spec.filters:
-        if c.op not in _ORDER or (
-            period_on is not None and (c.table, c.column) == (period_on.table, period_on.column)
-        ):
-            moved.append(c)
-            continue
-        values = c.value if isinstance(c.value, list) else [c.value]
-        ops = [">=", "<="] if c.op == "between" else [c.op] * len(values)
-        new = [
-            None if stated_bound(v, op, question) else _moved(v, op, years, start, end, today)
-            for v, op in zip(values, ops, strict=False)
-        ]
-        if all(v is None for v in new) or _defined(snapshot, spec, c, said):
-            moved.append(c)
-            continue
-        written += [old for old, v in zip(values, new, strict=True) if v is not None]
-        kept = [v if n is None else n for v, n in zip(values, new, strict=True)]
-        moved.append(c.model_copy(update={"value": kept if isinstance(c.value, list) else kept[0]}))
-        notes.append(
-            note(
-                "condition.age_reference",
-                column=labelled(snapshot, c.table, c.column),
-                day=end.isoformat(),
+
+    def held(conditions: list[Condition]) -> list[Condition]:
+        """`conditions` with each age or tenure bound moved (its note said)."""
+        moved: list[Condition] = []
+        for c in conditions:
+            if c.op not in _ORDER or (
+                period_on is not None and (c.table, c.column) == (period_on.table, period_on.column)
+            ):
+                moved.append(c)
+                continue
+            values = c.value if isinstance(c.value, list) else [c.value]
+            ops = [">=", "<="] if c.op == "between" else [c.op] * len(values)
+            new = [
+                None if stated_bound(v, op, question) else _moved(v, op, years, start, end, today)
+                for v, op in zip(values, ops, strict=False)
+            ]
+            if all(v is None for v in new) or _defined(snapshot, spec, c, said):
+                moved.append(c)
+                continue
+            written.extend(old for old, v in zip(values, new, strict=True) if v is not None)
+            kept = [v if n is None else n for v, n in zip(values, new, strict=True)]
+            moved.append(
+                c.model_copy(update={"value": kept if isinstance(c.value, list) else kept[0]})
             )
-        )
+            notes.append(
+                note(
+                    "condition.age_reference",
+                    column=labelled(snapshot, c.table, c.column),
+                    day=end.isoformat(),
+                )
+            )
+        return moved
+
+    # The spec's own conditions, and each measure's: a bound one figure alone is held to
+    # ("전체 방문 수와 65세 이상 환자의 방문 수") is the same bound (363ff596b review 2).
+    filters = held(list(spec.filters))
+    measures = [m.model_copy(update={"filters": held(list(m.filters))}) for m in spec.measures]
     if not notes:
         return spec, []
+    notes = list({n.text: n for n in notes}.values())
     # The model's own words for the day it picked no longer hold: its sentences naming a
     # bound moved go, and so do its assumed terms' meanings naming one.
     reason = " ".join(
@@ -156,5 +168,10 @@ def age_reference(
         for a in spec.assumed_terms
     ]
     return spec.model_copy(
-        update={"filters": moved, "reason": reason, "assumed_terms": assumed}
+        update={
+            "filters": filters,
+            "measures": measures,
+            "reason": reason,
+            "assumed_terms": assumed,
+        }
     ), notes

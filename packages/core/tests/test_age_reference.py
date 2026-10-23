@@ -174,3 +174,26 @@ def test_a_stated_day_in_any_bound_form_is_never_moved():
     after = "가입 3년 이상 회원의 2025년 방문 중 2023년 6월 1일부터 가입한 수"
     stated = spec("2023-05-31", op=">", col="joined")
     assert age_reference(KNOWN, stated, after, TODAY) == (stated, [])
+
+
+def test_a_bound_of_one_figure_is_held_on_the_period_s_last_day_too():
+    """363ff596b review 2: "2025년 전체 방문 수와 65세 이상 환자의 방문 수" wrote the age
+    on the second measure's own filters, counted from today; the same bound on the spec
+    was moved, this one was not (0 rows read as 1)."""
+    asked = "2025년 전체 방문 수와 65세 이상 환자의 방문 수를 각각 알려줘"
+    bound = Condition(table="h.people", column="born", op="<=", value="1961-10-23")
+    written = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(metric=VISITS_COUNT.id, label="전체 방문 수"),
+            Measure(metric=VISITS_COUNT.id, label="65세 이상 방문 수", filters=[bound]),
+        ],
+        period=YEAR,
+    )
+    found, said = age_reference(KNOWN, written, asked, TODAY)
+    assert found.measures[0].filters == []
+    assert [c.value for c in found.measures[1].filters] == ["1960-12-31"]
+    assert [n.code for n in said] == ["condition.age_reference"]
+    # A day the question states stays, on a measure as on the spec.
+    stated = "2025년 전체 방문 수와 65세 이상(1961-10-23까지 출생) 환자의 방문 수"
+    assert age_reference(KNOWN, written, stated, TODAY) == (written, [])
