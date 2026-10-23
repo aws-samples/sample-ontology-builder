@@ -101,7 +101,11 @@ test('187 proposals are navigable as decisions, with a single readable detail an
   await expect(model.locator('canvas')).toBeVisible();
   await expect(model.getByRole('navigation')).toBeVisible();
   await page.screenshot({ path: info.outputPath('review-model.png'), fullPage: true });
-  await model.getByRole('button', { name: /03 개념 분해/ }).click();
+  // The modes are named by an icon and their words since 3d252b6c4, no longer numbered.
+  await model
+    .getByRole('navigation', { name: '모형 보기 방식' })
+    .getByRole('button', { name: '개념 분해', exact: true })
+    .click();
   const layerButtons = model.locator('.diorama-label-layer');
   const layers = await layerButtons.count();
   expect(layers).toBeGreaterThan(0);
