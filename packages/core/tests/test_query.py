@@ -2005,13 +2005,62 @@ def test_a_question_the_spec_cannot_say_goes_to_each_later_path_in_turn():
     assert (result.status, result.engine, result.rows) == ("answered", "direct", [["1"]])
     # The later path's columns come with its own types, not the spec's.
     assert (result.columns, result.column_types) == (["값"], ["bigint"])
-    # The spec is read once (a shape it cannot say is not read again), then each path tries.
-    assert tried == ["ontop", "direct"]
+    # The spec is read once (a shape it cannot say is not read again), then each path
+    # tries: begun together, heard and read in their order.
+    assert sorted(tried) == ["direct", "ontop"]
     assert heard == ["queryspec", "interpret", "ontop", "direct"]
     [spec, by_ontop] = result.fallthrough
     assert (spec.engine, spec.kind, spec.shape) == ("queryspec", "shape", "집계한 값을 다시 집계")
     assert (by_ontop.engine, by_ontop.kind) == ("ontop", "failed")
     assert "가정" in texts(result.notes)
+
+
+def test_the_later_paths_are_begun_together_and_read_in_their_order():
+    # Neither path reads what the other said (Path.run): the model's SQL is not kept
+    # waiting on Ontop's run (2026-10-23 eval S review: 48 s, then 27 s).
+    import threading
+
+    direct_begun = threading.Event()
+
+    def ontop(question, snapshot, periods):
+        # Ends only once the direct path has begun beside it (or after 5 s, alone).
+        together = direct_begun.wait(timeout=5)
+        return PathAnswer(status="failed", message=f"together={together}")
+
+    def direct(question, snapshot, periods):
+        direct_begun.set()
+        return PathAnswer(status="answered", sql="SELECT 1", columns=["값"], rows=[["1"]])
+
+    result = ask(
+        FakeModel(SHAPE),
+        lambda *_: result_rows(),
+        [Path("ontop", ontop), Path("direct", direct)],
+        [],
+    )
+
+    assert (result.status, result.engine) == ("answered", "direct")
+    assert [(f.engine, f.reason) for f in result.fallthrough][1:] == [("ontop", "together=True")]
+
+
+def test_a_path_after_one_that_answered_is_not_read():
+    def ontop(question, snapshot, periods):
+        return PathAnswer(
+            status="answered", sql="SELECT 2", columns=["값"], column_types=["bigint"], rows=[["2"]]
+        )
+
+    def direct(question, snapshot, periods):
+        return PathAnswer(status="answered", sql="SELECT 1", columns=["값"], rows=[["1"]])
+
+    heard: list[str] = []
+    result = ask(
+        FakeModel(SHAPE),
+        lambda *_: result_rows(),
+        [Path("ontop", ontop), Path("direct", direct)],
+        heard,
+    )
+
+    assert (result.status, result.engine, result.rows) == ("answered", "ontop", [["2"]])
+    assert heard == ["queryspec", "interpret", "ontop"]
 
 
 def test_an_answer_the_spec_gives_goes_no_further():
