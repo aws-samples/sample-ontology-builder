@@ -30,7 +30,7 @@ from application.knowledge.expansion_models import Candidate, ReviewCase
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import ExpansionConflict, ExpansionRepository
 from core.analysis.athena import QueryResult
-from core.documents.model import Document, DocumentAnalysis
+from core.documents.model import Document, DocumentAnalysis, DocumentStatement
 from core.knowledge.definition_structure import (
     MOST_TABLES,
     StructuredDefinition,
@@ -49,13 +49,15 @@ from core.knowledge.document_definitions import (
     DocumentDefinition,
     canonical,
     metrics_named,
+    rebased,
     shares_head,
     still_held,
     terms_against,
     terms_named,
 )
 from core.knowledge.edit import TermAdd
-from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge
+from core.knowledge.forms import basis
+from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TextForm
 from core.knowledge.proposal_identity import fingerprint, prose, source_family, word
 from core.knowledge.registration import DecisionNeed, classify
 from core.query.metric_choice import metric_conditions
@@ -104,6 +106,7 @@ def definitions_of(document: Document, analysis: DocumentAnalysis) -> list[Docum
                 kind="definition" if rule else s.kind,  # type: ignore[arg-type]
                 document_id=document.id,
                 document_name=document.name,
+                i18n=_statement_forms(s, written),
             )
         for concept in (entities[e].concept for e in s.entities if e in entities):
             if concept not in held.concepts:
@@ -114,6 +117,18 @@ def definitions_of(document: Document, analysis: DocumentAnalysis) -> list[Docum
         if s.evidence.quote not in held.quotes and len(held.quotes) < 3:
             held.quotes.append(s.evidence.quote[:300])
     return list(found.values())
+
+
+def _statement_forms(statement: DocumentStatement, written: str) -> dict[str, TextForm]:
+    """The statement's forms (its words prepared with the analysis) that fit its words, as
+    the definition read from it holds them: for its word as written and its meaning."""
+    said = basis(statement.term, statement.text, ())
+    now = basis(written, statement.text.strip(), ())
+    return {
+        lang: form.model_copy(update={"basis": now})
+        for lang, form in statement.i18n.items()
+        if form.basis == said
+    }
 
 
 @dataclass
@@ -483,6 +498,7 @@ def register(
     # definition of any word.
     found = [d for d in found if d.word]
     for definition in found:
+        definition = rebased(definition)
         metrics, terms = definition.metrics, definition.terms
         change = TermAdd(
             term=TermKnowledge(
@@ -506,10 +522,13 @@ def register(
             run_id=f"document:{document.id}:analysis:{analysis.version}",
             knowledge_version=analysis.knowledge_version or 0,
             references=definition.citations,
-            original={"statement": definition.model_dump(mode="json")},
+            # Its words in other languages are no part of what was observed: kept apart
+            # (candidate_texts), so preparing them makes no candidate and moves no case.
+            original={"statement": definition.model_dump(mode="json", exclude={"i18n"})},
             original_family=source_family(document.sha256),
         )
         ids.append(candidate.id)
+        _keep_texts(registry.records, document.project_id, candidate, definition)
         held = definition.model_copy(
             update={"case_id": candidate.case_id, "candidate_id": candidate.id}
         )
@@ -525,6 +544,34 @@ def register(
     _prune(registry.records, document, carded, current)
     _prune_pending(registry.records, document, kept)
     return ids
+
+
+def _keep_texts(
+    records: ExpansionRepository,
+    project: str,
+    candidate: Candidate,
+    definition: DocumentDefinition,
+) -> None:
+    """The definition's words in other languages kept beside its candidate (its word and
+    meaning) and its case (its word): what the review list and detail show. A failure to
+    keep them is said, never the registration's."""
+    from application.knowledge import candidate_texts
+
+    if not definition.i18n:
+        return
+    words = basis(definition.word, definition.meaning, ())
+    target = basis(candidate.target, "", ())
+    labels = {
+        lang: TextForm(label=f.label, origin="generated", basis=target)
+        for lang, f in definition.i18n.items()
+        if f.label
+    }
+    try:
+        candidate_texts.put(records, project, candidate.id, words, definition.i18n)
+        if labels:
+            candidate_texts.put(records, project, candidate.case_id, target, labels)
+    except Exception:
+        log.warning("document.definition_texts_unkept", exc_info=True)
 
 
 def _pending_key(document_id: str, candidate_id: str) -> str:
@@ -681,7 +728,10 @@ def card_view(snapshot: KnowledgeSnapshot | None, context: dict[str, Any]) -> di
     return {
         "word": held[0].word,
         "documents": [
-            d.model_dump(include={"document_id", "document_name", "meaning", "citations", "quotes"})
+            d.model_dump(
+                mode="json",
+                include={"document_id", "document_name", "meaning", "citations", "quotes", "i18n"},
+            )
             for d in held
         ],
         "data": [
@@ -704,3 +754,76 @@ def decided_by_term(snapshot: KnowledgeSnapshot | None, context: dict[str, Any])
     if snapshot is None or not held or any(d.terms for d in held):
         return False
     return bool(terms_named(snapshot, held[0].word))
+
+
+def with_texts(records: ExpansionRepository, document: Document, analysis: DocumentAnalysis) -> int:
+    """The words `analysis` (the document's published one) has prepared since its
+    definitions were registered, carried onto them: each card's and pending note's
+    alternative of this document takes the forms of the statement it was read from (its
+    word and meaning the same: rebased), and its candidate's and case's kept texts are
+    written (candidate_texts). Nothing else of a card changes: its need, its decision's
+    key and premises stay, no candidate is made. How many rows were written."""
+    by_words: dict[tuple[str, str], dict[str, TextForm]] = {}
+    for s in analysis.statements:
+        written = " ".join(s.term.split())
+        if forms := _statement_forms(s, written):
+            by_words.setdefault((word(written), prose(s.text)), forms)
+
+    def worded(d: DocumentDefinition) -> DocumentDefinition:
+        forms = by_words.get((word(d.word), prose(d.meaning))) or by_words.get(
+            ("", prose(d.meaning))
+        )
+        if d.document_id != document.id or not forms:
+            return d
+        return rebased(d.model_copy(update={"i18n": {**forms, **d.i18n}}))
+
+    count = 0
+    for prefix in (CONTEXT, f"{PENDING}{document.id}#"):
+        after = ""
+        while True:
+            rows, following = records.page(document.project_id, prefix, 100, after)
+            for row in rows:
+                count += _with_texts(records, document, row.key, worded)
+            if following is None:
+                break
+            after = following
+    return count
+
+
+def _with_texts(
+    records: ExpansionRepository,
+    document: Document,
+    key: str,
+    worded: Callable[[DocumentDefinition], DocumentDefinition],
+) -> int:
+    for _ in range(4):
+        row = records.get(document.project_id, key)
+        if row is None:
+            return 0
+        if key.startswith(CONTEXT):
+            held = _held(row.data)
+            now = [worded(d) for d in held]
+            if now == held:
+                return 0
+            definition = dict(row.data["definition"])
+            definition["alternatives"] = [d.model_dump(mode="json") for d in now]
+            body = {**row.data, "definition": definition}
+        else:
+            before = DocumentDefinition.model_validate(row.data["definition"])
+            now = [worded(before)]
+            if now[0] == before:
+                return 0
+            body = {**row.data, "definition": now[0].model_dump(mode="json")}
+        try:
+            records.transact(document.project_id, {key: row.revision}, {key: body})
+        except ExpansionConflict:
+            continue
+        written = 1
+        for d in now:
+            stored = records.get(document.project_id, "CANDIDATE#" + d.candidate_id)
+            if d.document_id == document.id and d.i18n and stored is not None:
+                _keep_texts(records, document.project_id, Candidate.model_validate(stored.data), d)
+                written += 1
+        return written
+    log.warning("document.definition_texts_unwritten", extra={"key": key})
+    return 0

@@ -4478,6 +4478,10 @@ export interface components {
             parent?: string | null;
             /** Evidence */
             evidence: components["schemas"]["Evidence"][];
+            /** I18N */
+            i18n?: {
+                [key: string]: components["schemas"]["TextForm"];
+            };
         };
         /** CodeDomain */
         CodeDomain: {
@@ -6037,6 +6041,11 @@ export interface components {
              * @default false
              */
             search_indexed: boolean;
+            /** Summary I18N */
+            summary_i18n?: {
+                [key: string]: components["schemas"]["TextForm"];
+            };
+            texts?: components["schemas"]["PreparedTexts"] | null;
         };
         /**
          * DocumentCell
@@ -6139,6 +6148,10 @@ export interface components {
              * @default
              */
             about: string;
+            /** Texts */
+            texts?: {
+                [key: string]: string;
+            };
         };
         /** DocumentFinding */
         DocumentFinding: {
@@ -6394,6 +6407,10 @@ export interface components {
              */
             entities: string[];
             evidence: components["schemas"]["Evidence"];
+            /** I18N */
+            i18n?: {
+                [key: string]: components["schemas"]["TextForm"];
+            };
         };
         /** DocumentUpload */
         DocumentUpload: {
@@ -9189,6 +9206,24 @@ export interface components {
             /** Rejection Scope */
             rejection_scope?: "project" | null;
         };
+        /**
+         * PreparedTexts
+         * @description Which of the project's languages an analysis's words are prepared in (core.documents.
+         *     texts): `base`, the language it was written in; each other one `ready` (every item has
+         *     its words there) or `preparing` (some still missing: a screen says so, never showing the
+         *     base words as if they were that language's).
+         */
+        PreparedTexts: {
+            /** Base */
+            base: string;
+            /**
+             * Languages
+             * @default {}
+             */
+            languages: {
+                [key: string]: "ready" | "preparing";
+            };
+        };
         /** PreviewResponse */
         PreviewResponse: {
             /** Encoding */
@@ -10249,6 +10284,10 @@ export interface components {
             range: string;
             /** Evidence */
             evidence: components["schemas"]["Evidence"][];
+            /** I18N */
+            i18n?: {
+                [key: string]: components["schemas"]["TextForm"];
+            };
         };
         /**
          * RelationType

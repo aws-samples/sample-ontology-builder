@@ -9,6 +9,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from core.documents.model import Document, DocumentAnalysis, Evidence, Segment
+from core.knowledge.model import TextForm
 from core.knowledge.proposal_identity import fingerprint, source_family
 
 PAGE_SIZE = 40
@@ -24,6 +25,10 @@ class SourceNode(BaseModel):
     mapping_basis: str = ""
     evidence: list[Evidence] = Field(default_factory=list)
     origin_id: str = ""
+    # Its label and description in the project's other languages, as prepared with the
+    # analysis (core.documents.texts). Display only: no part of its identity or the
+    # knowledge's fingerprint. Additive: a release before reads the node without it.
+    i18n: dict[str, TextForm] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
 class SourceEdge(BaseModel):
@@ -36,6 +41,7 @@ class SourceEdge(BaseModel):
     origin_id: str = ""
     # This is a source assertion, including when its relation type is canonical.
     basis: Literal["source"] = "source"
+    i18n: dict[str, TextForm] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
 class SourceKnowledge(BaseModel):
@@ -96,6 +102,7 @@ def build(
             concept=concept.name,
             evidence=evidence,
             origin_id=concept.name,
+            i18n=concept.i18n,
         )
     for entity in analysis.entities:
         evidence = grounded(entity.mentions, f"entity:{entity.id}")
@@ -146,6 +153,10 @@ def build(
                 description=statement.text,
                 evidence=evidence,
                 origin_id=statement.id,
+                i18n={
+                    lang: form.model_copy(update={"label": form.label or form.description[:120]})
+                    for lang, form in statement.i18n.items()
+                },
             )
     for index, finding in enumerate(analysis.overview.findings if analysis.overview else []):
         if any(node.description == finding.text for node in nodes.values()):
@@ -197,6 +208,7 @@ def build(
                 label=relation.label,
                 evidence=evidence,
                 origin_id=relation.name,
+                i18n=relation.i18n,
             )
         )
     unique_edges = {}
@@ -222,8 +234,8 @@ def build(
             document.id,
             document.sha256,
             scope,
-            [node.model_dump(mode="json") for node in nodes.values()],
-            [edge.model_dump(mode="json") for edge in edges],
+            [node.model_dump(mode="json", exclude={"i18n"}) for node in nodes.values()],
+            [edge.model_dump(mode="json", exclude={"i18n"}) for edge in edges],
         ]
     )
     return SourceKnowledge(

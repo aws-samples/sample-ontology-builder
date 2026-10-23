@@ -1,0 +1,536 @@
+"""Words prepared in the project's languages where they are made, read as they are kept:
+a document's analysis (application/documents/analysis_texts.py), its definitions as
+proposals (document_definitions: the card, the candidate and its case) and the decisions
+an analysis registers (candidate_texts.CandidateTexts). Synthetic documents and knowledge;
+the translator is a fake that counts what it is asked."""
+
+from datetime import UTC, datetime
+
+import pytest
+
+from application.artifacts import InMemoryArtifactStore
+from application.documents.analysis_texts import prepared, same_meaning
+from application.knowledge import candidate_texts
+from application.knowledge.display_texts import TextPreparer
+from application.knowledge.document_definitions import CONTEXT, Comparer, card_view, pending
+from application.knowledge.expansion_intake import ExpansionIntake
+from application.knowledge.expansion_registry import ExpansionRegistry
+from application.knowledge.expansion_store import InMemoryExpansionRepository
+from application.knowledge.identifier_store import InMemoryIdentifierRepository
+from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
+from core.analysis.interpret import Filter
+from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
+from core.knowledge.definition_structure import StructuredDefinition
+from core.knowledge.edit import MetricAdd, MetricDefinition
+from core.knowledge.forms import Generated, basis
+from core.knowledge.model import (
+    ColumnKnowledge,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    TableKnowledge,
+    TextForm,
+)
+from core.knowledge.translate import Batch
+
+NOW = datetime(2026, 10, 23, tzinfo=UTC)
+PROJECT = "p"
+LANGUAGES = ("ko", "en", "ja")
+WORD = "활성 거래처"
+MEANING = "최근 90일 안에 승인된 구매 주문이 한 건 이상 있는 거래처"
+ACTIVE = MetricKnowledge(
+    id="shop.vendor.active_vendors",
+    name="active_vendors",
+    label="활성 거래처",
+    table="shop.vendor",
+    aggregation="count_distinct",
+    target_column="vendor_id",
+    filters=[Filter(column="active_flag", op="=", value="Y")],
+    time_column=None,
+)
+# The document's definition read onto the catalog: a structure other than the metric's.
+COMPARER = Comparer(
+    structure=lambda _s, _t, _w, _m: StructuredDefinition(
+        mapped=True, table="shop.vendor", aggregation="count_distinct", column="vendor_id"
+    )
+)
+
+
+class Translator:
+    """A fake translator: each item's words said in each language asked, but the
+    languages in `refuse`; every call kept."""
+
+    def __init__(self, refuse: set[str] | None = None) -> None:
+        self.calls: list[list[tuple[str, str, tuple[str, ...]]]] = []
+        self.refuse = refuse or set()
+
+    def __call__(self, items, base):
+        self.calls.append([(i.kind, i.id, tuple(langs)) for i, langs in items])
+        forms = [
+            Generated(
+                kind=item.kind,
+                id=item.id,
+                lang=lang,
+                basis=item.basis,
+                label=f"{item.label}[{lang}]" if item.label else "",
+                description=f"{item.description}[{lang}]" if item.description else "",
+                synonyms=(),
+            )
+            for item, langs in items
+            for lang in langs
+            if lang not in self.refuse
+        ]
+        return Batch(forms=forms, error="refused" if self.refuse else "")
+
+    def asked(self) -> set[tuple[str, str, str]]:
+        return {(k, i, lang) for call in self.calls for k, i, langs in call for lang in langs}
+
+
+def snapshot() -> KnowledgeSnapshot:
+    return KnowledgeSnapshot(
+        project_id=PROJECT,
+        version=1,
+        created_at=NOW,
+        analysis_runs=[],
+        tables=[
+            TableKnowledge(
+                id="shop.vendor",
+                database="shop",
+                name="vendor",
+                source_id="s",
+                rows=100,
+                columns=[
+                    ColumnKnowledge(name="vendor_id", type="string"),
+                    ColumnKnowledge(name="active_flag", type="string"),
+                ],
+            )
+        ],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[ACTIVE],
+    )
+
+
+def document() -> Document:
+    return Document(
+        id="doc-policy",
+        project_id=PROJECT,
+        name="구매 정책.pdf",
+        media_type="application/pdf",
+        uploaded_by="alice",
+        uploaded_at=NOW,
+        status="analyzed",
+        analysis_version=1,
+        sha256="ab" * 32,
+    )
+
+
+def analysis(version: int = 1, text: str = MEANING) -> DocumentAnalysis:
+    return DocumentAnalysis(
+        project_id=PROJECT,
+        document_id="doc-policy",
+        version=version,
+        created_at=NOW,
+        model="synthetic",
+        prompt_version="1",
+        knowledge_version=1,
+        summary="구매 정책과 용어",
+        statements=[
+            DocumentStatement(
+                id="s1",
+                kind="definition",
+                term=WORD,
+                text=text,
+                evidence=Evidence(segment=0, quote=text, start=0, end=len(text)),
+            ),
+            DocumentStatement(
+                id="s2",
+                kind="fact",
+                text="구매본부가 승인한다.",
+                evidence=Evidence(segment=1, quote="구매본부가", start=0, end=5),
+            ),
+        ],
+    )
+
+
+def intake(translate=None) -> ExpansionIntake:
+    artifacts = InMemoryArtifactStore()
+    knowledge = InMemoryKnowledgeRepository()
+    publish_version(
+        artifacts, knowledge, snapshot(), origin="test", applied="automatic", replaces=None
+    )
+    registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
+    texts = (
+        candidate_texts.CandidateTexts(TextPreparer(translate, "m"), lambda _p: LANGUAGES)
+        if translate is not None
+        else None
+    )
+    return ExpansionIntake(
+        registry, identifiers=InMemoryIdentifierRepository(), knowledge=knowledge, texts=texts
+    )
+
+
+def test_an_analysis_keeps_each_language_its_words_were_prepared_in():
+    translate = Translator()
+    done, said = prepared(TextPreparer(translate, "m"), analysis(), LANGUAGES)
+    assert said.failed == 0 and len(translate.calls) == 1
+    [definition, fact] = done.statements
+    assert definition.i18n["en"].label == f"{WORD}[en]"
+    assert definition.i18n["ja"].description == f"{MEANING}[ja]"
+    assert fact.i18n["en"].description == "구매본부가 승인한다.[en]" and not fact.i18n["en"].label
+    assert done.summary_i18n["ja"].description == "구매 정책과 용어[ja]"
+    assert done.texts is not None and done.texts.languages == {"en": "ready", "ja": "ready"}
+    # Only the words were asked: no quote, evidence location or id beyond the item's own.
+    assert translate.asked() == {
+        (kind, id_, lang)
+        for kind, id_ in (("summary", "summary"), ("statement", "s1"), ("statement", "s2"))
+        for lang in ("en", "ja")
+    }
+    assert same_meaning(analysis(), done)
+
+
+def test_a_language_that_fails_keeps_the_others_and_alone_is_asked_again():
+    first = Translator(refuse={"ja"})
+    done, said = prepared(TextPreparer(first, "m"), analysis(), LANGUAGES)
+    assert said.failed == 3 and said.errors == ["refused"]
+    assert done.texts is not None and done.texts.languages == {"en": "ready", "ja": "preparing"}
+    assert all("en" in s.i18n and "ja" not in s.i18n for s in done.statements)
+    again = Translator()
+    finished, _ = prepared(TextPreparer(again, "m"), done, LANGUAGES)
+    # The retry asks Japanese alone; English, prepared for the same words, is kept.
+    assert {lang for _, _, lang in again.asked()} == {"ja"}
+    assert finished.statements[0].i18n["en"] == done.statements[0].i18n["en"]
+    assert finished.texts is not None and finished.texts.languages["ja"] == "ready"
+    # Prepared whole, a third preparation asks nothing.
+    idle = Translator()
+    assert prepared(TextPreparer(idle, "m"), finished, LANGUAGES)[0] == finished
+    assert idle.calls == []
+
+
+def test_a_reanalysis_reuses_the_words_it_had_and_asks_only_for_words_changed():
+    before, _ = prepared(TextPreparer(Translator(), "m"), analysis(), LANGUAGES)
+    translate = Translator()
+    changed = analysis(version=2, text="승인된 구매 주문이 있는 거래처")
+    after, _ = prepared(TextPreparer(translate, "m"), changed, LANGUAGES, previous=before)
+    assert translate.asked() == {("statement", "s1", "en"), ("statement", "s1", "ja")}
+    assert after.statements[1].i18n == before.statements[1].i18n
+
+
+def test_a_late_answer_for_words_changed_since_is_not_written_over_them():
+    late = Generated(
+        kind="statement",
+        id="s1",
+        lang="en",
+        basis=basis(WORD, "an older meaning", ()),
+        label="Active vendor",
+        description="An older meaning",
+        synonyms=(),
+    )
+
+    def answers(items, base):
+        return Batch(forms=[late])
+
+    done, _ = prepared(TextPreparer(answers, "m"), analysis(), ("ko", "en"))
+    assert "en" not in done.statements[0].i18n
+    assert done.texts is not None and done.texts.languages == {"en": "preparing"}
+
+
+def test_without_a_translator_nothing_is_asked_and_every_other_language_is_preparing():
+    done, said = prepared(None, analysis(), LANGUAGES)
+    assert said.forms == [] and done.texts is not None
+    assert done.texts.languages == {"en": "preparing", "ja": "preparing"}
+
+
+def registry_rows(registry: ExpansionRegistry) -> dict[str, object]:
+    """Every registry row but the kept texts: what a decision, a candidate and its case
+    are."""
+    rows, after = [], ""
+    while True:
+        page, after_next = registry.records.page(PROJECT, "", 100, after)
+        rows += page
+        if after_next is None:
+            break
+        after = after_next
+    found = {}
+    for row in rows:
+        if row.key.startswith(candidate_texts.KEY):
+            continue
+        data = dict(row.data)
+        for stamp in ("created_at", "updated_at", "changed_at"):
+            data.pop(stamp, None)
+        found[row.key] = data
+    return found
+
+
+def without_texts(rows: dict[str, object]) -> dict[str, object]:
+    """The rows with the definitions' forms taken out of their cards and pending notes."""
+    import copy
+
+    found = copy.deepcopy(rows)
+    for data in found.values():
+        assert isinstance(data, dict)
+        for d in (data.get("definition") or {}).get("alternatives", []):
+            d.pop("i18n", None)
+        if isinstance(data.get("definition"), dict) and "word" not in data["definition"]:
+            data["definition"].pop("i18n", None)
+    return found
+
+
+def test_a_definition_carries_its_words_from_the_analysis_to_the_card_list_and_detail():
+    words, _ = prepared(TextPreparer(Translator(), "m"), analysis(), LANGUAGES)
+    plain, worded = intake(), intake()
+    ids = plain.document(document(), analysis(), comparer=COMPARER)
+    same = worded.document(document(), words, comparer=COMPARER)
+    assert len(ids) == len(same) == 1
+    # The same candidates, cases, decision and its premises: the words changed nothing
+    # but what is shown (their ids are each registry's own).
+    plain_rows, worded_rows = registry_rows(plain.registry), registry_rows(worded.registry)
+    assert len(plain_rows) == len(worded_rows)
+    [plain_card] = [d for k, d in plain_rows.items() if k.startswith(CONTEXT)]
+    [worded_card] = [d for k, d in worded_rows.items() if k.startswith(CONTEXT)]
+    assert plain_card["need"] == worded_card["need"]  # type: ignore[index]
+    assert plain_card["disposition"] == worded_card["disposition"]  # type: ignore[index]
+    [alternative] = worded_card["definition"]["alternatives"]  # type: ignore[index]
+    [bare] = plain_card["definition"]["alternatives"]  # type: ignore[index]
+    assert {
+        k: v for k, v in alternative.items() if k not in {"i18n", "case_id", "candidate_id"}
+    } == {k: v for k, v in bare.items() if k not in {"i18n", "case_id", "candidate_id"}}
+    candidate = worded.registry.candidate(PROJECT, same[0])
+    assert candidate.model_dump(exclude={"id", "case_id", "created_at", "updated_at"}) == (
+        plain.registry.candidate(PROJECT, ids[0]).model_dump(
+            exclude={"id", "case_id", "created_at", "updated_at"}
+        )
+    )
+    # The same words from the analysis to the card (the decision box) ...
+    card = card_view(snapshot(), worded_card)  # type: ignore[arg-type]
+    assert card is not None
+    [shown] = card["documents"]
+    assert shown["meaning"] == MEANING and shown["i18n"]["en"]["description"] == f"{MEANING}[en]"
+    assert shown["i18n"]["ja"]["label"] == f"{WORD}[ja]"
+    # ... to the review list (the case) and its detail (the candidate) ...
+    held = candidate_texts.read(worded.registry.records, PROJECT, [candidate.id, candidate.case_id])
+    case = worded.registry.review(PROJECT, candidate.case_id)
+    listed = candidate_texts.view(held.get(case.id), (case.target, "", ()), LANGUAGES)
+    assert listed["languages"] == {"en": "ready", "ja": "ready"}
+    assert listed["forms"]["en"]["label"] == f"{WORD}[en]"
+    detail = candidate_texts.view(held.get(candidate.id), (WORD, MEANING, ()), LANGUAGES)
+    assert detail["forms"]["en"]["description"] == f"{MEANING}[en]"
+    # ... and to what a question reads while it is undecided.
+    [undecided] = pending(worded.registry.records, PROJECT)
+    assert undecided.i18n["en"].description == f"{MEANING}[en]"
+    # A document read without its words prepared: the list says each language preparing.
+    bare_texts = candidate_texts.read(plain.registry.records, PROJECT, [ids[0]])
+    assert bare_texts == {}
+    view = candidate_texts.view(None, (WORD, MEANING, ()), LANGUAGES)
+    assert view["languages"] == {"en": "preparing", "ja": "preparing"} and view["forms"] == {}
+
+
+def test_the_same_document_registered_again_with_its_words_writes_no_new_candidate():
+    found = intake()
+    ids = found.document(document(), analysis(), comparer=COMPARER)
+    before = registry_rows(found.registry)
+    words, _ = prepared(TextPreparer(Translator(), "m"), analysis(), LANGUAGES)
+    # The same analysis, its words prepared since (the backfill): no conflict, no new
+    # candidate, the case not reopened, the decision's premises the same.
+    assert found.document(document(), words, comparer=COMPARER) == ids
+    after = registry_rows(found.registry)
+    assert without_texts(after) == without_texts(before)
+    held = candidate_texts.read(found.registry.records, PROJECT, ids)
+    assert held[ids[0]].forms["en"].label == f"{WORD}[en]"
+
+
+def test_a_proposals_kept_words_are_never_written_over_by_other_words():
+    records = InMemoryExpansionRepository()
+    now = basis(WORD, MEANING, ())
+    english = TextForm(label="Active vendor", description="d", origin="generated", basis=now)
+    assert candidate_texts.put(records, PROJECT, "c1", now, {"en": english})
+    # A late answer for other words is not taken; a language held for the same words is
+    # kept, a missing one added.
+    stale = english.model_copy(update={"basis": basis(WORD, "old", ()), "label": "Old"})
+    assert not candidate_texts.put(records, PROJECT, "c1", now, {"en": stale})
+    other = english.model_copy(update={"label": "Other"})
+    japanese = english.model_copy(update={"label": "アクティブ取引先"})
+    assert candidate_texts.put(records, PROJECT, "c1", now, {"en": other, "ja": japanese})
+    held = candidate_texts.read(records, PROJECT, ["c1"])["c1"]
+    assert (
+        held.forms["en"].label == "Active vendor" and held.forms["ja"].label == "アクティブ取引先"
+    )
+    # A proposal whose words changed shows none of the old ones: its languages preparing.
+    view = candidate_texts.view(held, (WORD, "다른 정의", ()), ("ko", "en"))
+    assert view["forms"] == {} and view["languages"] == {"en": "preparing"}
+
+
+def test_an_analysis_decision_reuses_the_knowledge_words_and_asks_only_for_new_ones():
+    translate = Translator()
+    found = intake(translate)
+    texts = found.texts
+    assert texts is not None
+    known = snapshot()
+    english = TextForm(
+        label="Active vendors",
+        description="",
+        origin="generated",
+        basis=basis(ACTIVE.label, ACTIVE.description, ACTIVE.synonyms),
+    )
+    known = known.model_copy(
+        update={"metrics": [ACTIVE.model_copy(update={"i18n": {"en": english}})]}
+    )
+    same_words = MetricAdd(
+        table=ACTIVE.table,
+        name=ACTIVE.name,
+        definition=MetricDefinition.model_validate(
+            ACTIVE.model_dump(include=set(MetricDefinition.model_fields)) | {"filters": []}
+        ),
+    )
+    written = texts.prepare(
+        found.registry.records,
+        PROJECT,
+        [("candidate-1", same_words.model_dump(mode="json"))],
+        known,
+    )
+    assert written == 1
+    # English was the knowledge's for the same words: Japanese alone was asked.
+    assert translate.asked() == {("metric", "candidate-1", "ja")}
+    held = candidate_texts.read(found.registry.records, PROJECT, ["candidate-1"])["candidate-1"]
+    assert held.forms["en"] == english and held.forms["ja"].label == f"{ACTIVE.label}[ja]"
+    # Prepared again, nothing is asked and nothing written.
+    assert (
+        texts.prepare(
+            found.registry.records, PROJECT, [("candidate-1", same_words.model_dump(mode="json"))]
+        )
+        == 0
+    )
+    assert len(translate.calls) == 1
+
+
+@pytest.mark.parametrize("languages", [("ko",), ("en",)])
+def test_a_project_of_one_language_asks_nothing(languages):
+    translate = Translator()
+    done, _ = prepared(TextPreparer(translate, "m"), analysis(), languages)
+    assert translate.calls == [] and done.texts is not None and done.texts.languages == {}
+
+
+def stored_document():
+    """A published document of the analysis above, in memory: its record, its analysis
+    and a pipeline that prepares its words (a fake translator) and loads its graph."""
+    from adapters.models.document_pipeline import document_client
+    from adapters.warehouse.analysis import source_query
+    from application.documents.document_pipeline import DocumentPipeline
+    from application.documents.document_store import (
+        InMemoryDocumentFiles,
+        InMemoryDocumentRepository,
+        save_analysis,
+    )
+
+    documents, files = InMemoryDocumentRepository(), InMemoryDocumentFiles()
+    documents.put(document())
+    save_analysis(files, analysis())
+    translate, loaded = Translator(), []
+    pipeline = DocumentPipeline(
+        documents,
+        files,
+        InMemoryArtifactStore(),
+        InMemoryKnowledgeRepository(),
+        "m",
+        graph_loader=lambda *args: loaded.append(args),
+        query_factory=source_query,
+        model_client=document_client,
+        languages=lambda _p: LANGUAGES,
+        texts=TextPreparer(translate, "m"),
+    )
+    return documents, files, pipeline, translate, loaded
+
+
+def test_the_backfill_counts_without_asking_or_writing_and_writes_words_alone_when_applied():
+    from application.documents.document_store import load_analysis
+    from application.documents.texts_backfill import backfill
+    from application.knowledge.document_definitions import with_texts
+
+    documents, files, pipeline, translate, loaded = stored_document()
+    found = intake()
+    found.document(document(), analysis(), comparer=COMPARER)
+    records = found.registry.records
+    before = registry_rows(found.registry)
+    lines: list[str] = []
+    counted = backfill(
+        [PROJECT, "other"],
+        lambda p: LANGUAGES if p == PROJECT else ("ko",),
+        documents,
+        files,
+        records,
+        apply=False,
+        prepare_document=pipeline.prepare_texts,
+        say=lines.append,
+    )
+    # A dry run: the scope said, nothing asked, nothing written.
+    assert counted.totals() == {
+        "documents": 1,
+        "documents_missing": 1,
+        "forms_missing": 6,
+        "decisions": 0,
+        "decisions_missing": 0,
+        "written": 0,
+        "failed": 0,
+    }
+    assert "other" not in counted.projects  # one language: nothing to prepare
+    assert translate.calls == [] and loaded == []
+    assert load_analysis(files, PROJECT, "doc-policy", 1) == analysis()
+    applied = backfill(
+        [PROJECT],
+        lambda _p: LANGUAGES,
+        documents,
+        files,
+        records,
+        apply=True,
+        prepare_document=pipeline.prepare_texts,
+        carry_definitions=lambda d, a: with_texts(records, d, a),
+        say=lines.append,
+    )
+    assert applied.totals()["failed"] == 0 and applied.totals()["written"] > 0
+    after = load_analysis(files, PROJECT, "doc-policy", 1)
+    assert same_meaning(analysis(), after)
+    assert after.texts is not None and after.texts.languages == {"en": "ready", "ja": "ready"}
+    assert len(loaded) == 1  # its graph written again with the words, once
+    # The card, its candidate and case: the same decision, now with the words.
+    rows = registry_rows(found.registry)
+    assert without_texts(rows) == without_texts(before)
+    [card] = [d for k, d in rows.items() if k.startswith(CONTEXT)]
+    [alternative] = card["definition"]["alternatives"]  # type: ignore[index]
+    assert alternative["i18n"]["en"]["description"] == f"{MEANING}[en]"
+    [candidate_id] = [d["id"] for k, d in rows.items() if k.startswith("CANDIDATE#")]  # type: ignore[index]
+    assert candidate_texts.read(records, PROJECT, [candidate_id])[candidate_id].forms["ja"]
+    # Again: nothing left to ask.
+    calls = len(translate.calls)
+    again = backfill(
+        [PROJECT],
+        lambda _p: LANGUAGES,
+        documents,
+        files,
+        records,
+        apply=True,
+        prepare_document=pipeline.prepare_texts,
+        say=lines.append,
+    )
+    assert again.totals()["documents_missing"] == 0 and len(translate.calls) == calls
+
+
+def test_a_document_analyzed_again_meanwhile_is_left_to_its_own_preparation():
+    documents, files, pipeline, _translate, loaded = stored_document()
+    documents.put(document().model_copy(update={"analysis_version": 2}))
+    from application.documents.document_store import save_analysis
+
+    save_analysis(files, analysis(version=2))
+    real_get = documents.get
+    seen = {"n": 0}
+
+    def moving(project, id_):
+        seen["n"] += 1
+        found = real_get(project, id_)
+        # Read first at version 2, then a third analysis lands before the write.
+        if seen["n"] > 1 and found is not None:
+            return found.model_copy(update={"analysis_version": 3})
+        return found
+
+    documents.get = moving  # type: ignore[method-assign]
+    done = pipeline.prepare_texts(PROJECT, "doc-policy")
+    assert done["skipped"] == "analyzed again" and loaded == []

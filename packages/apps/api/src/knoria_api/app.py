@@ -73,8 +73,10 @@ from application.documents.document_pipeline import DocumentPipeline, InlineDocu
 from application.documents.document_search import DocumentSearch
 from application.documents.document_store import InMemoryDocumentFiles, InMemoryDocumentRepository
 from application.documents.document_vectors import InMemoryDocumentVectors, VectorIndex
+from application.knowledge.candidate_texts import CandidateTexts
 from application.knowledge.change_store import InMemoryChangeRepository, ReviewUnavailable
 from application.knowledge.chat_store import InMemoryChatRepository
+from application.knowledge.display_texts import TextPreparer
 from application.knowledge.document_definitions import pending as pending_definitions
 from application.knowledge.document_definitions import usable_documents
 from application.knowledge.evaluation_import_service import Registration
@@ -282,12 +284,21 @@ def create_app(
     app.state.expansion_decisions = ExpansionDecisions(
         app.state.expansion_registry, app.state.identifiers
     )
+    # Words prepared in the project's other languages where they are made (a document's
+    # analysis, a proposal registered): the knowledge's translator, a test's translate_fn.
+    app.state.text_preparer = TextPreparer(
+        translate_fn or translate_with_bedrock(settings.llm_model_id), settings.llm_model_id
+    )
     app.state.expansion_intake = (
         ExpansionIntake(
             app.state.expansion_registry,
             settings.knowledge_review_mode,
             app.state.identifiers,
             app.state.knowledge,
+            texts=CandidateTexts(
+                app.state.text_preparer,
+                lambda project_id: knowledge_languages(app.state.projects, project_id),
+            ),
         )
         if settings.knowledge_review_mode != "legacy"
         else None
@@ -568,6 +579,7 @@ def create_app(
                 query_factory=source_query,
                 model_client=document_client,
                 languages=lambda project_id: knowledge_languages(app.state.projects, project_id),
+                texts=app.state.text_preparer,
                 material_purpose=app.state.source_context_records.purpose,
                 on_ready=(
                     None

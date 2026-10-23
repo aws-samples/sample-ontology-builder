@@ -625,6 +625,8 @@ def get_analysis(
             analysis = analysis.model_copy(
                 update={
                     "summary": "",
+                    # Its words in other languages say what the summary says.
+                    "summary_i18n": {},
                     "entities": [],
                     "relations": [],
                     "statements": [],
@@ -634,6 +636,8 @@ def get_analysis(
                     "rejected": [],
                 }
             )
+        # As stored: an agent's citation pins the analysis by its digest (agent_run). One
+        # made before its words were prepared says no readiness (texts-backfill writes it).
         return analysis
     except (KeyError, ClientError) as error:
         raise HTTPException(404, f"분석 버전 {wanted}이(가) 없습니다.") from error

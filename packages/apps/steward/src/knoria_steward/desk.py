@@ -62,10 +62,12 @@ def _analysis_of(analysis: DocumentAnalysis) -> dict[str, Any]:
             for s in analysis.statements[:MAX_ITEMS]
         ],
         "proposed_concepts": [
-            p.model_dump(mode="json", exclude={"evidence"}) for p in analysis.class_proposals
+            p.model_dump(mode="json", exclude={"evidence", "i18n"})
+            for p in analysis.class_proposals
         ],
         "proposed_relations": [
-            p.model_dump(mode="json", exclude={"evidence"}) for p in analysis.relation_proposals
+            p.model_dump(mode="json", exclude={"evidence", "i18n"})
+            for p in analysis.relation_proposals
         ],
     }
 

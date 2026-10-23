@@ -5,6 +5,11 @@ typed by their concept. Each mention, relation and statement points at the segme
 and the words it rests on. Unknown concepts and relation types use document-scoped IRIs.
 The compatibility status records whether a relation type is known, not whether the
 individual assertion has been verified; source assertions remain usable independently.
+
+The summary's and each statement's words in the project's other languages, prepared with
+the analysis (core.documents.texts), are `kn:shownText` literals tagged by language: the
+base words stay the one `rdfs:comment` every reader reads, a reader of the stored texts
+picks its language's beside it (core.documents.evidence).
 """
 
 from urllib.parse import quote
@@ -13,6 +18,7 @@ from rdflib import RDF, RDFS, BNode, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import SKOS, XSD
 
 from core.documents.model import Document, DocumentAnalysis, Evidence
+from core.documents.texts import shown_texts
 from core.knowledge.rdf import KN, concept_iri, relation_type_property
 
 PROV = Namespace("http://www.w3.org/ns/prov#")
@@ -41,6 +47,9 @@ def document_graph(
     g.add((doc, KN.model, Literal(analysis.model)))
     if analysis.summary:
         g.add((doc, RDFS.comment, Literal(analysis.summary, lang=language)))
+        for lang, text in shown_texts(analysis.summary_i18n).items():
+            if lang != language:
+                g.add((doc, KN.shownText, Literal(text, lang=lang)))
 
     segments: set[int] = set()
 
@@ -116,6 +125,9 @@ def document_graph(
         g.add((node, RDF.type, KN.Statement))
         g.add((node, KN.kind, Literal(statement.kind)))
         g.add((node, RDFS.comment, Literal(statement.text, lang=language)))
+        for lang, text in shown_texts(statement.i18n).items():
+            if lang != language:
+                g.add((node, KN.shownText, Literal(text, lang=lang)))
         if statement.term:
             g.add((node, KN["term"], Literal(statement.term)))
         for entity_id in statement.entities:

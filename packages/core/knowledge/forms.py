@@ -46,9 +46,13 @@ KINDS: tuple[Kind, ...] = (
     "relation_type",
     "term",
 )
+# The kinds of words that are not a snapshot's items, prepared the same way where they are
+# made (core.documents.texts): what a document's analysis states (a statement: its word
+# and what it says of it) and its summary. A person edits no form of these.
+TextKind = Kind | Literal["statement", "summary"]
 # The words of each kind, as its forms hold them: a relation has a label alone, a table
 # and a relation type no synonyms. A term's label is the term, its description its meaning.
-FIELDS: dict[Kind, tuple[str, ...]] = {
+FIELDS: dict[TextKind, tuple[str, ...]] = {
     "table": ("label", "description"),
     "column": ("label", "description", "synonyms"),
     "metric": ("label", "description", "synonyms"),
@@ -56,6 +60,8 @@ FIELDS: dict[Kind, tuple[str, ...]] = {
     "relation": ("label",),
     "relation_type": ("label", "description"),
     "term": ("label", "description", "synonyms"),
+    "statement": ("label", "description"),
+    "summary": ("description",),
 }
 # What a form holds at most: synonyms past this are not the item's names but a list.
 MOST_SYNONYMS = 8
@@ -69,7 +75,7 @@ class Item:
     a concept's or a relation type's name, a relation's id, the term), its base words and
     its forms. `about` names what it is part of (a column's table), for the translator."""
 
-    kind: Kind
+    kind: TextKind
     id: str
     label: str
     description: str
@@ -206,16 +212,22 @@ def missing(snapshot: KnowledgeSnapshot, languages: Iterable[str]) -> list[tuple
     """Each item and language of `languages` (but the base one) it has no form for that
     fits its words: none, or a generated one written for other words. An edited form is
     never missing, marked for review or not: generation writes none over it."""
-    wanted = [lang for lang in dict.fromkeys(languages) if lang != snapshot.base_language]
-    found = []
-    for item in items(snapshot):
+    return gaps(items(snapshot), languages, snapshot.base_language)
+
+
+def gaps(found: Iterable[Item], languages: Iterable[str], base: str) -> list[tuple[Item, str]]:
+    """`missing` over any items (a snapshot's, or a document analysis's: core.documents.
+    texts): each item with words and each language but `base` it has no fitting form in."""
+    wanted = [lang for lang in dict.fromkeys(languages) if lang != base]
+    result = []
+    for item in found:
         if not (item.label or item.description or item.synonyms):
             continue  # nothing to say in another language
         for lang in wanted:
             form = item.forms.get(lang)
             if form is None or (form.origin == "generated" and not _fits(form, item)):
-                found.append((item, lang))
-    return found
+                result.append((item, lang))
+    return result
 
 
 def _fits(form: TextForm, item: Item) -> bool:
@@ -234,7 +246,7 @@ def _fits(form: TextForm, item: Item) -> bool:
 class Generated:
     """A form the model wrote for an item, and the base words' digest it was written for."""
 
-    kind: Kind
+    kind: TextKind
     id: str
     lang: str
     basis: str
@@ -243,7 +255,7 @@ class Generated:
     synonyms: tuple[str, ...]
 
 
-def clean(kind: Kind, label: str, description: str, synonyms: Iterable[str]) -> TextForm | None:
+def clean(kind: TextKind, label: str, description: str, synonyms: Iterable[str]) -> TextForm | None:
     """A form's words as kept: each field the kind has, trimmed, a label that is no name
     (labels.a_name: past NAME_LENGTH or a sentence) dropped, at most MOST_SYNONYMS
     synonyms, none of them the label. None when nothing is left. Origin and basis are
@@ -291,22 +303,38 @@ def with_generated(
 
     def rebuild(kind: Kind, id_: str, now: str, forms: dict[str, TextForm]) -> dict[str, TextForm]:
         nonlocal taken
-        for g in by_item.get((kind, id_), []):
-            if g.basis != now or g.lang == snapshot.base_language:
-                continue
-            if (held := forms.get(g.lang)) is not None and held.origin == "edited":
-                continue
-            if generated_error(current_items[kind, id_], g.label, g.description):
-                continue
-            form = clean(kind, g.label, g.description, g.synonyms)
-            if form is None:
-                continue
-            forms[g.lang] = form.model_copy(update={"basis": now})
-            taken += 1
-        return forms
+        written, n = taking(
+            current_items[kind, id_], forms, by_item.get((kind, id_), []), snapshot.base_language
+        )
+        taken += n
+        return written
 
     written = rebuilt(snapshot, rebuild)
     return written, sum(len(v) for v in by_item.values()) - taken
+
+
+def taking(
+    item: Item, forms: dict[str, TextForm], generated: Iterable[Generated], base: str
+) -> tuple[dict[str, TextForm], int]:
+    """`forms` (the item's, as held now) with each generated form of `item` that fits it,
+    and how many were taken. One is left out when it was written for other words than the
+    item's now (its basis: a late answer is fenced out), is in the base language, would
+    write over a person's form, or is incomplete or empty once cleaned."""
+    now = item.basis
+    taken = 0
+    for g in generated:
+        if g.basis != now or g.lang == base:
+            continue
+        if (held := forms.get(g.lang)) is not None and held.origin == "edited":
+            continue
+        if generated_error(item, g.label, g.description):
+            continue
+        form = clean(item.kind, g.label, g.description, g.synonyms)
+        if form is None:
+            continue
+        forms[g.lang] = form.model_copy(update={"basis": now})
+        taken += 1
+    return forms, taken
 
 
 def edited(

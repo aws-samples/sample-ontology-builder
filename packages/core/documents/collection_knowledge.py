@@ -146,7 +146,7 @@ def proposal_groups(items: list[tuple[Document, DocumentAnalysis]]) -> list[dict
             add(
                 "concept",
                 p.name,
-                p.model_dump(exclude={"evidence"}),
+                p.model_dump(exclude={"evidence", "i18n"}),
                 document,
                 p.evidence,
                 analysis.version,
@@ -155,7 +155,7 @@ def proposal_groups(items: list[tuple[Document, DocumentAnalysis]]) -> list[dict
             add(
                 "relation",
                 p.name,
-                p.model_dump(exclude={"evidence"}),
+                p.model_dump(exclude={"evidence", "i18n"}),
                 document,
                 p.evidence,
                 analysis.version,

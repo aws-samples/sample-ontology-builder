@@ -1492,11 +1492,13 @@ def _document_definition_fixture() -> dict[str, Any]:
     from application.knowledge.expansion_registry import ExpansionRegistry
     from core.analysis.interpret import Filter
     from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
+    from core.knowledge.forms import basis
     from core.knowledge.model import (
         ColumnKnowledge,
         KnowledgeSnapshot,
         MetricKnowledge,
         TableKnowledge,
+        TextForm,
     )
 
     project = PROJECT + "-definitions"
@@ -1564,6 +1566,16 @@ def _document_definition_fixture() -> dict[str, Any]:
                 term=term,
                 text=text,
                 evidence=Evidence(segment=i, quote=text, start=0, end=len(text)),
+                # Its words prepared in another language (2026-10-23): carried onto the
+                # card's alternative and kept beside its candidate (DISPLAY_TEXT#).
+                i18n={
+                    "ja": TextForm(
+                        label=f"{term} (ja)",
+                        description=f"{text} (ja)",
+                        origin="generated",
+                        basis=basis(term, text, ()),
+                    )
+                },
             )
             for i, (term, text) in enumerate(said)
         ],
@@ -1829,10 +1841,13 @@ def _document_content(artifacts: Any) -> None:
         GeneratedSpan,
         PageAnalysis,
         PageCheck,
+        PreparedTexts,
         ReferencedImage,
         RegionTranscription,
         Segment,
     )
+    from core.knowledge.forms import basis
+    from core.knowledge.model import TextForm
 
     box = Box(left=0.1, top=0.1, width=0.5, height=0.2)
     native = "A1 매출\nB1 =SUM(B2:B3)"
@@ -1889,9 +1904,29 @@ def _document_content(artifacts: Any) -> None:
             summary="매출 집계표",
             statements=[
                 DocumentStatement(
-                    id="overview-0", kind="fact", text="매출을 집계한다", evidence=evidence
+                    id="overview-0",
+                    kind="fact",
+                    text="매출을 집계한다",
+                    evidence=evidence,
+                    # Its words prepared in another language with the analysis
+                    # (2026-10-23, core.documents.texts).
+                    i18n={
+                        "en": TextForm(
+                            description="Sales are totalled",
+                            origin="generated",
+                            basis=basis("", "매출을 집계한다", ()),
+                        )
+                    },
                 )
             ],
+            summary_i18n={
+                "en": TextForm(
+                    description="A sales tally",
+                    origin="generated",
+                    basis=basis("", "매출 집계표", ()),
+                )
+            },
+            texts=PreparedTexts(base="ko", languages={"en": "ready", "ja": "preparing"}),
             overview=DocumentOverview(
                 document_type="집계표",
                 purpose="월 매출",

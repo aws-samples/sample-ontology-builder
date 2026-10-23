@@ -267,6 +267,10 @@ class DocumentPipeline:
     # What each collection import's documents have cost (application.documents.
     # import_spend): added to as each call returns, read as each document's turn begins.
     spend: Any = None
+    # Writes the analysis's words in the project's other languages as it is published
+    # (application.knowledge.display_texts, the knowledge's translator); None: none
+    # written, those languages `preparing` (core.documents.texts).
+    texts: Any = None
 
     def _base(self, project_id: str) -> str:
         return self.languages(project_id)[0]
@@ -1048,6 +1052,7 @@ class DocumentPipeline:
             quality=quality,
             **resolved.model_dump(),
         )
+        analysis = self._with_texts(document, analysis)
         search_index = ""
         if self.index_document:
             self._save(self._document(event).model_copy(update={"step": "index"}))
@@ -1133,6 +1138,72 @@ class DocumentPipeline:
             "entities": len(analysis.entities),
             "relations": len(analysis.relations),
             "statements": len(analysis.statements),
+        }
+
+    def _with_texts(self, document: Document, analysis: DocumentAnalysis) -> DocumentAnalysis:
+        """The analysis with its words in the project's other languages: those the analysis
+        before held for the same words reused, the rest asked once (a batch the model does
+        not answer leaves its forms missing, the language `preparing`, never the analysis
+        unpublished)."""
+        from application.documents.analysis_texts import prepared
+
+        previous = None
+        if document.analysis_version is not None:
+            try:
+                previous = load_analysis(
+                    self.files, document.project_id, document.id, document.analysis_version
+                )
+            except Exception as error:
+                if not missing(error):
+                    log.warning("document.texts_previous_unread", exc_info=True)
+        try:
+            written, said = prepared(
+                self.texts, analysis, self.languages(document.project_id), previous
+            )
+        except Exception:
+            log.exception("document.texts_unprepared")
+            return analysis
+        if said.errors:
+            log.warning(
+                "document.texts_partial %s",
+                json.dumps(
+                    {"document": document.id, "failed": said.failed, "error": said.errors[0]}
+                ),
+            )
+        return written
+
+    def prepare_texts(self, project_id: str, document_id: str) -> dict[str, Any]:
+        """The words still missing of a published analysis written (a retry, the backfill
+        command): only its forms change, checked so, then its graph is written again. What
+        each language is then, and how many forms were written."""
+        from application.documents.analysis_texts import prepared, same_meaning
+
+        document = self.documents.get(project_id, document_id)
+        if document is None or document.status != "analyzed" or document.analysis_version is None:
+            return {"document": document_id, "skipped": "not analyzed"}
+        version = document.analysis_version
+        before = load_analysis(self.files, project_id, document_id, version)
+        after, said = prepared(self.texts, before, self.languages(project_id))
+        if after == before:
+            return {"document": document_id, "written": 0, "texts": _texts(after)}
+        if not same_meaning(before, after):
+            raise ValueError("a text preparation changed more than the analysis's forms")
+        current = self.documents.get(project_id, document_id)
+        if current is None or current.analysis_version != version:
+            # Analyzed again meanwhile: that analysis prepared its own words.
+            return {"document": document_id, "skipped": "analyzed again"}
+        save_analysis(self.files, after)
+        snapshot = self._snapshot(project_id)
+        approved = {r.name for r in snapshot.relation_types} if snapshot else set()
+        turtle = document_graph(current, after, approved, self._base(project_id))
+        self.files.put_json(graph_key(current, version), turtle.serialize(format="turtle"))
+        if self.graph_loader:
+            self.graph_loader(project_id, document_id, graph_key(current, version), version)
+        return {
+            "document": document_id,
+            "written": len(said.forms),
+            "failed": said.failed,
+            "texts": _texts(after),
         }
 
     def _after_publish(self, document: Document, analysis: DocumentAnalysis) -> None:
@@ -1318,6 +1389,10 @@ class DocumentPipeline:
         except Exception as error:
             log.exception("run failed")
             self.fail({**ids, "error": {"Cause": str(error)}})
+
+
+def _texts(analysis: DocumentAnalysis) -> dict[str, str]:
+    return dict(analysis.texts.languages) if analysis.texts else {}
 
 
 class InlineDocumentStarter:

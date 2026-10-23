@@ -35,6 +35,8 @@
     uv run python scripts/knoria_ops.py index-pending [--apply]       # counts; --apply writes
     uv run python scripts/knoria_ops.py vectors-backfill [--project <id>] [--apply]  # likewise
     uv run python scripts/knoria_ops.py vectors-smoke   # writes and deletes a synthetic two
+    uv run python scripts/knoria_ops.py texts-backfill [--project <id>] [--apply]  # counts;
+        --apply asks the project's model for words missing in its languages and writes them
     uv run python scripts/knoria_ops.py fallthroughs [<project_id>] [--since 7d|24h|<iso>]
         [--code 'plan.*'] [--merge]   # read-only: why the QuerySpec passed questions on
     uv run python scripts/knoria_ops.py leftovers [--out docs/local/deletion-dryrun-<date>.txt]

@@ -40,6 +40,7 @@ from application.knowledge.expansion_suggestions import (
     evaluate,
 )
 from application.projects.access import Role, require_whole_data
+from application.projects.repository import knowledge_languages
 from core.knowledge.edit import Change
 from core.knowledge.identifier_references import current_change
 from core.knowledge.model import STORED
@@ -125,6 +126,7 @@ def suggestions(
                 "other": expanded_candidate(
                     service,
                     service.candidate(project_id, item.other_candidate_id),
+                    languages=knowledge_languages(request.app.state.projects, project_id),
                 ),
                 "comparison_basis": compare_basis(
                     service, project_id, candidate_id, item.other_candidate_id

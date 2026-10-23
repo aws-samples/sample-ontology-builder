@@ -11,7 +11,7 @@ script, knoria_ops is that module, and a test's stand-in for one of them is the 
     copying     inventory, warehouse-copy
     files       file-import
     stack       live-env, cost, csp-reports, index-pending, hold-conversations,
-                vectors-backfill, vectors-smoke
+                vectors-backfill, vectors-smoke, texts-backfill
     leftovers   leftovers, delete-leftovers
     web         web-probe
 """

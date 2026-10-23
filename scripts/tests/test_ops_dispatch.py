@@ -50,6 +50,7 @@ RUNS = {
     "hold-conversations": ("stack", "hold_conversations"),
     "vectors-backfill": ("stack", "vectors_backfill"),
     "vectors-smoke": ("stack", "vectors_smoke"),
+    "texts-backfill": ("stack", "texts_backfill"),
     "web-probe": ("web", "web_probe"),
 }
 
