@@ -136,20 +136,31 @@ def _language(text: str) -> str:
     return "ko" if re.search("[가-힣]", text) else "en"
 
 
-def _labels(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, str]:
+def _labels(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, language: str | None = None
+) -> dict[str, str]:
     """The catalog's names as the model may write them, each to its label: a table by its
     id or name, a column by table.column (with or without its database), a metric by its
     id or name; a column or a metric by its name alone when all of that name read the same."""
+
+    def display(item) -> str:
+        if language and language != snapshot.base_language:
+            form = item.i18n.get(language)
+            # No translation: keep the catalog name instead of injecting base-language
+            # words into a sentence the model already wrote in the reader's language.
+            return form.label if form and form.label else item.name
+        return item.label or item.name
+
     named: dict[str, str] = {}
     bare: dict[str, set[str]] = {}
     for metric in snapshot.metrics:
-        named.setdefault(metric.id, metric.label or metric.name)
-        bare.setdefault(metric.name, set()).add(metric.label or metric.name)
+        named.setdefault(metric.id, display(metric))
+        bare.setdefault(metric.name, set()).add(display(metric))
     for table in snapshot.tables:
         for key in (table.id, table.name):
-            named.setdefault(key, table.label or table.name)
+            named.setdefault(key, display(table))
         for column in table.columns:
-            label = column.label or column.name
+            label = display(column)
             named.setdefault(f"{table.id}.{column.name}", label)
             named.setdefault(f"{table.name}.{column.name}", label)
             bare.setdefault(column.name, set()).add(label)
@@ -161,7 +172,7 @@ def _labels(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, str]:
     for measure in spec.measures:
         metric = by_id.get(measure.metric or "")
         if metric is not None:
-            named[metric.name] = metric.label or metric.name
+            named[metric.name] = display(metric)
     return named
 
 
@@ -185,7 +196,7 @@ def shown_reason(reason: str, spec: QuerySpec, snapshot: KnowledgeSnapshot) -> s
     if not text:
         return ""
     lang = _language(text)
-    labels = _labels(snapshot, spec)
+    labels = _labels(snapshot, spec, lang)
     # A name the catalog holds is the data's, even one the spec also has (reason, base_dt).
     words = (spec_words() | catalog_words(snapshot)) - _catalog_names(snapshot)
 

@@ -19,7 +19,10 @@ def response_instruction(language: ResponseLanguage) -> str:
         "even when the user's message or earlier conversation uses another language. "
         "This explicit preference takes precedence over inferring the response "
         "language from the text. "
-        "Preserve literal quotations, proper names, code, tool names and identifiers. "
+        "Translate natural-language business terms and human-readable field labels, "
+        "including business terms inside quotation marks; do not mix source-language "
+        "labels into the reply. Preserve actual verbatim source quotations, proper names, "
+        "code, tool names, literal values and physical schema identifiers. "
         "Do not change the meaning of the question or the knowledge's base language."
     )
 

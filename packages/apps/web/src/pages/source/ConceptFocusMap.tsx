@@ -1,4 +1,4 @@
-import { shownLabel } from '../../lib/knowledge';
+import { shown, shownLabel } from '../../lib/knowledge';
 import { ArrowLeft, ChevronRight } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -89,7 +89,7 @@ export function ConceptFocusMap({
                 key={row.key}
                 card={card}
                 row={row}
-                label={c?.label || row.column}
+                label={shownLabel(c ?? {}, row.column)}
                 name={row.column}
                 tag={
                   key && records.has(card.table.id)
@@ -102,7 +102,9 @@ export function ConceptFocusMap({
                 selected={chosen === `${card.table.id}.${row.column}`}
                 dim={Boolean(chosen) && chosen !== `${card.table.id}.${row.column}`}
                 match={false}
-                title={[c?.label, row.column, c?.description].filter(Boolean).join(' · ')}
+                title={[shown(c ?? {}).label, row.column, shown(c ?? {}).description]
+                  .filter(Boolean)
+                  .join(' · ')}
                 onPick={() =>
                   onFocus({ kind: 'table', id: card.table.id, tab: 'columns', item: row.column })
                 }

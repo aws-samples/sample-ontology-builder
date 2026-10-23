@@ -26,6 +26,8 @@ export function changeLabels(
   for (const concept of snapshot?.concepts ?? [])
     concepts.set(concept.name, shownLabel(concept, concept.name));
   const tables = new Map(snapshot?.tables.map((table) => [table.id, table]) ?? []);
+  const metrics = new Map(snapshot?.metrics.map((metric) => [metric.id, metric]) ?? []);
+  const terms = new Map(snapshot?.terms?.map((term) => [term.term, term]) ?? []);
   const relations = new Map(snapshot?.concept_relations?.map((r) => [r.id, r]) ?? []);
   const types = new Map(snapshot?.relation_types?.map((r) => [r.name, r]) ?? []);
   const joins = new Map(snapshot?.joins.map((join) => [join.id, join]) ?? []);
@@ -48,6 +50,15 @@ export function changeLabels(
 
   return (item: Reached): ChangeLabel => {
     const fallback = { title: item.label || item.id, context: '' };
+    if (item.kind === 'metric') {
+      const metric = metrics.get(item.id);
+      if (metric)
+        return { title: shownLabel(metric, metric.name), context: tableName(metric.table) };
+    }
+    if (item.kind === 'term') {
+      const term = terms.get(item.id);
+      if (term) return { title: shownLabel({ ...term, label: term.term }, term.term), context: '' };
+    }
     if (item.kind === 'concept') return { title: conceptName(item.id), context: '' };
     if (item.kind === 'table' && tables.has(item.id))
       return { title: tableName(item.id), context: tables.get(item.id)?.source_name ?? '' };

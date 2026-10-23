@@ -998,7 +998,7 @@ export const AGGREGATION: Record<MetricKnowledge['aggregation'], string> = trans
  * last part of its id.
  */
 export function denominatorName(id: string, metrics: MetricKnowledge[] = []): string {
-  return metrics.find((m) => m.id === id)?.label || id.split('.').slice(-1)[0];
+  return shownLabel(metrics.find((m) => m.id === id) ?? {}, id.split('.').slice(-1)[0]);
 }
 
 /**
@@ -1010,7 +1010,8 @@ export function describeMetric(
   table: TableKnowledge | undefined,
   metrics?: MetricKnowledge[],
 ): string {
-  const label = (name: string) => table?.columns.find((c) => c.name === name)?.label || name;
+  const label = (name: string) =>
+    shownLabel(table?.columns.find((c) => c.name === name) ?? {}, name);
   const what =
     metric.aggregation === 'count' && !metric.target_column
       ? AGGREGATION.count
