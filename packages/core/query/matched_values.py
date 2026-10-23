@@ -122,9 +122,11 @@ def _figure(rows: list[list[str | None]] | None) -> str:
 # A reading sent back once with the values its containment matched (answer.py): the
 # question's own words read against the data's values, an exact list of those it means.
 SENT_BACK = (
-    "조건 {conditions}이(가) 데이터에서 맞은 값입니다. 질문이 뜻하는 값만 골라 그 값들을 "
-    "그대로 나열한 조건(op in)으로 다시 답하세요. 질문의 말이 여러 낱말이면(예: 종류와 "
-    "대상) 모두에 맞는 값만 고르세요. 모두가 질문이 뜻하는 값이면 같은 조건으로 답하세요."
+    "조건 {conditions}이(가) 이 컬럼에서 측정한 값 가운데 맞은 값입니다(카탈로그에 값 목록이 "
+    "없어도 이 값들은 데이터에 있습니다). 질문이 뜻하는 값만 골라 그 값들을 그대로 나열한 "
+    "조건(op in)으로 다시 답하세요. 질문의 말이 여러 낱말이면(예: 2형과 당뇨처럼 종류와 "
+    "대상) 조건에 빠진 말까지 이 값들로 걸러 모두에 맞는 값만 고르세요. 모두가 질문이 뜻하는 "
+    "값이면 같은 조건으로 답하세요."
 )
 
 
@@ -206,12 +208,16 @@ def fragment_values(
 
 
 def match_check(
-    spec: QuerySpec, run: RunSpec, seen: list[tuple[str, list[str]]] | None = None
+    spec: QuerySpec,
+    run: RunSpec,
+    seen: list[tuple[str, list[str]]] | None = None,
+    ask: bool = True,
 ) -> tuple[list[Note], Clarification | None]:
     """The notes saying what each like of `spec` matched over the answer's rows, and the
     question back when some values hold its term only inside a longer word; nothing when
     its values are not read (a failure, too many: the answer stands as compiled).
-    `seen`, when given, gets each like's pattern and the values it matched as words."""
+    `seen`, when given, gets each like's pattern and every value holding its term. `ask`
+    False: never the question back (the values are read again first, answer.py)."""
     notes: list[Note] = []
     for m, i, c in _likes(spec):
         term = contained_term(str(c.value))
@@ -224,8 +230,8 @@ def match_check(
         if not held:
             continue
         if seen is not None:
-            seen.append((str(c.value), words or held))
-        if not inside or not words:
+            seen.append((str(c.value), held))
+        if not inside or not words or not ask:
             # One reading only (every value holds it as a word, or none: a fragment,
             # fragment_values): said, never asked with fewer than two options.
             notes.append(
