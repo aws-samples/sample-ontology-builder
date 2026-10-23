@@ -20,7 +20,7 @@ from core.analysis.link_dictionaries import DICTIONARY_MAX_ROWS
 from core.analysis.link_struct_keys import struct_candidates, struct_keys
 from core.knowledge.concepts import derive_concepts
 from core.knowledge.model import Concept, UnconfirmedPair
-from core.knowledge.verify import verify_keys
+from core.knowledge.verify import verify_identities, verify_keys
 from core.query.prompt_knowledge import detail
 
 # More rows than a reference table holds: a composite toward it is never formed from
@@ -513,3 +513,30 @@ def test_an_empty_imported_table_says_its_row_key_whatever_was_stated(stated):
     query, _ = _counting(db)
     [counted] = verify_keys(snapshot([known]), query).tables
     assert counted.key_columns == ["_record_id"] and not counted.key_verified
+
+
+def test_an_arrays_elements_are_never_their_parents_rows_however_unique_today():
+    # One tag a unit today: _parent_id is counted unique, by a metric's count or a claim.
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA tpch")
+    db.execute(
+        "CREATE TABLE tpch.unit_tags AS SELECT 'j' || CAST(i AS VARCHAR) AS _record_id, "
+        "'p' || CAST(i AS VARCHAR) AS _parent_id, 0 AS _index, "
+        "'t' || CAST(i % 5 AS VARCHAR) AS value FROM range(300) t(i)"
+    )
+    known = table(
+        "tpch.unit_tags",
+        [
+            column("_record_id", "string", "identifier"),
+            column("_parent_id", "string", "identifier"),
+            column("_index", "bigint", "attribute"),
+            column("value", "string", "code"),
+        ],
+        grain_columns=["_parent_id"],
+        unique_sets=[["_parent_id"], ["_parent_id", "_index"]],
+    )
+    query, _ = _counting(db)
+    fresh = verify_keys(snapshot([known]), query)
+    [counted] = verify_identities(fresh, query).tables
+    assert counted.key_columns == ["_record_id"]
+    assert not [u for u in counted.unique_sets if {"_parent_id", "_index"} & set(u)]
