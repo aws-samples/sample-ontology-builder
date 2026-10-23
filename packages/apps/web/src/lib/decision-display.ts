@@ -1,4 +1,5 @@
 import i18n from '../i18n';
+import type { KeptTexts } from './display-text';
 import ko from '../i18n/locales/ko/review';
 import { shownLabel, tableTitle, type Change, type KnowledgeSnapshot } from './knowledge';
 
@@ -24,6 +25,8 @@ export type Decision = {
       meaning: string;
       citations?: string[];
       quotes?: string[];
+      /** Its word and meaning in the project's languages, as prepared with its analysis. */
+      texts?: KeptTexts;
     }[];
     data: { metric: string; label: string; conditions: string }[];
   };

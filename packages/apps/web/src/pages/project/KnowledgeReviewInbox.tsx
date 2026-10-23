@@ -13,6 +13,8 @@ import { reviewReading } from '../../lib/knowledge';
 import './knowledge-review-inbox.css';
 import { DocumentLoading } from '../documents/DocumentLoading';
 import { ChevronRight } from 'lucide-react';
+import { PreparingMark } from '../../components/PreparingMark';
+import { pickKept, type KeptTexts, type Picked } from '../../lib/display-text';
 
 type ReviewCase = {
   id: string;
@@ -22,6 +24,8 @@ type ReviewCase = {
   state: 'open' | 'prepared' | 'resolved' | 'deferred';
   candidates: number;
   current_decision: string;
+  /** Its target's words in the project's languages, prepared when it was registered. */
+  texts?: KeptTexts;
 };
 type Candidate = {
   case_revision?: number;
@@ -34,7 +38,34 @@ type Candidate = {
   contradictions: number;
   value: Record<string, unknown>;
   requires?: { target: string; case_id: string }[];
+  /** Its words in the project's languages, prepared when it was registered. */
+  texts?: KeptTexts;
 };
+
+/** A case's target as the reader reads it: its kept words in the screen's language. */
+function caseTarget(item: ReviewCase): Picked {
+  return pickKept({ label: item.target }, item.texts);
+}
+
+/** A candidate's meaning (else its description, else its name) as the reader reads it. */
+function candidateText(candidate: Candidate): { text: string; picked: Picked } {
+  const meaning = candidate.value.meaning ?? candidate.value.description;
+  const picked = pickKept(
+    { label: candidate.label, description: meaning == null ? '' : String(meaning) },
+    candidate.texts,
+  );
+  return { text: picked.description || picked.label, picked };
+}
+
+function CandidateText({ candidate }: { candidate: Candidate }) {
+  const { text, picked } = candidateText(candidate);
+  return (
+    <>
+      <span lang={picked.language}>{text}</span>
+      <PreparingMark picked={picked} />
+    </>
+  );
+}
 type Decision = {
   id: string;
   state: string;
@@ -117,7 +148,8 @@ export function KnowledgeReviewInbox({
                   aria-current={selected === item.id ? 'true' : undefined}
                   onClick={() => setSelected(item.id)}
                 >
-                  <strong>{item.target || item.question}</strong>
+                  <strong>{caseTarget(item).label || item.question}</strong>
+                  <PreparingMark picked={caseTarget(item)} />
                   <span className="knowledge-review-case-meta">
                     <span>{t('registry.alternatives', { count: item.candidates })}</span>
                     <span data-state={item.state}>{t(`registry.state.${item.state}`)}</span>
@@ -225,7 +257,14 @@ function ReviewCasePanel({
     <article aria-label={t('registry.detail')}>
       {item.isError && <p role="alert">{String(item.error)}</p>}
       {item.isPending && <DocumentLoading label={t('registry.loading')} />}
-      {item.data && <h3>{item.data.case.question}</h3>}
+      {item.data && (
+        <h3>
+          {item.data.case.target
+            ? t('registry.caseQuestion', { name: caseTarget(item.data.case).label })
+            : item.data.case.question}
+          <PreparingMark picked={caseTarget(item.data.case)} />
+        </h3>
+      )}
       {item.data?.candidates.map((candidate) => (
         <div className="knowledge-review-alternative" key={candidate.id}>
           <label>
@@ -243,7 +282,7 @@ function ReviewCasePanel({
               }}
             />
             <span>
-              {String(candidate.value.meaning ?? candidate.value.description ?? candidate.label)}
+              <CandidateText candidate={candidate} />
             </span>
           </label>
           <CandidateFields value={candidate.value} />
@@ -263,8 +302,7 @@ function ReviewCasePanel({
       {after && <Button onClick={() => setAfter('')}>{t('registry.first')}</Button>}
       {selected && (
         <p>
-          {t('registry.selected')}:{' '}
-          {String(selected.value.meaning ?? selected.value.description ?? selected.label)}
+          {t('registry.selected')}: <CandidateText candidate={selected} />
         </p>
       )}
       {selected?.requires?.map((need) =>
@@ -489,7 +527,7 @@ function CandidateSuggestions({
         {suggestions.data?.items.map((item) => (
           <li key={item.other_candidate_id}>
             <p>
-              {String(item.other.value.meaning ?? item.other.value.description ?? item.other.label)}
+              <CandidateText candidate={item.other} />
             </p>
             <p>{item.reasons.join(' ')}</p>
             {item.judgment && (
@@ -711,7 +749,7 @@ function DependencyChoice({
             disabled={candidate.status === 'rejected' || candidate.status === 'separate'}
             onChange={() => onSelect(candidate)}
           />
-          {String(candidate.value.description ?? candidate.value.meaning ?? candidate.label)}
+          <CandidateText candidate={candidate} />
         </label>
       ))}
       {choices.data?.next && (

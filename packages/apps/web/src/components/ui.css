@@ -272,3 +272,15 @@
 .model-md-waiting {
   white-space: pre-wrap;
 }
+
+/* Words shown in their own language while the screen's is still being prepared. */
+.text-preparing {
+  display: inline-block;
+  margin-inline-start: 0.4em;
+  padding: 0 0.4em;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.75em;
+  white-space: nowrap;
+}

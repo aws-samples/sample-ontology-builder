@@ -1,6 +1,7 @@
 import i18n, { locale } from '../i18n';
 import { request, requestPaged } from './api';
 import { internalColumn } from './identifier-reference';
+import { pickText } from './display-text';
 
 /** The languages knowledge is written in (core.knowledge.model.LANGUAGES). */
 export type KnowledgeLanguage = 'ko' | 'en' | 'ja';
@@ -31,23 +32,14 @@ export type Worded = {
 /**
  * An item's words as the reader reads them: its form in the screen's language where it has
  * one, else its own (base) words. A lookup over what the knowledge holds; nothing is asked.
+ * The one pick every screen uses (display-text.pickText), over the item's forms.
  */
 export function shown(
   item: Worded,
   language: string = locale(),
 ): { label: string; description: string; synonyms: string[] } {
-  const own = {
-    label: item.label ?? '',
-    description: item.description ?? '',
-    synonyms: item.synonyms ?? [],
-  };
-  const form = item.i18n?.[language];
-  if (!form) return own;
-  return {
-    label: form.label || own.label,
-    description: form.description || own.description,
-    synonyms: form.synonyms.length ? form.synonyms : own.synonyms,
-  };
+  const { label, description, synonyms } = pickText({ ...item, forms: item.i18n }, language);
+  return { label, description, synonyms };
 }
 
 /** Every word an item's forms hold, in each language: what a search meets it by too. */

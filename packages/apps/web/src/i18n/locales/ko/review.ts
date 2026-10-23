@@ -75,6 +75,7 @@ export default {
       '현재 기본 동작과 같은 제외 범위의 확인입니다. 새 제외 동작으로 보지 않으며, 다른 변경과 함께 적용할 때는 전체 영향을 확인합니다.',
   },
   registry: {
+    caseQuestion: '{{name}}: 어떤 정의와 적용 범위를 사용할까요?',
     showObservations: '자료 등록 내역도 보기',
     caseList: '검토 항목',
     selectCase: '검토할 항목을 선택하세요',

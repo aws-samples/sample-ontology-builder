@@ -19,13 +19,18 @@ import {
 import { useContext, useLayoutEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Dialog } from '../../components/Dialog';
+import { pickText, textForms } from '../../lib/display-text';
 import { ModelMarkdown } from '../../components/ModelMarkdown';
 import { SqlView } from '../../components/SqlView';
 import { formatBytes } from '../../lib/analyses';
 import { answerTrend } from '../../lib/answer-trend';
 import { answerColumns, cellText, figure, type ColumnFormat } from '../../lib/answer-columns';
 import { compactKo } from '../../lib/format';
-import type { KnowledgeSnapshot } from '../../lib/knowledge';
+import {
+  KNOWLEDGE_LANGUAGES,
+  type KnowledgeLanguage,
+  type KnowledgeSnapshot,
+} from '../../lib/knowledge';
 import { AnswerNotes } from './AnswerNotes';
 import { AnswerReason } from './AnswerReason';
 import type {
@@ -596,14 +601,21 @@ function DocumentsSay({ evidence }: { evidence: DocumentEvidence[] }) {
       </h4>
       <ul>
         {evidence.map((item) => {
-          // Evidence.text is an analysis explanation, not the verbatim source quote.
-          // The API has no translated forms for it. Only identify unambiguous scripts;
-          // Latin text and Han characters alone do not establish a language.
-          const language = /[\uac00-\ud7a3]/.test(item.text)
-            ? 'ko'
-            : /[\u3040-\u30ff]/.test(item.text)
-              ? 'ja'
-              : undefined;
+          // Evidence.text is an analysis explanation, not the verbatim source quote. Its
+          // words prepared with the analysis in the reader's language come first (kept, not
+          // asked: display-text.pickText); else its own, whose language only an
+          // unambiguous script tells (Latin text and Han characters alone do not).
+          const kept = pickText({ description: item.text, forms: textForms(item.texts) });
+          const text = kept.description;
+          const language =
+            kept.state === 'ready' &&
+            KNOWLEDGE_LANGUAGES.includes(kept.language as KnowledgeLanguage)
+              ? (kept.language as KnowledgeLanguage)
+              : /[\uac00-\ud7a3]/.test(item.text)
+                ? 'ko'
+                : /[\u3040-\u30ff]/.test(item.text)
+                  ? 'ja'
+                  : undefined;
           const explanationLabel = language
             ? t('answer.analysisExplanationIn', {
                 language: t(`languages.${language}`, { ns: 'knowledge' }),
@@ -620,7 +632,7 @@ function DocumentsSay({ evidence }: { evidence: DocumentEvidence[] }) {
               {item.text && (
                 <div className="answer-document-explanation">
                   <small>{explanationLabel}</small>
-                  <p lang={language}>{item.text}</p>
+                  <p lang={language}>{text}</p>
                 </div>
               )}
               {item.quote.trim() && (

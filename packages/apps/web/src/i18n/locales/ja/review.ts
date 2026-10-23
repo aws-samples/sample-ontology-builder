@@ -78,6 +78,7 @@ export default {
       '現在の既定の除外範囲と同じ内容の確認です。新しい除外動作ではありません。他の変更と合わせて適用する場合は全体の影響を確認してください。',
   },
   registry: {
+    caseQuestion: '{{name}}: どの定義と適用範囲を使いますか？',
     showObservations: '資料登録の履歴も表示',
     caseList: '確認項目',
     selectCase: '確認する項目を選択してください',

@@ -16,6 +16,8 @@ import {
 import './decision-inbox.css';
 
 import { decisionDisplay, type Decision } from '../../lib/decision-display';
+import { pickKept } from '../../lib/display-text';
+import { PreparingMark } from '../../components/PreparingMark';
 
 export function DecisionInbox({
   projectId,
@@ -177,15 +179,27 @@ export function DecisionInbox({
                         ))}
                       </section>
                     )}
-                    {current.definitions.documents.map((document) => (
-                      <details key={document.document_id}>
-                        <summary>
-                          {t('decisionText.documentOriginal')} ·{' '}
-                          {document.document_name || document.document_id}
-                        </summary>
-                        <p>{document.meaning}</p>
-                      </details>
-                    ))}
+                    {current.definitions.documents.map((document) => {
+                      // The document's meaning in the reader's language as prepared with its
+                      // analysis; the words it was written in stay under its original.
+                      const said = pickKept(
+                        { label: current.definitions?.word, description: document.meaning },
+                        document.texts,
+                      );
+                      return (
+                        <section key={document.document_id} className="decision-document">
+                          {said.state === 'ready' && <p lang={said.language}>{said.description}</p>}
+                          <PreparingMark picked={said} />
+                          <details>
+                            <summary>
+                              {t('decisionText.documentOriginal')} ·{' '}
+                              {document.document_name || document.document_id}
+                            </summary>
+                            <p lang={document.texts?.base}>{document.meaning}</p>
+                          </details>
+                        </section>
+                      );
+                    })}
                   </div>
                 )}
                 {(display.title !== current.title || display.reason !== current.reason) && (

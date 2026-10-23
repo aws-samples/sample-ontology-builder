@@ -192,3 +192,60 @@ test('decision guidance follows the display language while original evidence and
     await act(() => i18n.changeLanguage('ko'));
   }
 });
+
+test("a document's definition reads its prepared words in the screen language, none asked", async () => {
+  const { default: i18n } = await import('../../i18n');
+  const meaning = '최근 6개월 내 구매한 활성 공급사';
+  const definition = {
+    ...decision('definition-case'),
+    kind: 'registry',
+    title: "'활성 공급사'을(를) 어떤 정의로 볼까요?",
+    reason: '문서의 정의와 프로젝트에서 사용 중인 정의가 다릅니다.',
+    members: ['document:doc1'],
+    definitions: {
+      word: '활성 공급사',
+      documents: [
+        {
+          document_id: 'doc1',
+          document_name: 'vendor-policy.pdf',
+          meaning,
+          // Prepared with the document's analysis: English ready, Japanese not yet.
+          texts: {
+            base: 'ko',
+            forms: {
+              en: {
+                label: 'Active supplier',
+                description: 'An active supplier that purchased in the last 6 months',
+                synonyms: [],
+              },
+            },
+            languages: { en: 'ready', ja: 'preparing' },
+          },
+        },
+      ],
+      data: [],
+    },
+  };
+  const fetched = vi.fn(async () => Response.json({ items: [definition], total: 1, next: null }));
+  vi.stubGlobal('fetch', fetched);
+  await i18n.changeLanguage('en');
+  try {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <DecisionInbox projectId="p" onClose={() => {}} onOpen={() => {}} />
+      </QueryClientProvider>,
+    );
+    expect(
+      await screen.findByText('An active supplier that purchased in the last 6 months'),
+    ).toBeVisible();
+    // The words it was written in stay under the original.
+    expect(screen.getByText(meaning)).not.toBeVisible();
+    const calls = fetched.mock.calls.length;
+    await act(() => i18n.changeLanguage('ja'));
+    expect(screen.queryByText(/An active supplier/)).toBeNull();
+    expect(screen.getByText('翻訳を準備中')).toBeVisible();
+    expect(fetched.mock.calls.length).toBe(calls);
+  } finally {
+    await act(() => i18n.changeLanguage('ko'));
+  }
+});
