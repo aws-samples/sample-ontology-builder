@@ -362,3 +362,34 @@ def test_knowledge_that_changes_between_the_apis_pages_is_read_again_from_the_fi
     value, _ = asyncio.run(api_pages(api, "/projects/p/knowledge/pages"))
     assert value == {"snapshot": {"tables": ["v2"] * 40_000}}
     assert len(api.reads) == 2
+
+
+def test_knowledge_read_again_as_the_same_bytes_is_sent_its_first_page_only(monkeypatch):
+    # A large project's knowledge tools read it whole on every call (2026-10-23 eval S
+    # review: 5-12 s a call); the bytes the first page names, joined before, are not
+    # sent again. The first page is read every time: what the reader may see is the API's.
+    from mcp_contract import data
+    from mcp_contract.data import api_pages
+
+    class Paged(DataApi):
+        pages = 0
+
+        async def get(self, path, params=None):
+            self.pages += 1
+            return await super().get(path, params)
+
+    monkeypatch.setattr(data, "KNOWLEDGE_JOINED", data.Joined(most=2))
+    api = Paged({"snapshot": {"tables": ["t"] * 40_000}}, knowledge_page=100_000)
+    first, _ = asyncio.run(api_pages(api, "/projects/p/knowledge/pages"))
+    read = api.pages
+    assert read > 1
+
+    again, _ = asyncio.run(api_pages(api, "/projects/p/knowledge/pages"))
+
+    assert again == first
+    assert api.pages - read == 1
+    # Other bytes (the knowledge changed, or what the reader may see) are read whole.
+    api.value = {"snapshot": {"tables": ["u"] * 40_000}}
+    changed, _ = asyncio.run(api_pages(api, "/projects/p/knowledge/pages"))
+    assert changed == api.value
+    assert api.pages - read - 1 == read

@@ -282,8 +282,9 @@ def over_http(lambda_handler, lambda_app, sizes: list[int]) -> KnoriaApi:
 
 
 def test_an_mcp_client_over_http_reads_a_large_projects_knowledge_in_pages_under_the_limit(
-    lambda_handler, lambda_app, project, large
+    lambda_handler, lambda_app, project, large, monkeypatch
 ):
+    monkeypatch.setattr(data, "KNOWLEDGE_JOINED", data.Joined(most=2))  # none joined before
     sizes: list[int] = []
     api = over_http(lambda_handler, lambda_app, sizes)
 
@@ -301,7 +302,12 @@ def test_an_mcp_client_over_http_reads_a_large_projects_knowledge_in_pages_under
     assert described["knowledge_version"] == 1
     # The resource pages it again, by its own (MCP's) page size, of the same bytes.
     assert first["encoding"] == "base64-json" and first["total_bytes"] > 6_500_000
-    assert len(sizes) > 8 and max(sizes) < MARGIN
+    assert max(sizes) < MARGIN
+    # Read whole once (three pages); the tools after it are sent only the first page of
+    # the bytes they were shown before (mcp_contract.data.KNOWLEDGE_JOINED), and a
+    # pending-definitions read beside list_metrics.
+    pages = [s for s in sizes if s > 1_000_000]
+    assert len(pages) == 3 + 3
 
 
 def test_a_member_kept_to_part_of_the_data_reads_only_that_part_in_pages(

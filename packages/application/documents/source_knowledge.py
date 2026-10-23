@@ -20,12 +20,10 @@ def backoff(attempt: int) -> None:
     time.sleep(random.uniform(0.002, min(0.25, 0.005 * (2 ** min(attempt, 6)))))
 
 
-def usable_claim_documents(
-    records: ExpansionRepository,
-    project: str,
-    documents: list[Document],
-) -> list[Document]:
-    """Source search may still read originals; derived RDF must respect rejected extraction."""
+def blocked_keys(records: ExpansionRepository, project: str) -> dict[str, set[str]]:
+    """Every block record of the project, by prefix (SOURCE_BLOCK#: a document's id;
+    SOURCE_UNIT_BLOCK#: its unit), read a page at a time: one listing, not two reads a
+    document."""
     blocked: dict[str, set[str]] = {}
     for prefix in ("SOURCE_BLOCK#", "SOURCE_UNIT_BLOCK#"):
         keys: set[str] = set()
@@ -37,11 +35,31 @@ def usable_claim_documents(
                 break
             after = following
         blocked[prefix] = keys
-    return [
-        doc
-        for doc in documents
-        if doc.id not in blocked["SOURCE_BLOCK#"] and unit(doc) not in blocked["SOURCE_UNIT_BLOCK#"]
-    ]
+    return blocked
+
+
+class Blocked:
+    """Whether a project's document has its derived claims withheld, as
+    SourceKnowledgeStore.blocked says, from one listing of its block records
+    (blocked_keys): for listing many documents (list_documents' answer view)."""
+
+    def __init__(self, keys: dict[str, set[str]]) -> None:
+        self._documents, self._units = keys["SOURCE_BLOCK#"], keys["SOURCE_UNIT_BLOCK#"]
+
+    def blocked(self, document: Document | None) -> bool | None:
+        if document is None:
+            return None
+        return document.id in self._documents or unit(document) in self._units
+
+
+def usable_claim_documents(
+    records: ExpansionRepository,
+    project: str,
+    documents: list[Document],
+) -> list[Document]:
+    """Source search may still read originals; derived RDF must respect rejected extraction."""
+    blocked = Blocked(blocked_keys(records, project))
+    return [doc for doc in documents if not blocked.blocked(doc)]
 
 
 def unit(document: Document) -> str:
@@ -64,6 +82,10 @@ class SourceKnowledgeStore:
     ) -> None:
         self.records, self.files, self.documents = records, files, documents
         self.collections, self.knowledge = collections, knowledge
+
+    def blocking(self, project_id: str) -> Blocked:
+        """blocked for many of the project's documents, from one listing."""
+        return Blocked(blocked_keys(self.records, project_id))
 
     def blocked(self, document):
         if document is None:
