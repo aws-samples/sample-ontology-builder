@@ -492,7 +492,7 @@ def namesake_choice(
             if _named_by(said, chosen, m, specific):
                 alternatives.setdefault(_computes(m, valid, tables), m)
         if not alternatives:
-            across = _across(snapshot, spec, index, chosen, valid)
+            across = _across(snapshot, spec, index, chosen, valid, said)
             if across is not None:
                 return across
             continue
@@ -527,15 +527,18 @@ def _across(
     index: int,
     chosen: MetricKnowledge,
     valid: dict[str, MetricKnowledge],
+    said: str,
 ) -> tuple[QuerySpec, Clarification | None, str | None] | None:
-    """The spec's metric beside another table's of a definition pair with it, when the
-    spec's own label for the measure says a word of the other's names, specific (few of
-    the catalog's metrics are named with it: _word_spread) and none of its own (2026-10-23
-    R review No 28: "업데이트 완료 단말 비율" read on a campaign table's "단말 업데이트
-    성공률", the devices' "업데이트 완료율" beside it, 32.6% or 39.85% as the model
-    picked). The one a person decided; else the other whose whole name the label says
-    (and not one of the spec's), or the one alone its words name; else asked. None: the
-    label tells nothing apart."""
+    """The spec's metric beside another table's of a definition pair with it (2026-10-23 R
+    review No 28: a campaign table's "단말 업데이트 성공률" and the devices' "업데이트
+    완료율", 32.6% or 39.85% as the model picked). The person's words decide: the one the
+    question (`said`, normalised) names, by a whole name or its table's label, the spec's
+    own kept when the question names it. The model's
+    label for the measure is no one's choice (review b94768e6c No 1: "요약 테이블 기준"
+    moved to the rows by a label): when the question names neither and the label says a
+    specific word (few of the catalog's metrics are named with it: _word_spread) of
+    another's names and none of the spec's, the question is asked back, never switched,
+    unless a person ruled on the pair (their ruling read). None: nothing tells them apart."""
     others = [
         valid[i]
         for i in dict.fromkeys(
@@ -544,43 +547,45 @@ def _across(
         if i != chosen.id and i in valid and valid[i].table != chosen.table
     ]
     measure = spec.measures[index]
-    if not others or not measure.label:
+    if not others:
         return None
-    spread = _word_spread(valid.values())
-    common = max(len(others) + 1, SPECIFIC_SHARE * len(valid))
-    specific = {w for w, n in spread.items() if n <= common}
-    said = _words(_norm(measure.label)) & specific
 
-    def words(m: MetricKnowledge) -> set[str]:
-        return set().union(*(_words(n) for n in names_of(m)))
-
-    mine = words(chosen)
-    named = [o for o in others if said & (words(o) - mine)]
-    if not named:
-        return None
-    members = [chosen, *named]
-    label = _words(_norm(measure.label))
-
-    def whole(m: MetricKnowledge) -> bool:
-        return any(_words(n) and _words(n) <= label for n in names_of(m))
-
-    picked = _decided(snapshot, members)
-    if picked is None and not whole(chosen):
-        # The one a whole name of which the label says ("업데이트 완료 비율" of "… 중
-        # 업데이트 완료 단말 비율"), else the one alone its words name.
-        saying = [o for o in named if whole(o)]
-        if len(saying) == 1:
-            picked = saying[0]
-        elif len(named) == 1 and not said & (mine - words(named[0])):
-            picked = named[0]
-    if picked is not None:
+    def switched(picked: MetricKnowledge) -> tuple[QuerySpec, None, str] | None:
         if picked.id == chosen.id:
             return None
         measures = list(spec.measures)
         measures[index] = measure.model_copy(update={"metric": picked.id})
         return spec.model_copy(update={"measures": measures}), None, picked.label
+
+    def says(m: MetricKnowledge) -> bool:
+        table = _norm(table_label(snapshot, m.table))
+        return any(n and _occurrences(n, said) for n in [*names_of(m), table])
+
+    if says(chosen):
+        return None  # the person named the spec's figure, or its table
+    saying = [o for o in others if says(o)]
+    if len(saying) == 1:
+        return switched(saying[0])
+    if not measure.label:
+        return None
+    spread = _word_spread(valid.values())
+    common = max(len(others) + 1, SPECIFIC_SHARE * len(valid))
+    specific = {w for w, n in spread.items() if n <= common}
+    label_words = _words(_norm(measure.label)) & specific
+
+    def words(m: MetricKnowledge) -> set[str]:
+        return set().union(*(_words(n) for n in names_of(m)))
+
+    mine = words(chosen)
+    named = saying or [o for o in others if label_words & (words(o) - mine)]
+    if not named:
+        return None
+    # What would be asked a person has ruled on: their ruling.
+    picked = _decided(snapshot, [chosen, *named])
+    if picked is not None:
+        return switched(picked)
     word = measure.label
-    options = [metric_option(snapshot, word, m) for m in members]
+    options = [metric_option(snapshot, word, m) for m in [chosen, *named]]
     asking = Clarification(
         kind="choice",
         term=word,

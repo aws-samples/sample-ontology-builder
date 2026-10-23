@@ -127,27 +127,105 @@ def spec(m, label):
 QUESTION = "배정된 기기 중 처리가 끝난 기기의 비율은?"
 
 
-def test_a_spec_label_saying_the_paired_metric_s_name_reads_it():
+def test_the_person_s_words_decide_the_pair_and_a_model_label_only_asks():
+    """Review b94768e6c No 1: the model's label for the measure is no one's choice. A
+    question naming the spec's figure keeps it whatever the label says; one naming the
+    other reads that one; a silent question whose label names the other is asked back,
+    never switched; a person's ruling stands."""
     paired = data(definition_pairs=[DefinitionPair(metrics=(BATCH_RATE.id, GADGET_RATE.id))])
-    # "처리 완료 기기 비율": the gadgets' "처리 완료 비율" by every word, not the batches'.
+    rows_label = "배정 기기 중 처리 완료 기기 비율"
+    # The question says the batches' own figure: kept, the label notwithstanding.
     out, asked, _ = namesake_choice(
-        paired, spec(BATCH_RATE, "배정 기기 중 처리 완료 기기 비율"), QUESTION
+        paired, spec(BATCH_RATE, rows_label), "배치 요약 기준 기기 처리 성공률을 알려줘"
     )
+    assert asked is None and out.measures[0].metric == BATCH_RATE.id
+    # It says the gadgets' figure: read on them.
+    out, asked, _ = namesake_choice(paired, spec(BATCH_RATE, "비율"), "기기 처리 완료율은?")
     assert asked is None and out.measures[0].metric == GADGET_RATE.id
-    # A label saying the spec's own name is kept; with no pair, nothing changes.
+    # Silent, the label naming the other: asked which, both offered.
+    out, asked, _ = namesake_choice(paired, spec(BATCH_RATE, rows_label), QUESTION)
+    assert asked is not None and len(asked.options) == 2
+    assert out.measures[0].metric == BATCH_RATE.id and not out.answerable
+    # A label saying the spec's own name, or no pair: nothing changes.
     out, asked, _ = namesake_choice(paired, spec(BATCH_RATE, "기기 처리 성공률"), QUESTION)
     assert asked is None and out.measures[0].metric == BATCH_RATE.id
-    out, _, _ = namesake_choice(
-        data(), spec(BATCH_RATE, "배정 기기 중 처리 완료 기기 비율"), QUESTION
-    )
-    assert out.measures[0].metric == BATCH_RATE.id
-    # A person's ruling stands over the label.
+    out, asked, _ = namesake_choice(data(), spec(BATCH_RATE, rows_label), QUESTION)
+    assert asked is None and out.measures[0].metric == BATCH_RATE.id
+    # What would be asked, a person's ruling answers.
     decided = data(
         definition_pairs=[
-            DefinitionPair(metrics=(BATCH_RATE.id, GADGET_RATE.id), decided=BATCH_RATE.id)
+            DefinitionPair(metrics=(BATCH_RATE.id, GADGET_RATE.id), decided=GADGET_RATE.id)
         ]
     )
-    out, asked, _ = namesake_choice(
-        decided, spec(BATCH_RATE, "배정 기기 중 처리 완료 기기 비율"), QUESTION
-    )
+    out, asked, _ = namesake_choice(decided, spec(BATCH_RATE, rows_label), QUESTION)
+    assert asked is None and out.measures[0].metric == GADGET_RATE.id
+    # A ruling the question asks nothing of changes nothing (definition_notes say it).
+    out, asked, _ = namesake_choice(decided, spec(BATCH_RATE, "기기 처리 성공률"), QUESTION)
     assert asked is None and out.measures[0].metric == BATCH_RATE.id
+
+
+def test_a_fractional_count_is_no_group_s_rows():
+    """Review b94768e6c No 5: counts compared exactly, never cast to integers first."""
+    fractional = BATCHES.model_copy(
+        update={
+            "columns": [
+                column("id", "string", "identifier"),
+                column("total", "double", "measure"),
+                column("done", "bigint", "measure"),
+            ]
+        }
+    )
+    known_ = snapshot(
+        [fractional, GADGETS],
+        [join("d.gadgets", "d.batches", ("batch_id", "id"))],
+        metrics=METRICS,
+    )
+    rows = {
+        "d.batches": [("b1", 2.4, 1), ("b2", 1.4, 1)],
+        "d.gadgets": [("g1", "b1", "finished"), ("g2", "b1", "waiting"), ("g3", "b2", "x")],
+    }
+    db = loaded(known_, rows)
+
+    def query_within(cap):
+        return lambda sql: QueryResult([], [[_plain(v) for v in r] for r in _ran(db, sql)], 10)
+
+    after, reads = measure_definition_pairs(known_, query_within, 10_000, source_id="s")
+    assert after.definition_pairs == []
+    assert [r.outcome for r in reads] == ["pair.not_summary"]
+
+
+def test_a_summary_measured_before_a_pause_holds_in_the_resumed_round():
+    """Review b94768e6c No 4: the groups' read is kept with the pairs (`done`), so a
+    publish resumed with no time left keeps the pair it measured, and reads nothing."""
+    known_ = data()
+    rows = {
+        "d.batches": [("b1", 2, 1), ("b2", 1, 1)],
+        "d.gadgets": [("g1", "b1", "finished"), ("g2", "b1", "x"), ("g3", "b2", "finished")],
+    }
+    db = loaded(known_, rows)
+    asked: list[str] = []
+
+    def query_within(cap):
+        def run(sql):
+            asked.append(sql)
+            return QueryResult([], [[_plain(v) for v in r] for r in _ran(db, sql)], 10)
+
+        return run
+
+    done: dict = {}
+    first, _ = measure_definition_pairs(known_, query_within, 10_000, source_id="s", done=done)
+    [pair] = first.definition_pairs
+    # What the round keeps, read back as a resumed round reads it (publish_measures).
+    from core.knowledge.definitions import PairRead
+
+    kept = {
+        k: (DefinitionPair.model_validate_json(p.model_dump_json()), PairRead.model_validate(r))
+        for k, (p, r) in done.items()
+    }
+    reads = len(asked)
+    resumed, _ = measure_definition_pairs(
+        known_, query_within, 10_000, source_id="s", done=kept, time_left=lambda: 0
+    )
+    assert [p.metrics for p in resumed.definition_pairs] == [pair.metrics]
+    assert resumed.definition_pairs[0].summary == pair.summary
+    assert len(asked) == reads
