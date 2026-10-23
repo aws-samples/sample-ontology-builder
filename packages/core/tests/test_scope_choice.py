@@ -99,3 +99,39 @@ def test_picking_every_customer_lifts_only_that_default_every_other_kept():
     answered = _asked(_picked(known, asked, 1), QUESTION, rows=rows)
     assert answered.status == "answered" and answered.rows == [["4"]]
     assert "ACTIVE" in answered.sql
+
+
+def test_picking_every_customer_keeps_another_identifier_s_default():
+    """Review 363ff596b: with a branch default beside the customer's, picking every
+    customer lifted both (4 rows, not 2). By hand, svc-x ACTIVE devices of branch-1
+    (d1, d3, d4; d3 is svc-y): c-001 d1 -> 1; every customer d1, d4 -> 2."""
+    from core.knowledge.model import ColumnKnowledge
+
+    known = knowing()
+    known.table(DEVICES).columns.append(
+        ColumnKnowledge(
+            name="branch_id", type="string", role="identifier", label="담당 지점",
+            values=["branch-1", "branch-2"],
+        )
+    )  # fmt: skip
+    branch = TermKnowledge(
+        term="우리 지점", meaning="기본 담당 지점 branch-1",
+        refers=[TermRef(table=DEVICES, column="branch_id", values=["branch-1"])],
+        default_filter=True, source="synthetic", added_by="review",
+        added_at=datetime(2026, 10, 23, tzinfo=UTC),
+    )  # fmt: skip
+    known = apply_change(known, TermAdd(term=branch))
+    rows = {
+        **ROWS,
+        DEVICES: [
+            (*row, "branch-1" if row[0] in ("d1", "d3", "d4") else "branch-2")
+            for row in ROWS[DEVICES]
+        ],
+    }
+    asked = _asked(known, QUESTION, rows=rows)
+    assert asked.status == "needs_clarification", asked.message
+    ours_option, every = asked.clarification.options
+    assert ours_option.description.endswith("1") and every.description.endswith("2")
+    answered = _asked(_picked(known, asked, 1), QUESTION, rows=rows)
+    assert answered.status == "answered" and answered.rows == [["2"]]
+    assert "branch_id" in answered.sql
