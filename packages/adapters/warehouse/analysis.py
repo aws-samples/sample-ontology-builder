@@ -1,7 +1,10 @@
 """A source's queries and profiles run in its warehouse (Athena, in its account's session):
 the QueryFactory and ScopedQuery of application.analysis.analysis."""
 
+import threading
+import time
 from collections.abc import Callable
+from typing import Any
 
 from adapters.warehouse.athena import run_query
 from adapters.warehouse.profile import profile_table
@@ -24,6 +27,38 @@ def profile_source_table(source: Source, table: Table, meter: ScanMeter) -> Tabl
     return profile_table(session_for(source), target_for(source, get_settings()), table, meter)
 
 
+# A source's session (and so its Athena client) is kept this long and shared by every
+# query of the source and policy: credentials a session assumes last 900 s or more, and
+# making one took about 0.4 s a query (2026-10-23 review S, F).
+SESSION_KEPT_S = 600.0
+_SESSIONS: dict[tuple[Any, ...], tuple[float, Any]] = {}
+_SESSIONS_LOCK = threading.Lock()
+
+
+def _session(source: Source, policy: str | None) -> Any:
+    """session_for's session for the source and policy, kept SESSION_KEPT_S."""
+    key = (
+        session_for,  # the function asked: a replaced one (a test's) keeps its own
+        getattr(source, "project_id", ""),
+        getattr(source, "id", ""),
+        config.model_dump_json()
+        if hasattr(config := getattr(source, "config", None), "model_dump_json")
+        else repr(config),
+        policy,
+    )
+    now = time.monotonic()
+    with _SESSIONS_LOCK:
+        kept = _SESSIONS.get(key)
+        if kept is not None and now - kept[0] < SESSION_KEPT_S:
+            return kept[1]
+    made = session_for(source, policy)
+    with _SESSIONS_LOCK:
+        _SESSIONS[key] = (now, made)
+        for stale in [k for k, (at, _) in _SESSIONS.items() if now - at >= SESSION_KEPT_S]:
+            del _SESSIONS[stale]
+    return made
+
+
 def source_query(
     source: Source,
     consume: Callable[[int], None],
@@ -35,7 +70,7 @@ def source_query(
 ) -> Callable[[str], QueryResult]:
     """`policy`: the session policy a scoped person's queries are held to by the engine
     (core.sources.scope_policy). `stop`: the question it runs for (QueryFactory)."""
-    session = session_for(source, policy)
+    session = _session(source, policy)
     target = target_for(source, get_settings())
 
     def query(sql: str) -> QueryResult:

@@ -308,7 +308,12 @@ def options_holding(
     waiting = {label for label, _, _ in todo}
     left = {label: sum(1 for x in todo if x[0] == label) for label in waiting}
     told = {label: label not in unmapped for label in waiting}
-    with ThreadPoolExecutor(max_workers=PROBES_AT_ONCE) as pool:
+    # Not a `with` block: leaving one waits for every probe still running, and once the
+    # value cannot decide none of them is needed (review S, C). Those running finish on
+    # their own threads; none queued starts.
+    pool = ThreadPoolExecutor(max_workers=PROBES_AT_ONCE)
+    running: dict = {}
+    try:
         # Each probe in the asking thread's context (its execution policy, its person).
         running = {
             pool.submit(contextvars.copy_context().run, probe, m, c, value): (label, m, c)  # type: ignore[misc]
@@ -333,9 +338,9 @@ def options_holding(
                 if label not in held and left[label] == 0:
                     held[label] = False if told[label] else None
             if settled():
-                for future in running:
-                    future.cancel()
                 return None
+    finally:
+        pool.shutdown(wait=not running, cancel_futures=True)
     return held
 
 

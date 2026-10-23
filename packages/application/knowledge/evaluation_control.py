@@ -14,6 +14,7 @@ from application.knowledge.evaluation_store import EvaluationRepository
 from application.projects.source_store import Source
 from core.analysis.athena import QueryFailed, QueryResult
 from core.bedrock import price_of, tokens_of, usd
+from core.query.execution_trace import waited_ms
 from core.stopping import Cancelled
 
 WRITE_SECONDS = 30
@@ -76,6 +77,9 @@ class EvaluationControl:
         self.store, self.run, self.remaining_s = store, run, remaining_s
         self.project_open = project_open
         self._lock = threading.RLock()
+        # The scan budget's reservations settle under the lock; a query waiting for room
+        # is woken by each one settled.
+        self._settled = threading.Condition(self._lock)
         self._checked_at = -1.0
         self._stopped = False
         # Set by the invocation's own thread (pause): every later check hands on.
@@ -189,39 +193,55 @@ class EvaluationControl:
         sql: str,
         asked: int | None,
     ) -> QueryResult:
-        # A model may plan queries in parallel. Serializing this run's warehouse calls
-        # makes every query receive precisely the remaining aggregate budget.
-        with self._lock:
-            self.check()
-            left = self.run.max_scan_bytes - self.run.scanned_bytes - self.run.unknown_bytes
-            if left <= 0:
-                self.exhausted = True
-                raise BudgetExhausted()
-            cap = min(left, asked) if asked is not None else left
-            query_cap = self.run.runtime.get("scan_limit_bytes")
-            if isinstance(query_cap, int) and query_cap > 0:
-                cap = min(cap, query_cap)
-            self.run.reserved_bytes = cap
-            self.store.budget(self.run)
-            try:
-                result = build(cap, self.stop)(sql)
-            except (QueryFailed, Cancelled) as error:
-                self.run.scanned_bytes += error.scanned_bytes
-                self.run.reserved_bytes = 0
-                self.store.budget(self.run)
+        # A model may plan queries in parallel. The lock is held only to reserve a
+        # query's cap and to settle what it scanned, never while it runs: the caps of the
+        # queries running together never exceed what the run has left, and a query waits
+        # for those running to settle rather than start with less than it would get
+        # after them (2026-10-23 review S, A).
+        waited = time.monotonic()
+        with self._settled:
+            while True:
                 self.check()
-                raise
-            except Exception:
-                # No final meter: retain the reservation as unknown expenditure.
-                self.run.unknown_bytes += cap
-                self.run.reserved_bytes = 0
-                self.store.budget(self.run)
-                raise
-            self.run.scanned_bytes += result.scanned_bytes
-            self.run.reserved_bytes = 0
+                left = self.run.max_scan_bytes - self.run.scanned_bytes - self.run.unknown_bytes
+                if left <= 0:
+                    self.exhausted = True
+                    raise BudgetExhausted()
+                wanted = min(left, asked) if asked is not None else left
+                query_cap = self.run.runtime.get("scan_limit_bytes")
+                if isinstance(query_cap, int) and query_cap > 0:
+                    wanted = min(wanted, query_cap)
+                free = left - self.run.reserved_bytes
+                if free >= wanted or self.run.reserved_bytes == 0:
+                    cap = min(wanted, free)
+                    break
+                self._settled.wait(timeout=1.0)
+            self.run.reserved_bytes += cap
             self.store.budget(self.run)
+        waited_ms(round((time.monotonic() - waited) * 1000, 3))
+
+        def settle(scanned: int | None) -> None:
+            with self._settled:
+                if scanned is None:
+                    # No final meter: retain the reservation as unknown expenditure.
+                    self.run.unknown_bytes += cap
+                else:
+                    self.run.scanned_bytes += scanned
+                self.run.reserved_bytes -= cap
+                self.store.budget(self.run)
+                self._settled.notify_all()
+
+        try:
+            result = build(cap, self.stop)(sql)
+        except (QueryFailed, Cancelled) as error:
+            settle(error.scanned_bytes)
             self.check()
-            return result
+            raise
+        except Exception:
+            settle(None)
+            raise
+        settle(result.scanned_bytes)
+        self.check()
+        return result
 
     def factory(self, original: QueryFactory) -> QueryFactory:
         def factory(
