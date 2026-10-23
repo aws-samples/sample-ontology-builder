@@ -208,6 +208,7 @@ def _bound_join(
             coverage=join.coverage,
             parent_unique=join.parent_unique,
             inner_safe=join.inner_safe,
+            parent_repeats=join.parent_repeats,
             beaten=tuple(beaten),
         ),
         parent_day=parent_day,
@@ -216,8 +217,11 @@ def _bound_join(
 
 
 def _followed(join: JoinKnowledge) -> bool:
-    """An N:1 join whose parent was not measured to repeat its key."""
-    return join.cardinality in ("N:1", "1:1") and join.parent_unique is not False
+    """An N:1 join whose parent was not measured to repeat its key, or repeats it as a
+    near-unique parent does (parent_repeats: followed, and said, join.parent_repeats)."""
+    return join.cardinality in ("N:1", "1:1") and (
+        join.parent_unique is not False or join.parent_repeats > 0
+    )
 
 
 def _chain_text(start: str, chain: list[JoinKnowledge]) -> str:

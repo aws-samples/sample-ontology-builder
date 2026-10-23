@@ -905,6 +905,35 @@ def two_own_keys(
     )
 
 
+# A parent key all but unique (an hourly reading with the hour the clocks fall back read
+# twice): a join, said so, where its repeats are few enough that a count through it
+# multiplies almost nothing, and the rest is a clean reference. At most this share of the
+# parent's distinct keys repeat (1 in 1,000: a child row naming one is counted twice, one
+# in a thousand of the keys it may name), each at most NEAR_UNIQUE_REPEAT rows (one row
+# more, never a fan-out), and at least NEAR_UNIQUE_FOUND of the child rows naming a key
+# find it (the mutual-cover bar of two_own_keys, above MIN_CONTAINMENT: a near key needs
+# the stronger evidence). The join carries how many keys repeat (JoinKnowledge.
+# parent_repeats), and a question read through it says so (join.parent_repeats).
+NEAR_UNIQUE_SHARE = 0.001
+NEAR_UNIQUE_REPEAT = 2
+NEAR_UNIQUE_FOUND = 0.9
+
+
+def near_unique(m: Measurement) -> bool:
+    """Whether the parent's key repeats, within NEAR_UNIQUE_SHARE of its keys and
+    NEAR_UNIQUE_REPEAT rows a key, under a reference covering NEAR_UNIQUE_FOUND."""
+    repeated = m.parent_duplicate_keys or 0
+    most = m.max_rows_per_parent_key or 0
+    if not repeated or most > NEAR_UNIQUE_REPEAT:
+        return False
+    keys = m.parent_rows - repeated * (NEAR_UNIQUE_REPEAT - 1)
+    return (
+        keys > 0
+        and repeated <= NEAR_UNIQUE_SHARE * keys
+        and (m.named_containment >= NEAR_UNIQUE_FOUND)
+    )
+
+
 def judge(rel: Relationship, m: Measurement) -> None:
     rel.measurement = m
     if m.child_matched_rows == 0:
@@ -924,6 +953,9 @@ def judge(rel: Relationship, m: Measurement) -> None:
     rel.status = "join" if one_parent and covered else "shared_domain"
     rel.inner_safe = m.child_containment >= INNER_SAFE
     repeated = m.parent_duplicate_keys or 0
+    if not one_parent and near_unique(m):
+        rel.status, rel.cardinality, rel.why = "join", "N:1", ""
+        return
     if covered and not one_parent and repeated:
         rel.why = (
             f"{rel.parent_table}의 키 {repeated}개가 두 행 이상이라 한 행에 하나의 부모로 "

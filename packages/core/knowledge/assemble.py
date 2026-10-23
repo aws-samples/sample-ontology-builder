@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from core.analysis.interpret import ColumnMeaning, InterpretationResult, TableInterpretation
 from core.analysis.link_axes import Axis
 from core.analysis.link_columns import DATE_SHARE, dated_share, no_value
-from core.analysis.link_relationships import Relationship, confirmed
+from core.analysis.link_relationships import Relationship, confirmed, near_unique
 from core.analysis.profile import (
     ColumnProfile,
     TableProfile,
@@ -355,6 +355,11 @@ def assemble(
                     rel.measurement.max_rows_per_parent_key <= 1
                     if rel.measurement and rel.measurement.max_rows_per_parent_key is not None
                     else None
+                ),
+                parent_repeats=(
+                    rel.measurement.parent_duplicate_keys or 0
+                    if rel.measurement and near_unique(rel.measurement)
+                    else 0
                 ),
                 aligned_on=(rel.aligned_on.child, rel.aligned_on.parent)
                 if rel.aligned_on

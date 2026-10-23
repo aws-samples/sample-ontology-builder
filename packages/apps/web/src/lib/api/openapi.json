@@ -22167,6 +22167,11 @@
       ],
       "title": "Parent Unique"
      },
+     "parent_repeats": {
+      "type": "integer",
+      "title": "Parent Repeats",
+      "default": 0
+     },
      "aligned_on": {
       "anyOf": [
        {

@@ -97,3 +97,19 @@ def test_a_join_node_is_made_for_a_parent_of_one_row_per_key_only():
     with pytest.raises(PlanBug) as bug:
         JoinN1(input=join.input, via=(replace(join.via[-1], evidence=repeated),))
     assert bug.value.code == "bug.node"
+
+
+def test_a_near_unique_parent_is_read_through_and_said():
+    # A few of its keys held by two rows (link_relationships.near_unique): followed, and
+    # the answer says how many, its figures as SQL computes them (no dedup).
+    near = _knowledge(parent_unique=False, parent_repeats=2)
+    c = compile_plan(near, _by_guild(), today_is=T)
+    [join] = [n for n in walk(c.plan) if isinstance(n, JoinN1)]
+    assert join.via[-1].evidence.parent_repeats == 2
+    [said] = [n for n in c.notes if n.code == "join.parent_repeats"]
+    assert said.params["keys"] == 2
+    # Not marked a near key: refused, as a repeating parent always was.
+    with pytest.raises(ResolveError):
+        compile_plan(_knowledge(parent_unique=False), _by_guild(), today_is=T)
+    # The node takes such a parent only marked so.
+    assert JoinN1(input=join.input, via=(join.via[-1],)).via[-1].evidence.parent_unique is False

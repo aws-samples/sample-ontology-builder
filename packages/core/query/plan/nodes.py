@@ -241,7 +241,9 @@ class Scan(Part):
 @dataclass(frozen=True, kw_only=True)
 class JoinN1(Part):
     """The parent row of each row, through `via` (the chain from the counted table; the
-    last join is this node's): at most one, so no row is multiplied."""
+    last join is this node's): at most one, so no row is multiplied, except through a
+    near-unique parent (parent_repeats: the rows naming one of its repeated keys are read
+    twice, as SQL reads them, and said: join.parent_repeats)."""
 
     input: Plan
     via: tuple[BoundJoin, ...]
@@ -250,7 +252,9 @@ class JoinN1(Part):
         if not self.via:
             _refuse(self, "a join names its chain")
         evidence = self.via[-1].evidence
-        if evidence.cardinality not in ("N:1", "1:1") or evidence.parent_unique is False:
+        if evidence.cardinality not in ("N:1", "1:1") or (
+            evidence.parent_unique is False and not evidence.parent_repeats
+        ):
             _refuse(self, "the parent must be measured to be one row per key")
 
 

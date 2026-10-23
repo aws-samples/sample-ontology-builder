@@ -424,6 +424,11 @@ class JoinKnowledge(Persisted):
     # The parent key repeats nowhere in the whole parent, as measured (None: measured
     # before this was): what Ontop may be told is a key.
     parent_unique: bool | None = None
+    # A parent key all but unique (link_relationships.near_unique): how many of its keys
+    # are held by two rows, as measured; a row naming one is read twice, and a question
+    # read through the join says so (join.parent_repeats). 0: none repeats, or not a
+    # near key. Additive: a release that does not know it reads parent_unique false.
+    parent_repeats: int = Field(default=0, exclude_if=lambda v: not v)
     # (child date column, parent date column): both tables are daily and a child row joins
     # its own day's parent row, as measured over recent days. None: the parent is joined
     # as it is on its newest day.

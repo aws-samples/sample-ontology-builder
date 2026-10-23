@@ -27,7 +27,7 @@ from collections.abc import Callable, Sequence
 
 from core.analysis.athena import QueryFailed, QueryResult
 from core.analysis.link_declared import _alike, _norm
-from core.analysis.link_relationships import Evidence, Pair, Relationship
+from core.analysis.link_relationships import NEAR_UNIQUE_SHARE, Evidence, Pair, Relationship
 from core.analysis.profile import ColumnProfile, TableProfile, ident
 from core.query.join_contract import comparison_supported
 from core.sources.json_files import ROW_ID, SYSTEM
@@ -270,8 +270,8 @@ def counted_keys(
     filters: dict[str, str],
     query: Callable[[str], QueryResult],
 ) -> tuple[dict[str, list[list[str]]], list[str]]:
-    """Table -> its time-and-entity sets counted unique over every row (no part NULL), and
-    the reads that failed."""
+    """Table -> its time-and-entity sets counted unique over every row, or all but unique
+    (NEAR_UNIQUE_SHARE), no part NULL; and the reads that failed."""
     found: dict[str, list[list[str]]] = {}
     errors: list[str] = []
     for profile in profiles:
@@ -288,10 +288,12 @@ def counted_keys(
             errors.append(f"composite key {table_id}: {error}")
             continue
         rows, counts = row[0], row[1:]
+        # Unique, or all but (link_relationships.near_unique: a few keys held twice, the
+        # join's measurement then says whether it is one, and the join says so).
         unique = [
             columns
             for columns, distinct, nulls in zip(sets, counts[::2], counts[1::2], strict=True)
-            if rows > 0 and distinct == rows and nulls == 0
+            if rows > 0 and nulls == 0 and rows - distinct <= NEAR_UNIQUE_SHARE * distinct
         ]
         if unique:
             found[table_id] = unique

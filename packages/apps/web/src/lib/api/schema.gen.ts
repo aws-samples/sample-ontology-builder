@@ -7821,6 +7821,11 @@ export interface components {
             coverage?: number | null;
             /** Parent Unique */
             parent_unique?: boolean | null;
+            /**
+             * Parent Repeats
+             * @default 0
+             */
+            parent_repeats: number;
             /** Aligned On */
             aligned_on?: [
                 string,
