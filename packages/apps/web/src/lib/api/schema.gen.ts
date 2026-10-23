@@ -5683,6 +5683,7 @@ export interface components {
             smaller?: string | null;
             /** Decided */
             decided?: string | null;
+            summary?: components["schemas"]["SummaryMatch"] | null;
         };
         /** DefinitionUndecide */
         DefinitionUndecide: {
@@ -9002,7 +9003,7 @@ export interface components {
              * Outcome
              * @enum {string}
              */
-            outcome: "measured" | "pair.unmeasurable" | "pair.over_budget" | "pair.failed";
+            outcome: "measured" | "pair.unmeasurable" | "pair.over_budget" | "pair.failed" | "pair.not_summary";
             /**
              * Reason
              * @default
@@ -11277,6 +11278,21 @@ export interface components {
              * @description 그 테이블에서 대상을 가리키는 컬럼. 비우면 퍼널의 subject와 같은 이름
              */
             subject?: string | null;
+        };
+        /**
+         * SummaryMatch
+         * @description What was measured of a pre-aggregated table and the row table it summarizes
+         *     (knowledge/definitions.summary_pairs): over the groups the join between them meets,
+         *     how many hold, in `column` (the summary's "table.column" of a count per group), the
+         *     number of the row table's rows of that group.
+         */
+        SummaryMatch: {
+            /** Column */
+            column: string;
+            /** Groups */
+            groups: number;
+            /** Matched */
+            matched: number;
         };
         /** Table */
         Table: {
