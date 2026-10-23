@@ -922,3 +922,57 @@ def test_a_restriction_the_question_states_on_the_period_s_column_is_kept():
         read, said = resolved(SNAPSHOT, spec, D(2026, 10, 8), asked)
         assert read.measures[0].filters == [since], asked
         assert (read.period.start, read.period.end) == (D(2026, 9, 28), D(2026, 10, 4)) and said
+
+
+def _held(first: str | None, newest: str):
+    """SNAPSHOT with dw.sales holding `first`..`newest` (its dated partitions)."""
+    tables = [
+        t.model_copy(
+            update={
+                "latest_partition": {"base_dt": newest},
+                "earliest_partition": {"base_dt": first} if first else {},
+            }
+        )
+        if t.id == "dw.sales"
+        else t
+        for t in SNAPSHOT.tables
+    ]
+    return SNAPSHOT.model_copy(update={"tables": tables})
+
+
+def test_a_month_said_without_a_year_is_read_in_the_year_the_data_holds():
+    """nycflights13, 2026-10-28: "7월 평균 도착 지연" over data of 2013 alone was read as
+    July 2026, not answerable; gold reads July 2013."""
+    july = RelativePeriod(relative="named", month=7)
+    read, said = resolved(_held("2013-01-01", "2013-12-31"), by_country(period_relative=july),
+                          D(2026, 10, 28), "7월 국가별 매출")  # fmt: skip
+    assert (read.period.start, read.period.end) == (D(2013, 7, 1), D(2013, 7, 31))
+    assert [n.code for n in said][:2] == ["period.data_year", "period.relative"]
+    assert "2013년" in said[0].text
+    # A day, and a range of days, likewise.
+    day = RelativePeriod(relative="named", month=7, day=4)
+    read, _ = resolved(_held("2013-01-01", "2013-12-31"), by_country(period_relative=day),
+                       D(2026, 10, 28), "7월 4일 매출")  # fmt: skip
+    assert read.period.start == read.period.end == D(2013, 7, 4)
+
+
+def test_several_years_read_the_latest_and_say_the_others():
+    july = RelativePeriod(relative="named", month=7)
+    read, said = resolved(_held("2011-03-01", "2013-12-31"), by_country(period_relative=july),
+                          D(2026, 10, 28), "7월 매출")  # fmt: skip
+    assert read.period.start == D(2013, 7, 1)
+    assert said[0].code == "period.data_year_others" and "2012, 2011" in said[0].text
+
+
+def test_the_calendar_s_year_stands_when_the_data_reaches_it_or_holds_no_such_days():
+    july = RelativePeriod(relative="named", month=7)
+    spec = by_country(period_relative=july)
+    # The data reaches this year: the calendar's July, as before (lagging data is said).
+    read, said = resolved(_held("2025-01-01", "2026-06-30"), spec, D(2026, 10, 28), "7월 매출")
+    assert read.period.start == D(2026, 7, 1) and "period.data_year" not in {n.code for n in said}
+    # The data holds no July: the calendar's, its coverage said.
+    read, said = resolved(_held("2013-01-01", "2013-05-31"), spec, D(2026, 10, 28), "7월 매출")
+    assert read.period.start == D(2026, 7, 1)
+    # No span measured: the calendar's.
+    read, _ = resolved(SNAPSHOT, spec, D(2026, 10, 28), "7월 매출")
+    assert read.period.start == D(2026, 7, 1)

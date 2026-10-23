@@ -138,6 +138,9 @@ export default {
     lacks: 'Counted only {{subject}} without rows in {{other}}{{later}}.',
   },
   period: {
+    data_year: '{{asked}}, said without a year, was read as {{year}}, the year the data holds.',
+    data_year_others:
+      '{{asked}}, said without a year, was read as {{year}}, the latest year the data holds; the data also holds {{others}}.',
     month_last_week:
       'The last week of month {{month}} was read as the Monday–Sunday week holding its last day ({{start}}~{{end}}).',
     week_before: 'The week before is the Monday–Sunday week before it ({{start}}~{{end}}).',
