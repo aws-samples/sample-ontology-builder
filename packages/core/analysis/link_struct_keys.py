@@ -1,4 +1,5 @@
-"""Composite keys an importer flattened from one key field, and the joins they propose.
+"""Composite keys an importer flattened from one key field, a table's time-and-entity keys
+counted (time_entity_sets), and the joins they propose.
 
 A document store keys a record by a struct (`_id: {model, build, code, patch}`); the
 importer writes it as one column a leaf (id_model, id_build, id_code, id_patch, the
@@ -22,11 +23,12 @@ tuples found in it are counted). The table's key step counts the struct too
 composite key in the knowledge (unique_sets).
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
+from core.analysis.athena import QueryFailed, QueryResult
 from core.analysis.link_declared import _alike, _norm
 from core.analysis.link_relationships import Evidence, Pair, Relationship
-from core.analysis.profile import ColumnProfile, TableProfile
+from core.analysis.profile import ColumnProfile, TableProfile, ident
 from core.query.join_contract import comparison_supported
 from core.sources.json_files import ROW_ID, SYSTEM
 
@@ -84,11 +86,18 @@ Option = tuple[
 ]  # (tier: 0 same name, 1 ending in it, 2 values; shared, column, share)
 
 
-def _options(leaf: ColumnProfile, child: TableProfile, values: dict[int, set[str]]) -> list[Option]:
+def _options(
+    leaf: ColumnProfile,
+    child: TableProfile,
+    values: dict[int, set[str]],
+    name: str | None = None,
+) -> list[Option]:
     """The child's columns one leaf may be (module docstring), best first, whatever the
     other leaves take: those of its name (the same name, then one ending in it), each
     sharing a profiled value with it; only where none is alike by name, those sharing
-    the most values (MIN_VALUE_SHARED, MIN_VALUE_SHARE). Ties by the column's name."""
+    the most values (MIN_VALUE_SHARED, MIN_VALUE_SHARE). Ties by the column's name.
+    `name`: the leaf's name compared (a struct's leaf, its field's prefix dropped, unless
+    said: a counted key's column is its whole name)."""
     held = _values(leaf, values)
     comparable = [
         c
@@ -105,7 +114,7 @@ def _options(leaf: ColumnProfile, child: TableProfile, values: dict[int, set[str
         fewer = min(len(held), len(theirs))
         return both, both / fewer if fewer else 0.0
 
-    name = _leaf(leaf.name)
+    name = _leaf(leaf.name) if name is None else _norm(name)
     tiers = {
         c.name: 0 if _norm(c.name) == name else 1
         for c in comparable
@@ -152,24 +161,34 @@ def _assigned(options: dict[str, list[Option]]) -> dict[str, Option] | None:
     return best[1] if best else None
 
 
-def struct_candidates(profiles: Sequence[TableProfile]) -> list[Relationship]:
-    """The joins each flattened key struct proposes toward its table (module docstring):
-    one per other table holding a column for each of its leaves (_assigned), the
-    parts in the leaves' name order. Not directed: the measurement says whether the
-    struct is a key."""
+def _proposed(
+    parent: TableProfile,
+    key: list[str],
+    profiles: Sequence[TableProfile],
+    values: dict[int, set[str]],
+    whole_names: bool,
+) -> list[Relationship]:
+    """A composite key of `parent` proposed from every other table holding a column for
+    each of its parts (_assigned), the parts in their names' order."""
+    by_name = {c.name: c for c in parent.columns}
     found: list[Relationship] = []
-    values: dict[int, set[str]] = {}
-    for parent in profiles:
-        by_name = {c.name: c for c in parent.columns}
-        for key in struct_keys([(c.name, c.type) for c in parent.columns]):
-            for child in profiles:
-                if child is parent:
-                    continue
-                chosen = _assigned({leaf: _options(by_name[leaf], child, values) for leaf in key})
-                if chosen is None:
-                    continue
-                pairs = [Pair(child=chosen[leaf][2], parent=leaf) for leaf in sorted(key)]
-                evidence = [
+    for child in profiles:
+        if child is parent:
+            continue
+        chosen = _assigned(
+            {
+                leaf: _options(by_name[leaf], child, values, leaf if whole_names else None)
+                for leaf in key
+            }
+        )
+        if chosen is None:
+            continue
+        found.append(
+            Relationship(
+                child_table=f"{child.database}.{child.table}",
+                parent_table=f"{parent.database}.{parent.table}",
+                pairs=[Pair(child=chosen[leaf][2], parent=leaf) for leaf in sorted(key)],
+                evidence=[
                     Evidence(
                         child=chosen[leaf][2],
                         parent=leaf,
@@ -178,14 +197,115 @@ def struct_candidates(profiles: Sequence[TableProfile]) -> list[Relationship]:
                         sketch_level=0,
                     )
                     for leaf in sorted(key)
-                ]
-                if len(pairs) == len(key):
-                    found.append(
-                        Relationship(
-                            child_table=f"{child.database}.{child.table}",
-                            parent_table=f"{parent.database}.{parent.table}",
-                            pairs=pairs,
-                            evidence=evidence,
-                        )
-                    )
+                ],
+            )
+        )
+    return found
+
+
+def struct_candidates(profiles: Sequence[TableProfile]) -> list[Relationship]:
+    """The joins each flattened key struct proposes toward its table (module docstring):
+    one per other table holding a column for each of its leaves (_assigned). Not
+    directed: the measurement says whether the struct is a key."""
+    found: list[Relationship] = []
+    values: dict[int, set[str]] = {}
+    for parent in profiles:
+        for key in struct_keys([(c.name, c.type) for c in parent.columns]):
+            found += _proposed(parent, key, profiles, values, whole_names=False)
+    return found
+
+
+# A table's time-and-entity keys (a station's hourly reading: origin and time_hour): a
+# column of times, and a column of few codes (MAX_ENTITY_VALUES, its sample complete),
+# counted at most MAX_COUNTED_SETS of them a table.
+TIME_TYPES = ("timestamp", "date")
+MAX_ENTITY_VALUES = 40
+MAX_COUNTED_SETS = 6
+
+
+def _keyed_alone(profile: TableProfile) -> bool:
+    """Whether one column of the table is one a row in its sample: a single-column key may
+    be it, and a composite is not looked for."""
+    rows = profile.sample_rows or profile.partition_rows or 0
+    return any(c.non_null == rows > 0 and c.distinct == c.non_null for c in profile.columns)
+
+
+def time_entity_sets(profile: TableProfile) -> list[list[str]]:
+    """The (time column, entity column) pairs a table with no single-column key is counted
+    by (module docstring of TIME_TYPES), in the table's column order."""
+    if _keyed_alone(profile):
+        return []
+    times = [
+        c.name
+        for c in profile.columns
+        if c.name not in SYSTEM and c.type.lower().startswith(TIME_TYPES) and c.non_null
+    ]
+    entities = [
+        c.name
+        for c in profile.columns
+        if c.name not in SYSTEM
+        and comparison_supported(c.type, "string")
+        and c.values_complete
+        and 2 <= c.distinct <= MAX_ENTITY_VALUES
+    ]
+    return [[t, e] for t in times for e in entities][:MAX_COUNTED_SETS]
+
+
+def time_entity_sql(profile: TableProfile, sets: list[list[str]], where: str) -> str:
+    """One read of the whole table (or its partition, `where`): its rows, and each set's
+    distinct tuples and rows with a part NULL."""
+    parts = []
+    for columns in sets:
+        tuple_ = ", ".join(ident(c) for c in columns)
+        nulls = " OR ".join(f"{ident(c)} IS NULL" for c in columns)
+        parts += [f"count(DISTINCT ROW({tuple_}))", f"count_if({nulls})"]
+    return (
+        f"SELECT count(*), {', '.join(parts)} "
+        f"FROM {ident(profile.database)}.{ident(profile.table)}{where}"
+    )
+
+
+def counted_keys(
+    profiles: Sequence[TableProfile],
+    filters: dict[str, str],
+    query: Callable[[str], QueryResult],
+) -> tuple[dict[str, list[list[str]]], list[str]]:
+    """Table -> its time-and-entity sets counted unique over every row (no part NULL), and
+    the reads that failed."""
+    found: dict[str, list[list[str]]] = {}
+    errors: list[str] = []
+    for profile in profiles:
+        sets = time_entity_sets(profile)
+        if not sets:
+            continue
+        table_id = f"{profile.database}.{profile.table}"
+        try:
+            row = [
+                int(v or 0)
+                for v in query(time_entity_sql(profile, sets, filters.get(table_id, ""))).rows[0]
+            ]
+        except QueryFailed as error:
+            errors.append(f"composite key {table_id}: {error}")
+            continue
+        rows, counts = row[0], row[1:]
+        unique = [
+            columns
+            for columns, distinct, nulls in zip(sets, counts[::2], counts[1::2], strict=True)
+            if rows > 0 and distinct == rows and nulls == 0
+        ]
+        if unique:
+            found[table_id] = unique
+    return found, errors
+
+
+def counted_candidates(
+    profiles: Sequence[TableProfile], keys: dict[str, list[list[str]]]
+) -> list[Relationship]:
+    """The joins a table's counted composite keys propose: from every other table holding
+    a column of each part's name (or ending in it), else of its values (_options)."""
+    found: list[Relationship] = []
+    values: dict[int, set[str]] = {}
+    for parent in profiles:
+        for key in keys.get(f"{parent.database}.{parent.table}", []):
+            found += _proposed(parent, key, profiles, values, whole_names=True)
     return found

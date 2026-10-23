@@ -73,7 +73,7 @@ from core.analysis.link_relationships import (
     witnesses,
 )
 from core.analysis.link_sketches import Lookups, drop_widespread, fill_sketches, look_up_thin
-from core.analysis.link_struct_keys import struct_candidates
+from core.analysis.link_struct_keys import counted_candidates, counted_keys, struct_candidates
 from core.analysis.profile import TableProfile, dominant_shape
 from core.query.join_contract import JoinVerification, comparison_supported, signature
 from core.sources.json_files import PARENT_ID
@@ -214,6 +214,12 @@ def discover(
                 fixed=fixed,
             )
     lap("dictionary", dictionaries=len(dictionary_rows), relationships=len(relationships))
+    # A table with no single-column key counted by a time and an entity column (an hourly
+    # reading of a station): unique, its key proposes joins from tables holding both.
+    if measure:
+        counted, missed = counted_keys(profiles, filters, reading("key"))
+        errors += missed
+        provided = [*provided, *counted_candidates(profiles, counted)]
     # An importer can prove that a field refers to its parent record even when the
     # tables have just one key. It supplies candidates, never a pre-approved join.
     available = {f"{p.database}.{p.table}": {c.name for c in p.columns} for p in profiles}
