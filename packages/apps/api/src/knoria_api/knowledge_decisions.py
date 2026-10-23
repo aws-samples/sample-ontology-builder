@@ -19,6 +19,7 @@ from application.knowledge.expansion_store import Row
 from application.knowledge.knowledge_store import KnowledgeVersion, load_snapshot
 from application.knowledge.registration_review import case_view
 from application.projects.access import Role, require_whole_data
+from application.projects.repository import knowledge_languages
 from core.knowledge.document_definitions import canonical, still_held, terms_named
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
@@ -42,6 +43,8 @@ def all_decisions(
         canonical_snapshot(snapshot, getattr(state, "identifiers", None)) if snapshot else None
     )
     represented = {item["id"] for item in items}
+    # The project's languages, its base first: those a card's documents' words are read in.
+    languages = knowledge_languages(state.projects, project_id)
     if normalized:
         represented.update(item["id"] for item in snapshot_decisions(normalized))
     after = ""
@@ -67,7 +70,7 @@ def all_decisions(
             # once a term of its word is kept for everyone (the knowledge-edit flow).
             if decided_by_term(snapshot, row.data):
                 return None
-            definitions = card_view(snapshot, row.data)
+            definitions = card_view(snapshot, row.data, languages)
             if "definition" in row.data and definitions is None:
                 return None  # its metric changed or went: nothing left to decide
             return {
