@@ -187,7 +187,40 @@ def bare_recent(spec: QuerySpec, question: str | None) -> tuple[QuerySpec, list[
         return spec, []
     fixed = r.model_copy(update={"relative": "last_n_days", "n": RECENT_DAYS})
     said = note("period.recent_default", days=str(RECENT_DAYS))
+    spec = _lengths_unsaid(spec, RECENT_DAYS, said)
     return spec.model_copy(update={"period_relative": fixed}), [said]
+
+
+# A length of time as the model writes one in its reason: 7일, 일주일, 2주, 3개월, 한 달,
+# 7 days, 2 weeks, 7日, 2週間, 3か月.
+_A_LENGTH = re.compile(
+    r"(?<![\d월月/.\-])(?<!월\s)(?:\d+\s*(?:일|주일|주|개월|달)|\d{1,2}\s*년)|"
+    r"(?:한|두|세|네)\s*(?:주일|주|달)|일주일|보름|"
+    r"\b\d+\s*(?:days?|weeks?|months?|years?)\b|"
+    r"(?<![\d月/.\-])(?:\d+\s*(?:日間|週間|週|か月|ヶ月|カ月)|\d+日(?!\d)|\d{1,2}年)",
+    re.IGNORECASE,
+)
+
+
+def _says_days(text: str, days: int) -> bool:
+    """Whether a length in `text` is `days` days itself (30일, 30 days, 30日)."""
+    return bool(re.search(rf"(?<!\d){days}\s*(일|days?|日)", text, re.IGNORECASE))
+
+
+def _lengths_unsaid(spec: QuerySpec, days: int, said: Note) -> QuerySpec:
+    """`spec` without the model's words for a length the code did not read (S review
+    section 2: "최근 7일로 가정" shown beside the code's 30 days): its reason's sentences
+    stating another length go, and an assumed term's meaning stating one is the note."""
+
+    def other(text: str) -> bool:
+        return bool(_A_LENGTH.search(text)) and not _says_days(text, days)
+
+    reason = " ".join(part for part in re.split(r"(?<=[.!?。])\s+", spec.reason) if not other(part))
+    assumed = [
+        a.model_copy(update={"meaning": said.text}) if other(a.meaning) else a
+        for a in spec.assumed_terms
+    ]
+    return spec.model_copy(update={"reason": reason, "assumed_terms": assumed})
 
 
 # "N월 마지막 주": the calendar week (Monday to Sunday, the one week every project counts,
