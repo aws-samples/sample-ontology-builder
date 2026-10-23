@@ -6,8 +6,11 @@ The query engine builds richer SQL (dimensions, joins, periods) from QuerySpecs 
 these; the analysis runs the metric's SQL before publishing it.
 """
 
+import hashlib
 import re
-from dataclasses import dataclass
+import threading
+from collections import OrderedDict, deque
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from sqlglot import exp
@@ -527,12 +530,12 @@ def row_rules(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> TableRules:
     kept = snapshot._row_rules
     if kept is not None and table.id in kept:
         return kept[table.id]
-    return _rules_in(_EntityGraph.of(snapshot), table)
+    return _rules_in(_graph_rules(snapshot), table)
 
 
-def _rules_in(graph: _EntityGraph, table: TableKnowledge) -> TableRules:
+def _rules_in(inherited: dict[str, tuple[Inherited, ...]], table: TableKnowledge) -> TableRules:
     own = tuple((c, False) for c in table.columns if c.excludes_rows_when is not None)
-    return TableRules(own, _inherited(graph, table))
+    return TableRules(own, inherited.get(table.id, ()))
 
 
 def with_row_rules(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
@@ -544,10 +547,112 @@ def with_row_rules(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
     tables change (a key verified) is not it, and the rules are not carried to it."""
     if snapshot._row_rules is not None:
         return snapshot
-    graph = _EntityGraph.of(snapshot)
+    inherited = _graph_rules(snapshot)
     ruled = snapshot.model_copy()
-    ruled._row_rules = {t.id: _rules_in(graph, t) for t in snapshot.tables}
+    ruled._row_rules = {t.id: _rules_in(inherited, t) for t in snapshot.tables}
     return ruled
+
+
+# The inherited rules of a snapshot's tables, by what decides them (_rules_inputs): one
+# question reads them in its prompt, its compile, its probes and its guard, each on a copy
+# of the same knowledge (a document's labels added, a person's pick), and a walk takes
+# 0.15-0.45 s on a 233-table project (2026-10-23 eval S review: v120's 164 key-to-key
+# joins). Kept as positions (tables by id, joins by place), bound again to the copy read.
+_RULES_KEPT: OrderedDict[str, dict[str, tuple[tuple, ...]]] = OrderedDict()
+_RULES_KEPT_MOST = 8
+_RULES_LOCK = threading.Lock()
+
+
+def _rules_inputs(snapshot: KnowledgeSnapshot) -> str:
+    """A digest of all the walk reads: each table's id, role, keys and row rules, each
+    join's place, ends, columns, cardinality and coverage."""
+    digest = hashlib.blake2b(digest_size=20)
+    for t in snapshot.tables:
+        excluding = tuple(
+            (c.name, c.excludes_rows_when, c.exclusion_scope)
+            for c in t.columns
+            if c.excludes_rows_when is not None
+        )
+        digest.update(
+            repr(
+                (
+                    t.id,
+                    t.role,
+                    tuple(t.key_columns),
+                    tuple(t.temporal_partition_keys),
+                    tuple(tuple(u) for u in t.unique_sets),
+                    excluding,
+                )
+            ).encode()
+        )
+    for j in snapshot.joins:
+        digest.update(
+            repr(
+                (
+                    j.child_table,
+                    j.parent_table,
+                    tuple(tuple(p) for p in j.pairs),
+                    j.cardinality,
+                    j.coverage,
+                    j.id,
+                )
+            ).encode()
+        )
+    return digest.hexdigest()
+
+
+def _graph_rules(snapshot: KnowledgeSnapshot) -> dict[str, tuple[Inherited, ...]]:
+    """Table id -> the rules it inherits, over the snapshot's own tables and joins: worked
+    out once for what decides them, then bound to this snapshot's objects."""
+    if not any(entity_rules(t) for t in snapshot.tables):
+        return {}  # no entity excludes anything: no table inherits a rule
+    key = _rules_inputs(snapshot)
+    with _RULES_LOCK:
+        kept = _RULES_KEPT.get(key)
+        if kept is not None:
+            _RULES_KEPT.move_to_end(key)
+    if kept is None:
+        graph = _EntityGraph.of(snapshot)
+        place = {id(j): i for i, j in enumerate(snapshot.joins)}
+        kept = {
+            t.id: tuple(_placed(r, place) for r in found)
+            for t in snapshot.tables
+            if (found := _inherited(graph, t))
+        }
+        with _RULES_LOCK:
+            _RULES_KEPT[key] = kept
+            while len(_RULES_KEPT) > _RULES_KEPT_MOST:
+                _RULES_KEPT.popitem(last=False)
+    tables = {t.id: t for t in snapshot.tables}
+    joins = list(snapshot.joins)
+    return {table: tuple(_bound(r, tables, joins) for r in rules) for table, rules in kept.items()}
+
+
+def _placed(rule: Inherited, place: dict[int, int]) -> tuple:
+    return (
+        place[id(rule.join)],
+        rule.parent.id,
+        rule.hidden,
+        tuple(place[id(j)] for j in rule.chain),
+        tuple(place[id(j)] for j in rule.partners),
+        tuple(t.id for t in rule.marking),
+        tuple(t.id for t in rule.read),
+    )
+
+
+def _bound(
+    placed: tuple, tables: dict[str, TableKnowledge], joins: list[JoinKnowledge]
+) -> Inherited:
+    join, parent, hidden, chain, partners, marking, read = placed
+    return Inherited(
+        joins[join],
+        tables[parent],
+        hidden=hidden,
+        chain=tuple(joins[j] for j in chain),
+        partners=tuple(joins[j] for j in partners),
+        marking=tuple(tables[t] for t in marking),
+        read=tuple(tables[t] for t in read),
+    )
 
 
 def hidden_rule_reads(snapshot: KnowledgeSnapshot) -> dict[str, tuple[str, set[str]]]:
@@ -684,6 +789,20 @@ class _EntityGraph:
     tables: dict[str, TableKnowledge]
     within: dict[str, list[JoinKnowledge]]
     refers: dict[str, list[JoinKnowledge]]
+    # Each entity as reached from one of its tables with nothing taken before (_inherited's
+    # members): its tables with the joins from the entry, and the joins within it. Walked
+    # once a graph, not once for every reference that reaches it.
+    entities: dict[str, tuple[tuple[tuple[str, tuple], ...], tuple]] = field(
+        default_factory=dict, compare=False
+    )
+    # Whether each table holds a rule passed down to what refers to it (entity_rules),
+    # looked at once a table: a check reads it for every table of every entity reached.
+    marking: dict[str, bool] = field(default_factory=dict, compare=False)
+
+    def marks(self, table_id: str) -> bool:
+        if table_id not in self.marking:
+            self.marking[table_id] = bool(entity_rules(self.tables[table_id]))
+        return self.marking[table_id]
 
     @staticmethod
     def of(snapshot: KnowledgeSnapshot) -> _EntityGraph:
@@ -737,21 +856,33 @@ def _inherited(graph: _EntityGraph, table: TableKnowledge) -> tuple[Inherited, .
 
     def members(entry: str, path: tuple, taken: set[str]):
         """The entity of `entry`: each table joined key to key, with the joins reaching it."""
-        found, partners, queue = [(entry, path)], [], [entry]
+        if not taken:
+            if entry not in graph.entities:
+                found, partners = reach(entry, (), set())
+                graph.entities[entry] = (tuple(found), tuple(partners))
+            found, partners = graph.entities[entry]
+            return [(t, (*path, *joins)) for t, joins in found], list(partners)
+        return reach(entry, path, taken)
+
+    def reach(entry: str, path: tuple, taken: set[str]):
+        # Each table's path kept beside the list: looked up, never rebuilt per step.
+        paths = {entry: path}
+        found, partners, queue = [(entry, path)], [], deque([entry])
         taken = taken | {entry}
         while queue:
-            here = queue.pop(0)
+            here = queue.popleft()
             for j in within.get(here, []):
                 if j.parent_table in taken:
                     continue
                 taken.add(j.parent_table)
                 partners.append(j)
-                found.append((j.parent_table, (*dict(found)[here], j)))
+                paths[j.parent_table] = (*paths[here], j)
+                found.append((j.parent_table, paths[j.parent_table]))
                 queue.append(j.parent_table)
         return found, partners
 
     def check(chain: tuple, partners: list, entity: list) -> Inherited | None:
-        marking = tuple(tables[t] for t, _ in entity if entity_rules(tables[t]))
+        marking = tuple(tables[t] for t, _ in entity if graph.marks(t))
         if not marking:
             return None
         read = [
