@@ -78,6 +78,8 @@ class JoinEvidence:
     parent_unique: bool | None
     inner_safe: bool
     beaten: tuple[str, ...] = ()
+    # Of a near-unique parent (JoinKnowledge.parent_repeats): its keys held by two rows.
+    parent_repeats: int = 0
 
 
 @dataclass(frozen=True)

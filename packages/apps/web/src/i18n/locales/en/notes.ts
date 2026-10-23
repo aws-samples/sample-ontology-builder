@@ -116,6 +116,8 @@ export default {
   join: {
     newest_day:
       'Conditions and breakdowns on {{table}} were read as it stood on its newest day ({{day}}).',
+    parent_repeats:
+      '{{table}} has {{keys}} keys held by two rows each: a row naming one of them may be counted twice.',
   },
   rows_in: {
     range_partial:

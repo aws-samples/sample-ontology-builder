@@ -90,13 +90,24 @@ KEY = ("tpch.flight", (("read_day", "read_day"), ("station", "station")), "tpch.
 def test_a_time_and_entity_key_is_counted_and_joined(repeated):
     db = readings(repeated=repeated)
     found = joins(link.discover(linkbench.profiles(db), {}, linkbench.querier(db)))
-    if repeated:
-        # Counted over every row it repeats: no key, no join proposed.
-        assert KEY not in found
-    else:
-        assert KEY in found
-        assert found[KEY].cardinality == "N:1"
-        assert found[KEY].measurement.child_matched_rows == 4000
+    # A day read twice of 27,000 readings is a near-unique key: joined, its repeat counted.
+    assert KEY in found
+    assert found[KEY].cardinality == "N:1"
+    assert found[KEY].measurement.child_matched_rows >= 4000
+    assert found[KEY].measurement.parent_duplicate_keys == (1 if repeated else 0)
+
+
+@pytest.mark.parametrize("twice", [30, 1], ids=["too many keys repeat", "a key thrice"])
+def test_a_key_repeating_beyond_the_near_unique_bound_joins_nothing(twice):
+    db = readings()
+    extra = 3 if twice == 1 else 2
+    for day in range(twice):
+        for _ in range(extra - 1):
+            db.execute(
+                f"INSERT INTO tpch.reading VALUES ('EAST', DATE '2000-01-01' + {day * 13}, '1')"
+            )
+    found = joins(link.discover(linkbench.profiles(db), {}, linkbench.querier(db)))
+    assert KEY not in found
 
 
 def test_role_lookups_are_made_from_the_candidates_one_read_a_parent(monkeypatch):

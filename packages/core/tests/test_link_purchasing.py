@@ -474,12 +474,16 @@ def test_a_column_is_one_value_only_as_the_whole_table_holds_it_not_as_its_sampl
     assert fixed_values([whole]) == {"tpch.purchase": {"game_id": "2"}}
 
 
-def test_a_key_repeated_in_the_parent_within_its_scope_or_as_a_pair_never_joins_n_to_1():
-    # The pair (game 3, item 8) twice: purchases of every game do not join on the pair.
+def test_a_key_repeated_in_the_parent_within_its_scope_or_as_a_pair_is_said_or_not_joined():
+    # The pair (game 3, item 8) twice among 6,000: a near-unique key (user ruling
+    # 2026-10-24, link_relationships.near_unique), joined N:1 on the pair and said so by
+    # its one repeated key; no join on a part of it.
     result, _, _ = linked(games_items(games_bought=4, repeated=(3, 8)))
     to_items = [r for r in result.relationships if r.parent_table == "tpch.item"]
-    assert to_items and not any(r.status == "join" for r in to_items)
-    assert all(r.cardinality != "N:1" for r in to_items)
+    joined = [r for r in to_items if r.status == "join"]
+    assert [sorted(p.child for p in r.pairs) for r in joined] == [["game_id", "item_id"]]
+    [near] = joined
+    assert near.cardinality == "N:1" and near.measurement.parent_duplicate_keys == 1
     # Item 8 twice in game 2: one game's purchases do not take game 2's items.
     result, _, _ = linked(games_items(games_bought=1, repeated=(2, 8)))
     assert not any(

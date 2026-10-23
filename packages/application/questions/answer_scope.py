@@ -393,6 +393,7 @@ COMPUTED_NOTES = frozenset(
         "rows.inherited_day",
         "rows.inherited_row_day",
         "join.newest_day",
+        "join.parent_repeats",
         "rows.hidden_rule",  # names nothing
         "membership.has",
         "membership.lacks",
