@@ -14978,6 +14978,13 @@
       "type": "array",
       "minItems": 1,
       "title": "Evidence"
+     },
+     "i18n": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/TextForm"
+      },
+      "type": "object",
+      "title": "I18N"
      }
     },
     "type": "object",
@@ -18373,6 +18380,23 @@
       "type": "boolean",
       "title": "Search Indexed",
       "default": false
+     },
+     "summary_i18n": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/TextForm"
+      },
+      "type": "object",
+      "title": "Summary I18N"
+     },
+     "texts": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/PreparedTexts"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",
@@ -18551,6 +18575,13 @@
       "type": "string",
       "title": "About",
       "default": ""
+     },
+     "texts": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Texts"
      }
     },
     "type": "object",
@@ -18967,6 +18998,13 @@
      },
      "evidence": {
       "$ref": "#/components/schemas/Evidence"
+     },
+     "i18n": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/TextForm"
+      },
+      "type": "object",
+      "title": "I18N"
      }
     },
     "type": "object",
@@ -25221,6 +25259,32 @@
     ],
     "title": "Prepare"
    },
+   "PreparedTexts": {
+    "properties": {
+     "base": {
+      "type": "string",
+      "title": "Base"
+     },
+     "languages": {
+      "additionalProperties": {
+       "type": "string",
+       "enum": [
+        "ready",
+        "preparing"
+       ]
+      },
+      "type": "object",
+      "title": "Languages",
+      "default": {}
+     }
+    },
+    "type": "object",
+    "required": [
+     "base"
+    ],
+    "title": "PreparedTexts",
+    "description": "Which of the project's languages an analysis's words are prepared in (core.documents.\ntexts): `base`, the language it was written in; each other one `ready` (every item has\nits words there) or `preparing` (some still missing: a screen says so, never showing the\nbase words as if they were that language's)."
+   },
    "PreviewResponse": {
     "properties": {
      "encoding": {
@@ -27502,6 +27566,13 @@
       "type": "array",
       "minItems": 1,
       "title": "Evidence"
+     },
+     "i18n": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/TextForm"
+      },
+      "type": "object",
+      "title": "I18N"
      }
     },
     "type": "object",

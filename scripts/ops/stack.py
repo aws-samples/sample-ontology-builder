@@ -1,6 +1,7 @@
 """The deployed stack itself: the environment a local API runs in over its data, what
 questions cost, the CSP reports browsers sent, and the once-only migrations around a
-deploy (index-pending, hold-conversations, vectors-backfill): counted, written with --apply;
+deploy (index-pending, hold-conversations, vectors-backfill, texts-backfill): counted,
+written with --apply;
 and the check of the document vector index after a deploy (vectors-smoke)."""
 
 import argparse
@@ -34,6 +35,10 @@ def add(commands: Commands) -> None:
     vectors.add_argument("--project", help="one project; every project without it")
     vectors.set_defaults(handler=vectors_backfill)
     commands.add_parser("vectors-smoke").set_defaults(handler=vectors_smoke)
+    texts = commands.add_parser("texts-backfill")
+    texts.add_argument("--apply", action="store_true", help="write; without, only count")
+    texts.add_argument("--project", help="one project; every project without it")
+    texts.set_defaults(handler=texts_backfill)
     hold = commands.add_parser("hold-conversations")
     hold.add_argument("--apply", action="store_true")
     hold.set_defaults(handler=hold_conversations)
@@ -313,3 +318,79 @@ def insights(group: str, query: str, hours: float) -> list[dict[str, str]]:
     if result["status"] != "Complete":
         sys.exit(f"Logs Insights query {result['status']}")
     return [{f["field"]: f["value"] for f in row} for row in result["results"]]
+
+
+def texts_backfill(args: argparse.Namespace) -> None:
+    """Once, after the deploy that prepares words where they are made: the documents'
+    analyses, their registered definitions and the open decisions of each project of more
+    than one language that miss words in some language (application.documents.
+    texts_backfill). Without --apply it counts, asking nothing of the model and writing
+    nothing; with it, only words go to the project's model (the knowledge's translator),
+    and only their forms are written."""
+    from boto3.dynamodb.conditions import Attr as MetaAttr
+    from knoria_ops import deployed_settings, scan_all
+
+    from adapters.execution.document_pipeline import lambda_graph_loader
+    from adapters.models.document_pipeline import document_client
+    from adapters.models.translation import translate_with_bedrock
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+    from adapters.persistence.expansion_store import DynamoExpansionRepository
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from adapters.persistence.repository import DynamoProjectRepository
+    from adapters.warehouse.analysis import source_query
+    from application.documents.document_pipeline import DocumentPipeline
+    from application.documents.texts_backfill import backfill
+    from application.knowledge.candidate_texts import CandidateTexts
+    from application.knowledge.display_texts import TextPreparer
+    from application.knowledge.document_definitions import with_texts
+    from application.projects.repository import knowledge_languages
+
+    settings = deployed_settings()
+    if args.project:
+        projects = [args.project]
+    else:
+        table = boto3.resource("dynamodb").Table(settings.table_name)
+        metas = scan_all(
+            table, FilterExpression=MetaAttr("SK").eq("META"), ProjectionExpression="PK"
+        )
+        projects = sorted(m["PK"].removeprefix("PROJECT#") for m in metas)
+    project_store = DynamoProjectRepository(settings.table_name)
+    documents = DynamoDocumentRepository(settings.table_name)
+    files = S3DocumentFiles(settings.document_bucket)
+    artifacts = S3ArtifactStore(settings.artifact_bucket)
+    records = DynamoExpansionRepository(settings.table_name)
+
+    def languages(project_id: str) -> tuple[str, ...]:
+        return knowledge_languages(project_store, project_id)
+
+    preparer = (
+        TextPreparer(translate_with_bedrock(settings.llm_model_id), settings.llm_model_id)
+        if args.apply
+        else None
+    )
+    pipeline = DocumentPipeline(
+        documents,
+        files,
+        artifacts,
+        DynamoKnowledgeRepository(settings.table_name),
+        settings.llm_model_id,
+        graph_loader=lambda_graph_loader(settings.graph_loader_function_name),
+        query_factory=source_query,
+        model_client=document_client,
+        languages=languages,
+        texts=preparer,
+    )
+    scope = backfill(
+        projects,
+        languages,
+        documents,
+        files,
+        records,
+        apply=args.apply,
+        prepare_document=pipeline.prepare_texts,
+        carry_definitions=lambda document, analysis: with_texts(records, document, analysis),
+        decisions=CandidateTexts(preparer, languages) if preparer else None,
+        payload=lambda key: json.loads(artifacts.get_json(key)),
+    )
+    print(json.dumps(scope.totals()), "" if args.apply else "(dry run)")

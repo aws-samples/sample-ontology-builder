@@ -92,9 +92,13 @@ class ExpansionIntake:
         mode: str = "observe",
         identifiers: IdentifierRepository | None = None,
         knowledge: KnowledgeRepository | None = None,
+        texts: Any = None,
     ) -> None:
         self.registry, self.mode, self.identifiers = registry, mode, identifiers
         self.knowledge = knowledge
+        # Prepares the words of the decisions an analysis registers in the project's
+        # other languages (candidate_texts.CandidateTexts); None: none prepared.
+        self.texts = texts
         self._inputs = OrderedDict()
         self._input_lock = RLock()
 
@@ -201,7 +205,15 @@ class ExpansionIntake:
                 "analysis_version": analysis.version,
                 "content_version": analysis.content_version,
                 "counts": {field: len(getattr(analysis, field)) for field in sorted(fields)},
-                "analysis_digest": fingerprint(analysis.model_dump(mode="json", include=fields)),
+                # What the analysis says, not its words in other languages (prepared
+                # with it or since: core.documents.texts): those are no new observation.
+                "analysis_digest": fingerprint(
+                    analysis.model_dump(
+                        mode="json",
+                        include=fields,
+                        exclude={field: {"__all__": {"i18n"}} for field in fields},
+                    )
+                ),
             },
             created_at=analysis.created_at,
         )
@@ -301,6 +313,7 @@ class ExpansionIntake:
             )
         changes += self._default_filter_gaps(snapshot, source_id)
         registered = []
+        worded: list[tuple[str, dict[str, Any]]] = []
         in_use = {(m.table, m.name): m for m in current.metrics} if current is not None else {}
         receipts = []
         left = 0
@@ -367,6 +380,9 @@ class ExpansionIntake:
                     {key: context},
                 )
             registered.append(self._registered(candidate, change, current).id)
+            if isinstance(change, MetricAdd | ConceptAdd):
+                worded.append((candidate.id, change.model_dump(mode="json")))
+        self._prepare_texts(snapshot.project_id, worded, current, remaining_s)
         if left:
             log.warning(
                 "expansion.decisions_left",
@@ -374,6 +390,20 @@ class ExpansionIntake:
             )
         left += self._receipts(snapshot, run_id, source_id, receipts, remaining_s)
         return registered, left
+
+    def _prepare_texts(self, project, worded, current, remaining_s) -> None:
+        """The words of the decisions registered, in the project's other languages, kept
+        beside them (candidate_texts): a failure leaves them preparing, the decisions as
+        they are."""
+        if self.texts is None or not worded or remaining_s() < RECEIPT_RESERVE_S:
+            return
+        try:
+            self.texts.prepare(self.registry.records, project, worded, current)
+        except Exception as error:
+            log.warning(
+                "expansion.texts_unprepared",
+                extra={"project": project, "error_type": type(error).__name__},
+            )
 
     @staticmethod
     def _default_filter_gaps(

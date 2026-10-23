@@ -73,6 +73,8 @@ from application.documents.document_queue import QueueJob, QueueTurns
 from application.documents.document_search import DocumentSearch
 from application.documents.document_vectors import VectorIndex
 from application.documents.web_sources import WebSources, tier_readings
+from application.knowledge.candidate_texts import CandidateTexts
+from application.knowledge.display_texts import TextPreparer
 from application.knowledge.expansion_intake import ExpansionIntake
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.knowledge_store import DecisionRefused, discard_version, promote_version
@@ -143,7 +145,22 @@ def _expansion() -> ExpansionIntake | None:
         settings.knowledge_review_mode,
         DynamoIdentifierRepository(settings.table_name),
         DynamoKnowledgeRepository(settings.table_name),
+        texts=CandidateTexts(
+            _text_preparer(),
+            lambda project_id: knowledge_languages(
+                DynamoProjectRepository(settings.table_name), project_id
+            ),
+        ),
     )
+
+
+@cache
+def _text_preparer() -> TextPreparer:
+    """The knowledge's translator, for the words prepared where they are made: a document's
+    analysis, a proposal registered (application.knowledge.display_texts). The analysis's
+    model: customer words go to Claude alone (the stack's check)."""
+    settings = get_settings()
+    return TextPreparer(translate_with_bedrock(settings.llm_model_id), settings.llm_model_id)
 
 
 @cache
@@ -401,6 +418,7 @@ def _documents() -> DocumentPipeline:
         languages=lambda project_id: knowledge_languages(
             DynamoProjectRepository(settings.table_name), project_id
         ),
+        texts=_text_preparer(),
         material_purpose=lambda project, document: _context().records.purpose(project, document),
         calls=DynamoModelCalls(settings.table_name),
     )

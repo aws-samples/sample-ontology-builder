@@ -8,7 +8,7 @@ from typing import Literal
 
 from core.documents.model import Document, DocumentAnalysis, Evidence, Segment
 from core.documents.source_knowledge import PAGE_SIZE, build, node_id
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.model import KnowledgeSnapshot, TextForm
 from core.knowledge.proposal_identity import fingerprint
 from core.project_graph.model import (
     CLASSIFICATION,
@@ -122,6 +122,7 @@ def source_projection(
                     "requires_whole_data": bool(
                         analysis.knowledge_version is not None and not independently_worded
                     ),
+                    **shown_properties(node.i18n),
                 },
             )
         )
@@ -250,6 +251,19 @@ def source_projection(
         links=tuple({e.id: e for e in links}.values()),
         issues=tuple(source.issues),
     )
+
+
+def shown_properties(forms: dict[str, TextForm]) -> dict[str, str]:
+    """A node's words in the project's other languages, as prepared with its analysis
+    (core.documents.texts), kept as properties (`label@en`, `description@en`): what a
+    screen in that language shows for it, its own label and description the base words."""
+    found = {}
+    for lang, form in sorted(forms.items()):
+        if form.label:
+            found[f"label@{lang}"] = form.label
+        if form.description:
+            found[f"description@{lang}"] = form.description
+    return found
 
 
 def _search_text(item, *identifiers: str) -> str:

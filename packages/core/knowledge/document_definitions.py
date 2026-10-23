@@ -17,7 +17,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge
+from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TextForm
 from core.knowledge.name_collisions import names_of
 from core.knowledge.semantics import _norm, label_language
 
@@ -68,6 +68,11 @@ class DocumentDefinition(BaseModel):
     reasons: dict[str, str] = {}
     # The definition as a structure of the catalog (definition_structure), when read.
     structure: dict[str, Any] | None = None
+    # Its word (label) and meaning (description) in the project's other languages, from
+    # the statement it was read from (prepared with the document's analysis: core.
+    # documents.texts), for the words it holds now (their basis). Display only: no
+    # candidate, decision or comparison reads it. Additive: absent, none prepared.
+    i18n: dict[str, TextForm] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
 def _compact(text: str) -> str:
@@ -343,3 +348,20 @@ def with_document_labels(snapshot: KnowledgeSnapshot, question: str = "") -> Kno
     labelled._document_labels = said
     labelled._labels_beside_catalog = frozenset(beside)
     return labelled
+
+
+def rebased(definition: DocumentDefinition) -> DocumentDefinition:
+    """`definition` with its forms for the words it holds now: a form's label (the word in
+    that language) kept only while it was written for the same word, its meaning while for
+    the same meaning (a rule's word, read from its structure, has none prepared: its label
+    is left out). Every form then digests the definition's own words."""
+    from core.knowledge.forms import basis
+
+    now = basis(definition.word, definition.meaning, ())
+    kept = {}
+    for lang, form in definition.i18n.items():
+        if form.basis == now:
+            kept[lang] = form
+        elif form.basis == basis("", definition.meaning, ()) and form.description:
+            kept[lang] = form.model_copy(update={"label": "", "basis": now})
+    return definition if kept == definition.i18n else definition.model_copy(update={"i18n": kept})

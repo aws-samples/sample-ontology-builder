@@ -9,6 +9,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from core.knowledge.model import TextForm
+
 DocumentStatus = Literal["uploaded", "processing", "analyzed", "failed"]
 # A stored stage is one the release before reads too: one it does not know fails every
 # document of the project as it lists them (10ddcd62 takes these five). Steps added
@@ -350,6 +352,10 @@ class DocumentStatement(BaseModel):
     text: str
     entities: list[str] = []
     evidence: Evidence
+    # Its word and text in the project's other languages, prepared when the analysis is
+    # (core.documents.texts): language -> form (label: the term, description: the text).
+    # Additive: a release before reads the statement without them.
+    i18n: dict[str, TextForm] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
 class ClassProposal(BaseModel):
@@ -358,6 +364,7 @@ class ClassProposal(BaseModel):
     description: str = ""
     parent: str | None = None
     evidence: list[Evidence] = Field(min_length=1)
+    i18n: dict[str, TextForm] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
 class RelationProposal(BaseModel):
@@ -366,6 +373,7 @@ class RelationProposal(BaseModel):
     domain: str
     range: str
     evidence: list[Evidence] = Field(min_length=1)
+    i18n: dict[str, TextForm] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
 class DocumentFinding(BaseModel):
@@ -386,6 +394,16 @@ class DocumentOverview(BaseModel):
     issues: list[str] = []
     model: str = ""
     prompt_version: str = ""
+
+
+class PreparedTexts(BaseModel):
+    """Which of the project's languages an analysis's words are prepared in (core.documents.
+    texts): `base`, the language it was written in; each other one `ready` (every item has
+    its words there) or `preparing` (some still missing: a screen says so, never showing the
+    base words as if they were that language's)."""
+
+    base: str
+    languages: dict[str, Literal["ready", "preparing"]] = {}
 
 
 class DocumentAnalysis(BaseModel):
@@ -409,6 +427,12 @@ class DocumentAnalysis(BaseModel):
     quality: DocumentQuality | None = None
     content_version: int | None = None
     search_indexed: bool = False
+    # The summary in the project's other languages (description: the summary), and which
+    # languages its words are prepared in. Additive: None and empty before.
+    summary_i18n: dict[str, TextForm] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
+    texts: PreparedTexts | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class OutlineItem(BaseModel):

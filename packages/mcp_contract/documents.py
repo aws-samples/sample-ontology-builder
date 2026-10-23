@@ -285,7 +285,12 @@ async def knowledge(
     )
     if revision(await readable(api, path)) != revision(doc):
         raise ToolError("The document changed while its analysis was read. Try again.")
-    values = analysis.get(kind) or []
+    # Its words in the project's other languages are for screens (core.documents.texts):
+    # an agent reads each assertion once, in the words it was made in.
+    values = [
+        {k: v for k, v in item.items() if k != "i18n"} if isinstance(item, dict) else item
+        for item in analysis.get(kind) or []
+    ]
     return bounded(
         {
             "document": describe(doc),

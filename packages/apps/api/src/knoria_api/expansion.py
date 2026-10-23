@@ -9,6 +9,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 from starlette.responses import Response
 
+from application.knowledge import candidate_texts
 from application.knowledge.expansion_basis import validate_selected
 from application.knowledge.expansion_decisions import ExpansionDecisions
 from application.knowledge.expansion_evidence import ExpansionEvidence
@@ -24,6 +25,7 @@ from application.knowledge.expansion_store import ExpansionConflict
 from application.knowledge.identifier_manifest import first_snapshot
 from application.knowledge.knowledge_store import load_snapshot
 from application.projects.access import Role, require_whole_data
+from application.projects.repository import knowledge_languages
 from core.knowledge.edit import apply_changes
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
@@ -135,19 +137,43 @@ def cases(
         )
         if following is None or len(found) >= limit:
             break
-    return {"items": [item.model_dump() for item in found], "next": following}
+    languages = _languages(request, project_id)
+    texts = candidate_texts.read(registry(request).records, project_id, [item.id for item in found])
+    return {
+        "items": [
+            {
+                **item.model_dump(),
+                "texts": candidate_texts.view(texts.get(item.id), (item.target, "", ()), languages),
+            }
+            for item in found
+        ],
+        "next": following,
+    }
+
+
+def _languages(request: Request, project_id: str) -> tuple[str, ...]:
+    """The project's knowledge languages, its base first: those its proposals' words are
+    prepared in (candidate_texts)."""
+    return knowledge_languages(request.app.state.projects, project_id)
 
 
 def expanded_candidate(
     registry: ExpansionRegistry,
     candidate: Candidate,
     snapshot: KnowledgeSnapshot | None = None,
+    languages: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     result = candidate.model_dump()
     result["case_revision"] = registry.review(candidate.project_id, candidate.case_id).revision
     value = json.loads(registry.artifacts.get_json(candidate.payload_key))
     nested = value.get("term", value.get("relation", value.get("definition")))
     result["value"] = nested if isinstance(nested, dict) else value
+    # Its words in the project's other languages, prepared when it was registered: read
+    # as they are kept, none asked here (candidate_texts).
+    held = candidate_texts.read(registry.records, candidate.project_id, [candidate.id])
+    result["texts"] = candidate_texts.view(
+        held.get(candidate.id), candidate_texts.words_of(value), languages
+    )
     result["requires"] = []
     if snapshot is not None and value.get("kind") == "relation_type.add":
         known = {concept.name for concept in snapshot.concepts}
@@ -198,8 +224,13 @@ def detail(
     candidates = [candidate_view(service, project_id, c, normalized) for c in candidates]
     if service.review(project_id, case_id).revision != case.revision:
         raise HTTPException(409, "검토 목록을 읽는 동안 대안이 바뀌었습니다.")
+    languages = _languages(request, project_id)
+    held = candidate_texts.read(service.records, project_id, [case.id])
     return {
-        "case": case.model_dump(),
+        "case": {
+            **case.model_dump(),
+            "texts": candidate_texts.view(held.get(case.id), (case.target, "", ()), languages),
+        },
         "decision": (
             request.app.state.expansion_decisions.decision(
                 project_id, case.current_decision
@@ -207,7 +238,9 @@ def detail(
             if case.current_decision
             else None
         ),
-        "candidates": [expanded_candidate(service, item, snapshot) for item in candidates],
+        "candidates": [
+            expanded_candidate(service, item, snapshot, languages) for item in candidates
+        ],
         "next": following,
     }
 

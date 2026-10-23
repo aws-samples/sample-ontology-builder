@@ -11,7 +11,7 @@ import re
 from typing import Any, NamedTuple
 from urllib.parse import unquote
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from rdflib import Literal
 
 from core.documents.model import Document
@@ -42,6 +42,10 @@ class DocumentEvidence(BaseModel):
     segment: int
     # The word or the instance it is about, as the answer named it.
     about: str = ""
+    # Its text in the project's other languages, as prepared with the analysis
+    # (core.documents.texts, the graph's kn:shownText): language -> text. A language not
+    # here is not prepared yet. Additive: a release before reads the evidence without it.
+    texts: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
 class EvidenceRead(BaseModel):
@@ -159,16 +163,34 @@ def evidence_sparql(graphs: list[str], entities: list[str], words: list[str]) ->
         return ""
     return f"""PREFIX kn: <urn:knoria:vocab#>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-SELECT ?doc ?name ?kind ?text ?quote ?segment ?of ?label WHERE {{
+SELECT ?doc ?name ?kind ?text ?quote ?segment ?of ?label
+  (GROUP_CONCAT(?shown; separator="{_TEXTS}") AS ?texts) WHERE {{
   GRAPH ?g {{
     {" UNION ".join(ways)}
     ?node a kn:Statement ; kn:kind ?kind ; rdfs:comment ?text ; kn:inDocument ?doc .
     OPTIONAL {{ ?of rdfs:label ?label }}
+    OPTIONAL {{
+      ?node kn:shownText ?other . BIND(CONCAT(LANG(?other), ":", STR(?other)) AS ?shown)
+    }}
     ?doc rdfs:label ?name .
     ?node kn:evidence ?at . ?at kn:quote ?quote ; kn:segment ?seg . ?seg kn:index ?segment .
   }}
   VALUES ?g {{ {" ".join(f"<{g}>" for g in graphs)} }}
-}} LIMIT {MOST * 4}"""
+}} GROUP BY ?doc ?name ?kind ?text ?quote ?segment ?of ?label LIMIT {MOST * 4}"""
+
+
+# What separates a statement's texts in other languages, each `lang:text`, in one binding:
+# a symbol no text is written with (U+241F, the unit separator's picture).
+_TEXTS = "\u241f"
+
+
+def _texts(said: str) -> dict[str, str]:
+    found = {}
+    for part in said.split(_TEXTS) if said else []:
+        lang, _, text = part.partition(":")
+        if lang and text and lang not in found:
+            found[lang] = text
+    return found
 
 
 def read_evidence(
@@ -198,6 +220,7 @@ def read_evidence(
                 quote=value["quote"],
                 segment=int(value["segment"]),
                 about=value.get("label") or (of if by_word else ""),
+                texts=_texts(value.get("texts", "")),
             ),
         )
     order = {"definition": 0, "metric": 1, "rule": 2, "fact": 3}

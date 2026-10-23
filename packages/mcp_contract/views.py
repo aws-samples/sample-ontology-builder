@@ -158,7 +158,12 @@ def answer_view(
         notes=notes[:30],
         notes_truncated=len(notes) > 30,
         reason=str(answer.get("reason_shown", ""))[:4000],
-        evidence=(answer.get("evidence") or [])[:20],
+        # Each passage in the words it was made in: its texts in other languages are for
+        # screens (core.documents.evidence), not an agent's reading.
+        evidence=[
+            {k: v for k, v in e.items() if k != "texts"} if isinstance(e, dict) else e
+            for e in (answer.get("evidence") or [])[:20]
+        ],
         evidence_truncated=len(answer.get("evidence") or []) > 20,
         elapsed_ms=answer.get("elapsed_ms", {}),
         billed_bytes=answer.get("billed_bytes", 0),
