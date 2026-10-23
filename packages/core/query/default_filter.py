@@ -552,7 +552,13 @@ def uncovered_notes(
     shown = note_names(snapshot)
     said: list[Note] = []
     for term in kept.values():
-        missing = sorted({r.table for r in uncovered(snapshot, term) if r.table in read})
+        missing = sorted(
+            {
+                r.table
+                for r in uncovered(snapshot, term)
+                if r.table in read and not _held_to(snapshot, spec, term, r)
+            }
+        )
         if missing:
             values = sorted({v for r in term.refers for v in r.values})
             said.append(
@@ -564,6 +570,27 @@ def uncovered_notes(
                 )
             )
     return said
+
+
+def _held_to(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, term: TermKnowledge, ref: TermRef
+) -> bool:
+    """Whether `spec` already counts `ref`'s table held to the term's values (R review side
+    finding 1): a condition of its own on that column, or on a column of the term's kind
+    (one it names, or another it does not reach) of a table the table is joined to, holding
+    the column to some of the term's values and no other."""
+    from core.query.kept_conditions import _reaches
+
+    values = set(ref.values)
+    kinds = {(r.table, r.column) for r in [*term.refers, *uncovered(snapshot, term)]}
+    for c in _conditions(spec):
+        if c.op not in ("=", "in") or not set(_values(c)) or not set(_values(c)) <= values:
+            continue
+        if (c.table, c.column) == (ref.table, ref.column):
+            return True
+        if (c.table, c.column) in kinds and _reaches(snapshot, ref.table or "", c.table):
+            return True
+    return False
 
 
 def lifted_notes(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None) -> list[Note]:
