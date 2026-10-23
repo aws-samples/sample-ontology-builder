@@ -360,3 +360,77 @@ def test_a_list_of_services_codes_is_named_by_the_terms_naming_them():
     )
     again = {c.name: c.value_labels for c in with_term_labels(gone).table("dw.registry").columns}
     assert "BRV" not in again["service_code"]
+
+
+def test_a_spec_reading_the_role_of_several_services_on_purpose_is_not_asked_which():
+    """Review 4dbaad930 F5: one measure a service, already compiled side by side."""
+    both = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="dw.alpha_log", column="err_code", aggregation="count", label="Alpha"),
+            Measure(table="dw.bravo_log", column="agent_error", aggregation="count", label="Bravo"),
+        ],
+    )
+    for question in ("Alpha와 Bravo의 오류 코드 건수를 비교해줘", "오류 코드 건수 비교"):
+        assert service_choice(knowing(), both, question) == (both, None, None)
+
+
+def test_a_role_broken_down_by_service_is_every_services_answer_not_asked():
+    snapshot = knowing()
+    alpha = snapshot.table("dw.alpha_log")
+    origin = column("origin", values=["Alpha", "Bravo", "Charlie"])
+    snapshot = with_term_labels(
+        snapshot.model_copy(
+            update={
+                "tables": [
+                    t.model_copy(update={"columns": [*t.columns, origin]}) if t is alpha else t
+                    for t in snapshot.tables
+                ]
+            }
+        )
+    )
+    spec = top_codes().model_copy(
+        update={
+            "dimensions": [
+                *top_codes().dimensions,
+                Dimension(table="dw.alpha_log", column="origin", label="서비스"),
+            ]
+        }
+    )
+    assert service_choice(snapshot, spec, "서비스별 오류 코드 상위 5개") == (spec, None, None)
+    # Without the breakdown, still asked.
+    assert service_choice(snapshot, top_codes(), "오류 코드 상위 5개")[1] is not None
+
+
+def test_a_family_choice_after_the_spec_said_it_cannot_compute_the_shape_is_not_asked():
+    """Review Q No 9: the spec refused the shape, a later path read one family member."""
+    from core.query.answer import Answer, _shape_refused
+    from core.query.path import Fallthrough
+
+    refused = Fallthrough(
+        engine="queryspec", kind="shape", reason="두 값 집합을 잇는 축이 없습니다."
+    )
+    given = Answer(
+        question="q", knowledge_version=1, status="answered", engine="ontop", sql="SELECT 1",
+        rows=[["3"]], fallthrough=[refused],
+    )  # fmt: skip
+    from core.knowledge.model import TermRef as Ref
+    from core.query.spec import Clarification, Option
+
+    unpicked = Fallthrough(engine="ontop", kind="family.unpicked", reason="x")
+    asked = Clarification(
+        kind="choice", term="역할", question="어느 범위로 볼까요?",
+        options=[Option(label=t, refers=[Ref(table=t)]) for t in ("dw.roles_a", "dw.roles_b")],
+    )  # fmt: skip
+    # Read beside the registry the figure is counted on: the reason, not the choice.
+    said = _shape_refused(given, unpicked, asked, {"dw.registry", "dw.roles_a"})
+    assert said is not None and said.status == "not_answerable"
+    assert said.message == refused.reason and said.rows == [] and said.clarification is None
+    assert said.fallthrough == [refused, unpicked]
+    # No spec refusal before it: the family's question stands.
+    read = {"dw.registry", "dw.roles_a"}
+    assert (
+        _shape_refused(given.model_copy(update={"fallthrough": []}), unpicked, asked, read) is None
+    )
+    # The member is all it read (the figure's own table): which one is the question.
+    assert _shape_refused(given, unpicked, asked, {"dw.roles_a"}) is None

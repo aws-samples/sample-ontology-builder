@@ -642,6 +642,7 @@ def _decide(
     concept: str,
     columns: dict[str, set[str]] | None = None,
     figures: dict[str, set[str]] | None = None,
+    by_service: bool = False,
 ) -> Unpicked | Note | None:
     """The first table read that is one service's of several and that the question did
     not pick (Unpicked); the note service.assumed when only the calculation's words picked
@@ -723,7 +724,11 @@ def _decide(
         )
         if roled is None:
             continue
-        services, mine, role_columns, _ = roled
+        services, mine, role_columns, concept_of = roled
+        if by_service or _role_read_apart(snapshot, concept_of, tables):
+            # Every service's figure read on purpose (one measure a service), or one
+            # broken down by service: as it asks (2026-10-23 review 4dbaad930 F5).
+            continue
         others = [t for t in beside if t != table_id]
         picked = _picked(snapshot, services, mine, question.lower(), question, used, chosen, others)
         if not picked and person is not None:
@@ -765,6 +770,31 @@ def _decide(
         return Unpicked(table_id, able, able, False, role=True)
     # Every table read decided before anything is said.
     return said[0] if said else None
+
+
+def _role_read_apart(snapshot: KnowledgeSnapshot, concept: Concept, tables: set[str]) -> bool:
+    """Whether the answer reads the role's bindings of two services or more."""
+    groups = service_groups(snapshot)
+    return (
+        len(
+            {groups[b.table].name for b in concept.role_bindings if b.table in tables & set(groups)}
+        )
+        > 1
+    )
+
+
+def by_service(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> bool:
+    """Whether the spec breaks its figures down by service: a dimension whose values are
+    the services' own words (labelled by their terms: term_labels)."""
+    scopes = {t.term for t in scope_terms(snapshot)}
+    for d in spec.dimensions:
+        table = next((t for t in snapshot.tables if t.id == d.table), None)
+        column = next((c for c in table.columns if c.name == d.column), None) if table else None
+        if column is not None and any(
+            label.term in scopes for label in column.value_labels.values()
+        ):
+            return True
+    return False
 
 
 def _says(names: list[str], words: str) -> bool:
@@ -849,6 +879,8 @@ def empty_elsewhere(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str)
         if roled is None:
             continue
         services, mine, _, concept = roled
+        if _role_read_apart(snapshot, concept, {*columns, *figures}):
+            continue
         return note(
             "service.elsewhere_empty",
             service=mine.name,
@@ -907,6 +939,7 @@ def service_choice(
         concept,
         spec_columns(snapshot, spec),
         figure_columns(snapshot, spec),
+        by_service(snapshot, spec),
     )
     if decided is None or isinstance(decided, Note):
         return spec, None, decided
