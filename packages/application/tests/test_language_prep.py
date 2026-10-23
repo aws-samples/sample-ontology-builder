@@ -302,11 +302,16 @@ def test_a_definition_carries_its_words_from_the_analysis_to_the_card_list_and_d
         )
     )
     # The same words from the analysis to the card (the decision box) ...
-    card = card_view(snapshot(), worded_card)  # type: ignore[arg-type]
+    card = card_view(snapshot(), worded_card, LANGUAGES)  # type: ignore[arg-type]
     assert card is not None
     [shown] = card["documents"]
-    assert shown["meaning"] == MEANING and shown["i18n"]["en"]["description"] == f"{MEANING}[en]"
-    assert shown["i18n"]["ja"]["label"] == f"{WORD}[ja]"
+    assert shown["meaning"] == MEANING
+    assert shown["texts"]["forms"]["en"]["description"] == f"{MEANING}[en]"
+    assert shown["texts"]["forms"]["ja"]["label"] == f"{WORD}[ja]"
+    assert shown["texts"]["languages"] == {"en": "ready", "ja": "ready"}
+    bare_card = card_view(snapshot(), plain_card, LANGUAGES)  # type: ignore[arg-type]
+    assert bare_card is not None
+    assert bare_card["documents"][0]["texts"]["languages"] == {"en": "preparing", "ja": "preparing"}
     # ... to the review list (the case) and its detail (the candidate) ...
     held = candidate_texts.read(worded.registry.records, PROJECT, [candidate.id, candidate.case_id])
     case = worded.registry.review(PROJECT, candidate.case_id)

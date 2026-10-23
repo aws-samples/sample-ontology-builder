@@ -714,10 +714,17 @@ def usable_documents(documents: Any, records: ExpansionRepository) -> Callable[[
     return usable
 
 
-def card_view(snapshot: KnowledgeSnapshot | None, context: dict[str, Any]) -> dict[str, Any] | None:
-    """What a card shows of its definitions beside its need: each document's, cited, and
-    each metric's of the data as the active knowledge defines it now; None for a card of
-    another kind."""
+def card_view(
+    snapshot: KnowledgeSnapshot | None,
+    context: dict[str, Any],
+    languages: Sequence[str] = (),
+) -> dict[str, Any] | None:
+    """What a card shows of its definitions beside its need: each document's, cited, with
+    its words in `languages` (the project's, its base first) as they were prepared and
+    which are still preparing (candidate_texts.view), and each metric's of the data as the
+    active knowledge defines it now; None for a card of another kind."""
+    from application.knowledge import candidate_texts
+
     # A card is of a conflict: one whose conflicting metrics and terms are gone (deleted,
     # edited to the document's) is shown no more, whatever it is pending of.
     held = [d for d in still_held(snapshot, _held(context)) if d.metrics or d.terms]
@@ -728,10 +735,17 @@ def card_view(snapshot: KnowledgeSnapshot | None, context: dict[str, Any]) -> di
     return {
         "word": held[0].word,
         "documents": [
-            d.model_dump(
-                mode="json",
-                include={"document_id", "document_name", "meaning", "citations", "quotes", "i18n"},
-            )
+            {
+                **d.model_dump(
+                    mode="json",
+                    include={"document_id", "document_name", "meaning", "citations", "quotes"},
+                ),
+                "texts": candidate_texts.view(
+                    candidate_texts.StoredTexts(basis=basis(d.word, d.meaning, ()), forms=d.i18n),
+                    (d.word, d.meaning, ()),
+                    languages,
+                ),
+            }
             for d in held
         ],
         "data": [
