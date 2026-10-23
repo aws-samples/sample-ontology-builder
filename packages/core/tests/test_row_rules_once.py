@@ -51,10 +51,19 @@ def test_the_generated_worlds_include_rules_passed_down():
     assert sum(1 for _ in ruled_worlds()) >= 20
 
 
+class _Made(list):
+    """The graphs worked out; cleared with what was kept, so the next is counted."""
+
+    def clear(self) -> None:
+        super().clear()
+        rules._RULES_KEPT.clear()
+
+
 @pytest.fixture
 def graphs(monkeypatch):
-    """How often the entity graph is worked out."""
-    made = []
+    """How often the entity graph is worked out (none kept from an earlier test)."""
+    rules._RULES_KEPT.clear()
+    made = _Made()
     of = rules._EntityGraph.of
 
     def counted(snapshot):
