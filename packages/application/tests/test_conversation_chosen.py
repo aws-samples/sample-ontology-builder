@@ -87,3 +87,21 @@ def test_a_reading_of_a_term_s_values_is_carried_with_its_term():
     assert json.loads(carried[len(VALUES) :]) == [
         "diabetes", "dw.conditions", "description", ["Diabetes mellitus"],
     ]  # fmt: skip
+
+
+def test_a_year_picked_is_kept_for_the_conversation():
+    """A year asked back for a period said without one (relative_days.PeriodAsked) is
+    carried as the conversation's pick of that year."""
+    from core.query.relative_days import YEAR_PICKED
+
+    asked = turn("q1", 0)
+    assert asked.answer is not None
+    asked.answer.clarification = Clarification(
+        kind="choice", term="7월", question="어느 해의 7월로 볼까요?",
+        options=[
+            Option(label="2013년 7월", meaning="연도 없이 말한 7월은(는) 2013년의 7월입니다."),
+            Option(label="2012년 7월", meaning="연도 없이 말한 7월은(는) 2012년의 7월입니다."),
+        ],
+    )  # fmt: skip
+    picked = turn("q2", 1, reply=TermAnswer(question_id="q1", option=1))
+    assert chosen_of([asked, picked], turn("q3", 2)) == [f"{YEAR_PICKED}2012"]

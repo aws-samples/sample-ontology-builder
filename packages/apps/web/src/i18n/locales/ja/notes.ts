@@ -133,8 +133,6 @@ export default {
   },
   period: {
     data_year: '年なしの{{asked}}は、データがある{{year}}年として読みました。',
-    data_year_others:
-      '年なしの{{asked}}は、データがある最新の{{year}}年として読みました。{{others}}年のデータもあります。',
     month_last_week:
       '{{month}}月の最終週は、その月の末日を含む月〜日の週（{{start}}~{{end}}）として読みました。',
     week_before: 'その前の週は、その前の月〜日の週（{{start}}~{{end}}）です。',

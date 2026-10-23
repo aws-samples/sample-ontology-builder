@@ -10,6 +10,7 @@ from core.knowledge.edit import EditError, TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.semantics import _norm
 from core.query.alike_tables import EACH
+from core.query.relative_days import YEAR_PICKED, picked_year
 from core.query.terms import term_from_option
 
 log = logging.getLogger(__name__)
@@ -50,7 +51,12 @@ def chosen_of(turns: list[Question], question: Question) -> list[str]:
             continue
         if not 0 <= reply.option < len(clarification.options):
             continue
-        refers = clarification.options[reply.option].refers
+        option = clarification.options[reply.option]
+        if (year := picked_year(option)) is not None:
+            # A year of the data for a period said without one (relative_days).
+            found.append(f"{YEAR_PICKED}{year}")
+            continue
+        refers = option.refers
         valued = [r for r in refers if r.table and r.column and r.values]
         if valued:
             # A reading of a term's values (matched_values): its exact values next time.

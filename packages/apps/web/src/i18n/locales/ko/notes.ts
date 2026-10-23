@@ -144,8 +144,6 @@ export default {
   },
   period: {
     data_year: '연도 없이 말한 {{asked}}은(는) 데이터가 있는 {{year}}년으로 읽었습니다.',
-    data_year_others:
-      '연도 없이 말한 {{asked}}은(는) 데이터가 있는 가장 최근 해인 {{year}}년으로 읽었습니다. {{others}}년 데이터도 있습니다.',
     month_last_week:
       '{{month}}월 마지막 주는 그 달 마지막 날이 든 월~일 주({{start}}~{{end}})로 읽었습니다.',
     week_before: '그 전주는 그 앞 월~일 주({{start}}~{{end}})입니다.',
