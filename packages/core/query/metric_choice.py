@@ -50,8 +50,10 @@ def metric_choice(
         if len(members) < 2 or len(read) != 1:
             continue
         [spec_s] = read
-        if _told_apart(spec_s, members, collision, said):
-            continue  # the question says the name only it has
+        if _told_apart(spec_s, members, collision, said) or _condition_said(
+            snapshot, spec_s, members, said
+        ):
+            continue  # the question says the name, or the condition, only it has
         members = _carrying(snapshot, spec, spec_s, members)
         members = _one_per_copy(snapshot, _within_picked(snapshot, members, question, chosen))
         if len(members) < 2:
@@ -182,6 +184,30 @@ def _told_apart(
     return any(n in said for n in names_of(m) - others if len(n) > len(collision.word))
 
 
+def _condition_said(
+    snapshot: KnowledgeSnapshot, m: MetricKnowledge, members: list[MetricKnowledge], said: str
+) -> bool:
+    """Whether the question (`said`, normalised) names a condition only `m` of `members`
+    has: the column of one of its conditions (its label or its name) and one of that
+    condition's values, where no other member has a condition on that table's column
+    (R review No 16: a part saying "단말 상태(state)" and its value was asked which of
+    three tables' "등록 단말 수" it meant)."""
+    for f in m.filters:
+        if any(
+            any(g.column == f.column for g in o.filters) and o.table == m.table
+            for o in members
+            if o.id != m.id
+        ):
+            continue
+        names = {_norm(f.column), _norm(labelled(snapshot, m.table, f.column))} - {""}
+        values = f.value if isinstance(f.value, list) else [f.value]
+        if any(_occurrences(n, said) for n in names) and any(
+            v.strip() and _occurrences(_norm(v), said) for v in values
+        ):
+            return True
+    return False
+
+
 # Endings of a word that breaks a figure down or relates it, not a word qualifying it.
 _ENDINGS = (
     "별",
@@ -263,7 +289,10 @@ def metric_asked(snapshot: KnowledgeSnapshot, question: str) -> Clarification | 
         named = {m.id for m in valid.values() if collision.word in names_of(m)}
         if len(members) < 2 or named - {m.id for m in members}:
             continue
-        if any(_told_apart(m, members, collision, said) for m in members):
+        if any(
+            _told_apart(m, members, collision, said) or _condition_said(snapshot, m, members, said)
+            for m in members
+        ):
             continue
         if any(
             len(n) > len(collision.word) and collision.word in n and _occurrences(n, said)

@@ -277,18 +277,24 @@ def gathered(messages: list[dict[str, Any]]) -> list[str]:
     def take(result: Any) -> None:
         if not isinstance(result, dict):
             return
-        if result.get("status") == "answered" and str(result.get("message") or "").strip():
-            found.append(str(result["message"]).strip())
-        elif result.get("status") == "answered" and result.get("rows"):
-            # A data answer says itself in its rows: its message is empty (Q review No 7:
-            # an answered split ask left nothing to answer from).
-            found.append(_rows_text(result))
+        if text := answered_text(result):
+            found.append(text)
         for part in result.get("part_results") or []:
             take(part)
 
     for result in tool_results(messages):
         take(result)
     return list(dict.fromkeys(found))
+
+
+def answered_text(result: dict[str, Any]) -> str:
+    """What an answered data result says: its message, else its rows (_rows_text: an
+    answered ask's message is empty, Q review No 7); "" for any other result."""
+    if result.get("status") != "answered":
+        return ""
+    if str(result.get("message") or "").strip():
+        return str(result["message"]).strip()
+    return _rows_text(result) if result.get("rows") else ""
 
 
 # Rows of a data answer said in the turn's text when it answers from what it gathered.
