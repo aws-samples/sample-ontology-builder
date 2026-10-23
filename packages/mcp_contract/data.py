@@ -10,6 +10,8 @@ import base64
 import binascii
 import hashlib
 import json
+import threading
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 
@@ -179,10 +181,13 @@ class Incomplete(ValueError):
 Fetch = Callable[[int, str], Awaitable[dict[str, Any]]]
 
 
-async def joined(kind: str, fetch: Fetch) -> tuple[dict[str, Any], bytes]:
+async def joined(
+    kind: str, fetch: Fetch, kept: Joined | None = None
+) -> tuple[dict[str, Any], bytes]:
     """The value `fetch(offset, revision)`'s pages (page()) are of, and its bytes, checked
     against the first page's revision and size; Incomplete when they do not join. A page
-    refused for a revision since changed (409) is `fetch`'s to raise."""
+    refused for a revision since changed (409) is `fetch`'s to raise. `kept`: values
+    joined before, by revision: one the first page names is not read again past it."""
     offset, revision, total = 0, "", 0
     assembled = bytearray()
     while True:
@@ -190,6 +195,8 @@ async def joined(kind: str, fetch: Fetch) -> tuple[dict[str, Any], bytes]:
         try:
             if not revision:
                 revision, total = found["revision"], found["total_bytes"]
+                if kept is not None and (known := kept.get(revision)) is not None:
+                    return known
             if (
                 not isinstance(total, int)
                 or not 0 < total <= MAX_DATA_BYTES
@@ -224,9 +231,43 @@ async def joined(kind: str, fetch: Fetch) -> tuple[dict[str, Any], bytes]:
                 or not isinstance(value, dict)
             ):
                 raise ValueError("integrity")
+            if kept is not None:
+                kept.put(revision, (value, whole))
             return value, whole
         except (KeyError, TypeError, ValueError, binascii.Error) as error:
             raise Incomplete(kind) from error
+
+
+class Joined:
+    """Values joined from their pages, by revision (the digest of their bytes), the last
+    `most` of them: a reader shown the same bytes again (a revision is what it was shown,
+    never a capability: the first page is read, scoped, every time) is not sent the rest.
+    The values are read only."""
+
+    def __init__(self, most: int) -> None:
+        self._most = most
+        self._values: OrderedDict[str, tuple[dict[str, Any], bytes]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, revision: str) -> tuple[dict[str, Any], bytes] | None:
+        with self._lock:
+            found = self._values.get(revision)
+            if found is not None:
+                self._values.move_to_end(revision)
+            return found
+
+    def put(self, revision: str, value: tuple[dict[str, Any], bytes]) -> None:
+        with self._lock:
+            self._values[revision] = value
+            self._values.move_to_end(revision)
+            while len(self._values) > self._most:
+                self._values.popitem(last=False)
+
+
+# The knowledge a large project's tools read (list_metrics, get_metric, describe_knowledge):
+# 21 MB in 8 pages, joined and parsed on every call, took 5-12 s a call in an agent turn
+# (2026-10-23 eval S review). Two: a version and its translation, read side by side.
+KNOWLEDGE_JOINED = Joined(most=2)
 
 
 async def api_pages(
@@ -243,7 +284,7 @@ async def api_pages(
 
     for attempt in range(3):
         try:
-            return await joined("knowledge", fetch)
+            return await joined("knowledge", fetch, KNOWLEDGE_JOINED)
         except ApiError as error:
             if error.status != 409 or attempt == 2:
                 raise

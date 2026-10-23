@@ -359,9 +359,9 @@ def list_documents(
     if purpose == "answer":
         from application.documents.collection_store import answer_metadata
 
-        shown = [
-            answer_metadata(document, request.app.state.source_knowledge) for document in shown
-        ]
+        # The block records listed once, not read twice a document (eval S review: 5-14 s).
+        blocked = request.app.state.source_knowledge.blocking(project_id)
+        shown = [answer_metadata(document, blocked) for document in shown]
     places = queue_positions(request, shown)
     return DocumentList(
         documents=[
