@@ -595,6 +595,71 @@ def _across(
     return spec.model_copy(update={"answerable": False, "clarify": asking}), asking, None
 
 
+def threshold_choice(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None
+) -> tuple[QuerySpec, Clarification | None]:
+    """A spec's metric read at one threshold of a measure beside its other readings
+    (knowledge/thresholds.py, definitions.threshold_pairs: 2026-10-23 flights, "지연된
+    항공편 비율" read at 0 minutes, 39.49%, where 15 reads 23.71%). The person's number
+    decides: the reading the question states (its number); else the one a person ruled
+    the project's; else the question asked back, one option a reading."""
+    from core.knowledge.definitions import threshold_pairs
+    from core.knowledge.thresholds import threshold
+
+    if not question:
+        return spec, None
+    said = {float(n) for n in re.findall(r"(?<![\d.])(\d+(?:\.\d+)?)(?![\d.])", question)}
+    pairs = threshold_pairs(snapshot)
+    tables = {t.id: t for t in snapshot.tables}
+    for index, measure in enumerate(spec.measures):
+        chosen = next((m for m in snapshot.metrics if m.id == measure.metric), None)
+        if chosen is None:
+            continue
+        members = [
+            chosen,
+            *(b if a.id == chosen.id else a for a, b in pairs if chosen.id in (a.id, b.id)),
+        ]
+        if len(members) < 2:
+            continue
+
+        def value(m: MetricKnowledge) -> float:
+            found = threshold(m, tables[m.table])
+            assert found is not None
+            return found[1]
+
+        stated = [m for m in members if value(m) in said]
+        picked = stated[0] if len(stated) == 1 else _decided(snapshot, members)
+        if picked is not None:
+            if picked.id != chosen.id:
+                measures = list(spec.measures)
+                measures[index] = measure.model_copy(update={"metric": picked.id})
+                spec = spec.model_copy(update={"measures": measures})
+            continue
+        members.sort(key=value)
+        word = measure.label or chosen.label
+        options = []
+        for m in members:
+            option = metric_option(snapshot, word, m)
+            f = m.filters[threshold(m, tables[m.table])[0]]  # type: ignore[index]
+            said_as = f"{f.op} {f.value}"
+            if said_as not in option.label:
+                # Each reading says its threshold, the one written first too.
+                named = next(
+                    (c.label or c.name for c in tables[m.table].columns if c.name == f.column),
+                    f.column,
+                )
+                option = option.model_copy(update={"label": f"{option.label} ({named} {said_as})"})
+            options.append(option)
+        asking = Clarification(
+            kind="choice",
+            term=word,
+            question=f"'{word}'은(는) 어느 기준으로 볼까요? " + ", ".join(o.label for o in options),
+            options=options,
+        )
+        return spec.model_copy(update={"answerable": False, "clarify": asking}), asking
+    return spec, None
+
+
 def _words(text: str) -> set[str]:
     """A normalised text's words of two letters or more."""
     return {w for w in re.findall(r"[0-9a-z가-힣]+", text) if len(w) > 1}

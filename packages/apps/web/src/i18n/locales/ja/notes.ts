@@ -55,6 +55,10 @@ export default {
     lookback_only_more:
       '{{names}}など{{n}}個のグループは質問期間に行がないため除きました。期間を{{start}}からにすると表示されます。',
   },
+  ratio: {
+    defined_rows:
+      '{{measure}}: 分母は {{columns}} に値がある行だけを数えました(値のない行は比較できず、分子にも入りません)。',
+  },
   metric: {
     caveat: '{{metric}}: {{text}}',
     read_as: '{{metric}}: {{sense}}の基準で数えました。{{others}}の基準の指標もあります。',

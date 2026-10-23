@@ -385,6 +385,7 @@ COMPUTED_NOTES = frozenset(
         "measure.gap",
         "measure.gap_no_subject",
         "measure.between",
+        "ratio.defined_rows",  # the measures a denominator counted only where they hold one
         "condition.entries",
         "condition.holders",
         "rows.excluded",

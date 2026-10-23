@@ -250,6 +250,38 @@ def role_rate_pairs(
     return pairs
 
 
+def threshold_pairs(
+    snapshot: KnowledgeSnapshot,
+) -> list[tuple[MetricKnowledge, MetricKnowledge]]:
+    """Two valid metrics of one table computing alike but for the number one comparison of
+    a measure holds it to (`delay > 0`, `delay > 15`: knowledge/thresholds.py), each pair
+    once, by id order: which threshold is the business's is a person's decision, the counts
+    measured by day as two counts of two tables are."""
+    from core.knowledge.thresholds import threshold
+
+    tables = {t.id: t for t in snapshot.tables}
+    found: dict[tuple, list[MetricKnowledge]] = {}
+    for m in sorted(snapshot.metrics, key=lambda m: m.id):
+        table = tables.get(m.table)
+        at = threshold(m, table) if table is not None and m.status == "valid" else None
+        if at is None:
+            continue
+        f = m.filters[at[0]]
+        rest = sorted(x.model_dump_json() for i, x in enumerate(m.filters) if i != at[0])
+        key = (
+            m.table,
+            m.aggregation,
+            m.target_column,
+            m.time_column,
+            m.divide_by,
+            f.column,
+            f.op,
+            tuple(rest),
+        )
+        found.setdefault(key, []).append(m)
+    return [pair for group in found.values() for pair in combinations(group, 2)]
+
+
 # The share of the groups the join meets whose count the summary holds as the row table's
 # rows of it, at least: a table of counts per group summarizing the rows.
 SUMMARY_SHARE = 0.9
@@ -505,6 +537,8 @@ def measure_definition_pairs(
     found = {frozenset(m.id for m in pair) for pair in candidates}
     candidates += [p for p in role_rate_pairs(snapshot) if frozenset(m.id for m in p) not in found]
     found = {frozenset(m.id for m in pair) for pair in candidates}
+    candidates += [p for p in threshold_pairs(snapshot) if frozenset(m.id for m in p) not in found]
+    found = {frozenset(m.id for m in pair) for pair in candidates}
     # A summary's rate and the rows' sharing a name: a pair once one is measured to count
     # the other's rows by group, each table pair's groups read once.
     # What each summary's groups read is kept with the pairs (`done`, under its own key): a
@@ -515,7 +549,7 @@ def measure_definition_pairs(
         ids = (summary.a.id, summary.b.id)
         if frozenset(ids) in found or sources.get(summary.a.table) != source_id:
             continue
-        kept_as = f"summary|{pair_key(snapshot, (summary.a, summary.b))}"
+        kept_as = _summary_key(snapshot, summary)
         match: SummaryMatch | PairRead | None = (
             done[kept_as][0].summary if kept_as in done else None
         )
@@ -597,6 +631,19 @@ def measure_definition_pairs(
         done[key] = (measured_pair(pair, read(result.rows)), measured)
         keep(*done[key])
     return snapshot.model_copy(update={"definition_pairs": [*kept, *pairs]}), reads
+
+
+def _summary_key(snapshot: KnowledgeSnapshot, summary: Summary) -> str:
+    """What a summary candidate's read is kept under: its two rates and tables (pair_key),
+    the metrics they divide by, and the query itself, so a candidate redefined in between
+    (an edit of a denominator, another count column) is read again (review 363ff596b
+    No 3: an edited denominator kept the evidence read for the one before)."""
+    digest = hashlib.sha256(summary_query(snapshot, summary).encode())
+    by_id = {m.id: m for m in snapshot.metrics}
+    for m in (summary.a, summary.b):
+        over = by_id.get(m.divide_by or "")
+        digest.update((over.model_dump_json() if over is not None else "").encode())
+    return f"summary|{pair_key(snapshot, (summary.a, summary.b))}|{digest.hexdigest()[:16]}"
 
 
 def _summary_read(

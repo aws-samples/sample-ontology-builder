@@ -93,6 +93,7 @@ from core.knowledge.row_identity import measure_row_identities
 from core.knowledge.scan_floor import answered, propose_floors
 from core.knowledge.scope_coverage import measure_scope_coverage
 from core.knowledge.semantics import measure_semantics, propose_labels
+from core.knowledge.thresholds import with_threshold_readings
 from core.knowledge.verify import (
     carry_unverified,
     held_as_verified,
@@ -714,6 +715,9 @@ class Pipeline:
                 dictionary_rows=linked.get("dictionary_rows", {}),
                 shared_axes=[Axis.model_validate(a) for a in linked.get("shared_axes", [])],
             ).model_copy(update={"base_language": self.languages(run.project_id)[0]})
+        # A figure cut at a threshold its catalog does not state, beside its other readings
+        # (knowledge/thresholds.py): verified, measured as pairs and asked like any metric.
+        fresh = with_threshold_readings(fresh)
         consume = lambda n: self.runs.add_scanned(run.project_id, run.id, n, "publish")  # noqa: E731
         # A query the engine turned away for its load is asked again: a failure that
         # stood would stand as a verdict (a metric invalid, a key not unique) until the

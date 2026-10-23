@@ -229,3 +229,39 @@ def test_a_summary_measured_before_a_pause_holds_in_the_resumed_round():
     assert [p.metrics for p in resumed.definition_pairs] == [pair.metrics]
     assert resumed.definition_pairs[0].summary == pair.summary
     assert len(asked) == reads
+
+
+def test_a_denominator_redefined_between_rounds_is_read_again():
+    """Review 363ff596b No 3: the kept read is keyed by what it measured; a denominator
+    edited between a paused round and the resumed one is measured again, not taken."""
+    rows = {
+        "d.batches": [("b1", 2, 1, 3), ("b2", 1, 1, 1)],
+        "d.gadgets": [("g1", "b1", "finished"), ("g2", "b1", "x"), ("g3", "b2", "finished")],
+    }
+    expected = column("expected", "bigint", "measure")
+    batches = BATCHES.model_copy(update={"columns": [*BATCHES.columns, expected]})
+
+    def known_(total_column):
+        over = TOTAL.model_copy(update={"target_column": total_column})
+        return snapshot(
+            [batches, GADGETS],
+            [join("d.gadgets", "d.batches", ("batch_id", "id"))],
+            metrics=[over, BATCH_RATE, ALL, GADGET_RATE],
+        )
+
+    db = loaded(known_("total"), rows)
+
+    def query_within(cap):
+        return lambda sql: QueryResult([], [[_plain(v) for v in r] for r in _ran(db, sql)], 10)
+
+    done: dict = {}
+    first, _ = measure_definition_pairs(
+        known_("total"), query_within, 10_000, source_id="s", done=done
+    )
+    assert len(first.definition_pairs) == 1
+    # The assigned count edited to another column (3 and 1, the rows 2 and 1): read again.
+    edited, reads = measure_definition_pairs(
+        known_("expected"), query_within, 10_000, source_id="s", done=done
+    )
+    assert edited.definition_pairs == []
+    assert [r.outcome for r in reads] == ["pair.not_summary"]

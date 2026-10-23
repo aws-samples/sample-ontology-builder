@@ -55,7 +55,13 @@ from core.query.execution_policy import policy
 from core.query.execution_trace import span
 from core.query.grounding import check as grounding_check
 from core.query.intent import IntentError
-from core.query.metric_choice import asks_service, metric_asked, metric_choice, namesake_choice
+from core.query.metric_choice import (
+    asks_service,
+    metric_asked,
+    metric_choice,
+    namesake_choice,
+    threshold_choice,
+)
 from core.query.notes import Note, note, plain, texts
 from core.query.part_unmet import unmet_note, without_figures
 from core.query.path import (
@@ -1160,6 +1166,8 @@ def _metric_choices(
     spec, asking = metric_choice(snapshot, spec, question, chosen)
     if asking is None and not _COMPARING.get():
         spec, asking, _ = namesake_choice(snapshot, spec, question)
+    if asking is None and not _COMPARING.get():
+        spec, asking = threshold_choice(snapshot, spec, question)
     return spec, asking
 
 
@@ -2107,7 +2115,9 @@ def _edited(snapshot: KnowledgeSnapshot, spec: QuerySpec, option: Option) -> Que
         return None
     edited = spec.model_copy(update={"answerable": True, "clarify": None})
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
-    named = [i for i in valid if i in (option.meaning or "")]
+    # Ids said as whole ids: one is no other's that it begins (a.rate in a.rate_at_15).
+    meaning = option.meaning or ""
+    named = [i for i in valid if re.search(rf"(?<![\w.]){re.escape(i)}(?![\w.])", meaning)]
     changed = False
     if len(named) == 1:
         if len(edited.measures) != 1 or not edited.measures[0].metric:

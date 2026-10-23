@@ -160,6 +160,32 @@ def _denominator(
     return metric.divide_by
 
 
+# Comparisons of a measure's value: a row holding none (NULL) is in no side of them.
+_COMPARED = frozenset({">", ">=", "<", "<=", "between"})
+
+
+def _defined_rows(
+    table: TableKnowledge, numerator: list[Condition], denominator: MetricKnowledge
+) -> list[Condition]:
+    """What a count dividing a share of compared measures counts besides its own: the
+    rows where each such measure holds a value. A row with no value (a cancelled flight's
+    arrival delay) is in neither side of `delay > 0`, so a share of them over every row is
+    no share of the rows it could be read on (2026-10-23 flights: 39.49% for 40.63%). Only
+    a measure column (its interpreted role) compared on the counted table, and a
+    denominator that counts rows and conditions nothing on it."""
+    if denominator.aggregation not in ("count", "count_distinct"):
+        return []
+    roles = {c.name: c.role for c in table.columns}
+    own = {f.column for f in denominator.filters}
+    found: dict[str, Condition] = {}
+    for c in numerator:
+        if c.table != table.id or c.op not in _COMPARED or roles.get(c.column) != "measure":
+            continue
+        if c.column not in own:
+            found.setdefault(c.column, Condition(table=table.id, column=c.column, op="is not null"))
+    return list(found.values())
+
+
 def incomplete(snapshot: KnowledgeSnapshot, spec: QuerySpec, m: Measure) -> ResolveError:
     """measure.incomplete: a measure of no metric, and no table or aggregation. With no
     table, which to write where one is plain: the tables of the question's breakdown that
@@ -375,9 +401,20 @@ def _measure(
         other = _metric(snapshot, below)
         if other.table != table.id:
             raise Unsupported("plan.unplanned", field=f"{source}.divide_by")
+        defined = _defined_rows(table, [*conditions, *metric_conditions], other)
         divided = _measure(
-            snapshot, spec, index, Measure(label=f"{m.label}/"), period, metric=other, source=source
+            snapshot,
+            spec,
+            index,
+            Measure(label=f"{m.label}/", filters=defined),
+            period,
+            metric=other,
+            source=source,
         )
+        if defined:
+            divided = replace(
+                divided, defined_on=tuple(bound_column(table, c.column) for c in defined)
+            )
     time, candidates = time_of(spec, table, metric_time)
     common: dict[str, Any] = dict(
         index=index,

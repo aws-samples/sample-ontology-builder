@@ -55,6 +55,10 @@ export default {
     lookback_only_more:
       '{{names}} and others, {{n}} groups in all: no rows in the question’s period, so left out. Start the period at {{start}} to see them.',
   },
+  ratio: {
+    defined_rows:
+      '{{measure}}: the denominator counts only rows with a value in {{columns}} (a row without one cannot be compared, so it is in neither side).',
+  },
   metric: {
     caveat: '{{metric}}: {{text}}',
     read_as: '{{metric}}: counted as {{sense}}. There are metrics counting {{others}} too.',
