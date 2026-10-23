@@ -3577,6 +3577,11 @@ export interface components {
              */
             column_types: string[];
             /**
+             * Column Readings
+             * @default []
+             */
+            column_readings: string[];
+            /**
              * Rows
              * @default []
              */

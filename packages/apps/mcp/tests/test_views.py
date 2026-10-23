@@ -123,3 +123,15 @@ def test_an_answer_from_one_service_of_several_names_the_others_for_the_agent():
     assert view["services_not_read"] == ["A, C"]
     assert "each service" in view["next_action"]
     assert "services_not_read" not in answer_view("p", question([["1"]]))
+
+
+def test_a_share_is_shown_to_the_agent_as_a_percentage_the_data_keeping_its_value():
+    """A ratio answered as 0.3949 is written as 39.49% (flights 2026-10-23): the view an
+    agent writes its words from shows a share's column as the screen does."""
+    q = question([["0.3949"], [None]], columns=["비율"], column_readings=["percent"])
+    found = answer_view("p", q)
+    assert found["rows"] == [["39.49%"], [None]]
+    assert found["column_readings"] == ["percent"]
+    assert q["answer"]["rows"][0] == ["0.3949"]
+    # Not a share: as it is.
+    assert answer_view("p", question([["0.3949"]]))["rows"] == [["0.3949"]]

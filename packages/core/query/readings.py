@@ -1,0 +1,158 @@
+"""How each column of an answer reads: a share of a whole as a percentage, any other
+figure as a number, by what the figure is, never by its values (a share reads the same in
+every period).
+
+A share is a part of a whole counted alike: a measure deriving one (share, a rate of
+change), a ratio of two counts of one subject, the numerator's some of the
+denominator's (its conditions the denominator's and more), as the screen reads a spec's
+measures (web lib/answer-values.measureReadings, now told by this); for an answer whose
+SQL another path wrote, a division of two counts of one column, the numerator's rows some
+of the denominator's (ratios.shares). Any other ratio (events per subject, an amount per
+subject) is a number: 3 devices per upload is never 300%.
+
+The rows keep the value as it is (0.3949); a reading only says how it is shown (39.49%).
+"""
+
+from typing import Literal
+
+from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
+from core.query.spec import Measure, QuerySpec
+
+Reading = Literal["percent", "number", ""]
+
+# One subject counted: what (a concept, else the column), on which table, under what.
+_Counted = tuple[str, str, frozenset[str]]
+
+
+def _subject(snapshot: KnowledgeSnapshot, table: str, column: str) -> str:
+    for concept in snapshot.concepts:
+        if any(b.table == table and b.columns == [column] for b in concept.bindings):
+            return f"concept:{concept.name}"
+    return f"{table}.{column}"
+
+
+def _condition(table: str, f: object) -> str:
+    value = getattr(f, "value", None)
+    return f"{table}.{getattr(f, 'column', '')} {getattr(f, 'op', '')} {value!r}"
+
+
+def _metric(
+    snapshot: KnowledgeSnapshot, metric: MetricKnowledge | None, dividing: bool = False
+) -> _Counted | None:
+    if metric is None or metric.aggregation != "count_distinct" or not metric.target_column:
+        return None
+    if metric.divide_by and not dividing:
+        return None
+    return (
+        _subject(snapshot, metric.table, metric.target_column),
+        metric.table,
+        frozenset(_condition(metric.table, f) for f in metric.filters),
+    )
+
+
+def _measure(
+    snapshot: KnowledgeSnapshot, measure: Measure | None, dividing: bool = False
+) -> _Counted | None:
+    if measure is None or measure.derive is not None or (measure.divide_by and not dividing):
+        return None
+    if measure.metric:
+        metric = next((m for m in snapshot.metrics if m.id == measure.metric), None)
+        base = _metric(snapshot, metric, dividing)
+    elif measure.aggregation == "count_distinct" and measure.table and measure.column:
+        base = (_subject(snapshot, measure.table, measure.column), measure.table, frozenset())
+    else:
+        base = None
+    if base is None:
+        return None
+    own = {_condition(f.table, f) for f in measure.filters}
+    own |= {f"rows_in {r.model_dump_json()}" for r in measure.rows_in}
+    return base[0], base[1], base[2] | frozenset(own)
+
+
+def _within(snapshot: KnowledgeSnapshot, numerator: _Counted, denominator: _Counted) -> bool:
+    """Whether the numerator's subjects are some of the denominator's: the same subjects
+    under every condition the denominator has and more; or, of another table, the
+    subjects the denominator counts all of (its table the concept's instances)."""
+    if numerator[0] != denominator[0]:
+        return False
+    if numerator[1] == denominator[1]:
+        return denominator[2] < numerator[2]
+    whole = any(
+        f"concept:{c.name}" == denominator[0]
+        and any(b.table == denominator[1] and b.identity for b in c.bindings)
+        for c in snapshot.concepts
+    )
+    return whole and not denominator[2]
+
+
+def _parts(
+    snapshot: KnowledgeSnapshot, measure: Measure, measures: list[Measure]
+) -> tuple[_Counted | None, _Counted | None] | None:
+    if measure.derive is not None:
+        if measure.derive.op != "ratio":
+            return None
+        other = measure.derive.other
+        of = measures[measure.derive.of] if 0 <= measure.derive.of < len(measures) else None
+        below = measures[other] if other is not None and 0 <= other < len(measures) else None
+        return _measure(snapshot, of), _measure(snapshot, below)
+    metric = next((m for m in snapshot.metrics if m.id == measure.metric), None)
+    divided = measure.divide_by or (metric.divide_by if metric is not None else None)
+    if not divided:
+        return None
+    over = next((m for m in snapshot.metrics if m.id == divided), None)
+    return _measure(snapshot, measure, dividing=True), _metric(snapshot, over)
+
+
+def _measure_at(spec: QuerySpec, columns: list[str], index: int) -> Measure | None:
+    named = next((m for m in spec.measures if m.label == columns[index]), None)
+    if named is not None:
+        return named
+    first = len(columns) - len(spec.measures)
+    return spec.measures[index - first] if index >= first else None
+
+
+def spec_readings(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, columns: list[str]
+) -> list[Reading]:
+    """Each column of a spec's answer: percent, number, or "" (not a measure)."""
+    found: list[Reading] = []
+    for index in range(len(columns)):
+        measure = _measure_at(spec, columns, index)
+        if measure is None:
+            found.append("")
+            continue
+        op = measure.derive.op if measure.derive is not None else None
+        if op in ("share", "change_rate"):
+            found.append("percent")
+            continue
+        parts = _parts(snapshot, measure, spec.measures)
+        numerator, denominator = parts if parts is not None else (None, None)
+        share = numerator and denominator and _within(snapshot, numerator, denominator)
+        found.append("percent" if share else "number")
+    return found
+
+
+def sql_readings(sql: str, width: int) -> list[Reading]:
+    """Each column of an answer of SQL another path wrote: percent where the SQL divides
+    a count by a count of the same rows it narrows (ratios.shares); "" otherwise (the
+    SQL alone does not say what the rest are)."""
+    from core.query.ratios import shares
+
+    found = shares(sql) if sql.strip() else set()
+    return ["percent" if i in found else "" for i in range(width)]
+
+
+def percent_text(value: str | None) -> str | None:
+    """A share's value as a percentage to read (0.3949 -> "39.49%"; 0.000123 ->
+    "0.0123%"); the value as it is when it is no number."""
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except ValueError:
+        return value
+    shown = number * 100
+    if shown == 0:
+        return "0%"
+    text = f"{shown:.2f}".rstrip("0").rstrip(".") if abs(shown) >= 1 else f"{shown:.3g}"
+    return f"{text}%"

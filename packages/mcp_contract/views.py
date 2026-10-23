@@ -3,6 +3,7 @@
 import json
 from typing import Any
 
+from core.query.readings import percent_text
 from mcp_contract.api import MAX_TOOL_BYTES, bounded, segment
 
 MAX_ROWS = 200
@@ -109,11 +110,20 @@ def answer_view(
     ) or bool(answer.get("truncated"))
     original = answer.get("rows") or []
     columns = answer.get("columns") or []
+    # A share's column shown as a percentage, as the screen shows it (core readings): the
+    # words written from this view say 39.49%, never 0.3949; the data keeps the value.
+    readings = answer.get("column_readings") or []
+    shares = {i for i, r in enumerate(readings) if r == "percent"}
     rows: list[list[str | None]] = []
     clipped = len(columns) > 40
     budget = 32_000
     for row in original[offset : offset + limit]:
-        cells = [None if value is None else str(value)[:MAX_CELL] for value in row[:40]]
+        cells = [
+            None
+            if value is None
+            else ((percent_text(str(value)) or "") if i in shares else str(value))[:MAX_CELL]
+            for i, value in enumerate(row[:40])
+        ]
         clipped |= len(row) > 40 or any(
             value is not None and len(str(value)) > MAX_CELL for value in row[:40]
         )
@@ -134,6 +144,7 @@ def answer_view(
         knowledge_version=answer.get("knowledge_version"),
         columns=[str(c)[:200] for c in columns[:40]],
         column_types=(answer.get("column_types") or [])[:40],
+        column_readings=readings[:40],
         rows=rows,
         row_offset=offset,
         rows_available=len(original),

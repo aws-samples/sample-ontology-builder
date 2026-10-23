@@ -127,7 +127,10 @@ function ratioParts(
  */
 export function measureReadings(answer: Answer, snapshot?: KnowledgeSnapshot): (Reading | null)[] {
   const measures = answer.spec?.measures ?? [];
+  const told = answer.column_readings ?? [];
   return answer.columns.map((_, index) => {
+    // The server's reading, whichever path answered (a share in SQL another path wrote).
+    if (told[index] === 'percent') return 'percent';
     const measure = measureAt(answer, index);
     if (!measure) return null;
     const op = measure.derive?.op;

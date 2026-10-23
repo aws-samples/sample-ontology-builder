@@ -80,6 +80,56 @@ def ratios(sql: str) -> list[Ratio]:
     return found
 
 
+def shares(sql: str) -> set[int]:
+    """The output columns of `sql` (their places) that are a share of a whole, as a
+    fraction: a division, not scaled to a percentage (no 100 *), of two counts of one
+    thing on rows from one table, the numerator's rows some of the denominator's (it
+    keeps rows by a condition the denominator has not): 0.3949 of the whole. Read off
+    the SQL alone, for an answer of any path; empty when it cannot be parsed."""
+    try:
+        tree = parse_one(sql, dialect=DIALECT)
+    except SqlglotError:
+        return set()
+    root = build_scope(tree)
+    if root is None or not isinstance(root.expression, exp.Select):
+        return set()
+    found = set()
+    for position, projection in enumerate(root.expression.expressions):
+        if _scaled(projection, root):
+            continue
+        at = _divided(projection, root)
+        if at is None:
+            continue
+        divided, scope = at
+        a, b = _counted(divided.this, scope), _counted(divided.expression, scope)
+        counts = {"count", "count_distinct"}
+        if (
+            a.aggregation in counts
+            and b.aggregation in counts
+            and a.column == b.column
+            and a.rows_from == b.rows_from
+            and a.condition
+            and a.condition != b.condition
+            and (not b.condition or b.condition in a.condition)
+        ):
+            found.add(position)
+    return found
+
+
+def _scaled(node: exp.Expression, scope: Scope, depth: int = 0) -> bool:
+    """Whether a projection's value is a multiplied division (100 * a / b: already a
+    percentage), through the subquery or CTE column it passes on."""
+    bare = _bare(node)
+    if isinstance(bare, exp.Mul):
+        return True
+    if isinstance(bare, exp.Column) and depth < DEPTH:
+        _, inner = _source(bare, scope)
+        found = _made(inner, bare.name) if inner is not None else None
+        if found is not None:
+            return _scaled(found[0], found[1], depth + 1)
+    return False
+
+
 def outputs(sql: str) -> list[Counted]:
     """What each output column of `sql` (Trino) counts, followed through subqueries and
     CTEs as a ratio's sides are; [] when it cannot be parsed."""

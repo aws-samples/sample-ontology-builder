@@ -92,6 +92,11 @@ export type Answer = {
   columns: string[];
   /** Each column's type as the engine said it, beside `columns`; '' where not known. */
   column_types?: string[];
+  /**
+   * How each column reads, the server's (core/query/readings.py): 'percent' a share of a
+   * whole, 'number', '' not told; empty when none is a share.
+   */
+  column_readings?: string[];
   rows: (string | null)[][];
   notes: Note[];
   /** How the spec read the question, in the reader's words (the server's shown_reason). */
