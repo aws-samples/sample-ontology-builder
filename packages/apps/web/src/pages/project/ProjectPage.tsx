@@ -306,6 +306,7 @@ export function ProjectPage() {
         />
         {decisionTarget !== null && (
           <DecisionInbox
+            snapshot={knowledge.data?.snapshot}
             key={projectId}
             projectId={projectId}
             target={decisionTarget}

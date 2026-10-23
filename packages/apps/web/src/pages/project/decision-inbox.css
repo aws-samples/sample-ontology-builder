@@ -142,3 +142,35 @@
     padding: 16px;
   }
 }
+
+.decision-definition-evidence {
+  display: grid;
+  gap: 10px;
+}
+.decision-definition-evidence section,
+.decision-definition-evidence details {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.decision-definition-evidence h4 {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.decision-definition-evidence strong,
+.decision-original strong {
+  font-size: 13px;
+}
+.decision-definition-evidence summary,
+.decision-original summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.decision-definition-evidence details[open] summary,
+.decision-original[open] summary {
+  margin-bottom: 8px;
+}

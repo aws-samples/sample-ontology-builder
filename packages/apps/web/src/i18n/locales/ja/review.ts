@@ -2,6 +2,33 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/review';
 
 export default {
+  decisionText: {
+    definitionTitle: '{{name}}にはどの定義を適用しますか？',
+    definitionGeneric: 'どの定義を適用しますか？',
+    definitionReason:
+      '文書の定義とプロジェクトで使用中の定義が異なります。決定するまでは、この用語を使う質問でどの定義を使うか確認します。',
+    calculationTitle: '{{name}}：計算基準',
+    calculationReason: '現在の指標と提案された計算の定義が異なります。',
+    pairTitle: '同じ指標の異なる計算',
+    pairReason: '同じ基準で比較した二つの計算結果が異なります。',
+    exclusionTitle: '{{name}}：集計から除外する値',
+    exclusionReason:
+      '値が観測されたことと行を除外することは別です。除外すると計算対象が変わります。',
+    scopeTitle: '{{name}}：除外する範囲',
+    scopeReason:
+      '現在の行だけを除外するか、関連するエンティティのデータも除外するかで計算が変わります。',
+    valueTitle: '適用中の値の処理ルールを確認',
+    valueReason: '適用中のポリシーの根拠がソースの説明と矛盾しています。',
+    identityTitle: '{{name}}：代替識別子',
+    identityReason: '別のカラムで識別すると、一意なエンティティ数が変わる可能性があります。',
+    pendingReason: 'プロジェクトのナレッジに反映するために準備された変更です。',
+    currentDefinition: '現在のプロジェクトの定義',
+    originalEvidence: '決定と根拠の原文を表示',
+    documentOriginal: '文書の定義・原文',
+    originalWord: '文書内の用語・原文',
+    metric: '指標',
+    column: 'カラム',
+  },
   worklist: {
     list: '判断一覧',
     selected: '選択した判断',
