@@ -162,3 +162,15 @@ def test_a_date_the_question_states_is_never_moved():
     )
     moved, _ = age_reference(KNOWN, both, asked, TODAY)
     assert [c.value for c in moved.filters] == ["2022-12-31", "2023-06-01"]
+
+
+def test_a_stated_day_in_any_bound_form_is_never_moved():
+    """b94768e6c review #2: "2023-06-01까지" written as < 2023-06-02 (the day after,
+    exclusive) was moved with the tenure bound."""
+    asked = "가입 3년 이상 회원의 2025년 방문 중 가입일이 2023-06-01까지인 수"
+    for op, value in (("<", "2023-06-02"), ("<=", "2023-06-01")):
+        stated = spec(value, op=op, col="joined")
+        assert age_reference(KNOWN, stated, asked, TODAY) == (stated, []), op
+    after = "가입 3년 이상 회원의 2025년 방문 중 2023년 6월 1일부터 가입한 수"
+    stated = spec("2023-05-31", op=">", col="joined")
+    assert age_reference(KNOWN, stated, after, TODAY) == (stated, [])

@@ -300,14 +300,21 @@ TRANSLATION_ORIGIN = "translate:"
 TRANSLATIONS_WALKED = 64
 
 
-def same_knowledge(knowledge: KnowledgeRepository, project_id: str, version: int | None) -> bool:
+def same_knowledge(
+    knowledge: KnowledgeRepository,
+    project_id: str,
+    version: int | None,
+    of: int | None = None,
+) -> bool:
     """Whether the project's active knowledge is `version`, or reached from it by
     translation versions alone (each made from the one before, origin TRANSLATION_ORIGIN):
     the same definitions, in more languages. A turn or a run on `version` goes on
     over them (eval P side finding: a translation chain publishing every ~9 minutes
     aborted 2 of 6 agent turns with "지식 버전이 바뀌었습니다"). Any other version on
-    the way is changed knowledge."""
-    current = knowledge.active(project_id)
+    the way is changed knowledge. `of`: that version instead of the active one (a
+    result read from it: b94768e6c review #8, a graph read on a changed version
+    accepted because the active one, rolled back since, was a translation)."""
+    current = knowledge.active(project_id) if of is None else knowledge.get(project_id, of)
     for _ in range(TRANSLATIONS_WALKED):
         if current is None:
             return version is None

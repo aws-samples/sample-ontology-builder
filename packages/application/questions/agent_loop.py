@@ -842,7 +842,13 @@ class AgentLoop:
             turn.status, turn.text = "cancelled", ""
         except Exception:
             log.exception("agent.turn_failed turn=%s", turn.id)
-            turn.status, turn.error = "failed", "에이전트 실행을 완료하지 못했습니다."
+            if await self._composed_before(turn):
+                # The repair's call failed (a provider timeout, a tool error raised): the
+                # answer composed before it stands, its missing parts said (b94768e6c
+                # review #7), as when the repair runs out of model calls.
+                turn.status = "completed"
+            else:
+                turn.status, turn.error = "failed", "에이전트 실행을 완료하지 못했습니다."
         finally:
             if turn.status in {"failed", "cancelled"}:
                 turn.text = ""
@@ -1044,6 +1050,18 @@ class AgentLoop:
             and reserved(schemas) > 0
             and read_anything(turn.messages)
         )
+
+    async def _composed_before(self, turn: AgentTurn) -> bool:
+        """Whether the turn is answered with the answer composed before a coverage repair
+        (composed_fallback), when one is kept; False when none is, or saying it fails."""
+        if not turn.composed_fallback.get("text"):
+            return False
+        try:
+            await self._answer_gathered(turn, "calls")
+        except Exception:
+            log.exception("agent.fallback_failed turn=%s", turn.id)
+            return False
+        return True
 
     async def _answer_gathered(
         self,

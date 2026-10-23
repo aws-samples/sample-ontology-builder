@@ -15,6 +15,7 @@ from mcp_contract.agent import ModelTools
 from mcp_contract.documents import revision, version_revision
 
 from application.documents.document_store import load_analysis
+from application.knowledge.knowledge_store import same_knowledge
 from application.questions.agent_loop import AgentLoop, AgentModel
 from application.questions.agent_models import AgentTurn
 from application.questions.agent_service import AgentService
@@ -219,7 +220,12 @@ async def run_turn(
         def bind(call: Any) -> None:
             binding.call = call
 
-        tools = ModelTools(client, bind, check, checkpoint, poll_seconds=poll_seconds)
+        async def same(t: AgentTurn, version: int | None) -> bool:
+            return await asyncio.to_thread(
+                same_knowledge, api.state.knowledge, t.project_id, t.knowledge_version, version
+            )
+
+        tools = ModelTools(client, bind, check, checkpoint, poll_seconds=poll_seconds, same=same)
 
         async def sources(t: AgentTurn) -> None:
             await asyncio.to_thread(validate_sources, api.state, t)

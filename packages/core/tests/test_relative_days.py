@@ -900,3 +900,25 @@ def test_a_relative_year_before_the_month_is_its_year():
     ):
         read, _ = resolved(SNAPSHOT, spec, D(2026, 10, 22), question)
         assert read.period.start == monday, question
+
+
+def test_a_restriction_the_question_states_on_the_period_s_column_is_kept():
+    """b94768e6c review #3: "9월 29일부터" on the period's own column was taken for the
+    model's week and erased (one row to two)."""
+    from core.query.spec import ColumnRef, Condition, Measure
+
+    since = Condition(table="dw.sales", column="base_dt", op=">=", value="2026-09-29")
+    spec = by_country(
+        measures=[Measure(metric="dw.sales.revenue", label="매출", filters=[since])],
+        period=Period(
+            start=D(2026, 9, 28), end=D(2026, 10, 4),
+            column=ColumnRef(table="dw.sales", column="base_dt"),
+        ),
+    )  # fmt: skip
+    for asked in (
+        "9월 마지막 주 매출 중 9월 29일부터의 매출",
+        "9월 마지막 주 중 2026-09-29 이후 매출",
+    ):
+        read, said = resolved(SNAPSHOT, spec, D(2026, 10, 8), asked)
+        assert read.measures[0].filters == [since], asked
+        assert (read.period.start, read.period.end) == (D(2026, 9, 28), D(2026, 10, 4)) and said

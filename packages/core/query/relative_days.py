@@ -260,7 +260,11 @@ def month_last_week(
         return spec, []
     start = date.fromisoformat(str(said[0].params["start"]))
     end = date.fromisoformat(str(said[0].params["end"]))
-    measures = _ranges_moved(spec, start, _period_columns(spec, snapshot), before=len(said) > 1)
+    # A range on that column the question states ("9월 29일부터") is the person's own
+    # restriction within the week: kept, read with the period (b94768e6c review #3).
+    measures = _ranges_moved(
+        spec, start, _period_columns(spec, snapshot), question or "", before=len(said) > 1
+    )
     if measures is None:
         return spec, []
     column = (spec.period or spec.period_relative or Period(start=start, end=end)).column
@@ -282,6 +286,48 @@ def _day(value: str) -> date | None:
             except ValueError:
                 continue
     return None
+
+
+def _said_day(day: date, question: str) -> bool:
+    """Whether the question writes the day (2023-06-01, 2023.6.1, 2023년 6월 1일, 6월 1일,
+    6/1; its month or year alone when it is the month's or the year's first)."""
+    y, m, d = day.year, day.month, day.day
+    forms = [
+        rf"{y}\s*[-./]\s*0?{m}\s*[-./]\s*0?{d}(?!\d)",
+        rf"{y}\s*년\s*0?{m}\s*월\s*0?{d}\s*일",
+        rf"(?<!\d)0?{m}\s*월\s*0?{d}\s*일",
+        rf"(?<![\d/.\-])0?{m}/0?{d}(?![\d/])",
+    ]
+    if d == 1:
+        forms += [rf"{y}\s*년\s*0?{m}\s*월", rf"{y}\s*[-./]\s*0?{m}(?![\d.\-/])"]
+    if d == 1 and m == 1:
+        forms.append(rf"{y}\s*년")
+    return any(re.search(f, question) for f in forms)
+
+
+def stated_bound(value: str, op: str, question: str) -> bool:
+    """Whether a date bound is the question's own: the day it writes, in any form a bound
+    takes for it (on or before it, before the day after it, after the day before it:
+    "6월 1일까지" written < 06-02). A day the person stated is their condition, never one
+    a rewrite moves or drops (4dbaad930 review F1, b94768e6c review #2, #3)."""
+    from datetime import timedelta
+
+    day = _day(value)
+    if day is None:
+        return False
+    if value.strip() in question or _said_day(day, question):
+        return True
+    if op == "<":
+        return _said_day(day - timedelta(days=1), question)
+    if op == ">":
+        return _said_day(day + timedelta(days=1), question)
+    return False
+
+
+def _stated_condition(c: Condition, question: str) -> bool:
+    values = c.value if isinstance(c.value, list) else [c.value]
+    ops = [">=", "<="] if c.op == "between" else [c.op] * len(values)
+    return any(stated_bound(v, op, question) for v, op in zip(values, ops, strict=False))
 
 
 def _is_range(c: Condition) -> bool:
@@ -345,7 +391,12 @@ def _period_columns(spec: QuerySpec, snapshot: KnowledgeSnapshot | None) -> set[
 
 
 def _ranges_moved(
-    spec: QuerySpec, start: date, columns: set[tuple[str, str]], *, before: bool
+    spec: QuerySpec,
+    start: date,
+    columns: set[tuple[str, str]],
+    question: str,
+    *,
+    before: bool,
 ) -> list[Measure] | None:
     """The spec's measures with their own day ranges near the week found (`start`, its
     Monday) on a column the period is read on (`columns`) taken off, the latest range's
@@ -355,7 +406,10 @@ def _ranges_moved(
         i: [
             c
             for c in m.filters
-            if _is_range(c) and _near(c, start) and (c.table, c.column) in columns
+            if _is_range(c)
+            and _near(c, start)
+            and (c.table, c.column) in columns
+            and not _stated_condition(c, question)
         ]
         for i, m in enumerate(spec.measures)
     }
