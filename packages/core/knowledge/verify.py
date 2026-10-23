@@ -43,7 +43,7 @@ from core.knowledge.sql import (
     rule_only,
     with_row_rules,
 )
-from core.sources.json_files import ROW_ID, SYSTEM
+from core.sources.json_files import PARENT_ID, POSITION, ROW_ID, SYSTEM
 from core.sqltree import all_of, render
 from core.sqltree import table as table_ref
 
@@ -452,6 +452,25 @@ def _business_key(
     )
 
 
+_ELEMENT_PLACE = frozenset({PARENT_ID, POSITION})
+
+
+def _without_parent_keys(table: TableKnowledge) -> TableKnowledge:
+    """An array's elements (a table holding the importer's `_parent_id`) are never their
+    parent's rows: a set of columns holding its parent key or its position is no key of
+    its own, however unique it is counted today (one tag a device now, two tomorrow).
+    Kept as one, the element table and its parent named one row each other both ways,
+    and every row rule was inherited both ways (2026-10-23 v120: 79 arrays keyed so,
+    164 joins key to key against 112). Its key is its row key."""
+    if PARENT_ID not in {c.name for c in table.columns}:
+        return table
+    unique = [u for u in table.unique_sets if not set(u) & _ELEMENT_PLACE]
+    update: dict[str, object] = {"unique_sets": unique}
+    if set(table.key_columns) & _ELEMENT_PLACE:
+        update |= {"key_columns": [ROW_ID], "grain_columns": [ROW_ID], "key_verified": False}
+    return table.model_copy(update=update)
+
+
 def verify_keys(
     snapshot: KnowledgeSnapshot,
     query: Callable[[str], QueryResult],
@@ -465,7 +484,7 @@ def verify_keys(
 
     def verified(table: TableKnowledge) -> TableKnowledge:
         keyed = _verify_key(table, query, counted.get(table.id, []))
-        return _business_key(_count_struct_keys(keyed, query), query)
+        return _without_parent_keys(_business_key(_count_struct_keys(keyed, query), query))
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         tables = list(pool.map(verified, snapshot.tables))
@@ -650,15 +669,17 @@ def verify_identities(
     return snapshot.model_copy(
         update={
             "tables": [
-                t.model_copy(
-                    update={
-                        # The columns the key's read counted unique (counted_ids) stay.
-                        "unique_sets": [
-                            *(u for u in t.unique_sets if u not in unique_sets.get(t.id, [])),
-                            *unique_sets.get(t.id, []),
-                        ],
-                        **_turned_away(t, "unique_sets", away.get(t.id)),
-                    }
+                _without_parent_keys(
+                    t.model_copy(
+                        update={
+                            # The columns the key's read counted unique (counted_ids) stay.
+                            "unique_sets": [
+                                *(u for u in t.unique_sets if u not in unique_sets.get(t.id, [])),
+                                *unique_sets.get(t.id, []),
+                            ],
+                            **_turned_away(t, "unique_sets", away.get(t.id)),
+                        }
+                    )
                 )
                 for t in snapshot.tables
             ]
