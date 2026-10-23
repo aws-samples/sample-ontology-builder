@@ -118,3 +118,51 @@ def test_the_person_s_number_picks_a_reading_else_the_question_is_asked():
         today=date(2026, 7, 30),
     )  # fmt: skip
     assert got.status == "needs_clarification"
+
+
+def test_a_number_picks_a_reading_only_said_as_the_measure_s_quantity():
+    """A number of a date, a period or a count is no threshold: "7월" picks no 7 minutes,
+    "15분 넘게" or "over 15 minutes" picks 15 (2026-10-24 review of 3d69e9376)."""
+    seven = LATE.model_copy(
+        update={"unknowns": ["지연의 기준(0분 초과 또는 7분 이상 등)은 확정되지 않았다."]}
+    )
+    known = readings(seven)
+    at_seven = next(m for m in known.metrics if m.name == "late_trips_at_7")
+    for question in (
+        "7월 지연된 운행 비율은?",
+        "2013년 지연 비율은?",
+        "지연 상위 7개 노선 비율은?",
+    ):
+        out, asked = threshold_choice(known, spec(seven), question)
+        assert asked is not None, question
+    # The period the spec read from the question is no quantity either.
+    from datetime import date as day
+
+    from core.query.spec import Period
+
+    july = spec(seven).model_copy(
+        update={"period": Period(start=day(2026, 7, 1), end=day(2026, 7, 31), quote="7 월")}
+    )
+    assert threshold_choice(known, july, "7 월 지연 비율은?")[1] is not None
+    for question in ("7분 넘게 지연된 운행 비율은?", "지연 7 초과 비율은?"):
+        out, asked = threshold_choice(known, spec(seven), question)
+        assert asked is None and out.measures[0].metric == at_seven.id, question
+    # The column's unit as the knowledge writes it, in the question's language.
+    timed = known.model_copy(
+        update={
+            "tables": [
+                t.model_copy(
+                    update={
+                        "columns": [
+                            c.model_copy(update={"unit": "minutes"}) if c.name == "late" else c
+                            for c in t.columns
+                        ]
+                    }
+                )
+                for t in known.tables
+            ]
+        }
+    )
+    out, asked = threshold_choice(timed, spec(seven), "Share of trips late over 7 minutes?")
+    assert asked is None and out.measures[0].metric == at_seven.id
+    assert threshold_choice(timed, spec(seven), "Share late in the last 7 days?")[1] is not None

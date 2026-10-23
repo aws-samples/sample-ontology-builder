@@ -21,7 +21,13 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 
 from core.knowledge.labels import labelled, table_label
-from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, NameCollision, TermRef
+from core.knowledge.model import (
+    ColumnKnowledge,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    NameCollision,
+    TermRef,
+)
 from core.knowledge.name_collisions import names_of
 from core.knowledge.semantics import _norm
 from core.query.spec import Clarification, Option, QuerySpec
@@ -595,6 +601,72 @@ def _across(
     return spec.model_copy(update={"answerable": False, "clarify": asking}), asking, None
 
 
+_QUANTITY = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)(?![\d.])")
+# A number said as a date, a period's length or a count of what is shown: never a
+# measure's quantity ("7월", "2013년", "상위 5개", "top 3", "3rd").
+_NOT_QUANTITY_AFTER = re.compile(
+    r"\s*(?:년|월|일|주|분기|개월|개|위|등|번째|번|건|명|곳|시(?!간)|"
+    r"st\b|nd\b|rd\b|th\b|years?\b|months?\b|weeks?\b|days?\b|quarters?\b)",
+    re.IGNORECASE,
+)
+_NOT_QUANTITY_BEFORE = re.compile(
+    r"(?:상위|하위|top|bottom|first|last|최근|지난)\s*$", re.IGNORECASE
+)
+# How near the measure's own word stands to a number said as its quantity.
+_NEAR = 8
+
+
+def _units(column: ColumnKnowledge, members: list[MetricKnowledge]) -> set[str]:
+    """The words the knowledge writes a number of this measure with: its unit, and the
+    word right after a number in its descriptions and its readings' words ("15분" -> 분,
+    "15 minutes" -> minutes)."""
+    found = {column.unit.strip().lower()} if column.unit and column.unit.strip() else set()
+    texts = [column.description, column.source_description]
+    texts += [t for m in members for t in [m.description, *m.unknowns]]
+    for text in texts:
+        for unit in re.findall(r"\d+(?:\.\d+)?\s*([a-z가-힣]+)", (text or "").lower()):
+            if not _NOT_QUANTITY_AFTER.match(unit):
+                found.add(unit)
+    return found
+
+
+def said_quantities(
+    question: str, spec: QuerySpec, column: ColumnKnowledge, members: list[MetricKnowledge]
+) -> set[float]:
+    """The numbers the question says as the measure's quantity: with its unit after it
+    ("15분 넘게", "over 15 minutes"), or its own word beside it ("지연 15 초과"). Never one
+    within the period the spec read from it (its quote, the period's own words), nor one
+    said as a date, a period's length or a count of rows ("7월", "2013년", "상위 5개")."""
+    from core.query.relative_days import _quoted_at
+
+    said = question.lower()
+    taken: list[tuple[int, int]] = []
+    for quoted in [spec.period.quote if spec.period is not None else None]:
+        at = _quoted_at(quoted.lower(), said) if quoted else None
+        if at is not None:
+            taken.append(at.span())
+    units = _units(column, members)
+    words = {
+        w for w in re.findall(r"[a-z가-힣]+", (column.label or column.name).lower()) if len(w) > 1
+    }
+    found: set[float] = set()
+    for number in _QUANTITY.finditer(said):
+        start, end = number.span()
+        if any(a <= start < b for a, b in taken):
+            continue
+        after, before = said[end:], said[:start]
+        if _NOT_QUANTITY_AFTER.match(after) or _NOT_QUANTITY_BEFORE.search(before):
+            continue
+        unit = re.match(r"\s*([a-z가-힣]+)", after)
+        if unit and any(unit.group(1).startswith(u) for u in units):
+            found.add(float(number.group(1)))
+            continue
+        near = before[-_NEAR:] + " " + after[:_NEAR]
+        if any(w in near for w in words):
+            found.add(float(number.group(1)))
+    return found
+
+
 def threshold_choice(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None
 ) -> tuple[QuerySpec, Clarification | None]:
@@ -602,13 +674,13 @@ def threshold_choice(
     (knowledge/thresholds.py, definitions.threshold_pairs: 2026-10-23 flights, "지연된
     항공편 비율" read at 0 minutes, 39.49%, where 15 reads 23.71%). The person's number
     decides: the reading the question states (its number); else the one a person ruled
-    the project's; else the question asked back, one option a reading."""
+    the project's; else the question asked back, one option a reading. A number counts only
+    said as the measure's quantity (said_quantities): "7월" picks no 7, "15분 넘게" picks 15."""
     from core.knowledge.definitions import threshold_pairs
     from core.knowledge.thresholds import threshold
 
     if not question:
         return spec, None
-    said = {float(n) for n in re.findall(r"(?<![\d.])(\d+(?:\.\d+)?)(?![\d.])", question)}
     pairs = threshold_pairs(snapshot)
     tables = {t.id: t for t in snapshot.tables}
     for index, measure in enumerate(spec.measures):
@@ -627,6 +699,9 @@ def threshold_choice(
             assert found is not None
             return found[1]
 
+        f = chosen.filters[threshold(chosen, tables[chosen.table])[0]]  # type: ignore[index]
+        column = next(c for c in tables[chosen.table].columns if c.name == f.column)
+        said = said_quantities(question, spec, column, members)
         stated = [m for m in members if value(m) in said]
         picked = stated[0] if len(stated) == 1 else _decided(snapshot, members)
         if picked is not None:
