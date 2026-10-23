@@ -253,7 +253,7 @@ class ExpansionIntake:
             snapshot = remap_references(snapshot, mapping)
         sources = {t.id: t.source_id for t in snapshot.tables}
         sources |= {alias: sources.get(t, "") for alias, t in snapshot.table_aliases.items()}
-        changes = [
+        changes: list[tuple[str, Any, dict[str, str], DecisionNeed | None]] = [
             (
                 f"concept:{concept.name}",
                 ConceptAdd(
@@ -264,6 +264,7 @@ class ExpansionIntake:
                     source=f"analysis:{run_id}",
                 ),
                 {},
+                None,
             )
             for concept in snapshot.concepts
             if not concept.source.startswith(("document:", "collection:", "asset:"))
@@ -295,20 +296,22 @@ class ExpansionIntake:
                         ),
                     ),
                     {"table": metric.table},
+                    None,
                 )
             )
+        changes += self._default_filter_gaps(snapshot, source_id)
         registered = []
         in_use = {(m.table, m.name): m for m in current.metrics} if current is not None else {}
         receipts = []
         left = 0
-        for locator, change, scope in changes:
+        for locator, change, scope, asked in changes:
             if remaining_s() < DECISION_RESERVE_S:
                 left += 1
                 continue
             existing = (
                 in_use.get((change.table, change.name)) if isinstance(change, MetricAdd) else None
             )
-            need = (
+            need = asked or (
                 DecisionNeed(
                     question=f"{existing.label or existing.name}: 계산 기준을 바꿀까요?",
                     reason="사용 중인 지표의 계산 정의가 새 분석 결과와 다릅니다.",
@@ -371,6 +374,43 @@ class ExpansionIntake:
             )
         left += self._receipts(snapshot, run_id, source_id, receipts, remaining_s)
         return registered, left
+
+    @staticmethod
+    def _default_filter_gaps(
+        snapshot, source_id
+    ) -> list[tuple[str, Any, dict[str, str], DecisionNeed | None]]:
+        """For each default filter (a person's opt-in scope) that does not reach this
+        source's tables holding its kind of column (default_filter.uncovered): those
+        columns added to it, as one decision for a person (Q review No 47). Never applied
+        unasked: a default filter is the person's."""
+        from core.knowledge.edit import TermUpdate
+        from core.query.default_filter import uncovered
+
+        sources = {t.id: t.source_id for t in snapshot.tables}
+        shown = {t.id: t.label or t.name for t in snapshot.tables}
+        found = []
+        for term in snapshot.terms:
+            missing = [r for r in uncovered(snapshot, term) if sources.get(r.table) == source_id]
+            if not missing:
+                continue
+            tables = sorted({r.table for r in missing if r.table})
+            need = DecisionNeed(
+                question=(
+                    f"기본 필터 '{term.term}'을(를) 아직 걸지 않은 표 {len(tables)}개에도 걸까요?"
+                ),
+                reason=(
+                    f"'{term.term}'이(가) 정해 둔 컬럼과 같은 개념의 컬럼이 이 표들에도 있지만 "
+                    "기본 필터에 들어 있지 않아, 그 표를 읽는 답은 필터 없이 셉니다: "
+                    + ", ".join(f"{shown[r.table]}.{r.column}" for r in missing if r.table)
+                )[:1000],
+                alternatives=["이 표들에도 기본 필터 적용", "지금처럼 정해 둔 표에만 적용"],
+                affected=[f"term:{term.term}"],
+                members=tables,
+                impact="unknown",
+            )
+            change = TermUpdate(term=term.term, refers=[*term.refers, *missing])
+            found.append((f"default_filter:{term.term}", change, {}, need))
+        return found
 
     def _receipts(self, snapshot, run_id, source_id, receipts, remaining_s) -> int:
         """Each receipt written, RECEIPT_WRITERS at once, while the invocation has time."""

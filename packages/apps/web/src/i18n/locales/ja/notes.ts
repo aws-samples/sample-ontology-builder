@@ -266,6 +266,8 @@ export default {
       'デフォルトフィルター「{{term}}」({{column}}: {{values}})をこの回答には適用できず、ほかの値の行も数えている可能性があります。',
     default_filter_unreached:
       'デフォルトフィルター「{{term}}」({{column}}: {{values}})をこの質問のすべての数値に適用できないため、適用しないままでは回答しませんでした。',
+    default_filter_uncovered:
+      'デフォルトフィルター「{{term}}」({{values}})は{{tables}}には設定されていないため、その表の行はこのフィルターなしで数えました。その表にも適用するには「{{term}}」にその列を加えてください。',
     default_filter_lifted:
       '質問が{{column}}のほかの値や全体、またはその値ごとの内訳を求めていると読み、デフォルトフィルター「{{term}}」({{values}})は適用しませんでした。',
   },

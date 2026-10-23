@@ -402,3 +402,61 @@ def test_an_analysis_writes_its_decisions_first_and_its_receipts_while_time_is_l
     assert receipts(registry) == []
     [_], left = none.register_analysis(analysed, "run", "source")
     assert left == 0 and len(receipts(registry)) == 39
+
+
+def test_a_default_filter_s_unreached_columns_are_one_decision_for_a_person():
+    """2026-10-23 Q review No 47: a person's default filter ("our company") that does not
+    reach a table of the analysed source holding its kind of column is proposed as one
+    decision (the columns added), never applied unasked."""
+    from application.knowledge.identifier_store import InMemoryIdentifierRepository
+    from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
+    from core.knowledge.model import (
+        ColumnKnowledge,
+        Concept,
+        ConceptBinding,
+        KnowledgeSnapshot,
+        TableKnowledge,
+        TermKnowledge,
+        TermRef,
+    )
+
+    def table(name):
+        return TableKnowledge(
+            id=f"db.{name}", database="db", name=name, source_id="source",
+            columns=[ColumnKnowledge(name="customer_id", type="string")],
+        )  # fmt: skip
+
+    ours = TermKnowledge(
+        term="우리 회사", meaning="이 프로젝트를 쓰는 고객사", default_filter=True,
+        refers=[TermRef(table="db.devices", column="customer_id", values=["c-001"])],
+        source="person", added_by="alice", added_at=datetime(2026, 10, 23, tzinfo=UTC),
+    )  # fmt: skip
+    known = KnowledgeSnapshot(
+        project_id="p", version=1, created_at=datetime(2026, 10, 23, tzinfo=UTC),
+        analysis_runs=[], tables=[table("devices"), table("uploads")], joins=[],
+        code_domains=[], metrics=[], terms=[ours],
+        concepts=[
+            Concept(
+                name="customer", label="고객사",
+                bindings=[
+                    ConceptBinding(table="db.devices", columns=["customer_id"]),
+                    ConceptBinding(table="db.uploads", columns=["customer_id"]),
+                ],
+            )
+        ],
+    )  # fmt: skip
+    artifacts, knowledge = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
+    publish_version(artifacts, knowledge, known, origin="t", applied="approved", replaces=None)
+    analysed = known.model_copy(update={"version": 2})
+    registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
+    intake = ExpansionIntake(registry, "observe", InMemoryIdentifierRepository(), knowledge)
+    decisions, left = intake.register_analysis(analysed, "run", "source")
+    assert left == 0
+    found = [registry.candidate("p", d) for d in decisions]
+    [gap] = [c for c in found if c.kind == "term"]
+    assert gap.target == "우리 회사"
+    # Another source's analysis proposes nothing for these tables.
+    assert all(
+        registry.candidate("p", d).kind != "term"
+        for d in intake.register_analysis(analysed, "run2", "other")[0]
+    )

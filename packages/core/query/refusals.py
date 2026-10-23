@@ -387,6 +387,14 @@ PLAN = {
 # The snapshot block (query/plan's sense of a snapshot's day): its codes to come.
 SNAPSHOT: dict[str, str] = {}
 
+# The answer's checks of a spec before the plan compiles it (query/ratio_keys.py).
+SPEC = {
+    "ratio.counted_apart": (
+        "{measure}: 분자는 {numerator}(으)로, 분모는 {denominator}(으)로 세어 서로 다른 것을 "
+        "셉니다. 분자와 분모를 같은 컬럼(또는 같은 행을 세는 키)으로 세세요."
+    ),
+}
+
 # The answer reviewer's (query/review.py): an answer doubted in a difference no doubted
 # answer was found right in (review.REFUSED_KINDS), refused with the doubt's {problem}
 # ({stated}: the question's words for it, for the screen).
@@ -402,4 +410,4 @@ REVIEW = {
     ),
 }
 
-KO = {**PLAN, **SNAPSHOT, **REVIEW}
+KO = {**PLAN, **SNAPSHOT, **SPEC, **REVIEW}
