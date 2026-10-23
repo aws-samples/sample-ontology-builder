@@ -1,0 +1,70 @@
+"""How each column of an answer reads (query/readings.py): a share of a whole as a
+percentage, by what its figure is, never by its values; a ratio of other things (3
+devices per upload) a number. Synthetic."""
+
+import sys
+from datetime import date
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_name_collisions import known, metric
+from test_query import FakeModel
+
+from core.analysis.athena import QueryResult
+from core.analysis.interpret import Filter
+from core.query.answer import answer
+from core.query.readings import percent_text, spec_readings, sql_readings
+from core.query.spec import Derived, Measure, QuerySpec
+
+ALL = metric("d.gadget", "all", "기기 수")
+ON = metric(
+    "d.gadget", "on", "켜진 기기 비율", filters=[Filter(column="state", op="=", value="on")]
+).model_copy(update={"divide_by": "d.gadget.all"})
+ROWS = metric("d.gadget", "rows", "행 수", aggregation="count").model_copy(
+    update={"target_column": None}
+)
+PER = metric("d.gadget", "per", "기기당 행 수", aggregation="count").model_copy(
+    update={"target_column": None, "divide_by": "d.gadget.all"}
+)
+
+
+def test_a_share_reads_as_a_percent_and_a_ratio_of_other_things_as_a_number():
+    data = known(ALL, ON, ROWS, PER)
+    share = QuerySpec(answerable=True, measures=[Measure(metric=ON.id, label="비율")])
+    assert spec_readings(data, share, ["비율"]) == ["percent"]
+    per = QuerySpec(answerable=True, measures=[Measure(metric=PER.id, label="기기당")])
+    assert spec_readings(data, per, ["기기당"]) == ["number"]
+    derived = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(metric=ALL.id, label="전체"),
+            Measure(label="비중", derive=Derived(op="share", of=0)),
+        ],
+    )
+    assert spec_readings(data, derived, ["구분", "전체", "비중"]) == ["", "number", "percent"]
+
+
+def test_a_share_in_sql_another_path_wrote_reads_as_a_percent():
+    shared = (
+        'SELECT CAST(COUNT(DISTINCT CASE WHEN t0."state" = \'on\' THEN t0."gadget_id" END) '
+        'AS DOUBLE) / COUNT(DISTINCT t0."gadget_id") AS rate FROM "d"."gadget" AS t0'
+    )
+    assert sql_readings(shared, 1) == ["percent"]
+    # Already a percentage (100 *), or rows per gadget: not a fraction of a whole.
+    scaled = shared.replace("SELECT CAST", "SELECT 100.0 * CAST")
+    assert sql_readings(scaled, 1) == [""]
+    per = 'SELECT COUNT(*) / COUNT(DISTINCT t0."gadget_id") AS per FROM "d"."gadget" AS t0'
+    assert sql_readings(per, 1) == [""]
+    assert percent_text("0.3949") == "39.49%" and percent_text("0.000123") == "0.0123%"
+    assert percent_text("1") == "100%" and percent_text("x") == "x"
+
+
+def test_an_answer_says_how_its_share_reads_and_keeps_its_value():
+    data = known(ALL, ON)
+    spec = QuerySpec(answerable=True, measures=[Measure(metric=ON.id, label="비율")])
+    got = answer(
+        "켜진 기기 비율", data, client=FakeModel(spec.model_dump(mode="json")), model_id="m",
+        run_sql=lambda *a: QueryResult(["m0"], [["0.3949"]], 0), today=date(2026, 7, 30),
+    )  # fmt: skip
+    assert got.status == "answered"
+    assert got.column_readings == ["percent"] and got.rows == [["0.3949"]]

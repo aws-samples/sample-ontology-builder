@@ -177,3 +177,13 @@ test('without the knowledge at hand a ratio of metrics reads as a number', () =>
   );
   expect(measureReadings(ratio)).toEqual([null, 'number']);
 });
+
+test("the server's reading of a share is kept whichever path answered", () => {
+  // SQL another path wrote: no spec measures, the server said the column is a share.
+  const direct = {
+    columns: ['비율'],
+    rows: [['0.3949']],
+    column_readings: ['percent'],
+  } as unknown as Answer;
+  expect(measureReadings(direct, snapshot)).toEqual(['percent']);
+});

@@ -175,6 +175,10 @@ class Answer(BaseModel):
     # text, varchar. "" at a position: that column's type is not known, shown as text.
     # Empty: none known (an answer stored before types were kept), all shown as text.
     column_types: list[str] = []
+    # How each column reads (readings.py), in the columns' order: "percent" a share of a
+    # whole (its value a fraction, shown as a percentage), "number", "" not told. Empty:
+    # none a share (or an answer stored before it was kept). The rows keep the values.
+    column_readings: list[str] = []
     rows: list[list[str | None]] = []
     # How it was computed, each a code with its values (notes.py); the screen says them.
     notes: list[Note] = []
@@ -2798,9 +2802,25 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
             update["reason_shown"] = _off_the_days(
                 update.get("reason_shown", given.reason_shown), counted
             )
-            return _said_of_rows(given.model_copy(update=update))
+            return _read_as(snapshot, _said_of_rows(given.model_copy(update=update)))
         update["notes"] = notes
-    return _said_of_rows(given.model_copy(update=update))
+    return _read_as(snapshot, _said_of_rows(given.model_copy(update=update)))
+
+
+def _read_as(snapshot: KnowledgeSnapshot, found: Answer) -> Answer:
+    """The answer with how each of its columns reads (readings.py): a spec's by its
+    measures, another path's by its SQL; kept only where one is a share."""
+    from core.query.readings import spec_readings, sql_readings
+
+    if found.status != "answered" or not found.columns:
+        return found
+    if found.engine == "queryspec" and found.spec is not None and found.spec.measures:
+        readings = spec_readings(snapshot, found.spec, found.columns)
+    else:
+        readings = sql_readings(found.sql, len(found.columns))
+    if "percent" not in readings:
+        return found
+    return found.model_copy(update={"column_readings": list(readings)})
 
 
 def _clarification_checked(asked: Clarification, measured: set[str]) -> Clarification:

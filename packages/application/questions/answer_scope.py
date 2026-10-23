@@ -184,6 +184,7 @@ COMPUTED_ANSWER = frozenset(
         "sql_pretty",
         "columns",
         "column_types",
+        "column_readings",  # how each column is shown, of its measures or its SQL
         "rows",
         "notes",  # those of COMPUTED_NOTES alone, below
         "knowledge_version",

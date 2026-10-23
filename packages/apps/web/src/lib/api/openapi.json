@@ -12622,6 +12622,14 @@
       "title": "Column Types",
       "default": []
      },
+     "column_readings": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Column Readings",
+      "default": []
+     },
      "rows": {
       "items": {
        "items": {

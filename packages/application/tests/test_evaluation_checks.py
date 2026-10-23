@@ -307,3 +307,17 @@ def test_an_ask_back_is_graded_by_the_choice_it_asks_with_the_options_shown():
     assert shown == [f"{question}\n\n선택지:\n- 알파: 첫째 서비스의 단말\n- 베타"]
     # The graded answer itself is unchanged.
     assert asked.message == question
+
+
+def test_a_share_said_as_a_percentage_is_graded_on_its_kept_value_and_its_words():
+    """A share shown as 39.49% keeps 0.3949 in its rows (core readings): a number check
+    reads the value, a text check finds either form."""
+    shown = Answer(
+        question="비율", status="answered", knowledge_version=1, columns=["비율"],
+        rows=[["0.3949"]], column_readings=["percent"], message="비율은 39.49%입니다.",
+    )  # fmt: skip
+    number = EvaluationCheck(kind="number", minimum=0.39, maximum=0.4)
+    assert check_answer(number, "비율", shown, 0, None).verdict == "passed"
+    for said in ("0.3949", "39.49%"):
+        check = EvaluationCheck(kind="contains", value=said)
+        assert check_answer(check, "비율", shown, 0, None).verdict == "passed", said
