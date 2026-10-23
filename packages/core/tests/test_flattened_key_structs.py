@@ -437,3 +437,79 @@ def test_a_concept_claiming_the_importers_row_key_is_the_identity_by_the_busines
     assert binding.columns == ["id"]
     # Seen as the table's own concept, not a structural column (service twins).
     assert _identity(derive_concepts(known)) == {"tpch.unit": {"unit"}}
+
+
+@pytest.mark.parametrize("role", ["identifier", "attribute"])
+def test_the_business_key_is_found_by_name_whatever_role_or_how_many_ids(role):
+    # Eight ids named before `id` repeat; `id` is one a row. Neither its role nor the
+    # columns around it decide whether it is looked at.
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA tpch")
+    others = ", ".join(f"'x' || CAST(i % 7 AS VARCHAR) AS a{n}_id" for n in range(8))
+    db.execute(
+        "CREATE TABLE tpch.unit AS SELECT 'j' || CAST(i AS VARCHAR) AS _record_id, "
+        f"{others}, 'd' || CAST(i AS VARCHAR) AS id FROM range(300) t(i)"
+    )
+    known = table(
+        "tpch.unit",
+        [
+            column("_record_id", "string", "identifier"),
+            *(column(f"a{n}_id", "string", "identifier") for n in range(8)),
+            column("id", "string", role),
+        ],
+        role="dimension",
+        grain_columns=["a0_id", "_record_id"],
+    )
+    query, _ = _counting(db)
+    [counted] = verify_keys(snapshot([known]), query).tables
+    assert counted.key_columns == ["id"] and counted.key_verified
+
+
+@pytest.mark.parametrize(
+    "stated", [["_parent_id", "_index"], ["_record_id", "_index"], ["_record_id"]]
+)
+def test_an_arrays_elements_are_keyed_by_the_row_key_whatever_was_stated(stated):
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA tpch")
+    db.execute(
+        "CREATE TABLE tpch.unit_tags AS SELECT 'j' || CAST(i AS VARCHAR) AS _record_id, "
+        "'p' || CAST(i // 3 AS VARCHAR) AS _parent_id, i % 3 AS _index, "
+        "'t' || CAST(i % 5 AS VARCHAR) AS value FROM range(300) t(i)"
+    )
+    known = table(
+        "tpch.unit_tags",
+        [
+            column("_record_id", "string", "identifier"),
+            column("_parent_id", "string", "identifier"),
+            column("_index", "bigint", "attribute"),
+            column("value", "string", "code"),
+        ],
+        role="dimension",
+        grain_columns=stated,
+    )
+    query, _ = _counting(db)
+    [counted] = verify_keys(snapshot([known]), query).tables
+    assert counted.key_columns == ["_record_id"] and counted.key_verified
+    # A stated key holding the row key says no more than it: not kept beside it.
+    assert all(len(u) == 1 for u in counted.unique_sets)
+
+
+@pytest.mark.parametrize("stated", [["_record_id", "_index"], ["_record_id", "_parent_id"]])
+def test_an_empty_imported_table_says_its_row_key_whatever_was_stated(stated):
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA tpch")
+    db.execute(
+        "CREATE TABLE tpch.unit_tags (_record_id VARCHAR, _parent_id VARCHAR, _index BIGINT)"
+    )
+    known = table(
+        "tpch.unit_tags",
+        [
+            column("_record_id", "string", "identifier"),
+            column("_parent_id", "string", "identifier"),
+            column("_index", "bigint", "attribute"),
+        ],
+        grain_columns=stated,
+    )
+    query, _ = _counting(db)
+    [counted] = verify_keys(snapshot([known]), query).tables
+    assert counted.key_columns == ["_record_id"] and not counted.key_verified

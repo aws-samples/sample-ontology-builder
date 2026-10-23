@@ -43,7 +43,7 @@ from core.knowledge.sql import (
     rule_only,
     with_row_rules,
 )
-from core.sources.json_files import PARENT_ID, ROW_ID, SYSTEM
+from core.sources.json_files import ROW_ID, SYSTEM
 from core.sqltree import all_of, render
 from core.sqltree import table as table_ref
 
@@ -380,49 +380,68 @@ def _count_struct_keys(
     return table.model_copy(update={"unique_sets": found})
 
 
+# Columns a business key is looked for among, at most, `id` first then by name.
+MAX_KEY_CANDIDATES = 12
+
+
+def _key_named(name: str) -> bool:
+    """A column named as a key: `id`, or a name ending in id or key (koid, operation_id,
+    lmslicenseid, license_key). By its name alone, the same every run: the role the
+    analysis gave a column is the model's reading, and varies."""
+    lowered = name.lower()
+    return lowered.endswith(("id", "key"))
+
+
 def _business_key(
     table: TableKnowledge,
     query: Callable[[str], QueryResult],
 ) -> TableKnowledge:
-    """A record table of the importer's (its row key `_record_id`, no `_parent_id`, no dated
-    partition) keyed by a business key wherever one is counted unique over every row: its
-    identifier columns, counted in one read, and its key structs (_count_struct_keys).
-    Whatever key the analysis stated: that is the model's reading, and two analyses read
-    one table's grain as `_record_id` once and its `id` the next (2026-10-23 review Q,
-    No 42: 7 tables' keys flipped between runs, and a concept bound to the importer's key
-    lost its service twins). The key is chosen by what was counted, the same each run:
-    one column before several, `id` (a document's own `_id`, its primary key as a
-    document store writes it), then by name. `_record_id` stays the key only where no business
-    key is unique; every unique set counted stays in unique_sets."""
+    """A table of the importer's (its row key `_record_id`, no dated partition: a record,
+    or an array's elements) keyed by what is counted, never by the grain the analysis
+    stated: that is the model's reading, and two analyses read one table's grain as
+    `_record_id` once and its `id` the next (2026-10-23 reviews Q No 42 and R: keys
+    flipped between runs, and a concept bound to the importer's key lost its service
+    twins). Its columns named as keys (_key_named, `id` first, at most
+    MAX_KEY_CANDIDATES) and its row key are counted in one read over every row; with its
+    key structs (_count_struct_keys), the key is one column before several, `id` (a
+    document's own `_id`), then by name. `_record_id` is the key only where no business
+    key is unique, whatever was stated (an array's `_parent_id` and `_index` too), and,
+    unverified, where nothing was counted unique (an empty table); every unique set
+    counted stays in unique_sets."""
     names = {c.name for c in table.columns}
-    if (
-        ROW_ID not in names
-        or PARENT_ID in names
-        or table.temporal_partition_keys
-        or table.latest_partition
-    ):
+    if ROW_ID not in names or table.temporal_partition_keys or table.latest_partition:
         return table
-    identifiers = sorted(
-        c.name for c in table.columns if c.role == "identifier" and c.name not in SYSTEM
-    )[:MAX_COUNTED_IDS]
-    singles: list[str] = []
-    if identifiers:
-        try:
-            _, singles = _unique_with(table, [identifiers[0]], identifiers, query)
-        except QueryFailed as error:
-            return table.model_copy(update=_turned_away(table, "key", error))
+    candidates = sorted(
+        (c.name for c in table.columns if c.name not in SYSTEM and _key_named(c.name)),
+        key=lambda n: (n != "id", n),
+    )[:MAX_KEY_CANDIDATES]
+    try:
+        own, singles = _unique_with(table, [ROW_ID], candidates, query)
+    except QueryFailed as error:
+        return table.model_copy(update=_turned_away(table, "key", error))
     sets = [[c] for c in singles] + [
         list(u) for u in table.unique_sets if len(u) > 1 and not set(u) & SYSTEM
     ]
-    if not sets:
+    if sets:
+        chosen = min(sets, key=lambda s: (len(s), s != ["id"], s))
+    elif own:
+        chosen = [ROW_ID]
+    elif not table.key_verified:
+        # Nothing counted unique (an empty table holds no row to count): its stated
+        # grain is no more evidence than another reading, so the row key is said, unverified.
+        return table.model_copy(
+            update={"key_columns": [ROW_ID], "grain_columns": [ROW_ID], "key_verified": False}
+        )
+    else:
         return table
-    chosen = min(sets, key=lambda s: (len(s), s != ["id"], s))
     held = [list(u) for u in table.unique_sets]
     if table.key_verified and table.key_columns:
         held.append(list(table.key_columns))
-    unique = [
-        u for i, u in enumerate([*held, *sets]) if u != chosen and u not in [*held, *sets][:i]
-    ]
+    unique: list[list[str]] = []
+    for found in [*held, *sets, *([[ROW_ID]] if own else [])]:
+        # A stated key holding the row key (or an array's position) says no more than it.
+        if found != chosen and found not in unique and not (len(found) > 1 and set(found) & SYSTEM):
+            unique.append(found)
     return table.model_copy(
         update={
             "key_columns": chosen,
