@@ -8,13 +8,14 @@ import hashlib
 import re
 from bisect import bisect_right
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 
 from core.analysis.athena import QueryFailed, QueryResult
 from core.analysis.link_columns import Column, sketch_shift
-from core.analysis.link_keys import names_agree, row_numbers
+from core.analysis.link_keys import _numeric, names_agree, row_numbers
 from core.analysis.profile import Shape, ident, literal
+from core.sources.json_files import SYSTEM
 
 MIN_SHARED = 3
 SPREAD_SHARE = 0.03
@@ -158,9 +159,33 @@ def lookup_sql(
     )
 
 
-def _thin(child: Column, parent: Column, own: frozenset[str]) -> bool:
+# A column of the child's table found in the parent's key at a common level: at least
+# MIN_SHARED values, and this share of its own (link_relationships.MIN_CONTAINMENT).
+BESIDE_CONTAINMENT = 0.5
+
+
+def _beside(child: Column, parent: Column, siblings: Sequence[Column]) -> bool:
+    """Whether another column of the child's table is found in the parent's key at a common
+    level (flights' dest in the airports' code): the child, a column of text codes, may be
+    another role of the same key (its origin), however few values it holds to meet the
+    key's sketch. Not for numbers: a line number's 1 to 7 is in every key counted from 1."""
+    if _numeric(child) or child.name in SYSTEM or parent.name in SYSTEM:
+        return False  # an importer's row and parent keys join by structure, not role
+    for other in siblings:
+        if other is child or other.name == child.name:
+            continue
+        shared, share = compare(other, parent)
+        if shared >= MIN_SHARED and share >= BESIDE_CONTAINMENT:
+            return True
+    return False
+
+
+def _thin(
+    child: Column, parent: Column, own: frozenset[str], siblings: Sequence[Column] = ()
+) -> bool:
     """Whether the child's sketch, compared at the parent's coarser level, keeps too few
-    values to tell whether the parent holds them, the child's name pointing at it."""
+    values to tell whether the parent holds them, the child's name pointing at it or a
+    column beside it found in the parent's key (_beside: a role-playing key)."""
     if child.table_id == parent.table_id or parent.complete:
         return False
     if not parent.unique or parent.shift <= child.shift or len(child.values) < MIN_SHARED:
@@ -169,7 +194,7 @@ def _thin(child: Column, parent: Column, own: frozenset[str]) -> bool:
         return False
     limit = sketch_limit(parent.shift)
     thin = sum(hash64(v) <= limit for v in child.values) < THIN_SKETCH
-    return thin and names_agree(child, parent, own)
+    return thin and (names_agree(child, parent, own) or _beside(child, parent, siblings))
 
 
 def look_up_thin(
@@ -190,6 +215,9 @@ def look_up_thin(
             parents[parent.shape].append((parent.shift, index))
     for group in parents.values():
         group.sort()
+    by_table: dict[str, list[Column]] = defaultdict(list)
+    for column in columns:
+        by_table[column.table_id].append(column)
     for child in columns:
         if len(child.values) < MIN_SHARED:
             continue
@@ -201,7 +229,7 @@ def look_up_thin(
             candidates.extend(index for _, index in group[start:])
         for index in sorted(candidates):
             parent = columns[index]
-            if _thin(child, parent, own):
+            if _thin(child, parent, own, by_table[child.table_id]):
                 wanted[parent.table_id][parent.name] = parent
                 asked[parent.table_id] |= child.values
                 pairs.append((child, parent))
