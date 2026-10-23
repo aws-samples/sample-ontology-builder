@@ -180,7 +180,7 @@ def test_a_chain_another_reaches_is_still_answered_by_the_queryspec():
 def test_an_empty_later_answer_along_an_unmet_join_stops_the_paths_after_it():
     # The QuerySpec cannot say it (an expression failure): Ontop tries, reads the join its
     # scope never meets, comes back empty; the direct path's rewrite (begun beside it,
-    # answer.py _begun_together) is not read.
+    # answer.py _Begun) is not read.
     knows = known(scope=ORPHANED)
     unsaid = QuerySpec(answerable=False, unsupported="재집계", reason="표현 못 함")
     read = answer_read(knows, JOINED, None)

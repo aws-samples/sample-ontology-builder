@@ -9,7 +9,7 @@ import re
 import time
 import traceback
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -2421,8 +2421,8 @@ def _cascade(
     seen = fresh(snapshot) if fresh is not None else snapshot
     used = first.spec.used_terms if first.spec else []
     periods, stated = _periods_on(snapshot, first, question, today)
-    ran = _begun_together(later, question, seen, periods)
-    for path, running in zip(later, ran, strict=True):
+    begun = _Begun(later, question, seen, periods, start_by)
+    for i, path in enumerate(later):
         check_stopped(stopped)
         if start_by is not None and time.monotonic() > start_by:
             reason = "질문에 쓸 수 있는 시간이 지나 이 경로는 묻지 않았습니다."
@@ -2430,7 +2430,7 @@ def _cascade(
             break
         if on_path:
             on_path(path.engine)
-        got, refused, elapsed[path.engine] = running()
+        got, refused, elapsed[path.engine] = begun.read(i)
         # Its SQL reads one row beyond those shown (row_cap): cut only when there were more.
         cut = [note("answer.truncated", limit=ROWS_SHOWN)] if len(got.rows) > ROWS_SHOWN else []
         got = got.model_copy(update={"rows": got.rows[:ROWS_SHOWN]}) if cut else got
@@ -2483,7 +2483,7 @@ def _cascade(
                 doubt, spent = _later_doubt(question, path, got, cut, scope, client, model_id)
                 tokens = {k: tokens.get(k, 0) + spent.get(k, 0) for k in {*tokens, *spent}}
             if doubt is None:
-                return by(path, got, cut)
+                return begun.settled(by(path, got, cut))
             passed.append(doubt)
             # Kept for want of a better one: better than none when no path after answers.
             if kept is None:
@@ -2518,21 +2518,27 @@ def _cascade(
     if first.status != "answered" and kept is not None:
         # Doubted, yet the only answer: it stands, with every reason, its own doubt too,
         # unless its doubt refuses it.
-        return _gated(by(*kept), kept_doubt)
+        return begun.settled(_gated(by(*kept), kept_doubt))
     if data_refusal is not None:
-        return first.model_copy(
-            update={
-                "status": "not_answerable",
-                "message": KO[data_refusal.code].format(**data_refusal.params),
-                "refusal": data_refusal,
-                "fallthrough": passed,
-                "tokens": tokens,
-                "elapsed_ms": elapsed,
-            }
+        return begun.settled(
+            first.model_copy(
+                update={
+                    "status": "not_answerable",
+                    "message": KO[data_refusal.code].format(**data_refusal.params),
+                    "refusal": data_refusal,
+                    "fallthrough": passed,
+                    "tokens": tokens,
+                    "elapsed_ms": elapsed,
+                }
+            )
         )
-    return _gated(
-        first.model_copy(update={"fallthrough": passed, "tokens": tokens, "elapsed_ms": elapsed}),
-        fell,
+    return begun.settled(
+        _gated(
+            first.model_copy(
+                update={"fallthrough": passed, "tokens": tokens, "elapsed_ms": elapsed}
+            ),
+            fell,
+        )
     )
 
 
@@ -2646,29 +2652,70 @@ def _tables_of(read: Read) -> set[str]:
     return {t.id for t in read.tables}
 
 
-def _begun_together(
-    later: Sequence[Path],
-    question: str,
-    seen: KnowledgeSnapshot,
-    periods: tuple[StatedPeriod, ...],
-) -> list[Callable[[], tuple[PathAnswer, str, int]]]:
-    """Each later path's run (_ran), to be read in the paths' order. A path reads only the
+class _Begun:
+    """Each later path's run (_ran), read in the paths' order. A path reads only the
     question and the knowledge (Path.run), never what a path before it said, so all are
     begun at once and each is read in its turn: the last waits on its own run, not on
     every run before it (2026-10-23 eval S review: Ontop 48 s, then the model's SQL 27 s,
-    one after the other). The first is run here, on this thread; one past a path that
-    answered is not read, its run left to end on its own."""
+    one after the other). The first runs on this thread when it is read. None is begun
+    once the question's time to start them is spent (`start_by`): the paths are then not
+    asked at all, as before they ran together (363ff596b review 4).
 
-    def run(path: Path) -> tuple[PathAnswer, str, int]:
-        with span("path", path=path.engine):
-            return _ran(path, question, seen, periods)
+    A path begun beside one that answered (or ended the paths) is still spent: `settled`
+    waits for every run begun and not read and adds what each spent to the answer's
+    tokens, and what its queries scanned is billed before the answer is kept (the
+    question's billed bytes are read after it returns: 363ff596b review 5)."""
 
-    if len(later) < 2:
-        return [partial(run, path) for path in later]
-    pool = ThreadPoolExecutor(max_workers=len(later) - 1, thread_name_prefix="later-path")
-    begun = [pool.submit(copy_context().run, run, path) for path in later[1:]]
-    pool.shutdown(wait=False)
-    return [partial(run, later[0]), *(b.result for b in begun)]
+    def __init__(
+        self,
+        later: Sequence[Path],
+        question: str,
+        seen: KnowledgeSnapshot,
+        periods: tuple[StatedPeriod, ...],
+        start_by: float | None,
+    ) -> None:
+        self._read: set[int] = set()
+        self._runs: list[Callable[[], tuple[PathAnswer, str, int]]] = []
+        self._begun: dict[int, Future[tuple[PathAnswer, str, int]]] = {}
+
+        def run(path: Path) -> tuple[PathAnswer, str, int]:
+            with span("path", path=path.engine):
+                return _ran(path, question, seen, periods)
+
+        in_time = start_by is None or time.monotonic() <= start_by
+        if len(later) < 2 or not in_time:
+            self._runs = [partial(run, path) for path in later]
+            return
+        pool = ThreadPoolExecutor(max_workers=len(later) - 1, thread_name_prefix="later-path")
+        for i, path in enumerate(later[1:], start=1):
+            self._begun[i] = pool.submit(copy_context().run, run, path)
+        pool.shutdown(wait=False)
+        self._runs = [partial(run, later[0]), *(f.result for f in self._begun.values())]
+
+    def __len__(self) -> int:
+        return len(self._runs)
+
+    def read(self, i: int) -> tuple[PathAnswer, str, int]:
+        self._read.add(i)
+        return self._runs[i]()
+
+    def settled(self, answer: Answer) -> Answer:
+        """`answer` with the tokens of every path begun and not read, once each ended."""
+        tokens = dict(answer.tokens)
+        for i, begun in self._begun.items():
+            if i in self._read:
+                continue
+            try:
+                got, _, _ = begun.result()
+            except BaseException:  # stopped (Cancelled) or failed: no answer to read
+                log.info("later path %d ended without an answer", i)
+                continue
+            for key, value in got.tokens.items():
+                tokens[key] = tokens.get(key, 0) + value
+        self._read |= set(self._begun)
+        if tokens == answer.tokens:
+            return answer
+        return answer.model_copy(update={"tokens": tokens})
 
 
 def _ran(

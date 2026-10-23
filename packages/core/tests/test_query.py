@@ -2042,6 +2042,79 @@ def test_the_later_paths_are_begun_together_and_read_in_their_order():
     assert [(f.engine, f.reason) for f in result.fallthrough][1:] == [("ontop", "together=True")]
 
 
+def test_no_later_path_begins_once_the_questions_time_to_start_them_is_spent():
+    # Two paths begun together (363ff596b review 4): past start_by neither is asked.
+    import time
+
+    ran: list[str] = []
+
+    def path(name):
+        def run(question, snapshot, periods):
+            ran.append(name)
+            return PathAnswer(status="answered", sql="SELECT 1", columns=["값"], rows=[["1"]])
+
+        return Path(name, run)
+
+    result = answer(
+        "질문",
+        SNAPSHOT,
+        client=FakeModel(SHAPE),
+        model_id="m",
+        run_sql=lambda *_: result_rows(),
+        today=PATH_DAY,
+        later=[path("ontop"), path("direct")],
+        start_by=time.monotonic() - 1,
+    )
+
+    assert ran == []
+    assert [(f.engine, f.kind) for f in result.fallthrough][1:] == [
+        ("ontop", "question.out_of_time")
+    ]
+
+
+def test_a_path_begun_beside_the_one_that_answered_is_spent_on_the_answer():
+    # Ontop answers while the model's SQL still runs: the answer waits for it and counts
+    # its tokens (363ff596b review 5: they were dropped).
+    import threading
+    import time
+
+    ontop_done = threading.Event()
+    direct_ended = threading.Event()
+
+    def ontop(question, snapshot, periods):
+        ontop_done.set()
+        return PathAnswer(
+            status="answered",
+            sql="SELECT 2",
+            columns=["값"],
+            column_types=["bigint"],
+            rows=[["2"]],
+            tokens={"input": 30, "output": 3},
+        )
+
+    def direct(question, snapshot, periods):
+        ontop_done.wait(timeout=5)
+        time.sleep(0.05)  # still running when Ontop's answer is read
+        direct_ended.set()
+        return PathAnswer(
+            status="answered",
+            sql="SELECT 1",
+            columns=["값"],
+            rows=[["1"]],
+            tokens={"input": 70, "output": 7},
+        )
+
+    before = ask(FakeModel(SHAPE), lambda *_: result_rows(), [], None)
+    result = ask(
+        FakeModel(SHAPE), lambda *_: result_rows(), [Path("ontop", ontop), Path("direct", direct)]
+    )
+
+    assert direct_ended.is_set()
+    assert (result.engine, result.rows) == ("ontop", [["2"]])
+    for key, spent in {"input": 100, "output": 10}.items():
+        assert result.tokens[key] == before.tokens.get(key, 0) + spent
+
+
 def test_a_path_after_one_that_answered_is_not_read():
     def ontop(question, snapshot, periods):
         return PathAnswer(
