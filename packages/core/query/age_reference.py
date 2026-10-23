@@ -16,6 +16,7 @@ from core.knowledge.labels import labelled
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.semantics import _norm
 from core.query.notes import Note, note
+from core.query.relative_days import stated_bound
 from core.query.spec import Condition, QuerySpec
 
 # "65세 이상", "만 65세", "65살", "가입 3년 이상", "aged 65", "65 years old", "65歳".
@@ -98,26 +99,6 @@ def _moved(value: str, op: str, years: set[int], start: date, end: date, today: 
     return None if moved == day else moved.isoformat()
 
 
-def _stated(value: str, question: str) -> bool:
-    """Whether the question writes the condition's day itself (2023-06-01, 2023.6.1,
-    2023년 6월 1일; its month or year alone when the day is the month's or the year's
-    first): a date the person stated is their condition, never a bound to move
-    (4dbaad930 review F1: a contract date moved with a tenure bound, 1 row to 0)."""
-    day = _day(value)
-    if day is None:
-        return False
-    y, m, d = day.year, day.month, day.day
-    forms = [
-        rf"{y}\s*[-./]\s*0?{m}\s*[-./]\s*0?{d}(?!\d)",
-        rf"{y}\s*년\s*0?{m}\s*월\s*0?{d}\s*일",
-    ]
-    if d == 1:
-        forms += [rf"{y}\s*년\s*0?{m}\s*월", rf"{y}\s*[-./]\s*0?{m}(?![\d.\-/])"]
-    if d == 1 and m == 1:
-        forms.append(rf"{y}\s*년")
-    return value.strip() in question or any(re.search(f, question) for f in forms)
-
-
 def age_reference(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None, today: date
 ) -> tuple[QuerySpec, list[Note]]:
@@ -145,7 +126,7 @@ def age_reference(
         values = c.value if isinstance(c.value, list) else [c.value]
         ops = [">=", "<="] if c.op == "between" else [c.op] * len(values)
         new = [
-            None if _stated(v, question) else _moved(v, op, years, start, end, today)
+            None if stated_bound(v, op, question) else _moved(v, op, years, start, end, today)
             for v, op in zip(values, ops, strict=False)
         ]
         if all(v is None for v in new) or _defined(snapshot, spec, c, said):

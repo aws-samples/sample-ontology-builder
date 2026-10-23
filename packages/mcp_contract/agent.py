@@ -121,8 +121,12 @@ class ModelTools:
         checkpoint: Callable[[AgentTurn], Awaitable[None]],
         *,
         poll_seconds: float = 0.5,
+        same: Callable[[AgentTurn, int | None], Awaitable[bool]] | None = None,
     ) -> None:
         self.client, self.bind, self.check, self.checkpoint = client, bind, check, checkpoint
+        # Whether a version a result was read from is the turn's knowledge (a
+        # translation of it); None: only the turn's own version is.
+        self.same = same
         self.poll_seconds = poll_seconds
         self._specs: dict[str, dict[str, Any]] = {}
 
@@ -245,17 +249,12 @@ class ModelTools:
                 }
             if call.name == "explore_project_knowledge":
                 basis = result["basis"]["knowledge_version"]
-                if (
-                    basis != turn.knowledge_version
-                    and turn.knowledge_version is not None
-                    and basis is not None
-                    and basis > turn.knowledge_version
+                # The graph's own version is the turn's, or a translation of it: never
+                # another version's definitions (same_knowledge from the result's basis,
+                # b94768e6c review #8; the active one may differ by then).
+                if basis != turn.knowledge_version and not (
+                    self.same is not None and await self.same(turn, basis)
                 ):
-                    # A newer version than the turn's: the same knowledge only when the
-                    # turn's check admits it (a translation, same_knowledge); else it
-                    # stops the turn (4dbaad930 review F8: refused after a translation).
-                    await self.check(turn)
-                elif basis != turn.knowledge_version:
                     return {
                         "tool_error": True,
                         "code": "knowledge.changed",

@@ -290,3 +290,41 @@ def test_a_split_shows_its_answered_parts_with_the_part_that_asks():
     asyncio.run(loop._run(turn))
     assert turn.status == "completed", turn.error
     assert turn.text == "- 국가: Greece, n: 9034\n\n'등록 단말 수'은(는) 어느 지표로 볼까요?"
+
+
+def test_a_repair_call_that_fails_answers_with_the_composed_answer():
+    """b94768e6c review #7: the repair's model call timed out and the turn failed, the
+    answer composed before it lost."""
+
+    class RepairTimesOut:
+        def __init__(self):
+            self.calls = 0
+
+        async def complete(self, model_id, messages, tools, output_tokens, *, forced=None):
+            self.calls += 1
+            if self.calls == 1:
+                return ModelReply(content=[tool_use("ask", "data", {"question": "q"})])
+            if self.calls == 2:
+                return ModelReply(content=[tool_use("compose_answer", "composed", {"s": 1})])
+            raise TimeoutError("provider read timeout")
+
+    loop, turn = reader_turn(
+        RepairTimesOut(), AgentLimits(context_bytes=160_000, model_calls=6, tool_calls=12)
+    )
+
+    async def coverage(turn):
+        return {"state": "partial", "requirements": [{"requested": "좌석 수", "status": "missing"}]}
+
+    loop.review_coverage = coverage
+    asyncio.run(loop._run(turn))
+    assert turn.status == "completed", turn.error
+    assert turn.text.startswith("자료로 정리한 답.") and "좌석 수" in turn.text
+
+    # Before any compose, a failure still fails the turn.
+    class FailsAtOnce:
+        async def complete(self, *args, **kwargs):
+            raise TimeoutError("provider read timeout")
+
+    loop, turn = reader_turn(FailsAtOnce())
+    asyncio.run(loop._run(turn))
+    assert turn.status == "failed"

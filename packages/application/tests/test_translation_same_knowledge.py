@@ -110,7 +110,10 @@ def explored(repo: InMemoryKnowledgeRepository, turn: AgentTurn) -> dict:
     async def nothing(*_):
         return None
 
-    tools = ModelTools(Client(), lambda _: None, loop.check, nothing)
+    async def same(turn, basis):
+        return same_knowledge(repo, "p", turn.knowledge_version, basis)
+
+    tools = ModelTools(Client(), lambda _: None, loop.check, nothing, same=same)
     spec = {"toolSpec": {"name": "explore_project_knowledge", "inputSchema": {"json": {}}}}
     tools._specs = {"explore_project_knowledge": spec}
     call = ToolCall(id="g", name="explore_project_knowledge", arguments={})
@@ -127,6 +130,41 @@ def test_the_graph_tool_reads_a_translation_of_the_turn_s_knowledge():
     changed = chain(version(92, "analysis:run-1", None), version(93, "analysis:run-2", 92))
     with pytest.raises(Refused):
         explored(changed, turn_on(92))
+
+
+def test_the_graph_is_checked_by_the_version_it_was_read_from():
+    """b94768e6c review #8: the graph was read on a changed version (v94) and the active
+    version rolled back to a translation (v93) before the check: the read was accepted
+    because the active one was the same knowledge, not the one it was read from."""
+    v92 = version(92, "analysis:run-1", None)
+    v93 = version(93, "translate:en", 92)
+    repo = chain(v92, v93)
+    repo.put_version(version(94, "change:sum-to-avg", 93))
+    reads = {"basis": 94}
+
+    async def same(turn, basis):
+        return same_knowledge(repo, "p", turn.knowledge_version, basis)
+
+    from mcp_contract.agent import ModelTools
+
+    from application.questions.agent_models import ToolCall
+
+    class Client:
+        async def call(self, name, **arguments):
+            basis = {"knowledge_version": reads["basis"], "manifest": "m"}
+            return {"basis": basis, "nodes": []}
+
+    async def nothing(*_):
+        return None
+
+    spec = {"toolSpec": {"name": "explore_project_knowledge", "inputSchema": {"json": {}}}}
+    for basis, refused in ((94, True), (93, False), (92, False)):
+        reads["basis"] = basis
+        tools = ModelTools(Client(), lambda _: None, nothing, nothing, same=same)
+        tools._specs = {"explore_project_knowledge": spec}
+        call = ToolCall(id="g", name="explore_project_knowledge", arguments={})
+        result = asyncio.run(tools.execute(turn_on(92), call))
+        assert (result.get("code") == "knowledge.changed") is refused, basis
 
 
 def test_an_end_written_is_never_written_over():
