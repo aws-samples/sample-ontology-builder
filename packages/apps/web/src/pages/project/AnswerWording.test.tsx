@@ -1,0 +1,114 @@
+import { act, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import userEvent from '@testing-library/user-event';
+import { afterEach, vi } from 'vitest';
+import i18n from '../../i18n';
+import type { Question } from '../../lib/questions';
+import { AnswerWordingProject, answerTexts, applyWording } from './AnswerWording';
+import { AnswerCard } from './AnswerCard';
+
+const question: Question = {
+  id: 'q',
+  conversation_id: 'c',
+  question: 'How many active vendors?',
+  asked_at: '',
+  finished_at: '',
+  status: 'answered',
+  error: '',
+  term_answer: null,
+  knowledge_added: null,
+  remembered: [],
+  response_language: 'en',
+  answer: {
+    question: 'How many active vendors?',
+    status: 'answered',
+    spec: null,
+    sql: 'SELECT count(*) FROM vendors',
+    columns: ['vendors'],
+    rows: [['79']],
+    notes: [],
+    message: 'I used "active 공급업체" (unapproved), active_flag = true over 180 days.',
+    reason_shown: 'I used "active 공급업체" (unapproved), active_flag = true over 180 days.',
+    evidence: [
+      {
+        document_id: 'd',
+        document: 'policy.html',
+        kind: 'definition',
+        text: '최근 6개월 이내 주문이 있는 활성 공급업체.',
+        quote: 'An **active vendor** has orders.',
+        segment: 5,
+        about: 'active vendor',
+      },
+    ],
+    clarification: null,
+    knowledge_version: 5,
+    elapsed_ms: {},
+    scanned_bytes: 0,
+  },
+};
+const translated = {
+  message: 'I used "active vendor" (unapproved), active_flag = true over 180 days.',
+  reason_shown: 'I used "active vendor" (unapproved), active_flag = true over 180 days.',
+  'evidence.0.text': 'An active vendor with an order in the last 6 months.',
+  'evidence.0.about': 'active vendor',
+};
+const show = () =>
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AnswerWordingProject.Provider value="p">
+        <AnswerCard question={question} />
+      </AnswerWordingProject.Provider>
+    </QueryClientProvider>,
+  );
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  await act(() => i18n.changeLanguage('ko'));
+});
+
+test('saved mixed-language prose is really translated without changing results or source quotations', async () => {
+  await i18n.changeLanguage('en');
+  let finish: (r: Response) => void = () => {};
+  const fetch = vi.fn(
+    () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  vi.stubGlobal('fetch', fetch);
+  const { container } = show();
+  expect(screen.getByRole('status')).toHaveTextContent('Translating');
+  expect(container).not.toHaveTextContent('공급업체');
+  await act(async () =>
+    finish(Response.json({ language: 'en', original: answerTexts(question), translated })),
+  );
+  expect(await screen.findByText(translated['evidence.0.text'])).toBeVisible();
+  expect(container).toHaveTextContent(translated.message);
+  expect(container).not.toHaveTextContent('공급업체');
+  expect(container).toHaveTextContent('79');
+  const request = fetch.mock.calls[0] as unknown as [string, RequestInit];
+  expect(request[0]).toBe('/api/projects/p/chat/questions/q/wording');
+  expect(JSON.parse(String(request[1].body))).toEqual({ language: 'en' });
+  const displayed = applyWording(question, translated);
+  expect(displayed.answer?.rows).toBe(question.answer?.rows);
+  expect(displayed.answer?.sql).toBe(question.answer?.sql);
+  expect(displayed.answer?.evidence?.[0].quote).toBe(question.answer?.evidence?.[0].quote);
+  expect(question.answer?.message).toContain('공급업체');
+});
+
+test('translation failure is explicit and retry never resubmits the original question', async () => {
+  await i18n.changeLanguage('en');
+  let failed = true;
+  const fetch = vi.fn(async () =>
+    failed
+      ? Response.json({ detail: 'Unavailable' }, { status: 503 })
+      : Response.json({ language: 'en', original: answerTexts(question), translated }),
+  );
+  vi.stubGlobal('fetch', fetch);
+  show();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Showing the original answer');
+  failed = false;
+  await userEvent.click(screen.getByRole('button', { name: 'Retry translation' }));
+  await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+  expect(await screen.findByText(translated['evidence.0.text'])).toBeVisible();
+  expect(fetch).toHaveBeenCalledTimes(2);
+});

@@ -1,3 +1,5 @@
+import { answerTranslationEnabled } from '../../lib/config';
+import { AnswerWordingProject } from './AnswerWording';
 import { ClipboardCheck } from 'lucide-react';
 import { HeaderPortal } from '../../app/HeaderSlot';
 import { setAnswerTrace } from '../../lib/answer-trace';
@@ -158,189 +160,199 @@ export function ProjectPage() {
     t,
   );
   return (
-    <StewardDock projectId={projectId} canEdit={role !== 'viewer'}>
-      {registrySettings.data?.enabled && (
-        <HeaderPortal>
-          <Button
-            variant="secondary"
-            className="header-review-button"
-            title={reviewText('registry.title')}
-            aria-label={reviewText('registry.title')}
-            onClick={() => setRegistryOpen(true)}
-          >
-            <ClipboardCheck size={16} aria-hidden="true" />
-            <span>{reviewText('registry.title')}</span>
-          </Button>
-        </HeaderPortal>
-      )}
-      <div className="project-canvas">
-        {failed.length > 0 && (
-          <div className="project-load-error">
-            <LoadError
-              error={failed[0].error}
-              compact
-              onRetry={() => failed.forEach((q) => void q.refetch())}
-            />
-          </div>
+    <AnswerWordingProject.Provider value={answerTranslationEnabled() ? projectId : null}>
+      <StewardDock projectId={projectId} canEdit={role !== 'viewer'}>
+        {registrySettings.data?.enabled && (
+          <HeaderPortal>
+            <Button
+              variant="secondary"
+              className="header-review-button"
+              title={reviewText('registry.title')}
+              aria-label={reviewText('registry.title')}
+              onClick={() => setRegistryOpen(true)}
+            >
+              <ClipboardCheck size={16} aria-hidden="true" />
+              <span>{reviewText('registry.title')}</span>
+            </Button>
+          </HeaderPortal>
         )}
-        <div className="glass-workspace" data-arriving={arriving || undefined}>
-          <div className="arrival-part" inert={arriving}>
-            <KnowledgePanel
-              key={projectId}
-              sourceKnowledge={sourcePage}
-              decisions={decisions.data?.items ? decisions.data : undefined}
-              onOpenDecision={(_kind, id) => setDecisionTarget(id)}
-              decisionsLoading={decisions.isPending}
-              loading={
-                panelLoading ||
-                (sourceKnowledge.isPending && sourceKnowledge.fetchStatus === 'fetching')
-              }
-              snapshot={retainedData(knowledge)?.snapshot}
-              changes={changes.data?.changes ?? []}
-              versions={versions.data?.versions ?? []}
-              sources={items}
-              running={activity.running}
-              recent={recent.data?.reached}
-              onOpenKnowledge={openKnowledge}
-              onOpenSources={openSources}
-              passedOn={passedOn.data?.passed_on ?? 0}
-              onOpenPassedOn={() => setPassedOnOpen(true)}
-              onOpenPending={() => setReviewing('pending')}
-              onOpenProposals={() => setReviewing('proposals')}
-              onOpenOverlaps={() => setReviewing('overlaps')}
+        <div className="project-canvas">
+          {failed.length > 0 && (
+            <div className="project-load-error">
+              <LoadError
+                error={failed[0].error}
+                compact
+                onRetry={() => failed.forEach((q) => void q.refetch())}
+              />
+            </div>
+          )}
+          <div className="glass-workspace" data-arriving={arriving || undefined}>
+            <div className="arrival-part" inert={arriving}>
+              <KnowledgePanel
+                key={projectId}
+                sourceKnowledge={sourcePage}
+                decisions={decisions.data?.items ? decisions.data : undefined}
+                onOpenDecision={(_kind, id) => setDecisionTarget(id)}
+                decisionsLoading={decisions.isPending}
+                loading={
+                  panelLoading ||
+                  (sourceKnowledge.isPending && sourceKnowledge.fetchStatus === 'fetching')
+                }
+                snapshot={retainedData(knowledge)?.snapshot}
+                changes={changes.data?.changes ?? []}
+                versions={versions.data?.versions ?? []}
+                sources={items}
+                running={activity.running}
+                recent={recent.data?.reached}
+                onOpenKnowledge={openKnowledge}
+                onOpenSources={openSources}
+                passedOn={passedOn.data?.passed_on ?? 0}
+                onOpenPassedOn={() => setPassedOnOpen(true)}
+                onOpenPending={() => setReviewing('pending')}
+                onOpenProposals={() => setReviewing('proposals')}
+                onOpenOverlaps={() => setReviewing('overlaps')}
+              />
+            </div>
+            <Conversation
+              arriving={arriving}
+              onTrace={setAnswerTrace}
+              projectId={projectId}
+              enabled={(sources.data?.sources.length ?? 0) > 0 || hasDocuments}
+              documentReady={documentsReady || Boolean(sourcePage?.has_usable_knowledge)}
+              hasDocuments={hasDocuments}
+              sourceCount={sources.data?.sources.length ?? 0}
+              sourcesKnown={sources.isSuccess}
+              running={activity.running[0]}
+              canConnect={role !== 'viewer'}
+              onAskReady={(send) => {
+                askHere.current = send;
+              }}
+              onStart={start}
+              canEdit={canImprove}
+              onOpenKnowledge={(trace) => openKnowledge(undefined, undefined, trace)}
             />
           </div>
-          <Conversation
-            arriving={arriving}
-            onTrace={setAnswerTrace}
+
+          <SourcesModal
             projectId={projectId}
-            enabled={(sources.data?.sources.length ?? 0) > 0 || hasDocuments}
-            documentReady={documentsReady || Boolean(sourcePage?.has_usable_knowledge)}
-            hasDocuments={hasDocuments}
-            sourceCount={sources.data?.sources.length ?? 0}
-            sourcesKnown={sources.isSuccess}
+            open={modal !== null}
+            selected={modal?.selected}
+            knowledgeAt={modal?.knowledgeAt}
+            knowledgeVersion={modal?.knowledgeVersion}
+            knowledgeTrace={modal?.knowledgeTrace}
             running={activity.running[0]}
-            canConnect={role !== 'viewer'}
-            onAskReady={(send) => {
-              askHere.current = send;
+            sourceId={modal?.sourceId}
+            origin={modal?.origin ?? {}}
+            items={items}
+            sources={sources.data?.sources}
+            canEdit={role !== 'viewer'}
+            canManage={role === 'owner'}
+            onSelect={(selected) => setModal((current) => current && { ...current, selected })}
+            onOpenSource={(sourceId) => setModal((current) => current && { ...current, sourceId })}
+            onClose={() => setModal(null)}
+            onConnect={() => {
+              setModal(null);
+              setConnecting(true);
             }}
-            onStart={start}
-            canEdit={canImprove}
-            onOpenKnowledge={(trace) => openKnowledge(undefined, undefined, trace)}
+            onAsk={(question) => {
+              setModal(null);
+              askHere.current?.(question);
+            }}
+          />
+          {activity.finished && (
+            <div className="toast" role="status">
+              <span
+                className="toast-dot"
+                data-status={activity.finished.status}
+                aria-hidden="true"
+              />
+              {activity.finished.status === 'succeeded'
+                ? t('page.analysisDone', { version: activity.finished.knowledge_version ?? '' })
+                : t('page.analysisFailed')}
+              <button type="button" onClick={activity.dismiss} aria-label={t('page.dismiss')}>
+                ×
+              </button>
+            </div>
+          )}
+          <PendingReview
+            projectId={projectId}
+            snapshot={knowledge.data?.snapshot}
+            canApply={canImprove}
+            open={reviewing === 'pending'}
+            onClose={() => setReviewing(null)}
+          />
+          {registryOpen && (
+            <Dialog
+              open
+              onClose={() => setRegistryOpen(false)}
+              title={reviewText('registry.title')}
+            >
+              <KnowledgeReviewInbox
+                projectId={projectId}
+                canEdit={
+                  canImprove &&
+                  (registrySettings.data?.manual_review === true ||
+                    registrySettings.data?.mode === 'review')
+                }
+                observe={
+                  registrySettings.data?.mode === 'observe' && !registrySettings.data.manual_review
+                }
+              />
+            </Dialog>
+          )}
+          <OverlapReview
+            projectId={projectId}
+            snapshot={knowledge.data?.snapshot}
+            open={reviewing === 'overlaps'}
+            onClose={() => setReviewing(null)}
+          />
+          <ProposalReview
+            initialDecision={proposalTarget}
+            projectId={projectId}
+            snapshot={knowledge.data?.snapshot}
+            canApply={canImprove}
+            open={reviewing === 'proposals'}
+            onClose={() => setReviewing(null)}
+            onOpenKnowledge={(at) => openKnowledge(at)}
+          />
+          {decisionTarget !== null && (
+            <DecisionInbox
+              snapshot={knowledge.data?.snapshot}
+              key={projectId}
+              projectId={projectId}
+              target={decisionTarget}
+              canEdit={canImprove}
+              onClose={() => setDecisionTarget(null)}
+              onOpen={(kind, id) => {
+                if (kind === 'pending') setReviewing('pending');
+                else if (kind === 'registry') setRegistryOpen(true);
+                else {
+                  setProposalTarget(id);
+                  setReviewing('proposals');
+                }
+              }}
+            />
+          )}
+          <FallthroughDialog
+            projectId={projectId}
+            open={passedOnOpen}
+            onClose={() => setPassedOnOpen(false)}
+          />
+          <UploadDialog
+            projectId={projectId}
+            open={uploading}
+            onClose={() => setUploading(false)}
+            onSaved={openSource}
+          />
+          <ConnectDatabaseDialog
+            projectId={projectId}
+            open={connecting}
+            onClose={() => setConnecting(false)}
+            onSaved={openSource}
+            onChooseCsv={() => setUploading(true)}
           />
         </div>
-
-        <SourcesModal
-          projectId={projectId}
-          open={modal !== null}
-          selected={modal?.selected}
-          knowledgeAt={modal?.knowledgeAt}
-          knowledgeVersion={modal?.knowledgeVersion}
-          knowledgeTrace={modal?.knowledgeTrace}
-          running={activity.running[0]}
-          sourceId={modal?.sourceId}
-          origin={modal?.origin ?? {}}
-          items={items}
-          sources={sources.data?.sources}
-          canEdit={role !== 'viewer'}
-          canManage={role === 'owner'}
-          onSelect={(selected) => setModal((current) => current && { ...current, selected })}
-          onOpenSource={(sourceId) => setModal((current) => current && { ...current, sourceId })}
-          onClose={() => setModal(null)}
-          onConnect={() => {
-            setModal(null);
-            setConnecting(true);
-          }}
-          onAsk={(question) => {
-            setModal(null);
-            askHere.current?.(question);
-          }}
-        />
-        {activity.finished && (
-          <div className="toast" role="status">
-            <span className="toast-dot" data-status={activity.finished.status} aria-hidden="true" />
-            {activity.finished.status === 'succeeded'
-              ? t('page.analysisDone', { version: activity.finished.knowledge_version ?? '' })
-              : t('page.analysisFailed')}
-            <button type="button" onClick={activity.dismiss} aria-label={t('page.dismiss')}>
-              ×
-            </button>
-          </div>
-        )}
-        <PendingReview
-          projectId={projectId}
-          snapshot={knowledge.data?.snapshot}
-          canApply={canImprove}
-          open={reviewing === 'pending'}
-          onClose={() => setReviewing(null)}
-        />
-        {registryOpen && (
-          <Dialog open onClose={() => setRegistryOpen(false)} title={reviewText('registry.title')}>
-            <KnowledgeReviewInbox
-              projectId={projectId}
-              canEdit={
-                canImprove &&
-                (registrySettings.data?.manual_review === true ||
-                  registrySettings.data?.mode === 'review')
-              }
-              observe={
-                registrySettings.data?.mode === 'observe' && !registrySettings.data.manual_review
-              }
-            />
-          </Dialog>
-        )}
-        <OverlapReview
-          projectId={projectId}
-          snapshot={knowledge.data?.snapshot}
-          open={reviewing === 'overlaps'}
-          onClose={() => setReviewing(null)}
-        />
-        <ProposalReview
-          initialDecision={proposalTarget}
-          projectId={projectId}
-          snapshot={knowledge.data?.snapshot}
-          canApply={canImprove}
-          open={reviewing === 'proposals'}
-          onClose={() => setReviewing(null)}
-          onOpenKnowledge={(at) => openKnowledge(at)}
-        />
-        {decisionTarget !== null && (
-          <DecisionInbox
-            snapshot={knowledge.data?.snapshot}
-            key={projectId}
-            projectId={projectId}
-            target={decisionTarget}
-            canEdit={canImprove}
-            onClose={() => setDecisionTarget(null)}
-            onOpen={(kind, id) => {
-              if (kind === 'pending') setReviewing('pending');
-              else if (kind === 'registry') setRegistryOpen(true);
-              else {
-                setProposalTarget(id);
-                setReviewing('proposals');
-              }
-            }}
-          />
-        )}
-        <FallthroughDialog
-          projectId={projectId}
-          open={passedOnOpen}
-          onClose={() => setPassedOnOpen(false)}
-        />
-        <UploadDialog
-          projectId={projectId}
-          open={uploading}
-          onClose={() => setUploading(false)}
-          onSaved={openSource}
-        />
-        <ConnectDatabaseDialog
-          projectId={projectId}
-          open={connecting}
-          onClose={() => setConnecting(false)}
-          onSaved={openSource}
-          onChooseCsv={() => setUploading(true)}
-        />
-      </div>
-    </StewardDock>
+      </StewardDock>
+    </AnswerWordingProject.Provider>
   );
 }

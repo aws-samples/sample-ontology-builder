@@ -72,6 +72,7 @@ new AppStack(app, 'Knoria-App', {
   documentLanes: documentLanes(process.env.KNORIA_DOCUMENT_LANES),
   answerStream: answerStream(process.env.KNORIA_ANSWER_STREAM),
   agentChat: agentChat(process.env.KNORIA_AGENT_CHAT),
+  answerTranslation: process.env.KNORIA_ANSWER_TRANSLATION === '1',
   fileUploads: fileUploads(process.env.KNORIA_FILE_UPLOADS),
   sourceContext: sourceContext(process.env.KNORIA_SOURCE_CONTEXT),
   realtime: realtime(process.env.KNORIA_REALTIME),

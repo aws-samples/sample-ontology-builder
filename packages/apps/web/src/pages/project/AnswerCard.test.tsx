@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { answerColumns } from '../../lib/answer-columns';
 import { answerTrend } from '../../lib/answer-trend';
@@ -770,4 +770,65 @@ test('an answer withheld from its reader is the question and why, in the reader 
   rerender(<AnswerCard question={{ ...withheld, withheld: 'access.unknown_later' }} />);
   expect(screen.getByText('この回答は現在表示できません。')).toBeInTheDocument();
   await i18n.changeLanguage('ko');
+});
+
+test('a saved agent failure and its retry action switch languages without changing the question', async () => {
+  const prompt = 'How many active vendors do we have?';
+  const stopped = question({
+    question: prompt,
+    status: 'failed',
+    answer: null,
+    error: '에이전트 실행을 완료하지 못했습니다.',
+  });
+  const asked: string[] = [];
+  await i18n.changeLanguage('ja');
+  try {
+    render(<AnswerCard question={stopped} onAsk={(text) => asked.push(text)} />);
+    expect(
+      screen.getByText('回答を作成できませんでした。エージェントの実行を完了できませんでした。'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/에이전트 실행/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'もう一度質問する' })).toBeInTheDocument();
+    await act(() => i18n.changeLanguage('en'));
+    expect(screen.getByText(/The agent could not complete its run/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('project:answer.askAgain') }));
+    expect(asked).toEqual([prompt]);
+    await act(() => i18n.changeLanguage('ko'));
+    expect(screen.getByText(/에이전트 실행을 완료하지 못했습니다/)).toBeInTheDocument();
+    expect(stopped.error).toBe('에이전트 실행을 완료하지 못했습니다.');
+  } finally {
+    await act(() => i18n.changeLanguage('ko'));
+  }
+});
+
+test('an explanation with no source quote remains visible instead of leaving empty evidence', async () => {
+  await i18n.changeLanguage('en');
+  try {
+    render(
+      <AnswerCard
+        question={question({
+          answer: {
+            ...answer,
+            evidence: [
+              {
+                document_id: 'd',
+                document: 'policy.pdf',
+                kind: 'rule',
+                text: '구매 금액은 세금을 제외합니다.',
+                quote: '',
+                segment: 0,
+                about: '',
+              },
+            ],
+          },
+        })}
+      />,
+    );
+    const region = screen.getByRole('region', { name: 'From the documents' });
+    expect(within(region).getByText('Analysis explanation · Korean')).toBeVisible();
+    expect(within(region).getByText('구매 금액은 세금을 제외합니다.')).toBeVisible();
+    expect(region.querySelector('blockquote')).toBeNull();
+  } finally {
+    await act(() => i18n.changeLanguage('ko'));
+  }
 });

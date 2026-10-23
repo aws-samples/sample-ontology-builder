@@ -171,3 +171,39 @@ def test_greeting_uses_ui_language_instead_of_input_language(client, as_user, pr
     assert response.status_code == 202
     assert response.json()["answer"]["message"].startswith("こんにちは")
     assert not model.calls
+
+
+def test_answer_wording_reads_authorized_prose_without_asking_or_changing_answer(
+    app, client, as_user, project, source_queries
+):
+    from application.questions.answer_wording import AnswerWording, answer_texts
+
+    root = f"/projects/{project}/chat"
+    question = client.post(
+        root + "/questions", json={"question": "결제 건수"}, headers=as_user("alice")
+    ).json()
+    calls = []
+
+    def translate(q, language):
+        calls.append((q.id, language))
+        original = answer_texts(q)
+        return AnswerWording(language=language, original=original, translated=original)
+
+    app.state.answer_translation_enabled = True
+    app.state.answer_translator = translate
+    sql = list(source_queries.sql)
+    url = root + f"/questions/{question['id']}/wording"
+    assert client.post(url, json={"language": "en"}, headers=as_user("stranger")).status_code in {
+        403,
+        404,
+    }
+    assert calls == []
+    assert client.post(url, json={"language": "zz"}, headers=as_user("alice")).status_code == 422
+    result = client.post(url, json={"language": "en"}, headers=as_user("alice"))
+    assert result.status_code == 200, result.text
+    assert calls == [(question["id"], "en")]
+    assert source_queries.sql == sql
+    assert (
+        client.get(root + f"/questions/{question['id']}", headers=as_user("alice")).json()
+        == question
+    )

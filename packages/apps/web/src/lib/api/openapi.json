@@ -4337,6 +4337,67 @@
     }
    }
   },
+  "/projects/{project_id}/chat/questions/{question_id}/wording": {
+   "post": {
+    "tags": [
+     "chat"
+    ],
+    "summary": "Wording",
+    "operationId": "wording_projects__project_id__chat_questions__question_id__wording_post",
+    "parameters": [
+     {
+      "name": "question_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Question Id"
+      }
+     },
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WordingRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AnswerWording"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/chat/turns/{turn_id}": {
    "get": {
     "tags": [
@@ -12773,6 +12834,34 @@
      "knowledge_version"
     ],
     "title": "Answer"
+   },
+   "AnswerWording": {
+    "properties": {
+     "language": {
+      "$ref": "#/components/schemas/ResponseLanguage"
+     },
+     "original": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Original"
+     },
+     "translated": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Translated"
+     }
+    },
+    "type": "object",
+    "required": [
+     "language",
+     "original",
+     "translated"
+    ],
+    "title": "AnswerWording"
    },
    "AnsweredScope": {
     "properties": {
@@ -32866,6 +32955,18 @@
     ],
     "title": "Window",
     "description": "A period relative to each row: its own date within days of another date (a\npurchase within 90 days of its player's signup, sessions in the 7 days before its\ngame's latest patch).\n\nThe other date is a column the row joins to, or one picked from another table's rows\nof the same subject (the latest patch of the session's game, a player's first\npurchase)."
+   },
+   "WordingRequest": {
+    "properties": {
+     "language": {
+      "$ref": "#/components/schemas/ResponseLanguage"
+     }
+    },
+    "type": "object",
+    "required": [
+     "language"
+    ],
+    "title": "WordingRequest"
    },
    "application__questions__question_store__Question": {
     "properties": {

@@ -1,5 +1,13 @@
 export default {
   answer: {
+    translating: '답변 설명을 번역하고 있습니다.',
+    translationFailed: '설명을 번역하지 못해 원래 답변을 표시합니다.',
+    translationRetry: '번역 다시 시도',
+
+    analysisExplanation: '분석 설명',
+    analysisExplanationIn: '분석 설명 · {{language}}',
+    documentQuote: '문서 인용문',
+
     progressTitle: '답변을 준비하고 있습니다',
     table: '결과 표',
     notes: '해석 노트 {{count}}',

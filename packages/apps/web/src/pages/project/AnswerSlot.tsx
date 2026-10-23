@@ -46,6 +46,7 @@ export const AnswerSlot = memo(function AnswerSlot({
   turn,
   connection,
   embedded = false,
+  onContentReady,
 }: {
   question: Question;
   picked: boolean;
@@ -58,6 +59,7 @@ export const AnswerSlot = memo(function AnswerSlot({
   turn?: AgentTurn;
   connection?: AgentConnection;
   embedded?: boolean;
+  onContentReady?: (ready: boolean) => void;
 }) {
   const answered = question.status === 'answered' && Boolean(question.answer);
   return (
@@ -73,6 +75,7 @@ export const AnswerSlot = memo(function AnswerSlot({
     >
       <AnswerCard
         question={question}
+        onContentReady={onContentReady}
         embedded={embedded}
         draft={turn?.withheld ? '' : turn?.draft}
         progress={

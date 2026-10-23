@@ -1,1 +1,5 @@
-{ "auth": "dev", "realtime": true }
+{
+  "auth": "dev",
+  "realtime": true,
+  "answerTranslation": true
+}

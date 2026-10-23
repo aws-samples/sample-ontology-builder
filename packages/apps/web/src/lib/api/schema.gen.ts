@@ -1345,6 +1345,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/chat/questions/{question_id}/wording": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Wording */
+        post: operations["wording_projects__project_id__chat_questions__question_id__wording_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/chat/turns/{turn_id}": {
         parameters: {
             query?: never;
@@ -3651,6 +3668,18 @@ export interface components {
              */
             evidence: components["schemas"]["DocumentEvidence"][];
             read?: components["schemas"]["Read"] | null;
+        };
+        /** AnswerWording */
+        AnswerWording: {
+            language: components["schemas"]["ResponseLanguage"];
+            /** Original */
+            original: {
+                [key: string]: string;
+            };
+            /** Translated */
+            translated: {
+                [key: string]: string;
+            };
         };
         /**
          * AnsweredScope
@@ -12694,6 +12723,10 @@ export interface components {
              */
             end_days: number;
         };
+        /** WordingRequest */
+        WordingRequest: {
+            language: components["schemas"]["ResponseLanguage"];
+        };
         /** Question */
         application__questions__question_store__Question: {
             response_language?: components["schemas"]["ResponseLanguage"] | null;
@@ -15513,6 +15546,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["application__questions__question_store__Question"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    wording_projects__project_id__chat_questions__question_id__wording_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                question_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WordingRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnswerWording"];
                 };
             };
             /** @description Validation Error */
