@@ -91,3 +91,104 @@ test('paging does not remove an in-progress reason and a successful save survive
   await waitFor(() => expect(screen.getByRole('article')).toHaveTextContent('팀에서 보류 중'));
   expect(screen.getByRole('article')).toHaveTextContent('Await the owner');
 });
+
+test('decision guidance follows the display language while original evidence and review IDs are preserved', async () => {
+  const { default: i18n } = await import('../../i18n');
+  const { initialKnowledge } = await import('../../lib/knowledge');
+  const form = (label: string) => ({
+    label,
+    description: '',
+    synonyms: [],
+    origin: 'generated' as const,
+    basis: '',
+    needs_review: false,
+  });
+  const snapshot = initialKnowledge('p');
+  snapshot.metrics = [
+    {
+      id: 'm1',
+      name: 'active_vendor_count',
+      label: '활성 공급업체 수',
+      description: '',
+      synonyms: [],
+      table: 'vendors',
+      aggregation: 'count',
+      target_column: null,
+      filters: [],
+      time_column: null,
+      unknowns: [],
+      status: 'valid',
+      problems: [],
+      proposed: null,
+      i18n: { en: form('Active Vendor Count'), ja: form('有効な仕入先数') },
+    },
+  ];
+  const definition = {
+    ...decision('definition-case'),
+    kind: 'registry',
+    title: "'활성 공급사'을(를) 어떤 정의로 볼까요?",
+    reason: '문서의 정의와 프로젝트에서 사용 중인 정의가 다릅니다. 원문 근거.',
+    members: ['document:doc1'],
+    definitions: {
+      word: '활성 공급사',
+      documents: [
+        {
+          document_id: 'doc1',
+          document_name: 'vendor-policy.pdf',
+          meaning: '최근 6개월 내 구매한 활성 공급사',
+        },
+      ],
+      data: [{ metric: 'm1', label: '활성 공급업체 수', conditions: '활성 여부 = true' }],
+    },
+  };
+  const pair = {
+    ...decision('definition_pair:m1|m2'),
+    title: '같은 지표의 다른 계산',
+    reason: '같은 기준에서 비교한 두 계산 결과가 다릅니다.',
+    members: ['m1', 'm2'],
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ items: [definition, pair], total: 2, next: null })),
+  );
+  const open = vi.fn();
+  await i18n.changeLanguage('en');
+  try {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <DecisionInbox projectId="p" snapshot={snapshot} onClose={() => {}} onOpen={open} />
+      </QueryClientProvider>,
+    );
+    const heading = await screen.findByRole('heading', {
+      name: 'Which definition should apply to Active Vendor Count?',
+    });
+    expect(heading).toBeVisible();
+    expect(screen.getByText(/The document defines this differently/)).toBeVisible();
+    const quote = screen.getByText('최근 6개월 내 구매한 활성 공급사');
+    expect(quote).not.toBeVisible();
+    await userEvent.click(
+      screen.getByText('Document definition · original text · vendor-policy.pdf'),
+    );
+    expect(quote).toBeVisible();
+    await act(() => i18n.changeLanguage('ja'));
+    expect(
+      screen.getByRole('heading', { name: '有効な仕入先数にはどの定義を適用しますか？' }),
+    ).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: '変更内容と影響を確認' }));
+    expect(open).toHaveBeenCalledWith('registry', 'definition-case');
+    await act(() => i18n.changeLanguage('en'));
+    await userEvent.click(
+      screen.getByRole('button', { name: /Different calculations of the same metric/ }),
+    );
+    expect(
+      screen.getByRole('heading', {
+        name: 'Different calculations of the same metric · Active Vendor Count',
+      }),
+    ).toBeVisible();
+    expect(screen.getByText(/The two calculations produced different results/)).toBeVisible();
+    expect(pair.title).toBe('같은 지표의 다른 계산');
+    expect(definition.reason).toContain('원문 근거');
+  } finally {
+    await act(() => i18n.changeLanguage('ko'));
+  }
+});

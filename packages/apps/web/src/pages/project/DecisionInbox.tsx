@@ -7,24 +7,15 @@ import { Button } from '../../components/Button';
 import { LoadError } from '../../components/LoadError';
 import { DocumentLoading } from '../documents/DocumentLoading';
 import { ApiError, request } from '../../lib/api';
-import { knowledgeApi, type Change } from '../../lib/knowledge';
+import {
+  knowledgeApi,
+  describeMetric,
+  shownLabel,
+  type KnowledgeSnapshot,
+} from '../../lib/knowledge';
 import './decision-inbox.css';
 
-type Decision = {
-  id: string;
-  title: string;
-  reason: string;
-  members: string[];
-  kind: string;
-  impact: 'measured' | 'unknown';
-  basis: string;
-  state: 'open' | 'deferred';
-  state_revision: number;
-  assignee: string;
-  defer_reason?: string;
-  aliases?: string[];
-  changes?: Change[];
-};
+import { decisionDisplay, type Decision } from '../../lib/decision-display';
 
 export function DecisionInbox({
   projectId,
@@ -32,12 +23,14 @@ export function DecisionInbox({
   onOpen,
   target = '',
   canEdit = true,
+  snapshot,
 }: {
   projectId: string;
   onClose: () => void;
   onOpen: (kind: string, id: string) => void;
   target?: string;
   canEdit?: boolean;
+  snapshot?: KnowledgeSnapshot;
 }) {
   const { t } = useTranslation('review');
   const client = useQueryClient();
@@ -111,6 +104,7 @@ export function DecisionInbox({
       onOpen('pending', '');
     },
   });
+  const display = current ? decisionDisplay(current, snapshot) : null;
   return (
     <Dialog open title={t('worklist.title')} onClose={onClose} className="decision-inbox-dialog">
       <div className="decision-inbox">
@@ -149,7 +143,7 @@ export function DecisionInbox({
                         save.reset();
                       }}
                     >
-                      <strong>{decision.title}</strong>
+                      <strong>{decisionDisplay(decision, snapshot).title}</strong>
                       <small>
                         {t(`worklist.${decision.state}`)}
                         {decision.assignee ? ` · ${decision.assignee}` : ''}
@@ -160,17 +154,54 @@ export function DecisionInbox({
                 ))}
               </ul>
             </nav>
-            {current && (
+            {current && display && (
               <article className="decision-inbox-detail" aria-label={t('worklist.selected')}>
-                <h3>{current.title}</h3>
-                <p>{current.reason}</p>
+                <h3>{display.title}</h3>
+                <p>{display.reason}</p>
+                {current.definitions && (
+                  <div className="decision-definition-evidence">
+                    {display.metrics.length > 0 && (
+                      <section>
+                        <h4>{t('decisionText.currentDefinition')}</h4>
+                        {display.metrics.map((metric) => (
+                          <div key={metric.id}>
+                            <strong>{shownLabel(metric, metric.name)}</strong>
+                            <p>
+                              {describeMetric(
+                                metric,
+                                snapshot?.tables.find((table) => table.id === metric.table),
+                                snapshot?.metrics,
+                              )}
+                            </p>
+                          </div>
+                        ))}
+                      </section>
+                    )}
+                    {current.definitions.documents.map((document) => (
+                      <details key={document.document_id}>
+                        <summary>
+                          {t('decisionText.documentOriginal')} ·{' '}
+                          {document.document_name || document.document_id}
+                        </summary>
+                        <p>{document.meaning}</p>
+                      </details>
+                    ))}
+                  </div>
+                )}
+                {(display.title !== current.title || display.reason !== current.reason) && (
+                  <details className="decision-original">
+                    <summary>{t('decisionText.originalEvidence')}</summary>
+                    <strong>{current.title}</strong>
+                    <p>{current.reason}</p>
+                  </details>
+                )}
                 <p>{t(current.impact === 'unknown' ? 'worklist.unknown' : 'worklist.measured')}</p>
                 {!!current.members.length && (
                   <details>
                     <summary>{t('worklist.scope', { count: current.members.length })}</summary>
                     <ul>
                       {current.members.map((member) => (
-                        <li key={member}>{member}</li>
+                        <li key={member}>{display.memberLabel(member)}</li>
                       ))}
                     </ul>
                   </details>

@@ -2,6 +2,33 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/review';
 
 export default {
+  decisionText: {
+    definitionTitle: 'Which definition should apply to {{name}}?',
+    definitionGeneric: 'Which definition should apply?',
+    definitionReason:
+      'The document defines this differently from the current project definition. Until a decision is made, questions using this term will ask which definition to use.',
+    calculationTitle: '{{name}}: calculation criteria',
+    calculationReason: 'The current metric and the proposed calculation use different definitions.',
+    pairTitle: 'Different calculations of the same metric',
+    pairReason: 'The two calculations produced different results when compared on the same basis.',
+    exclusionTitle: '{{name}}: values to exclude',
+    exclusionReason:
+      'Observing a value does not mean its rows should be excluded. Excluding them changes what is counted.',
+    scopeTitle: '{{name}}: scope of exclusion',
+    scopeReason:
+      'The calculation depends on whether only these rows or data for related entities are excluded.',
+    valueTitle: 'Review the current value-handling rule',
+    valueReason: 'The evidence for the current policy conflicts with the source description.',
+    identityTitle: '{{name}}: alternative identifier',
+    identityReason: 'Using another column to identify entities may change the distinct count.',
+    pendingReason: 'These changes are prepared for inclusion in the project knowledge.',
+    currentDefinition: 'Current project definition',
+    originalEvidence: 'View original decision and evidence',
+    documentOriginal: 'Document definition · original text',
+    originalWord: 'Term in the document · original text',
+    metric: 'Metric',
+    column: 'Column',
+  },
   worklist: {
     list: 'Decision list',
     selected: 'Selected decision',
