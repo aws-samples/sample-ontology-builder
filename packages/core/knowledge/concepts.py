@@ -35,6 +35,7 @@ from core.knowledge.model import (
     TableKnowledge,
 )
 from core.knowledge.reference_reviews import ReferenceCase, ReferenceChoice
+from core.sources.json_files import ROW_ID, SYSTEM
 
 # A claim longer than this is a list of separate identifiers, not a composite key.
 MAX_KEY_COLUMNS = 4
@@ -85,6 +86,11 @@ def uniqueness_candidates(snapshot: KnowledgeSnapshot) -> list[tuple[str, list[s
 def _identity_columns(table: TableKnowledge, columns: list[str]) -> list[str] | None:
     key = natural_key(table)
     if key and set(key) <= set(columns):
+        return key
+    # A claim of the importer's row key alone, on a table keyed by a business key
+    # (verify._business_key): the rows are the same instances, named as the key names
+    # them, not by a number the import gave each record.
+    if key and set(columns) <= {ROW_ID} and not set(key) & SYSTEM:
         return key
     if any(set(u) == set(columns) for u in table.unique_sets):
         return columns
