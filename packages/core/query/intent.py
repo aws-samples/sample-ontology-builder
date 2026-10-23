@@ -233,7 +233,8 @@ Rules:
 - Words saying who is asking or as whom ("(관리자 계정으로)", "관리자 계정 기준", "as an
   admin", "管理者として": the asker's account, role or view) are not words of the data:
   they set no condition on the rows, are not a term to define and are never asked
-  back. Read the question without them. What the asker may see is the session's, not
+  back. Write them, as the question says them, in `asked_as`; read the question without
+  them. What the asker may see is the session's, not
   the question's: such words neither widen nor narrow it. A question about such
   accounts ("관리자 계정 수", admins by country) is about the data, read as any other.
 - A word the catalog does hold, whose value the question leaves open and where the

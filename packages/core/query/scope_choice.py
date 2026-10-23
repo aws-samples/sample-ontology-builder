@@ -1,0 +1,160 @@
+"""Whose rows a question asked as someone means, when a default filter would decide it.
+
+A person's default filter (query/default_filter.py) holds a question naming no customer
+to the asker's own ("우리 회사"). A question saying who asks or as whom ("(관리자 계정으로)":
+the spec's `asked_as`, the question's own words the intent wrote down) states a view the
+default may not be: an administrator sees every customer, or only theirs. That is the
+person's to say, never read silently either way (user ruling 2026-10-23: "관리자여도
+물어봐야지"): asked back, the default's reading against every customer's, each with its
+figure where the answer is one figure (the same spec, compiled and run as the answer is).
+Two readings giving one figure decide nothing and are not asked.
+
+The pick is the conversation's: answering makes the asked words a term of the
+conversation (query/terms.term_from_option), whose meaning is one of the two this module
+writes, so a later question asked as the same view reads as picked, asked no more. A
+question naming its customer, or all of them, lifts the default before (no ask then);
+one saying nothing of who asks keeps the default, as before.
+"""
+
+from collections.abc import Callable
+from typing import Literal
+
+from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
+from core.knowledge.semantics import _norm
+from core.query.default_filter import _kinds, placed_refs, with_default_filters
+from core.query.notes import Note, note
+from core.query.spec import Clarification, Option, QuerySpec
+
+Reading = Literal["ours", "all"]
+
+
+def _said(asked_as: str, words: list[str]) -> bool:
+    """Whether the asked-as words are the person's own (in the question or their words)."""
+    wanted = _norm(asked_as.strip("()[] "))
+    return bool(wanted) and any(wanted in _norm(w) for w in words if w)
+
+
+def _meanings(asked_as: str, term: TermKnowledge, kind: str) -> dict[Reading, str]:
+    values = ", ".join(sorted({v for r in term.refers for v in r.values}))
+    return {
+        "ours": f"'{asked_as}'은(는) 기본 필터 '{term.term}'({values}) 기준",
+        "all": (
+            f"'{asked_as}'은(는) 전체 {kind} 기준: 기본 필터 '{term.term}'만 걸지 않고 "
+            "다른 기본 조건은 그대로"
+        ),
+    }
+
+
+def _defaults(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[tuple[TermKnowledge, str]]:
+    """Each default term the spec was counted with that scopes whose rows they are: one
+    holding an identifier column (role identifier, or a column bound to a concept) to the
+    asker's own, with the word of its column's kind. A default of another kind (a state
+    the person reads by default) is no asker's scope: kept whatever is picked here."""
+    bound = {(b.table, c) for k in snapshot.concepts for b in k.bindings for c in b.columns}
+    found: dict[str, tuple[TermKnowledge, str]] = {}
+    for term, ref in placed_refs(snapshot, spec):
+        column = next(
+            (c for c in snapshot.table(ref.table or "").columns if c.name == ref.column), None
+        )
+        if column is None or not (column.role == "identifier" or (ref.table, ref.column) in bound):
+            continue
+        kinds = _kinds(snapshot, ref)
+        found.setdefault(term.term, (term, kinds[0] if kinds else ""))
+    return list(found.values())
+
+
+def every_reading(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, undefaulted: QuerySpec, question: str
+) -> QuerySpec:
+    """`spec` read over every one of its scoping defaults' kind: the spec before the
+    defaults, given every other default again (only the asker's scope lifted)."""
+    lifted = {term.term for term, _ in _defaults(snapshot, spec)}
+    others = snapshot.model_copy(
+        update={"terms": [t for t in snapshot.terms if t.term not in lifted]}
+    )
+    return with_default_filters(others, undefaulted, question)
+
+
+def picked(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Reading | None:
+    """The reading the conversation picked for the spec's asked-as words: a term of the
+    conversation of those words, meaning one of this module's readings; None: not picked."""
+    asked = spec.asked_as.strip()
+    if not asked:
+        return None
+    defaults = _defaults(snapshot, spec)
+    for t in snapshot.terms:
+        if not t.source.startswith("conversation:"):
+            continue
+        if _norm(t.term) not in {_norm(asked), _norm(asked.strip("()[] "))}:
+            continue
+        for term, kind in defaults:
+            for reading, meaning in _meanings(t.term, term, kind).items():
+                if t.meaning.strip() == meaning:
+                    return reading
+    return None
+
+
+def scope_choice(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    undefaulted: QuerySpec,
+    words: list[str],
+    rows: Callable[[QuerySpec], list[list[str | None]] | None] | None = None,
+    question: str = "",
+) -> Clarification | None:
+    """The question back for a spec counted with a default filter whose question says who
+    asks (`asked_as`, the person's own words: `words`): the default's reading or every
+    one of its kind, each with its figure where the answer is one figure (`rows`); None
+    when not asked: no such words, no default applied, picked before, or one figure."""
+    asked = spec.asked_as.strip()
+    if not asked or not spec.defaulted or not _said(asked, words):
+        return None
+    if picked(snapshot, spec) is not None:
+        return None
+    defaults = _defaults(snapshot, spec)
+    if not defaults:
+        return None
+    figures: dict[Reading, str] = {}
+    if rows is not None and not spec.dimensions and len(spec.measures) == 1:
+        every = every_reading(snapshot, spec, undefaulted, question)
+        for reading, read in (("ours", spec), ("all", every)):
+            found = rows(read)
+            if found and len(found) == 1 and found[0] and found[0][-1] is not None:
+                figures[reading] = str(found[0][-1])
+        if len(figures) == 2 and figures["ours"] == figures["all"]:
+            return None  # one figure either way: nothing to choose
+    term, kind = defaults[0]
+    meanings = _meanings(asked, term, kind)
+    values = ", ".join(sorted({v for r in term.refers for v in r.values}))
+    labels: dict[Reading, str] = {
+        "ours": f"{term.term}({values}) 기준",
+        "all": f"전체 {kind} 기준".replace("  ", " "),
+    }
+    options = [
+        Option(
+            label=labels[reading],
+            description=(f"{labels[reading]}: {figures[reading]}" if reading in figures else ""),
+            meaning=meanings[reading],
+        )
+        for reading in ("ours", "all")
+    ]
+    return Clarification(
+        kind="choice",
+        term=asked,
+        question=f"'{asked}' 기준으로 볼 범위를 골라 주세요. "
+        + ", ".join(o.label for o in options),
+        options=options,
+    )
+
+
+def picked_all_notes(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Note]:
+    """What an answer counted over every customer, as the conversation picked, says."""
+    return [
+        note(
+            "scope.default_filter_picked_all",
+            term=term.term,
+            asked_as=spec.asked_as.strip(),
+            values=", ".join(sorted({v for r in term.refers for v in r.values})),
+        )
+        for term, _ in _defaults(snapshot, spec)
+    ]
