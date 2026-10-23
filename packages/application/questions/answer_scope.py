@@ -438,7 +438,6 @@ COMPUTED_NOTES = frozenset(
         "period.range",
         "period.relative",
         "period.data_year",  # the year a period said without one was read in
-        "period.data_year_others",
         "period.unstated",  # names nothing
         "period.covered_until",
         "period.read_back",

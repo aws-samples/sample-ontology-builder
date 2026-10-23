@@ -70,7 +70,13 @@ from core.query.plan.resolve_tables import DATA_UNMET, dead_joins, scope_orphans
 from core.query.plan_only import plan_only
 from core.query.read import Read, answer_read
 from core.query.refusals import KO
-from core.query.relative_days import as_written, days_not_stated, month_last_weeks, resolved
+from core.query.relative_days import (
+    PeriodAsked,
+    as_written,
+    days_not_stated,
+    month_last_weeks,
+    resolved,
+)
 from core.query.retry_policy import SelectionMismatch, semantic_failure
 from core.query.review import (
     REFUSED_KINDS,
@@ -612,7 +618,11 @@ def _spec_path(
             failed, why = (spec, _RELATIVE_DAYS), "relative_days"
             continue
         try:
-            spec, period_said = resolved(snapshot, spec, today, question)
+            spec, period_said = resolved(snapshot, spec, today, question, chosen)
+        except PeriodAsked as asked:
+            # Which year of the data a period said without one means (relative_days).
+            result.spec = spec
+            return _asked_back(result, snapshot, asked.asking)
         except ResolveError as error:
             failed, why = (spec, str(error)), "relative_days"
             continue

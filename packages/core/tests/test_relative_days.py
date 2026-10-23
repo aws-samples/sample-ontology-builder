@@ -956,12 +956,26 @@ def test_a_month_said_without_a_year_is_read_in_the_year_the_data_holds():
     assert read.period.start == read.period.end == D(2013, 7, 4)
 
 
-def test_several_years_read_the_latest_and_say_the_others():
+def test_several_years_ask_which_and_a_pick_is_read():
+    """The user's ruling of 2026-10-28: a concrete either-or ask on a real ambiguity is
+    good. Several years of July: asked, latest first; the year picked is read."""
+    from core.query.relative_days import YEAR_PICKED, PeriodAsked, picked_year
+
     july = RelativePeriod(relative="named", month=7)
-    read, said = resolved(_held("2011-03-01", "2013-12-31"), by_country(period_relative=july),
-                          D(2026, 10, 28), "7월 매출")  # fmt: skip
-    assert read.period.start == D(2013, 7, 1)
-    assert said[0].code == "period.data_year_others" and "2012, 2011" in said[0].text
+    spec = by_country(period_relative=july)
+    held = _held("2011-03-01", "2013-12-31")
+    with pytest.raises(PeriodAsked) as asked:
+        resolved(held, spec, D(2026, 10, 28), "7월 매출")
+    asking = asked.value.asking
+    assert asking.kind == "choice" and asking.term == "7월"
+    assert [o.label for o in asking.options] == ["2013년 7월", "2012년 7월", "2011년 7월"]
+    assert [picked_year(o) for o in asking.options] == [2013, 2012, 2011]
+    read, said = resolved(held, spec, D(2026, 10, 28), "7월 매출", [f"{YEAR_PICKED}2012"])
+    assert (read.period.start, read.period.end) == (D(2012, 7, 1), D(2012, 7, 31))
+    assert said[0].code == "period.data_year" and "2012년" in said[0].text
+    # A pick of a year the data does not hold is no pick: asked again.
+    with pytest.raises(PeriodAsked):
+        resolved(held, spec, D(2026, 10, 28), "7월 매출", [f"{YEAR_PICKED}2009"])
 
 
 def test_the_calendar_s_year_stands_when_the_data_reaches_it_or_holds_no_such_days():
@@ -1012,3 +1026,24 @@ def test_a_reason_s_dates_are_no_length():
         read, _ = resolved(SNAPSHOT, spec.model_copy(update={"reason": kept}), D(2026, 7, 29),
                            "최근 실패 업로드")  # fmt: skip
         assert read.reason == kept, kept
+
+
+def test_the_answer_asks_the_year_and_reads_the_one_picked():
+    held = _held("2012-01-01", "2013-12-31")
+    july = by_country(period_relative=RelativePeriod(relative="named", month=7))
+    model = FakeModel(july.model_dump(mode="json"))
+    asked = answer("7월 국가별 매출", held, client=model, model_id="m",
+                   run_sql=lambda *a: result_rows(), today=D(2026, 10, 28))  # fmt: skip
+    assert asked.status == "needs_clarification"
+    assert [o.label for o in asked.clarification.options] == ["2013년 7월", "2012년 7월"]
+    ran: list[str] = []
+
+    def run(*args):
+        ran.append(args[1])
+        return result_rows()
+
+    picked = answer("7월 국가별 매출", held, client=FakeModel(july.model_dump(mode="json")),
+                    model_id="m", run_sql=run, today=D(2026, 10, 28),
+                    chosen=["year:2012"])  # fmt: skip
+    assert picked.status != "needs_clarification" and ran
+    assert "2012-07-01" in ran[0] or "20120701" in ran[0]

@@ -16,6 +16,7 @@ not answer it (period.unstated): its days would be the model's.
 """
 
 import re
+from collections.abc import Sequence
 from datetime import date, datetime
 
 from core.knowledge.days import newest_day
@@ -24,7 +25,15 @@ from core.knowledge.sql import coverage
 from core.query.notes import Note, note
 from core.query.plan.errors import ResolveError
 from core.query.plan.periods import check_quote, clock_from, relative_days, states_year
-from core.query.spec import Condition, Measure, Period, QuerySpec, RelativePeriod
+from core.query.spec import (
+    Clarification,
+    Condition,
+    Measure,
+    Option,
+    Period,
+    QuerySpec,
+    RelativePeriod,
+)
 
 # Words that say a period relative to now, in the languages questions are asked in.
 _RELATIVE = re.compile(
@@ -473,7 +482,11 @@ def _ranges_moved(
 
 
 def resolved(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date, question: str | None = None
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    today: date,
+    question: str | None = None,
+    chosen: Sequence[str] = (),
 ) -> tuple[QuerySpec, list[Note]]:
     """The spec with its relative period as the days it is, and the note saying them. A
     period said from a stated day (정의 표 period.from_day) is found from that day, the
@@ -486,7 +499,7 @@ def resolved(
     if r is None:
         return spec, []
     start, end = relative_days(r, clock_from(r, clock_of(r, snapshot, spec, today), question))
-    held = _in_data_year(snapshot, spec, r, start)
+    held = _in_data_year(snapshot, spec, r, start, chosen)
     if held is not None:
         start, end, year_said = held
         recent = [*recent, year_said]
@@ -541,16 +554,44 @@ def _named_in(r: RelativePeriod, year: int) -> tuple[date, date] | None:
     return None
 
 
+# A year the person picked for a period said without one (conversation_state.chosen_of).
+YEAR_PICKED = "year:"
+# An option's meaning for a year asked back: read again from the pick (picked_year).
+_YEAR_MEANING = "연도 없이 말한 {asked}은(는) {year}년의 {asked}입니다."
+_YEAR_MEANT = re.compile(r"^연도 없이 말한 .+은\(는\) (\d{4})년의 .+입니다\.$")
+
+
+class PeriodAsked(Exception):
+    """A period said without a year that the data holds in several years: which year is
+    the person's to say (answer asks it back)."""
+
+    def __init__(self, asking: Clarification) -> None:
+        super().__init__(asking.question)
+        self.asking = asking
+
+
+def picked_year(option: Option) -> int | None:
+    """The year an option of a year asked back stands for (its meaning, _YEAR_MEANING)."""
+    found = _YEAR_MEANT.match(option.meaning)
+    return int(found.group(1)) if found else None
+
+
 def _in_data_year(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, r: RelativePeriod, start: date
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    r: RelativePeriod,
+    start: date,
+    chosen: Sequence[str] = (),
 ) -> tuple[date, date, Note] | None:
     """A month, a day or a range of days said without a year, read in a year the data
     holds when the calendar's year (the latest begun by today) lies outside the data's
     years altogether (nycflights13, 2026-10-28: "7월 평균 도착 지연" read as July 2026
-    over data of 2013 alone, not answerable). The latest year whose named days the data
-    holds is read and said (period.data_year, the other years the data holds them in
-    named too); None when the calendar's year is a year of the data, the data's span is
-    not measured, or no year of it holds the days (the coverage note says so then)."""
+    over data of 2013 alone, not answerable). Held in one year, that year is read and said
+    (period.data_year); in several, the year the person picked earlier in the
+    conversation (`chosen`, YEAR_PICKED), else asked back (PeriodAsked: the user's ruling
+    of 2026-10-28, a concrete either-or ask on a real ambiguity is good). None when the
+    calendar's year is a year of the data, the data's span is not measured, or no year of
+    it holds the days (the coverage note says so then)."""
     if r.relative not in ("named", "named_range") or r.from_day is not None:
         return None
     span = data_span(snapshot, spec)
@@ -559,21 +600,39 @@ def _in_data_year(
     first, newest = span
     if (first or newest).year <= start.year <= newest.year:
         return None
-    years = []
+    years: dict[int, tuple[date, date]] = {}
     for year in range(newest.year, (first or newest).year - 1, -1):
         found = _named_in(r, year)
         if found is not None and found[0] <= newest and (first is None or found[1] >= first):
-            years.append((year, found))
+            years[year] = found
     if not years:
         return None
-    (year, (begin, end)), others = years[0], [str(y) for y, _ in years[1:]]
-    said = note(
-        "period.data_year_others" if others else "period.data_year",
-        asked=_asked(r),
-        year=str(year),
-        **({"others": ", ".join(others)} if others else {}),
-    )
-    return begin, end, said
+    asked = _asked(r).text
+    picks = [int(c.removeprefix(YEAR_PICKED)) for c in chosen if c.startswith(YEAR_PICKED)]
+    held = [y for y in reversed(picks) if y in years]
+    if len(years) > 1 and not held:
+        options = [
+            Option(
+                label=f"{year}년 {asked}",
+                description=f"{begin}~{end}",
+                meaning=_YEAR_MEANING.format(asked=asked, year=year),
+            )
+            for year, (begin, end) in years.items()
+        ]
+        raise PeriodAsked(
+            Clarification(
+                kind="choice",
+                term=asked,
+                question=(
+                    f"데이터에 {asked}이(가) 여러 해 있습니다. 어느 해의 {asked}로 볼까요? "
+                    + ", ".join(f"{y}년" for y in years)
+                ),
+                options=options,
+            )
+        )
+    year = held[0] if held else next(iter(years))
+    begin, end = years[year]
+    return begin, end, note("period.data_year", asked=_asked(r), year=str(year))
 
 
 def as_written(spec: QuerySpec, written: QuerySpec) -> QuerySpec:
