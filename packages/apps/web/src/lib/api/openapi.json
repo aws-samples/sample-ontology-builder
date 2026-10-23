@@ -17580,6 +17580,16 @@
        }
       ],
       "title": "Decided"
+     },
+     "summary": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/SummaryMatch"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "additionalProperties": false,
@@ -24800,7 +24810,8 @@
        "measured",
        "pair.unmeasurable",
        "pair.over_budget",
-       "pair.failed"
+       "pair.failed",
+       "pair.not_summary"
       ],
       "title": "Outcome"
      },
@@ -29920,6 +29931,31 @@
      "label"
     ],
     "title": "Step"
+   },
+   "SummaryMatch": {
+    "properties": {
+     "column": {
+      "type": "string",
+      "title": "Column"
+     },
+     "groups": {
+      "type": "integer",
+      "title": "Groups"
+     },
+     "matched": {
+      "type": "integer",
+      "title": "Matched"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "column",
+     "groups",
+     "matched"
+    ],
+    "title": "SummaryMatch",
+    "description": "What was measured of a pre-aggregated table and the row table it summarizes\n(knowledge/definitions.summary_pairs): over the groups the join between them meets,\nhow many hold, in `column` (the summary's \"table.column\" of a count per group), the\nnumber of the row table's rows of that group."
    },
    "Table": {
     "properties": {

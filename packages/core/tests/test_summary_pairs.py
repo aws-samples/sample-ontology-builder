@@ -1,0 +1,153 @@
+"""A table of counts per group and the rows it counts: their rates sharing a name are two
+definitions of one figure, once one is measured to count the other's rows by group
+(2026-10-23 R review No 28: a campaign table's success rate and the devices' completion
+rate, 32.6% or 39.85% as the model picked); a spec's label naming the other picks it.
+Synthetic tables only."""
+
+import sys
+from pathlib import Path
+
+from core.analysis.athena import QueryResult
+from core.analysis.interpret import Filter
+from core.knowledge.definitions import measure_definition_pairs, summary_pairs
+from core.knowledge.model import DefinitionPair, MetricKnowledge
+from core.query.metric_choice import namesake_choice
+from core.query.spec import Measure, QuerySpec
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_query_semantics import _plain, _ran, column, join, loaded, snapshot, table
+
+BATCHES = table(
+    "d.batches",
+    [
+        column("id", "string", "identifier"),
+        column("total", "bigint", "measure"),
+        column("done", "bigint", "measure"),
+    ],
+    role="dimension",
+    key_columns=["id"],
+    key_verified=True,
+)
+GADGETS = table(
+    "d.gadgets",
+    [
+        column("id", "string", "identifier"),
+        column("batch_id", "string", "code"),
+        column("state", "string", "dimension"),
+    ],
+    role="dimension",
+    key_columns=["id"],
+    key_verified=True,
+)
+FINISHED = Filter(column="state", op="=", value="finished")
+
+
+def known(name, label, table_, aggregation, target, *filters, over=None, synonyms=()):
+    return MetricKnowledge(
+        id=f"{table_}.{name}",
+        name=name,
+        label=label,
+        synonyms=list(synonyms),
+        table=table_,
+        aggregation=aggregation,
+        target_column=target,
+        filters=list(filters),
+        time_column=None,
+        divide_by=f"{table_}.{over}" if over else None,
+    )
+
+
+TOTAL = known("assigned", "배정 기기 수", "d.batches", "sum", "total")
+BATCH_RATE = known(
+    "batch_rate", "기기 처리 성공률", "d.batches", "sum", "done", over="assigned",
+    synonyms=["처리 성공률"],
+)  # fmt: skip
+ALL = known("gadgets", "기기 수", "d.gadgets", "count_distinct", "id")
+GADGET_RATE = known(
+    "finish_rate", "처리 완료율", "d.gadgets", "count_distinct", "id", FINISHED,
+    over="gadgets", synonyms=["처리 완료 비율", "처리 성공률"],
+)  # fmt: skip
+METRICS = [TOTAL, BATCH_RATE, ALL, GADGET_RATE]
+
+
+def data(**extra):
+    return snapshot(
+        [BATCHES, GADGETS],
+        [join("d.gadgets", "d.batches", ("batch_id", "id"))],
+        metrics=METRICS,
+        **extra,
+    )
+
+
+def measured(totals):
+    known_ = data()
+    rows = {
+        "d.batches": [("b1", totals[0], 1), ("b2", totals[1], 1)],
+        "d.gadgets": [
+            ("g1", "b1", "finished"),
+            ("g2", "b1", "waiting"),
+            ("g3", "b2", "finished"),
+            ("g4", None, "finished"),
+        ],
+    }
+    db = loaded(known_, rows)
+
+    def query_within(cap):
+        def run(sql):
+            return QueryResult([], [[_plain(v) for v in r] for r in _ran(db, sql)], 10)
+
+        return run
+
+    return measure_definition_pairs(known_, query_within, 10_000, source_id="s")
+
+
+def test_a_summary_s_rate_and_the_rows_rate_sharing_a_name_are_a_measured_pair():
+    [found] = summary_pairs(data())
+    assert (found.a.id, found.b.id, found.counted) == (BATCH_RATE.id, GADGET_RATE.id, "total")
+    # The batches count their gadgets: a pair, for a person to rule on.
+    after, _ = measured((2, 1))
+    [pair] = after.definition_pairs
+    assert pair.metrics == (BATCH_RATE.id, GADGET_RATE.id)
+    assert pair.summary is not None
+    assert (pair.summary.groups, pair.summary.matched) == (2, 2)
+    # Counts per group that are not the rows': no pair, said.
+    after, reads = measured((5, 1))
+    assert after.definition_pairs == []
+    assert [r.outcome for r in reads] == ["pair.not_summary"]
+    # No name in common, or no join to the summary's key: no candidate.
+    apart = GADGET_RATE.model_copy(update={"synonyms": []})
+    assert summary_pairs(data().model_copy(update={"metrics": [*METRICS[:3], apart]})) == []
+    assert summary_pairs(snapshot([BATCHES, GADGETS], [], metrics=METRICS)) == []
+
+
+def spec(m, label):
+    return QuerySpec(answerable=True, measures=[Measure(metric=m.id, label=label)])
+
+
+QUESTION = "배정된 기기 중 처리가 끝난 기기의 비율은?"
+
+
+def test_a_spec_label_saying_the_paired_metric_s_name_reads_it():
+    paired = data(definition_pairs=[DefinitionPair(metrics=(BATCH_RATE.id, GADGET_RATE.id))])
+    # "처리 완료 기기 비율": the gadgets' "처리 완료 비율" by every word, not the batches'.
+    out, asked, _ = namesake_choice(
+        paired, spec(BATCH_RATE, "배정 기기 중 처리 완료 기기 비율"), QUESTION
+    )
+    assert asked is None and out.measures[0].metric == GADGET_RATE.id
+    # A label saying the spec's own name is kept; with no pair, nothing changes.
+    out, asked, _ = namesake_choice(paired, spec(BATCH_RATE, "기기 처리 성공률"), QUESTION)
+    assert asked is None and out.measures[0].metric == BATCH_RATE.id
+    out, _, _ = namesake_choice(
+        data(), spec(BATCH_RATE, "배정 기기 중 처리 완료 기기 비율"), QUESTION
+    )
+    assert out.measures[0].metric == BATCH_RATE.id
+    # A person's ruling stands over the label.
+    decided = data(
+        definition_pairs=[
+            DefinitionPair(metrics=(BATCH_RATE.id, GADGET_RATE.id), decided=BATCH_RATE.id)
+        ]
+    )
+    out, asked, _ = namesake_choice(
+        decided, spec(BATCH_RATE, "배정 기기 중 처리 완료 기기 비율"), QUESTION
+    )
+    assert asked is None and out.measures[0].metric == BATCH_RATE.id

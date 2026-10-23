@@ -492,6 +492,9 @@ def namesake_choice(
             if _named_by(said, chosen, m, specific):
                 alternatives.setdefault(_computes(m, valid, tables), m)
         if not alternatives:
+            across = _across(snapshot, spec, index, chosen, valid)
+            if across is not None:
+                return across
             continue
         others = set().union(*(names_of(m) for m in alternatives.values()))
         if any(n in said for n in names_of(chosen) - others if n):
@@ -516,6 +519,75 @@ def namesake_choice(
         )
         return spec.model_copy(update={"answerable": False, "clarify": asking}), asking, None
     return spec, None, None
+
+
+def _across(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    index: int,
+    chosen: MetricKnowledge,
+    valid: dict[str, MetricKnowledge],
+) -> tuple[QuerySpec, Clarification | None, str | None] | None:
+    """The spec's metric beside another table's of a definition pair with it, when the
+    spec's own label for the measure says a word of the other's names, specific (few of
+    the catalog's metrics are named with it: _word_spread) and none of its own (2026-10-23
+    R review No 28: "업데이트 완료 단말 비율" read on a campaign table's "단말 업데이트
+    성공률", the devices' "업데이트 완료율" beside it, 32.6% or 39.85% as the model
+    picked). The one a person decided; else the other whose whole name the label says
+    (and not one of the spec's), or the one alone its words name; else asked. None: the
+    label tells nothing apart."""
+    others = [
+        valid[i]
+        for i in dict.fromkeys(
+            i for p in snapshot.definition_pairs if chosen.id in p.metrics for i in p.metrics
+        )
+        if i != chosen.id and i in valid and valid[i].table != chosen.table
+    ]
+    measure = spec.measures[index]
+    if not others or not measure.label:
+        return None
+    spread = _word_spread(valid.values())
+    common = max(len(others) + 1, SPECIFIC_SHARE * len(valid))
+    specific = {w for w, n in spread.items() if n <= common}
+    said = _words(_norm(measure.label)) & specific
+
+    def words(m: MetricKnowledge) -> set[str]:
+        return set().union(*(_words(n) for n in names_of(m)))
+
+    mine = words(chosen)
+    named = [o for o in others if said & (words(o) - mine)]
+    if not named:
+        return None
+    members = [chosen, *named]
+    label = _words(_norm(measure.label))
+
+    def whole(m: MetricKnowledge) -> bool:
+        return any(_words(n) and _words(n) <= label for n in names_of(m))
+
+    picked = _decided(snapshot, members)
+    if picked is None and not whole(chosen):
+        # The one a whole name of which the label says ("업데이트 완료 비율" of "… 중
+        # 업데이트 완료 단말 비율"), else the one alone its words name.
+        saying = [o for o in named if whole(o)]
+        if len(saying) == 1:
+            picked = saying[0]
+        elif len(named) == 1 and not said & (mine - words(named[0])):
+            picked = named[0]
+    if picked is not None:
+        if picked.id == chosen.id:
+            return None
+        measures = list(spec.measures)
+        measures[index] = measure.model_copy(update={"metric": picked.id})
+        return spec.model_copy(update={"measures": measures}), None, picked.label
+    word = measure.label
+    options = [metric_option(snapshot, word, m) for m in members]
+    asking = Clarification(
+        kind="choice",
+        term=word,
+        question=f"'{word}'은(는) 어느 지표로 볼까요? " + ", ".join(o.label for o in options),
+        options=options,
+    )
+    return spec.model_copy(update={"answerable": False, "clarify": asking}), asking, None
 
 
 def _words(text: str) -> set[str]:

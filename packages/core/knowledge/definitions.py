@@ -25,6 +25,15 @@ Two rates of one table over one numerator, one over the outcomes it counts among
 successes over the finished ones) and one over every row, are such a pair too
 (outcome_rate_pairs): found from their computations, measured the same way.
 
+So are two rates sharing a name on a table of counts per group (a campaign's devices, its
+successes) and on the rows it counts (the devices, each with its campaign: summary_pairs,
+2026-10-23 R review No 28: 32.6% and 39.85% read for one question as the model picked).
+Nothing else links them: other tables, other columns counted. What says one summarizes the
+other is measured, never named: over the groups the row table's join to the summary meets,
+the summary's count per group is the row table's rows of it (SUMMARY_SHARE of them at
+least, summary_query). Both rates are legitimate; which is the business's is a person's
+decision.
+
 So are two rates of one name on a result-status column whose success and failure values
 the knowledge identified (a concept's role binding, knowledge/concept_roles.py), one
 counting within those values and one counting another value as a success or a finished
@@ -50,14 +59,18 @@ from core.knowledge.model import (
     DefinitionPair,
     KnowledgeSnapshot,
     MetricKnowledge,
+    SummaryMatch,
 )
 from core.knowledge.read_budget import ReadBudget
 from core.knowledge.semantics import namesakes
+from core.knowledge.sql import newest_partition
 from core.query.plan import PlanBug, PlanRefusal, answer_rows, compile_plan
 from core.query.plan.resolve import time_of
 from core.query.scan_estimate import ReadEstimate, read_estimate, upper_bound
 from core.query.spec import Dimension, Measure, Period, QuerySpec
 from core.query.subjects import same_subject
+from core.sqltree import aliased, all_of, cast, column, fragment, render, select
+from core.sqltree import table as table_ref
 
 log = logging.getLogger(__name__)
 
@@ -237,6 +250,109 @@ def role_rate_pairs(
     return pairs
 
 
+# The share of the groups the join meets whose count the summary holds as the row table's
+# rows of it, at least: a table of counts per group summarizing the rows.
+SUMMARY_SHARE = 0.9
+_COUNTS = ("count", "count_distinct")
+
+
+class Summary(BaseModel):
+    """A rate on a summary table (`a`: a sum over a sum of counts per group) and one sharing
+    a name with it on the rows it counts (`b`), with the join between them: the row
+    table's `rows_column` holding the summary's key `key`, and the summary's count per
+    group the rate divides by (`counted`)."""
+
+    a: MetricKnowledge
+    b: MetricKnowledge
+    key: str
+    rows_column: str
+    counted: str
+
+
+def _sum_rate(m: MetricKnowledge, valid: dict[str, MetricKnowledge]) -> MetricKnowledge | None:
+    """The denominator of a sum over a sum (a summary's rate), if `m` is one."""
+    over = valid.get(m.divide_by or "")
+    if m.aggregation != "sum" or over is None or over.id == m.id or over.aggregation != "sum":
+        return None
+    return over if over.target_column else None
+
+
+def _count_rate(m: MetricKnowledge, valid: dict[str, MetricKnowledge]) -> bool:
+    over = valid.get(m.divide_by or "")
+    return m.aggregation in _COUNTS and over is not None and over.aggregation in _COUNTS
+
+
+def summary_pairs(snapshot: KnowledgeSnapshot) -> list[Summary]:
+    """Each rate on a summary table beside each rate sharing a name with it (a label,
+    alias or synonym: name_collisions.names_of) on a table of one source joining the
+    summary's key of one column by one column (the rows, N:1), by id order: candidates,
+    a pair once summary_query measures one summarizing the other."""
+    from core.knowledge.name_collisions import names_of
+
+    valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
+    tables = {t.id: t for t in snapshot.tables}
+    found: list[Summary] = []
+    for j in sorted(snapshot.joins, key=lambda j: j.id):
+        summary, rows = tables.get(j.parent_table), tables.get(j.child_table)
+        if summary is None or rows is None or summary.id == rows.id:
+            continue
+        if len(j.pairs) != 1 or j.parent_conditions or summary.source_id != rows.source_id:
+            continue
+        key = [k for k in summary.key_columns if k not in summary.temporal_partition_keys]
+        if not summary.key_verified or key != [j.pairs[0][1]]:
+            continue
+        counted_rows = [m for m in valid.values() if m.table == rows.id and _count_rate(m, valid)]
+        for a in sorted(valid.values(), key=lambda m: m.id):
+            over = _sum_rate(a, valid) if a.table == summary.id else None
+            if over is None or over.target_column is None:
+                continue
+            for b in sorted(counted_rows, key=lambda m: m.id):
+                if names_of(a) & names_of(b):
+                    found.append(
+                        Summary(
+                            a=a,
+                            b=b,
+                            key=key[0],
+                            rows_column=j.pairs[0][0],
+                            counted=over.target_column,
+                        )
+                    )
+    return found
+
+
+def summary_query(snapshot: KnowledgeSnapshot, found: Summary) -> str:
+    """The SQL counting the groups the join meets, and those whose count in the summary is
+    the row table's rows of the group, each table on its newest partition."""
+    summary, rows = snapshot.table(found.a.table), snapshot.table(found.b.table)
+    keyed = column(None, found.rows_column)
+    grouped = (
+        select(aliased(cast(keyed, "VARCHAR"), "k"), aliased(fragment("count(*)"), "n"))
+        .from_(table_ref(rows.database, rows.name))
+        .where(all_of([fragment(":k IS NOT NULL", k=keyed), *newest_partition(rows)]))
+        .group_by(fragment("1"))
+    )
+    query = (
+        select(
+            fragment("count(*)"),
+            fragment("count_if(CAST(:c AS BIGINT) = r.n)", c=column("s", found.counted)),
+        )
+        .with_("r", as_=grouped)
+        .from_(table_ref(summary.database, summary.name, "s"))
+        .join("r", on=fragment("CAST(:key AS VARCHAR) = r.k", key=column("s", found.key)))
+    )
+    pinned = all_of(newest_partition(summary, "s"))
+    return render(query.where(pinned) if pinned is not None else query)
+
+
+def summary_match(found: Summary, rows: list[list]) -> SummaryMatch:
+    groups, matched = (int(v or 0) for v in rows[0])
+    return SummaryMatch(column=f"{found.a.table}.{found.counted}", groups=groups, matched=matched)
+
+
+def summarizes(match: SummaryMatch) -> bool:
+    return match.groups > 0 and match.matched >= SUMMARY_SHARE * match.groups
+
+
 def pair_key(snapshot: KnowledgeSnapshot, pair: tuple[MetricKnowledge, MetricKnowledge]) -> str:
     """A pair as what is measured of it is kept (`done`): its two metrics, and what they
     and their tables are, so a pair redefined in between (an edit applied) is measured
@@ -329,7 +445,11 @@ class PairRead(BaseModel):
     # How the bound stood against what was left when it started (read_budget.py): past
     # it, or not known. Recorded only: the read ran as any other.
     bound_note: Literal["", "pair.over_bound", "pair.unbounded"] = ""
-    outcome: Literal["measured", "pair.unmeasurable", "pair.over_budget", "pair.failed"]
+    # pair.not_summary: a summary candidate's groups measured apart from the rows
+    # (summary_query): no pair.
+    outcome: Literal[
+        "measured", "pair.unmeasurable", "pair.over_budget", "pair.failed", "pair.not_summary"
+    ]
     reason: str = ""
 
 
@@ -367,6 +487,8 @@ def measure_definition_pairs(
         budget_bytes - sum(r.scanned_bytes or 0 for _, r in done.values()), query_within
     )
 
+    summary_of: dict[tuple[str, str], SummaryMatch] = {}
+
     def keep(pair: DefinitionPair, read: PairRead) -> None:
         old = before.get(pair.metrics)
         if pair.agree is None and old is not None and old.agree is not None:
@@ -374,12 +496,38 @@ def measure_definition_pairs(
                 update={"days": old.days, "agree": old.agree, "smaller": old.smaller}
             )
         decided = old.decided if old is not None and old.decided in pair.metrics else None
-        pairs.append(pair.model_copy(update={"decided": decided}))
+        summary = summary_of.get(pair.metrics, pair.summary)
+        pairs.append(pair.model_copy(update={"decided": decided, "summary": summary}))
         reads.append(read)
 
     candidates = [*candidate_pairs(snapshot), *outcome_rate_pairs(snapshot)]
     found = {frozenset(m.id for m in pair) for pair in candidates}
     candidates += [p for p in role_rate_pairs(snapshot) if frozenset(m.id for m in p) not in found]
+    found = {frozenset(m.id for m in pair) for pair in candidates}
+    # A summary's rate and the rows' sharing a name: a pair once one is measured to count
+    # the other's rows by group, each table pair's groups read once.
+    groups: dict[str, SummaryMatch | PairRead] = {}
+    for summary in summary_pairs(snapshot):
+        ids = (summary.a.id, summary.b.id)
+        if frozenset(ids) in found or sources.get(summary.a.table) != source_id:
+            continue
+        sql = summary_query(snapshot, summary)
+        if sql not in groups:
+            groups[sql] = _summary_read(sql, summary, budget, time_left)
+        match = groups[sql]
+        if isinstance(match, PairRead):
+            old = before.get(ids)
+            if old is None or old.summary is None:
+                continue  # not measured now, nor before: no pair
+            match = old.summary
+        if not summarizes(match):
+            reads.append(
+                PairRead(metrics=ids, outcome="pair.not_summary", reason=match.model_dump_json())
+            )
+            continue
+        summary_of[ids] = match
+        candidates.append((summary.a, summary.b))
+        found.add(frozenset(ids))
     for pair in candidates:
         ids = (pair[0].id, pair[1].id)
         if sources.get(pair[0].table) != source_id:
@@ -430,6 +578,25 @@ def measure_definition_pairs(
         done[key] = (measured_pair(pair, read(result.rows)), measured)
         keep(*done[key])
     return snapshot.model_copy(update={"definition_pairs": [*kept, *pairs]}), reads
+
+
+def _summary_read(
+    sql: str,
+    summary: Summary,
+    budget: ReadBudget,
+    time_left: Callable[[], float],
+) -> SummaryMatch | PairRead:
+    """What a summary candidate's groups read, or why they were not read."""
+    ids = (summary.a.id, summary.b.id)
+    if time_left() <= 0:
+        return PairRead(metrics=ids, outcome="pair.over_budget", reason=TIME_SPENT)
+    if budget.spent:
+        return PairRead(metrics=ids, outcome="pair.over_budget")
+    try:
+        result = budget.run(sql)
+    except QueryFailed as error:
+        return PairRead(metrics=ids, outcome="pair.failed", reason=str(error)[:300])
+    return summary_match(summary, result.rows)
 
 
 def catalog_marks(

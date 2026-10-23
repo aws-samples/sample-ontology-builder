@@ -611,6 +611,17 @@ class DefinitionDay(Persisted):
     values: tuple[float | None, float | None]
 
 
+class SummaryMatch(Persisted):
+    """What was measured of a pre-aggregated table and the row table it summarizes
+    (knowledge/definitions.summary_pairs): over the groups the join between them meets,
+    how many hold, in `column` (the summary's "table.column" of a count per group), the
+    number of the row table's rows of that group."""
+
+    column: str
+    groups: int
+    matched: int
+
+
 class DefinitionPair(Persisted):
     """Two valid metrics that count one entity on different tables, with no filter: two
     definitions of one figure, or one figure written twice. Found from the structure only
@@ -626,6 +637,9 @@ class DefinitionPair(Persisted):
     agree: bool | None = None
     smaller: str | None = None
     decided: str | None = None
+    # A rate on a table of counts per group and one on the rows it counts (2026-10-23 R
+    # review No 28): the group counts measured against the rows. None: not such a pair.
+    summary: SummaryMatch | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class NameCollision(Persisted):
