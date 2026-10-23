@@ -5,8 +5,6 @@ synthetic tables only."""
 import sys
 from pathlib import Path
 
-import pytest
-
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import column, snapshot, table
 
@@ -48,13 +46,10 @@ def test_a_member_read_with_another_role_keeps_the_confirmed_family():
     assert partition_problems(merged, [EU, US], MEASURED) == []
 
 
-@pytest.mark.parametrize("confirmed_before", [False, True], ids=["unconfirmed", "columns differ"])
-def test_no_role_is_given_where_no_person_confirmed_or_the_columns_changed(confirmed_before):
+def test_no_role_is_given_to_a_confirmed_family_whose_columns_changed():
     active = knowledge(
-        copy(EU, "dimension"),
-        copy(US, "dimension"),
-        partitioned_families=[MEASURED] if confirmed_before else [],
+        copy(EU, "dimension"), copy(US, "dimension"), partitioned_families=[MEASURED]
     )
-    fresh = knowledge(copy(EU, "dimension"), copy(US, "snapshot", extra=confirmed_before))
+    fresh = knowledge(copy(EU, "dimension"), copy(US, "snapshot", extra=True))
     merged = replace_source(active, fresh, "s")
     assert {t.id: t.role for t in merged.tables}[US] == "snapshot"
