@@ -20,7 +20,7 @@ from core.knowledge.model import Concept, ConceptBinding, RoleBinding, TermRef
 from core.query.answer import answer
 from core.query.default_filter import uncovered, uncovered_notes
 from core.query.ratio_keys import counted_apart_ratio
-from core.query.spec import Derived, Measure, QuerySpec
+from core.query.spec import Condition, Derived, Measure, QuerySpec
 
 # --- Rates against the role's outcomes -------------------------------------------------
 
@@ -147,6 +147,25 @@ def test_a_default_filter_s_unreached_column_is_listed_and_said_beside_an_answer
     )
     [said] = uncovered_notes(data, tickets, "티켓 수")
     assert said.code == "scope.default_filter_uncovered" and said.params["values"] == "c-001"
+    # R review side finding 1: the spec already holds that table to the term's values,
+    # on its own column or through a table it is joined to: counted with it, nothing said.
+    held = tickets.model_copy(
+        update={"filters": [Condition(table=TICKETS, column="customer_id", op="=", value="c-001")]}
+    )
+    assert uncovered_notes(data, held, "티켓 수") == []
+    joined = tickets.model_copy(
+        update={
+            "filters": [Condition(table=DEVICES, column="customer_id", op="in", value=["c-001"])]
+        }
+    )
+    assert uncovered_notes(data, joined, "티켓 수") == []
+    # A condition on another column holds nothing of it: said.
+    other = tickets.model_copy(
+        update={"filters": [Condition(table=TICKETS, column="ticket_id", op="=", value="c-001")]}
+    )
+    assert [n.code for n in uncovered_notes(data, other, "티켓 수")] == [
+        "scope.default_filter_uncovered"
+    ]
     # A question naming another customer, or all of them: lifted, nothing said.
     assert uncovered_notes(data, tickets, "전체 고객사 티켓 수") == []
     # Reached once the person adds it: nothing missing.
