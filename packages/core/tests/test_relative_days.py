@@ -976,3 +976,39 @@ def test_the_calendar_s_year_stands_when_the_data_reaches_it_or_holds_no_such_da
     # No span measured: the calendar's.
     read, _ = resolved(SNAPSHOT, spec, D(2026, 10, 28), "7월 매출")
     assert read.period.start == D(2026, 7, 1)
+
+
+def test_a_bare_recent_drops_the_model_s_words_for_another_length():
+    """S review section 2: the spec said "최근 7일로 가정" while the code read a bare 최근
+    as 30 days, and the answer showed both."""
+    from core.query.spec import AssumedTerm
+
+    spec = by_country(
+        period_relative=rel("last_n_days", 7),
+        reason="실패 업로드 수로 셌습니다. '최근'은 최근 7일로 가정했습니다.",
+        assumed_terms=[AssumedTerm(term="최근", meaning="최근 7일(일주일)로 읽었다")],
+    )
+    read, said = resolved(SNAPSHOT, spec, D(2026, 7, 29), "최근 실패 업로드 국가별")
+    assert read.reason == "실패 업로드 수로 셌습니다."
+    assert read.assumed_terms[0].meaning == said[0].text and "30" in said[0].text
+    for written in ("Assumed the last 7 days.", "直近7日間と仮定しました。", "2주로 봤습니다."):
+        read, _ = resolved(SNAPSHOT, spec.model_copy(update={"reason": written}),
+                           D(2026, 7, 29), "최근 실패 업로드")  # fmt: skip
+        assert read.reason == "", written
+    # The code's own length, or none, stays.
+    kept = "최근 30일 기준으로 셌습니다."
+    read, _ = resolved(SNAPSHOT, spec.model_copy(update={"reason": kept}), D(2026, 7, 29),
+                       "최근 실패 업로드")  # fmt: skip
+    assert read.reason == kept
+
+
+def test_a_reason_s_dates_are_no_length():
+    spec = by_country(period_relative=rel("last_n_days", 7))
+    for kept in (
+        "2026년 7월 29일까지 셌습니다.",
+        "7月29日までを数えました。",
+        "데이터는 2026-07-29까지입니다.",
+    ):
+        read, _ = resolved(SNAPSHOT, spec.model_copy(update={"reason": kept}), D(2026, 7, 29),
+                           "최근 실패 업로드")  # fmt: skip
+        assert read.reason == kept, kept
