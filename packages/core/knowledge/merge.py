@@ -25,6 +25,37 @@ class SourceConflict(ValueError):
     """Another source already holds a table of the same name; the message says which."""
 
 
+def _confirmed_roles(
+    active: KnowledgeSnapshot, tables: list[TableKnowledge]
+) -> list[TableKnowledge]:
+    """The role a person's confirmed family had (KnowledgeSnapshot.partitioned_families:
+    one population in parts, one table's rows) given again to its members a re-analysis
+    reads with another, where they are still one family read with that role: the role
+    is the model's reading, and one read of two copies of a template as a dimension and
+    a snapshot is no reason to lose the person's ruling (2026-10-23 v119: jc devices of
+    two regions, identical columns, one read as a snapshot; family.partitioned was
+    refused, family.partition_not_family). Members whose columns changed are no family
+    still, and the edit is refused as before."""
+    from core.knowledge.labels import table_families
+
+    roles = {t.id: t.role for t in active.tables}
+    by_id = {t.id: t for t in tables}
+    given: dict[str, str] = {}
+    for confirmed in active.partitioned_families:
+        members = sorted(confirmed.members)
+        role = {roles.get(m) for m in members}
+        if len(role) != 1 or None in role or not all(m in by_id for m in members):
+            continue
+        [held] = role
+        assert held is not None
+        if all(by_id[m].role == held for m in members):
+            continue
+        read = [by_id[m].model_copy(update={"role": held}) for m in members]
+        if any(sorted(t.id for t in f) == members for f in table_families(read)):
+            given.update(dict.fromkeys(members, held))
+    return [t.model_copy(update={"role": given[t.id]}) if t.id in given else t for t in tables]
+
+
 def replace_source(
     active: KnowledgeSnapshot | None,
     fresh: KnowledgeSnapshot,
@@ -130,6 +161,7 @@ def replace_source(
         )
         for table in fresh.tables
     ]
+    tables = _confirmed_roles(active, tables)
     merged = fresh.model_copy(
         update={
             # A republish of the same run is one run.
