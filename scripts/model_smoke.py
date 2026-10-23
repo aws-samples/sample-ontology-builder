@@ -61,6 +61,7 @@ from application.knowledge.expansion_models import Candidate
 from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
 from application.knowledge.translation import Translation
 from application.projects.repository import InMemoryProjectRepository, Project
+from application.questions import answer_wording
 from core.analysis import interpret
 from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
 from core.documents import extract, overview, page_tools, pages, reading
@@ -1148,6 +1149,19 @@ def paths(model: str) -> list[Path]:
             "translate.translate",
             translation_round,
             tool_input(translate.Translated.model_validate, name="record_forms"),
+        ),
+        Path(
+            "answer_wording.translate",
+            lambda c, m: answer_wording._translate(
+                c,
+                m,
+                {
+                    "message": "등록 단말은 1,204대입니다 (2026-09-30 기준).",
+                    "reason": "전체 기간 기준입니다.",
+                },
+                "en",
+            ),
+            tool_input(answer_wording.Translation.model_validate, name="translate_answer"),
         ),
         Path("agent_chat.complete", agent_turn, agent_tool_input),
         Path("agent_chat.coverage_repair", agent_repair_batch, agent_tool_input, retry=False),
