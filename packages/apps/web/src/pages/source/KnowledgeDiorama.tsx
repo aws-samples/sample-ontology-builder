@@ -173,6 +173,7 @@ export default function KnowledgeDiorama({
     };
   }, [shape, onReady]);
 
+  const focusBack = useRef(false);
   const focusLayer = useCallback(
     (key: string | null) => {
       const s = scene.current;
@@ -189,15 +190,17 @@ export default function KnowledgeDiorama({
       s.extras.focusLayer(key);
       fitModel(s.stage, shape, 'concepts', key, s.stage.still ? 0 : 650);
       setLayerKey(key);
+      // A layer opened: its caption, back button included, mounts only once the one it
+      // replaces has left (AnimatePresence mode="wait"), so the button takes the focus as
+      // it mounts (focusBack), not a frame from now. Back to all layers, the layer's
+      // label is there the next frame.
+      focusBack.current = key !== null;
+      if (key !== null) return;
       requestAnimationFrame(() => {
         const root = host.current?.parentElement;
-        const target =
-          key === null
-            ? [...(root?.querySelectorAll<HTMLButtonElement>('.diorama-label-layer') ?? [])].find(
-                (button) => button.dataset.anchor === `layer:${previous}`,
-              )
-            : root?.querySelector<HTMLButtonElement>('.diorama-layer-back');
-        target?.focus({ preventScroll: true });
+        [...(root?.querySelectorAll<HTMLButtonElement>('.diorama-label-layer') ?? [])]
+          .find((button) => button.dataset.anchor === `layer:${previous}`)
+          ?.focus({ preventScroll: true });
       });
     },
     [shape],
@@ -425,6 +428,11 @@ export default function KnowledgeDiorama({
                   <button
                     type="button"
                     className="diorama-layer-back"
+                    ref={(button) => {
+                      if (!button || !focusBack.current) return;
+                      focusBack.current = false;
+                      button.focus({ preventScroll: true });
+                    }}
                     onClick={() => focusLayer(null)}
                   >
                     <ArrowLeft size={14} aria-hidden="true" />

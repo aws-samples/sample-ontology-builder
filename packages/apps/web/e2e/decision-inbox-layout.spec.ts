@@ -54,7 +54,9 @@ test('the desktop deck uses page scrolling and the conversation stays available'
   const name = 'Page-scrolling deck';
   const { id } = await (await request.post('/api/projects', { data: { name } })).json();
   try {
-    await page.setViewportSize({ width: 1440, height: 640 });
+    // A window too short for the deck. 640 px was until cf10cdfbe tightened short desktop
+    // windows (deck.css, height < 800px) so that all four cards fit there: no scroll.
+    await page.setViewportSize({ width: 1440, height: 480 });
     await showcase(page, id, { review: true });
     await page.goto(`/projects/${id}`);
     const deck = page.locator('.knowledge-deck');

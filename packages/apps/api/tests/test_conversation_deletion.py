@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from application.knowledge.evaluation_models import ReferenceCase
 from application.projects.access import Role
 from application.questions.agent_models import AgentTurn
+from application.questions.agent_store import CLAIM_SECONDS, supersede_unstarted
 from application.questions.question_store import (
     AnsweredScope,
     Conversation,
@@ -21,7 +22,12 @@ from application.questions.question_store import (
 from application.questions.verified_store import VerifiedQuery
 from core.query.answer import Answer
 
-NOW = datetime.now(UTC)
+
+def now() -> datetime:
+    """The time of the call, not of the module's import: a question running since a time
+    read at collection is past its deadline (deadlines.QUESTION_DEADLINE) once the suite
+    has run longer than that before this module's tests, and reads as failed then."""
+    return datetime.now(UTC)
 
 
 @pytest.fixture
@@ -38,8 +44,8 @@ def conversation(app, project_id: str, user: str = "mia") -> Conversation:
         project_id=project_id,
         title="7월 매출",
         created_by=user,
-        created_at=NOW,
-        updated_at=NOW,
+        created_at=now(),
+        updated_at=now(),
     )
     app.state.conversations.put(made)
     return made
@@ -52,7 +58,7 @@ def asked(app, held: Conversation, status: str = "answered", **more) -> Question
         conversation_id=held.id,
         question="7월 매출",
         asked_by=held.created_by,
-        asked_at=NOW,
+        asked_at=now(),
         status=status,
         answer=Answer(
             question="7월 매출",
@@ -69,7 +75,9 @@ def asked(app, held: Conversation, status: str = "answered", **more) -> Question
     return question
 
 
-def turn(app, held: Conversation, status: str = "completed", deadline=None) -> AgentTurn:
+def turn(
+    app, held: Conversation, status: str = "completed", deadline=None, created_at=None
+) -> AgentTurn:
     made = AgentTurn(
         id=new_id("question"),
         project_id=held.project_id,
@@ -78,8 +86,8 @@ def turn(app, held: Conversation, status: str = "completed", deadline=None) -> A
         conversation_id=held.id,
         question="7월 매출",
         model_id="m",
-        created_at=NOW,
-        deadline=deadline or NOW + timedelta(minutes=15),
+        created_at=created_at or now(),
+        deadline=deadline or now() + timedelta(minutes=15),
         scope=AnsweredScope(),
         status=status,
     )
@@ -145,7 +153,7 @@ def test_a_conversation_not_there_is_not_found(client, project_id, as_user):
 
 def test_it_is_refused_while_a_question_or_a_turn_of_it_runs(app, client, project_id, as_user):
     held = conversation(app, project_id)
-    running = asked(app, held, status="running", started_at=NOW)
+    running = asked(app, held, status="running", started_at=now())
     said = delete(client, project_id, held.id, as_user("mia"))
     assert said.status_code == 409
     assert "삭제할 수 없습니다" in said.json()["detail"]
@@ -158,9 +166,31 @@ def test_it_is_refused_while_a_question_or_a_turn_of_it_runs(app, client, projec
     assert again.id in listed(client, project_id, as_user("mia"))
 
 
+def test_a_turn_taken_in_and_not_yet_started_holds_it(app, client, project_id, as_user):
+    held = conversation(app, project_id)
+    turn(app, held, status="queued")
+    assert delete(client, project_id, held.id, as_user("mia")).status_code == 409
+
+
+def test_a_turn_no_runner_started_ended_by_the_next_question_does_not_hold_it(
+    app, client, project_id, as_user
+):
+    held = conversation(app, project_id)
+    taken = turn(
+        app,
+        held,
+        status="queued",
+        created_at=now() - timedelta(seconds=CLAIM_SECONDS + 1),
+    )
+    turns = app.state.agent_service.turns
+    assert supersede_unstarted(turns, held.created_by, now()) is not None
+    assert turns.get(project_id, taken.id).status == "failed"
+    assert delete(client, project_id, held.id, as_user("mia")).status_code == 200
+
+
 def test_a_turn_left_past_its_deadline_does_not_hold_it(app, client, project_id, as_user):
     held = conversation(app, project_id)
-    turn(app, held, status="running", deadline=NOW - timedelta(minutes=10))
+    turn(app, held, status="running", deadline=now() - timedelta(minutes=10))
     assert delete(client, project_id, held.id, as_user("mia")).status_code == 200
 
 
@@ -181,7 +211,7 @@ def test_what_the_project_learned_from_it_is_kept_and_said(app, client, project_
         engine="direct",
         question_id=confirmed.id,
         confirmed_by="vera",
-        confirmed_at=NOW,
+        confirmed_at=now(),
         knowledge_version=1,
     )
     app.state.question_runner.verified.put(example)
@@ -198,7 +228,7 @@ def test_what_the_project_learned_from_it_is_kept_and_said(app, client, project_
         checks=[{"kind": "status", "value": "answered"}],
         origin_question=referenced.id,
         created_by="vera",
-        updated_at=NOW,
+        updated_at=now(),
     )
     app.state.evaluations.save_case(case, 0)
 
