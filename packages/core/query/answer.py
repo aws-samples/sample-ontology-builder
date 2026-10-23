@@ -1057,6 +1057,41 @@ def _what_it_asks(
     return spec, None
 
 
+def _shape_refused(
+    given: Answer, unpicked: Fallthrough, asked: Clarification, tables: set[str]
+) -> Answer | None:
+    """For an answer a later path gave that read one table of a family the question did
+    not pick beside other tables, after the spec said the question's shape cannot be
+    computed: which member is no question to ask a person (picking the side table the
+    later path joined does not make the shape computable), so the spec's reason, not
+    answerable (2026-10-23 review Q, No 9). None when the spec said no such thing, or the
+    member is all the answer read (its figure's own table: which one is the question)."""
+    members = {r.table for o in asked.options for r in o.refers if r.table}
+    if not tables - members:
+        return None
+    shape = next(
+        (f for f in given.fallthrough if f.engine == "queryspec" and f.kind == "shape"), None
+    )
+    if shape is None:
+        return None
+    return given.model_copy(
+        update={
+            "status": "not_answerable",
+            "clarification": None,
+            "message": shape.reason,
+            "sql": "",
+            "sql_pretty": "",
+            "source": "",
+            "columns": [],
+            "column_types": [],
+            "rows": [],
+            "notes": [],
+            "read": None,
+            "fallthrough": [*given.fallthrough, unpicked],
+        }
+    )
+
+
 def _metric_choices(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str, chosen: Sequence[str]
 ) -> tuple[QuerySpec, Clarification | None]:
@@ -1852,6 +1887,8 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
             reason=f"질문이 고르지 않은 {asked.term}을(를) 읽었습니다.",
             sql=given.sql,
         )
+        if (refused := _shape_refused(given, unpicked, asked, tables)) is not None:
+            return refused
         return given.model_copy(
             update={
                 "status": "needs_clarification",
