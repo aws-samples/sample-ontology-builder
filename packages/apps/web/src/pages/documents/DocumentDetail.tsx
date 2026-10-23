@@ -13,6 +13,8 @@ import {
 import { useEffect, useState, useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
+import { PreparingMark } from '../../components/PreparingMark';
+import { pickText } from '../../lib/display-text';
 import { refetchWhile } from '../../lib/activity';
 import {
   analysisStarted,
@@ -23,6 +25,7 @@ import {
   linkKind,
   shortIri,
   stageLabel,
+  analysisWords,
   type DocumentAnalysis,
   type DocumentEntity,
   type DocumentRecord,
@@ -492,6 +495,9 @@ function Analysis({
     analysis.model.startsWith('source-context-') &&
     /^(?:스키마 설명 자료\s*)+$/.test(analysis.summary.trim());
   const schemaDocument = legacySchema || (analysis.overview?.schema_tables ?? 0) > 0;
+  const summary = pickText(
+    analysisWords(analysis, { description: analysis.summary }, analysis.summary_i18n),
+  );
   const tabs: { tab: Tab; title: string; count?: number }[] = [
     { tab: 'summary', title: t('analysis.tabs.summary') },
     { tab: 'page', title: t('analysis.tabs.page') },
@@ -549,7 +555,10 @@ function Analysis({
                 ? t('analysis.schemaLegacySummary')
                 : analysis.overview?.findings.length
                   ? analysis.overview.purpose
-                  : analysis.summary}
+                  : summary.description}
+              {!legacySchema && !analysis.overview?.findings.length && (
+                <PreparingMark picked={summary} />
+              )}
             </p>
             {analysis.overview && (
               <dl className="inspector-facts">
@@ -789,25 +798,31 @@ function Analysis({
 
         {tab === 'statements' && (
           <ul className="item-list">
-            {analysis.statements.map((s) => (
-              <li key={s.id} className="item" data-open={isChosen('statement', s.id)}>
-                <button
-                  type="button"
-                  className="item-head"
-                  onClick={() => onChoose({ kind: 'statement', id: s.id })}
-                >
-                  <span>
-                    <strong>
-                      <em className="tag" data-kind={s.kind}>
-                        {statementKey(s.kind) && t(statementKey(s.kind)!)}
-                      </em>{' '}
-                      {s.term}
-                    </strong>
-                    <small>{s.text}</small>
-                  </span>
-                </button>
-              </li>
-            ))}
+            {analysis.statements.map((s) => {
+              const said = pickText(
+                analysisWords(analysis, { label: s.term, description: s.text }, s.i18n),
+              );
+              return (
+                <li key={s.id} className="item" data-open={isChosen('statement', s.id)}>
+                  <button
+                    type="button"
+                    className="item-head"
+                    onClick={() => onChoose({ kind: 'statement', id: s.id })}
+                  >
+                    <span>
+                      <strong>
+                        <em className="tag" data-kind={s.kind}>
+                          {statementKey(s.kind) && t(statementKey(s.kind)!)}
+                        </em>{' '}
+                        {said.label}
+                      </strong>
+                      <small lang={said.language}>{said.description}</small>
+                      <PreparingMark picked={said} />
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         )}
 
@@ -815,23 +830,33 @@ function Analysis({
           <>
             <p className="inspector-note">{t('analysis.proposalsIntro')}</p>
             <ul className="item-list">
-              {analysis.class_proposals.map((p) => (
-                <li key={p.name} className="item proposal" data-open={isChosen('proposal', p.name)}>
-                  <button
-                    type="button"
-                    className="item-head"
-                    onClick={() => onChoose({ kind: 'proposal', id: p.name })}
+              {analysis.class_proposals.map((p) => {
+                const said = pickText(
+                  analysisWords(analysis, { label: p.label, description: p.description }, p.i18n),
+                );
+                return (
+                  <li
+                    key={p.name}
+                    className="item proposal"
+                    data-open={isChosen('proposal', p.name)}
                   >
-                    <span>
-                      <small className="proposal-kind">{t('analysis.newConcept')}</small>
-                      <strong>
-                        {p.label} <code>{p.name}</code>
-                      </strong>
-                      {p.description && <small>{p.description}</small>}
-                    </span>
-                  </button>
-                </li>
-              ))}
+                    <button
+                      type="button"
+                      className="item-head"
+                      onClick={() => onChoose({ kind: 'proposal', id: p.name })}
+                    >
+                      <span>
+                        <small className="proposal-kind">{t('analysis.newConcept')}</small>
+                        <strong>
+                          {said.label} <code>{p.name}</code>
+                        </strong>
+                        {said.description && <small>{said.description}</small>}
+                        <PreparingMark picked={said} />
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
               {analysis.relation_proposals.map((p) => (
                 <li key={p.name} className="item proposal" data-open={isChosen('proposal', p.name)}>
                   <button
@@ -844,7 +869,7 @@ function Analysis({
                       <strong className="document-relation">
                         {conceptLabel(p.domain)}
                         <em>
-                          {p.label}
+                          {pickText(analysisWords(analysis, { label: p.label }, p.i18n)).label}
                           <ArrowRight size={12} aria-hidden="true" />
                         </em>
                         {conceptLabel(p.range)}

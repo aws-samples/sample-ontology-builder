@@ -5,6 +5,9 @@ export default {
   progressExpand: 'Show {{count}} intermediate steps',
   progressCollapse: 'Collapse progress',
   toEnd: 'Jump to the newest',
+  textPreparing: 'Translation in preparation',
+  textPreparingNote:
+    'The words in this language are still being prepared; shown in their original language.',
   language: { label: 'Display language' },
   loading: 'Loading',
   close: 'Close',

@@ -11,8 +11,17 @@ import {
   type SourceNode,
 } from '../../lib/source-knowledge';
 import { useKnowledge } from './KnowledgeView';
+import { pickText } from '../../lib/display-text';
+import { shown, shownLabel } from '../../lib/knowledge';
 import './source-knowledge.css';
 import { SourceMapping } from './SourceMapping';
+
+/** A node's words as the reader reads them: its form in the screen's language, prepared
+ * with its document's analysis, where it has one (display-text.pickText). */
+function shownNode(node: SourceNode): SourceNode {
+  const picked = pickText({ label: node.label, description: node.description, forms: node.i18n });
+  return { ...node, label: picked.label, description: picked.description };
+}
 
 export function SourceKnowledgeView({
   projectId,
@@ -47,7 +56,7 @@ export function SourceKnowledgeView({
                   source.analysis_version === node.source.analysis_version,
               ),
             ) ?? []),
-          ].map((node) => [node.id, node]),
+          ].map((node) => [node.id, shownNode(node)]),
         ).values(),
       ]
     : [];
@@ -57,8 +66,8 @@ export function SourceKnowledgeView({
     .slice(0, 24)
     .map((concept) => ({
       id: `canonical:${concept.name}`,
-      label: concept.label || concept.name,
-      description: concept.description,
+      label: shownLabel(concept, concept.name),
+      description: shown(concept).description,
       kind: 'concept' as const,
       basis: 'project' as const,
     }));
@@ -75,7 +84,10 @@ export function SourceKnowledgeView({
                 source.analysis_version === edge.source.analysis_version,
             ),
         ) ?? []),
-      ].map((edge) => [edge.id, edge]),
+      ].map((edge) => [
+        edge.id,
+        { ...edge, label: pickText({ label: edge.label, forms: edge.i18n }).label },
+      ]),
     ).values(),
   ];
   const visible = [...nodes, ...projectNodes].filter((node) =>

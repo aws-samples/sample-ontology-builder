@@ -325,6 +325,37 @@ test('what the documents say about an answer is quoted with the document it is f
   expect(said).toHaveTextContent('운영 정책.pdf · 2번째 조각');
 });
 
+test("a document's evidence reads its text prepared with the analysis in the reader's language", async () => {
+  const evidence = {
+    document_id: 'd1',
+    document: '운영 정책.pdf',
+    kind: 'definition' as const,
+    text: 'NPU는 첫 결제일이 기준일인 유저다.',
+    quote: 'NPU는 첫 결제일이',
+    segment: 1,
+    about: 'NPU',
+    texts: { en: 'An NPU is a user whose first payment day is the reference day.' },
+  };
+  render(
+    <AnswerCard
+      question={question({
+        answer: { ...answer, engine: 'queryspec', fallthrough: [], evidence: [evidence] },
+      })}
+    />,
+  );
+  try {
+    await act(() => i18n.changeLanguage('en'));
+    const said = screen.getByRole('region', { name: 'From the documents' });
+    expect(said).toHaveTextContent(evidence.texts.en);
+    // The quote stays the document's own words.
+    expect(said).toHaveTextContent(evidence.quote);
+    await act(() => i18n.changeLanguage('ko'));
+    expect(screen.getByRole('region', { name: '문서에서' })).toHaveTextContent(evidence.text);
+  } finally {
+    await act(() => i18n.changeLanguage('ko'));
+  }
+});
+
 test('how an answer was computed is said in the reader language, from its code', async () => {
   const note = {
     code: 'period.latest',

@@ -1,3 +1,4 @@
+import type { Words } from './display-text';
 import { useQuery } from '@tanstack/react-query';
 import { request } from './api';
 import { useRealtimeQuery } from './useRealtime';
@@ -30,6 +31,8 @@ export type SourceNode = {
   source: SourceRevision;
   page: number;
   basis: 'source';
+  /** Its label and description in the project's other languages (prepared with its analysis). */
+  i18n?: Record<string, Words>;
 };
 export type SourceEdge = {
   id: string;
@@ -40,6 +43,7 @@ export type SourceEdge = {
   evidence_count: number;
   source: SourceRevision;
   page: number;
+  i18n?: Record<string, Words>;
 };
 export type SourceGraphPage = {
   graph_revision: string;

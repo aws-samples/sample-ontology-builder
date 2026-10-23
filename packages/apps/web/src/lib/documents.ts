@@ -1,5 +1,7 @@
 import i18n from '../i18n';
 import { putFile, request } from './api';
+import type { Readiness, Worded } from './display-text';
+import type { TextForm } from './knowledge';
 
 // A document, the segments it is cut into, and what its analysis asserts, each claim
 // resting on an exact quote of a segment. Mirrors core/documents/model.py.
@@ -193,7 +195,26 @@ export type DocumentStatement = {
   text: string;
   entities: string[];
   evidence: Evidence;
+  /** Its term (label) and text (description) in the project's other languages. */
+  i18n?: Record<string, TextForm>;
 };
+
+/** Which of the project's languages an analysis's words are prepared in. */
+export type PreparedTexts = { base: string; languages: Record<string, Readiness> };
+
+/** An analysis item's own words with its forms and the analysis's readiness, to pick. */
+export function analysisWords(
+  analysis: Pick<DocumentAnalysis, 'texts'>,
+  own: { label?: string; description?: string },
+  forms?: Record<string, TextForm>,
+): Worded {
+  return {
+    ...own,
+    forms,
+    base: analysis.texts?.base,
+    languages: analysis.texts?.languages,
+  };
+}
 
 export type DocumentAnalysis = {
   document_id: string;
@@ -206,14 +227,24 @@ export type DocumentAnalysis = {
   entities: DocumentEntity[];
   relations: DocumentRelation[];
   statements: DocumentStatement[];
-  class_proposals: { name: string; label: string; description: string; evidence: Evidence[] }[];
+  class_proposals: {
+    name: string;
+    label: string;
+    description: string;
+    evidence: Evidence[];
+    i18n?: Record<string, TextForm>;
+  }[];
   relation_proposals: {
     name: string;
     label: string;
     domain: string;
     range: string;
     evidence: Evidence[];
+    i18n?: Record<string, TextForm>;
   }[];
+  /** The summary in the project's other languages, and which languages are prepared. */
+  summary_i18n?: Record<string, TextForm>;
+  texts?: PreparedTexts | null;
   rejected: string[];
   quality?: DocumentQuality | null;
   content_version?: number | null;

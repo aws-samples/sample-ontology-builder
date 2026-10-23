@@ -1,6 +1,32 @@
 import type { ConceptGraph, ConceptInfo, ConceptLink, DocumentSource } from './concept-graph';
 import type { ProjectGraphRead } from './project-graph';
 import i18n from '../i18n';
+import type { TextForm } from './knowledge';
+
+/**
+ * A document node's words in the project's other languages, as its analysis prepared them
+ * (the projection's `label@en`, `description@en` properties): forms a screen picks from.
+ */
+export function shownForms(
+  properties: Record<string, unknown> | undefined,
+): Record<string, TextForm> | undefined {
+  const forms: Record<string, TextForm> = {};
+  for (const [key, value] of Object.entries(properties ?? {})) {
+    const [field, language] = key.split('@');
+    if (!language || typeof value !== 'string' || !['label', 'description'].includes(field))
+      continue;
+    forms[language] ??= {
+      label: '',
+      description: '',
+      synonyms: [],
+      origin: 'generated',
+      basis: '',
+      needs_review: false,
+    };
+    forms[language][field as 'label' | 'description'] = value;
+  }
+  return Object.keys(forms).length ? forms : undefined;
+}
 
 /** Adapt the common graph to the existing map, without modifying an execution snapshot. */
 export function unifiedConceptGraph(
@@ -27,6 +53,7 @@ export function unifiedConceptGraph(
         name: node.id,
         label: node.label,
         description: node.description,
+        i18n: shownForms(node.properties),
         synonyms: [],
         identifiers: [],
         bindings: [],

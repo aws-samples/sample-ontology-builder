@@ -5,6 +5,8 @@ export default {
   progressExpand: '途中の{{count}}ステップを表示',
   progressCollapse: '進行状況を折りたたむ',
   toEnd: '最新へ',
+  textPreparing: '翻訳を準備中',
+  textPreparingNote: 'この言語の文言はまだ準備中です。元の言語で表示しています。',
   language: { label: '表示言語' },
   loading: '読み込み中',
   close: '閉じる',

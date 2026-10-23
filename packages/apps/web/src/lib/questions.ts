@@ -123,6 +123,8 @@ export type DocumentEvidence = {
   segment: number;
   /** The word or the instance it is about, as the answer named it. */
   about: string;
+  /** Its text in the project's other languages, prepared with the document's analysis. */
+  texts?: Record<string, string>;
 };
 
 export type Fallthrough = {
