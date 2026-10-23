@@ -15,7 +15,8 @@ import { questionsApi, type ClarifyReply, type Question } from '../../lib/questi
 import type { AnswerTrace } from '../source/knowledge-search';
 import { useKnowledge } from '../source/KnowledgeView';
 import { AnswerDesk } from './AnswerDesk';
-import { AnswerSlot, type SlotActions } from './AnswerSlot';
+import type { SlotActions } from './AnswerSlot';
+import { AgentExchange } from './AgentExchange';
 import { exchangesOf } from './agent-thread';
 import { useConversationInUrl } from './conversation-url';
 import { ConversationMenu } from './ConversationMenu';
@@ -281,45 +282,19 @@ export function Conversation({
           </div>
         ) : (
           <div ref={followThread} className="question-thread">
-            {exchanges.map(({ question, turn, results }) => (
-              <div
-                key={cards[question.id] ?? question.id}
-                className="agent-exchange"
-                data-turn={turn ? question.id : undefined}
-              >
-                <AnswerSlot
-                  question={question}
-                  turn={turn}
-                  connection={connections[question.id]}
-                  picked={question.id === onDesk?.id}
-                  replying={reply.isPending}
-                  replyFailed={reply.isError && reply.variables?.id === question.id}
-                  canEdit={canEdit}
-                  suggestions={suggestions}
-                  snapshot={knowledge.data?.snapshot}
-                  act={act}
-                />
-                {results.some((result) => result.status !== 'running') && (
-                  <div className="agent-results">
-                    {results
-                      .filter((result) => result.status !== 'running')
-                      .map((result) => (
-                        <AnswerSlot
-                          key={result.id}
-                          question={result}
-                          embedded
-                          picked={result.id === onDesk?.id}
-                          replying={reply.isPending}
-                          replyFailed={reply.isError && reply.variables?.id === result.id}
-                          canEdit={canEdit}
-                          suggestions={suggestions}
-                          snapshot={knowledge.data?.snapshot}
-                          act={act}
-                        />
-                      ))}
-                  </div>
-                )}
-              </div>
+            {exchanges.map((exchange) => (
+              <AgentExchange
+                key={cards[exchange.question.id] ?? exchange.question.id}
+                exchange={exchange}
+                connection={connections[exchange.question.id]}
+                pickedId={onDesk?.id}
+                replying={reply.isPending}
+                replyFailedFor={reply.isError ? reply.variables?.id : undefined}
+                canEdit={canEdit}
+                suggestions={suggestions}
+                snapshot={knowledge.data?.snapshot}
+                act={act}
+              />
             ))}
             <ToEndButton shown={!atEnd} onClick={toEnd} />
           </div>
