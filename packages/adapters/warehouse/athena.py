@@ -2,7 +2,9 @@
 (core.analysis.athena's QueryResult and QueryFailed)."""
 
 import json
+import threading
 import time
+import weakref
 from typing import Any
 
 import boto3
@@ -99,6 +101,25 @@ def _now() -> float:
     return time.monotonic()
 
 
+# One Athena client a session, made once: clients are thread-safe, and making one for every
+# query cost a share of its time (2026-10-23 review S, F).
+_CLIENTS: weakref.WeakKeyDictionary[boto3.Session, Any] = weakref.WeakKeyDictionary()
+_CLIENTS_LOCK = threading.Lock()
+
+
+def athena_client(session: boto3.Session) -> Any:
+    """The session's Athena client, made the first time it is asked for."""
+    with _CLIENTS_LOCK:
+        try:
+            found = _CLIENTS.get(session)
+        except TypeError:  # a session no weak reference can name (a test's stand-in)
+            return session.client("athena")
+        if found is None:
+            found = session.client("athena")
+            _CLIENTS[session] = found
+        return found
+
+
 @traced("sql.engine")
 def run_query(
     session: boto3.Session,
@@ -119,7 +140,7 @@ def run_query(
     QueryTruncated instead. `stopped`: whether the question it runs for was stopped,
     asked every STOP_LOOK_S while it runs; stopped, the query is stopped in Athena and
     Cancelled raised with what it scanned once it ended (billed)."""
-    athena = session.client("athena")
+    athena = athena_client(session)
     submitted = time.monotonic()
     try:
         execution_id = athena.start_query_execution(

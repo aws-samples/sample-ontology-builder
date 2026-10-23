@@ -91,6 +91,19 @@ def annotate(**attributes: Any) -> None:
                     return
 
 
+def waited_ms(ms: float) -> None:
+    """Add time spent waiting for a lock or a budget reservation to the current span's
+    `lock_wait_ms` (summed over its waits); nothing outside a trace."""
+    trace = _current.get()
+    if trace is None or ms <= 0:
+        return
+    with trace.lock:
+        for record in reversed(trace.spans):
+            if record["id"] == _parent.get():
+                record["lock_wait_ms"] = round(record.get("lock_wait_ms", 0) + ms, 3)
+                return
+
+
 @contextmanager
 def tracing(trace: Trace) -> Iterator[Trace]:
     token, parent = _current.set(trace), _parent.set(None)
@@ -127,6 +140,8 @@ def start_span(
     if trace is None:
         return record, lambda _error: None
     start = time.monotonic()
+    # CPU time is the thread's own: said when the span ends on the thread it began on.
+    thread, cpu = threading.get_ident(), time.thread_time()
     record.update(
         id=uuid4().hex,
         parent_id=_parent.get(),
@@ -145,6 +160,8 @@ def start_span(
             if error is not None:
                 record["error_type"] = type(error).__name__
             record["elapsed_ms"] = round((time.monotonic() - start) * 1000, 3)
+            if threading.get_ident() == thread:
+                record["cpu_ms"] = round((time.thread_time() - cpu) * 1000, 3)
         with suppress(Exception):  # An unavailable metrics sink cannot change execution.
             log.info("execution.span %s", json.dumps(trace.identity | record, default=str))
 

@@ -96,3 +96,87 @@ def test_pinning_can_write_only_a_private_cache_and_never_an_operational_artifac
         private.put_json("projects/p/knowledge/v2/snapshot.json", "changed")
     with pytest.raises(RuntimeError):
         private.delete("projects/p/knowledge/newest.json")
+
+
+def test_queries_run_together_holding_the_lock_only_to_reserve_and_settle_the_budget():
+    """Review S, A: the run lock held across a query made every query of an evaluation
+    wait for the one before it. Two now run at once, their caps within what is left; a
+    third that would start with less than it gets once they settle waits for them."""
+    import threading
+
+    store, run = running(budget=100)
+    run.runtime["scan_limit_bytes"] = 40
+    control = EvaluationControl(store, run, lambda: 900, lambda _: True)
+    both = threading.Barrier(2, timeout=5)
+    caps: list[int] = []
+    guard = threading.Lock()
+
+    def query(_source, consume, cap, *, stop):
+        with guard:
+            caps.append(cap)
+
+        def read(sql):
+            if sql != "SELECT 3":
+                both.wait()  # breaks if the two cannot run at the same time
+            consume(30)
+            return QueryResult(["n"], [["1"]], 30)
+
+        return read
+
+    read = control.factory(query)(None, lambda _: None)
+    errors: list[BaseException] = []
+
+    def run_one(sql):
+        try:
+            read(sql)
+        except BaseException as error:
+            errors.append(error)
+
+    threads = [threading.Thread(target=run_one, args=(f"SELECT {i}",)) for i in (1, 2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    assert errors == [] and sorted(caps) == [40, 40]
+    # 40 left: the third's cap is all of it, never more than is left.
+    read("SELECT 3")
+    assert caps[-1] == 40
+    saved = store.get_run("p", "r")
+    assert (saved.scanned_bytes, saved.reserved_bytes) == (90, 0)
+
+
+def test_a_query_with_less_room_than_it_would_get_waits_for_the_running_one_to_settle():
+    import threading
+
+    store, run = running(budget=50)
+    run.runtime["scan_limit_bytes"] = 40
+    control = EvaluationControl(store, run, lambda: 900, lambda _: True)
+    started, release = threading.Event(), threading.Event()
+    caps: list[int] = []
+
+    def query(_source, consume, cap, *, stop):
+        caps.append(cap)
+
+        def read(sql):
+            if sql == "SELECT 1":
+                started.set()
+                release.wait(5)
+            return QueryResult(["n"], [["1"]], 5)
+
+        return read
+
+    read = control.factory(query)(None, lambda _: None)
+    first = threading.Thread(target=read, args=("SELECT 1",))
+    first.start()
+    started.wait(5)
+    second = threading.Thread(target=read, args=("SELECT 2",))
+    second.start()
+    second.join(0.3)
+    # 10 free beside the first's 40: the second waits rather than start with 10.
+    assert second.is_alive() and caps == [40]
+    release.set()
+    first.join(5)
+    second.join(5)
+    # The first settled at 5 scanned: 45 left, the second's cap the query's 40.
+    assert caps == [40, 40]
+    assert store.get_run("p", "r").reserved_bytes == 0

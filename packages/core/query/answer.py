@@ -1286,7 +1286,10 @@ def _held_by(
     service's rows are all of its members' (alike_tables then picks or combines them)."""
     if probe is None:
         return None
-    said = set(literals(question))
+    # The asker's own scope (a default filter's values) is held by every option: it never
+    # decides, so it is not probed (as held_apart leaves it out; review S, C).
+    defaults = {v for t in snapshot.terms if t.default_filter for r in t.refers for v in r.values}
+    said = set(literals(question)) - defaults
     if not said:
         return None
     tables = [r.table for o in asking.options for r in o.refers if r.table]
