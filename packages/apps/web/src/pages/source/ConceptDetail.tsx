@@ -95,8 +95,12 @@ export function ConceptDetail({
           className="concept-widen"
           onClick={() =>
             openSteward({
-              about: { kind: 'concept', id: concept.name, title: concept.label },
-              seed: t('concept.widenSeed', { label: concept.label }),
+              about: {
+                kind: 'concept',
+                id: concept.name,
+                title: shownLabel(concept, concept.name),
+              },
+              seed: t('concept.widenSeed', { label: shownLabel(concept, concept.name) }),
             })
           }
         >
@@ -204,7 +208,7 @@ export function ConceptDetail({
                             <strong>{label(link[group.other])}</strong>
                             {link.relations.map((r) => (
                               <small key={r.id} className="concept-relation">
-                                {r.label || r.columns.join(', ')}
+                                {shownLabel(r, r.columns.join(', '))}
                                 <em data-measured={r.join !== null}>
                                   {r.join
                                     ? r.coverage !== null
@@ -219,7 +223,7 @@ export function ConceptDetail({
                             ))}
                             {link.stated.map((kind) => (
                               <small key={kind.name} className="concept-relation">
-                                {kind.label}
+                                {shownLabel(kind, kind.name)}
                                 <em data-measured={false}>{t('concept.stated')}</em>
                               </small>
                             ))}
@@ -353,8 +357,10 @@ export function ConceptDetail({
                                   onFocus({ kind: 'table', id, tab: 'columns', item: column })
                                 }
                               >
-                                {tables.get(id)?.columns.find((c) => c.name === column)?.label ||
-                                  column}
+                                {shownLabel(
+                                  tables.get(id)?.columns.find((c) => c.name === column) ?? {},
+                                  column,
+                                )}
                                 <code>{column}</code>
                               </button>
                             ))}

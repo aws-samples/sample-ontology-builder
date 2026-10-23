@@ -119,3 +119,78 @@ test('display language is explicit when resolving concept labels', () => {
   expect(changeLabels(snapshot, [relation], 'en')(relation).title).toBe('Agent error → Device');
   expect(changeLabels(snapshot, [relation], 'ko')(relation).title).toBe('에이전트 오류 → 단말');
 });
+
+const forms = (en: string, ja: string) =>
+  Object.fromEntries(
+    Object.entries({ en, ja }).map(([language, label]) => [
+      language,
+      {
+        label,
+        description: '',
+        synonyms: [],
+        origin: 'generated' as const,
+        basis: '',
+        needs_review: false,
+      },
+    ]),
+  );
+
+test('metrics and learned terms use translations from the historical snapshot by stable ID', () => {
+  const snapshot = initialKnowledge('p');
+  snapshot.metrics = [
+    {
+      id: 'addresses:count',
+      name: 'address_count',
+      label: '주소 수',
+      description: '',
+      synonyms: [],
+      table: tableId,
+      aggregation: 'count',
+      target_column: null,
+      filters: [],
+      time_column: null,
+      unknowns: [],
+      status: 'valid',
+      problems: [],
+      proposed: null,
+      i18n: forms('Address count', '住所数'),
+    },
+  ];
+  snapshot.terms = [
+    {
+      term: '고객',
+      meaning: '구매한 사람',
+      refers: [],
+      synonyms: [],
+      source: 'conversation',
+      added_by: 'user',
+      added_at: '',
+      i18n: forms('Customer', '顧客'),
+    },
+  ];
+  const metric: Reached = {
+    kind: 'metric',
+    id: 'addresses:count',
+    label: '이전 주소 수',
+    how: 'changed',
+    through: '',
+  };
+  const term: Reached = { kind: 'term', id: '고객', label: '고객', how: 'added', through: '' };
+  for (const [language, titles] of [
+    ['ja', ['住所数', '顧客']],
+    ['en', ['Address count', 'Customer']],
+    ['ko', ['주소 수', '고객']],
+  ] as const) {
+    const labelFor = changeLabels(snapshot, [metric, term], language);
+    expect([labelFor(metric).title, labelFor(term).title]).toEqual(titles);
+  }
+  // Neither a missing snapshot nor a removed record may borrow a similarly named metric.
+  const removed = { ...metric, id: 'removed:count', label: '주소 수', how: 'removed' as const };
+  expect(changeLabels(snapshot, [removed], 'ja')(removed)).toEqual({
+    title: '주소 수',
+    context: '',
+  });
+  expect(changeLabels(undefined, [metric], 'ja')(metric).title).toBe('이전 주소 수');
+  expect(metric.label).toBe('이전 주소 수');
+  expect(term.id).toBe('고객');
+});

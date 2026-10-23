@@ -10,6 +10,7 @@ import type { AnalysisRun } from '../../lib/analyses';
 import { keys } from '../../lib/query-keys';
 import { DraftProvider } from './DraftContext';
 import { draftKey } from './knowledge-draft';
+import i18n from '../../i18n';
 
 function column(name: string, label: string, role: ColumnKnowledge['role']): ColumnKnowledge {
   return {
@@ -850,4 +851,134 @@ test('known empty knowledge stays empty during background invalidation and can l
   ready = true;
   await act(async () => unblock?.());
   await waitFor(() => expect(state).toHaveTextContent('ready'));
+});
+
+const translatedForm = (label: string, description = '') => ({
+  label,
+  description,
+  synonyms: [],
+  origin: 'generated' as const,
+  basis: 'test',
+  needs_review: false,
+});
+
+const translatedSnapshot: KnowledgeSnapshot = {
+  ...snapshot,
+  tables: [
+    {
+      ...sales,
+      i18n: { en: translatedForm('Sales') },
+      columns: sales.columns.map((c) => ({
+        ...c,
+        i18n: {
+          en: translatedForm(
+            c.name === 'country_cd' ? 'Country code' : c.name,
+            'Translated column meaning',
+          ),
+        },
+      })),
+    },
+    {
+      ...country,
+      i18n: { en: translatedForm('Country') },
+      columns: [
+        {
+          ...country.columns[0],
+          i18n: { en: translatedForm('Two-letter code', 'Translated key meaning') },
+        },
+      ],
+    },
+  ],
+  concepts: [
+    { ...snapshot.concepts![0], i18n: { en: translatedForm('Country') } },
+    {
+      name: 'region',
+      label: '지역',
+      source: 'document:d',
+      synonyms: [],
+      identifiers: [],
+      bindings: [],
+      key_size: 0,
+      problems: [],
+      i18n: { en: translatedForm('Region') },
+    },
+  ],
+  concept_relations: [
+    {
+      id: 'country_region',
+      subject: 'country',
+      object: 'region',
+      table: sales.id,
+      columns: ['country_cd'],
+      label: '국가의 지역',
+      join: 'j1',
+      coverage: 1,
+      i18n: { en: translatedForm('Country region') },
+    },
+  ],
+  relation_types: [
+    {
+      name: 'belongs_to',
+      label: '속한다',
+      description: '',
+      domain: 'country',
+      range: 'region',
+      source: 'document:d',
+      i18n: { en: translatedForm('Belongs to') },
+    },
+  ],
+};
+
+test('concept columns and both kinds of relation use the selected language, including after switching', async () => {
+  const user = userEvent.setup();
+  await i18n.changeLanguage('en');
+  try {
+    renderView('graph', translatedSnapshot);
+    const concept = await screen.findByRole('button', { name: 'Concept Country' });
+    await user.click(concept);
+    expect(screen.getByText('Country region')).toBeInTheDocument();
+    expect(screen.getByText('Belongs to')).toBeInTheDocument();
+    expect(screen.queryByText('국가의 지역')).not.toBeInTheDocument();
+    await user.click(concept);
+    const map = screen.getByRole('group', { name: 'Country: the tables and columns that hold it' });
+    const column = within(map).getByRole('button', { name: 'Country code country_cd' });
+    expect(column.querySelector('title')).toHaveTextContent(
+      'Country code · country_cd · Translated column meaning',
+    );
+    expect(within(map).getByRole('button', { name: 'Two-letter code cd' })).toBeInTheDocument();
+    await act(() => i18n.changeLanguage('ko'));
+    expect(screen.getByRole('button', { name: '국가코드 country_cd' })).toBeInTheDocument();
+    expect(screen.getByText('국가의 지역')).toBeInTheDocument();
+    await act(() => i18n.changeLanguage('en'));
+    expect(screen.getByRole('button', { name: 'Country code country_cd' })).toBeInTheDocument();
+    expect(screen.getByText('Belongs to')).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: /Tables/ }));
+    expect(
+      within(screen.getByRole('tabpanel')).getByRole('button', {
+        name: /Country code\s*country_cd/,
+      }),
+    ).toBeInTheDocument();
+  } finally {
+    await act(() => i18n.changeLanguage('ko'));
+  }
+});
+
+test('table drill localizes centre and neighbour columns and highlights a translated search', async () => {
+  const user = userEvent.setup();
+  await i18n.changeLanguage('en');
+  try {
+    renderView('tables', translatedSnapshot);
+    const card = await screen.findByRole('button', { name: /^Sales ·/ });
+    await user.click(card);
+    await user.click(card);
+    const map = screen.getByRole('group', { name: 'Sales: columns and links' });
+    const column = within(map).getByRole('button', { name: 'Country code country_cd' });
+    const neighbour = within(map).getByRole('button', { name: 'Two-letter code cd' });
+    expect(neighbour.querySelector('title')).toHaveTextContent('Translated key meaning');
+    await user.type(screen.getByRole('searchbox'), 'Country code');
+    expect(column).toHaveClass('match');
+    expect(within(map).queryByText('국가코드')).not.toBeInTheDocument();
+  } finally {
+    await act(() => i18n.changeLanguage('ko'));
+  }
 });

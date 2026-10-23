@@ -13,6 +13,7 @@ import { fullKo, percent } from '../../lib/format';
 import {
   shown,
   shownLabel,
+  formWords,
   AGGREGATION,
   COLUMN_ROLE,
   TABLE_ROLE,
@@ -48,7 +49,7 @@ import { tableGrain } from './table-grain';
 type Go = (focus: Focus, replace?: boolean) => void;
 
 const label = (table: TableKnowledge | undefined, name: string) =>
-  table?.columns.find((c) => c.name === name)?.label || name;
+  shownLabel(table?.columns.find((c) => c.name === name) ?? {}, name);
 
 /** One table: a header that stays, and its knowledge split into tabs instead of one long page. */
 export function TableDetail({
@@ -417,7 +418,9 @@ function Metrics({
   const { t } = useTranslation('sources');
   const [words, setWords] = useState('');
   if (!metrics.length) return <p className="inspector-note">{t('table.noMetrics')}</p>;
-  const shown = metrics.filter((m) => matches(words, m.label, m.name, ...m.synonyms));
+  const shown = metrics.filter((m) =>
+    matches(words, m.label, m.name, ...m.synonyms, ...formWords(m)),
+  );
   return (
     <>
       <div className="item-list-tools">
@@ -659,7 +662,9 @@ function Columns({
   const { t } = useTranslation('sources');
   const [words, setWords] = useState('');
   const shown = orderedColumns(table).filter(
-    (c) => c.name === item || matches(words, c.label, c.name, c.description, ...c.synonyms),
+    (c) =>
+      c.name === item ||
+      matches(words, c.label, c.name, c.description, ...c.synonyms, ...formWords(c)),
   );
   const groups = new Map<string, ColumnKnowledge[]>();
   for (const c of shown) groups.set(c.role, [...(groups.get(c.role) ?? []), c]);
@@ -820,7 +825,7 @@ function ColumnItem({
                     onFocus({ kind: 'table', id: table.id, tab: 'metrics', item: m.id }, true)
                   }
                 >
-                  {m.label}
+                  {shownLabel(m, m.name)}
                 </button>
               ))}
             </div>

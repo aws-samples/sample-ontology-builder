@@ -225,7 +225,7 @@ export function ConceptMap({
                   `${shownLabel(info.get(edge.link.from)?.concept ?? {})} → ${shownLabel(info.get(edge.link.to)?.concept ?? {})}`,
                   ...edge.link.relations.map(
                     (r) =>
-                      `· ${r.label || r.columns.join(', ')} (${byTable.get(r.table)?.name ?? r.table}, ${
+                      `· ${shownLabel(r, r.columns.join(', '))} (${byTable.get(r.table)?.name ?? r.table}, ${
                         r.join ? t('concept.measured') : t('concept.judged')
                       })`,
                   ),

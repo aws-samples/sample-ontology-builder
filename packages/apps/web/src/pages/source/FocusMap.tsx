@@ -4,6 +4,9 @@ import { useTranslation } from 'react-i18next';
 import { locale } from '../../i18n';
 import {
   TABLE_ROLE,
+  shown,
+  shownLabel,
+  formWords,
   tableTitle,
   type JoinKnowledge,
   type TableKnowledge,
@@ -82,7 +85,9 @@ export function FocusMap({
   const matches = (name: string) => {
     const c = byName.get(name);
     return Boolean(
-      words && c && `${c.label} ${c.name}`.toLocaleLowerCase(locale()).includes(words),
+      words &&
+      c &&
+      [c.label, c.name, ...formWords(c)].join(' ').toLocaleLowerCase(locale()).includes(words),
     );
   };
   const pickColumn = (name: string) =>
@@ -146,7 +151,7 @@ export function FocusMap({
               key={row.key}
               card={layout.centre}
               row={row}
-              label={c.label || c.name}
+              label={shownLabel(c, c.name)}
               name={c.name}
               tag={
                 kind === 'key'
@@ -162,7 +167,9 @@ export function FocusMap({
               dim={choosing && !litColumns.has(c.name) && column !== c.name}
               match={matches(c.name)}
               knobs={knobs.get(c.name)}
-              title={[c.label, c.name, c.type, c.description].filter(Boolean).join(' · ')}
+              title={[shown(c).label, c.name, c.type, shown(c).description]
+                .filter(Boolean)
+                .join(' · ')}
               onPick={() => pickColumn(c.name)}
             />
           );
@@ -184,7 +191,7 @@ export function FocusMap({
                   key={row.key}
                   card={card}
                   row={row}
-                  label={c?.label || row.column}
+                  label={shownLabel(c ?? {}, row.column)}
                   name={row.column}
                   tag={
                     row.scope.length > 1
@@ -196,10 +203,10 @@ export function FocusMap({
                   dim={choosing && !litRows.has(`${card.table.id}:${row.key}`)}
                   match={false}
                   title={[
-                    c?.label,
+                    shown(c ?? {}).label,
                     row.column,
                     ...row.scope.map(([k, v]) => `${k} = ${v}`),
-                    c?.description,
+                    shown(c ?? {}).description,
                   ]
                     .filter(Boolean)
                     .join(' · ')}

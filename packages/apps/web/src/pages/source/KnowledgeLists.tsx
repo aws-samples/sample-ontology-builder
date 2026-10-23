@@ -5,6 +5,7 @@ import { fullKo } from '../../lib/format';
 import {
   shown,
   shownLabel,
+  formWords,
   columnName,
   describeMetric,
   proposalsOf,
@@ -143,7 +144,15 @@ export function KnowledgeList({
         <ul className="item-list">
           {[...scope.concepts.concepts]
             .sort((a, b) => b.tables.length - a.tables.length)
-            .filter((c) => matches(words, c.concept.label, c.concept.name, ...c.concept.synonyms))
+            .filter((c) =>
+              matches(
+                words,
+                c.concept.label,
+                c.concept.name,
+                ...c.concept.synonyms,
+                ...formWords(c.concept),
+              ),
+            )
             .map((c) => (
               <li key={c.concept.name} className="item">
                 <button
@@ -235,7 +244,7 @@ export function KnowledgeList({
                     }
                   >
                     <span>
-                      <strong>{column?.label || domain.code_column}</strong>
+                      <strong>{shownLabel(column ?? {}, domain.code_column)}</strong>
                       <small>
                         {table ? tableTitle(table) : domain.table} ·{' '}
                         {t('lists.codeCount', { count: Object.keys(domain.values).length })}
@@ -274,7 +283,8 @@ function Tables({ scope, words, onFocus }: { scope: KnowledgeScope; words: strin
     <>
       {LANES.map(({ lane, title, caption }) => {
         const tables = scope.tables.filter(
-          (t) => laneOf(t) === lane && matches(words, t.label, t.name, t.description),
+          (t) =>
+            laneOf(t) === lane && matches(words, t.label, t.name, t.description, ...formWords(t)),
         );
         if (!tables.length) return null;
         return (
@@ -321,7 +331,8 @@ function Metrics({ scope, words, onFocus }: { scope: KnowledgeScope; words: stri
     <>
       {scope.tables.map((table) => {
         const metrics = scope.metrics.filter(
-          (m) => m.table === table.id && matches(words, m.label, m.name, ...m.synonyms),
+          (m) =>
+            m.table === table.id && matches(words, m.label, m.name, ...m.synonyms, ...formWords(m)),
         );
         if (!metrics.length) return null;
         return (

@@ -300,3 +300,42 @@ test('a definition pair measured apart and undecided is a proposal whose two ans
     expect(proposalsOf(tables, metrics, [pair(more)])).toEqual([]);
   expect(proposalsOf(tables, metrics.slice(0, 1), [pair({})])).toEqual([]);
 });
+
+test('metric explanations translate target, filter and denominator labels together', async () => {
+  const { default: i18n } = await import('../i18n');
+  const form = (label: string) => ({
+    label,
+    description: '',
+    synonyms: [],
+    origin: 'generated' as const,
+    basis: '',
+    needs_review: false,
+  });
+  const table = {
+    ...shop,
+    columns: [
+      { ...shop.columns[0], i18n: { en: form('Amount'), ja: form('金額') } },
+      {
+        ...shop.columns[0],
+        name: 'active',
+        label: '활성 여부',
+        i18n: { en: form('Active'), ja: form('有効') },
+      },
+    ],
+  };
+  const metric = { ...perMember, filters: [{ column: 'active', op: '=', value: 'true' }] };
+  const denominator = { ...ratioMetrics[1], i18n: { en: form('Buyers'), ja: form('購入者数') } };
+  try {
+    await i18n.changeLanguage('en');
+    expect(describeMetric(metric, table, [denominator])).toBe(
+      'Amount Sum · Active = true ÷ Buyers',
+    );
+    await i18n.changeLanguage('ja');
+    const japanese = describeMetric(metric, table, [denominator]);
+    expect(japanese).toContain('有効 = true');
+    expect(japanese).toContain('÷ 購入者数');
+    expect(japanese).not.toMatch(/[가-힣]/);
+  } finally {
+    await i18n.changeLanguage('ko');
+  }
+});

@@ -128,7 +128,7 @@ def test_no_field_of_the_spec_is_ever_shown(word):
 
 def test_english_words_that_are_also_field_names_stay_words():
     assert shown("Counted the revenue by day, top of the list first.") == (
-        "Counted the 총 매출액 by day, top of the list first."
+        "Counted the revenue by day, top of the list first."
     )
     assert shown(
         "Read as period_relative(yesterday).", period={"start": "2026-07-28", "end": "2026-07-28"}
@@ -250,3 +250,20 @@ def test_words_and_codes_that_name_nothing_in_the_catalog_stay():
         "day count",
         "ERROR_PUSH (enroll_fail)",
     ]
+
+
+def test_english_reason_does_not_reinsert_korean_catalog_labels():
+    from core.knowledge.model import TextForm
+
+    snapshot = SNAPSHOT.model_copy(deep=True)
+    snapshot.metrics[0].i18n["en"] = TextForm(
+        label="Revenue", description="", synonyms=[], origin="generated", basis="test"
+    )
+    snapshot.tables[0].columns[1].i18n["en"] = TextForm(
+        label="Net revenue", description="", synonyms=[], origin="generated", basis="test"
+    )
+    assert (
+        shown_reason("Counted revenue using net_revenue.", spec(), snapshot)
+        == "Counted Revenue using Net revenue."
+    )
+    assert SNAPSHOT.metrics[0].label == "총 매출액"
