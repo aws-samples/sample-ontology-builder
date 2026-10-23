@@ -87,3 +87,75 @@ def test_a_running_turn_goes_on_over_a_translation_and_stops_on_changed_knowledg
     with pytest.raises(Refused) as error:
         checked(changed, turn_on(92))
     assert error.value.status_code == 409
+
+
+def explored(repo: InMemoryKnowledgeRepository, turn: AgentTurn) -> dict:
+    """The graph tool's result for a turn when the project's graph is at version 93."""
+    from mcp_contract.agent import ModelTools
+
+    from application.questions.agent_models import ToolCall
+
+    class Client:
+        async def call(self, name, **arguments):
+            return {"basis": {"knowledge_version": 93, "manifest": "m"}, "nodes": []}
+
+    service = SimpleNamespace(
+        get=lambda *_: turn,
+        questions=SimpleNamespace(get=lambda *_: None),
+        rescoped=lambda _: True,
+        knowledge=repo,
+    )
+    loop = AgentLoop(service, None, None)  # type: ignore[arg-type]
+
+    async def nothing(*_):
+        return None
+
+    tools = ModelTools(Client(), lambda _: None, loop.check, nothing)
+    spec = {"toolSpec": {"name": "explore_project_knowledge", "inputSchema": {"json": {}}}}
+    tools._specs = {"explore_project_knowledge": spec}
+    call = ToolCall(id="g", name="explore_project_knowledge", arguments={})
+    return asyncio.run(tools.execute(turn, call))
+
+
+def test_the_graph_tool_reads_a_translation_of_the_turn_s_knowledge():
+    """4dbaad930 review F8: the turn went on over v93 (a translation of v92), but the graph
+    tool compared the numbers and refused it."""
+    translated = chain(version(92, "analysis:run-1", None), version(93, "translate:en", 92))
+    turn = turn_on(92)
+    assert explored(translated, turn).get("code") != "knowledge.changed"
+    assert turn.graph_manifest == "m"
+    changed = chain(version(92, "analysis:run-1", None), version(93, "analysis:run-2", 92))
+    with pytest.raises(Refused):
+        explored(changed, turn_on(92))
+
+
+def test_an_end_written_is_never_written_over():
+    """4dbaad930 review F9: a session-close error after the completed turn was saved
+    wrote it failed."""
+    from application.knowledge.knowledge_store import InMemoryKnowledgeRepository as Knowledge
+    from application.projects.repository import InMemoryProjectRepository, Project
+    from application.questions.agent_models import TurnInput
+    from application.questions.agent_service import AgentService
+    from application.questions.agent_store import InMemoryTurnRepository
+    from application.questions.question_store import (
+        InMemoryConversationRepository,
+        InMemoryQuestionRepository,
+    )
+
+    now = datetime.now(UTC)
+    projects = InMemoryProjectRepository()
+    projects.create(Project("p", "Project", "", now, now), "alice")
+    agent = AgentService(
+        InMemoryTurnRepository(), projects, Knowledge(), InMemoryConversationRepository(),
+        InMemoryQuestionRepository(), ("global.anthropic.claude-sonnet-5-5",),
+        relations=lambda _: {},
+    )  # fmt: skip
+    turn = agent.claim(
+        agent.create("p", "alice", TurnInput(request_id="ended-once-00000001", question="q"))
+    )
+    assert turn is not None
+    turn.status, turn.text, turn.finished_at = "completed", "답", datetime.now(UTC)
+    agent.save(turn)
+    turn.status, turn.error = "failed", "에이전트 연결을 완료하지 못했습니다."
+    assert agent.end(turn) is False
+    assert agent.turns.get("p", turn.id).status == "completed"

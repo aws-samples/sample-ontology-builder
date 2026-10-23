@@ -171,6 +171,9 @@ class AgentTurn(BaseModel):
     # The documents' share of the turn is spent while no data question has run: the
     # room left is kept for one (agent_loop.DATA_ROOM); document tools are not run.
     documents_spent: bool = Field(default=False, exclude_if=lambda v: not v)
+    # The answer composed before a coverage repair: the turn's answer, its missing parts
+    # said, when the repair cannot land (agent_loop._answer_gathered).
+    composed_fallback: dict[str, Any] = Field(default_factory=dict, exclude_if=lambda v: not v)
     # Legacy readers see scope=EVERYTHING and safely withhold independently granted
     # source answers from scoped readers; current readers recheck the original scope.
     source_scope: AnsweredScope | None = Field(default=None, exclude_if=lambda v: v is None)
