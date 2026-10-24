@@ -666,6 +666,7 @@ def _write() -> dict[str, Any]:
         ChoiceInput,
         ClarifyInput,
     )
+    from application.questions.agent_steps import close, note_ready
     from application.questions.question_store import (
         AnsweredScope,
         Conversation,
@@ -807,6 +808,15 @@ def _write() -> dict[str, Any]:
     )
     agent.advance("understand")
     agent.advance("query", "rollback-query", stage="queryspec", step="query")
+    # What the person was told while it worked, and its result shown before its words
+    # (agent_steps, 2026-10-24): the release before reads past both.
+    note_ready(
+        agent,
+        "rollback-query",
+        {"status": "answered", "question_id": QUESTION},
+        AT + timedelta(minutes=3, seconds=40),
+    )
+    close(agent, agent.finished_at)
     agent = DynamoTurnRepository(TABLE).create(agent)
     questions.put(agent.display())
     choice = agent.model_copy(

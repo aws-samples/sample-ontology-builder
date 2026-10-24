@@ -178,6 +178,10 @@ class EvaluationAnswer(BaseModel):
     row_lower_bound: int = 0
     truncated: bool = False
     elapsed_ms: int = 0
+    # From the question to the person's first useful result: the answer itself on the
+    # engine path; on the agent path its first data result shown early, else its answer
+    # (agent_steps). None: no result, or kept before it was measured.
+    first_result_ms: int | None = Field(default=None, exclude_if=lambda v: v is None)
     billed_bytes: int = 0
     reference_bytes: int = 0
     checks: list[CheckResult] = []
@@ -293,6 +297,8 @@ class EvaluationSummary(BaseModel):
     cancel_requested: bool = False
     latency_p50_ms: int | None = None
     latency_p95_ms: int | None = None
+    first_result_p50_ms: int | None = None
+    first_result_p95_ms: int | None = None
     before_latency_p50_ms: int | None = None
     revision: int = 1
     error: str = ""
@@ -305,6 +311,14 @@ def summary(run: EvaluationRun) -> EvaluationSummary:
 
     def percentile(values: list[EvaluationAnswer], fraction: float) -> int | None:
         times = sorted(a.elapsed_ms for a in values if a.status not in {"failed", "cancelled"})
+        return times[max(0, ceil(len(times) * fraction) - 1)] if times else None
+
+    def first(values: list[EvaluationAnswer], fraction: float) -> int | None:
+        times = sorted(
+            a.first_result_ms
+            for a in values
+            if a.first_result_ms is not None and a.status not in {"failed", "cancelled"}
+        )
         return times[max(0, ceil(len(times) * fraction) - 1)] if times else None
 
     return EvaluationSummary(
@@ -343,6 +357,8 @@ def summary(run: EvaluationRun) -> EvaluationSummary:
         cancel_requested=run.cancel_requested,
         latency_p50_ms=percentile(answers, 0.5),
         latency_p95_ms=percentile(answers, 0.95),
+        first_result_p50_ms=first(answers, 0.5),
+        first_result_p95_ms=first(answers, 0.95),
         before_latency_p50_ms=percentile([r.before for r in run.results], 0.5),
         revision=run.revision,
         error=run.error,

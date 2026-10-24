@@ -1,0 +1,250 @@
+"""What a person is told while an agent turn works (agent_steps): one current step in fixed
+words, labels only, and data results shown early only once nothing left can change them."""
+
+import asyncio
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_agent_context import answered, loop_for, tool_use
+
+from application.questions.agent_loop import ModelReply
+from application.questions.agent_models import AgentLimits, StepCode, ToolCall
+from application.questions.agent_steps import (
+    TEMPLATES,
+    close,
+    first_result_ms,
+    follow,
+    labels,
+    note_ready,
+    progress_event,
+    settled,
+    step_to,
+    text,
+    total_ms,
+)
+from application.questions.agent_words import untrusted
+
+CODES: tuple[StepCode, ...] = tuple(TEMPLATES)
+WORDS = {
+    "metric": "결제 건수",
+    "table": "결제 기록",
+    "document": "안내서.pdf",
+    "done": 1,
+    "total": 3,
+}
+
+
+def a_turn():
+    _, turn = loop_for(None, AgentLimits())
+    return turn
+
+
+@pytest.mark.parametrize("code", CODES)
+def test_every_step_has_a_sentence_in_each_language_with_and_without_its_words(code):
+    from application.questions.agent_models import TurnStep
+
+    now = datetime.now(UTC)
+    bare = TurnStep(sequence=1, step=code, started_at=now)
+    full = TurnStep(sequence=1, step=code, words=WORDS, started_at=now)
+    said = {language: text(bare, language) for language in ("ko", "en", "ja")}
+    assert all(said.values()) and len(set(said.values())) == 3
+    for language in ("ko", "en", "ja"):
+        filled = text(full, language)
+        assert "{" not in filled and "}" not in filled
+    # A language with no sentences of its own is told in Korean.
+    assert text(bare, None) == said["ko"] == text(bare, "fr")
+
+
+def test_a_sentence_fills_only_the_words_it_was_given():
+    turn = a_turn()
+    step_to(turn, "checking_definition", "c1", {"metric": "결제 건수"})
+    assert text(turn.steps[-1], "ko") == "'결제 건수' 정의를 확인하고 있습니다"
+    assert text(turn.steps[-1], "en") == "Checking the definition of '결제 건수'"
+    assert text(turn.steps[-1], "ja") == "「결제 건수」の定義を確認しています"
+    step_to(turn, "reading_data", "c2", {"done": 1})  # no total: the plain sentence
+    assert text(turn.steps[-1], "ko") == "데이터를 조회하고 있습니다"
+    step_to(turn, "reading_data", "c2", {"total": 3})
+    assert text(turn.steps[-1], "en") == "Reading data (1 of 3 parts done)"
+
+
+def test_one_current_step_replaces_the_last_and_keeps_its_history():
+    turn = a_turn()
+    assert step_to(turn, "understanding")
+    assert not step_to(turn, "understanding")  # the same step is not said again
+    assert step_to(turn, "reading_data", "ask-1")
+    assert step_to(turn, "reading_data", "ask-1", {"done": 0, "total": 2})
+    assert len(turn.steps) == 2 and turn.steps[-1].words == {"done": 0, "total": 2}
+    assert turn.steps[0].finished_at is not None and turn.steps[-1].finished_at is None
+    event = progress_event(turn)
+    assert event is not None and event["step"] == "reading_data" and not event["finished"]
+    assert [s["step"] for s in event["history"]] == ["understanding", "reading_data"]
+    turn.status, turn.text = "completed", "답"
+    turn.finished_at = datetime.now(UTC)
+    close(turn, turn.finished_at)
+    event = progress_event(turn)
+    assert event is not None and event["finished"]
+    assert all(s["finished_at"] for s in event["history"])
+    assert event["first_result_ms"] == event["total_ms"] == total_ms(turn)
+
+
+def test_the_repair_is_said_until_its_tools_run():
+    turn = a_turn()
+    step_to(turn, "coverage_repair")
+    follow(turn, "review")
+    follow(turn, "understand")
+    assert turn.steps[-1].step == "coverage_repair"
+    turn.calls.append(ToolCall(id="ask-2", name="ask", arguments={}))
+    follow(turn, "query", "ask-2")
+    assert turn.steps[-1].step == "reading_data"
+
+
+def test_a_step_names_labels_the_turn_read_never_ids():
+    turn = a_turn()
+    listed = {
+        "metrics": [
+            {"id": "metric_1", "label": "결제 건수", "definition_tool": "get_metric",
+             "table": "table_1", "table_label": "결제 기록"},
+            {"id": "metric_2", "label": "metric_2", "definition_tool": "get_metric"},
+            {"id": "metric_3", "label": "game_dw.user_mst", "definition_tool": "get_metric"},
+            {"id": "metric_4", "label": "긴\n이름 " + "가" * 200, "definition_tool": "get_metric"},
+        ],
+        "documents": [{"id": "doc-1", "name": "라이선스 안내서.pdf", "media_type": "text/plain"}],
+    }  # fmt: skip
+    turn.messages.append(
+        {"role": "user", "content": [{"toolResult": {"content": [{"text": untrusted(listed)}]}}]}
+    )
+    found = labels(turn)
+    assert found["metric"]["metric_1"] == "결제 건수"
+    assert "metric_2" not in found["metric"] and "metric_3" not in found["metric"]
+    assert "\n" not in found["metric"]["metric_4"] and len(found["metric"]["metric_4"]) == 80
+    assert found["table"] == {"table_1": "결제 기록"}
+    assert found["document"] == {"doc-1": "라이선스 안내서.pdf"}
+    for id, name, key, word in [
+        ("c1", "get_metric", "metric_id", ("metric", "결제 건수")),
+        ("c2", "describe_knowledge", "table", ("table", "결제 기록")),
+        ("c3", "get_document_evidence", "document_id", ("document", "라이선스 안내서.pdf")),
+        ("c4", "get_metric", "metric_id", None),
+    ]:
+        target = {"c1": "metric_1", "c2": "table_1", "c3": "doc-1", "c4": "metric_2"}[id]
+        turn.calls.append(ToolCall(id=id, name=name, arguments={key: target}))
+        follow(turn, "documents" if name.startswith("get_document") else "knowledge", id)
+        assert turn.steps[-1].words == (dict([word]) if word else {})
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        {"status": "needs_clarification", "question_id": "q", "clarification": {"question": "?"}},
+        {"status": "running", "question_id": "q"},
+        {"status": "failed", "question_id": "q"},
+        {"status": "split", "question_id": "q", "parts": ["a", "b"]},
+        {"status": "answered", "question_id": "q", "withheld": "access.narrowed"},
+        # Owed to the coverage review: it may ask again, or ask the person the service.
+        {"status": "answered", "question_id": "q", "services_not_read": ["베타"]},
+        {"status": "answered", "question_id": "q", "figures_not_computed": ["매출"]},
+        {"status": "not_answerable", "question_id": "q", "planned_figures": ["a", "b"]},
+        {"status": "answered"},
+    ],
+)
+def test_a_result_that_could_still_change_is_not_settled(result):
+    assert not settled(result)
+    turn = a_turn()
+    assert not note_ready(turn, "ask-1", result) and turn.ready == []
+    assert turn.first_result_at is None
+
+
+def test_a_splits_settled_parts_are_noted_once_each_in_their_place():
+    turn = a_turn()
+    asking = {"status": "needs_clarification", "question_id": "b", "clarification": {"q": 1}}
+    split = {
+        "status": "split",
+        "part_results": [
+            {"status": "running", "question_id": "a"},
+            asking,
+            {"status": "answered", "question_id": "c"},
+        ],
+    }
+    assert note_ready(turn, "ask-1", split)
+    first = turn.first_result_at
+    assert [(p.part_id, p.index, p.of) for p in turn.ready] == [("c", 2, 3)]
+    split["part_results"][0] = {"status": "answered", "question_id": "a"}
+    assert note_ready(turn, "ask-1", split)
+    assert not note_ready(turn, "ask-1", split)
+    assert [p.part_id for p in turn.ready] == ["c", "a"]
+    assert turn.first_result_at == first  # the first result is the first ready one
+
+
+class Repairing:
+    """Asks once (a result owed to the coverage review: one service of several read), then
+    composes; told what is missing, asks the missing service and answers."""
+
+    def __init__(self):
+        self.calls = 0
+
+    async def complete(self, model_id, messages, tools, output_tokens):
+        self.calls += 1
+        if self.calls == 1:
+            return ModelReply(content=[tool_use("ask", "ask-1", {"question": "q"})])
+        if self.calls == 3:
+            return ModelReply(content=[tool_use("ask", "ask-2", {"question": "q2"})])
+        return ModelReply(content=[{"text": f"답 {self.calls}"}])
+
+
+def test_a_result_the_coverage_review_may_redo_is_never_shown_early():
+    model = Repairing()
+    loop, turn = loop_for(model, AgentLimits())
+    owed = answered("알파 서비스의 결제는 3건입니다.", rows=1) | {"services_not_read": ["베타"]}
+    clean = answered("베타 서비스의 결제는 2건입니다.", rows=1) | {"question_id": "question-2"}
+    results = iter([owed, clean])
+
+    async def execute(turn, call):
+        return next(results)
+
+    reviews = iter(
+        [
+            {
+                "state": "partial",
+                "requirements": [{"requested": "베타 서비스", "status": "missing"}],
+            },
+            {"state": "complete", "requirements": []},
+        ]
+    )
+
+    async def review(turn):
+        return next(reviews)
+
+    loop.tools.execute = execute
+    loop.review_coverage = review
+    asyncio.run(loop._run(turn))
+    assert turn.status == "completed", turn.error
+    assert [p.part_id for p in turn.ready] == ["question-2"]
+    codes = [s.step for s in turn.steps]
+    assert "coverage_repair" in codes
+    assert codes.index("coverage_repair") < max(
+        i for i, code in enumerate(codes) if code == "reading_data"
+    )
+    assert turn.first_result_at == turn.ready[0].ready_at
+    assert 0 <= (first_result_ms(turn) or 0) <= (total_ms(turn) or 0)
+
+
+def test_the_turn_records_its_first_result_and_total_on_its_span():
+    from core.query.execution_trace import Trace
+
+    traces: list[Trace] = []
+    loop, turn = loop_for(Repairing(), AgentLimits())  # one clean data question, answered
+    loop.record_trace = traces.append
+
+    async def execute(turn, call):
+        return answered("결제는 3건입니다.", rows=1)
+
+    loop.tools.execute = execute
+    turn.created_at = datetime.now(UTC) - timedelta(seconds=1)
+    asyncio.run(loop.run(turn))
+    (span,) = [s for s in traces[0].spans if s["kind"] == "agent"]
+    assert span["first_result_ms"] == first_result_ms(turn) and span["first_result_ms"] >= 1000
+    assert span["total_ms"] == total_ms(turn) >= span["first_result_ms"]
+    assert span["results_early"] == 1

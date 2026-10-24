@@ -1,0 +1,432 @@
+"""What a person is told while an agent turn works, and which data results it may see early.
+
+Steps follow the host's own events (AgentTurn.advance and the loop's review stages), never
+the model's words: no model call is added and no prompt changes. A step's sentence is a
+fixed template in the turn's language, filled only with labels the person can already see
+elsewhere on the screen (a metric's or table's label from the catalog, a document's name)
+and counts. An id never fills one: a label that is only an id is dropped.
+
+A data question's result is shown before the final answer once nothing left in the turn
+can change it (`settled`); the stream reads its rows through the public question filter
+(docs/AGENT-PROGRESS-EVENTS.md).
+"""
+
+import re
+from datetime import UTC, datetime
+from typing import Any
+
+from application.questions.agent_models import (
+    AgentTurn,
+    Phase,
+    ReadyPart,
+    StepCode,
+    ToolCall,
+    TurnStep,
+)
+from application.questions.agent_words import IDENTIFIER, tool_results
+
+# The steps a turn keeps for its history ("과정 보기"): the most recent.
+MAX_STEPS = 64
+# A label as long as a step's sentence may carry it.
+MAX_WORD = 80
+
+# Each step's sentence: (with its words, without). A sentence with words is used only when
+# every slot it names is filled.
+TEMPLATES: dict[StepCode, dict[str, tuple[tuple[str, str], ...]]] = {
+    "understanding": {
+        "ko": (("", "질문을 이해하고 있습니다"),),
+        "en": (("", "Understanding the question"),),
+        "ja": (("", "質問を理解しています"),),
+    },
+    "checking_definition": {
+        "ko": (
+            ("metric", "'{metric}' 정의를 확인하고 있습니다"),
+            ("table", "'{table}' 정보를 확인하고 있습니다"),
+            ("", "프로젝트 정의를 확인하고 있습니다"),
+        ),
+        "en": (
+            ("metric", "Checking the definition of '{metric}'"),
+            ("table", "Checking '{table}'"),
+            ("", "Checking the project definitions"),
+        ),
+        "ja": (
+            ("metric", "「{metric}」の定義を確認しています"),
+            ("table", "「{table}」の情報を確認しています"),
+            ("", "プロジェクトの定義を確認しています"),
+        ),
+    },
+    "choosing_service": {
+        "ko": (("", "어느 서비스나 항목인지 고를 선택지를 준비하고 있습니다"),),
+        "en": (("", "Preparing a choice of service or item"),),
+        "ja": (("", "どのサービス・項目かを選ぶ選択肢を用意しています"),),
+    },
+    "reading_documents": {
+        "ko": (("document", "'{document}' 자료를 읽고 있습니다"), ("", "자료를 읽고 있습니다")),
+        "en": (("document", "Reading '{document}'"), ("", "Reading documents")),
+        "ja": (("document", "「{document}」を読んでいます"), ("", "資料を読んでいます")),
+    },
+    "reading_data": {
+        "ko": (
+            ("total", "데이터를 조회하고 있습니다 ({total}개 중 {done}개 완료)"),
+            ("", "데이터를 조회하고 있습니다"),
+        ),
+        "en": (
+            ("total", "Reading data ({done} of {total} parts done)"),
+            ("", "Reading data"),
+        ),
+        "ja": (
+            ("total", "データを照会しています({total}件中{done}件完了)"),
+            ("", "データを照会しています"),
+        ),
+    },
+    "waiting_for_data": {
+        "ko": (("", "앞선 데이터 질문이 끝나기를 기다리고 있습니다"),),
+        "en": (("", "Waiting for an earlier data question to finish"),),
+        "ja": (("", "前のデータ質問が終わるのを待っています"),),
+    },
+    "reviewing_results": {
+        "ko": (("", "확인한 내용을 살펴보고 있습니다"),),
+        "en": (("", "Reviewing what was found"),),
+        "ja": (("", "確認した内容を見ています"),),
+    },
+    "composing": {
+        "ko": (("", "답변을 작성하고 있습니다"),),
+        "en": (("", "Writing the answer"),),
+        "ja": (("", "回答を作成しています"),),
+    },
+    "checking_answer": {
+        "ko": (("", "답변이 질문의 모든 부분을 다루는지 확인하고 있습니다"),),
+        "en": (("", "Checking that the answer covers every part of the question"),),
+        "ja": (("", "回答が質問のすべての部分に答えているか確認しています"),),
+    },
+    "coverage_repair": {
+        "ko": (("", "빠진 부분을 보완하고 있습니다"),),
+        "en": (("", "Completing the parts still missing"),),
+        "ja": (("", "足りない部分を補っています"),),
+    },
+}
+
+# The work a data result still owes when it carries one of these (mcp_contract.views):
+# figures planned and not answered, figures not computed, a service assumed for a person
+# who named none. The turn's coverage review may ask again or ask the person: not settled.
+OWED = ("planned_figures", "figures_not_computed", "services_not_read")
+# The document tools whose argument names a document by its id.
+_DOCUMENT_TOOLS = frozenset({"get_document_knowledge", "get_document_evidence", "search_documents"})
+_CONTROL = re.compile(r"[\x00-\x1f\x7f\u00a0\u2028\u2029]+")
+
+
+def text(step: TurnStep, language: str | None) -> str:
+    """The step's sentence in `language` (Korean when it has none)."""
+    templates = TEMPLATES[step.step]
+    for slot, template in templates.get(language or "ko", templates["ko"]):
+        needed = re.findall(r"{(\w+)}", template)
+        if slot and not all(name in step.words for name in needed):
+            continue
+        return template.format(**step.words) if needed else template
+    raise AssertionError(step.step)  # every template set ends with one needing no words
+
+
+def _code(phase: Phase, call: ToolCall | None) -> StepCode:
+    if phase == "understand":
+        if call is not None and call.name == "clarify":
+            kind = call.arguments.get("kind")
+            return "choosing_service" if kind == "choice" else "checking_definition"
+        return "understanding"
+    if phase == "knowledge":
+        return (
+            "composing"
+            if call is not None and call.name == "compose_answer"
+            else ("checking_definition")
+        )
+    if phase == "documents":
+        return "reading_documents"
+    if phase == "query":
+        return "reading_data"
+    if phase == "review":
+        return "reading_data" if call is not None else "reviewing_results"
+    if phase == "compose":
+        return "composing"
+    return "waiting_for_data"
+
+
+def _word(value: Any, *, file_name: bool = False) -> str:
+    """A label as a step's word: one line, bounded; "" when it is no word for a person
+    (empty, or shaped as an identifier: a dot or underscore in one token)."""
+    if not isinstance(value, str):
+        return ""
+    word = " ".join(_CONTROL.sub(" ", value).split())
+    if not word:
+        return ""
+    if not file_name and IDENTIFIER.fullmatch(word) and ("_" in word or "." in word):
+        return ""
+    return word if len(word) <= MAX_WORD else word[: MAX_WORD - 1] + "…"
+
+
+def labels(turn: AgentTurn) -> dict[str, dict[str, str]]:
+    """The labels the turn's tool results gave, by the id they label: metrics, tables
+    (their catalog labels) and documents (their names)."""
+    found: dict[str, dict[str, str]] = {"metric": {}, "table": {}, "document": {}}
+
+    def walk(value: Any) -> None:
+        if isinstance(value, dict):
+            id = value.get("id")
+            if "definition_tool" in value and isinstance(id, str):
+                label = _word(value.get("label"))
+                if label and label != id:
+                    found["metric"][id] = label
+            table = value.get("table")
+            if isinstance(table, str) and (label := _word(value.get("table_label"))):
+                found["table"][table] = label
+            name = _word(value.get("name"), file_name=True)
+            if "media_type" in value and isinstance(id, str) and name:
+                found["document"][id] = name
+            document = value.get("document_id")
+            named = _word(value.get("document_name"), file_name=True)
+            if isinstance(document, str) and named:
+                found["document"][document] = named
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    for result in tool_results(turn.messages):
+        walk(result)
+    return found
+
+
+def words(turn: AgentTurn, call: ToolCall) -> dict[str, str | int]:
+    """What fills the step of `call`: the label of the metric, table or document its
+    arguments name, when an earlier tool result of the turn gave one."""
+    args = call.arguments
+    if call.name == "get_metric":
+        key, kind = args.get("metric_id"), "metric"
+    elif call.name == "describe_knowledge":
+        key, kind = args.get("table"), "table"
+    elif call.name in _DOCUMENT_TOOLS:
+        key, kind = args.get("document_id"), "document"
+    else:
+        return {}
+    if not isinstance(key, str) or not key:
+        return {}
+    label = labels(turn)[kind].get(key)
+    return {kind: label} if label else {}
+
+
+def _kept(turn: object) -> bool:
+    """Whether `turn` keeps steps: the loop's stand-ins in tests of its other stages
+    (any object with a turn's other fields) do not."""
+    return isinstance(turn, AgentTurn)
+
+
+def step_to(
+    turn: AgentTurn,
+    code: StepCode,
+    call_id: str = "",
+    found: dict[str, str | int] | None = None,
+    now: datetime | None = None,
+) -> bool:
+    """Make `code` the turn's current step (the one before it finished), or update the
+    current step's words when it is already that step. Whether anything changed."""
+    if not _kept(turn):
+        return False
+    now = now or datetime.now(UTC)
+    current = turn.steps[-1] if turn.steps else None
+    if current is not None and current.finished_at is None:
+        if (current.step, current.call_id) == (code, call_id):
+            merged = {**current.words, **(found or {})}
+            if merged == current.words:
+                return False
+            current.words = merged
+            return True
+        current.finished_at = now
+    turn.steps = [
+        *turn.steps,
+        TurnStep(
+            sequence=current.sequence + 1 if current else 1,
+            step=code,
+            call_id=call_id,
+            words=dict(found or {}),
+            started_at=now,
+        ),
+    ][-MAX_STEPS:]
+    return True
+
+
+def follow(turn: AgentTurn, phase: Phase, call_id: str = "") -> None:
+    """The step the host's phase (AgentTurn.advance) is, for the person."""
+    call = next((c for c in turn.calls if c.id == call_id), None) if call_id else None
+    code = _code(phase, call)
+    current = turn.steps[-1] if turn.steps else None
+    if (
+        current is not None
+        and current.finished_at is None
+        and current.step == "coverage_repair"
+        and code in {"understanding", "reviewing_results"}
+    ):
+        return  # the repair's own response, said as the repair
+    found = words(turn, call) if call is not None and _changes(turn, code, call_id) else {}
+    step_to(turn, code, call_id, found)
+
+
+def _changes(turn: AgentTurn, code: StepCode, call_id: str) -> bool:
+    current = turn.steps[-1] if turn.steps else None
+    return current is None or (current.step, current.call_id) != (code, call_id)
+
+
+def thinking(turn: AgentTurn) -> None:
+    """A model response after the turn's tools ran: what it found is being looked at,
+    unless it is the repair's response or a final compose already said."""
+    if not _kept(turn):
+        return
+    current = turn.steps[-1] if turn.steps else None
+    if not turn.calls or current is None:
+        return
+    if current.finished_at is None and current.step in {"coverage_repair", "composing"}:
+        return
+    step_to(turn, "reviewing_results")
+
+
+def unsay_compose(turn: AgentTurn) -> None:
+    """A response streamed as an answer turned out to call a tool: its text was a preface,
+    not the answer being written (as agent_loop drops its compose progress)."""
+    if (
+        _kept(turn)
+        and turn.steps
+        and turn.steps[-1].step == "composing"
+        and turn.steps[-1].finished_at is None
+    ):
+        turn.steps.pop()
+        if turn.steps:
+            turn.steps[-1].finished_at = None
+
+
+def close(turn: AgentTurn, now: datetime | None = None) -> None:
+    """The turn ended: its current step is finished, and the first result is its answer
+    when no part was ready before it (a completed turn's words or its ask-back)."""
+    if not _kept(turn):
+        return
+    now = now or datetime.now(UTC)
+    if turn.steps and turn.steps[-1].finished_at is None:
+        turn.steps[-1].finished_at = now
+    if (
+        turn.first_result_at is None
+        and turn.status == "completed"
+        and (turn.text or turn.clarification)
+    ):
+        turn.first_result_at = now
+
+
+def settled(result: Any) -> bool:
+    """Whether a data question's result (its MCP view) is one nothing left in the turn can
+    change: answered (its period resolved, its definitions, scope and service asks already
+    answered, or it would be needs_clarification), not withheld, owing the coverage review
+    nothing (OWED). A result still running, asked back, failed or split is not."""
+    return (
+        isinstance(result, dict)
+        and result.get("status") == "answered"
+        and bool(result.get("question_id"))
+        and not result.get("withheld")
+        and not result.get("clarification")
+        and not any(result.get(key) for key in OWED)
+    )
+
+
+def note_ready(
+    turn: AgentTurn, call_id: str, result: dict[str, Any], now: datetime | None = None
+) -> bool:
+    """Record the parts of a data call's result that settled (a split's parts by their
+    place in it), each once. Whether any was new."""
+    if not _kept(turn):
+        return False
+    now = now or datetime.now(UTC)
+    if result.get("status") == "split":
+        parts = [p for p in result.get("part_results") or [] if isinstance(p, dict)]
+    else:
+        parts = [result]
+    known = {part.part_id for part in turn.ready}
+    added = False
+    for index, part in enumerate(parts):
+        if not settled(part) or part["question_id"] in known:
+            continue
+        turn.ready.append(
+            ReadyPart(
+                part_id=str(part["question_id"]),
+                call_id=call_id,
+                index=index,
+                of=len(parts),
+                ready_at=now,
+            )
+        )
+        known.add(part["question_id"])
+        added = True
+    if added and turn.first_result_at is None:
+        turn.first_result_at = now
+    return added
+
+
+def split_done(turn: AgentTurn, call_id: str, parts: list[dict[str, Any]]) -> bool:
+    """The current data step of a split call says how many of its parts are done."""
+    done = sum(part.get("status") != "running" for part in parts)
+    current = turn.steps[-1] if turn.steps else None
+    if current is None or current.call_id != call_id or current.step != "reading_data":
+        return False
+    return step_to(turn, "reading_data", call_id, {"done": done, "total": len(parts)})
+
+
+def _ms(start: datetime, end: datetime) -> int:
+    return max(0, int((end - start).total_seconds() * 1000))
+
+
+def first_result_ms(turn: AgentTurn) -> int | None:
+    """From the turn's acceptance to the person's first useful result; None: none yet."""
+    return _ms(turn.created_at, turn.first_result_at) if turn.first_result_at else None
+
+
+def total_ms(turn: AgentTurn) -> int | None:
+    """From the turn's acceptance to its end; None: not ended."""
+    return _ms(turn.created_at, turn.finished_at) if turn.finished_at else None
+
+
+def shown(step: TurnStep, language: str | None, now: datetime) -> dict[str, Any]:
+    return {
+        "sequence": step.sequence,
+        "step": step.step,
+        "text": text(step, language),
+        "words": dict(step.words),
+        "started_at": step.started_at.isoformat(),
+        "finished_at": step.finished_at.isoformat() if step.finished_at else None,
+        "elapsed_ms": _ms(step.started_at, step.finished_at or now),
+    }
+
+
+def progress_event(turn: AgentTurn, now: datetime | None = None) -> dict[str, Any] | None:
+    """The stream's `progress` event: the current step, and the history it ends."""
+    if not turn.steps:
+        return None
+    now = now or datetime.now(UTC)
+    language = turn.response_language or "ko"
+    history = [shown(step, language, now) for step in turn.steps]
+    current = history[-1]
+    finished = turn.finished_at is not None
+    return {
+        "type": "progress",
+        "turn_id": turn.id,
+        **current,
+        "language": language,
+        "finished": finished,
+        "turn_elapsed_ms": _ms(turn.created_at, turn.finished_at or now),
+        "first_result_ms": first_result_ms(turn),
+        "total_ms": total_ms(turn),
+        "history": history,
+    }
+
+
+def progress_key(turn: AgentTurn) -> tuple[int, str, bool]:
+    """What a stream has sent of the turn's progress: a new key is a new event."""
+    current = turn.steps[-1] if turn.steps else None
+    return (
+        current.sequence if current else 0,
+        repr(sorted(current.words.items())) if current else "",
+        turn.finished_at is not None,
+    )

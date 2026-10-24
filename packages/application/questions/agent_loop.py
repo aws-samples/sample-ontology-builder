@@ -23,6 +23,15 @@ from application.questions.agent_context import (
 )
 from application.questions.agent_models import AgentTurn, Phase, ToolCall
 from application.questions.agent_service import AgentService
+from application.questions.agent_steps import (
+    close,
+    first_result_ms,
+    note_ready,
+    step_to,
+    thinking,
+    total_ms,
+    unsay_compose,
+)
 from application.questions.agent_store import TurnChanged
 from application.questions.agent_words import leaks, names_read, untrusted
 from application.questions.answer_grounding import AnswerSection, references, rendered
@@ -476,6 +485,7 @@ class AgentLoop:
                 "sections": getattr(turn, "answer_sections", []),
             }
             turn.text = ""
+            step_to(turn, "coverage_repair")
             await self.checkpoint(turn)
             return False
         if coverage.get("state") != "complete":
@@ -510,6 +520,10 @@ class AgentLoop:
             turn.advance("understand")
         elif turn.progress and turn.progress[-1].phase in {"query", "review", "wait"}:
             turn.advance("review")
+        if forced is not None:
+            step_to(turn, "composing")
+        else:
+            thinking(turn)
         await self.checkpoint(turn)
         flushed = 0.0
 
@@ -600,6 +614,9 @@ class AgentLoop:
                         tools=[call.name for call in turn.calls],
                         wrap_up=turn.wrap_up or None,
                         final_compose=turn.final_compose or None,
+                        first_result_ms=first_result_ms(turn),
+                        total_ms=total_ms(turn),
+                        results_early=len(turn.ready) or None,
                     )
             finally:
                 if self.record_trace:
@@ -698,9 +715,9 @@ class AgentLoop:
                     if call.result is None:
                         call.started_at = datetime.now(UTC)
                         turn.advance("query", call.id)
-                        call.result = model_result(
-                            await self.tools.execute(turn, call), turn.limits.result_bytes
-                        )
+                        executed = await self.tools.execute(turn, call)
+                        note_ready(turn, call.id, executed)
+                        call.result = model_result(executed, turn.limits.result_bytes)
                         call.finished_at = datetime.now(UTC)
                         call.elapsed_ms = int(
                             (call.finished_at - call.started_at).total_seconds() * 1000
@@ -811,6 +828,7 @@ class AgentLoop:
                     turn.draft = ""
                     if turn.progress and turn.progress[-1].phase == "compose":
                         turn.progress.pop()  # a preface to a tool was not a final response
+                    unsay_compose(turn)
                 turn.messages.append({"role": "assistant", "content": content})
                 for block in content:
                     if "toolUse" not in block:
@@ -865,6 +883,7 @@ class AgentLoop:
                 for call in turn.calls:
                     call.result = None  # results are in the transcript or their scoped resources
                 turn.finished_at = datetime.now(UTC)
+                close(turn, turn.finished_at)
                 # Its end is written only while this runner holds the turn, and its
                 # children stopped only after (as AgentService.end): a runner taken over
                 # leaves both to the one that took the turn.
@@ -1160,6 +1179,9 @@ class AgentLoop:
                 with span("tool", tool=call.name, call_id=call.id):
                     result = await self.tools.execute(turn, call)
                 await self.check(turn)
+                if call.name in DATA_TOOLS:
+                    # Before its card replaces it: a split's answered parts settled too.
+                    note_ready(turn, call.id, result)
                 asked = person_asked(result)
                 if asked is not None:
                     # The engine's choice card is the person's to answer, as the engine

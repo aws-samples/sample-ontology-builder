@@ -162,6 +162,8 @@ class AgentAnswered:
     turns: int
     billed_bytes: int
     documents: list[str]
+    # From its first turn's acceptance to the first result it showed (agent_steps).
+    first_result_ms: int | None = None
 
 
 class AgentAnswers(Protocol):
@@ -333,6 +335,7 @@ def _answer_case(
                     error=got.answer.message[:300] if got.answer.status == "failed" else None,
                 )
             spent.elapsed += int((time.monotonic() - started) * 1000)
+            spent.first_result = got.first_result_ms
             billed.add(got.billed_bytes)
             spent.turns = got.turns
             control.check()
@@ -378,6 +381,8 @@ class _Spent:
 
     turns: int = 0
     elapsed: int = 0
+    # The agent's first useful result (AgentAnswered); the engine's is its answer.
+    first_result: int | None = None
 
 
 def _engine_answer(
@@ -546,6 +551,7 @@ def _graded(
         row_lower_bound=len(actual.rows),
         truncated=actual.truncated,
         elapsed_ms=spent.elapsed,
+        first_result_ms=spent.first_result if path == "agent" else spent.elapsed,
         billed_bytes=billed.bytes,
         checks=checks,
         verdict=verdict,
