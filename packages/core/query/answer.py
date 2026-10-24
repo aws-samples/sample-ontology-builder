@@ -2059,6 +2059,8 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
     )
     # A document's definition the question was read with: whose, source-based.
     documented = used_definition_notes(snapshot, question) if given.sql else []
+    # A near-unique parent its SQL joined, on any path: its repeated keys, said.
+    repeated = parent_repeat_notes(snapshot, given.read)
     added = [
         n
         for n in [
@@ -2067,12 +2069,42 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
             *defined,
             *scoped,
             *documented,
+            *repeated,
         ]
         if n not in notes
     ]
     if added or notes != given.notes:
         return given.model_copy(update={"notes": [*notes, *added]})
     return given
+
+
+def parent_repeat_notes(snapshot: KnowledgeSnapshot, read: Read | None) -> list[Note]:
+    """join.parent_repeats for each near-unique join (JoinKnowledge.parent_repeats) the
+    answer's SQL matched rows on, every pair of it: whatever path wrote the SQL (the plan
+    says it from its join node; SQL a model wrote, or Ontop's, by what it read)."""
+    if read is None:
+        return []
+    matched = {frozenset((j.child.lower(), j.parent.lower())) for j in read.joins}
+    found = []
+    for join in snapshot.joins:
+        if not join.parent_repeats:
+            continue
+        pairs = {
+            frozenset(
+                (f"{join.child_table}.{child}".lower(), f"{join.parent_table}.{parent}".lower())
+            )
+            for child, parent in join.pairs
+        }
+        if pairs and pairs <= matched:
+            parent = snapshot.table(join.parent_table)
+            found.append(
+                note(
+                    "join.parent_repeats",
+                    table=parent.label or parent.name,
+                    keys=join.parent_repeats,
+                )
+            )
+    return found
 
 
 def _columns_read(
