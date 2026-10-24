@@ -63,11 +63,16 @@ def backfill(
     say: Callable[[str], None] = print,
 ) -> Scope:
     """Counts, per project of more than one language: its analyzed documents, those whose
-    analysis misses words in some language and how many (item, language) are missing, and
-    the open decisions with no kept words. With `apply`, each is written: a document's
-    analysis by `prepare_document` (project, document id), its definitions by
-    `carry_definitions` (document, analysis), the decisions by `decisions` (their changes
-    read by `payload`, a payload key -> the change)."""
+    analysis misses words in some language and how many (item, language) are missing,
+    those whose words are kept but not yet carried on (its graph, its definitions:
+    analysis_texts.due), and the open decisions whose kept words miss a language of the
+    project. With `apply`, each step still due is done, whatever a run before left: a
+    document's missing words and its graph by `prepare_document` (project, document id),
+    its definitions by `carry_definitions` (document, analysis), the decisions by
+    `decisions` (their changes read by `payload`, a payload key -> the change). A step
+    that fails stays due: running it again does what is left."""
+    from application.documents.analysis_texts import due, mark
+
     scope = Scope()
     for project in projects:
         langs = tuple(languages(project))
@@ -78,6 +83,7 @@ def backfill(
             "documents": 0,
             "documents_missing": 0,
             "forms_missing": 0,
+            "carry_missing": 0,
             "decisions": 0,
             "decisions_missing": 0,
             "written": 0,
@@ -94,22 +100,30 @@ def backfill(
                 say(f"{project} {document.id}: unread ({type(error).__name__})")
                 continue
             gaps = texts.missing(analysis, langs)
-            if not gaps:
-                continue
-            counts["documents_missing"] += 1
+            carry = due(files, analysis, "graph") or (
+                carry_definitions is not None and due(files, analysis, "definitions")
+            )
+            counts["documents_missing"] += bool(gaps)
             counts["forms_missing"] += len(gaps)
-            if not apply or prepare_document is None:
+            counts["carry_missing"] += bool(carry) and not gaps
+            if not apply or not (gaps or carry):
                 continue
             try:
-                done = prepare_document(project, document.id)
-                counts["written"] += int(done.get("written", 0))
-                if carry_definitions is not None and "skipped" not in done:
-                    current = documents.get(project, document.id)
-                    if current is not None and current.analysis_version is not None:
-                        counts["written"] += carry_definitions(
-                            current,
-                            load_analysis(files, project, current.id, current.analysis_version),
-                        )
+                done: dict[str, Any] = {}
+                if prepare_document is not None and (gaps or due(files, analysis, "graph")):
+                    done = prepare_document(project, document.id)
+                    counts["written"] += int(done.get("written", 0)) + bool(done.get("graph"))
+                current = documents.get(project, document.id)
+                if (
+                    carry_definitions is not None
+                    and "skipped" not in done
+                    and current is not None
+                    and current.analysis_version == document.analysis_version
+                ):
+                    now = load_analysis(files, project, current.id, document.analysis_version)
+                    if due(files, now, "definitions"):
+                        counts["written"] += carry_definitions(current, now)
+                        mark(files, now, "definitions")
                 say(f"{project} {document.id}: {done}")
             except Exception as error:
                 counts["failed"] += 1
@@ -118,7 +132,18 @@ def backfill(
             found = _decisions(records, project)
             held = candidate_texts.read(records, project, [id_ for id_, _ in found])
             counts["decisions"] = len(found)
-            missing = [(id_, data) for id_, data in found if id_ not in held]
+            missing = []
+            for id_, data in found:
+                if payload is None:
+                    short = id_ not in held
+                else:
+                    value = payload(data["payload_key"])
+                    view = candidate_texts.view(
+                        held.get(id_), candidate_texts.words_of(value), langs
+                    )
+                    short = "preparing" in view["languages"].values()
+                if short:
+                    missing.append((id_, data))
             counts["decisions_missing"] = len(missing)
             if apply and decisions is not None and payload is not None and missing:
                 try:

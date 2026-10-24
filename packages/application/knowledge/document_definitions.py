@@ -551,10 +551,13 @@ def _keep_texts(
     project: str,
     candidate: Candidate,
     definition: DocumentDefinition,
+    *,
+    strict: bool = False,
 ) -> None:
     """The definition's words in other languages kept beside its candidate (its word and
     meaning) and its case (its word): what the review list and detail show. A failure to
-    keep them is said, never the registration's."""
+    keep them is said, never the registration's; `strict` (with_texts, a retry): raised,
+    so the step stays due."""
     from application.knowledge import candidate_texts
 
     if not definition.i18n:
@@ -571,6 +574,8 @@ def _keep_texts(
         if labels:
             candidate_texts.put(records, project, candidate.case_id, target, labels)
     except Exception:
+        if strict:
+            raise
         log.warning("document.definition_texts_unkept", exc_info=True)
 
 
@@ -810,6 +815,11 @@ def _with_texts(
     key: str,
     worded: Callable[[DocumentDefinition], DocumentDefinition],
 ) -> int:
+    """One card's or note's alternatives of this document given their words, written when
+    they change; and each one's kept texts (candidate and case) written while they are
+    missing, whether the row changed now or a run before wrote it and failed after: a
+    retry writes what is left, nothing twice (candidate_texts.put). A failure is raised,
+    so the step stays due."""
     for _ in range(4):
         row = records.get(document.project_id, key)
         if row is None:
@@ -817,27 +827,52 @@ def _with_texts(
         if key.startswith(CONTEXT):
             held = _held(row.data)
             now = [worded(d) for d in held]
-            if now == held:
-                return 0
-            definition = dict(row.data["definition"])
-            definition["alternatives"] = [d.model_dump(mode="json") for d in now]
-            body = {**row.data, "definition": definition}
+            definition = dict(row.data["definition"]) if now != held else {}
+            if definition:
+                definition["alternatives"] = [d.model_dump(mode="json") for d in now]
+            body = {**row.data, "definition": definition} if definition else None
         else:
             before = DocumentDefinition.model_validate(row.data["definition"])
             now = [worded(before)]
-            if now[0] == before:
-                return 0
-            body = {**row.data, "definition": now[0].model_dump(mode="json")}
-        try:
-            records.transact(document.project_id, {key: row.revision}, {key: body})
-        except ExpansionConflict:
-            continue
-        written = 1
+            body = (
+                {**row.data, "definition": now[0].model_dump(mode="json")}
+                if now[0] != before
+                else None
+            )
+        written = 0
+        if body is not None:
+            try:
+                records.transact(document.project_id, {key: row.revision}, {key: body})
+            except ExpansionConflict:
+                continue
+            written = 1
         for d in now:
             stored = records.get(document.project_id, "CANDIDATE#" + d.candidate_id)
             if d.document_id == document.id and d.i18n and stored is not None:
-                _keep_texts(records, document.project_id, Candidate.model_validate(stored.data), d)
-                written += 1
+                candidate = Candidate.model_validate(stored.data)
+                if _texts_missing(records, document.project_id, candidate, d):
+                    _keep_texts(records, document.project_id, candidate, d, strict=True)
+                    written += 1
         return written
-    log.warning("document.definition_texts_unwritten", extra={"key": key})
-    return 0
+    raise ExpansionConflict(f"The definition's words could not be written ({key}); retry")
+
+
+def _texts_missing(
+    records: ExpansionRepository, project: str, candidate: Candidate, d: DocumentDefinition
+) -> bool:
+    """Whether the candidate's or its case's kept texts lack a form the definition has."""
+    from application.knowledge import candidate_texts
+
+    held = candidate_texts.read(records, project, [candidate.id, candidate.case_id])
+    words = held.get(candidate.id)
+    if words is None or words.basis != basis(d.word, d.meaning, ()):
+        return True
+    if any(lang not in words.forms for lang in d.i18n):
+        return True
+    labels = [lang for lang, f in d.i18n.items() if f.label]
+    case = held.get(candidate.case_id)
+    if not labels:
+        return False
+    if case is None or case.basis != basis(candidate.target, "", ()):
+        return True
+    return any(lang not in case.forms for lang in labels)

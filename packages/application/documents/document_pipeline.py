@@ -1105,6 +1105,7 @@ class DocumentPipeline:
             self.graph_loader(
                 document.project_id, document.id, graph_key(document, version), version
             )
+        self._texts_carried(analysis, "graph")
         # Grounded source knowledge is available without becoming a project-wide
         # definition; its definitions are candidates, a decision only where one
         # conflicts with the knowledge's (expansion_intake, document_definitions).
@@ -1172,11 +1173,25 @@ class DocumentPipeline:
             )
         return written
 
+    def _texts_carried(self, analysis: DocumentAnalysis, step: str) -> None:
+        """Said done for the words the analysis was published with; unsaid, it is done
+        again by the backfill, never lost."""
+        from application.documents.analysis_texts import mark, texts_digest
+
+        if not texts_digest(analysis):
+            return
+        try:
+            mark(self.files, analysis, step)
+        except Exception:
+            log.warning("document.texts_receipt_unwritten", exc_info=True)
+
     def prepare_texts(self, project_id: str, document_id: str) -> dict[str, Any]:
         """The words still missing of a published analysis written (a retry, the backfill
-        command): only its forms change, checked so, then its graph is written again. What
-        each language is then, and how many forms were written."""
-        from application.documents.analysis_texts import prepared, same_meaning
+        command): only its forms change, checked so; then its graph is written again
+        while it is due for the words it holds (analysis_texts.due: a graph a run before
+        failed to write is written now, its words already kept). What each language is
+        then, how many forms were written, and whether the graph was."""
+        from application.documents.analysis_texts import due, mark, prepared, same_meaning
 
         document = self.documents.get(project_id, document_id)
         if document is None or document.status != "analyzed" or document.analysis_version is None:
@@ -1184,27 +1199,34 @@ class DocumentPipeline:
         version = document.analysis_version
         before = load_analysis(self.files, project_id, document_id, version)
         after, said = prepared(self.texts, before, self.languages(project_id))
-        if after == before:
-            return {"document": document_id, "written": 0, "texts": _texts(after)}
-        if not same_meaning(before, after):
+        if after != before and not same_meaning(before, after):
             raise ValueError("a text preparation changed more than the analysis's forms")
         current = self.documents.get(project_id, document_id)
         if current is None or current.analysis_version != version:
             # Analyzed again meanwhile: that analysis prepared its own words.
             return {"document": document_id, "skipped": "analyzed again"}
-        save_analysis(self.files, after)
-        snapshot = self._snapshot(project_id)
-        approved = {r.name for r in snapshot.relation_types} if snapshot else set()
-        turtle = document_graph(current, after, approved, self._base(project_id))
-        self.files.put_json(graph_key(current, version), turtle.serialize(format="turtle"))
-        if self.graph_loader:
-            self.graph_loader(project_id, document_id, graph_key(current, version), version)
+        if after != before:
+            save_analysis(self.files, after)
+        graph = due(self.files, after, "graph")
+        if graph:
+            self._write_graph(current, after)
+            mark(self.files, after, "graph")
         return {
             "document": document_id,
-            "written": len(said.forms),
+            "written": len(said.forms) if after != before else 0,
             "failed": said.failed,
+            "graph": graph,
             "texts": _texts(after),
         }
+
+    def _write_graph(self, document: Document, analysis: DocumentAnalysis) -> None:
+        snapshot = self._snapshot(document.project_id)
+        approved = {r.name for r in snapshot.relation_types} if snapshot else set()
+        turtle = document_graph(document, analysis, approved, self._base(document.project_id))
+        key = graph_key(document, analysis.version)
+        self.files.put_json(key, turtle.serialize(format="turtle"))
+        if self.graph_loader:
+            self.graph_loader(document.project_id, document.id, key, analysis.version)
 
     def _after_publish(self, document: Document, analysis: DocumentAnalysis) -> None:
         if self.expansion is not None:

@@ -21,7 +21,7 @@ from application.questions.agent_models import AgentTurn
 from application.questions.agent_service import AgentService
 from application.questions.agent_words import untrusted
 from application.refusals import Refused
-from core.knowledge.proposal_identity import fingerprint
+from core.documents.texts import meaning_revision
 from knoria_api.agent_intake import AgentBinding
 from knoria_api.auth import Principal
 from knoria_api.mcp_bridge import project_client
@@ -92,9 +92,11 @@ def validate_sources(state: Any, turn: AgentTurn) -> None:
                 )
             except Exception as error:
                 raise Refused(409, "선택한 과거 자료 버전을 사용할 수 없습니다.") from error
-            if fingerprint(analysis.model_dump(mode="json")) != pin.get("analysis_revision") or (
-                not pin.get("claims_withheld") and store.blocked(document)
-            ):
+            # Its words prepared in more languages since are the same analysis
+            # (core.documents.texts.meaning_revision); anything else it says is not.
+            if meaning_revision(analysis.model_dump(mode="json")) != pin.get(
+                "analysis_revision"
+            ) or (not pin.get("claims_withheld") and store.blocked(document)):
                 raise Refused(409, "선택한 과거 자료의 내용이나 판단이 바뀌었습니다.")
             return
         publication = pin.get("publication_revision")
