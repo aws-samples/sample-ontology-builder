@@ -36,6 +36,7 @@ from core.query.plan.bound import (
 from core.query.plan.errors import PartUnmet, ResolveError, Unsupported
 from core.query.plan.periods import check_quote
 from core.query.plan.resolve_fields import (
+    ASKED,
     Placed,
     _compare,
     _counted,
@@ -147,6 +148,22 @@ def _populations_stated(spec: QuerySpec, question: str | None) -> None:
 
 
 def resolve(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    *,
+    today: date,
+    question: str | None = None,
+) -> BoundSpec:
+    # The person's words, for what a figure reads by them where it is bound (D32: a
+    # question naming the whole count keeps it whole).
+    said = ASKED.set(question)
+    try:
+        return _resolved(snapshot, spec, today=today, question=question)
+    finally:
+        ASKED.reset(said)
+
+
+def _resolved(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
     *,

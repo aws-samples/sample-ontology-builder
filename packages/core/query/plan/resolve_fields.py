@@ -8,7 +8,9 @@ on, else the time bucket of its table, else a snapshot's day, else the table's o
 a dated partition is the meaning of a period only when the table has no other date.
 """
 
+import re
 from collections.abc import Iterable, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any, Literal
@@ -162,6 +164,20 @@ def _denominator(
 
 # Comparisons of a measure's value: a row holding none (NULL) is in no side of them.
 _COMPARED = frozenset({">", ">=", "<", "<=", "between"})
+# The question as the person asked it, while it is bound (resolve.resolve).
+ASKED: ContextVar[str | None] = ContextVar("plan_question", default=None)
+# A word saying every row: a denominator said so is the whole count, as said (review
+# db2943084 No 1: "전체 운행 수", rows without a delay included, read 33.3% for 25%).
+_WHOLE = re.compile(
+    r"전체|모든|전부|총\s*\S*수|全体|全部|すべて|\b(?:all|every|entire|whole|total)\b", re.I
+)
+
+
+def _whole_said(denominator: MetricKnowledge) -> bool:
+    """Whether the person's question, or the denominator's own definition (its names and
+    description), says the whole count."""
+    texts = [ASKED.get() or "", denominator.label, *denominator.synonyms, denominator.description]
+    return any(_WHOLE.search(t or "") for t in texts)
 
 
 def _defined_rows(
@@ -172,8 +188,10 @@ def _defined_rows(
     arrival delay) is in neither side of `delay > 0`, so a share of them over every row is
     no share of the rows it could be read on (2026-10-23 flights: 39.49% for 40.63%). Only
     a measure column (its interpreted role) compared on the counted table, and a
-    denominator that counts rows and conditions nothing on it."""
-    if denominator.aggregation not in ("count", "count_distinct"):
+    denominator that counts rows, conditions nothing on it, and is no whole count said:
+    the question saying every row, or the denominator's definition saying it (_whole_said),
+    keeps it whole."""
+    if denominator.aggregation not in ("count", "count_distinct") or _whole_said(denominator):
         return []
     roles = {c.name: c.role for c in table.columns}
     own = {f.column for f in denominator.filters}

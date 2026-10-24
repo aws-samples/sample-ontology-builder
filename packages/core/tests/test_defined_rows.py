@@ -153,3 +153,23 @@ def test_the_answer_shows_the_reason_as_counted():
     )  # fmt: skip
     assert got.reason_shown == "late_trips를 late 값이 있는 trips로 나눴습니다."
     assert "ratio.defined_rows" in [n.code for n in got.notes]
+
+
+def test_a_whole_count_said_by_the_question_or_its_definition_stays_whole():
+    """Review db2943084 No 2: the rows without a delay, included as the question and the
+    total's definition say, were taken out of it (33.3% for 25%)."""
+    from test_query_semantics import _ran as ran
+
+    whole = TRIPS_N.model_copy(update={"description": "지연 값이 없어도 포함하는 전체 운행 건수"})
+    known = snapshot([TRIPS], metrics=[whole, LATE_N])
+    measure = Measure(metric=LATE_N.id, label="지연 비율", divide_by=TRIPS_N.id)
+    compiled = compile_plan(known, QuerySpec(answerable=True, measures=[measure]))
+    assert ran(loaded(known, ROWS), compiled.sql) == [(0.25,)]
+    assert "ratio.defined_rows" not in [n.code for n in compiled.notes]
+    plain = snapshot([TRIPS], metrics=[TRIPS_N, LATE_N])
+    compiled = compile_plan(
+        plain,
+        QuerySpec(answerable=True, measures=[measure]),
+        question="전체 운행 중 지연된 운행 비율은?",
+    )
+    assert ran(loaded(plain, ROWS), compiled.sql) == [(0.25,)]
