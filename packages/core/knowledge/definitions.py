@@ -387,13 +387,19 @@ def summarizes(match: SummaryMatch) -> bool:
 
 
 def pair_key(snapshot: KnowledgeSnapshot, pair: tuple[MetricKnowledge, MetricKnowledge]) -> str:
-    """A pair as what is measured of it is kept (`done`): its two metrics, and what they
-    and their tables are, so a pair redefined in between (an edit applied) is measured
-    again."""
+    """A pair as what is measured of it is kept (`done`): its two metrics, what they, their
+    tables and the metrics they divide by are, so a pair redefined in between (an edit
+    applied) is measured again."""
     a, b = pair
     digest = hashlib.sha256()
     for part in (a, b, snapshot.table(a.table), snapshot.table(b.table)):
         digest.update(part.model_dump_json().encode())
+    # What a ratio divides by is part of what it measures: one edited in between is
+    # measured again (review db2943084 No 4).
+    by_id = {m.id: m for m in snapshot.metrics}
+    for m in (a, b):
+        over = by_id.get(m.divide_by or "")
+        digest.update((over.model_dump_json() if over is not None else "").encode())
     return f"{a.id}|{b.id}|{digest.hexdigest()[:16]}"
 
 

@@ -1101,10 +1101,16 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
 
 
 def _defined(data: Data, table: str, conditions: list, other) -> list:
-    """D25 ratio.defined: a count dividing a share that compares a measure column of the
+    """D32 ratio.defined: a count dividing a share that compares a measure column of the
     counted table counts only the rows where that column holds a value, unless it holds
-    the column to a condition itself."""
+    the column to a condition itself, or its names or description say every row (the
+    oracle asks no question in words)."""
     if other.aggregation not in ("count", "count_distinct"):
+        return []
+    whole = re.compile(
+        r"전체|모든|전부|총\s*\S*수|全体|全部|すべて|\b(?:all|every|entire|whole|total)\b", re.I
+    )
+    if any(whole.search(t or "") for t in [other.label, *other.synonyms, other.description]):
         return []
     measures = {c.name for c in data.table(table).columns if c.role == "measure"}
     held = {f.column for f in other.filters}

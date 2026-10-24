@@ -188,3 +188,62 @@ def test_a_published_threshold_metric_a_reanalysis_kept_is_read_at_its_readings_
             again.model_copy(update={"metrics": [ALL, LATE, made]})
         ).metrics
     ] == ["trips", "late_trips", "late_trips_at_15"]
+
+
+DELAYS = {"d.trips": [("a", 0, 1), ("b", 5, 1), ("c", 15, 1), ("d", 30, 1)]}
+
+
+def ran(known, spec_, question):
+    from test_query_semantics import _ran, loaded
+
+    from core.query.plan import compile_plan
+
+    compiled = compile_plan(known, spec_, question=question)
+    [[value]] = _ran(loaded(known, DELAYS), compiled.sql)
+    return value
+
+
+def test_a_reading_picked_by_a_quantity_keeps_the_question_s_own_comparison():
+    """Review db2943084 No 1: "15분 이상" (>= 15) read as the "> 15" reading, 50% as 25%.
+    Readings are values: a plan comparing the column itself is as written; a quantity said
+    with another comparison than a reading's keeps the question's beside the metric."""
+    from core.query.spec import Condition
+
+    known = readings(LATE)
+    question = "15분 이상 지연된 운행 비율은?"
+    stated = spec(LATE).model_copy(
+        update={
+            "measures": [
+                spec(LATE)
+                .measures[0]
+                .model_copy(
+                    update={
+                        "filters": [Condition(table="d.trips", column="late", op=">=", value="15")]
+                    }
+                )
+            ]
+        }
+    )
+    out, asked = threshold_choice(known, stated, question)
+    assert asked is None and out == stated
+    assert ran(known, out, question) == 0.5
+    out, asked = threshold_choice(known, spec(LATE), question)
+    assert asked is None and out.measures[0].metric == LATE.id
+    assert [(c.column, c.op, c.value) for c in out.measures[0].filters] == [("late", ">=", "15")]
+    assert ran(known, out, question) == 0.5
+    # "15분 넘게" is the "> 15" reading itself.
+    out, _ = threshold_choice(known, spec(LATE), "15분 넘게 지연된 운행 비율은?")
+    assert out.measures[0].metric.endswith("late_trips_at_15") and ran(known, out, "") == 0.25
+
+
+def test_the_metric_a_measure_divides_by_is_read_at_the_said_threshold_too():
+    """Review db2943084 No 3: a denominator at the model's 0 where the question says 15."""
+    known = readings(LATE)
+    over = QuerySpec(
+        answerable=True, measures=[Measure(metric=ALL.id, label="비", divide_by=LATE.id)]
+    )
+    out, asked = threshold_choice(
+        known, over, "전체 운행 수를 15분 넘게 지연된 운행 수로 나눈 비율은?"
+    )
+    assert asked is None and out.measures[0].divide_by.endswith("late_trips_at_15")
+    assert out.measures[0].metric == ALL.id

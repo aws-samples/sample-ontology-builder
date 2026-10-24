@@ -1375,7 +1375,7 @@ def _shown(
     shown = compiled.checked_sql or compiled.sql
     result.sql = shown
     result.sql_pretty = sqlglot.parse_one(shown, dialect="trino").sql(dialect="trino", pretty=True)
-    # What the model said of a denominator the plan narrowed (D25), as counted.
+    # What the model said of a denominator the plan narrowed (D32 ratio.defined), as counted.
     narrowed = defined_rows_unsaid(spec, snapshot, list(compiled.notes))
     result.reason_shown = shown_reason(narrowed.reason, narrowed, snapshot)
     # The cover of a period by name is the compiler's where it says one (its newest

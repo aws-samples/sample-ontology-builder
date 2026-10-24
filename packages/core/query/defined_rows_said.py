@@ -1,4 +1,4 @@
-"""The model's words for a denominator the plan narrowed, made the plan's (D25
+"""The model's words for a denominator the plan narrowed, made the plan's (D32
 ratio.defined: a share of a compared measure divides by the rows that hold a value).
 
 The spec's reason is written before the plan reads it: "도착 지연 운항 건수를 전체 운항

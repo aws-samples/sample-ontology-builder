@@ -18,7 +18,7 @@ the figure down or keeps rows by; one alone left is answered.
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 
 from core.knowledge.labels import labelled, table_label
 from core.knowledge.model import (
@@ -26,11 +26,12 @@ from core.knowledge.model import (
     KnowledgeSnapshot,
     MetricKnowledge,
     NameCollision,
+    TableKnowledge,
     TermRef,
 )
 from core.knowledge.name_collisions import names_of
 from core.knowledge.semantics import _norm
-from core.query.spec import Clarification, Option, QuerySpec
+from core.query.spec import Clarification, Measure, Option, QuerySpec
 
 
 def metric_choice(
@@ -630,13 +631,44 @@ def _units(column: ColumnKnowledge, members: list[MetricKnowledge]) -> set[str]:
     return found
 
 
+# The comparison the question says with a quantity: after it ("15분 이상"), or before it
+# ("at least 15 minutes"). None: a quantity said with no comparison of its own.
+_SAID_AFTER = (
+    (re.compile(r"\s*(?:\S+\s*)?(?:이상)"), ">="),
+    (re.compile(r"\s*(?:\S+\s*)?(?:초과|넘게|넘는|넘은|넘어|넘긴|넘게)"), ">"),
+    (re.compile(r"\s*(?:\S+\s*)?(?:이하)"), "<="),
+    (re.compile(r"\s*(?:\S+\s*)?(?:미만)"), "<"),
+    (re.compile(r"\s*\S*\s*(?:or\s+more|and\s+(?:over|above|up))\b", re.I), ">="),
+    (re.compile(r"\s*\S*\s*(?:or\s+less|and\s+(?:under|below))\b", re.I), "<="),
+)
+_SAID_BEFORE = (
+    (re.compile(r"(?:at\s+least|no\s+less\s+than)\s*$", re.I), ">="),
+    (re.compile(r"(?:over|more\s+than|above|greater\s+than|longer\s+than|beyond)\s*$", re.I), ">"),
+    (re.compile(r"(?:at\s+most|no\s+more\s+than)\s*$", re.I), "<="),
+    (re.compile(r"(?:under|less\s+than|below|shorter\s+than)\s*$", re.I), "<"),
+)
+
+
+def _said_op(before: str, after: str) -> str | None:
+    for pattern, op in _SAID_AFTER:
+        found = pattern.match(after)
+        if found and found.end() <= 12:
+            return op
+    for pattern, op in _SAID_BEFORE:
+        if pattern.search(before):
+            return op
+    return None
+
+
 def said_quantities(
     question: str, spec: QuerySpec, column: ColumnKnowledge, members: list[MetricKnowledge]
-) -> set[float]:
-    """The numbers the question says as the measure's quantity: with its unit after it
-    ("15분 넘게", "over 15 minutes"), or its own word beside it ("지연 15 초과"). Never one
-    within the period the spec read from it (its quote, the period's own words), nor one
-    said as a date, a period's length or a count of rows ("7월", "2013년", "상위 5개")."""
+) -> dict[float, str | None]:
+    """The numbers the question says as the measure's quantity, each with the comparison
+    it says with it ("15분 이상": >=, "15분 넘게": >, "at least 15 minutes": >=; None when
+    it says none): with its unit after it, or its own word beside it ("지연 15 초과").
+    Never one within the period the spec read from it (its quote, the period's own words),
+    nor one said as a date, a period's length or a count of rows ("7월", "2013년", "상위
+    5개")."""
     from core.query.relative_days import _quoted_at
 
     said = question.lower()
@@ -649,7 +681,7 @@ def said_quantities(
     words = {
         w for w in re.findall(r"[a-z가-힣]+", (column.label or column.name).lower()) if len(w) > 1
     }
-    found: set[float] = set()
+    found: dict[float, str | None] = {}
     for number in _QUANTITY.finditer(said):
         start, end = number.span()
         if any(a <= start < b for a, b in taken):
@@ -658,81 +690,144 @@ def said_quantities(
         if _NOT_QUANTITY_AFTER.match(after) or _NOT_QUANTITY_BEFORE.search(before):
             continue
         unit = re.match(r"\s*([a-z가-힣]+)", after)
-        if unit and any(unit.group(1).startswith(u) for u in units):
-            found.add(float(number.group(1)))
-            continue
         near = before[-_NEAR:] + " " + after[:_NEAR]
-        if any(w in near for w in words):
-            found.add(float(number.group(1)))
+        if (unit and any(unit.group(1).startswith(u) for u in units)) or any(
+            w in near for w in words
+        ):
+            found[float(number.group(1))] = _said_op(before, after)
     return found
+
+
+def _implied(chosen_op: str, chosen_value: float, op: str, value: float) -> bool:
+    """Whether every row `op value` holds is one `chosen_op chosen_value` holds: the
+    question's condition narrows the metric's own (late >= 15 within late > 0)."""
+    if chosen_op in (">", ">=") and op in (">", ">="):
+        return value > chosen_value or (value == chosen_value and (chosen_op == ">=" or op == ">"))
+    if chosen_op in ("<", "<=") and op in ("<", "<="):
+        return value < chosen_value or (value == chosen_value and (chosen_op == "<=" or op == "<"))
+    return False
 
 
 def threshold_choice(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None
 ) -> tuple[QuerySpec, Clarification | None]:
-    """A spec's metric read at one threshold of a measure beside its other readings
-    (knowledge/thresholds.py, definitions.threshold_pairs: 2026-10-23 flights, "지연된
-    항공편 비율" read at 0 minutes, 39.49%, where 15 reads 23.71%). The person's number
-    decides: the reading the question states (its number); else the one a person ruled
-    the project's; else the question asked back, one option a reading. A number counts only
-    said as the measure's quantity (said_quantities): "7월" picks no 7, "15분 넘게" picks 15."""
+    """A spec's metric, or the metric it divides by, read at one threshold of a measure
+    beside its other readings (knowledge/thresholds.py, definitions.threshold_pairs:
+    2026-10-23 flights, "지연된 항공편 비율" read at 0 minutes, 39.49%, where 15 reads
+    23.71%). Readings are values, the person's comparison their own (review db2943084
+    No 1: "15분 이상" read as "> 15", 50% as 25%):
+
+    - a measure whose own conditions already compare that column says the threshold
+      itself: as written;
+    - a quantity said as the measure's (said_quantities) with the reading's comparison,
+      or none: that reading; with another comparison, the metric kept and the question's
+      condition written beside it, where it narrows the metric's own (a numerator); else
+      asked;
+    - none said: the one a person ruled the project's; else asked, one option a reading.
+
+    The metric a measure divides by is read so too (No 3), its threshold said apart."""
     from core.knowledge.definitions import threshold_pairs
     from core.knowledge.thresholds import threshold
+    from core.query.spec import Condition
 
     if not question:
         return spec, None
     pairs = threshold_pairs(snapshot)
     tables = {t.id: t for t in snapshot.tables}
-    for index, measure in enumerate(spec.measures):
-        chosen = next((m for m in snapshot.metrics if m.id == measure.metric), None)
-        if chosen is None:
-            continue
-        members = [
-            chosen,
-            *(b if a.id == chosen.id else a for a, b in pairs if chosen.id in (a.id, b.id)),
-        ]
-        if len(members) < 2:
-            continue
+    by_id = {m.id: m for m in snapshot.metrics}
 
-        def value(m: MetricKnowledge) -> float:
-            found = threshold(m, tables[m.table])
-            assert found is not None
-            return found[1]
+    def at(m: MetricKnowledge) -> tuple[str, str, float]:
+        found = threshold(m, tables[m.table])
+        assert found is not None
+        f = m.filters[found[0]]
+        return f.column, f.op, found[1]
 
-        f = chosen.filters[threshold(chosen, tables[chosen.table])[0]]  # type: ignore[index]
-        column = next(c for c in tables[chosen.table].columns if c.name == f.column)
-        said = said_quantities(question, spec, column, members)
-        stated = [m for m in members if value(m) in said]
-        picked = stated[0] if len(stated) == 1 else _decided(snapshot, members)
-        if picked is not None:
-            if picked.id != chosen.id:
+    for index in range(len(spec.measures)):
+        for slot in ("metric", "divide_by"):
+            measure = spec.measures[index]
+            chosen = by_id.get(getattr(measure, slot) or "")
+            if chosen is None:
+                continue
+            members = [
+                chosen,
+                *(b if a.id == chosen.id else a for a, b in pairs if chosen.id in (a.id, b.id)),
+            ]
+            if len(members) < 2:
+                continue
+            name, chosen_op, chosen_value = at(chosen)
+            if slot == "metric" and any(
+                c.column == name and c.table == chosen.table for c in measure.filters
+            ):
+                continue  # the spec states its own comparison of the column
+            column = next(c for c in tables[chosen.table].columns if c.name == name)
+            said = said_quantities(question, spec, column, members)
+            picked: MetricKnowledge | None = None
+            written: Condition | None = None
+            for value, op in said.items():
+                same = [m for m in members if at(m)[2] == value and (op is None or at(m)[1] == op)]
+                if len(same) == 1:
+                    picked = same[0]
+                elif (
+                    op is not None
+                    and slot == "metric"
+                    and _implied(chosen_op, chosen_value, op, value)
+                ):
+                    picked = chosen
+                    written = Condition(
+                        table=chosen.table, column=name, op=op, value=str(value).removesuffix(".0")
+                    )
+                if picked is not None:
+                    break
+            if picked is None and not said:
+                picked = _decided(snapshot, members)
+            if picked is not None:
+                update: dict[str, object] = {slot: picked.id}
+                if written is not None:
+                    update["filters"] = [*measure.filters, written]
                 measures = list(spec.measures)
-                measures[index] = measure.model_copy(update={"metric": picked.id})
+                measures[index] = measure.model_copy(update=update)
                 spec = spec.model_copy(update={"measures": measures})
-            continue
-        members.sort(key=value)
-        word = measure.label or chosen.label
-        options = []
-        for m in members:
-            option = metric_option(snapshot, word, m)
-            f = m.filters[threshold(m, tables[m.table])[0]]  # type: ignore[index]
-            said_as = f"{f.op} {f.value}"
-            if said_as not in option.label:
-                # Each reading says its threshold, the one written first too.
-                named = next(
-                    (c.label or c.name for c in tables[m.table].columns if c.name == f.column),
-                    f.column,
-                )
-                option = option.model_copy(update={"label": f"{option.label} ({named} {said_as})"})
-            options.append(option)
-        asking = Clarification(
-            kind="choice",
-            term=word,
-            question=f"'{word}'은(는) 어느 기준으로 볼까요? " + ", ".join(o.label for o in options),
-            options=options,
-        )
-        return spec.model_copy(update={"answerable": False, "clarify": asking}), asking
+                continue
+            if slot == "metric":
+                # An option is read as the measure's metric (answer._edited): a
+                # denominator's readings, said by no number, are left as the spec wrote.
+                return _threshold_asked(snapshot, spec, measure, chosen, members, tables, at)
     return spec, None
+
+
+def _threshold_asked(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    measure: Measure,
+    chosen: MetricKnowledge,
+    members: list[MetricKnowledge],
+    tables: dict[str, TableKnowledge],
+    at: Callable[[MetricKnowledge], tuple[str, str, float]],
+) -> tuple[QuerySpec, Clarification]:
+    """The question asked back among a threshold's readings, each option saying its own."""
+    members = sorted(members, key=lambda m: at(m)[2])
+    word = measure.label or chosen.label
+    options = []
+    for m in members:
+        option = metric_option(snapshot, word, m)
+        name, op, _ = at(m)
+        f = next(x for x in m.filters if x.column == name and x.op == op)
+        said_as = f"{f.op} {f.value}"
+        if said_as not in option.label:
+            # Each reading says its threshold, the one written first too.
+            named = next(
+                (c.label or c.name for c in tables[m.table].columns if c.name == f.column),
+                f.column,
+            )
+            option = option.model_copy(update={"label": f"{option.label} ({named} {said_as})"})
+        options.append(option)
+    asking = Clarification(
+        kind="choice",
+        term=word,
+        question=f"'{word}'은(는) 어느 기준으로 볼까요? " + ", ".join(o.label for o in options),
+        options=options,
+    )
+    return spec.model_copy(update={"answerable": False, "clarify": asking}), asking
 
 
 def _words(text: str) -> set[str]:

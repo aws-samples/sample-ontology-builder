@@ -265,3 +265,20 @@ def test_a_denominator_redefined_between_rounds_is_read_again():
     )
     assert edited.definition_pairs == []
     assert [r.outcome for r in reads] == ["pair.not_summary"]
+
+
+def test_a_pair_s_kept_measure_is_keyed_by_what_its_ratios_divide_by():
+    """Review db2943084 No 4: a denominator edited between rounds is measured again."""
+    from core.knowledge.definitions import pair_key
+
+    known = data()
+    edited = known.model_copy(
+        update={
+            "metrics": [
+                m.model_copy(update={"target_column": "done"}) if m.id == TOTAL.id else m
+                for m in known.metrics
+            ]
+        }
+    )
+    pair = (BATCH_RATE, GADGET_RATE)
+    assert pair_key(known, pair) != pair_key(edited, pair)
