@@ -8,6 +8,7 @@ analysis decided about it (its time column, its caveats). Settled here, every ru
 computes it the same way.
 """
 
+import os
 from dataclasses import dataclass
 from datetime import date
 
@@ -19,7 +20,7 @@ from core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
-from core.knowledge.semantics import namesakes
+from core.knowledge.semantics import _norm, namesakes
 from core.knowledge.sql import table_cover
 from core.query.notes import Note, note
 from core.query.spec import Measure, QuerySpec
@@ -37,10 +38,47 @@ def _plain(measure: Measure) -> bool:
     )
 
 
+# How many characters of a metric id's random part a model's mistyped id must share with it.
+SAME_PREFIX = 6
+_ID_HEAD = len("metric_")
+
+
+def _named_metric(
+    snapshot: KnowledgeSnapshot, published: list[MetricKnowledge], measure: Measure
+) -> MetricKnowledge | None:
+    """The metric a measure naming an id the knowledge holds no metric of means: the one
+    valid metric its own label names (a label, alias or synonym), when one does
+    (2026-10-24 purchasing: "metric_1c24d640d1b5f4bcd0f91b817d1", a model's id of
+    "총 결제 금액 합계", read as a figure of no time and refused). None: no one metric."""
+    from core.knowledge.name_collisions import names_of
+
+    if not measure.metric or any(m.id == measure.metric for m in snapshot.metrics):
+        return None
+    said = _norm(measure.label)
+    named = [m for m in published if said and said in names_of(m)]
+    if len(named) == 1:
+        return named[0]
+
+    # Several of that name (two tables' "총 결제 금액 합계"): the one whose id the model's
+    # begins as, by more than chance (ids are random hex: SAME_PREFIX shared characters
+    # are one in 16^6), and no other alike.
+    def shared(m: MetricKnowledge) -> int:
+        return len(os.path.commonprefix([m.id, measure.metric or ""]))
+
+    pool = named or published
+    best = max((shared(m) for m in pool), default=0)
+    found = [m for m in pool if shared(m) == best]
+    if len(found) == 1 and best - _ID_HEAD >= SAME_PREFIX:
+        return found[0]
+    return None
+
+
 def settle(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
     published = [m for m in snapshot.metrics if m.status == "valid"]
     measures = []
     for measure in spec.measures:
+        if (named := _named_metric(snapshot, published, measure)) is not None:
+            measure = measure.model_copy(update={"metric": named.id})
         if measure.metric and (measure.aggregation or measure.table or measure.column):
             # A metric computes itself: an aggregation written beside it says nothing.
             measure = measure.model_copy(
@@ -593,7 +631,12 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
         current = spec.model_copy(update={"time_sense": "unstated", "measures": measures})
         said = note("sense.current_rows", measure=", ".join(named))
         return SenseReading(current, (*notes, said), read=tuple(read))
-    if spec.time_sense != "unstated" and spec.measures and not read:
+    # A measure naming a metric the knowledge does not hold is no figure of no time: the
+    # plan says the metric is unknown (a repair reads the question again), never refused
+    # here for a sense of time.
+    held = {m.id for m in snapshot.metrics}
+    named_none = any(m.metric and m.metric not in held for m in spec.measures)
+    if spec.time_sense != "unstated" and spec.measures and not read and not named_none:
         # A sense of time stated, and no figure has a time to read it by (a count of a
         # table of no time, figures made of others): read as all of it, "over the period"
         # would be answered with everything (d5, 2026-10-03). Refused before either
