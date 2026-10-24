@@ -491,6 +491,22 @@ test('a question refused for a table outside what the member can read says so, n
   await expect(problem).not.toContainText('[source.out_of_scope]');
 });
 
+test('a failed question that kept what it spent still reads as a failure, with no result', async ({
+  page,
+}) => {
+  // Its spend is kept beside its error (spent), never as an answer (db2943084 review 6).
+  await projectWith(page, {
+    ...answered({}),
+    status: 'failed',
+    error: 'synthetic failure',
+    answer: null,
+    spent: { tokens: { input: 10, output: 5 }, billed_bytes: 500 },
+  } as unknown as ReturnType<typeof answered>);
+  await expect(page.locator('.answer-problem')).toBeVisible();
+  await expect(page.locator('.answer-table-wrap')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: '결과 표' })).toHaveCount(0);
+});
+
 test('while a question runs only it is read again, and its answer comes in through that read', async ({
   page,
 }) => {
