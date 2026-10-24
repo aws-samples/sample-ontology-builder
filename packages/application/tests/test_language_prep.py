@@ -472,6 +472,7 @@ def test_the_backfill_counts_without_asking_or_writing_and_writes_words_alone_wh
         "documents": 1,
         "documents_missing": 1,
         "forms_missing": 6,
+        "carry_missing": 0,
         "decisions": 0,
         "decisions_missing": 0,
         "written": 0,
@@ -539,3 +540,162 @@ def test_a_document_analyzed_again_meanwhile_is_left_to_its_own_preparation():
     documents.get = moving  # type: ignore[method-assign]
     done = pipeline.prepare_texts(PROJECT, "doc-policy")
     assert done["skipped"] == "analyzed again" and loaded == []
+
+
+def test_a_language_added_since_a_decision_was_prepared_is_asked_by_the_backfill():
+    """Review db2943084 #7: a decision prepared in English before Japanese was added is
+    missing Japanese, though its kept texts are there: the backfill asks for it."""
+    import json
+
+    from application.documents.document_store import (
+        InMemoryDocumentFiles,
+        InMemoryDocumentRepository,
+    )
+    from application.documents.texts_backfill import backfill
+
+    found = intake()
+    change = MetricAdd(
+        table=ACTIVE.table,
+        name=ACTIVE.name,
+        definition=MetricDefinition.model_validate(
+            ACTIVE.model_dump(include=set(MetricDefinition.model_fields))
+        ),
+    )
+    candidate = found.registry.observe(
+        PROJECT,
+        change,
+        source_kind="analysis",
+        source_id="s",
+        content_version="1",
+        locator="metric",
+        extractor="test",
+        run_id="r",
+        knowledge_version=1,
+    )
+    value = json.loads(found.registry.artifacts.get_json(candidate.payload_key))
+    records = found.registry.records
+    english = candidate_texts.CandidateTexts(
+        TextPreparer(Translator(), "m"), lambda _: ("ko", "en")
+    )
+    english.prepare(records, PROJECT, [(candidate.id, value)])
+
+    def languages():
+        held = candidate_texts.read(records, PROJECT, [candidate.id]).get(candidate.id)
+        return candidate_texts.view(held, candidate_texts.words_of(value), LANGUAGES)["languages"]
+
+    assert languages() == {"en": "ready", "ja": "preparing"}
+    translate = Translator()
+    run = dict(
+        documents=InMemoryDocumentRepository(),
+        files=InMemoryDocumentFiles(),
+        records=records,
+        decisions=candidate_texts.CandidateTexts(TextPreparer(translate, "m"), lambda _: LANGUAGES),
+        payload=lambda key: json.loads(found.registry.artifacts.get_json(key)),
+        say=lambda _: None,
+    )
+    counted = backfill([PROJECT], lambda _: LANGUAGES, apply=False, **run)  # type: ignore[arg-type]
+    assert counted.totals()["decisions_missing"] == 1 and translate.calls == []
+    backfill([PROJECT], lambda _: LANGUAGES, apply=True, **run)  # type: ignore[arg-type]
+    assert translate.asked() == {("metric", candidate.id, "ja")}
+    assert languages() == {"en": "ready", "ja": "ready"}
+    again = backfill([PROJECT], lambda _: LANGUAGES, apply=True, **run)  # type: ignore[arg-type]
+    assert again.totals()["decisions_missing"] == 0 and len(translate.calls) == 1
+
+
+def test_a_carry_that_failed_after_the_words_were_kept_is_done_by_the_next_backfill():
+    """Review db2943084 #7: the words kept on the analysis, carrying them to its cards
+    failed; the next backfill carries them (the analysis itself misses nothing)."""
+    from application.documents.document_store import load_analysis
+    from application.documents.texts_backfill import backfill
+    from application.knowledge.document_definitions import with_texts
+
+    documents, files, pipeline, translate, _loaded = stored_document()
+    found = intake()
+    found.document(document(), analysis(), comparer=COMPARER)
+    records = found.registry.records
+
+    def card_languages():
+        rows, _ = records.page(PROJECT, CONTEXT, 100, "")
+        shown = card_view(snapshot(), rows[0].data, LANGUAGES)
+        assert shown is not None
+        return shown["documents"][0]["texts"]["languages"]
+
+    def interrupted(*_):
+        raise RuntimeError("connection lost after the analysis's words were kept")
+
+    run = dict(
+        documents=documents,
+        files=files,
+        records=records,
+        prepare_document=pipeline.prepare_texts,
+        say=lambda _: None,
+    )
+    first = backfill(
+        [PROJECT], lambda _: LANGUAGES, apply=True, carry_definitions=interrupted, **run
+    )  # type: ignore[arg-type]
+    assert first.totals()["failed"] == 1
+    saved = load_analysis(files, PROJECT, "doc-policy", 1)
+    assert saved.texts is not None and saved.texts.languages == {"en": "ready", "ja": "ready"}
+    assert card_languages() == {"en": "preparing", "ja": "preparing"}
+    # Counted as left to carry, though no word is missing.
+    carried: list[str] = []
+
+    def carry(d, a):
+        carried.append(d.id)
+        return with_texts(records, d, a)
+
+    counted = backfill([PROJECT], lambda _: LANGUAGES, apply=False, carry_definitions=carry, **run)  # type: ignore[arg-type]
+    assert counted.totals()["forms_missing"] == 0 and counted.totals()["carry_missing"] == 1
+    calls = len(translate.calls)
+    second = backfill([PROJECT], lambda _: LANGUAGES, apply=True, carry_definitions=carry, **run)  # type: ignore[arg-type]
+    assert second.totals()["failed"] == 0 and carried == ["doc-policy"]
+    assert card_languages() == {"en": "ready", "ja": "ready"}
+    assert len(translate.calls) == calls  # nothing asked again
+    third = backfill([PROJECT], lambda _: LANGUAGES, apply=True, carry_definitions=carry, **run)  # type: ignore[arg-type]
+    assert third.totals()["carry_missing"] == 0 and carried == ["doc-policy"]
+
+
+def test_a_graph_that_failed_after_the_words_were_kept_is_written_by_the_next_run():
+    """Review db2943084 #7: the analysis's words saved, its graph load failed; the next
+    preparation writes the graph, asking nothing again."""
+    _documents, _files, pipeline, translate, loaded = stored_document()
+    pipeline.graph_loader = lambda *args: (_ for _ in ()).throw(RuntimeError("load failed"))
+    with pytest.raises(RuntimeError):
+        pipeline.prepare_texts(PROJECT, "doc-policy")
+    calls = len(translate.calls)
+    pipeline.graph_loader = lambda *args: loaded.append(args)
+    done = pipeline.prepare_texts(PROJECT, "doc-policy")
+    assert done["graph"] is True and done["written"] == 0 and len(loaded) == 1
+    assert len(translate.calls) == calls
+    assert pipeline.prepare_texts(PROJECT, "doc-policy")["graph"] is False
+    assert len(loaded) == 1
+
+
+def test_a_definition_whose_kept_texts_failed_to_write_is_written_again():
+    """The card took the words, its candidate's kept texts did not (a failed write):
+    carrying again writes those alone."""
+    from application.knowledge.document_definitions import with_texts
+
+    words, _ = prepared(TextPreparer(Translator(), "m"), analysis(), LANGUAGES)
+    found = intake()
+    [candidate_id] = found.document(document(), analysis(), comparer=COMPARER)
+    records = found.registry.records
+    real = candidate_texts.put
+    failing = {"on": True}
+
+    def put(*args, **kwargs):
+        if failing["on"]:
+            raise RuntimeError("write failed")
+        return real(*args, **kwargs)
+
+    candidate_texts.put = put  # type: ignore[assignment]
+    try:
+        with pytest.raises(RuntimeError):
+            with_texts(records, document(), words)
+        assert candidate_texts.read(records, PROJECT, [candidate_id]) == {}
+        failing["on"] = False
+        assert with_texts(records, document(), words) >= 1
+    finally:
+        candidate_texts.put = real  # type: ignore[assignment]
+    assert candidate_texts.read(records, PROJECT, [candidate_id])[candidate_id].forms["ja"]
+    assert with_texts(records, document(), words) == 0

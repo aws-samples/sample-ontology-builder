@@ -154,3 +154,98 @@ def test_a_project_of_one_language_asks_nothing_and_shows_the_base_words(
     ).json()
     assert analysis["texts"] == {"base": "ko", "languages": {}}
     assert "i18n" not in analysis["statements"][0]
+
+
+def test_a_turn_pinned_on_an_analysis_goes_on_after_its_words_are_prepared():
+    """Review db2943084 #8: an agent's citation pins an analysis version by its digest;
+    preparing its words in more languages (the same version, the same meaning) moves no
+    pin, any other change still refuses it."""
+    import asyncio
+    from datetime import timedelta
+    from types import SimpleNamespace
+
+    sys.path.insert(0, str(Path(__file__).parents[3] / "application" / "tests"))
+    from mcp_contract.agent import ModelTools
+    from mcp_contract.documents import evidence
+    from test_language_prep import NOW, PROJECT, document, stored_document
+
+    from application.documents.document_store import load_analysis, save_analysis
+    from application.questions.agent_models import AgentTurn, ToolCall
+    from application.questions.question_store import AnsweredScope
+    from application.refusals import Refused
+    from core.query.firewall import EVERYTHING
+    from knoria_api.agent_run import validate_sources
+
+    documents, files, pipeline, _, _ = stored_document()
+    doc = document()
+    before = load_analysis(files, PROJECT, doc.id, 1)
+    turn = AgentTurn(
+        id="turn",
+        project_id=PROJECT,
+        user="alice",
+        request_id="request",
+        conversation_id="conversation",
+        question="이 문서의 첫 분석에서 정한 활성 거래처는?",
+        model_id="fake",
+        created_at=NOW,
+        deadline=NOW + timedelta(minutes=15),
+        scope=AnsweredScope.of(EVERYTHING),
+    )
+
+    class Api:
+        async def get(self, path, params=None):
+            if path.endswith("/analysis"):
+                return load_analysis(files, PROJECT, doc.id, 1).model_dump(mode="json")
+            if path.endswith("/segments"):
+                return {
+                    "segments": [{"index": 0, "kind": "text", "text": before.summary}],
+                    "total": 1,
+                }
+            return documents.get(PROJECT, doc.id).model_dump(mode="json")
+
+    class Client:
+        async def call(self, name, **args):
+            return await evidence(Api(), PROJECT, doc.id, 0, 0, 1000, "", args["analysis_version"])
+
+    async def noop(*_):
+        return None
+
+    tools = ModelTools(Client(), lambda _: None, noop, noop)
+    tools._specs = {
+        "get_document_evidence": {
+            "toolSpec": {"name": "get_document_evidence", "inputSchema": {"json": {}}}
+        }
+    }
+    asyncio.run(
+        tools.execute(
+            turn,
+            ToolCall(
+                id="read",
+                name="get_document_evidence",
+                arguments={"document_id": doc.id, "analysis_version": 1},
+            ),
+        )
+    )
+    assert turn.source_revisions[doc.id]["historical"]
+    state = SimpleNamespace(
+        documents=documents,
+        document_files=files,
+        source_knowledge=SimpleNamespace(blocked=lambda _: None),
+    )
+    validate_sources(state, turn)
+    pipeline.prepare_texts(PROJECT, doc.id)
+    prepared = load_analysis(files, PROJECT, doc.id, 1)
+    assert prepared.statements[0].i18n and prepared != before
+    validate_sources(state, turn)  # the same analysis, in more languages
+    # What it says changed: refused, as before.
+    changed = prepared.model_copy(
+        update={
+            "statements": [
+                prepared.statements[0].model_copy(update={"text": "다른 정의다."}),
+                *prepared.statements[1:],
+            ]
+        }
+    )
+    save_analysis(files, changed)
+    with pytest.raises(Refused):
+        validate_sources(state, turn)

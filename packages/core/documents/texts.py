@@ -143,3 +143,21 @@ def shown_texts(forms: dict[str, TextForm], field: str = "description") -> dict[
     """A form's one field by language (a statement's text): what the graph and an answer's
     evidence carry beside the base words."""
     return {lang: text for lang, form in forms.items() if (text := getattr(form, field))}
+
+
+def meaning_revision(analysis: dict[str, Any]) -> str:
+    """The digest an agent's citation pins an analysis by (its JSON, as the API reads it or
+    as it is stored), without its words in other languages: what it says and decided, the
+    same however many languages it is shown in. Preparing its words (a retry, the
+    backfill) writes no new analysis version and moves no pin; any other change does. An
+    analysis with no words prepared digests as its whole JSON did."""
+    from core.knowledge.proposal_identity import fingerprint
+
+    said = {k: v for k, v in analysis.items() if k not in {"summary_i18n", "texts"}}
+    for field in ("statements", "class_proposals", "relation_proposals"):
+        if isinstance(said.get(field), list):
+            said[field] = [
+                {k: v for k, v in item.items() if k != "i18n"} if isinstance(item, dict) else item
+                for item in said[field]
+            ]
+    return fingerprint(said)

@@ -195,12 +195,12 @@ async def evidence(
         raise ToolError("The document changed while it was read. Search again.")
     described = describe(document)
     if analysis is not None:
-        from core.knowledge.proposal_identity import fingerprint
+        from core.documents.texts import meaning_revision
 
         described.update(
             {
                 "analysis_version": analysis_version,
-                "analysis_revision": fingerprint(analysis),
+                "analysis_revision": meaning_revision(analysis),
                 "publication_revision": stamp,
                 "concepts": {},
                 "status": "analyzed",
