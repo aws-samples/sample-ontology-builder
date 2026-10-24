@@ -717,7 +717,11 @@ class Pipeline:
             ).model_copy(update={"base_language": self.languages(run.project_id)[0]})
         # A figure cut at a threshold its catalog does not state, beside its other readings
         # (knowledge/thresholds.py): verified, measured as pairs and asked like any metric.
-        fresh = with_threshold_readings(fresh)
+        # The active version's own, which a re-analysis keeps, are read so too.
+        active_now = self.knowledge.active(run.project_id)
+        fresh = with_threshold_readings(
+            fresh, load_snapshot(self.artifacts, active_now) if active_now else None
+        )
         consume = lambda n: self.runs.add_scanned(run.project_id, run.id, n, "publish")  # noqa: E731
         # A query the engine turned away for its load is asked again: a failure that
         # stood would stand as a verdict (a metric invalid, a key not unique) until the

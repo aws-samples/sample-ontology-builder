@@ -81,13 +81,64 @@ def readings(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> list[float
     return out[:MAX_READINGS]
 
 
-def with_threshold_readings(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
+_READING = re.compile(r"^(.+)_at_\d+(?:_\d+)?$")
+
+
+def _reading_of(name: str) -> str | None:
+    """The metric name a reading's name was made from (with_threshold_readings), if it is one."""
+    found = _READING.match(name)
+    return found.group(1) if found else None
+
+
+def _published_bases(
+    snapshot: KnowledgeSnapshot, published: KnowledgeSnapshot | None
+) -> tuple[list[MetricKnowledge], set[tuple[str, str]]]:
+    """The published version's threshold metrics of the tables `snapshot` analysed again,
+    on those tables' ids here, that this analysis did not write itself, and the (table,
+    name) of every published metric there: a published metric outlives a re-analysis
+    (merge), and its readings are made from it as from a new one. Ratios are not: what
+    they divide by is the published version's."""
+    if published is None:
+        return [], set()
+    here = {(t.database, t.name): t.id for t in snapshot.tables}
+    moved = {
+        t.id: here[(t.database, t.name)] for t in published.tables if (t.database, t.name) in here
+    }
+    names = {(moved[m.table], m.name) for m in published.metrics if m.table in moved}
+    own = {(m.table, m.name) for m in snapshot.metrics}
+    bases = [
+        m.model_copy(update={"table": moved[m.table], "id": f"{moved[m.table]}.{m.name}"})
+        for m in published.metrics
+        if m.table in moved
+        and m.status == "valid"
+        and m.divide_by is None
+        and (moved[m.table], m.name) not in own
+    ]
+    return bases, names
+
+
+def with_threshold_readings(
+    snapshot: KnowledgeSnapshot, published: KnowledgeSnapshot | None = None
+) -> KnowledgeSnapshot:
     """`snapshot` with each threshold metric's other readings beside it (module docstring);
-    a ratio over one of them is read again over the same denominator."""
+    a ratio over one of them is read again over the same denominator. `published`: the
+    active version, whose threshold metrics this analysis did not write again (it keeps
+    them) are read at their other readings too, unless it holds those already: the same
+    metric and column give the same readings whichever run interpreted the table
+    (2026-10-24 flights v4: the run that did not write "도착 지연 운항 건수" made no
+    15-minute reading of the one it kept)."""
     taken = {m.id for m in snapshot.metrics}
     tables = {t.id: t for t in snapshot.tables}
+    bases, held = _published_bases(snapshot, published)
+    every = [*snapshot.metrics, *bases]
+    named = {(m.table, m.name) for m in every} | held
     added: list[MetricKnowledge] = []
-    for metric in snapshot.metrics:
+    for metric in every:
+        if (
+            _reading_of(metric.name) is not None
+            and (metric.table, _reading_of(metric.name)) in named
+        ):
+            continue  # a reading itself, of a metric beside it: never read again
         table = tables.get(metric.table)
         found = threshold(metric, table) if table is not None else None
         if found is None:
@@ -99,7 +150,7 @@ def with_threshold_readings(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
             written = _written(n)
             name = f"{metric.name}_at_{written.replace('.', '_')}"
             id_ = f"{metric.table}.{name}"
-            if id_ in taken:
+            if id_ in taken or (metric.table, name) in named:
                 continue
             taken.add(id_)
             filters = list(metric.filters)

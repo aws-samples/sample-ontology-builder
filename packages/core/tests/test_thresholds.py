@@ -166,3 +166,25 @@ def test_a_number_picks_a_reading_only_said_as_the_measure_s_quantity():
     out, asked = threshold_choice(timed, spec(seven), "Share of trips late over 7 minutes?")
     assert asked is None and out.measures[0].metric == at_seven.id
     assert threshold_choice(timed, spec(seven), "Share late in the last 7 days?")[1] is not None
+
+
+def test_a_published_threshold_metric_a_reanalysis_kept_is_read_at_its_readings_too():
+    """2026-10-24 flights v4: a re-analysis that did not write the delay count again kept
+    the published one (merge) and made none of its readings. Made from it as from a new one;
+    none the published version holds already; a reading itself never read again."""
+    fresh = snapshot([trips()], metrics=[ALL])
+    published = snapshot([trips()], metrics=[ALL, LATE])
+    assert len(with_threshold_readings(fresh).metrics) == 1
+    [made] = with_threshold_readings(fresh, published).metrics[1:]
+    assert made.name == "late_trips_at_15" and made.filters[0].value == "15"
+    held = published.model_copy(update={"metrics": [ALL, LATE, made]})
+    assert with_threshold_readings(fresh, held).metrics == [ALL]
+    # Written again by this analysis: its own, read once.
+    again = with_threshold_readings(snapshot([trips()], metrics=[ALL, LATE]), held)
+    assert [m.name for m in again.metrics] == ["trips", "late_trips"]
+    assert [
+        m.name
+        for m in with_threshold_readings(
+            again.model_copy(update={"metrics": [ALL, LATE, made]})
+        ).metrics
+    ] == ["trips", "late_trips", "late_trips_at_15"]
