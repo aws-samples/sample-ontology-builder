@@ -173,15 +173,44 @@ _WHOLE = re.compile(
 )
 
 
-def _whole_said(denominator: MetricKnowledge) -> bool:
+# A whole word said of time, not of the rows counted: "전체 기간", "전 기간", "all time",
+# "the whole period" (review 2b385c754 No 2: 25% where 33.3% was the share).
+_OF_TIME = re.compile(
+    r"\s*(?:의\s*)?(?:기간|시간|날짜|일자|연도|년도|期間|時間|"
+    r"time|times|period|periods|history|years?|months?|weeks?|days?|dates?)(?![a-z])",
+    re.I,
+)
+
+
+def _whole_of_rows(text: str, quote: str | None = None) -> bool:
+    """Whether `text` says every row with a whole word that qualifies what is counted
+    ("전체 운항", "all flights"), not a period or time ("전체 기간", "all time"), nor within
+    the period the spec read from the question (its quote)."""
+    taken = None
+    if quote:
+        letters = [re.escape(c) for c in quote if not c.isspace()]
+        taken = re.search(r"\s*".join(letters), text) if letters else None
+    for found in _WHOLE.finditer(text):
+        if taken is not None and taken.start() <= found.start() < taken.end():
+            continue
+        if _OF_TIME.match(text[found.end() :]):
+            continue
+        return True
+    return False
+
+
+def _whole_said(denominator: MetricKnowledge, quote: str | None = None) -> bool:
     """Whether the person's question, or the denominator's own definition (its names and
-    description), says the whole count."""
-    texts = [ASKED.get() or "", denominator.label, *denominator.synonyms, denominator.description]
-    return any(_WHOLE.search(t or "") for t in texts)
+    description), says the whole count (_whole_of_rows)."""
+    texts = [denominator.label, *denominator.synonyms, denominator.description]
+    return _whole_of_rows(ASKED.get() or "", quote) or any(_whole_of_rows(t or "") for t in texts)
 
 
 def _defined_rows(
-    table: TableKnowledge, numerator: list[Condition], denominator: MetricKnowledge
+    table: TableKnowledge,
+    numerator: list[Condition],
+    denominator: MetricKnowledge,
+    quote: str | None = None,
 ) -> list[Condition]:
     """What a count dividing a share of compared measures counts besides its own: the
     rows where each such measure holds a value. A row with no value (a cancelled flight's
@@ -191,7 +220,9 @@ def _defined_rows(
     denominator that counts rows, conditions nothing on it, and is no whole count said:
     the question saying every row, or the denominator's definition saying it (_whole_said),
     keeps it whole."""
-    if denominator.aggregation not in ("count", "count_distinct") or _whole_said(denominator):
+    if denominator.aggregation not in ("count", "count_distinct") or _whole_said(
+        denominator, quote
+    ):
         return []
     roles = {c.name: c.role for c in table.columns}
     own = {f.column for f in denominator.filters}
@@ -419,7 +450,12 @@ def _measure(
         other = _metric(snapshot, below)
         if other.table != table.id:
             raise Unsupported("plan.unplanned", field=f"{source}.divide_by")
-        defined = _defined_rows(table, [*conditions, *metric_conditions], other)
+        defined = _defined_rows(
+            table,
+            [*conditions, *metric_conditions],
+            other,
+            spec.period.quote if spec.period is not None else None,
+        )
         divided = _measure(
             snapshot,
             spec,

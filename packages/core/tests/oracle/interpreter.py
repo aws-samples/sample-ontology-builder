@@ -1110,7 +1110,16 @@ def _defined(data: Data, table: str, conditions: list, other) -> list:
     whole = re.compile(
         r"전체|모든|전부|총\s*\S*수|全体|全部|すべて|\b(?:all|every|entire|whole|total)\b", re.I
     )
-    if any(whole.search(t or "") for t in [other.label, *other.synonyms, other.description]):
+    of_time = re.compile(
+        r"\s*(?:의\s*)?(?:기간|시간|날짜|일자|연도|년도|期間|時間|"
+        r"time|times|period|periods|history|years?|months?|weeks?|days?|dates?)(?![a-z])",
+        re.I,
+    )
+
+    def of_rows(text: str) -> bool:
+        return any(not of_time.match(text[w.end() :]) for w in whole.finditer(text))
+
+    if any(of_rows(t or "") for t in [other.label, *other.synonyms, other.description]):
         return []
     measures = {c.name for c in data.table(table).columns if c.role == "measure"}
     held = {f.column for f in other.filters}

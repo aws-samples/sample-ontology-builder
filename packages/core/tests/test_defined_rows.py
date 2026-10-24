@@ -173,3 +173,24 @@ def test_a_whole_count_said_by_the_question_or_its_definition_stays_whole():
         question="전체 운행 중 지연된 운행 비율은?",
     )
     assert ran(loaded(plain, ROWS), compiled.sql) == [(0.25,)]
+
+
+def test_a_whole_period_is_no_whole_count():
+    """Review 2b385c754 No 2: "전체 기간" says the period, not the rows counted."""
+    from test_query_semantics import _ran as ran
+
+    known = snapshot([TRIPS], metrics=[TRIPS_N, LATE_N])
+    measure = Measure(metric=LATE_N.id, label="지연 비율", divide_by=TRIPS_N.id)
+    for question in (
+        "전체 기간의 지연 비율은?",
+        "all time share of late trips?",
+        "모든 기간 지연 비율",
+    ):
+        compiled = compile_plan(
+            known, QuerySpec(answerable=True, measures=[measure]), question=question
+        )
+        assert ran(loaded(known, ROWS), compiled.sql) == [(1 / 3,)], question
+    compiled = compile_plan(
+        known, QuerySpec(answerable=True, measures=[measure]), question="전체 운행 중 지연 비율은?"
+    )
+    assert ran(loaded(known, ROWS), compiled.sql) == [(0.25,)]
