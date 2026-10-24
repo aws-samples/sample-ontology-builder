@@ -144,7 +144,9 @@ def test_a_failed_question_is_kept_with_what_it_spent(monkeypatch):
 
     stored = questions.get("p", question.id)
     assert stored.status == "failed" and "synthetic failure" in (stored.error or "")
-    assert (stored.answer.billed_bytes, stored.answer.tokens) == (500, SPEC_CALL)
+    # Kept beside the error, never as an answer: every reader still reads a failure.
+    assert stored.answer is None
+    assert (stored.spent.billed_bytes, stored.spent.tokens) == (500, SPEC_CALL)
 
 
 def test_spent_adds_every_call_from_every_thread():

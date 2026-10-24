@@ -9625,6 +9625,26 @@ export interface components {
              */
             tried: string[];
         };
+        /**
+         * QuestionSpend
+         * @description What a question spent that ended with no answer to carry it (failed): its model
+         *     calls' tokens and its queries' billed bytes (db2943084 review 6). A failure is no
+         *     answer: kept beside its error, never as one.
+         */
+        QuestionSpend: {
+            /**
+             * Tokens
+             * @default {}
+             */
+            tokens: {
+                [key: string]: number;
+            };
+            /**
+             * Billed Bytes
+             * @default 0
+             */
+            billed_bytes: number;
+        };
         /** RaiseCaps */
         RaiseCaps: {
             /** Version */
@@ -12822,6 +12842,7 @@ export interface components {
              * @default
              */
             error: string;
+            spent?: components["schemas"]["QuestionSpend"] | null;
             term_answer?: components["schemas"]["TermAnswer"] | null;
             knowledge_added?: components["schemas"]["KnowledgeAdded"] | null;
             applied_answer?: components["schemas"]["KnowledgeAdded"] | null;

@@ -172,6 +172,15 @@ class QuestionProgress(BaseModel):
     tried: list[str] = []
 
 
+class QuestionSpend(BaseModel):
+    """What a question spent that ended with no answer to carry it (failed): its model
+    calls' tokens and its queries' billed bytes (db2943084 review 6). A failure is no
+    answer: kept beside its error, never as one."""
+
+    tokens: dict[str, int] = {}
+    billed_bytes: int = 0
+
+
 class Question(BaseModel):
     response_language: ResponseLanguage | None = Field(
         default=None, exclude_if=lambda value: value is None
@@ -198,6 +207,8 @@ class Question(BaseModel):
     finished_at: datetime | None = None
     answer: Answer | None = None
     error: str = ""
+    # A failed question's spend (QuestionSpend); None: none, or it is on its answer.
+    spent: QuestionSpend | None = Field(default=None, exclude_if=lambda value: value is None)
     # Asked again after the user answered a clarification: first the answer becomes a
     # term of the knowledge, then the question is answered with it.
     term_answer: TermAnswer | None = None

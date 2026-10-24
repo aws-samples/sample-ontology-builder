@@ -26281,6 +26281,26 @@
     "title": "QuestionProgress",
     "description": "A recorded progress transition, replayable without rerunning a model or query."
    },
+   "QuestionSpend": {
+    "properties": {
+     "tokens": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Tokens",
+      "default": {}
+     },
+     "billed_bytes": {
+      "type": "integer",
+      "title": "Billed Bytes",
+      "default": 0
+     }
+    },
+    "type": "object",
+    "title": "QuestionSpend",
+    "description": "What a question spent that ended with no answer to carry it (failed): its model\ncalls' tokens and its queries' billed bytes (db2943084 review 6). A failure is no\nanswer: kept beside its error, never as one."
+   },
    "RaiseCaps": {
     "properties": {
      "version": {
@@ -33153,6 +33173,16 @@
       "type": "string",
       "title": "Error",
       "default": ""
+     },
+     "spent": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/QuestionSpend"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "term_answer": {
       "anyOf": [

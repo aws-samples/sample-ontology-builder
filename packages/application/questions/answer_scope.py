@@ -282,6 +282,7 @@ COMPUTED_QUESTION = frozenset(
         "model_id",
         "response_language",  # the person's ko/en/ja UI preference, not data-derived words
         "cancel_requested",
+        "spent",  # a failure's token and byte counts, no words of the data
         "lease",  # never served at all (Question: exclude)
         "withheld",
     }

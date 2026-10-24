@@ -49,6 +49,7 @@ from application.questions.question_store import (
     Question,
     QuestionChanged,
     QuestionRepository,
+    QuestionSpend,
     RunLease,
     claim,
     holds,
@@ -303,17 +304,10 @@ class QuestionRunner(TermLearning, NewestData):
             # Recorded, not raised: a retried question would run its query twice.
             finished = {"status": "failed", "error": str(error)[:1000]}
             # What it spent before it failed is kept with the failure (_answer's Spent).
+            # Beside its error, not as an answer: every reader still reads it as a failure.
             spent = getattr(error, SPENT, None)
             if spent is not None and (spent[0] or spent[1]):
-                finished["answer"] = Answer(
-                    question=question.question,
-                    status="failed",
-                    message=finished["error"],
-                    knowledge_version=0,
-                    model_id=self.pick(question.model_id).model_id,
-                    tokens=spent[0],
-                    billed_bytes=spent[1],
-                )
+                finished["spent"] = QuestionSpend(tokens=spent[0], billed_bytes=spent[1])
         # Held to that scope, failed or not (the answer's own may be narrower: cancelled,
         # of no data). Unread (its read failed), it is unheld: withheld from a member kept
         # to part of the data.
@@ -322,6 +316,8 @@ class QuestionRunner(TermLearning, NewestData):
         # What the answer's step owns, and nothing else: what the person did meanwhile
         # (remembered, confirmed, compared) is theirs, read again as it is.
         finished |= {"finished_at": datetime.now(UTC), "stage": "", "step": "", "tried": []}
+        # A spend kept beside a failure is this run's alone: none from an earlier one.
+        finished = {"spent": None} | finished
         said = finished.get("answer")
         # The model it was answered with: the answer's, or (none kept) the one it picked.
         model_id = (
@@ -334,6 +330,8 @@ class QuestionRunner(TermLearning, NewestData):
             # the model it was answered with.
             engine = said.engine if said.status == "answered" else ""
             cost_metrics.spent(said.tokens, model_id, engine)
+        elif isinstance(finished.get("spent"), QuestionSpend) and self.operational:
+            cost_metrics.spent(finished["spent"].tokens, model_id, "")
 
         def ended(status: str) -> dict[str, Any]:
             """The run's end, said once (answer_metrics): as it is kept, from its start."""
@@ -1165,6 +1163,8 @@ def _stopped(question: Question, finished: dict[str, Any]) -> dict[str, Any]:
     it is shown."""
     found = finished.get("answer")
     said = found if isinstance(found, Answer) else None
+    # A failure's spend (no answer of its own) goes on the cancelled answer instead.
+    spend = finished.get("spent") if isinstance(finished.get("spent"), QuestionSpend) else None
     return finished | {
         "status": "cancelled",
         "answer": Answer(
@@ -1173,9 +1173,10 @@ def _stopped(question: Question, finished: dict[str, Any]) -> dict[str, Any]:
             message=CANCELLED,
             knowledge_version=said.knowledge_version if said else 0,
             model_id=said.model_id if said else question.model_id,
-            tokens=said.tokens if said else {},
-            billed_bytes=said.billed_bytes if said else 0,
+            tokens=said.tokens if said else (spend.tokens if spend else {}),
+            billed_bytes=said.billed_bytes if said else (spend.billed_bytes if spend else 0),
         ),
+        "spent": None,
         "error": CANCELLED,
         "parts": [],
     }
