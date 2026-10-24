@@ -301,6 +301,8 @@ export default {
   filter: {
     matched_values:
       "{{column}}: counted the {{n}} values holding '{{pattern}}' as a word: {{values}}.",
+    shared_name:
+      "{{table}} has {{n}} rows whose {{column}} is '{{value}}' ({{keys}}); all were counted together.",
     matched_picked: "'{{pattern}}' was counted as the values picked: {{values}}.",
     value_unnamed:
       '{{table}}.{{column}}: the knowledge does not tie the value {{values}} to a name. Filtering by the name could lose the rows its list of names lacks, so the code was counted as given.',

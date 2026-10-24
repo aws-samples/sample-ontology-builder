@@ -303,6 +303,8 @@ export default {
   },
   filter: {
     matched_values: "{{column}}: '{{pattern}}'를 낱말로 담은 값 {{n}}개를 셌습니다: {{values}}.",
+    shared_name:
+      "{{table}}에는 {{column}}이(가) '{{value}}'인 행이 {{n}}개({{keys}}) 있어 모두 함께 셌습니다.",
     matched_picked: "'{{pattern}}'는 고른 값으로 셌습니다: {{values}}.",
     value_unnamed:
       '{{table}}.{{column}}: 값 {{values}}은(는) 지식이 이름으로 확인하지 못한 코드입니다. 이름으로 거르면 이름 목록에 없는 행을 잃을 수 있어 코드 그대로 셌습니다.',

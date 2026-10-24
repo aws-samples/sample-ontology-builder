@@ -292,6 +292,8 @@ export default {
   },
   filter: {
     matched_values: "{{column}}：'{{pattern}}'を語として含む値{{n}}件を数えました：{{values}}。",
+    shared_name:
+      "{{table}}には{{column}}が'{{value}}'の行が{{n}}件（{{keys}}）あり、すべて合わせて数えました。",
     matched_picked: "'{{pattern}}'は選んだ値で数えました：{{values}}。",
     value_unnamed:
       '{{table}}.{{column}}: 値 {{values}} は、知識が名前で確かめられなかったコードです。名前で絞ると名前の一覧にない行を失うおそれがあるため、コードのまま数えました。',
