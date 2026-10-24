@@ -19,7 +19,7 @@ from pydantic import BaseModel
 
 from application.knowledge.expansion_store import ExpansionConflict, ExpansionRepository
 from core.knowledge.forms import Item, TextKind, basis, gaps
-from core.knowledge.model import TextForm
+from core.knowledge.model import STORED, TextForm
 
 KEY = "DISPLAY_TEXT#"
 # Writes tried over one written meanwhile.
@@ -72,7 +72,7 @@ def read(records: ExpansionRepository, project: str, ids: Iterable[str]) -> dict
     for id_ in dict.fromkeys(ids):
         row = records.get(project, KEY + id_)
         if row is not None:
-            found[id_] = StoredTexts.model_validate(row.data)
+            found[id_] = StoredTexts.model_validate(row.data, context=STORED)
     return found
 
 
@@ -89,7 +89,7 @@ def put(
     fitting = {lang: f for lang, f in forms.items() if f.basis == words_basis}
     for _ in range(TRIES):
         row = records.get(project, KEY + id_)
-        held = StoredTexts.model_validate(row.data) if row is not None else None
+        held = StoredTexts.model_validate(row.data, context=STORED) if row is not None else None
         kept = dict(held.forms) if held is not None and held.basis == words_basis else {}
         merged = {**fitting, **kept}
         if held is not None and held.basis == words_basis and merged == held.forms:
