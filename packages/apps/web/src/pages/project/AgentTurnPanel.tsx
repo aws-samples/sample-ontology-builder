@@ -5,6 +5,8 @@ import { useTranslation } from 'react-i18next';
 import { LoaderMark } from '../../components/LoaderMark';
 import type { AgentConnection, AgentTurn } from '../../lib/agentChat';
 import { turnActive } from '../../lib/agentChat';
+import type { LiveTurn } from '../../lib/agentProgress';
+import { AgentLiveProgress } from './AgentLiveProgress';
 import './question-progress.css';
 import './agent-turn.css';
 
@@ -81,10 +83,13 @@ export function AgentTurnPanel({
   turn,
   onResume,
   connection,
+  live,
 }: {
   turn: AgentTurn;
   onResume: () => void;
   connection?: AgentConnection;
+  /** What the turn's stream says it is doing: one sentence in place of the rail. */
+  live?: LiveTurn;
 }) {
   const { t } = useTranslation('agent');
   const [expanded, setExpanded] = useProgressExpansion(turn.id);
@@ -150,9 +155,14 @@ export function AgentTurnPanel({
       })}
     />
   );
+  // A stream that tells its steps replaces the rail and the generic line while the turn
+  // runs; one that does not (an earlier answerer, a polled turn) keeps them.
+  const told = live?.progress;
   return (
     <div className="agent-turn" data-active={active || undefined}>
-      {active && !turn.draft ? (
+      {active && told ? (
+        !told.finished && <AgentLiveProgress progress={told} receivedAt={live.receivedAt} />
+      ) : active && !turn.draft ? (
         <div className="question-progress">
           <p className="question-progress-line">
             <LoaderMark />

@@ -85,6 +85,7 @@ export function resumeAgent(project: string, question: Question, following: Foll
     (event) => {
       following.connection?.(question, 'live');
       if (event.type === 'agent_turn') following.agent?.(event.turn);
+      else if (event.type === 'progress' || event.type === 'result_ready') following.live?.(event);
       else if (event.type === 'stage' || event.type === 'answer')
         following.changed(question, event);
       else if (event.type === 'done') completed = true;

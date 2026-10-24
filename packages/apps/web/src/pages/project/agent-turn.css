@@ -102,3 +102,42 @@
   opacity: 0.6;
   vertical-align: -0.1em;
 }
+
+/* The one sentence a running turn is at: replaced in place, never a growing list. */
+.agent-live-progress {
+  gap: 4px;
+}
+
+.agent-live-step {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-live-step-text {
+  display: inline-block;
+  animation: agent-live-step-in 320ms ease both;
+}
+
+.agent-live-steps summary {
+  padding-inline-start: 34px;
+}
+
+.agent-results-more {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+@keyframes agent-live-step-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-live-step-text {
+    animation: none;
+  }
+}

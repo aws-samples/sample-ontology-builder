@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, vi } from 'vitest';
 import i18n from '../../i18n';
 import type { AgentTurn } from '../../lib/agentChat';
+import { advanceLive, type LiveTurn, type ResultReadyEvent } from '../../lib/agentProgress';
 import type { Question } from '../../lib/questions';
 import { AgentExchange } from './AgentExchange';
 import type { SlotActions } from './AnswerSlot';
@@ -79,9 +80,15 @@ const turn: AgentTurn = {
   model_usd: 0,
   withheld: '',
 };
-const view = (question = parent, agent: AgentTurn | undefined = turn, results = [result]) => (
+const view = (
+  question = parent,
+  agent: AgentTurn | undefined = turn,
+  results = [result],
+  live?: LiveTurn,
+) => (
   <AgentExchange
     exchange={{ question, turn: agent, results }}
+    live={live}
     replying={false}
     canEdit={false}
     suggestions={[]}
@@ -192,4 +199,64 @@ test('a waiting clarification stays accessible so a paused turn can continue', a
   const { container } = render(view(waiting, { ...turn, status: 'waiting' }, [choice]));
   await waitFor(() => expect(container.querySelector('.agent-results')).toBeInTheDocument());
   expect(screen.getByText('Which demo shops?')).toBeVisible();
+});
+
+const part = (id: string, rows: string, index: number, of = 2): ResultReadyEvent => ({
+  type: 'result_ready',
+  turn_id: 'turn',
+  part_id: id,
+  call_id: 'call',
+  index,
+  of,
+  ready_at: '2026-10-23T00:00:04Z',
+  elapsed_ms: 4000,
+  question: {
+    ...result,
+    id,
+    question: `Part ${id}`,
+    answer: { ...result.answer!, columns: [`Shops ${id}`], rows: [[rows]] },
+  },
+});
+const ready = (...parts: ResultReadyEvent[]) =>
+  parts.reduce<LiveTurn | undefined>((live, event) => advanceLive(live, event, 0), undefined);
+
+test('a result settled early shows while the turn runs and keeps its place when the answer comes', async () => {
+  const running = { ...parent, status: 'running' as const, answer: null };
+  const active = { ...turn, status: 'running' as const, finished_at: null };
+  const first = part('east', '7', 1);
+  const { container, rerender } = render(view(running, active, [], ready(first)));
+  const results = () => [...container.querySelectorAll('.agent-results .answer-slot')];
+  expect(results()).toHaveLength(1);
+  expect(screen.getByText('Shops east')).toBeVisible();
+  expect(screen.getByText('확인 중인 부분이 더 있습니다')).toBeVisible();
+  const shown = results()[0];
+  // The other part comes later but sits first by index; the earlier card is the same node.
+  const second = part('west', '5', 0);
+  rerender(view(running, active, [], ready(first, second)));
+  expect(results()).toHaveLength(2);
+  expect(results()[1]).toBe(shown);
+  // The final words come; a result not sent early waits for them, after the early ones.
+  const stored = [second.question, first.question, result];
+  rerender(view(parent, turn, stored, ready(first, second)));
+  await waitFor(() => expect(results()).toHaveLength(3));
+  expect(results()[1]).toBe(shown);
+  expect(results().map((slot) => slot.textContent?.match(/Shops [a-z]+|Demo shops/)?.[0])).toEqual([
+    'Shops west',
+    'Shops east',
+    'Demo shops',
+  ]);
+  expect(screen.queryByText('확인 중인 부분이 더 있습니다')).not.toBeInTheDocument();
+  expect(
+    screen
+      .getByText('There are twelve demo shops.')
+      .compareDocumentPosition(container.querySelector('.agent-results')!) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
+test('a turn whose access narrowed shows nothing early', () => {
+  const running = { ...parent, status: 'running' as const, answer: null };
+  const narrowed = { ...turn, status: 'running' as const, withheld: 'access.narrowed' };
+  const { container } = render(view(running, narrowed, [], ready(part('east', '7', 0, 1))));
+  expect(container.querySelector('.agent-results')).toBeNull();
 });

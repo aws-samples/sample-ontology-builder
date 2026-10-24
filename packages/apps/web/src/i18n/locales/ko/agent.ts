@@ -3,6 +3,30 @@ export default {
   progressTitle: '답변을 준비하고 있습니다',
   seconds: '{{count}}초',
   disconnected: '실행은 계속됩니다. 연결을 복구하면 이어서 볼 수 있습니다.',
+  showSteps: '과정 보기',
+  moreParts: '확인 중인 부분이 더 있습니다',
+  steps: {
+    understanding: { plain: '질문을 이해하고 있습니다' },
+    checking_definition: {
+      metric: "'{{metric}}' 정의를 확인하고 있습니다",
+      table: "'{{table}}' 정보를 확인하고 있습니다",
+      plain: '프로젝트 정의를 확인하고 있습니다',
+    },
+    choosing_service: { plain: '어느 서비스나 항목인지 고를 선택지를 준비하고 있습니다' },
+    reading_documents: {
+      document: "'{{document}}' 자료를 읽고 있습니다",
+      plain: '자료를 읽고 있습니다',
+    },
+    reading_data: {
+      total: '데이터를 조회하고 있습니다 ({{total}}개 중 {{done}}개 완료)',
+      plain: '데이터를 조회하고 있습니다',
+    },
+    waiting_for_data: { plain: '앞선 데이터 질문이 끝나기를 기다리고 있습니다' },
+    reviewing_results: { plain: '확인한 내용을 살펴보고 있습니다' },
+    composing: { plain: '답변을 작성하고 있습니다' },
+    checking_answer: { plain: '답변이 질문의 모든 부분을 다루는지 확인하고 있습니다' },
+    coverage_repair: { plain: '빠진 부분을 보완하고 있습니다' },
+  },
   phases: {
     understand: { title: '질문 읽기', detail: '묻고 계신 내용과 필요한 기준을 확인합니다.' },
     knowledge: { title: '지식 확인', detail: '등록된 지표와 업무 기준을 확인합니다.' },

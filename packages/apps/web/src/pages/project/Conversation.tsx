@@ -114,6 +114,7 @@ export function Conversation({
     turns,
     resume,
     connections,
+    live,
   } = useQuestionLifecycle({ projectId, enabled, current, setCurrent, model, setText, useAgent });
   const last = thread.at(-1);
   const exchanges = useMemo(() => exchangesOf(thread, turns), [thread, turns]);
@@ -137,6 +138,9 @@ export function Conversation({
     last?.status,
     last?.answer,
     turns.map((turn) => `${turn.id}:${turn.revision}:${turn.draft ?? ''}`).join('|'),
+    Object.entries(live)
+      .map(([id, turn]) => `${id}:${turn.progress?.sequence ?? 0}:${turn.ready.length}`)
+      .join('|'),
   ]);
   // Resolve the remembered model before the first send, including quick Enter or a
   // suggestion click while MCP is still loading the available models.
@@ -287,6 +291,7 @@ export function Conversation({
                 key={cards[exchange.question.id] ?? exchange.question.id}
                 exchange={exchange}
                 connection={connections[exchange.question.id]}
+                live={live[exchange.question.id]}
                 pickedId={onDesk?.id}
                 replying={reply.isPending}
                 replyFailedFor={reply.isError ? reply.variables?.id : undefined}

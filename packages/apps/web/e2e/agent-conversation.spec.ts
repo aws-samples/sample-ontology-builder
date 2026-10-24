@@ -119,7 +119,7 @@ async function conversation(page: Page) {
     if (withResult) questions = [root, child];
     await emit({ type: 'agent_turn', turn });
   };
-  const finish = async () => {
+  const finish = async (results: unknown[] = [child]) => {
     const final = {
       ...root,
       status: 'chat',
@@ -132,7 +132,7 @@ async function conversation(page: Page) {
         sql: '',
       },
     };
-    questions = [final, child];
+    questions = [final, ...results];
     await progress({ status: 'completed', draft: '' });
     await emit({ type: 'answer', question_id: root.id, question: final, answer: final.answer });
     await emit({ type: 'done', question_id: root.id });
@@ -676,6 +676,157 @@ test('long live progress folds itself and preserves an explicit expansion', asyn
       path: '../../../docs/local/ui-review/progress-collapsed.png',
       animations: 'disabled',
     });
+  } finally {
+    await c.clean();
+  }
+});
+
+test('a running turn says one step at a time and shows a settled result before its words', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const c = await conversation(page);
+  try {
+    const thread = page.locator('.question-thread');
+    const at = new Date().toISOString();
+    const told = (sequence: number, step: string, text: string, words = {}) => ({
+      sequence,
+      step,
+      text,
+      words,
+      started_at: at,
+      finished_at: null as string | null,
+      elapsed_ms: 900,
+    });
+    const history: ReturnType<typeof told>[] = [];
+    const say = async (current: ReturnType<typeof told>, finished = false) => {
+      history.forEach((step) => (step.finished_at ??= at));
+      if (history.at(-1)?.sequence !== current.sequence) history.push(current);
+      else history[history.length - 1] = current;
+      await c.emit({
+        type: 'progress',
+        turn_id: c.root.id,
+        language: 'ko',
+        turn_elapsed_ms: 2000 + current.sequence * 1500,
+        finished,
+        first_result_ms: null,
+        total_ms: null,
+        ...current,
+        history: history.map((step) => ({ ...step })),
+      });
+    };
+    const standard = {
+      ...c.child,
+      id: 'query-standard',
+      question: '어제 표준활성유저수(AU)는 얼마야?',
+      answer: { ...c.child.answer, columns: ['표준 AU'], rows: [['30']] },
+    };
+    const ready = (part: typeof c.child, index: number) =>
+      c.emit({
+        type: 'result_ready',
+        turn_id: c.root.id,
+        part_id: part.id,
+        call_id: 'calculation',
+        index,
+        of: 2,
+        ready_at: new Date().toISOString(),
+        elapsed_ms: 6000,
+        question: part,
+      });
+
+    await say(told(1, 'understanding', '질문을 이해하고 있습니다'));
+    const line = thread.locator('.agent-live-step');
+    await expect(line).toHaveText('질문을 이해하고 있습니다');
+    await expect(line).toHaveAttribute('aria-live', 'polite');
+    // The rail it stands for is not drawn beside it.
+    await expect(thread.getByText('질문 읽기', { exact: true })).toHaveCount(0);
+    await say(
+      told(2, 'checking_definition', "'사업 AU' 정의를 확인하고 있습니다", { metric: '사업 AU' }),
+    );
+    await expect(line).toHaveText("'사업 AU' 정의를 확인하고 있습니다");
+    await expect(thread.locator('.agent-live-step-text')).toHaveCount(1);
+
+    // The calculation is in the conversation, but only the part the stream settled shows.
+    await c.progress(
+      {
+        calls: [
+          { id: 'definition', name: 'get_metric', status: 'completed', elapsed_ms: 200 },
+          { id: 'calculation', name: 'ask', status: 'running', elapsed_ms: 0 },
+        ],
+        question_ids: [c.child.id, standard.id],
+      },
+      true,
+    );
+    await say(
+      told(3, 'reading_data', '데이터를 조회하고 있습니다 (2개 중 1개 완료)', {
+        done: 1,
+        total: 2,
+      }),
+    );
+    await ready(c.child, 1);
+    const results = thread.locator('.agent-results');
+    await expect(results.locator('.answer-figure strong')).toHaveText(['12']);
+    await expect(results.getByText('확인 중인 부분이 더 있습니다')).toBeVisible();
+    await expect(line).toHaveText('데이터를 조회하고 있습니다 (2개 중 1개 완료)');
+    // The early card is marked: the final answer must keep this very element in place.
+    await results
+      .locator('.answer-slot')
+      .first()
+      .evaluate((slot) => slot.setAttribute('data-early', ''));
+    await page.screenshot({
+      path: info.outputPath('progress-early-result.png'),
+      animations: 'disabled',
+    });
+
+    const steps = thread.locator('.agent-live-steps');
+    await steps.getByText('과정 보기').click();
+    await expect(steps.locator('.question-progress-step')).toHaveCount(3);
+    await expect(steps.locator('.question-progress-step[data-state="now"]')).toHaveCount(1);
+    await page.screenshot({
+      path: info.outputPath('progress-steps-open.png'),
+      animations: 'disabled',
+    });
+
+    // A broken connection, resumed: the replayed step and result are not drawn twice.
+    await page.evaluate(() => (window as unknown as Channel).agentDisconnect());
+    await thread.getByRole('button', { name: '이어서 보기', exact: true }).click();
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as Channel).agentConnections))
+      .toBe(2);
+    await say(history.at(-1)!);
+    await ready(c.child, 1);
+    await expect(thread.locator('.agent-live-step-text')).toHaveCount(1);
+    await expect(results.locator('.answer-slot')).toHaveCount(1);
+
+    // The other part settles; by index it sits first.
+    await say(
+      told(3, 'reading_data', '데이터를 조회하고 있습니다 (2개 중 2개 완료)', {
+        done: 2,
+        total: 2,
+      }),
+    );
+    await ready(standard, 0);
+    await expect(results.locator('.answer-figure strong')).toHaveText(['30', '12']);
+    await say(told(4, 'composing', '답변을 작성하고 있습니다'));
+    await c.progress({ draft: '확인한 **사업 AU는' });
+    await expect(line).toHaveText('답변을 작성하고 있습니다');
+    await expect(thread.locator('.agent-response')).toContainText('사업 AU는');
+
+    await say(history.at(-1)!, true);
+    await expect(line).toHaveCount(0);
+    await c.finish([standard, c.child]);
+    await expect(thread.locator('.answer-chat-text strong')).toHaveText('사업 AU는 12명');
+    await expect(results.locator('.answer-figure strong')).toHaveText(['30', '12']);
+    await expect(results.locator('.answer-slot[data-early]')).toContainText('12');
+    await expect(results.getByText('확인 중인 부분이 더 있습니다')).toHaveCount(0);
+    const response = await thread.locator('.answer-chat-text').boundingBox();
+    const shown = await results.boundingBox();
+    expect(shown!.y).toBeGreaterThan(response!.y + response!.height);
+    await page.screenshot({
+      path: info.outputPath('progress-final.png'),
+      animations: 'disabled',
+    });
+    expect(c.posts()).toBe(1);
   } finally {
     await c.clean();
   }

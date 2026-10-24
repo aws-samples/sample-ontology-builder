@@ -5,6 +5,27 @@ export default {
   progressTitle: 'Preparing your answer',
   seconds: '{{count}}s',
   disconnected: 'The work continues. Reconnect to follow the answer.',
+  showSteps: 'Show steps',
+  moreParts: 'More parts are still being checked',
+  steps: {
+    understanding: { plain: 'Understanding the question' },
+    checking_definition: {
+      metric: "Checking the definition of '{{metric}}'",
+      table: "Checking '{{table}}'",
+      plain: 'Checking the project definitions',
+    },
+    choosing_service: { plain: 'Preparing a choice of service or item' },
+    reading_documents: { document: "Reading '{{document}}'", plain: 'Reading documents' },
+    reading_data: {
+      total: 'Reading data ({{done}} of {{total}} parts done)',
+      plain: 'Reading data',
+    },
+    waiting_for_data: { plain: 'Waiting for an earlier data question to finish' },
+    reviewing_results: { plain: 'Reviewing what was found' },
+    composing: { plain: 'Writing the answer' },
+    checking_answer: { plain: 'Checking that the answer covers every part of the question' },
+    coverage_repair: { plain: 'Completing the parts still missing' },
+  },
   phases: {
     understand: {
       title: 'Read your question',
