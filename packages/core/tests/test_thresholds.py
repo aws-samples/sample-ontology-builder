@@ -247,3 +247,31 @@ def test_the_metric_a_measure_divides_by_is_read_at_the_said_threshold_too():
     )
     assert asked is None and out.measures[0].divide_by.endswith("late_trips_at_15")
     assert out.measures[0].metric == ALL.id
+
+
+def test_each_side_of_a_share_reads_the_quantity_said_of_it():
+    """Review 2b385c754 No 1: "15분 초과 … 수를 0분 초과 … 수로 나눈" read as 15 on both
+    sides, 1/3 as 1. A quantity is the side's it qualifies; never carried to the other."""
+    known = readings(LATE)
+    fifteen = next(m for m in known.metrics if m.name == "late_trips_at_15")
+    question = "15분 초과 지연된 운행 수를 0분 초과 지연된 운행 수로 나눈 비율은?"
+    share = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric=fifteen.id, label="비율", divide_by=LATE.id)],
+    )
+    out, asked = threshold_choice(known, share, question)
+    assert asked is None and out == share
+    assert round(ran(known, out, question), 4) == round(1 / 3, 4)
+    # The model's 0 on the numerator: the numerator alone read at 15.
+    wrong = share.model_copy(
+        update={"measures": [Measure(metric=LATE.id, label="비율", divide_by=LATE.id)]}
+    )
+    out, asked = threshold_choice(known, wrong, question)
+    assert asked is None
+    assert (out.measures[0].metric, out.measures[0].divide_by) == (fifteen.id, LATE.id)
+    # "0분 넘게 지연된 운행 중 15분 넘게": the 0 is the denominator's, by its "중".
+    out, _ = threshold_choice(known, wrong, "0분 넘게 지연된 운행 중 15분 넘게 지연된 비율은?")
+    assert (out.measures[0].metric, out.measures[0].divide_by) == (fifteen.id, LATE.id)
+    # Two numbers said of one side: asked.
+    plain = spec(LATE)
+    assert threshold_choice(known, plain, "0분이나 15분 넘게 지연된 비율은?")[1] is not None

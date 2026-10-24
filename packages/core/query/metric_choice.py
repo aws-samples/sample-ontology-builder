@@ -19,6 +19,7 @@ the figure down or keeps rows by; one alone left is answered.
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
 
 from core.knowledge.labels import labelled, table_label
 from core.knowledge.model import (
@@ -660,9 +661,35 @@ def _said_op(before: str, after: str) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class Quantity:
+    """A number the question says as a measure's quantity, the comparison it says with
+    it (None: none), and where it says it."""
+
+    value: float
+    op: str | None
+    start: int
+    end: int
+
+
+# What says the quantity before it is the share's denominator: "…로 나눈", "…대비", "…중"
+# after it in Korean; "divided by", "out of", "among", "per" before it in English.
+_OVER_AFTER = re.compile(r"(?:으?로\s*나[누눈눠]|대비|중에서|중\s|중$|가운데)")
+_OVER_BEFORE = re.compile(r"(?:divided\s+by|out\s+of|among|per|of\s+all)\b[^\d]{0,30}$", re.I)
+
+
+def _of_denominator(question: str, q: Quantity, after_end: int) -> bool:
+    """Whether a quantity qualifies the share's denominator: its own words (up to the next
+    quantity) end in what Korean says a denominator with, or English says one before it."""
+    said = question.lower()
+    return bool(_OVER_AFTER.search(said[q.end : after_end])) or bool(
+        _OVER_BEFORE.search(said[max(0, q.start - 40) : q.start])
+    )
+
+
 def said_quantities(
     question: str, spec: QuerySpec, column: ColumnKnowledge, members: list[MetricKnowledge]
-) -> dict[float, str | None]:
+) -> list[Quantity]:
     """The numbers the question says as the measure's quantity, each with the comparison
     it says with it ("15분 이상": >=, "15분 넘게": >, "at least 15 minutes": >=; None when
     it says none): with its unit after it, or its own word beside it ("지연 15 초과").
@@ -681,7 +708,7 @@ def said_quantities(
     words = {
         w for w in re.findall(r"[a-z가-힣]+", (column.label or column.name).lower()) if len(w) > 1
     }
-    found: dict[float, str | None] = {}
+    found: list[Quantity] = []
     for number in _QUANTITY.finditer(said):
         start, end = number.span()
         if any(a <= start < b for a, b in taken):
@@ -694,7 +721,7 @@ def said_quantities(
         if (unit and any(unit.group(1).startswith(u) for u in units)) or any(
             w in near for w in words
         ):
-            found[float(number.group(1))] = _said_op(before, after)
+            found.append(Quantity(float(number.group(1)), _said_op(before, after), start, end))
     return found
 
 
@@ -760,7 +787,25 @@ def threshold_choice(
             ):
                 continue  # the spec states its own comparison of the column
             column = next(c for c in tables[chosen.table].columns if c.name == name)
-            said = said_quantities(question, spec, column, members)
+            quantities = said_quantities(question, spec, column, members)
+            # A quantity is the side's it qualifies, never the other's (review 2b385c754
+            # No 1: "15분 초과 … 를 0분 초과 … 로 나눈" read as 15 on both, 1/3 as 1).
+            if measure.divide_by:
+                ends = [q.start for q in quantities[1:]] + [len(question)] * bool(quantities)
+                over = [
+                    _of_denominator(question, q, e) for q, e in zip(quantities, ends, strict=True)
+                ]
+                quantities = [
+                    q for q, o in zip(quantities, over, strict=True) if o == (slot == "divide_by")
+                ]
+            elif slot == "divide_by":
+                quantities = []
+            said = {q.value: q.op for q in quantities}
+            if len(said) > 1:
+                # Two numbers said of one side: which is meant is asked, never one picked.
+                if slot == "metric":
+                    return _threshold_asked(snapshot, spec, measure, chosen, members, tables, at)
+                continue
             picked: MetricKnowledge | None = None
             written: Condition | None = None
             for value, op in said.items():
@@ -780,6 +825,8 @@ def threshold_choice(
                     break
             if picked is None and not said:
                 picked = _decided(snapshot, members)
+            if picked is None and not said and slot == "divide_by":
+                continue  # a denominator no number is said of: as the spec wrote
             if picked is not None:
                 update: dict[str, object] = {slot: picked.id}
                 if written is not None:
