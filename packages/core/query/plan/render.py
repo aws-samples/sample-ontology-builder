@@ -690,25 +690,16 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                     said.add(n, note("period.snapshot"))
         elif isinstance(n, TimeSpine):
             _spine_notes(said, n, spec)
-        elif isinstance(n, JoinN1) and n.via[-1].evidence.parent_repeats:
-            # A near-unique parent: rows naming a repeated key are read twice, as counted.
+        elif isinstance(n, JoinN1) and (n.via[-1].on_newest or n.via[-1].evidence.parent_repeats):
             parent = n.via[-1].parent
-            said.add(
-                n,
-                note(
-                    "join.parent_repeats",
-                    table=parent.label or parent.name,
-                    keys=n.via[-1].evidence.parent_repeats,
-                ),
-            )
+            named = parent.label or parent.name
+            if n.via[-1].evidence.parent_repeats:
+                # A near-unique parent: rows naming a repeated key are read twice, as counted.
+                keys = n.via[-1].evidence.parent_repeats
+                said.add(n, note("join.parent_repeats", table=named, keys=keys))
             if n.via[-1].on_newest:
-                day = str(parent.newest)
-                said.add(n, note("join.newest_day", table=parent.label or parent.name, day=day))
-        elif isinstance(n, JoinN1) and n.via[-1].on_newest:
-            # 정의 표 join.snapshot_day: a daily snapshot not met on the row's own day.
-            parent = n.via[-1].parent
-            day = str(parent.newest)
-            said.add(n, note("join.newest_day", table=parent.label or parent.name, day=day))
+                # 정의 표 join.snapshot_day: a daily snapshot not met on the row's own day.
+                said.add(n, note("join.newest_day", table=named, day=str(parent.newest)))
         elif isinstance(n, Meet):
             for named, read, shared in n.axes:
                 said.add(n, note("across.axis", a=named, b=read, n=shared))

@@ -107,7 +107,18 @@ def test_a_near_unique_parent_is_read_through_and_said():
     [join] = [n for n in walk(c.plan) if isinstance(n, JoinN1)]
     assert join.via[-1].evidence.parent_repeats == 2
     [said] = [n for n in c.notes if n.code == "join.parent_repeats"]
-    assert said.params["keys"] == 2
+    assert said.params == {"table": "users", "keys": 2}
+    # Named by its label where it has one.
+    labelled = near.model_copy(
+        update={
+            "tables": [
+                t.model_copy(update={"label": "유저"}) if t.id == "dw.users" else t
+                for t in near.tables
+            ]
+        }
+    )
+    named = compile_plan(labelled, _by_guild(), today_is=T).notes
+    assert [n.params["table"] for n in named if n.code == "join.parent_repeats"] == ["유저"]
     # Not marked a near key: refused, as a repeating parent always was.
     with pytest.raises(ResolveError):
         compile_plan(_knowledge(parent_unique=False), _by_guild(), today_is=T)
