@@ -5,8 +5,11 @@ for it between its paths and between its queries, and a query running when it co
 stopped in Athena (adapters.warehouse.athena.run_query). What is raised then is Cancelled.
 """
 
+import threading
 from collections.abc import Callable
 from typing import Any
+
+from core.bedrock import tokens_of
 
 # Whether the question's asker has stopped it, asked of where the stop is recorded.
 Stopped = Callable[[], bool]
@@ -33,15 +36,42 @@ def check(stopped: Stopped | None) -> None:
         raise Cancelled()
 
 
-class StoppedClient:
-    """No new model work after cancellation, including an internal correction call."""
+class Spent:
+    """The tokens a question's model calls spent, added as each call returns (tokens_of),
+    from every thread its paths run on: what it is billed when it ends without an answer
+    of its own to count them (stopped, or failed: db2943084 review 6)."""
 
-    def __init__(self, client: Any, stopped: Stopped) -> None:
-        self.client, self.stopped = client, stopped
+    def __init__(self) -> None:
+        self._tokens: dict[str, int] = {}
+        self._lock = threading.Lock()
+
+    def add(self, response: Any) -> None:
+        usage = response.get("usage") if isinstance(response, dict) else None
+        if not isinstance(usage, dict):
+            return
+        with self._lock:
+            for key, value in tokens_of(usage).items():
+                self._tokens[key] = self._tokens.get(key, 0) + int(value or 0)
+
+    @property
+    def tokens(self) -> dict[str, int]:
+        with self._lock:
+            return dict(self._tokens)
+
+
+class StoppedClient:
+    """No new model work after cancellation, including an internal correction call.
+    `spent`: where each call's tokens are added as it returns."""
+
+    def __init__(self, client: Any, stopped: Stopped, spent: Spent | None = None) -> None:
+        self.client, self.stopped, self.spent = client, stopped, spent
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.client, name)
 
     def converse(self, **request: Any) -> Any:
         check(self.stopped)
-        return self.client.converse(**request)
+        response = self.client.converse(**request)
+        if self.spent is not None:
+            self.spent.add(response)
+        return response
