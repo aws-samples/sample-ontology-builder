@@ -57,7 +57,7 @@ from core.knowledge.document_definitions import (
 )
 from core.knowledge.edit import TermAdd
 from core.knowledge.forms import basis
-from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TextForm
+from core.knowledge.model import STORED, KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TextForm
 from core.knowledge.proposal_identity import fingerprint, prose, source_family, word
 from core.knowledge.registration import DecisionNeed, classify
 from core.query.metric_choice import metric_conditions
@@ -400,7 +400,7 @@ def _context(
 
 def _held(row_data: dict[str, Any] | None) -> list[DocumentDefinition]:
     found = ((row_data or {}).get("definition") or {}).get("alternatives", [])
-    return [DocumentDefinition.model_validate(d) for d in found]
+    return [DocumentDefinition.model_validate(d, context=STORED) for d in found]
 
 
 def _classify(records: ExpansionRepository, project: str, case_id: str, disposition: str) -> None:
@@ -674,7 +674,7 @@ def pending(
     while True:
         rows, following = records.page(project, PENDING, 100, after)
         for row in rows:
-            d = DocumentDefinition.model_validate(row.data["definition"])
+            d = DocumentDefinition.model_validate(row.data["definition"], context=STORED)
             candidate = records.get(project, "CANDIDATE#" + d.candidate_id)
             open_ = candidate is not None and candidate.data.get("status") == "open"
             if open_ and usable(project, d.document_id):
@@ -832,7 +832,7 @@ def _with_texts(
                 definition["alternatives"] = [d.model_dump(mode="json") for d in now]
             body = {**row.data, "definition": definition} if definition else None
         else:
-            before = DocumentDefinition.model_validate(row.data["definition"])
+            before = DocumentDefinition.model_validate(row.data["definition"], context=STORED)
             now = [worded(before)]
             body = (
                 {**row.data, "definition": now[0].model_dump(mode="json")}
