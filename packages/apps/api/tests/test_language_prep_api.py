@@ -249,3 +249,65 @@ def test_a_turn_pinned_on_an_analysis_goes_on_after_its_words_are_prepared():
     save_analysis(files, changed)
     with pytest.raises(Refused):
         validate_sources(state, turn)
+
+
+def test_a_pin_a_release_before_made_by_the_whole_analysis_reads_the_same_analysis():
+    """Review 2b385c754 #4: a release before pinned a translated analysis by its whole
+    JSON's digest; resumed on this release, nothing changed since, it is the same
+    analysis. Its meaning changed, it is refused as before."""
+    from datetime import timedelta
+    from types import SimpleNamespace
+
+    sys.path.insert(0, str(Path(__file__).parents[3] / "application" / "tests"))
+    from test_language_prep import NOW, PROJECT, document, stored_document
+
+    from application.documents.document_store import load_analysis, save_analysis
+    from application.questions.agent_models import AgentTurn
+    from application.questions.question_store import AnsweredScope
+    from application.refusals import Refused
+    from core.knowledge.proposal_identity import fingerprint
+    from core.query.firewall import EVERYTHING
+    from knoria_api.agent_run import validate_sources
+
+    documents, files, pipeline, _, _ = stored_document()
+    doc = document()
+    pipeline.prepare_texts(PROJECT, doc.id)
+    translated = load_analysis(files, PROJECT, doc.id, 1)
+    assert translated.statements[0].i18n
+    record = documents.get(PROJECT, doc.id)
+    assert record is not None
+    turn = AgentTurn(
+        id="turn",
+        project_id=PROJECT,
+        user="alice",
+        request_id="request",
+        conversation_id="conversation",
+        question="이 문서의 첫 분석에서 정한 활성 거래처는?",
+        model_id="fake",
+        created_at=NOW,
+        deadline=NOW + timedelta(minutes=15),
+        scope=AnsweredScope.of(EVERYTHING),
+    )
+    # The pin as the release before stored it: the whole analysis's digest.
+    turn.source_revisions[doc.id] = {
+        "historical": True,
+        "analysis_version": 1,
+        "analysis_revision": fingerprint(translated.model_dump(mode="json")),
+    }
+    state = SimpleNamespace(
+        documents=documents,
+        document_files=files,
+        source_knowledge=SimpleNamespace(blocked=lambda _: None),
+    )
+    validate_sources(state, turn)
+    changed = translated.model_copy(
+        update={
+            "statements": [
+                translated.statements[0].model_copy(update={"text": "다른 정의다."}),
+                *translated.statements[1:],
+            ]
+        }
+    )
+    save_analysis(files, changed)
+    with pytest.raises(Refused):
+        validate_sources(state, turn)
