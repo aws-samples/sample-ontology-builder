@@ -19,6 +19,7 @@ from application.knowledge.knowledge_store import same_knowledge
 from application.questions.agent_loop import AgentLoop, AgentModel
 from application.questions.agent_models import AgentTurn
 from application.questions.agent_service import AgentService
+from application.questions.agent_steps import step_to
 from application.questions.agent_words import untrusted
 from application.refusals import Refused
 from core.documents.texts import pins
@@ -192,6 +193,7 @@ async def run_turn(
             if t.model_calls >= t.limits.model_calls:
                 return {"state": "unverified", "requirements": []}
             t.model_calls += 1
+            step_to(t, "checking_answer")
             await loop.checkpoint(t)
             try:
                 with span("answer.coverage"):

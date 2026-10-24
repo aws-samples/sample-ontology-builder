@@ -679,3 +679,42 @@ def test_a_default_filter_note_of_the_agents_data_question_reaches_the_case_reco
     composed = diagnostic["answers"][-1]
     assert composed["message"] == "There are 2 devices."
     assert unapplied.code in [n["code"] for n in composed["notes"]]
+
+
+def test_a_case_records_its_time_to_first_result_and_the_run_its_percentiles(
+    client, as_user, app, project, agent_chat
+):
+    from application.knowledge.evaluation_models import summary
+
+    routed = Routed(
+        app.state.evaluation_model_client(),
+        tool("ask", {"question": "How many payments were there?"}),
+        text("There were 2 payments."),
+    )
+    app.state.evaluation_model_client = lambda: routed
+    run = start(
+        client,
+        as_user,
+        project,
+        [case("How many payments were there?", [{"kind": "number", "minimum": 2, "maximum": 2}])],
+    )
+    assert run["status"] == "completed", run
+    before = run["results"][0]["before"]
+    # Its data result was shown before its words: the first result, within its time.
+    assert isinstance(before["first_result_ms"], int)
+    assert 0 <= before["first_result_ms"] <= before["elapsed_ms"]
+    said = summary(app.state.evaluations.get_run(project, run["id"]))
+    assert said.first_result_p50_ms == said.first_result_p95_ms == before["first_result_ms"]
+
+
+def test_on_the_engine_path_the_first_result_is_the_answer(client, as_user, app, project):
+    app.state.agent_chat = False
+    app.state.document_chat = False
+    run = start(
+        client,
+        as_user,
+        project,
+        [case("How many payments were there?", [{"kind": "number", "minimum": 2, "maximum": 2}])],
+    )
+    before = run["results"][0]["before"]
+    assert before["first_result_ms"] == before["elapsed_ms"]

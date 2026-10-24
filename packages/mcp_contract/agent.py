@@ -11,6 +11,7 @@ from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 
 from application.questions.agent_choices import asked_back
 from application.questions.agent_models import AgentTurn, ClarifyInput, ToolCall
+from application.questions.agent_steps import note_ready, split_done
 from application.questions.answer_grounding import GroundedAnswer, references, rendered, resolve
 from mcp_contract.client import McpCallError, ProjectClient
 
@@ -409,6 +410,12 @@ class ModelTools:
                         await self.client.call("get_question", question_id=part)
                         for part in result.get("parts", [])
                     ]
+                    # A part settled is shown as it settles, its siblings still running.
+                    counted = split_done(turn, call.id, parts)
+                    if note_ready(turn, call.id, {"status": "split", "part_results": parts}) or (
+                        counted
+                    ):
+                        await self.checkpoint(turn)
                     if any(p["status"] == "running" for p in parts):
                         await changes.wait(
                             max(0, (turn.deadline - datetime.now(UTC)).total_seconds())

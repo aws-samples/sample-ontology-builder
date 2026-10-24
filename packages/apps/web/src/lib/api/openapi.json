@@ -19685,6 +19685,17 @@
       "title": "Elapsed Ms",
       "default": 0
      },
+     "first_result_ms": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "First Result Ms"
+     },
      "billed_bytes": {
       "type": "integer",
       "title": "Billed Bytes",
@@ -20170,6 +20181,28 @@
        }
       ],
       "title": "Latency P95 Ms"
+     },
+     "first_result_p50_ms": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "First Result P50 Ms"
+     },
+     "first_result_p95_ms": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "First Result P95 Ms"
      },
      "before_latency_p50_ms": {
       "anyOf": [

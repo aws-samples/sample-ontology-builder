@@ -31,6 +31,7 @@ from application.knowledge.knowledge_store import KnowledgeRepository, Knowledge
 from application.knowledge.project_graph import ProjectGraph
 from application.questions.agent_models import AgentTurn, TurnInput
 from application.questions.agent_service import AgentService
+from application.questions.agent_steps import first_result_ms
 from application.questions.agent_store import InMemoryTurnRepository
 from application.questions.question_intake import ClarificationReply
 from application.questions.question_store import (
@@ -368,7 +369,7 @@ def _answered(runner: CaseRunner, turns: list[AgentTurn]) -> AgentAnswered:
             message=last.error or "에이전트가 답을 끝내지 못했습니다.",
             knowledge_version=version,
         )
-        return AgentAnswered(answer, len(turns), billed, documents)
+        return AgentAnswered(answer, len(turns), billed, documents, first_result_ms(turns[0]))
     pending = _asked_back(runner, last)
     if pending is not None:
         engine = next(
@@ -383,7 +384,7 @@ def _answered(runner: CaseRunner, turns: list[AgentTurn]) -> AgentAnswered:
             or (engine.clarification if engine is not None else None),
             knowledge_version=version,
         )
-        return AgentAnswered(answer, len(turns), billed, documents)
+        return AgentAnswered(answer, len(turns), billed, documents, first_result_ms(turns[0]))
     if rows:
         answer = rows[-1].model_copy(update={"message": last.text, "question": last.question})
     elif data and last.text:
@@ -398,4 +399,4 @@ def _answered(runner: CaseRunner, turns: list[AgentTurn]) -> AgentAnswered:
             knowledge_version=version,
         )
     answer = answer.model_copy(update={"coverage": last.answer_coverage})
-    return AgentAnswered(answer, len(turns), billed, documents)
+    return AgentAnswered(answer, len(turns), billed, documents, first_result_ms(turns[0]))

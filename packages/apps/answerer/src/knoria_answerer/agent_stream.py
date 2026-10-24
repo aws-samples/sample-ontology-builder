@@ -8,10 +8,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
 
+from fastapi import FastAPI, HTTPException
+
 from application.observing import polling_watch
 from application.questions.agent_loop import AgentModel
-from application.questions.agent_models import ENDED, AgentTurn, TurnView, view
+from application.questions.agent_models import ENDED, AgentTurn, ReadyPart, TurnView, view
 from application.questions.agent_service import AgentService
+from application.questions.agent_steps import progress_event, progress_key
 from application.questions.agent_store import TurnChanged
 from application.questions.execution_trace import keep as keep_trace
 from application.refusals import Refused
@@ -50,6 +53,43 @@ class AgentServices:
     def agent(self) -> AgentService:
         result: AgentService = self.base.api.state.agent_service
         return result
+
+
+def ready_event(
+    api: FastAPI, principal: Principal, turn: AgentTurn, part: ReadyPart
+) -> dict[str, Any] | None:
+    """A settled part's `result_ready` event: the part as the public question filter shows
+    it to this person now (the same read as its card's), or None when it shows nothing
+    (withheld, no longer this turn's answered result)."""
+    try:
+        question = get_question(
+            turn.project_id,
+            part.part_id,
+            principal,
+            api.state.projects,
+            api.state.questions,
+            api.state.question_runner,
+        )
+    except HTTPException:
+        return None
+    if (
+        question.withheld
+        or question.status != "answered"
+        or question.answer is None
+        or question.agent_turn_id != turn.id
+    ):
+        return None
+    return {
+        "type": "result_ready",
+        "turn_id": turn.id,
+        "part_id": part.part_id,
+        "call_id": part.call_id,
+        "index": part.index,
+        "of": part.of,
+        "ready_at": part.ready_at.isoformat(),
+        "elapsed_ms": max(0, int((part.ready_at - turn.created_at).total_seconds() * 1000)),
+        "question": question.model_dump(mode="json"),
+    }
 
 
 async def _work(services: AgentServices, turn: AgentTurn) -> None:
@@ -136,6 +176,9 @@ async def stream(
         }
         seen: tuple[int, str] | None = None
         pending: TurnView | None = None
+        # The additive events this connection sent (docs/AGENT-PROGRESS-EVENTS.md).
+        progressed: tuple[int, str, bool] | None = None
+        offered: set[str] = set()
         while True:
             turn = await asyncio.to_thread(services.agent.get, project, turn_id, user)
             shown = await asyncio.to_thread(
@@ -164,6 +207,18 @@ async def stream(
                     "turn": current.model_dump(mode="json"),
                 }
                 seen = (current.revision, withheld)
+            if not withheld:
+                if progressed != progress_key(turn) and (step := progress_event(turn)):
+                    yield step
+                    progressed = progress_key(turn)
+                stopped = turn.cancel_requested or turn.status in {"failed", "cancelled"}
+                for part in [] if stopped else turn.ready:
+                    if part.part_id in offered:
+                        continue
+                    offered.add(part.part_id)
+                    ready = await asyncio.to_thread(ready_event, api, principal, turn, part)
+                    if ready is not None:
+                        yield ready
             if turn.status in ENDED and updates.empty():
                 yield {
                     "type": "answer",

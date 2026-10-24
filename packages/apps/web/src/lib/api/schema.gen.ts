@@ -6782,6 +6782,8 @@ export interface components {
              * @default 0
              */
             elapsed_ms: number;
+            /** First Result Ms */
+            first_result_ms?: number | null;
             /**
              * Billed Bytes
              * @default 0
@@ -7027,6 +7029,10 @@ export interface components {
             latency_p50_ms?: number | null;
             /** Latency P95 Ms */
             latency_p95_ms?: number | null;
+            /** First Result P50 Ms */
+            first_result_p50_ms?: number | null;
+            /** First Result P95 Ms */
+            first_result_p95_ms?: number | null;
             /** Before Latency P50 Ms */
             before_latency_p50_ms?: number | null;
             /**

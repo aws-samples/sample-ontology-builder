@@ -36,6 +36,46 @@ class TurnProgress(BaseModel):
     step: str = ""
 
 
+# What the person is told the turn is doing (agent_steps): a stable code per step, its
+# sentence made from fixed templates (agent_steps.TEMPLATES).
+StepCode = Literal[
+    "understanding",
+    "checking_definition",
+    "choosing_service",
+    "reading_documents",
+    "reading_data",
+    "waiting_for_data",
+    "reviewing_results",
+    "composing",
+    "checking_answer",
+    "coverage_repair",
+]
+
+
+class TurnStep(BaseModel):
+    """One step of a turn as the person is told it: host-observed, its words only labels
+    the person can already see (agent_steps.words), never model text or an id."""
+
+    sequence: int
+    step: StepCode
+    call_id: str = ""
+    words: dict[str, str | int] = {}
+    started_at: datetime
+    finished_at: datetime | None = None
+
+
+class ReadyPart(BaseModel):
+    """A data question of the turn whose result nothing left in the turn can change
+    (agent_steps.settled): shown before the final answer. Its rows are read at the
+    stream through the public question filter, never kept here."""
+
+    part_id: str
+    call_id: str
+    index: int = 0
+    of: int = 1
+    ready_at: datetime
+
+
 class ChoiceInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     label: str = Field(
@@ -190,6 +230,12 @@ class AgentTurn(BaseModel):
     # The current response in progress. Kept separately from a completed answer.
     draft: str = ""
     progress: list[TurnProgress] = []
+    # The person's view of the same work (agent_steps): the current step is the last.
+    steps: list[TurnStep] = Field(default_factory=list, exclude_if=lambda v: not v)
+    # The data results shown before the final answer, in the order they settled.
+    ready: list[ReadyPart] = Field(default_factory=list, exclude_if=lambda v: not v)
+    # When the person had a first useful result: the first ready part, else the answer.
+    first_result_at: datetime | None = Field(default=None, exclude_if=lambda v: v is None)
     error: str = ""
     model_calls: int = 0
     input_tokens: int = 0
@@ -216,6 +262,9 @@ class AgentTurn(BaseModel):
         return self.calendar_day or self.created_at.astimezone(LOCAL_ZONE).date()
 
     def advance(self, phase: Phase, call_id: str = "", *, stage: str = "", step: str = "") -> bool:
+        from application.questions.agent_steps import follow
+
+        follow(self, phase, call_id)
         last = self.progress[-1] if self.progress else None
         if last and (last.phase, last.call_id, last.stage, last.step) == (
             phase,

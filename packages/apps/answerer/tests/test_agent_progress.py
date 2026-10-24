@@ -1,0 +1,222 @@
+"""The agent stream's additive events (docs/AGENT-PROGRESS-EVENTS.md): `progress`, one
+current step with its history, and `result_ready`, a data result shown before the final
+answer only once nothing left in the turn can change it. Old events are as they were."""
+
+import json
+
+import pytest
+
+from application.questions.agent_loop import ModelReply
+from application.questions.agent_models import AgentLimits, TurnView
+from packages.apps.answerer.tests.test_agent import SALES, Model, create, run, tool
+from packages.apps.answerer.tests.test_answerer import CLARIFY, COUNTED
+
+# What the stream sent before these events: an old client's whole contract.
+OLD = {"accepted", "agent_turn", "stage", "answer", "done", "working", "error"}
+NEW = {"progress", "result_ready"}
+
+
+@pytest.fixture
+def enabled(app):
+    app.state.agent_chat = True
+    app.state.agent_service.limits = AgentLimits(admission_wait_seconds=2)
+    return app.state.agent_service
+
+
+def kinds(events):
+    return [e["type"] for e in events]
+
+
+def test_progress_is_one_current_step_with_history_and_a_settled_result_precedes_the_answer(
+    app, client, as_user, connected, model, enabled, scoped
+):
+    (sales,) = scoped(connected, [SALES])
+    model.spec = COUNTED
+    routing = Model(
+        tool("list_metrics", {}),
+        tool("get_metric", {"metric_id": sales}, "call-2"),
+        tool("ask", {"question": "결제 건수"}, "call-3"),
+        ModelReply([{"text": "결제 건수를 조회했습니다."}]),
+    )
+    receipt = create(client, as_user, connected)
+    events = run(app, routing, connected, receipt["turn"]["id"])
+    turn = enabled.get(connected, receipt["turn"]["id"], "alice")
+    assert set(kinds(events)) <= OLD | NEW and kinds(events)[0] == "accepted"
+    assert kinds(events)[-2:] == ["answer", "done"]
+
+    progress = [e for e in events if e["type"] == "progress"]
+    codes = [e["step"] for e in progress]
+    for wanted in ("understanding", "checking_definition", "reading_data", "reviewing_results"):
+        assert wanted in codes
+    # One current step at a time: each event's current step is the last of its history,
+    # whose earlier steps are all finished, in order.
+    for event in progress:
+        assert event["history"][-1]["sequence"] == event["sequence"]
+        assert all(step["finished_at"] for step in event["history"][:-1])
+        assert [s["sequence"] for s in event["history"]] == sorted(
+            {s["sequence"] for s in event["history"]}
+        )
+        assert event["elapsed_ms"] >= 0 and event["started_at"]
+    sequences = [e["sequence"] for e in progress]
+    assert sequences == sorted(sequences)
+    # The definition step says the metric by its catalog label, never its id.
+    definition = next(e for e in progress if e["step"] == "checking_definition" and e["words"])
+    label = definition["words"]["metric"]
+    assert label == "건수" and f"'{label}'" in definition["text"]
+    assert sales not in json.dumps(progress, ensure_ascii=False)
+
+    ready = [e for e in events if e["type"] == "result_ready"]
+    assert [e["part_id"] for e in ready] == turn.question_ids
+    assert kinds(events).index("result_ready") < kinds(events).index("answer")
+    shown = ready[0]["question"]
+    assert shown["status"] == "answered" and shown["agent_turn_id"] == turn.id
+    stored = client.get(
+        f"/projects/{connected}/chat/questions/{turn.question_ids[0]}", headers=as_user("alice")
+    ).json()
+    assert shown["answer"]["rows"] == stored["answer"]["rows"]
+    assert shown["answer"]["columns"] == stored["answer"]["columns"]
+    assert (ready[0]["index"], ready[0]["of"]) == (0, 1)
+
+    last = progress[-1]
+    assert last["finished"] and all(step["finished_at"] for step in last["history"])
+    assert 0 <= last["first_result_ms"] <= last["total_ms"]
+    assert ready[0]["elapsed_ms"] == last["first_result_ms"]
+    assert turn.first_result_at == turn.ready[0].ready_at
+
+    # Reconnecting replays the same steps and results, never runs anything again.
+    again = run(app, routing, connected, turn.id)
+    assert [e["part_id"] for e in again if e["type"] == "result_ready"] == turn.question_ids
+    assert [e for e in again if e["type"] == "progress"][-1]["history"] == last["history"]
+
+
+def test_old_events_are_unchanged_by_the_new_ones(app, client, as_user, connected, model, enabled):
+    model.spec = COUNTED
+    routing = Model(
+        tool("ask", {"question": "결제 건수"}),
+        ModelReply([{"text": "결제 건수를 조회했습니다."}]),
+    )
+    receipt = create(client, as_user, connected)
+    events = run(app, routing, connected, receipt["turn"]["id"])
+    old = [e for e in events if e["type"] in OLD]
+    assert [e for e in events if e["type"] not in OLD | NEW] == []
+    # The new events only interleave: the old ones keep their order and their shape.
+    assert old[0]["type"] == "accepted" and kinds(old)[-2:] == ["answer", "done"]
+    fields = set(TurnView.model_fields)
+    assert fields == {
+        "id",
+        "conversation_id",
+        "status",
+        "cancel_requested",
+        "created_at",
+        "finished_at",
+        "model_id",
+        "calls",
+        "question_ids",
+        "model_calls",
+        "input_tokens",
+        "output_tokens",
+        "model_usd",
+        "revision",
+        "draft",
+        "progress",
+        "withheld",
+    }
+    for event in old:
+        if event["type"] == "agent_turn":
+            assert set(event["turn"]) == fields
+    revisions = [e["turn"]["revision"] for e in old if e["type"] == "agent_turn"]
+    assert revisions == sorted(revisions)
+    answer = old[-2]
+    assert answer["question"]["status"] == "chat"
+    assert answer["question"]["answer"]["message"] == "결제 건수를 조회했습니다."
+    shown = client.get(
+        f"/projects/{connected}/chat/turns/{receipt['turn']['id']}", headers=as_user("alice")
+    ).json()
+    assert set(shown["turn"]) == fields  # the turn API is as it was
+
+
+def test_a_calculation_that_asks_back_is_never_shown_early(
+    app, client, as_user, connected, model, enabled
+):
+    model.spec = CLARIFY
+    routing = Model(tool("ask", {"question": "하늘별 결제 건수"}))
+    receipt = create(client, as_user, connected, question="하늘별 결제 건수 알려줘")
+    events = run(app, routing, connected, receipt["turn"]["id"])
+    turn = enabled.get(connected, receipt["turn"]["id"], "alice")
+    child = app.state.questions.get(connected, turn.question_ids[0])
+    assert child.status == "needs_clarification"
+    assert "result_ready" not in kinds(events) and turn.ready == []
+    # Its first useful result is the ask-back, the turn's answer.
+    assert turn.first_result_at == turn.finished_at
+    assert events[-2]["question"]["answer"]["message"] == child.answer.clarification.question
+
+
+def test_a_split_shows_its_settled_part_alone_never_the_part_that_asks_back(
+    app, client, as_user, connected, model, enabled, scoped
+):
+    compound = "결제 건수와 그 게임의 유저 수"
+    ambiguous = "그 게임의 유저 수"
+
+    class Asking(type(model)):
+        def converse(self, **request):
+            text = json.dumps(request["messages"], ensure_ascii=False)
+            if ambiguous in text and "결제 건수와" not in text:
+                asked = {"kind": "choice", "term": "그 게임", "question": "어느 게임인가요?"}
+                spec = {"answerable": False, "clarify": asked}
+            elif "결제 건수와" in text:
+                spec = {"answerable": False, "reason": "두 계산", "parts": ["결제 건수", ambiguous]}
+            else:
+                spec = scoped(connected, COUNTED)
+            return {
+                "output": {"message": {"content": [{"toolUse": {"input": spec}}]}},
+                "usage": {"inputTokens": 1, "outputTokens": 1},
+            }
+
+    app.state.question_runner.model_client = Asking
+    app.state.question_runner.split_questions = True
+    receipt = create(client, as_user, connected, question=compound)
+    events = run(app, Model(tool("ask", {"question": compound})), connected, receipt["turn"]["id"])
+    turn = enabled.get(connected, receipt["turn"]["id"], "alice")
+    parent = app.state.questions.get(connected, turn.question_ids[0])
+    parts = {id: app.state.questions.get(connected, id) for id in parent.parts}
+    answered = [id for id, part in parts.items() if part.status == "answered"]
+    asking = [id for id, part in parts.items() if part.status == "needs_clarification"]
+    assert len(answered) == 1 and len(asking) == 1
+    ready = [e for e in events if e["type"] == "result_ready"]
+    assert [e["part_id"] for e in ready] == answered
+    assert ready[0]["of"] == 2 and ready[0]["index"] == parent.parts.index(answered[0])
+    assert [p.part_id for p in turn.ready] == answered
+    assert kinds(events).index("result_ready") < kinds(events).index("answer")
+    # The split's data step counted its parts as they finished.
+    data = [e for e in events if e["type"] == "progress" and e["step"] == "reading_data"]
+    assert any(e["words"].get("total") == 2 for e in data)
+
+
+def test_progress_speaks_the_turn_language(app, client, as_user, connected, model, enabled):
+    model.spec = COUNTED
+    receipt = create(client, as_user, connected, response_language="ja")
+    routing = Model(tool("ask", {"question": "決済件数"}), ModelReply([{"text": "照会しました。"}]))
+    events = run(app, routing, connected, receipt["turn"]["id"])
+    progress = [e for e in events if e["type"] == "progress"]
+    assert progress and all(e["language"] == "ja" for e in progress)
+    assert any(e["text"] == "データを照会しています" for e in progress)
+
+
+def test_a_withheld_turn_sends_no_progress_or_results(
+    app, client, as_user, connected, model, enabled
+):
+    model.spec = COUNTED
+    receipt = create(client, as_user, connected)
+    run(
+        app,
+        Model(tool("ask", {"question": "결제 건수"}), ModelReply([{"text": "끝."}])),
+        connected,
+        receipt["turn"]["id"],
+    )
+    readable = enabled.readable
+    enabled.readable = lambda turn: False
+    try:
+        events = run(app, Model(), connected, receipt["turn"]["id"])
+    finally:
+        enabled.readable = readable
+    assert NEW.isdisjoint(kinds(events))
