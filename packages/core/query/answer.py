@@ -1043,6 +1043,27 @@ def _spec_rows(
     return run
 
 
+def _asks_through_self_join(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> bool:
+    """Whether the spec's question back names a column a join of its table to itself
+    leaves from (an employee's reports_to): what it asks is the parent row of that role,
+    which no spec reads (2026-10-25: "who reports to Nancy" asked which employee Nancy
+    is, where SQL joining the table to itself answers)."""
+    if spec.clarify is None:
+        return False
+    named = {
+        (ref.table, ref.column)
+        for option in spec.clarify.options
+        for ref in option.refers
+        if ref.column
+    }
+    return any(
+        (join.child_table, child) in named
+        for join in snapshot.joins
+        if join.child_table == join.parent_table
+        for child, _ in join.pairs
+    )
+
+
 def _what_it_asks(
     result: Answer,
     spec: QuerySpec,
@@ -1068,6 +1089,13 @@ def _what_it_asks(
         )
     if not spec.answerable and len(spec.parts) >= 2:
         return spec, (_split(result, spec.parts, split, part), None)
+    if not spec.answerable and spec.clarify and _asks_through_self_join(snapshot, spec):
+        # A question back about a row of a table a column of the same table names (a
+        # manager in the employee table): the plan reads no such role, so the person is
+        # never asked about it; a later path, writing SQL, answers.
+        said = REFUSED_BY_SPEC["shape"]
+        refused = result.model_copy(update={"status": "not_answerable", "message": said})
+        return spec, (refused, _fell("shape", said, shape="join.self_role"))
     if not spec.answerable and spec.clarify:
         # The model's question back, said in labels (shown_clarification).
         clarification = shown_clarification(
