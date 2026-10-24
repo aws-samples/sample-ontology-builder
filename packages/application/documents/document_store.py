@@ -14,6 +14,7 @@ from typing import IO, Protocol
 
 from application.knowledge.source_epoch import SourceEpoch
 from core.documents.model import Document, DocumentAnalysis, Segment
+from core.knowledge.model import STORED
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 
@@ -74,7 +75,7 @@ def load_analysis(
     artifacts: JsonFiles, project_id: str, document_id: str, version: int
 ) -> DocumentAnalysis:
     return DocumentAnalysis.model_validate_json(
-        artifacts.get_json(analysis_key(project_id, document_id, version))
+        artifacts.get_json(analysis_key(project_id, document_id, version)), context=STORED
     )
 
 

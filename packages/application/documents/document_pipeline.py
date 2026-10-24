@@ -77,7 +77,7 @@ from core.documents.reading import PROMPT_VERSION as READING_PROMPT_VERSION
 from core.documents.reading import SegmentReading, read_segment, structural_page
 from core.documents.rendering import MODERN_TYPES, OFFICE_TYPES, OfficeRender, combine_rendering
 from core.documents.resolve import resolve
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.model import STORED, KnowledgeSnapshot
 from core.outside_errors import answered
 from core.source_context.materials import with_statements
 from core.source_context.model import PARSER_VERSION as SCHEMA_PARSER_VERSION
@@ -931,7 +931,7 @@ class DocumentPipeline:
         self._save(document.model_copy(update={"stage": "resolve"}))
         parts = [
             Validated.model_validate_json(
-                self.files.get_json(_part_key(document, version, b["number"]))
+                self.files.get_json(_part_key(document, version, b["number"])), context=STORED
             )
             for b in event["batches"]
         ]
