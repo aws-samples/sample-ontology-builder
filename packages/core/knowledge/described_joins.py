@@ -1,0 +1,169 @@
+"""Joins a column's meaning names, measured before they are kept.
+
+The link stage finds a reference from its values and names: a column holding a parent
+key's values, its name pointing at the key. A reference to a small key counted from 1
+(an employee's 1 to 8) under a role's name (a customer's support_rep_id, an employee's
+reports_to) has neither: every column of 1 to n holds its values, and its name names no
+table. What names the parent is the analysis's reading of the column (interpret): "the
+support employee in charge", "the employee_id of the manager this employee reports to".
+
+So an identifier column no join leaves from, whose description names exactly one table
+(its label or its name, as words) holding a verified key of one column, proposes a join
+onto that key; one naming its own table's key column by name proposes the join onto its
+own table (a manager's row in the same employee table). Each is measured as the link
+stage measures any candidate (fan-out over the whole tables, link_relationships.judge),
+and kept only as a join of one parent row a child row with DESCRIBED_FOUND of the child
+rows naming a key finding it: the words propose, the values decide.
+"""
+
+import re
+from collections.abc import Callable
+
+from core.analysis.athena import QueryFailed, QueryResult
+from core.analysis.link_relationships import (
+    Measurement,
+    Pair,
+    Relationship,
+    fanout_sql,
+    judge,
+)
+from core.knowledge.model import ColumnKnowledge, JoinKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.query.join_contract import comparison_supported
+from core.sources.json_files import SYSTEM
+
+# The share of the child rows naming a key that must find it: the evidence beside the
+# values is a reading of words, so the values must say nearly all (link_relationships'
+# NEAR_UNIQUE_FOUND, two_own_keys' MUTUAL).
+DESCRIBED_FOUND = 0.9
+# A label shorter than this names nothing in a sentence.
+MIN_LABEL = 2
+# A key's name naming its own table's row in a sentence: one of a table's own (an
+# employee_id), not a word every description holds (id, no, seq).
+MIN_KEY_NAME = 4
+
+
+def _says(text: str, word: str) -> bool:
+    """Whether `word` stands in `text` as itself: a Latin word between non-letters, a
+    Korean or other word as written."""
+    if not word or len(word) < MIN_LABEL:
+        return False
+    if re.fullmatch(r"[A-Za-z0-9_]+", word):
+        return (
+            re.search(rf"(?<![A-Za-z0-9_]){re.escape(word)}(?![A-Za-z0-9_])", text, re.I)
+            is not None
+        )
+    return word in text
+
+
+def _key(table: TableKnowledge) -> ColumnKnowledge | None:
+    """The table's verified key of one column, not one the importer wrote."""
+    key = [c for c in table.key_columns if c not in table.temporal_partition_keys]
+    if not table.key_verified or len(key) != 1 or key[0] in SYSTEM:
+        return None
+    return next((c for c in table.columns if c.name == key[0]), None)
+
+
+def described_candidates(snapshot: KnowledgeSnapshot) -> list[Relationship]:
+    """The joins the identifier columns' descriptions propose (module docstring)."""
+    leaving = {(j.child_table, child) for j in snapshot.joins for child, _ in j.pairs}
+    keys = {t.id: k for t in snapshot.tables if (k := _key(t)) is not None}
+    found: list[Relationship] = []
+    for table in snapshot.tables:
+        if table.temporal_partition_keys:
+            continue
+        own = keys.get(table.id)
+        for column in table.columns:
+            text = column.description
+            if (
+                column.role != "identifier"
+                or not text
+                or column.name in SYSTEM
+                or (table.id, column.name) in leaving
+                or (own is not None and column.name == own.name)
+            ):
+                continue
+            named = [
+                t.id
+                for t in snapshot.tables
+                if t.id != table.id
+                and t.id in keys
+                and not t.temporal_partition_keys
+                and (_says(text, t.label) or _says(text, t.name))
+            ]
+            if own is not None and len(own.name) >= MIN_KEY_NAME and _says(text, own.name):
+                named.append(table.id)
+            if len(set(named)) != 1:
+                continue
+            [parent_id] = set(named)
+            key = keys[parent_id]
+            if not (
+                comparison_supported(column.type, key.type)
+                and comparison_supported(key.type, column.type)
+            ):
+                continue
+            found.append(
+                Relationship(
+                    child_table=table.id,
+                    parent_table=parent_id,
+                    pairs=[Pair(child=column.name, parent=key.name)],
+                    evidence=[],
+                )
+            )
+    return found
+
+
+def _place(snapshot: KnowledgeSnapshot, rel: Relationship) -> Relationship:
+    """The relationship named by database.table, as the link stage's SQL names tables."""
+    child, parent = snapshot.table(rel.child_table), snapshot.table(rel.parent_table)
+    return rel.model_copy(
+        update={
+            "child_table": f"{child.database}.{child.name}",
+            "parent_table": f"{parent.database}.{parent.name}",
+        }
+    )
+
+
+def measure_described_joins(
+    snapshot: KnowledgeSnapshot, query: Callable[[str], QueryResult]
+) -> KnowledgeSnapshot:
+    """The snapshot with each described candidate measured to be a join kept as one."""
+    joins = list(snapshot.joins)
+    for rel in described_candidates(snapshot):
+        try:
+            row = query(fanout_sql(_place(snapshot, rel), "", "")).rows[0]
+        except QueryFailed:
+            continue  # not measured: no join
+        values = [int(v or 0) for v in row]
+        m = Measurement(
+            child_rows=values[0],
+            parent_rows=values[1],
+            child_matched_rows=values[2],
+            parent_matched_rows=values[3],
+            joined_rows=values[4],
+            max_parent_rows_per_child_key=values[5],
+            max_child_rows_per_parent_key=values[6],
+            child_null_key_rows=values[7],
+            max_rows_per_parent_key=values[8],
+            parent_duplicate_keys=values[9],
+        )
+        judge(rel, m)
+        if (
+            rel.status != "join"
+            or m.named_containment < DESCRIBED_FOUND
+            or (m.max_rows_per_parent_key or 0) > 1
+        ):
+            continue
+        [pair] = rel.pairs
+        joins.append(
+            JoinKnowledge(
+                id=f"{rel.child_table}->{rel.parent_table}:{pair.child}",
+                child_table=rel.child_table,
+                parent_table=rel.parent_table,
+                pairs=[(pair.child, pair.parent)],
+                cardinality="1:1" if rel.cardinality == "1:1" else "N:1",
+                inner_safe=bool(rel.inner_safe),
+                coverage=round(m.child_containment, 4),
+                parent_unique=True,
+            )
+        )
+    return snapshot.model_copy(update={"joins": joins})
