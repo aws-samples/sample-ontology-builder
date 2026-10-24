@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from core.analysis.interpret import ColumnMeaning, InterpretationResult, TableInterpretation
 from core.analysis.link_axes import Axis
 from core.analysis.link_columns import DATE_SHARE, dated_share, no_value
-from core.analysis.link_relationships import Relationship, confirmed, near_unique
+from core.analysis.link_relationships import BESIDE_KEY, Relationship, confirmed, near_unique
 from core.analysis.profile import (
     ColumnProfile,
     TableProfile,
@@ -302,6 +302,50 @@ def join_keys(relationships: list[Relationship]) -> dict[str, frozenset[str]]:
     return {table: frozenset(columns) for table, columns in found.items()}
 
 
+# Column roles a key is read in: an identifier, a code.
+_KEY_ROLES = frozenset({"identifier", "code"})
+
+
+def beside_keys(
+    relationships: list[Relationship], interpretations: dict[str, InterpretationResult]
+) -> list[Relationship]:
+    """A single-pair join whose two columns the analysis read as no key (BESIDE_KEY: an
+    attribute, a dimension, a time), between a child and a parent a join onto the
+    parent's identifier already ties, left unconfirmed: the copies of an address or a
+    name meet by coincidence beside the reference (2026-10-25: an invoice's billing postal
+    code joined the customer's postal code beside its customer_id)."""
+    roles = {
+        (table, c.column): c.role
+        for table, result in interpretations.items()
+        if result.interpretation
+        for c in result.interpretation.columns
+    }
+
+    def plain(rel: Relationship) -> bool:
+        return rel.status == "join" and len(rel.pairs) == 1 and not rel.parent_conditions
+
+    keyed = {
+        (r.child_table, r.parent_table)
+        for r in relationships
+        if plain(r) and roles.get((r.parent_table, r.pairs[0].parent)) == "identifier"
+    }
+    kept = []
+    for rel in relationships:
+        child = roles.get((rel.child_table, rel.pairs[0].child)) if rel.pairs else None
+        parent = roles.get((rel.parent_table, rel.pairs[0].parent)) if rel.pairs else None
+        if (
+            plain(rel)
+            and (rel.child_table, rel.parent_table) in keyed
+            and child is not None
+            and parent is not None
+            and child not in _KEY_ROLES
+            and parent not in _KEY_ROLES
+        ):
+            rel = rel.model_copy(update={"status": "shared_domain", "why": BESIDE_KEY})
+        kept.append(rel)
+    return kept
+
+
 def join_id(rel: Relationship) -> str:
     """A join's id: its tables and child columns, the same for the same join each analysis."""
     return f"{rel.child_table}->{rel.parent_table}:" + "+".join(p.child for p in rel.pairs)
@@ -328,6 +372,7 @@ def assemble(
     code_domains: dict[str, CodeDomain] = {}
     code_of: dict[tuple[str, str], str] = {}  # (table, column) -> domain id
     joins: list[JoinKnowledge] = []
+    relationships = beside_keys(relationships, interpretations)
     keys_of = join_keys(relationships)
     for rel in relationships:
         if rel.status != "join":

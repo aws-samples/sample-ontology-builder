@@ -82,6 +82,7 @@ from core.knowledge.assemble import assemble, label_notes
 from core.knowledge.code_sets import by_scope
 from core.knowledge.concepts import derive_concepts
 from core.knowledge.definitions import measure_definition_pairs
+from core.knowledge.described_joins import measure_described_joins
 from core.knowledge.discriminator import measure_scope_values
 from core.knowledge.edit import replay
 from core.knowledge.forms import carried
@@ -743,6 +744,9 @@ class Pipeline:
                 query,
                 load_snapshot(self.artifacts, active_version) if active_version else None,
             )
+            # A reference only the analysis's reading of a column names (a role's key of
+            # 1 to n, a manager in the same table): measured on the keys just verified.
+            fresh = measure_described_joins(fresh, query)
         # What each metric's number is in time (events, a day's state, a total to date),
         # from how its columns move across the newest days: one query per snapshot table,
         # all of them within a cap of their own, a share of the run's budget.

@@ -151,8 +151,17 @@ PARENT_NAMED_ELSEWHERE = "link.parent_named_elsewhere"
 PARENTS_ALIKE = "link.parents_alike"
 
 
+# A single-pair join on two columns the analysis read as no key (attributes: a billing
+# postal code and a customer's postal code, a website, an author's name), between tables a
+# join on the parent's identifier already ties (an invoice's customer_id): the values of
+# one place's text meet by coincidence, beside the real reference (knowledge.assemble).
+# Kept with why, unconfirmed, for a person to confirm.
+BESIDE_KEY = "link.beside_key"
+
+
 UNCONFIRMED = frozenset(
     {
+        BESIDE_KEY,
         DENSE_KEYS,
         DENSE_KEYS_UNNAMED,
         ROLE_REFERENCE,
@@ -511,7 +520,10 @@ def find_candidates(
     position = {str(c): i for i, c in enumerate(columns)}
     pairs |= {(position[c], position[p]) for c, p in looked_up if c in position and p in position}
     own = row_numbers(columns)
-    named = set(_name_candidates(columns, pairs, own))
+    # Every pair of numbers whose names point at the parent key, held values or not: a
+    # small key's values are mostly too widespread to compare (a genre's 1 to 25), and
+    # the one it shares by chance is no comparison (_compare_all compares them all).
+    named = set(_name_candidates(columns, set(), own))
     counted = _counted(columns, pairs)
     for i, j in sorted(pairs | named):
         child, parent = columns[i], columns[j]
@@ -522,6 +534,12 @@ def find_candidates(
             continue
         if (str(child), str(parent)) in looked_up:
             shared, share = looked_up[(str(child), str(parent))]
+        elif (i, j) in named and (i, j) in pairs:
+            # Compared both ways, the better kept: a sketch tells a large key, every value
+            # a small one most of whose values are too widespread to compare.
+            shared, share = max(
+                compare(child, parent), _compare_all(child, parent), key=lambda c: (c[1], c[0])
+            )
         elif (i, j) in named:
             shared, share = _compare_all(child, parent)
         else:
