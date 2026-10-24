@@ -87,7 +87,7 @@ from core.query.spec_running import hearing_specs
 from core.response_language import ResponseLanguageClient
 from core.source_context.project import runtime_view
 from core.sources import scope_policy
-from core.stopping import Cancelled, StoppedClient
+from core.stopping import Cancelled, Spent, StoppedClient
 from core.stopping import check as check_stopped
 
 log = logging.getLogger(__name__)
@@ -109,6 +109,9 @@ RUN_HOLDS = QUESTION_DEADLINE
 HELD = "held"
 
 # A linked question's statuses that may be its tables' fault: linked once more, wider.
+# The attribute a failure of _answer carries what the question spent on (tokens, bytes).
+SPENT = "knoria_spent"
+
 _LINKING_MISSES = {"not_answerable", "needs_clarification", "failed"}
 
 # How long a project's document definitions read for its questions are kept (_definitions).
@@ -299,6 +302,18 @@ class QuestionRunner(TermLearning, NewestData):
             crashed = True
             # Recorded, not raised: a retried question would run its query twice.
             finished = {"status": "failed", "error": str(error)[:1000]}
+            # What it spent before it failed is kept with the failure (_answer's Spent).
+            spent = getattr(error, SPENT, None)
+            if spent is not None and (spent[0] or spent[1]):
+                finished["answer"] = Answer(
+                    question=question.question,
+                    status="failed",
+                    message=finished["error"],
+                    knowledge_version=0,
+                    model_id=self.pick(question.model_id).model_id,
+                    tokens=spent[0],
+                    billed_bytes=spent[1],
+                )
         # Held to that scope, failed or not (the answer's own may be narrower: cancelled,
         # of no data). Unread (its read failed), it is unheld: withheld from a member kept
         # to part of the data.
@@ -518,13 +533,17 @@ class QuestionRunner(TermLearning, NewestData):
         stop = self.stop_of(question.project_id, question.id, question.lease)
         stoppable_factory = runner.model_client
         runner = copy(runner)
-        runner.model_client = lambda: StoppedClient(stoppable_factory(), stop.requested)
+        # Every model call the question makes, on every path, counted as it returns: what a
+        # question ending without an answer of its own is billed (db2943084 review 6).
+        spent = Spent()
+        runner.model_client = lambda: StoppedClient(stoppable_factory(), stop.requested, spent)
         # Every query the question runs, on every path, billed to its answer.
         billed = Billed()
         try:
             return runner._answered(question, scope, watch, stop, billed)
         except Cancelled:
-            # What a query it stopped scanned is billed already (sql_runner).
+            # What a query it stopped scanned is billed already (sql_runner), every path's
+            # run begun ended first (answer._Begun).
             log.info("question.cancelled question=%s", question.id)
             return {
                 "status": "cancelled",
@@ -535,11 +554,16 @@ class QuestionRunner(TermLearning, NewestData):
                     knowledge_version=0,
                     model_id=runner.model_id,
                     billed_bytes=billed.bytes,
+                    tokens=spent.tokens,
                 ),
                 "error": CANCELLED,
                 # Its words are the runner's own, of no data: within any reader's scope.
                 "answered_within": AnsweredScope(tables=[]),
             }
+        except Exception as error:
+            # Failed: what it spent so far goes with the failure to _run, which keeps it.
+            setattr(error, SPENT, (spent.tokens, billed.bytes))
+            raise
 
     def _answered(
         self,

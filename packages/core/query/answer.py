@@ -2435,124 +2435,135 @@ def _cascade(
     used = first.spec.used_terms if first.spec else []
     periods, stated = _periods_on(snapshot, first, question, today)
     begun = _Begun(later, question, seen, periods, start_by)
-    for i, path in enumerate(later):
-        check_stopped(stopped)
-        if start_by is not None and time.monotonic() > start_by:
-            reason = "질문에 쓸 수 있는 시간이 지나 이 경로는 묻지 않았습니다."
-            passed.append(Fallthrough(engine=path.engine, kind=OUT_OF_TIME, reason=reason))
-            break
-        if on_path:
-            on_path(path.engine)
-        got, refused, elapsed[path.engine] = begun.read(i)
-        # Its SQL reads one row beyond those shown (row_cap): cut only when there were more.
-        cut = [note("answer.truncated", limit=ROWS_SHOWN)] if len(got.rows) > ROWS_SHOWN else []
-        got = got.model_copy(update={"rows": got.rows[:ROWS_SHOWN]}) if cut else got
-        tokens = {k: tokens.get(k, 0) + got.tokens.get(k, 0) for k in {*tokens, *got.tokens}}
-        # SPARQL that relates no rows cannot compute a figure the question relates them
-        # for (a running total, the top n in each group): it answers another question.
-        missed = construct_refusal(first.spec, got.source) if got.source else ""
-        if got.status == "answered" and missed:
-            passed.append(
-                Fallthrough(engine=path.engine, kind=CONSTRUCT_MISSING, reason=missed, sql=got.sql)
-            )
-            continue
-        if got.status == "answered" and first.spec is not None and first.spec.period:
-            # The period's column as the SQL that ran holds it, said in the answer's words;
-            # one other than the column stated passes to the next path, kept, said, when
-            # none answers (2026-10-22: the due date held to a quarter of order dates).
-            got, differs = _period_column_read(snapshot, got, first.spec.period, stated)
-            if differs is not None and path is not later[-1]:
+    # Every path begun ends before the answer does, however it ends (a stop, a failure):
+    # what each spent is billed to the question it ran for (db2943084 review 6).
+    with begun:
+        for i, path in enumerate(later):
+            check_stopped(stopped)
+            if start_by is not None and time.monotonic() > start_by:
+                reason = "질문에 쓸 수 있는 시간이 지나 이 경로는 묻지 않았습니다."
+                passed.append(Fallthrough(engine=path.engine, kind=OUT_OF_TIME, reason=reason))
+                break
+            if on_path:
+                on_path(path.engine)
+            got, refused, elapsed[path.engine] = begun.read(i)
+            # Its SQL reads one row beyond those shown (row_cap): cut only when there were more.
+            cut = [note("answer.truncated", limit=ROWS_SHOWN)] if len(got.rows) > ROWS_SHOWN else []
+            got = got.model_copy(update={"rows": got.rows[:ROWS_SHOWN]}) if cut else got
+            tokens = {k: tokens.get(k, 0) + got.tokens.get(k, 0) for k in {*tokens, *got.tokens}}
+            # SPARQL that relates no rows cannot compute a figure the question relates them
+            # for (a running total, the top n in each group): it answers another question.
+            missed = construct_refusal(first.spec, got.source) if got.source else ""
+            if got.status == "answered" and missed:
                 passed.append(
-                    Fallthrough(engine=path.engine, kind=PERIOD_COLUMN, reason=differs, sql=got.sql)
+                    Fallthrough(
+                        engine=path.engine, kind=CONSTRUCT_MISSING, reason=missed, sql=got.sql
+                    )
+                )
+                continue
+            if got.status == "answered" and first.spec is not None and first.spec.period:
+                # The period's column as the SQL that ran holds it, said in the answer's words;
+                # one other than the column stated passes to the next path, kept, said, when
+                # none answers (2026-10-22: the due date held to a quarter of order dates).
+                got, differs = _period_column_read(snapshot, got, first.spec.period, stated)
+                if differs is not None and path is not later[-1]:
+                    passed.append(
+                        Fallthrough(
+                            engine=path.engine, kind=PERIOD_COLUMN, reason=differs, sql=got.sql
+                        )
+                    )
+                    if kept is None:
+                        kept, kept_doubt = (path, got, cut), None
+                    continue
+            if (
+                got.status == "answered"
+                and got.read is not None
+                and path is not later[-1]
+                and (
+                    missed := unapplied_defaults(
+                        snapshot, question, _tables_of(got.read), got.sql, used
+                    )
+                )
+            ):
+                # SQL leaving a person's default filter out passes to the next path, which is
+                # asked with it required (direct.py); kept, said unapplied, when none answers.
+                reason = required_conditions(snapshot, missed)
+                passed.append(
+                    Fallthrough(
+                        engine=path.engine, kind=DEFAULT_UNAPPLIED, reason=reason, sql=got.sql
+                    )
                 )
                 if kept is None:
                     kept, kept_doubt = (path, got, cut), None
                 continue
-        if (
-            got.status == "answered"
-            and got.read is not None
-            and path is not later[-1]
-            and (
-                missed := unapplied_defaults(
-                    snapshot, question, _tables_of(got.read), got.sql, used
+            if got.status == "answered" and got.rows and not _all_empty(got.rows, 1):
+                doubt = None
+                if check:
+                    step("review")
+                    read = _tables_of(got.read) if got.read is not None else set()
+                    scope = sql_scope(snapshot, question, read, got.sql, used)
+                    doubt, spent = _later_doubt(question, path, got, cut, scope, client, model_id)
+                    tokens = {k: tokens.get(k, 0) + spent.get(k, 0) for k in {*tokens, *spent}}
+                if doubt is None:
+                    return begun.settled(by(path, got, cut))
+                passed.append(doubt)
+                # Kept for want of a better one: better than none when no path after answers.
+                if kept is None:
+                    kept, kept_doubt = (path, got, cut), doubt
+                continue
+            if got.status == "answered" and (unmet := _unmet_read(snapshot, question, got, used)):
+                # Empty along a join measured to meet none of the rows it read (dead_joins): the
+                # data, not the SQL; no path after links it either.
+                passed.append(
+                    Fallthrough(
+                        engine=path.engine,
+                        kind=DATA,
+                        reason=KO[unmet.code].format(**unmet.params),
+                        sql=got.sql,
+                        code=unmet.code,
+                    )
                 )
+                data_refusal = unmet
+                break
+            kind = {"not_answerable": "not_answerable", "answered": "empty"}.get(
+                got.status, "failed"
             )
-        ):
-            # SQL leaving a person's default filter out passes to the next path, which is
-            # asked with it required (direct.py); kept, said unapplied, when none answers.
-            reason = required_conditions(snapshot, missed)
-            passed.append(
-                Fallthrough(engine=path.engine, kind=DEFAULT_UNAPPLIED, reason=reason, sql=got.sql)
-            )
-            if kept is None:
-                kept, kept_doubt = (path, got, cut), None
-            continue
-        if got.status == "answered" and got.rows and not _all_empty(got.rows, 1):
-            doubt = None
-            if check:
-                step("review")
-                read = _tables_of(got.read) if got.read is not None else set()
-                scope = sql_scope(snapshot, question, read, got.sql, used)
-                doubt, spent = _later_doubt(question, path, got, cut, scope, client, model_id)
-                tokens = {k: tokens.get(k, 0) + spent.get(k, 0) for k in {*tokens, *spent}}
-            if doubt is None:
-                return begun.settled(by(path, got, cut))
-            passed.append(doubt)
-            # Kept for want of a better one: better than none when no path after answers.
-            if kept is None:
-                kept, kept_doubt = (path, got, cut), doubt
-            continue
-        if got.status == "answered" and (unmet := _unmet_read(snapshot, question, got, used)):
-            # Empty along a join measured to meet none of the rows it read (dead_joins): the
-            # data, not the SQL; no path after links it either.
+            kind = refused or kind
+            reason = got.message or ("결과가 비어 있습니다." if got.status == "answered" else "")
             passed.append(
                 Fallthrough(
                     engine=path.engine,
-                    kind=DATA,
-                    reason=KO[unmet.code].format(**unmet.params),
+                    kind=kind,
+                    reason=reason,
                     sql=got.sql,
-                    code=unmet.code,
+                    code=got.failure_code,
                 )
             )
-            data_refusal = unmet
-            break
-        kind = {"not_answerable": "not_answerable", "answered": "empty"}.get(got.status, "failed")
-        kind = refused or kind
-        reason = got.message or ("결과가 비어 있습니다." if got.status == "answered" else "")
-        passed.append(
-            Fallthrough(
-                engine=path.engine,
-                kind=kind,
-                reason=reason,
-                sql=got.sql,
-                code=got.failure_code,
+        if first.status != "answered" and kept is not None:
+            # Doubted, yet the only answer: it stands, with every reason, its own doubt too,
+            # unless its doubt refuses it.
+            return begun.settled(_gated(by(*kept), kept_doubt))
+        if data_refusal is not None:
+            return begun.settled(
+                first.model_copy(
+                    update={
+                        "status": "not_answerable",
+                        "message": KO[data_refusal.code].format(**data_refusal.params),
+                        "refusal": data_refusal,
+                        "fallthrough": passed,
+                        "tokens": tokens,
+                        "elapsed_ms": elapsed,
+                    }
+                )
             )
-        )
-    if first.status != "answered" and kept is not None:
-        # Doubted, yet the only answer: it stands, with every reason, its own doubt too,
-        # unless its doubt refuses it.
-        return begun.settled(_gated(by(*kept), kept_doubt))
-    if data_refusal is not None:
         return begun.settled(
-            first.model_copy(
-                update={
-                    "status": "not_answerable",
-                    "message": KO[data_refusal.code].format(**data_refusal.params),
-                    "refusal": data_refusal,
-                    "fallthrough": passed,
-                    "tokens": tokens,
-                    "elapsed_ms": elapsed,
-                }
+            _gated(
+                first.model_copy(
+                    update={"fallthrough": passed, "tokens": tokens, "elapsed_ms": elapsed}
+                ),
+                fell,
             )
         )
-    return begun.settled(
-        _gated(
-            first.model_copy(
-                update={"fallthrough": passed, "tokens": tokens, "elapsed_ms": elapsed}
-            ),
-            fell,
-        )
-    )
 
 
 # A later path's SQL holding the period's days to another column than the one stated.
@@ -2707,6 +2718,26 @@ class _Begun:
 
     def __len__(self) -> int:
         return len(self._runs)
+
+    def __enter__(self) -> _Begun:
+        return self
+
+    def __exit__(self, kind: object, error: object, trace: object) -> None:
+        # An answer returned has settled every run (settled); one ending otherwise (the
+        # question stopped: Cancelled, or a failure) waits for each begun run to end, so
+        # its queries are billed before the stopped question is kept.
+        if error is not None:
+            self._ended()
+
+    def _ended(self) -> None:
+        for i, begun in self._begun.items():
+            if i in self._read:
+                continue
+            try:
+                begun.result()
+            except BaseException:  # its own stop or failure: ended all the same
+                log.info("later path %d ended without an answer", i)
+        self._read |= set(self._begun)
 
     def read(self, i: int) -> tuple[PathAnswer, str, int]:
         self._read.add(i)
