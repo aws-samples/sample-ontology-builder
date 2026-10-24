@@ -148,6 +148,10 @@ def definition_choice(
         for m in computed:
             by_structure.setdefault(_structure(m), m)
         shown = list(by_structure.values())
+        if spec.period is not None or spec.period_relative is not None:
+            # A question of a period: the figures that can read it are the options; one
+            # of no time is no answer to it (2026-10-24 purchasing).
+            shown = [m for m in shown if m.time_column] or shown
         options = [
             *(_document_option(d, same) for d in meanings),
             *(metric_option(snapshot, written, m) for m in shown),

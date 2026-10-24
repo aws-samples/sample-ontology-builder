@@ -81,6 +81,7 @@ def test_a_question_the_plan_refuses_after_the_change_breaks_with_its_code():
     [read] = reread(SNAPSHOT, after, [Asked("q1", "매출", plain, confirmed=True)])
     assert (read.how, read.after_sql) == ("breaks", "")
     assert read.error.startswith("[metric.unknown] ")
-    # A sense of time stated and no figure to read it by: the answer path's refusal, coded.
+    # A sense of time stated of a metric the change removed: the metric is unknown, not a
+    # figure of no time (2026-10-24: a sense refusal hid an unknown id from its repair).
     [read] = reread(SNAPSHOT, after, [Asked("q1", "매출", SAID_PERIOD, confirmed=True)])
-    assert (read.how, read.error[: read.error.index("]") + 1]) == ("breaks", "[sense.no_time]")
+    assert (read.how, read.error[: read.error.index("]") + 1]) == ("breaks", "[metric.unknown]")
