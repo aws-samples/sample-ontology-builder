@@ -4,6 +4,7 @@ import type { ClarifyReply, Question } from '../../lib/questions';
 import type { AnswerTrace } from '../source/knowledge-search';
 import { AnswerCard } from './AnswerCard';
 import type { AgentConnection, AgentTurn } from '../../lib/agentChat';
+import type { LiveTurn } from '../../lib/agentProgress';
 import { AgentTurnPanel } from './AgentTurnPanel';
 
 /** What a card does, through one stable object (Conversation keeps it stable). */
@@ -45,6 +46,7 @@ export const AnswerSlot = memo(function AnswerSlot({
   act,
   turn,
   connection,
+  live,
   embedded = false,
   onContentReady,
 }: {
@@ -58,6 +60,7 @@ export const AnswerSlot = memo(function AnswerSlot({
   act: SlotActions;
   turn?: AgentTurn;
   connection?: AgentConnection;
+  live?: LiveTurn;
   embedded?: boolean;
   onContentReady?: (ready: boolean) => void;
 }) {
@@ -84,6 +87,7 @@ export const AnswerSlot = memo(function AnswerSlot({
               turn={turn}
               onResume={() => act.resume(question.id)}
               connection={connection}
+              live={live}
             />
           )
         }
@@ -107,6 +111,7 @@ export const AnswerSlot = memo(function AnswerSlot({
           turn={turn}
           onResume={() => act.resume(question.id)}
           connection={connection}
+          live={live}
         />
       )}
     </div>

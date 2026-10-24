@@ -26,6 +26,7 @@ import {
   type AgentTurn,
   type AgentConnection,
 } from '../../lib/agentChat';
+import { advanceLive, type LiveTurn } from '../../lib/agentProgress';
 import { useRealtimeQueries, useRealtimeQuery } from '../../lib/useRealtime';
 import { liveInterval } from '../../lib/realtime';
 
@@ -54,6 +55,9 @@ export function useQuestionLifecycle({
 }) {
   const queryClient = useQueryClient();
   const [connections, setConnections] = useState<Record<string, AgentConnection>>({});
+  // What each agent turn's stream said it is doing, and the results it settled early. Kept
+  // across reconnects (a replay changes nothing) and after the turn ends (parts stay put).
+  const [live, setLive] = useState<Record<string, LiveTurn>>({});
   const liveTurns = useRealtimeQuery(
     projectId,
     'agent_turn',
@@ -174,6 +178,11 @@ export function useQuestionLifecycle({
           queryKey: keys.conversation(projectId, turn.conversation_id),
         });
     },
+    live: (event) =>
+      setLive((kept) => {
+        const next = advanceLive(kept[event.turn_id], event, Date.now());
+        return next === kept[event.turn_id] ? kept : { ...kept, [event.turn_id]: next };
+      }),
     connection: (question, state) => {
       setConnections((kept) =>
         kept[question.id] === state ? kept : { ...kept, [question.id]: state },
@@ -301,6 +310,7 @@ export function useQuestionLifecycle({
   return {
     turns: turns.data?.turns ?? [],
     connections,
+    live,
     resume: (id: string) => {
       const question = thread.find((q) => q.id === id);
       if (question)

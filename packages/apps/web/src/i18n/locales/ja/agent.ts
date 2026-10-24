@@ -5,6 +5,27 @@ export default {
   progressTitle: '回答を準備しています',
   seconds: '{{count}}秒',
   disconnected: '処理は続いています。再接続すると続きが表示されます。',
+  showSteps: '手順を見る',
+  moreParts: '確認中の部分がまだあります',
+  steps: {
+    understanding: { plain: '質問を理解しています' },
+    checking_definition: {
+      metric: '「{{metric}}」の定義を確認しています',
+      table: '「{{table}}」の情報を確認しています',
+      plain: 'プロジェクトの定義を確認しています',
+    },
+    choosing_service: { plain: 'どのサービス・項目かを選ぶ選択肢を用意しています' },
+    reading_documents: { document: '「{{document}}」を読んでいます', plain: '資料を読んでいます' },
+    reading_data: {
+      total: 'データを照会しています({{total}}件中{{done}}件完了)',
+      plain: 'データを照会しています',
+    },
+    waiting_for_data: { plain: '前のデータ質問が終わるのを待っています' },
+    reviewing_results: { plain: '確認した内容を見ています' },
+    composing: { plain: '回答を作成しています' },
+    checking_answer: { plain: '回答が質問のすべての部分に答えているか確認しています' },
+    coverage_repair: { plain: '足りない部分を補っています' },
+  },
   phases: {
     understand: { title: '質問を読む', detail: '質問の内容と必要な基準を確認しています。' },
     knowledge: { title: '知識を確認', detail: '登録された指標と業務の基準を確認しています。' },
