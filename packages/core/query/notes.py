@@ -423,6 +423,9 @@ KO = {
         "{column}의 나이·기간 조건은 기간의 마지막 날({day}) 기준으로 셌습니다."
     ),
     "filter.matched_values": "{column}: '{pattern}'를 낱말로 담은 값 {n}개를 셌습니다: {values}.",
+    "filter.shared_name": (
+        "{table}에는 {column}이(가) '{value}'인 행이 {n}개({keys}) 있어 모두 함께 셌습니다."
+    ),
     "filter.matched_picked": "'{pattern}'는 고른 값으로 셌습니다: {values}.",
     "period.recent_default": "기간 길이 없이 '최근'이라고 해서 최근 {days}일로 읽었습니다.",
     "period.relative": "{asked}({start}~{end}) 기준입니다.",

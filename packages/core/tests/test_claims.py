@@ -1,0 +1,131 @@
+"""A reason's words are held to the SQL that ran (claims.held_to_sql): a sentence denying a
+step the SQL takes is dropped; and a name several rows share is said (shared_names).
+Chinook, 2026-10-25. Synthetic tables and SQL."""
+
+import sys
+from datetime import date
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_query import SNAPSHOT, FakeModel, by_country, result_rows
+from test_query_semantics import column, join, snapshot, table
+
+from core.analysis.athena import QueryResult
+from core.query.answer import answer
+from core.query.claims import held_to_sql, steps_taken
+from core.query.path import Path as LaterPath
+from core.query.path import PathAnswer
+from core.query.shared_names import shared_name_notes
+from core.query.spec import Condition, Measure, QuerySpec
+
+SELF_JOIN = (
+    "SELECT r2.employee_id, r2.first_name FROM (SELECT employee_id, first_name FROM hr.employee)"
+    " AS r1, (SELECT employee_id, first_name, reports_to FROM hr.employee) AS r2"
+    " WHERE r1.employee_id = r2.reports_to AND 'Nancy' = r1.first_name"
+)
+MINUTES = "SELECT AVG(milliseconds) / CAST(60000 AS DOUBLE) AS v0 FROM music.track"
+
+
+def test_a_sentence_denying_a_step_the_sql_takes_is_dropped():
+    said = (
+        "상급자 ID는 직원 ID를 가리키는데, 이름에서 ID를 찾아 다시 찾는 자기 참조 조회가 "
+        "필요합니다. 카탈로그에는 Nancy의 직원 ID가 명시되어 있지 않아 ID를 추측해 필터링하지 "
+        "않았습니다."
+    )
+    assert steps_taken(SELF_JOIN) == {"filter", "join"}
+    kept = "상급자 ID는 직원 ID를 가리키는데, 이름에서 ID를 찾아 다시 찾는 자기 참조 조회가 "
+    assert held_to_sql(said, SELF_JOIN) == kept + "필요합니다."
+    minutes = (
+        "트랙 평균 재생 시간은 밀리초 단위로만 계산할 수 있고, 분으로 바꾸는 단위 환산 필드가 "
+        "없습니다. 트랙 테이블의 재생 시간 평균입니다."
+    )
+    assert held_to_sql(minutes, MINUTES) == "트랙 테이블의 재생 시간 평균입니다."
+    for english in ("No unit conversion was applied.", "It was not filtered by Nancy."):
+        assert held_to_sql(english, SELF_JOIN + " AND x / 60000 > 1") == "", english
+
+
+def test_a_sentence_the_sql_does_not_contradict_stays():
+    plain = "SELECT SUM(total) FROM shop.invoice"
+    for said, sql in (
+        ("기간 조건이 없어 전체 기간을 셌습니다.", SELF_JOIN),  # the period, not a filter
+        ("필터링하지 않고 전체 청구서를 더했습니다.", plain),  # true: no filter ran
+        ("단위 환산 없이 원 단위로 더했습니다.", plain),
+        ("직원 테이블의 Nancy 아래 직원입니다.", SELF_JOIN),  # no denial
+    ):
+        assert held_to_sql(said, sql) == said, said
+
+
+def test_the_queryspec_s_reason_shown_is_held_to_its_sql():
+    spec = by_country(
+        filters=[Condition(table="dw.sales", column="country_cd", op="=", value="KR")],
+        reason="국가별 매출입니다. KR로 필터링하지는 않았습니다.",
+    )
+    model = FakeModel(spec.model_dump(mode="json"))
+    day = date(2026, 7, 29)
+    found = answer(
+        "KR 국가별 매출", SNAPSHOT, client=model, model_id="m",
+        run_sql=lambda *a: result_rows(), today=day,
+    )  # fmt: skip
+    assert found.reason_shown == "국가별 매출입니다."
+
+
+def test_a_later_path_s_reason_is_its_own_words_held_to_its_sql():
+    said = "밀리초로만 계산할 수 있고 분으로 바꾸는 단위 환산이 없습니다."
+    refused = by_country(answerable=False, unsupported="단위 환산", reason=said)
+
+    def ontop(question, seen, periods):
+        return PathAnswer(
+            status="answered", sql=MINUTES, columns=["v0"], rows=[["6.56"]],
+            notes=["재생 시간 평균을 60000으로 나누어 분으로 환산했습니다."],
+        )  # fmt: skip
+
+    found = answer("트랙 평균 길이는 몇 분이야?", SNAPSHOT,
+                   client=FakeModel(refused.model_dump(mode="json")), model_id="m",
+                   run_sql=lambda *a: result_rows(), today=date(2026, 7, 29),
+                   later=[LaterPath("ontop", ontop)])  # fmt: skip
+    assert found.engine == "ontop"
+    assert found.reason_shown == "재생 시간 평균을 60000으로 나누어 분으로 환산했습니다."
+
+
+PLAYLIST = table(
+    "music.playlist",
+    [column("playlist_id", "string", "identifier"), column("name", "string", "attribute")],
+    role="dimension",
+    grain_columns=["playlist_id"],
+)
+ENTRY = table(
+    "music.playlist_track",
+    [column("playlist_id", "string", "identifier"), column("track_id", "string", "identifier")],
+)
+MUSIC = snapshot(
+    [PLAYLIST, ENTRY], joins=[join("music.playlist_track", "music.playlist",
+                                   ("playlist_id", "playlist_id"))],
+)  # fmt: skip
+
+
+def _named(value: str) -> QuerySpec:
+    return QuerySpec(
+        answerable=True,
+        measures=[Measure(table="music.playlist_track", aggregation="count", label="트랙 수")],
+        filters=[Condition(table="music.playlist", column="name", op="=", value=value)],
+    )
+
+
+def test_a_name_several_rows_share_is_said():
+    asked: list[str] = []
+
+    def run(table_id, sql):
+        asked.append(sql)
+        rows = [["1"], ["8"]] if "'Music'" in sql else [["3"]]
+        return QueryResult(columns=["key"], rows=rows, scanned_bytes=0)
+
+    [said] = shared_name_notes(MUSIC, _named("Music"), run)
+    assert said.code == "filter.shared_name" and "1, 8" in said.text and "2개" in said.text
+    assert shared_name_notes(MUSIC, _named("Jazz"), run) == []  # one row: nothing said
+    # The key itself, or no runner: nothing read.
+    by_key = _named("1").model_copy(update={"filters": [
+        Condition(table="music.playlist", column="playlist_id", op="=", value="1")]})  # fmt: skip
+    assert (
+        shared_name_notes(MUSIC, by_key, run) == []
+        and shared_name_notes(MUSIC, _named("Music"), None) == []
+    )

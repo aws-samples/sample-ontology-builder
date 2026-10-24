@@ -28,6 +28,7 @@ from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermRef
 from core.query import plan as plan_compiler
 from core.query.age_reference import age_reference
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
+from core.query.claims import held_note, held_to_sql
 from core.query.code_set_choice import code_set_choice
 from core.query.context import ContextTooLarge, ModelBusy
 from core.query.data_dates import checked, measured_days
@@ -113,6 +114,7 @@ from core.query.service_choice import (
     spec_columns,
 )
 from core.query.settle import SenseReading, by_sense, settle
+from core.query.shared_names import shared_name_notes
 from core.query.shown_reason import shown_clarification, shown_reason
 from core.query.shown_values import (
     NO_VALUE,
@@ -934,6 +936,8 @@ def _spec_path(
             result.notes.append(note(f"answer.retried_{why}"))
             _log_retried(question, why, failed[1])
         found, rows = _found(result, spec, compiled, rows, said, snapshot, shown, sized, authored)
+        # A name it filtered by that several rows hold (two playlists named "Music"): said.
+        found.notes += shared_name_notes(snapshot, spec, run_sql)
         # The values a text's containment matched over the answer's own rows, said; a term
         # some values hold only inside a longer word asked back (matched_values).
         from core.query.matched_values import match_check
@@ -1377,7 +1381,8 @@ def _shown(
     result.sql_pretty = sqlglot.parse_one(shown, dialect="trino").sql(dialect="trino", pretty=True)
     # What the model said of a denominator the plan narrowed (D32 ratio.defined), as counted.
     narrowed = defined_rows_unsaid(spec, snapshot, list(compiled.notes))
-    result.reason_shown = shown_reason(narrowed.reason, narrowed, snapshot)
+    # Its sentences denying a step the SQL takes go (claims.held_to_sql).
+    result.reason_shown = held_to_sql(shown_reason(narrowed.reason, narrowed, snapshot), shown)
     # The cover of a period by name is the compiler's where it says one (its newest
     # day is of the tables it reads), else the one resolved said (relative_days).
     covers = {n.code for n in compiled.notes} & _COVERS
@@ -2439,7 +2444,13 @@ def _cascade(
     data_refusal: Refusal | None = None
 
     def by(path: Path, got: PathAnswer, cut: list[Note]) -> Answer:
-        """The answer a later path gave, with why each before it did not answer."""
+        """The answer a later path gave, with why each before it did not answer. Its
+        reason is its own words held to its SQL (claims.held_to_sql), never the QuerySpec's
+        that did not answer (Chinook, 2026-10-25: "60,000으로 나누면 됩니다" beside a SQL
+        that divides by 60,000)."""
+        notes = [held_note(Note.model_validate(n), got.sql) for n in got.notes]
+        notes = [n for n in notes if n is not None]
+        own = next((n.text for n in notes if n.code == "text"), "")
         return first.model_copy(
             update={
                 "status": "answered",
@@ -2450,7 +2461,8 @@ def _cascade(
                 "columns": got.columns,
                 "column_types": got.column_types,
                 "rows": got.rows,
-                "notes": [*(Note.model_validate(n) for n in got.notes), *cut],
+                "notes": [*notes, *cut],
+                "reason_shown": own,
                 "message": "",
                 "refusal": None,
                 "clarification": None,
