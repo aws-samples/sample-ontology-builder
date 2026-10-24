@@ -61,7 +61,9 @@ class Spent:
 
 class StoppedClient:
     """No new model work after cancellation, including an internal correction call.
-    `spent`: where each call's tokens are added as it returns."""
+    `spent`: where every response's tokens are added as it is received, whatever is done
+    with it after (read, refused for its form, retried, or set aside by a stop), and an
+    error's own response when it carries usage (2b385c754 review 3)."""
 
     def __init__(self, client: Any, stopped: Stopped, spent: Spent | None = None) -> None:
         self.client, self.stopped, self.spent = client, stopped, spent
@@ -71,7 +73,12 @@ class StoppedClient:
 
     def converse(self, **request: Any) -> Any:
         check(self.stopped)
-        response = self.client.converse(**request)
+        try:
+            response = self.client.converse(**request)
+        except Exception as error:
+            if self.spent is not None:
+                self.spent.add(getattr(error, "response", None))
+            raise
         if self.spent is not None:
             self.spent.add(response)
         return response

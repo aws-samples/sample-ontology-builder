@@ -538,7 +538,14 @@ class QuestionRunner(TermLearning, NewestData):
         # Every query the question runs, on every path, billed to its answer.
         billed = Billed()
         try:
-            return runner._answered(question, scope, watch, stop, billed)
+            finished = runner._answered(question, scope, watch, stop, billed)
+            # Its tokens are every model response the question received, on every path,
+            # counted as each came (Spent): a path that failed, was refused for its
+            # form or was ended by a stop spent them too (2b385c754 review 3).
+            said = finished.get("answer")
+            if isinstance(said, Answer):
+                finished["answer"] = said.model_copy(update={"tokens": spent.tokens})
+            return finished
         except Cancelled:
             # What a query it stopped scanned is billed already (sql_runner), every path's
             # run begun ended first (answer._Begun).

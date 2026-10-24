@@ -7,6 +7,8 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 from application.artifacts import InMemoryArtifactStore
 from application.knowledge.knowledge_store import InMemoryKnowledgeRepository
 from application.projects.source_store import InMemorySourceRepository, Source
@@ -164,3 +166,56 @@ def test_spent_adds_every_call_from_every_thread():
     spent.add({"output": {}})  # a response with no usage adds nothing
 
     assert spent.tokens == {"input": 400, "cached": 0, "written": 0, "output": 800}
+
+
+def test_an_answer_carries_every_response_its_paths_received_even_one_set_aside(monkeypatch):
+    # A later path whose model response is refused for its form (no tool input) says
+    # nothing of its tokens; the path after it answers. The answer is billed both
+    # (2b385c754 review 3: only the answering path's were kept).
+    runner, questions, question = world(lambda *_a, **_k: None)
+    received = []
+
+    def paths(self, project, scope, history=None, today=None, billed=None, stop=None):
+        def refused(*_):
+            received.append(self.model_client().converse(messages=[]))
+            return PathAnswer(status="failed", message="no tool input")  # its tokens unsaid
+
+        def answering(*_):
+            return PathAnswer(
+                status="answered",
+                sql="SELECT 1",
+                columns=["n"],
+                column_types=["bigint"],
+                rows=[["1"]],
+            )
+
+        return [AnswerPath("ontop", refused), AnswerPath("direct", answering)]
+
+    monkeypatch.setattr(QuestionRunner, "later", paths)
+
+    runner.run({"project_id": "p", "question_id": question.id})
+
+    stored = questions.get("p", question.id)
+    assert stored.status == "answered" and len(received) == 1
+    # The QuerySpec's call and the refused path's: two FakeModel responses.
+    assert stored.answer.tokens == {k: 2 * v for k, v in SPEC_CALL.items()}
+
+
+def test_an_error_carrying_a_response_is_counted():
+    from core.stopping import Spent, StoppedClient
+
+    class Failing(Exception):
+        def __init__(self) -> None:
+            super().__init__("throttled after a response")
+            self.response = {"usage": {"inputTokens": 7, "outputTokens": 1}}
+
+    class Model:
+        def converse(self, **_):
+            raise Failing()
+
+    spent = Spent()
+    client = StoppedClient(Model(), lambda: False, spent)
+    with pytest.raises(Failing):
+        client.converse(messages=[])
+
+    assert spent.tokens == {"input": 7, "cached": 0, "written": 0, "output": 1}
