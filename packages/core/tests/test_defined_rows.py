@@ -106,3 +106,50 @@ def test_the_note_names_the_ratio_and_each_measure_its_denominator_counted_on():
     [said] = [n for n in compiled.notes if n.code == "ratio.defined_rows"]
     # A column's label, else its name, each once, in the numerator's order.
     assert said.params == {"measure": "지연 비율", "columns": "지연, early"}
+
+
+def test_the_reason_says_the_denominator_counted_not_every_row():
+    """2026-10-24 flights v4: the reason said "전체 운항 건수로 나눴습니다" beside SQL dividing
+    by the flights with an arrival delay. The whole count named is the rows counted; a
+    sentence still saying the whole as what it divided by goes; others stay."""
+    from core.query.defined_rows_said import defined_rows_unsaid
+
+    known = snapshot([TRIPS], metrics=[TRIPS_N, LATE_N])
+    spec = QuerySpec(
+        answerable=True,
+        reason=(
+            "지연을 0분 초과로 읽어 late_trips를 전체 trips로 나눴습니다. "
+            "모든 운행을 분모로 나눴습니다. 기간이 없어 전체 기간입니다."
+        ),
+        measures=[Measure(metric=LATE_N.id, label="지연 비율", divide_by=TRIPS_N.id)],
+    )
+    notes = list(compile_plan(known, spec).notes)
+    said = defined_rows_unsaid(spec, known, notes).reason
+    assert said == (
+        "지연을 0분 초과로 읽어 late_trips를 late 값이 있는 trips로 나눴습니다. "
+        "기간이 없어 전체 기간입니다."
+    )
+    # No narrowed denominator: the model's words as they were.
+    assert defined_rows_unsaid(spec, known, []).reason == spec.reason
+
+
+def test_the_answer_shows_the_reason_as_counted():
+    from datetime import date
+
+    from test_query import FakeModel
+
+    from core.analysis.athena import QueryResult
+    from core.query.answer import answer
+
+    known = snapshot([TRIPS], metrics=[TRIPS_N, LATE_N])
+    spec = QuerySpec(
+        answerable=True,
+        reason="late_trips를 전체 trips로 나눴습니다.",
+        measures=[Measure(metric=LATE_N.id, label="지연 비율", divide_by=TRIPS_N.id)],
+    )
+    got = answer(
+        "지연 비율은?", known, client=FakeModel(spec.model_dump(mode="json")), model_id="m",
+        run_sql=lambda *a: QueryResult(["m0"], [["0.3"]], 0), today=date(2026, 7, 30),
+    )  # fmt: skip
+    assert got.reason_shown == "late_trips를 late 값이 있는 trips로 나눴습니다."
+    assert "ratio.defined_rows" in [n.code for n in got.notes]

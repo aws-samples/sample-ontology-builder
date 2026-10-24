@@ -42,6 +42,7 @@ from core.query.default_filter import (
     uncovered_notes,
     with_default_filters,
 )
+from core.query.defined_rows_said import defined_rows_unsaid
 from core.query.definition_choice import (
     definition_choice,
     document_definition_notes,
@@ -1374,7 +1375,9 @@ def _shown(
     shown = compiled.checked_sql or compiled.sql
     result.sql = shown
     result.sql_pretty = sqlglot.parse_one(shown, dialect="trino").sql(dialect="trino", pretty=True)
-    result.reason_shown = shown_reason(spec.reason, spec, snapshot)
+    # What the model said of a denominator the plan narrowed (D25), as counted.
+    narrowed = defined_rows_unsaid(spec, snapshot, list(compiled.notes))
+    result.reason_shown = shown_reason(narrowed.reason, narrowed, snapshot)
     # The cover of a period by name is the compiler's where it says one (its newest
     # day is of the tables it reads), else the one resolved said (relative_days).
     covers = {n.code for n in compiled.notes} & _COVERS
