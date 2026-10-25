@@ -29,6 +29,41 @@ _SAID = re.compile(
     r"\s*[)\uff09]",
     re.IGNORECASE,
 )
+# Words that deny or doubt what a sentence says (review 4b350ef47 No 1: "취소된 운행(left_at
+# 없음)으로 간주하면 안 된다" was made a cancellation count, 3 for 1).
+_DENIED = re.compile(
+    r"않|아니|안\s*(?:된|되|됨)|말아야|말\s*것|금지|불확실|모르|미확인|추정|가정|"
+    r"\b(?:not|never|no|unknown|unconfirmed|uncertain|unclear|cannot|can't|doesn't|isn't|"
+    r"assumed|presumably|maybe|might)\b",
+    re.IGNORECASE,
+)
+# What a sentence may doubt of the phrase without doubting what it is: whether those rows
+# are in another figure ("…(dep_time 없음)이 포함되는지는 확인되지 않았다").
+_ONLY_INCLUSION = re.compile(
+    r"^\s*(?:이|가|은|는|을|를|도)?\s*(?:포함|들어가|빠지|제외|included|counted)\w*\s*"
+    r"(?:되는지|하는지|여부|or\s+not|\b)",
+    re.IGNORECASE,
+)
+_SENTENCE = re.compile(r"[^.!?。\n]+")
+
+
+def _affirmed(text: str, found: re.Match[str]) -> bool:
+    """Whether the sentence holding `found` says its phrase is what the empty value means:
+    no word denying or doubting it, or one that doubts only whether those rows are counted
+    in another figure, after it, with none before it."""
+    sentence = next(
+        (s for s in _SENTENCE.finditer(text) if s.start() <= found.start() < s.end()), None
+    )
+    if sentence is None:
+        return False
+    # The phrase as matched may hold its own denial ("This is not a cancelled trip").
+    before = text[sentence.start() : found.start()] + " " + found.group(1)
+    after = text[found.end() : sentence.end()]
+    if not _DENIED.search(before) and not _DENIED.search(after):
+        return True
+    return not _DENIED.search(before) and bool(_ONLY_INCLUSION.match(after))
+
+
 _COUNTED = re.compile(r"(?:수|건수|개수|편수|count)$", re.IGNORECASE)
 
 
@@ -68,13 +103,22 @@ def with_null_readings(
         and len(m.filters) == 1
         and (f := m.filters[0]).op == "is null"
     }
-    added: list[MetricKnowledge] = []
+    # Every reading the words give each column, affirmed or not: a column one of whose
+    # readings is denied or doubted gets none (both said: a person's to decide).
+    readings: dict[tuple[str, str], list[tuple[str, re.Match[str], bool]]] = {}
     for table_id, text in texts:
-        table = tables[table_id]
-        columns = {c.name for c in table.columns}
+        columns = {c.name for c in tables[table_id].columns}
         for found in _SAID.finditer(text or ""):
-            phrase, column = found.group(1).strip(), found.group(2)
-            if column not in columns or (table_id, column) in counted:
+            if found.group(2) in columns:
+                readings.setdefault((table_id, found.group(2)), []).append(
+                    (found.group(1).strip(), found, _affirmed(text or "", found))
+                )
+    added: list[MetricKnowledge] = []
+    for (table_id, column), said in readings.items():
+        if not all(ok for _, _, ok in said):
+            continue
+        for phrase, found, _ in said[:1]:
+            if (table_id, column) in counted:
                 continue
             name = f"{column}_empty_rows"
             if (table_id, name) in names or any(
