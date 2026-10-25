@@ -37,7 +37,7 @@ def _is_name(table: TableKnowledge, column: str) -> bool:
 
 
 def _candidates(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Condition]:
-    conditions = [*spec.filters, *(c for m in spec.measures for c in m.filters)]
+    conditions = list(spec.filters)
     tables = {t.id: t for t in snapshot.tables}
     found = []
     for c in conditions:
@@ -51,6 +51,29 @@ def _candidates(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Condition]
             continue
         found.append(c)
     return found
+
+
+def _sql_value(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _rendered(c: Condition) -> str | None:
+    """A condition as the probe's SQL holds it (the column read as text, as the probe's
+    name); None for one it does not say (a code set, a reading of a sticky value)."""
+    if c.code_set or c.reading:
+        return None
+    column = f'CAST("{c.column}" AS VARCHAR)'
+    values = c.value if isinstance(c.value, list) else [c.value]
+    if c.op in ("=", "!=", ">", ">=", "<", "<=", "like", "not like") and len(values) == 1:
+        op = {"like": "LIKE", "not like": "NOT LIKE"}.get(c.op, c.op)
+        return f"{column} {op} {_sql_value(values[0])}"
+    if c.op in ("in", "not in") and values:
+        return f"{column} {c.op.upper()} ({', '.join(_sql_value(v) for v in values)})"
+    if c.op == "between" and len(values) == 2:
+        return f"{column} BETWEEN {_sql_value(values[0])} AND {_sql_value(values[1])}"
+    if c.op in ("is null", "is not null"):
+        return f'"{c.column}" {c.op.upper()}'
+    return None
 
 
 def shared_name_notes(
@@ -69,10 +92,17 @@ def shared_name_notes(
     for c in _candidates(snapshot, spec):
         table = snapshot.table(c.table)
         key = _key(table)
-        quoted = c.value.replace("'", "''")  # type: ignore[union-attr]
+        # Read with every condition the spec holds the table to (its rows the answer
+        # kept, "playlist_id 1" beside the name: d035bb96e review 5), never the name
+        # alone; a measure's own condition on it, or one not said, says nothing.
+        if any(f.table == c.table for m in spec.measures for f in m.filters):
+            continue
+        held = [_rendered(f) for f in spec.filters if f.table == c.table]
+        if any(h is None for h in held):
+            continue
         sql = (
             f'SELECT CAST("{key}" AS VARCHAR) AS "key" FROM "{table.database}"."{table.name}" '
-            f"WHERE CAST(\"{c.column}\" AS VARCHAR) = '{quoted}' LIMIT {SHARED_READ}"
+            f"WHERE {' AND '.join(h for h in held if h)} LIMIT {SHARED_READ}"
         )
         try:
             rows = run_sql(c.table, protect_row_policies(snapshot, sql)).rows

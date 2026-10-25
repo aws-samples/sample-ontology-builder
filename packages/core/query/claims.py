@@ -96,22 +96,112 @@ def steps_taken(sql: str) -> set[str]:
     return {step for step, taken in _TAKEN.items() if taken(tree)}
 
 
+def scale_factors(sql: str) -> set[str]:
+    """The numbers the SQL scales a value by (/ 60000, * 100), as plain digits."""
+    try:
+        tree = sqlglot.parse_one(sql, dialect="trino")
+    except Exception:
+        return set()
+    found = set()
+    for node in tree.find_all(exp.Div, exp.Mul):
+        for side in (node.left, node.right):
+            literal = side if isinstance(side, exp.Literal) else side.find(exp.Literal)
+            if (
+                isinstance(side, (exp.Literal, exp.Cast))
+                and literal is not None
+                and not literal.is_string
+            ):
+                found.add(_digits(literal.this))
+    return found - {""}
+
+
+def _digits(number: str) -> str:
+    """A number as plain digits: 60,000 and 60000.0 are 60000."""
+    plain = number.replace(",", "")
+    return plain[:-2] if plain.endswith(".0") else plain
+
+
+# The units a scale factor converts between, by the words a reason names them with: a
+# denial of a conversion is contradicted only when it names the one the SQL made (review
+# of d035bb96e, 4: "원화로 환산하지 않았습니다" beside a SQL turning cents into dollars by
+# / 100 is true).
+_UNITS: dict[str, re.Pattern[str]] = {
+    "60000": re.compile(r"(?<![가-힣])분|밀리초|minutes?|millisec|\bms\b|分|ミリ秒", re.I),
+    "60": re.compile(
+        r"(?<![가-힣])분|(?<![가-힣])초|시간|minutes?|seconds?|hours?|分|秒|時間", re.I
+    ),
+    "1000": re.compile(
+        r"(?<![가-힣])초|밀리초|seconds?|millisec|\bms\b|秒|ミリ秒|천|thousand", re.I
+    ),
+    "3600": re.compile(r"시간|(?<![가-힣])초|hours?|seconds?|時間|秒", re.I),
+    "100": re.compile(
+        r"센트|달러|퍼센트|백분율|%|cents?|dollars?|percent|セント|ドル|パーセント", re.I
+    ),
+    "1024": re.compile(r"바이트|[KMGT]i?B|bytes?|バイト", re.I),
+}
+# Words naming another unit or currency than a scale factor's.
+_OTHER_UNITS = re.compile(
+    r"원화|환율|(?<![가-힣])원 단위|KRW|USD|EUR|JPY|엔화|유로|currency|exchange rate|為替|円",
+    re.IGNORECASE,
+)
+_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def _names_scale(sentence: str, factors: set[str]) -> bool:
+    """Whether a sentence denies the conversion the SQL made: it names a factor the SQL
+    scales by or the units it converts, or names no unit at all ("단위 환산은 하지
+    않았습니다"). One naming another unit only ("원화로 환산하지 않았습니다") does not."""
+    said = {_digits(n) for n in _NUMBER.findall(sentence)}
+    if said & factors:
+        return True
+    if any(f in _UNITS and _UNITS[f].search(sentence) for f in factors):
+        return True
+    named = _OTHER_UNITS.search(sentence) or any(u.search(sentence) for u in _UNITS.values())
+    return not named
+
+
+def _self_joins(sql: str) -> bool:
+    """Whether the SQL reads one table twice (a table's join to itself)."""
+    try:
+        tree = sqlglot.parse_one(sql, dialect="trino")
+    except Exception:
+        return False
+    names = [t.name for t in tree.find_all(exp.Table)]
+    return len(names) != len(set(names))
+
+
+_SELF = re.compile(r"자기 참조|self-reference|自己参照", re.IGNORECASE)
+
+
 def held_to_sql(text: str, sql: str) -> str:
-    """`text` without its sentences that deny a step the SQL takes (module docstring)."""
+    """`text` without its sentences that deny a step the SQL takes, the very one: a filter
+    by a value it names, a conversion by the factor or the units it names, a join (a join
+    to itself, for one it calls so). A denial of another step (another conversion, a
+    filter the SQL does not hold) is true and stays (module docstring)."""
     if not text.strip() or not sql.strip():
         return text
     taken = steps_taken(sql)
     if not taken:
         return text
     values = filtered_values(sql) if "filter" in taken else set()
+    factors = scale_factors(sql) if "convert" in taken else set()
+    self_joined = _self_joins(sql)
 
     def denies(sentence: str) -> bool:
         if not _DENIED.search(sentence):
             return False
-        if any(_STEPS[step].search(sentence) for step in taken):
+        # A denial naming a value the SQL keeps rows by ("Nancy ... 필터링하지 않았습니다").
+        if any(len(v) > 1 and v in sentence for v in values):
             return True
-        # A denial naming a value the SQL keeps rows by ("Nancy ... 찾지 못했습니다").
-        return any(len(v) > 1 and v in sentence for v in values)
+        if (
+            "convert" in taken
+            and _STEPS["convert"].search(sentence)
+            and _names_scale(sentence, factors)
+        ):
+            return True
+        if "join" in taken and _STEPS["join"].search(sentence):
+            return self_joined or not _SELF.search(sentence)
+        return False
 
     return " ".join(s for s in _SENTENCE.split(text.strip()) if not denies(s))
 

@@ -145,3 +145,45 @@ def test_a_name_several_rows_share_is_said():
         shared_name_notes(MUSIC, by_key, run) == []
         and shared_name_notes(MUSIC, _named("Music"), None) == []
     )
+
+
+def test_a_denial_of_another_step_than_the_sql_s_is_true_and_stays():
+    """d035bb96e review 4: "환율 정보가 없어 원화로 환산하지 않았습니다" beside a SQL turning
+    cents into dollars by / 100 was dropped; it answers a part of the question, truly."""
+    cents = "SELECT SUM(cents) / CAST(100 AS DOUBLE) AS usd FROM shop.invoice"
+    said = "센트 단위를 달러로 환산했습니다. 환율 정보가 없어 원화로 환산하지 않았습니다."
+    assert held_to_sql(said, cents) == said
+    # The very conversion denied: dropped, by its units or its factor.
+    assert held_to_sql("달러로 환산하지 않았습니다.", cents) == ""
+    assert held_to_sql("100으로 나누지 않았습니다.", cents) == ""
+    # A filter by another value than the SQL's, a join to itself the SQL does not make.
+    by_status = "SELECT COUNT(*) FROM shop.invoice WHERE status = 'paid'"
+    assert (
+        held_to_sql("국가로 필터링하지 않았습니다.", by_status) == "국가로 필터링하지 않았습니다."
+    )
+    joined = "SELECT * FROM shop.invoice i JOIN shop.customer c ON i.cid = c.id"
+    kept = "자기 참조 조회는 하지 않았습니다."
+    assert held_to_sql(kept, joined) == kept and held_to_sql(kept, SELF_JOIN) == ""
+
+
+def test_a_shared_name_is_read_with_the_rows_the_answer_kept():
+    """d035bb96e review 5: "playlist_id 1인 Music" counted playlist 1 alone, and the note
+    said 1 and 8 were counted together (the probe read the name alone)."""
+    asked: list[str] = []
+
+    def run(table_id, sql):
+        asked.append(sql)
+        rows = [["1"]] if "'1'" in sql else [["1"], ["8"]]
+        return QueryResult(columns=["key"], rows=rows, scanned_bytes=0)
+
+    scoped = _named("Music").model_copy(
+        update={"filters": [*_named("Music").filters,
+                            Condition(table="music.playlist", column="playlist_id", op="=",
+                                      value="1")]}
+    )  # fmt: skip
+    assert shared_name_notes(MUSIC, scoped, run) == []
+    assert "'Music'" in asked[-1] and "'1'" in asked[-1]
+    # The name alone: both, said.
+    assert [n.code for n in shared_name_notes(MUSIC, _named("Music"), run)] == [
+        "filter.shared_name"
+    ]
