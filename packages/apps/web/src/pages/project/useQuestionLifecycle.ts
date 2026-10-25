@@ -63,10 +63,18 @@ export function useQuestionLifecycle({
   useAgent: boolean;
 }) {
   const queryClient = useQueryClient();
-  const [connections, setConnections] = useState<Record<string, AgentConnection>>({});
+  // Each turn's state is held under its project and its id (scoped): what a screen shows
+  // of a project is that project's alone, whichever it showed before.
+  const scoped = (id: string) => `${projectId}/${id}`;
+  const [connectionsHeld, setConnections] = useState<Record<string, AgentConnection>>({});
   // What each agent turn's stream said it is doing, and the results it settled early. Kept
   // across reconnects (a replay changes nothing) and after the turn ends (parts stay put).
-  const [live, setLive] = useState<Record<string, LiveTurn>>({});
+  const [liveHeld, setLive] = useState<Record<string, LiveTurn>>({});
+  const connections = useMemo(
+    () => ofProject(connectionsHeld, projectId),
+    [connectionsHeld, projectId],
+  );
+  const live = useMemo(() => ofProject(liveHeld, projectId), [liveHeld, projectId]);
   const liveTurns = useRealtimeQuery(
     projectId,
     'agent_turn',
@@ -114,7 +122,7 @@ export function useQuestionLifecycle({
   // conversation with every answer's rows; each reading takes its place in the
   // conversation, and a question settled is read no more.
   const runningQuestions = (questions.data?.questions ?? []).filter(
-    (q) => isRunning(q) && !streaming.has(q.id),
+    (q) => isRunning(q) && !streaming.has(scoped(q.id)),
   );
   const liveQuestions = useRealtimeQueries(
     projectId,
@@ -189,15 +197,15 @@ export function useQuestionLifecycle({
     },
     live: (event) =>
       setLive((kept) => {
-        const next = advanceLive(kept[event.turn_id], event, Date.now());
-        return next === kept[event.turn_id] ? kept : { ...kept, [event.turn_id]: next };
+        const key = scoped(event.turn_id);
+        const next = advanceLive(kept[key], event, Date.now());
+        return next === kept[key] ? kept : { ...kept, [key]: next };
       }),
     connection: (question, state) => {
-      setConnections((kept) =>
-        kept[question.id] === state ? kept : { ...kept, [question.id]: state },
-      );
+      const key = scoped(question.id);
+      setConnections((kept) => (kept[key] === state ? kept : { ...kept, [key]: state }));
     },
-    accepted: (taken) => setStreaming((held) => new Set(held).add(taken.id)),
+    accepted: (taken) => setStreaming((held) => new Set(held).add(scoped(taken.id))),
     changed: (taken, event: AnswerEvent) => {
       const step = (q: Question) => (q.id === taken.id ? streamed(q, event) : q);
       queryClient.setQueryData<{ questions: Question[] }>(
@@ -207,28 +215,42 @@ export function useQuestionLifecycle({
       setSent((held) => held && step(held));
     },
     ended: (taken) => {
-      setStreaming((held) => new Set([...held].filter((id) => id !== taken.id)));
+      setStreaming((held) => new Set([...held].filter((id) => id !== scoped(taken.id))));
       refresh(taken.conversation_id);
     },
   };
-  // One observer for this screen's whole life, telling its latest render: a stream it
-  // joins again is joined once (agentChat.resumeAgent), and it leaves when the screen goes.
-  const latest = useRef(thisRender);
+  // One observer per project this screen shows, telling its latest render while that
+  // render is of the same project: a stream it joins again is joined once
+  // (agentChat.resumeAgent). The screen moved to another project, or gone, it leaves the
+  // project's streams, which go on (REVIEW 4b350ef47 #2: A's events went to B's cache).
+  const latest = useRef({ project: projectId, told: thisRender });
   useLayoutEffect(() => {
-    latest.current = thisRender;
+    latest.current = { project: projectId, told: thisRender };
   });
-  const following = useMemo<Following>(
-    () => ({
-      agent: (turn) => latest.current.agent?.(turn),
-      live: (event) => latest.current.live?.(event),
-      connection: (question, state) => latest.current.connection?.(question, state),
-      accepted: (question) => latest.current.accepted?.(question),
-      changed: (question, event) => latest.current.changed(question, event),
-      ended: (question) => latest.current.ended(question),
-    }),
-    [],
+  const following = useMemo<Following>(() => {
+    const told = () => (latest.current.project === projectId ? latest.current.told : null);
+    return {
+      agent: (turn) => told()?.agent?.(turn),
+      live: (event) => told()?.live?.(event),
+      connection: (question, state) => told()?.connection?.(question, state),
+      accepted: (question) => told()?.accepted?.(question),
+      changed: (question, event) => told()?.changed(question, event),
+      ended: (question) => told()?.ended(question),
+    };
+  }, [projectId]);
+  useEffect(
+    () => () => {
+      leaveAgent(following);
+      // What it held of the project left: joined again, its streams tell it anew.
+      const kept = <T>(held: Record<string, T>) =>
+        Object.fromEntries(
+          Object.entries(held).filter(([key]) => !key.startsWith(`${projectId}/`)),
+        );
+      setConnections(kept);
+      setLive(kept);
+    },
+    [following, projectId],
   );
-  useEffect(() => () => leaveAgent(following), [following]);
   const ask = useMutation({
     mutationFn: (question: string) =>
       useAgent
@@ -362,4 +384,14 @@ export function useQuestionLifecycle({
     compare,
     verify,
   };
+}
+
+/** The entries of `held` (keyed `project/id`) of one project, by their id. */
+function ofProject<T>(held: Record<string, T>, project: string): Record<string, T> {
+  const prefix = `${project}/`;
+  return Object.fromEntries(
+    Object.entries(held)
+      .filter(([key]) => key.startsWith(prefix))
+      .map(([key, value]) => [key.slice(prefix.length), value]),
+  );
 }
