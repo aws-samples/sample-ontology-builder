@@ -65,8 +65,9 @@ def readings(
 ) -> list[float]:
     """The other thresholds `metric` may be read at (module docstring), in order. `peers`:
     the knowledge's other metrics (default: the snapshot's); those comparing the same column
-    of the table give their thresholds and their words' numbers too: a column's readings
-    are the column's, whichever figure compares it (2026-10-25 flights v6: a new "출발
+    of the table, or a parallel one (parallel: the other side of one measure), give their
+    thresholds and their words' numbers too: a column's readings are the measure's,
+    whichever figure compares it (2026-10-25 flights v6: a new "출발
     지연 비율" at 0, beside "출발 지연 편수(15분 초과)", got no 15-minute reading and was
     answered without the threshold asked)."""
     table = next((t for t in snapshot.tables if t.id == metric.table), None)
@@ -87,7 +88,10 @@ def readings(
         if other.id == metric.id or other.table != metric.table or other.status != "valid":
             continue
         on = threshold(other, table)
-        if on is not None and other.filters[on[0]].column == column.name:
+        compared = other.filters[on[0]].column if on is not None else None
+        if on is not None and (
+            compared == column.name or parallel(table, column.name, compared or "")
+        ):
             alike += [on[1], *_numbers([other.description, *other.unknowns])]
     candidates = [*stated, *said, *alike, 0.0]
     out: list[float] = []
@@ -186,6 +190,109 @@ def with_threshold_readings(
                     }
                 )
             )
+    if not added:
+        return snapshot
+    return snapshot.model_copy(update={"metrics": [*snapshot.metrics, *added]})
+
+
+def _words(label: str) -> list[str]:
+    return re.findall(r"[0-9A-Za-z가-힣]+", label.lower())
+
+
+def parallel(table: TableKnowledge, a: str, b: str) -> bool:
+    """Whether two measure columns of a table are one measure of two sides: of one type,
+    their labels of as many words, the last (what they measure: "지연" of "출발 지연" and
+    "도착 지연") one, the others not. Read from the labels the knowledge gives them."""
+    if a == b:
+        return False
+    by = {c.name: c for c in table.columns}
+    x, y = by.get(a), by.get(b)
+    if x is None or y is None or x.role != "measure" or y.role != "measure" or x.type != y.type:
+        return False
+    wx, wy = _words(x.label or ""), _words(y.label or "")
+    return len(wx) == len(wy) >= 2 and wx[-1] == wy[-1] and wx != wy
+
+
+def side(table: TableKnowledge, column: str) -> set[str]:
+    """The words a column's label says beside what it measures: its side ("출발")."""
+    by = {c.name: c for c in table.columns}
+    words = _words(by[column].label or "") if column in by else []
+    return set(words[:-1])
+
+
+def with_parallel_readings(
+    snapshot: KnowledgeSnapshot, published: KnowledgeSnapshot | None = None
+) -> KnowledgeSnapshot:
+    """`snapshot` with each threshold metric read on the other side too: the same figure
+    comparing a parallel column (parallel) the same way, where the knowledge compares that
+    column so already (a metric of it at that comparison, this analysis's or the active
+    version's), and no metric computes it already (2026-10-25 flights v7: "출발 지연 비율"
+    beside no arrival rate; "지연" read as the departure's, 0.3909, never asked)."""
+    tables = {t.id: t for t in snapshot.tables}
+    bases, held = _published_bases(snapshot, published)
+    every = [*snapshot.metrics, *bases]
+
+    def compares(m: MetricKnowledge) -> tuple[str, str, str] | None:
+        table = tables.get(m.table)
+        found = threshold(m, table) if table is not None and m.status == "valid" else None
+        if found is None:
+            return None
+        f = m.filters[found[0]]
+        return f.column, f.op, str(f.value)
+
+    def shape(m: MetricKnowledge, at: int) -> tuple:
+        rest = sorted(x.model_dump_json() for i, x in enumerate(m.filters) if i != at)
+        return (m.table, m.aggregation, m.target_column, m.time_column, m.divide_by, tuple(rest))
+
+    seen = {c for m in every if (c := compares(m)) is not None}
+    shapes = set()
+    for m in every:
+        c = compares(m)
+        if c is not None:
+            at = next(i for i, f in enumerate(m.filters) if f.column == c[0])
+            shapes.add((shape(m, at), c[0], c[1], c[2]))
+    names = {(m.table, m.name) for m in every} | held
+    added: list[MetricKnowledge] = []
+    for metric in snapshot.metrics:
+        c = compares(metric)
+        if c is None or _reading_of(metric.name) is not None:
+            continue
+        column, op, value = c
+        table = tables[metric.table]
+        at = next(i for i, f in enumerate(metric.filters) if f.column == column)
+        for other in table.columns:
+            if not parallel(table, column, other.name) or (other.name, op, value) not in seen:
+                continue
+            if (shape(metric, at), other.name, op, value) in shapes:
+                continue  # computed already, under whatever name
+            name = f"{metric.name}_on_{other.name}"
+            if (metric.table, name) in names:
+                continue
+            mine = next(c for c in table.columns if c.name == column)
+            label = (
+                metric.label.replace(mine.label, other.label)
+                if mine.label and mine.label in metric.label
+                else f"{metric.label} ({other.label or other.name})"
+            )
+            filters = list(metric.filters)
+            filters[at] = filters[at].model_copy(update={"column": other.name})
+            added.append(
+                metric.model_copy(
+                    update={
+                        "id": f"{metric.table}.{name}",
+                        "name": name,
+                        "label": label,
+                        "synonyms": [],
+                        "filters": filters,
+                        "unknowns": [],
+                        "proposed": None,
+                        "proposed_by": None,
+                        "i18n": {},
+                    }
+                )
+            )
+            names.add((metric.table, name))
+            shapes.add((shape(metric, at), other.name, op, value))
     if not added:
         return snapshot
     return snapshot.model_copy(update={"metrics": [*snapshot.metrics, *added]})

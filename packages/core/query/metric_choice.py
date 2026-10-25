@@ -779,9 +779,26 @@ def threshold_choice(
                 chosen,
                 *(b if a.id == chosen.id else a for a, b in pairs if chosen.id in (a.id, b.id)),
             ]
+            if slot == "metric" and threshold(chosen, tables[chosen.table]) is not None:
+                members = _with_sides(snapshot, chosen, members, tables, at)
             if len(members) < 2:
                 continue
             name, chosen_op, chosen_value = at(chosen)
+            # A side the question names ("출발", "도착"): its figures alone.
+            sides = {at(m)[0] for m in members}
+            if len(sides) > 1:
+                said_side = _sides_said(question, tables[chosen.table], sides)
+                if said_side is not None:
+                    members = [m for m in members if at(m)[0] == said_side]
+                    if chosen not in members:
+                        chosen = next((m for m in members if at(m)[2] == chosen_value), members[0])
+                        name, chosen_op, chosen_value = at(chosen)
+                        if len(members) == 1:
+                            measures = list(spec.measures)
+                            measures[index] = measure.model_copy(update={slot: chosen.id})
+                            spec = spec.model_copy(update={"measures": measures})
+                            continue
+            sides = {at(m)[0] for m in members}
             if slot == "metric" and any(
                 c.column == name and c.table == chosen.table for c in measure.filters
             ):
@@ -812,6 +829,10 @@ def threshold_choice(
                 same = [m for m in members if at(m)[2] == value and (op is None or at(m)[1] == op)]
                 if len(same) == 1:
                     picked = same[0]
+                elif len(sides) > 1:
+                    # The number said, the side not: asked among that number's readings.
+                    if slot == "metric" and len(same) > 1:
+                        return _threshold_asked(snapshot, spec, measure, chosen, same, tables, at)
                 elif (
                     op is not None
                     and slot == "metric"
@@ -838,8 +859,67 @@ def threshold_choice(
             if slot == "metric":
                 # An option is read as the measure's metric (answer._edited): a
                 # denominator's readings, said by no number, are left as the spec wrote.
-                return _threshold_asked(snapshot, spec, measure, chosen, members, tables, at)
+                # One question: every side and reading, at most four; past that, the sides
+                # at the spec's own reading.
+                if len(members) > _ASKED_AT_MOST:
+                    members = [m for m in members if at(m)[2] == chosen_value] or members
+                return _threshold_asked(
+                    snapshot, spec, measure, chosen, members[:_ASKED_AT_MOST], tables, at
+                )
     return spec, None
+
+
+# The options one question back offers at most (grounded_options keeps four).
+_ASKED_AT_MOST = 4
+
+
+def _with_sides(
+    snapshot: KnowledgeSnapshot,
+    chosen: MetricKnowledge,
+    members: list[MetricKnowledge],
+    tables: dict[str, TableKnowledge],
+    at: Callable[[MetricKnowledge], tuple[str, str, float]],
+) -> list[MetricKnowledge]:
+    """`members` with the same figures on a parallel column of the chosen one's table
+    (thresholds.parallel: "출발 지연", "도착 지연"), each at any threshold: one measure of
+    two sides the question's word fits alike (2026-10-25 flights v7: "지연" read as the
+    departure's, never asked)."""
+    from core.knowledge.thresholds import parallel, threshold
+
+    table = tables[chosen.table]
+    column = at(chosen)[0]
+
+    def shape(m: MetricKnowledge) -> tuple:
+        found = threshold(m, table)
+        assert found is not None
+        rest = sorted(x.model_dump_json() for i, x in enumerate(m.filters) if i != found[0])
+        return (m.aggregation, m.target_column, m.time_column, m.divide_by, tuple(rest))
+
+    mine = shape(chosen)
+    found = list(members)
+    for m in snapshot.metrics:
+        if m in found or m.table != chosen.table or m.status != "valid":
+            continue
+        if threshold(m, table) is None or shape(m) != mine:
+            continue
+        if parallel(table, column, at(m)[0]):
+            found.append(m)
+    return found
+
+
+def _sides_said(question: str, table: TableKnowledge, sides: set[str]) -> str | None:
+    """The one column of `sides` whose own side word the question says ("출발" of "출발
+    지연"), no other's; None: none, or several."""
+    from core.knowledge.thresholds import side
+
+    said = question.lower()
+    words = {c: side(table, c) for c in sides}
+    named = [
+        c
+        for c, w in words.items()
+        if any(x in said for x in w - set().union(*(v for k, v in words.items() if k != c)))
+    ]
+    return named[0] if len(named) == 1 else None
 
 
 def _threshold_asked(
