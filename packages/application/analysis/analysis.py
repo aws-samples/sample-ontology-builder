@@ -95,7 +95,7 @@ from core.knowledge.row_identity import measure_row_identities
 from core.knowledge.scan_floor import answered, propose_floors
 from core.knowledge.scope_coverage import measure_scope_coverage
 from core.knowledge.semantics import measure_semantics, propose_labels
-from core.knowledge.thresholds import with_threshold_readings
+from core.knowledge.thresholds import with_parallel_readings, with_threshold_readings
 from core.knowledge.verify import (
     carry_unverified,
     held_as_verified,
@@ -722,6 +722,9 @@ class Pipeline:
         # The active version's own, which a re-analysis keeps, are read so too.
         active_now = self.knowledge.active(run.project_id)
         kept_now = load_snapshot(self.artifacts, active_now) if active_now else None
+        # A threshold figure on the other side of a parallel measure (departure / arrival),
+        # where the knowledge compares that side so already; then every one's readings.
+        fresh = with_parallel_readings(fresh, kept_now)
         fresh = with_threshold_readings(fresh, kept_now)
         # What an empty value means, as the interpretation wrote it, a figure of its own
         # (knowledge/null_meanings.py).
