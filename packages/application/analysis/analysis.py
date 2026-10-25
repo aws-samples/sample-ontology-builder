@@ -90,6 +90,7 @@ from core.knowledge.labels import label_collisions
 from core.knowledge.merge import replace_source
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.knowledge.namesakes import one_per_definition
+from core.knowledge.null_meanings import with_null_readings
 from core.knowledge.row_identity import measure_row_identities
 from core.knowledge.scan_floor import answered, propose_floors
 from core.knowledge.scope_coverage import measure_scope_coverage
@@ -720,9 +721,11 @@ class Pipeline:
         # (knowledge/thresholds.py): verified, measured as pairs and asked like any metric.
         # The active version's own, which a re-analysis keeps, are read so too.
         active_now = self.knowledge.active(run.project_id)
-        fresh = with_threshold_readings(
-            fresh, load_snapshot(self.artifacts, active_now) if active_now else None
-        )
+        kept_now = load_snapshot(self.artifacts, active_now) if active_now else None
+        fresh = with_threshold_readings(fresh, kept_now)
+        # What an empty value means, as the interpretation wrote it, a figure of its own
+        # (knowledge/null_meanings.py).
+        fresh = with_null_readings(fresh, kept_now)
         consume = lambda n: self.runs.add_scanned(run.project_id, run.id, n, "publish")  # noqa: E731
         # A query the engine turned away for its load is asked again: a failure that
         # stood would stand as a verdict (a metric invalid, a key not unique) until the
