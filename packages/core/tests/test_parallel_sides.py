@@ -144,3 +144,24 @@ def test_a_question_asking_every_side_reads_each():
         "out_rate_at_15",
         "out_rate_on_in_late_at_15",
     ]
+
+
+def test_a_rate_with_no_reading_of_its_own_is_asked_as_its_count_over_its_denominator():
+    """2026-10-25 flights v8 (regression): the model read "지연된 항공편 비율은?" on a rate
+    published before its readings were made ("출발 지연 비율", dep_delay > 0 over every
+    flight); nothing asked, 0.3909. The rate is its count over its denominator: the count's
+    sides and readings are asked, and every option divides by the rate's denominator."""
+    from core.query.answer import _edited
+
+    out_count = count(
+        "out_late", "출발 지연 건수", Filter(column="out_late", op=">", value="0"),
+        unknowns=["지연의 기준(0분 초과 또는 15분 이상 등)은 확정되지 않았다."],
+    )  # fmt: skip
+    counted = with_threshold_readings(snapshot([TRIPS], metrics=[ALL, out_count, IN_COUNT]))
+    data = counted.model_copy(update={"metrics": [*counted.metrics, OUT_RATE]})
+    out, asked = threshold_choice(data, spec(), "지연된 운행 비율은?")
+    assert asked is not None and len(asked.options) == 4
+    assert out.measures[0].divide_by == ALL.id
+    for option in asked.options:
+        edited = _edited(data, out, option)
+        assert edited is not None and edited.measures[0].divide_by == ALL.id
