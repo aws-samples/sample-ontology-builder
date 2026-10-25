@@ -275,3 +275,21 @@ def test_each_side_of_a_share_reads_the_quantity_said_of_it():
     # Two numbers said of one side: asked.
     plain = spec(LATE)
     assert threshold_choice(known, plain, "0분이나 15분 넘게 지연된 비율은?")[1] is not None
+
+
+def test_a_column_s_readings_are_every_figure_s_comparing_it():
+    """2026-10-25 flights v6: a new rate at 0, beside a count of the same column at 15,
+    got no 15 reading of its own and was answered with no threshold asked."""
+    over_15 = count("long_late", "긴 지연 건수", Filter(column="late", op=">", value="15"))
+    rate = count("late_rate", "지연 비율", Filter(column="late", op=">", value="0")).model_copy(
+        update={"divide_by": ALL.id}
+    )
+    known = readings(over_15, rate)
+    made = {m.name: m.filters[0].value for m in known.metrics if "_at_" in m.name}
+    assert made["late_rate_at_15"] == "15"
+    _, asked = threshold_choice(
+        known,
+        QuerySpec(answerable=True, measures=[Measure(metric=rate.id, label="지연 비율")]),
+        "지연된 운행 비율은?",
+    )
+    assert asked is not None

@@ -58,8 +58,17 @@ def threshold(metric: MetricKnowledge, table: TableKnowledge) -> tuple[int, floa
     return found[0] if len(found) == 1 else None
 
 
-def readings(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> list[float]:
-    """The other thresholds `metric` may be read at (module docstring), in order."""
+def readings(
+    snapshot: KnowledgeSnapshot,
+    metric: MetricKnowledge,
+    peers: list[MetricKnowledge] | None = None,
+) -> list[float]:
+    """The other thresholds `metric` may be read at (module docstring), in order. `peers`:
+    the knowledge's other metrics (default: the snapshot's); those comparing the same column
+    of the table give their thresholds and their words' numbers too: a column's readings
+    are the column's, whichever figure compares it (2026-10-25 flights v6: a new "출발
+    지연 비율" at 0, beside "출발 지연 편수(15분 초과)", got no 15-minute reading and was
+    answered without the threshold asked)."""
     table = next((t for t in snapshot.tables if t.id == metric.table), None)
     if table is None or metric.status != "valid":
         return []
@@ -73,7 +82,14 @@ def readings(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> list[float
         return []  # the catalog states it: the figure is defined
     # The catalog's numbers first, then the interpretation's own words, then the literal.
     said = _numbers([metric.description, *metric.unknowns, column.description])
-    candidates = [*stated, *said, 0.0]
+    alike: list[float] = []
+    for other in peers if peers is not None else snapshot.metrics:
+        if other.id == metric.id or other.table != metric.table or other.status != "valid":
+            continue
+        on = threshold(other, table)
+        if on is not None and other.filters[on[0]].column == column.name:
+            alike += [on[1], *_numbers([other.description, *other.unknowns])]
+    candidates = [*stated, *said, *alike, 0.0]
     out: list[float] = []
     for n in candidates:
         if n != value and n not in out:
@@ -146,7 +162,7 @@ def with_threshold_readings(
         at, _ = found
         f = metric.filters[at]
         column = next(c for c in table.columns if c.name == f.column)  # type: ignore[union-attr]
-        for n in readings(snapshot, metric):
+        for n in readings(snapshot, metric, every):
             written = _written(n)
             name = f"{metric.name}_at_{written.replace('.', '_')}"
             id_ = f"{metric.table}.{name}"
