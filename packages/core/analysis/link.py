@@ -69,6 +69,7 @@ from core.analysis.link_relationships import (
     two_own_keys,
     unconfirm_dense_keys,
     unconfirm_low_cardinality_parents,
+    unconfirm_references_as_parents,
     unconfirm_role_references,
     witnesses,
 )
@@ -494,6 +495,7 @@ def discover(
         relationships = _without_redundant_composites(relationships)
         unconfirm_dense_keys(relationships, columns, own)
         unconfirm_role_references(relationships)
+        unconfirm_references_as_parents(relationships, columns, own)
         unconfirm_low_cardinality_parents(relationships, columns, own, provided)
         one_parent_per_column(relationships, columns, own, directed)
         relationships = plain_keys_over_groups(relationships)
