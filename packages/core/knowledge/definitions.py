@@ -30,8 +30,8 @@ successes) and on the rows it counts (the devices, each with its campaign: summa
 2026-10-23 R review No 28: 32.6% and 39.85% read for one question as the model picked).
 Nothing else links them: other tables, other columns counted. What says one summarizes the
 other is measured, never named: over the groups the row table's join to the summary meets,
-the summary's count per group is the row table's rows of it (SUMMARY_SHARE of them at
-least, summary_query). Both rates are legitimate; which is the business's is a person's
+the summary's count per group is the row table's rows of it (more than SUMMARY_SHARE of
+them, summary_query). Both rates are legitimate; which is the business's is a person's
 decision.
 
 So are two rates of one name on a result-status column whose success and failure values
@@ -283,8 +283,12 @@ def threshold_pairs(
 
 
 # The share of the groups the join meets whose count the summary holds as the row table's
-# rows of it, at least: a table of counts per group summarizing the rows.
-SUMMARY_SHARE = 0.9
+# rows of it, more than: a table of counts per group summarizing the rows. A count equal
+# to an unrelated column's group size by chance is rare; one kept as of its group's start
+# drifts from the rows as they move (2026-10-25, a customer project: 64 of 116 groups
+# equal, a summary held apart at 0.9 and the question read on either table; two other
+# summaries' 30 of 135 and 0 of 82 are none). A majority.
+SUMMARY_SHARE = 0.5
 _COUNTS = ("count", "count_distinct")
 
 
@@ -383,7 +387,7 @@ def summary_match(found: Summary, rows: list[list]) -> SummaryMatch:
 
 
 def summarizes(match: SummaryMatch) -> bool:
-    return match.groups > 0 and match.matched >= SUMMARY_SHARE * match.groups
+    return match.groups > 0 and match.matched > SUMMARY_SHARE * match.groups
 
 
 def pair_key(snapshot: KnowledgeSnapshot, pair: tuple[MetricKnowledge, MetricKnowledge]) -> str:
