@@ -11,7 +11,16 @@ from sqlglot import exp
 
 from core.query.plan.bound import BoundColumn, BoundPredicate
 from core.query.plan.errors import PlanBug, Unsupported
-from core.sqltree import cast, compact_day, fragment, iso_day, number, string, text_day
+from core.sqltree import (
+    cast,
+    compact_day,
+    fragment,
+    iso_day,
+    iso_instant,
+    number,
+    string,
+    text_day,
+)
 
 _NUMERIC = ("tinyint", "smallint", "int", "integer", "bigint", "float", "real", "double", "decimal")
 
@@ -100,6 +109,8 @@ def compare(p: BoundPredicate, ref: exp.Expr) -> exp.Expr:
         return whole
     if (written := _text_days(p, ref)) is not None:
         return written
+    if (instants := _text_instants(p, ref)) is not None:
+        return instants
     if p.op == "between":
         low, high = (typed(kind, v) for v in p.values)
         return exp.Between(this=ref.copy(), low=low, high=high)
@@ -187,6 +198,33 @@ def _text_days(p: BoundPredicate, ref: exp.Expr) -> exp.Expr | None:
         return exp.Between(this=this, low=literals[0], high=literals[1])
     if p.op == "in" or (p.op == "=" and len(literals) > 1):
         return exp.In(this=this, expressions=literals)
+    ops = {"=": exp.EQ, ">": exp.GT, ">=": exp.GTE, "<": exp.LT, "<=": exp.LTE}
+    return ops[p.op](this=this, expression=literals[0])
+
+
+# An ISO time a condition writes: its day, its time of day to the second or below, UTC
+# (Z) or no zone.
+_INSTANT = re.compile(r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)Z?")
+_INSTANT_OPS = ("between", "=", "<", "<=", ">", ">=")
+
+
+def _text_instants(p: BoundPredicate, ref: exp.Expr) -> exp.Expr | None:
+    """§2.3: a condition of times of day on a text column written as ISO times compares
+    instants, both sides read as TIMESTAMPs (iso_instant), never as text: '2026-07-31
+    00:00:30' against 2026-07-31T00:00:10Z as strings compares ' ' with 'T', and a bound
+    is kept to its second (bc73f5177 review: a range read as its whole day counted 5, not
+    3). None: not such a condition."""
+    if p.column.form != "iso_time" or p.op not in _INSTANT_OPS or not p.values:
+        return None
+    found = [_INSTANT.fullmatch(v) for v in p.values]
+    if not all(found):
+        return None
+    literals = [
+        cast(string(f"{m.group(1)} {m.group(2)}"), "TIMESTAMP(3)") for m in found if m is not None
+    ]
+    this = iso_instant(ref)
+    if p.op == "between":
+        return exp.Between(this=this, low=literals[0], high=literals[1])
     ops = {"=": exp.EQ, ">": exp.GT, ">=": exp.GTE, "<": exp.LT, "<=": exp.LTE}
     return ops[p.op](this=this, expression=literals[0])
 

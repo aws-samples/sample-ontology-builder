@@ -86,20 +86,57 @@ def test_a_day_written_on_a_text_time_column_is_the_period():
     assert (read.period.start, read.period.end) == (date(2026, 7, 31), date(2026, 7, 31))
     sql = compile_plan(KNOWN, spec, today_is=date(2026, 8, 1)).sql
     assert "2026-07-31 00:00:00" not in sql and "2026-07-31 23:59:59" not in sql
-    # A day by its date alone too.
-    assert as_period(KNOWN, listed(created("=", "2026-07-31"))).period is not None
+    # A day by its date alone is left to the plan, which reads each row's day
+    # (test_plan_compile: a text time column's days).
+    dated = listed(created("=", "2026-07-31"))
+    assert as_period(KNOWN, dated) == dated
 
 
-def test_a_time_of_day_or_a_literal_unlike_the_stored_values_is_refused():
+UTC = [
+    "2026-07-31T00:00:10Z",
+    "2026-07-31T00:00:40Z",
+    "2026-07-31T12:00:00Z",
+    "2026-07-31T23:59:00Z",
+    "2026-07-31T23:59:30Z",
+]
+
+
+def _counted(bounds: list[str]) -> list[list[str]]:
+    from test_query_semantics import _ran, loaded
+
+    from core.query.plan import answer_rows
+
+    devices = table(
+        "dw.made",
+        [
+            column("device_id", "string", "identifier"),
+            column("created_at", "string", "time", values=UTC),
+        ],
+        role="dimension",
+    )
+    known = snapshot([devices])
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.made", aggregation="count", label="기기 수")],
+        filters=[Condition(table="dw.made", column="created_at", op="between", value=bounds)],
+    )
+    compiled = compile_plan(known, spec, today_is=date(2026, 8, 1))
+    with loaded(known, {"dw.made": [(str(i), v) for i, v in enumerate(UTC)]}) as db:
+        own, _ = answer_rows(compiled, [list(r) for r in _ran(db, compiled.sql)])
+    return [[str(v) for v in r] for r in own]
+
+
+def test_a_time_of_day_keeps_its_exact_bounds_never_its_whole_day():
+    """Review bc73f5177: 00:00:30 .. 23:59:00 was read as the day (5 rows, not 3)."""
+    assert _counted(["2026-07-31T00:00:30Z", "2026-07-31T23:59:00Z"]) == [["3"]]
+    assert _counted(["2026-07-31 00:00:30", "2026-07-31 23:59:00"]) == [["3"]]
+    # The whole day, exactly: every row of it.
+    assert _counted(["2026-07-31T00:00:00Z", "2026-07-31T23:59:59Z"]) == [["5"]]
     hours = listed(created("between", ["2026-07-31 09:00:00", "2026-07-31 18:00:00"]))
+    assert as_period(KNOWN, hours) == hours  # kept, compared as instants
+    # A time with an offset from UTC: refused, never compared as text.
     with pytest.raises(KeyConditionRefused):
-        as_period(KNOWN, hours)
-    after = listed(created(">=", "2026-07-31 09:00:00"))
-    with pytest.raises(KeyConditionRefused):
-        as_period(KNOWN, after)
-    # Written as the column writes it: compared as it is.
-    same = listed(created(">=", "2026-07-31T09:00:00"))
-    assert as_period(KNOWN, same) == same
+        as_period(KNOWN, listed(created(">=", "2026-07-31T09:00:00+09:00")))
 
 
 def test_nothing_found_by_a_literal_unlike_its_column_is_read_again_and_said():

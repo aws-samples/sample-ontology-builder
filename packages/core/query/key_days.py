@@ -79,8 +79,11 @@ def as_period(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
     return _text_days(snapshot, _lifted(snapshot, spec))
 
 
-# A literal's time of day: after the date, by a space or a T.
-_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}([ T])(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?")
+# A literal's time of day: after the date, by a space or a T; its seconds, their
+# fraction, and its zone (Z, an offset, or none).
+_TIME = re.compile(
+    r"^\d{4}-\d{2}-\d{2}([ T])(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:?\d{2})?$"
+)
 
 
 def _text_time(snapshot: KnowledgeSnapshot, c: Condition) -> ColumnKnowledge | None:
@@ -95,9 +98,11 @@ def _text_time(snapshot: KnowledgeSnapshot, c: Condition) -> ColumnKnowledge | N
 
 
 def _whole_days(c: Condition) -> tuple[date, date] | None:
-    """The days a condition on such a column holds whole: a day, a day's list of one, or
-    days between, written as dates or from the first moment of the first to the last of
-    the last (00:00:00 .. 23:59:59); None otherwise."""
+    """The days a condition on such a column holds whole, exactly: a day, a day's list of
+    one, or days between, written as dates or from the first moment of the first day
+    (00:00, 00:00:00) to the last moment of the last (23:59:59, 23:59:59.999); None
+    otherwise: a time of day is the instant it says, never widened to its day
+    (bc73f5177 review: 00:00:30 .. 23:59:00 read as the day counted 5 rows, not 3)."""
     values = [str(v) for v in (c.value if isinstance(c.value, list) else [c.value])]
     days = _days(c)
     if days is None:
@@ -106,30 +111,38 @@ def _whole_days(c: Condition) -> tuple[date, date] | None:
     if c.op in ("=", "in"):
         return days if times[0] is None else None
     start, end = times
-    starts = start is None or (start.group(2), start.group(3)) == ("00", "00")
-    ends = end is None or (end.group(2), end.group(3)) == ("23", "59")
-    return days if starts and ends else None
+    return days if _first_moment(start) and _last_moment(end) else None
 
 
-def _shape_differs(column: ColumnKnowledge, c: Condition) -> bool:
-    """Whether a literal's time is written apart from the column's stored values (a space
-    where they write T): compared as text, it meets none of them."""
-    stored = {m.group(1) for v in column.values if (m := _TIME.match(str(v)))}
-    said = {
-        m.group(1)
-        for v in (c.value if isinstance(c.value, list) else [c.value])
-        if (m := _TIME.match(str(v)))
-    }
-    return bool(stored and said and not said <= stored)
+def _first_moment(m: re.Match[str] | None) -> bool:
+    if m is None:
+        return True
+    hour, minute, second, fraction = m.group(2), m.group(3), m.group(4), m.group(5)
+    zero = not (fraction or "").strip("0")
+    return (hour, minute) == ("00", "00") and (second or "00") == "00" and zero
+
+
+def _last_moment(m: re.Match[str] | None) -> bool:
+    if m is None:
+        return True
+    hour, minute, second, fraction = m.group(2), m.group(3), m.group(4), m.group(5)
+    return (hour, minute, second) == ("23", "59", "59") and not (fraction or "").strip("9")
+
+
+def _offset(value: object) -> bool:
+    """Whether a literal or a stored value writes its time with an offset from UTC."""
+    m = _TIME.match(str(value))
+    return m is not None and bool(m.group(6)) and m.group(6) != "Z"
 
 
 def _text_days[Q: (QuerySpec, InnerQuery)](snapshot: KnowledgeSnapshot, spec: Q) -> Q:
     """A question of no period whose days a condition writes on a time column held as
     text (U review No 43: createtime between '2026-07-31 00:00:00' and '… 23:59:59' over
     values written 2026-07-31T04:58:44.921Z; as strings, ' ' < 'T', no row): those days
-    are its period on that column, which the plan reads by its dates. One written so
-    that no period can say (a time of day, a list of days), or a literal written apart
-    from the column's values, is refused with what to write, never compared as text."""
+    are its period on that column, which the plan reads by its dates. Only whole days
+    are: a time of day keeps its exact bounds, compared by the plan as an instant
+    (lower_values._text_instants), never widened to its day. A time written with an
+    offset from UTC, or over values that are, is refused with what to write."""
     texts = [
         (c, column)
         for c in spec.filters
@@ -140,8 +153,16 @@ def _text_days[Q: (QuerySpec, InnerQuery)](snapshot: KnowledgeSnapshot, spec: Q)
     if not texts:
         return spec
     fixing = [(c, column) for c, column in texts if _fixing(c)]
-    if len(fixing) == 1 and spec.period is None and (days := _whole_days(fixing[0][0])):
-        c = fixing[0][0]
+    # A day written as a date alone the plan reads by its rows' days already (and an ISO
+    # day's text as the text it is, so a partition prunes): only one written with its
+    # times of day, the whole of each day, is lifted.
+    timed = [
+        (c, column)
+        for c, column in fixing
+        if any(_TIME.match(str(v)) for v in (c.value if isinstance(c.value, list) else [c.value]))
+    ]
+    if len(timed) == 1 and spec.period is None and (days := _whole_days(timed[0][0])):
+        c = timed[0][0]
         start, end = days
         return spec.model_copy(
             update={
@@ -152,17 +173,15 @@ def _text_days[Q: (QuerySpec, InnerQuery)](snapshot: KnowledgeSnapshot, spec: Q)
             }
         )
     for c, column in texts:
-        if _shape_differs(column, c):
+        values = c.value if isinstance(c.value, list) else [c.value]
+        if any(_offset(v) for v in values) or any(_offset(v) for v in column.values):
             raise _refuse_text(
                 c,
-                "값의 시각 표기가 컬럼에 저장된 값(T로 이은 ISO 시각)과 달라 문자열로는 "
-                "맞는 행이 없습니다.",
+                "UTC가 아닌 시차로 적힌 시각은 이 컬럼의 시각과 견줄 수 없습니다. UTC 시각이나 "
+                "하루 단위 period로 적으세요.",
             )
-    if fixing and spec.period is None:
-        raise _refuse_text(
-            fixing[0][0],
-            "날짜 조건이 여럿이거나, 하루(=) 또는 이어진 날들(between)의 하루 전체가 아닙니다.",
-        )
+    # Any other time of day stays as written: the plan compares it as an instant
+    # (lower_values._text_instants), its bounds exact.
     return spec
 
 
