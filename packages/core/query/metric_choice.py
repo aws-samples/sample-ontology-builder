@@ -775,6 +775,19 @@ def threshold_choice(
             chosen = by_id.get(getattr(measure, slot) or "")
             if chosen is None:
                 continue
+            if slot == "metric" and not measure.divide_by:
+                unfolded = _as_count_over(snapshot, chosen, pairs, tables)
+                if unfolded is not None:
+                    # A rate read as its count over its denominator: the count's readings
+                    # and sides are the rate's (2026-10-25 flights v8: "출발 지연 비율", of no
+                    # reading of its own, answered 0.3909 with nothing asked).
+                    measure = measure.model_copy(
+                        update={"metric": unfolded.id, "divide_by": chosen.divide_by}
+                    )
+                    measures = list(spec.measures)
+                    measures[index] = measure
+                    spec = spec.model_copy(update={"measures": measures})
+                    chosen = unfolded
             members = [
                 chosen,
                 *(b if a.id == chosen.id else a for a, b in pairs if chosen.id in (a.id, b.id)),
@@ -880,6 +893,45 @@ def threshold_choice(
                     snapshot, spec, measure, chosen, members[:_ASKED_AT_MOST], tables, at
                 )
     return spec, None
+
+
+def _as_count_over(
+    snapshot: KnowledgeSnapshot,
+    rate: MetricKnowledge,
+    pairs: list[tuple[MetricKnowledge, MetricKnowledge]],
+    tables: dict[str, TableKnowledge],
+) -> MetricKnowledge | None:
+    """The count a threshold rate divides, when the rate has no other reading of its own
+    and a valid metric of its table counts its numerator exactly (aggregation, column,
+    conditions, time column) with readings beside it: the rate is that count over its
+    denominator, and is read so. None otherwise."""
+    from core.knowledge.thresholds import threshold
+
+    table = tables.get(rate.table)
+    if (
+        not rate.divide_by
+        or table is None
+        or threshold(rate, table) is None
+        or any(rate.id in (a.id, b.id) for a, b in pairs)
+    ):
+        return None
+
+    def key(m: MetricKnowledge) -> tuple:
+        return (
+            m.table,
+            m.aggregation,
+            m.target_column,
+            m.time_column,
+            tuple(sorted(f.model_dump_json() for f in m.filters)),
+        )
+
+    paired = {i for a, b in pairs for i in (a.id, b.id)}
+    found = [
+        m
+        for m in snapshot.metrics
+        if m.status == "valid" and not m.divide_by and m.id in paired and key(m) == key(rate)
+    ]
+    return found[0] if len(found) == 1 else None
 
 
 # The options one question back offers at most (grounded_options keeps four).
