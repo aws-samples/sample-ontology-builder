@@ -141,10 +141,12 @@ class DynamoTurnRepository(DynamoTurnReader):
         ).get("Item", {})
         if not slot.get("turn_id") or not slot.get("project_id"):
             return None
-        if int(slot.get("deadline", 0)) < int(datetime.now(UTC).timestamp()):
-            return None
         held = self.get(slot["project_id"], slot["turn_id"])
-        return held if held is not None and held.holds_slot else None
+        if held is None or not held.holds_slot:
+            return None
+        # A cleanup owed is the slot's however late; a run is only until its deadline.
+        late = int(slot.get("deadline", 0)) < int(datetime.now(UTC).timestamp())
+        return None if late and not held.cleanup_pending else held
 
     def save(self, turn: AgentTurn) -> None:
         previous = turn.revision

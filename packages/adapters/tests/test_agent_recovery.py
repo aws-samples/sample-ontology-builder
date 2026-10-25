@@ -274,3 +274,43 @@ def test_a_live_runner_is_never_cleaned_up_by_a_read(kind):
     with pytest.raises(TurnChanged):
         stale = turn.model_copy(update={"lease": "another"})
         agent.save(stale)
+
+
+def test_a_cleanup_cut_off_is_finished_by_an_intake_past_the_turn_s_deadline(kind):
+    """The retried intake comes only after the ended turn's deadline (and DynamoDB's slot
+    margin) passed: its cleanup is finished all the same before the question is taken
+    in, and a running turn past its deadline still holds nothing (review bc73f5177 #6)."""
+    agent = service(kind)
+    base = RealDatetime.now(UTC)
+
+    class Clock(RealDatetime):
+        current = base
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current if tz else cls.current.replace(tzinfo=None)
+
+    with (
+        patch.object(service_module, "datetime", Clock),
+        patch.object(store_module, "datetime", Clock),
+        patch.object(dynamo_module, "datetime", Clock),
+    ):
+        old, child = with_child(agent)
+        Clock.current = old.lease_until + timedelta(seconds=LEASE_GRACE_SECONDS + 1)
+        agent.questions.fail = child
+        with pytest.raises(RuntimeError):
+            request(agent, 2)
+        assert agent.turns.get("p", old.id).cleanup_pending
+        Clock.current = old.deadline + timedelta(seconds=121)
+        assert agent.turns.active("alice").id == old.id
+        new = request(agent, 2)
+        assert new.id != old.id
+        assert not agent.turns.get("p", old.id).cleanup_pending
+        assert agent.questions.get("p", child).cancel_requested
+        assert agent.questions.get("p", old.id).status == "failed"
+        assert agent.turns.active("alice").id == new.id
+        # Past its deadline a turn not ended holds no slot: a new one is taken in.
+        claimed = agent.claim(new)
+        Clock.current = claimed.deadline + timedelta(seconds=121)
+        assert agent.turns.active("alice") is None
+        assert request(agent, 3).id not in {old.id, new.id}

@@ -32,7 +32,9 @@ class TurnRepository(Protocol):
     def requested(self, project_id: str, user: str, request_id: str) -> AgentTurn | None: ...
     def save(self, turn: AgentTurn) -> None: ...
     def active(self, user: str) -> AgentTurn | None:
-        """The turn holding `user`'s one slot: not ended and before its deadline."""
+        """The turn holding `user`'s one slot: not ended and before its deadline, or ended
+        with its cleanup still to finish, however late (its deadline bounds a run, not a
+        cleanup owed: the next intake finishes it, AgentService.settle)."""
         ...
 
     def list(
@@ -133,7 +135,7 @@ class InMemoryTurnRepository:
                 (
                     t.model_copy(deep=True)
                     for t in self._items.values()
-                    if t.user == user and t.holds_slot and t.deadline > now
+                    if t.user == user and (t.cleanup_pending or (t.holds_slot and t.deadline > now))
                 ),
                 None,
             )
