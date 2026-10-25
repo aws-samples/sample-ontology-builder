@@ -101,7 +101,7 @@ UTC = [
 ]
 
 
-def _counted(bounds: list[str]) -> list[list[str]]:
+def _counted(bounds: list[str], op: str = "between", stored: list[str] = UTC) -> list[list[str]]:
     from test_query_semantics import _ran, loaded
 
     from core.query.plan import answer_rows
@@ -110,7 +110,7 @@ def _counted(bounds: list[str]) -> list[list[str]]:
         "dw.made",
         [
             column("device_id", "string", "identifier"),
-            column("created_at", "string", "time", values=UTC),
+            column("created_at", "string", "time", values=stored),
         ],
         role="dimension",
     )
@@ -118,10 +118,10 @@ def _counted(bounds: list[str]) -> list[list[str]]:
     spec = QuerySpec(
         answerable=True,
         measures=[Measure(table="dw.made", aggregation="count", label="기기 수")],
-        filters=[Condition(table="dw.made", column="created_at", op="between", value=bounds)],
+        filters=[Condition(table="dw.made", column="created_at", op=op, value=bounds)],
     )
     compiled = compile_plan(known, spec, today_is=date(2026, 8, 1))
-    with loaded(known, {"dw.made": [(str(i), v) for i, v in enumerate(UTC)]}) as db:
+    with loaded(known, {"dw.made": [(str(i), v) for i, v in enumerate(stored)]}) as db:
         own, _ = answer_rows(compiled, [list(r) for r in _ran(db, compiled.sql)])
     return [[str(v) for v in r] for r in own]
 
@@ -134,9 +134,43 @@ def test_a_time_of_day_keeps_its_exact_bounds_never_its_whole_day():
     assert _counted(["2026-07-31T00:00:00Z", "2026-07-31T23:59:59Z"]) == [["5"]]
     hours = listed(created("between", ["2026-07-31 09:00:00", "2026-07-31 18:00:00"]))
     assert as_period(KNOWN, hours) == hours  # kept, compared as instants
-    # A time with an offset from UTC: refused, never compared as text.
+    # Over values stored with an offset from UTC: refused, never compared as text.
+    zoned = table(
+        "dw.zoned",
+        [column("created_at", "string", "time", values=["2026-07-31T09:00:00+09:00"] * 3)],
+    )
     with pytest.raises(KeyConditionRefused):
-        as_period(KNOWN, listed(created(">=", "2026-07-31T09:00:00+09:00")))
+        as_period(
+            snapshot([zoned]),
+            QuerySpec(
+                answerable=True,
+                filters=[
+                    Condition(
+                        table="dw.zoned", column="created_at", op=">=", value="2026-07-31T09:00:00Z"
+                    )
+                ],
+            ),
+        )
+
+
+def test_a_day_given_with_an_offset_is_that_zone_s_day_and_a_list_keeps_every_instant():
+    """Review 7a258b7f6: a +09:00 day was read as UTC's (2 rows, not 3); an = list of two
+    instants kept its first (1, not 2)."""
+    stored = [
+        "2026-07-30T16:00:00Z",
+        "2026-07-30T20:00:00Z",
+        "2026-07-31T10:00:00Z",
+        "2026-07-31T16:00:00Z",
+    ]
+    seoul = ["2026-07-31T00:00:00+09:00", "2026-07-31T23:59:59+09:00"]
+    assert _counted(seoul, stored=stored) == [["3"]]
+    assert _counted(["2026-07-30T15:00:00Z", "2026-07-31T14:59:59Z"], stored=stored) == [["3"]]
+    # Part of that day (01:00 is 16:00 UTC the day before, the first row's instant).
+    part = ["2026-07-31T01:00:00+09:00", "2026-07-31T23:59:00+09:00"]
+    assert _counted(part, stored=stored) == [["3"]]
+    assert _counted(["2026-07-31T01:00:01+09:00", part[1]], stored=stored) == [["2"]]
+    for op in ("=", "in"):
+        assert _counted([UTC[1], UTC[2]], op=op) == [["2"]], op
 
 
 def test_nothing_found_by_a_literal_unlike_its_column_is_read_again_and_said():

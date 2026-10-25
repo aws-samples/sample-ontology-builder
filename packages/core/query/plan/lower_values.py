@@ -5,7 +5,7 @@ the rows of a period, a time bucket, and a predicate as §2.3 reads it: the comp
 """
 
 import re
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from sqlglot import exp
 
@@ -202,10 +202,25 @@ def _text_days(p: BoundPredicate, ref: exp.Expr) -> exp.Expr | None:
     return ops[p.op](this=this, expression=literals[0])
 
 
-# An ISO time a condition writes: its day, its time of day to the second or below, UTC
-# (Z) or no zone.
-_INSTANT = re.compile(r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)Z?")
-_INSTANT_OPS = ("between", "=", "<", "<=", ">", ">=")
+# An ISO time a condition writes: its day, its time of day to the second or below, and
+# its zone (Z, an offset from UTC, or none: UTC's, as the stored text's).
+_INSTANT = re.compile(
+    r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}:?\d{2})?"
+)
+_INSTANT_OPS = ("between", "=", "in", "<", "<=", ">", ">=")
+
+
+def _utc(m: re.Match[str]) -> str:
+    """An ISO time literal as the UTC instant the stored text writes (no zone): one given
+    with an offset moved to UTC (2026-07-31T00:00:00+09:00 is 2026-07-30 15:00:00)."""
+    written = f"{m.group(1)}T{m.group(2)}"
+    zone = m.group(3)
+    if not zone or zone == "Z":
+        return written.replace("T", " ")
+    if ":" not in zone:
+        zone = f"{zone[:3]}:{zone[3:]}"
+    moment = datetime.fromisoformat(written + zone).astimezone(UTC)
+    return moment.strftime("%Y-%m-%d %H:%M:%S.%f")[:23]
 
 
 def _text_instants(p: BoundPredicate, ref: exp.Expr) -> exp.Expr | None:
@@ -213,18 +228,20 @@ def _text_instants(p: BoundPredicate, ref: exp.Expr) -> exp.Expr | None:
     instants, both sides read as TIMESTAMPs (iso_instant), never as text: '2026-07-31
     00:00:30' against 2026-07-31T00:00:10Z as strings compares ' ' with 'T', and a bound
     is kept to its second (bc73f5177 review: a range read as its whole day counted 5, not
-    3). None: not such a condition."""
+    3). A literal with an offset is its UTC instant (7a258b7f6 review: a +09:00 day read
+    as UTC's counted 2, not 3); every value of a list is one of its instants (= or in).
+    None: not such a condition."""
     if p.column.form != "iso_time" or p.op not in _INSTANT_OPS or not p.values:
         return None
     found = [_INSTANT.fullmatch(v) for v in p.values]
     if not all(found):
         return None
-    literals = [
-        cast(string(f"{m.group(1)} {m.group(2)}"), "TIMESTAMP(3)") for m in found if m is not None
-    ]
+    literals = [cast(string(_utc(m)), "TIMESTAMP(3)") for m in found if m is not None]
     this = iso_instant(ref)
     if p.op == "between":
         return exp.Between(this=this, low=literals[0], high=literals[1])
+    if p.op == "in" or (p.op == "=" and len(literals) > 1):
+        return exp.In(this=this, expressions=literals)
     ops = {"=": exp.EQ, ">": exp.GT, ">=": exp.GTE, "<": exp.LT, "<=": exp.LTE}
     return ops[p.op](this=this, expression=literals[0])
 
