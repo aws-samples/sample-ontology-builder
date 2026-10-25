@@ -187,3 +187,50 @@ def test_a_shared_name_is_read_with_the_rows_the_answer_kept():
     assert [n.code for n in shared_name_notes(MUSIC, _named("Music"), run)] == [
         "filter.shared_name"
     ]
+
+
+def test_a_conversion_between_other_units_than_the_sql_s_is_kept():
+    """4b350ef47 review 2: "환율 정보가 없어 달러를 원화로 환산하지 않았습니다" beside a SQL
+    turning cents into dollars by / 100 was dropped, its "달러" read as the SQL's unit."""
+    cents = "SELECT SUM(cents) / CAST(100 AS DOUBLE) AS usd FROM shop.invoice"
+    for kept in (
+        "환율 정보가 없어 달러를 원화로 환산하지 않았습니다.",
+        "Dollars were not converted to KRW.",
+        "ドルを円に換算していません。",
+    ):
+        assert held_to_sql(kept, cents) == kept, kept
+    assert held_to_sql("센트를 달러로 환산하지 않았습니다.", cents) == ""
+
+
+SCORED = table(
+    "music.playlist",
+    [column("playlist_id", "bigint", "identifier"), column("name", "string", "attribute"),
+     column("score", "bigint", "measure")],
+    role="dimension",
+    grain_columns=["playlist_id"],
+)  # fmt: skip
+
+
+def test_a_numeric_condition_is_read_as_a_number():
+    """4b350ef47 review 3: `score >= 10` was read as text in the name probe ('2' >= '10'),
+    so a playlist the answer left out was said to be counted."""
+    known = snapshot([SCORED, ENTRY], joins=[join("music.playlist_track", "music.playlist",
+                                                  ("playlist_id", "playlist_id"))])  # fmt: skip
+    asked: list[str] = []
+
+    def run(table_id, sql):
+        asked.append(sql)
+        return QueryResult(columns=["key"], rows=[["8"]], scanned_bytes=0)
+
+    scored = _named("Music").model_copy(
+        update={"filters": [*_named("Music").filters,
+                            Condition(table="music.playlist", column="score", op=">=",
+                                      value="10")]}
+    )  # fmt: skip
+    assert shared_name_notes(known, scored, run) == []
+    assert '"score" >= 10' in asked[-1] and "'10'" not in asked[-1]
+    # A value not of the column's type says nothing (no probe).
+    odd = scored.model_copy(update={"filters": [*_named("Music").filters, Condition(
+        table="music.playlist", column="score", op=">=", value="ten")]})  # fmt: skip
+    asked.clear()
+    assert shared_name_notes(known, odd, run) == [] and asked == []

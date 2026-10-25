@@ -154,10 +154,13 @@ def _names_scale(sentence: str, factors: set[str]) -> bool:
     said = {_digits(n) for n in _NUMBER.findall(sentence)}
     if said & factors:
         return True
+    # A unit no factor of the SQL converts (원화, 환율 beside the cents' / 100: "달러를
+    # 원화로 환산하지 않았습니다", 4b350ef47 review 2) makes it another conversion's: kept.
+    if _OTHER_UNITS.search(sentence):
+        return False
     if any(f in _UNITS and _UNITS[f].search(sentence) for f in factors):
         return True
-    named = _OTHER_UNITS.search(sentence) or any(u.search(sentence) for u in _UNITS.values())
-    return not named
+    return not any(u.search(sentence) for u in _UNITS.values())
 
 
 def _self_joins(sql: str) -> bool:

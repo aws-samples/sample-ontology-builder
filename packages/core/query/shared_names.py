@@ -6,6 +6,8 @@ said, so the reader knows the name was not one thing.
 from collections.abc import Callable
 from typing import Any
 
+from sqlglot import exp
+
 from core.knowledge.labels import labelled, table_label
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.query.notes import Note, note
@@ -53,27 +55,51 @@ def _candidates(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Condition]
     return found
 
 
-def _sql_value(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
+_NUMERIC = ("tinyint", "smallint", "int", "integer", "bigint", "float", "real", "double", "decimal")
 
 
-def _rendered(c: Condition) -> str | None:
-    """A condition as the probe's SQL holds it (the column read as text, as the probe's
-    name); None for one it does not say (a code set, a reading of a sticky value)."""
+def _rendered(table: TableKnowledge, c: Condition) -> str | None:
+    """A condition as the probe's SQL holds it, its values literals of the column's type
+    as the plan writes them (plan.lower_values.typed: `score >= 10` a number, never the
+    text '10', 4b350ef47 review 3); None for one it does not say (a code set, a reading
+    of a sticky value, a value not of the column's type, a column the table lacks)."""
+    from core.query.plan.lower_values import typed
+
     if c.code_set or c.reading:
         return None
-    column = f'CAST("{c.column}" AS VARCHAR)'
+    found = next((col for col in table.columns if col.name == c.column), None)
+    if found is None:
+        return None
+    column = exp.column(c.column, quoted=True)
     values = c.value if isinstance(c.value, list) else [c.value]
-    if c.op in ("=", "!=", ">", ">=", "<", "<=", "like", "not like") and len(values) == 1:
-        op = {"like": "LIKE", "not like": "NOT LIKE"}.get(c.op, c.op)
-        return f"{column} {op} {_sql_value(values[0])}"
-    if c.op in ("in", "not in") and values:
-        return f"{column} {c.op.upper()} ({', '.join(_sql_value(v) for v in values)})"
-    if c.op == "between" and len(values) == 2:
-        return f"{column} BETWEEN {_sql_value(values[0])} AND {_sql_value(values[1])}"
-    if c.op in ("is null", "is not null"):
-        return f'"{c.column}" {c.op.upper()}'
-    return None
+    numeric = found.type.lower().startswith(_NUMERIC)
+    try:
+        for v in values if numeric else ():
+            float(v)  # a value not a number says nothing
+        literals = [typed(found.type, v) for v in values]
+    except TypeError, ValueError:
+        return None
+    ops: dict[str, type[exp.Expression]] = {
+        "=": exp.EQ, "!=": exp.NEQ, ">": exp.GT, ">=": exp.GTE, "<": exp.LT, "<=": exp.LTE,
+        "like": exp.Like,
+    }  # fmt: skip
+    condition: exp.Expression
+    if c.op in ops and len(literals) == 1:
+        condition = ops[c.op](this=column, expression=literals[0])
+    elif c.op == "not like" and len(literals) == 1:
+        condition = exp.Not(this=exp.Like(this=column, expression=literals[0]))
+    elif c.op in ("in", "not in") and literals:
+        condition = exp.In(this=column, expressions=literals)
+        condition = exp.Not(this=condition) if c.op == "not in" else condition
+    elif c.op == "between" and len(literals) == 2:
+        condition = exp.Between(this=column, low=literals[0], high=literals[1])
+    elif c.op == "is null":
+        condition = exp.Is(this=column, expression=exp.Null())
+    elif c.op == "is not null":
+        condition = exp.Not(this=exp.Is(this=column, expression=exp.Null()))
+    else:
+        return None
+    return condition.sql(dialect="trino")
 
 
 def shared_name_notes(
@@ -97,7 +123,7 @@ def shared_name_notes(
         # alone; a measure's own condition on it, or one not said, says nothing.
         if any(f.table == c.table for m in spec.measures for f in m.filters):
             continue
-        held = [_rendered(f) for f in spec.filters if f.table == c.table]
+        held = [_rendered(table, f) for f in spec.filters if f.table == c.table]
         if any(h is None for h in held):
             continue
         sql = (
