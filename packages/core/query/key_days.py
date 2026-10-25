@@ -129,6 +129,10 @@ def _last_moment(m: re.Match[str] | None) -> bool:
     return (hour, minute, second) == ("23", "59", "59") and not (fraction or "").strip("9")
 
 
+def _values(c: Condition) -> list[str]:
+    return [str(v) for v in (c.value if isinstance(c.value, list) else [c.value])]
+
+
 def _offset(value: object) -> bool:
     """Whether a literal or a stored value writes its time with an offset from UTC."""
     m = _TIME.match(str(value))
@@ -140,9 +144,10 @@ def _text_days[Q: (QuerySpec, InnerQuery)](snapshot: KnowledgeSnapshot, spec: Q)
     text (U review No 43: createtime between '2026-07-31 00:00:00' and '… 23:59:59' over
     values written 2026-07-31T04:58:44.921Z; as strings, ' ' < 'T', no row): those days
     are its period on that column, which the plan reads by its dates. Only whole days
-    are: a time of day keeps its exact bounds, compared by the plan as an instant
-    (lower_values._text_instants), never widened to its day. A time written with an
-    offset from UTC, or over values that are, is refused with what to write."""
+    are, written in UTC: a time of day keeps its exact bounds and a day given with an
+    offset is that zone's, both compared by the plan as instants moved to UTC
+    (lower_values._text_instants), never widened nor its zone dropped. A condition over
+    values stored with an offset is refused with what to write."""
     texts = [
         (c, column)
         for c in spec.filters
@@ -161,7 +166,14 @@ def _text_days[Q: (QuerySpec, InnerQuery)](snapshot: KnowledgeSnapshot, spec: Q)
         for c, column in fixing
         if any(_TIME.match(str(v)) for v in (c.value if isinstance(c.value, list) else [c.value]))
     ]
-    if len(timed) == 1 and spec.period is None and (days := _whole_days(timed[0][0])):
+    # A day given with an offset from UTC is that zone's day, not UTC's: left to the
+    # plan, which compares its instants moved to UTC (7a258b7f6 review).
+    if (
+        len(timed) == 1
+        and spec.period is None
+        and not any(_offset(v) for v in _values(timed[0][0]))
+        and (days := _whole_days(timed[0][0]))
+    ):
         c = timed[0][0]
         start, end = days
         return spec.model_copy(
@@ -173,12 +185,11 @@ def _text_days[Q: (QuerySpec, InnerQuery)](snapshot: KnowledgeSnapshot, spec: Q)
             }
         )
     for c, column in texts:
-        values = c.value if isinstance(c.value, list) else [c.value]
-        if any(_offset(v) for v in values) or any(_offset(v) for v in column.values):
+        if any(_offset(v) for v in column.values):
             raise _refuse_text(
                 c,
-                "UTC가 아닌 시차로 적힌 시각은 이 컬럼의 시각과 견줄 수 없습니다. UTC 시각이나 "
-                "하루 단위 period로 적으세요.",
+                "이 컬럼의 시각은 UTC가 아닌 시차로 저장되어 시각끼리 견줄 수 없습니다. 하루 "
+                "단위 period로 적으세요.",
             )
     # Any other time of day stays as written: the plan compares it as an instant
     # (lower_values._text_instants), its bounds exact.
