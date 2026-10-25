@@ -111,6 +111,10 @@ class LinkResult:
     scanned: dict[str, int] = field(default_factory=dict)
 
 
+def _said(rel: Relationship) -> tuple[str, str, tuple[tuple[str, str], ...]]:
+    return (rel.child_table, rel.parent_table, tuple((p.child, p.parent) for p in rel.pairs))
+
+
 def discover(
     profiles: list[TableProfile],
     filters: dict[str, str],
@@ -131,6 +135,12 @@ def discover(
     struct flattened into columns of its own proposes the tables holding its leaves
     (struct_candidates): candidates beside the values', not directed."""
     flattened = flattened_candidates(profiles)
+    # What the source's material says (comments, declared keys, its structure), marked so
+    # on what is measured of it: never taken for a coincidence later (assemble.beside_keys).
+    said = {
+        (r.child_table, r.parent_table, tuple((p.child, p.parent) for p in r.pairs))
+        for r in provided
+    }
     provided = [*provided, *flattened, *struct_candidates(profiles)]
     directed = [*directed, *flattened]
     scanned: dict[str, int] = defaultdict(int)
@@ -253,6 +263,13 @@ def discover(
             for rel in relationships
         ):
             relationships.append(supplied.model_copy(deep=True))
+    for rel in relationships:
+        if (
+            rel.child_table,
+            rel.parent_table,
+            tuple((p.child, p.parent) for p in rel.pairs),
+        ) in said:
+            rel.declared = True
     measured = len(relationships)
     regrouped: list[Relationship] = []
     again: list[Relationship] = []

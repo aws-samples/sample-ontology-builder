@@ -313,7 +313,9 @@ def beside_keys(
     attribute, a dimension, a time), between a child and a parent a join onto the
     parent's identifier already ties, left unconfirmed: the copies of an address or a
     name meet by coincidence beside the reference (2026-10-25: an invoice's billing postal
-    code joined the customer's postal code beside its customer_id)."""
+    code joined the customer's postal code beside its customer_id). Never one the source
+    declares (a foreign-key comment, a declared key: Relationship.declared): a reference
+    someone wrote, an approver's email to an account's contact email, is a reference."""
     roles = {
         (table, c.column): c.role
         for table, result in interpretations.items()
@@ -335,6 +337,7 @@ def beside_keys(
         parent = roles.get((rel.parent_table, rel.pairs[0].parent)) if rel.pairs else None
         if (
             plain(rel)
+            and not rel.declared
             and (rel.child_table, rel.parent_table) in keyed
             and child is not None
             and parent is not None

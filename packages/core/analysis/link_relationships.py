@@ -107,6 +107,10 @@ class Relationship(BaseModel):
     turned_away: bool = False
     # Why a pair holding the same values is not a join, when a measurement said so.
     why: str = ""
+    # Proposed by the source's own material (a catalog's foreign-key comment, a declared
+    # key, the source's structure): a reference someone wrote, not one the values
+    # suggest. Additive: a reader before it reads none declared.
+    declared: bool = False
 
 
 Candidate = tuple[Column, Column, Evidence]
