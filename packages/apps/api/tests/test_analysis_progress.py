@@ -9,6 +9,7 @@ from moto import mock_aws
 
 from adapters.persistence.analysis_store import DynamoAnalysisRepository
 from application.analysis.analysis_store import AnalysisRun, InMemoryAnalysisRepository
+from application.artifacts import InMemoryArtifactStore
 
 TABLE = "knoria-test"
 
@@ -31,7 +32,7 @@ def runs(request, monkeypatch):
                 {"AttributeName": "SK", "KeyType": "RANGE"},
             ],
         )
-        yield DynamoAnalysisRepository(TABLE)
+        yield DynamoAnalysisRepository(TABLE, InMemoryArtifactStore())
 
 
 def test_a_table_done_twice_is_counted_once(runs):

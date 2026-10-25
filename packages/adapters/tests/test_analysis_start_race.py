@@ -93,6 +93,7 @@ def dynamo_runs(monkeypatch):
     from moto import mock_aws
 
     from adapters.persistence.analysis_store import DynamoAnalysisRepository
+    from application.artifacts import InMemoryArtifactStore
 
     monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
     with mock_aws():
@@ -105,7 +106,7 @@ def dynamo_runs(monkeypatch):
                 {"AttributeName": "SK", "KeyType": "RANGE"},
             ],
         )
-        yield DynamoAnalysisRepository("t")
+        yield DynamoAnalysisRepository("t", InMemoryArtifactStore())
 
 
 def test_in_the_table_a_source_held_for_a_run_is_held_for_no_other_until_it_ends(

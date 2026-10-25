@@ -212,7 +212,7 @@ def create_app(
             artifacts=app.state.artifacts,
             manifest_writes=settings.source_manifest_writes,
         )
-        app.state.analyses = DynamoAnalysisRepository(settings.table_name)
+        app.state.analyses = DynamoAnalysisRepository(settings.table_name, app.state.artifacts)
         app.state.csv_uploads = DynamoUploadRepository(settings.table_name)
         app.state.knowledge = DynamoKnowledgeRepository(settings.table_name)
         app.state.questions = DynamoQuestionRepository(settings.table_name, app.state.artifacts)

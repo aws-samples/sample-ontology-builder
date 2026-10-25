@@ -35,6 +35,10 @@ ROOT = Path(__file__).resolve().parents[1]
 PROJECT = "project-rollback"
 SOURCE = "source-rollback"
 RUN = "run-rollback"
+# A run whose record is over a DynamoDB item (2026-10-26): kept whole in S3, the item its
+# counts and status.
+LARGE_RUN = "run-rollback-large"
+LARGE_PAIRS = 1_500
 QUESTION = "q-20260920-000001"
 # A question too large for one DynamoDB item: its body kept in S3.
 LARGE_QUESTION = "q-20260920-000002"
@@ -1228,7 +1232,26 @@ def _write() -> dict[str, Any]:
         skipped_edits=["지표 game.payments.gone: 없는 지표"],
         candidate=True,
     )
-    DynamoAnalysisRepository(TABLE).put(run)
+    analyses = DynamoAnalysisRepository(TABLE, artifacts)
+    analyses.put(run)
+    from core.knowledge.definitions import PairRead
+
+    analyses.put(
+        run.model_copy(
+            update={
+                "id": LARGE_RUN,
+                "definition_pairs": [
+                    PairRead(
+                        metrics=(f"game.payments.m{i}", f"game.users.m{i}"),
+                        bound_bytes=10**9,
+                        outcome="pair.unmeasurable",
+                        reason="pair.no_shared_day " + "x" * 200,
+                    )
+                    for i in range(LARGE_PAIRS)
+                ],
+            }
+        )
+    )
     save_profile(
         artifacts,
         run,
@@ -1424,6 +1447,7 @@ def _write() -> dict[str, Any]:
         "identifiers": identifiers,
         "first_scoped": _first_scoped_fixture(),
         "source_checks": source_checks,
+        "large_run": True,
         "context_revision": context_revision,
         "codes": sorted(KO),
         "notes": [n.text for n in notes],
@@ -2616,6 +2640,17 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         takes = inspect.signature(DynamoQuestionRepository).parameters
         return DynamoQuestionRepository(TABLE, *([artifacts] if "bodies" in takes else []))
 
+    def analyses() -> DynamoAnalysisRepository:
+        # A release before run records moved to S3 reads the item alone.
+        takes = inspect.signature(DynamoAnalysisRepository).parameters
+        return DynamoAnalysisRepository(TABLE, *([artifacts] if "bodies" in takes else []))
+
+    def large_run() -> str:
+        got = analyses().get(PROJECT, LARGE_RUN)
+        assert got is not None and got.status == "succeeded"
+        assert got.knowledge_version is not None
+        return f"status and version read, {len(got.definition_pairs)} pairs"
+
     def question() -> str:
         repo = questions()
         got = repo.get(PROJECT, QUESTION)
@@ -3043,23 +3078,23 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         )
 
     def catalog() -> str:
-        run = DynamoAnalysisRepository(TABLE).get(PROJECT, RUN)
+        run = analyses().get(PROJECT, RUN)
         assert run is not None
         return f"{len(load_catalog(artifacts, run.catalog_key).tables)} tables"
 
     def analysis_run() -> str:
-        run = DynamoAnalysisRepository(TABLE).get(PROJECT, RUN)
+        run = analyses().get(PROJECT, RUN)
         assert run is not None
         return _lost(_stored(f"ANALYSIS#{RUN}", "run"), run).removeprefix("; ")
 
     def table_profile() -> str:
-        run = DynamoAnalysisRepository(TABLE).get(PROJECT, RUN)
+        run = analyses().get(PROJECT, RUN)
         assert run is not None
         TableProfile.model_validate_json(artifacts.get_json(profile_key(run, "game", "payments")))
         return ""
 
     def relationships() -> str:
-        run = DynamoAnalysisRepository(TABLE).get(PROJECT, RUN)
+        run = analyses().get(PROJECT, RUN)
         assert run is not None
         linked = json.loads(artifacts.get_json(relationships_key(run)))
         found = [Relationship.model_validate(r) for r in linked["relationships"]]
@@ -3077,7 +3112,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         return f"{len(read)} steps"
 
     def interpretation() -> str:
-        run = DynamoAnalysisRepository(TABLE).get(PROJECT, RUN)
+        run = analyses().get(PROJECT, RUN)
         assert run is not None
         key = interpretation_key(run, "game", "payments")
         InterpretationResult.model_validate_json(artifacts.get_json(key))
@@ -3306,6 +3341,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ("source context", source_context),
         ("catalog", catalog),
         ("analysis run", analysis_run),
+        *([("analysis run over an item", large_run)] if written.get("large_run") else []),
         ("table profile", table_profile),
         ("relationships", relationships),
         ("interpretation", interpretation),

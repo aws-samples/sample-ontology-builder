@@ -487,8 +487,13 @@ def test_a_question_written_since_it_was_read_is_refused_the_older_read(kind):
 def test_an_overdue_run_is_kept_failed_only_while_it_is_as_it_was_read(kind):
     from adapters.persistence.analysis_store import DynamoAnalysisRepository
     from application.analysis.analysis_store import AnalysisRun, InMemoryAnalysisRepository
+    from application.artifacts import InMemoryArtifactStore
 
-    runs = store(kind, InMemoryAnalysisRepository, DynamoAnalysisRepository)
+    runs = store(
+        kind,
+        InMemoryAnalysisRepository,
+        lambda table: DynamoAnalysisRepository(table, InMemoryArtifactStore()),
+    )
     running = AnalysisRun(
         id="run-1",
         project_id="p",

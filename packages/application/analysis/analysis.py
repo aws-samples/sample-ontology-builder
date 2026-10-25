@@ -27,6 +27,7 @@ from application.analysis.analysis_store import (
     profile_key,
     relationships_key,
     save_profile,
+    without_per_source,
 )
 from application.analysis.deadlines import START_FAILED
 from application.analysis.progress import ProgressRepository, Reporter
@@ -1044,7 +1045,7 @@ class Pipeline:
         # The version is written: the run says so before anything else is done, so a
         # round that stops after it (or a worker that dies) loses no published version.
         recording = time.monotonic()
-        self.runs.put(
+        self._record_published(
             self._run(event).model_copy(
                 update={
                     "knowledge_version": version.version,
@@ -1229,10 +1230,49 @@ class Pipeline:
         self.runs.put(done)
         return {"status": done.status}
 
+    def _record_published(self, run: AnalysisRun) -> None:
+        """The run's record of the version it published. What it measured is said beside
+        it, never in its way: a record that cannot be written whole (its store refused
+        it) is written with its counts, status and version alone, and one that cannot be
+        written at all leaves the version published (finalize says it, and `fail` reads
+        the version made by this run)."""
+        try:
+            self.runs.put(run)
+            return
+        except Exception:
+            log.exception("publish.run_record_failed run=%s", run.id)
+        try:
+            self.runs.put(without_per_source(run))
+        except Exception:
+            log.exception("publish.run_record_summary_failed run=%s", run.id)
+
+    def _published_version(self, run: AnalysisRun) -> int | None:
+        if run.knowledge_version is not None:
+            return run.knowledge_version
+        made = [v.version for v in self.knowledge.list(run.project_id) if v.origin == run.id]
+        return max(made) if made else None
+
     def fail(self, event: dict[str, Any]) -> dict[str, Any]:
         run = self._run(event)
         error = event.get("error") or {}
         message = _failure_message(error)
+        version = self._published_version(run)
+        if version is not None:
+            # Its knowledge was published: the analysis did what it is for. What failed
+            # after (a step's record, a later step) is said, the run not made failed.
+            log.warning("analysis.failed_after_publish run=%s %s", run.id, message)
+            self.runs.put(
+                run.model_copy(
+                    update={
+                        "status": "succeeded",
+                        "stage": "done",
+                        "knowledge_version": version,
+                        "error": message,
+                        "finished_at": datetime.now(UTC),
+                    }
+                )
+            )
+            return {"status": "succeeded"}
         self.runs.put(
             run.model_copy(
                 update={"status": "failed", "error": message, "finished_at": datetime.now(UTC)}

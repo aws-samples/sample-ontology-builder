@@ -1,6 +1,7 @@
 """Analysis runs: one record per run, with the scan budget spent atomically on the record."""
 
 import builtins
+import hashlib
 import json
 import threading
 from datetime import UTC, datetime, timedelta
@@ -108,6 +109,35 @@ class AnalysisRun(BaseModel):
     started_at: datetime
     finished_at: datetime | None = None
     error: str = ""
+
+
+# What of a run grows with its source (its tables, the queries its measurements ran):
+# the lists a record too large for its store's item keeps elsewhere, its counts and
+# status kept on the item (DynamoAnalysisRepository).
+PER_SOURCE_FIELDS = (
+    "tables",
+    "semantics",
+    "scopes",
+    "row_identities",
+    "definition_pairs",
+    "label_collisions",
+    "label_notes",
+    "skipped_edits",
+    "failed_tables",
+    "partial_tables",
+)
+
+
+def without_per_source(run: AnalysisRun) -> AnalysisRun:
+    """`run` with its counts, status and version but none of PER_SOURCE_FIELDS."""
+    return run.model_copy(update={name: type(getattr(run, name))() for name in PER_SOURCE_FIELDS})
+
+
+def record_key(run: AnalysisRun, body: str) -> str:
+    """Where a run's whole record is kept beside its item, named by its content: two
+    writes of one run never point at each other's object."""
+    digest = hashlib.sha256(body.encode()).hexdigest()[:16]
+    return f"{run_prefix(run)}/records/{digest}.json"
 
 
 class AnalysisRepository(Protocol):

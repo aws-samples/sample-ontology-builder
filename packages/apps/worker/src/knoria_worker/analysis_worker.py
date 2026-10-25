@@ -167,7 +167,9 @@ def _text_preparer() -> TextPreparer:
 def _analysis() -> Pipeline:
     settings = get_settings()
     return Pipeline(
-        runs=DynamoAnalysisRepository(settings.table_name),
+        runs=DynamoAnalysisRepository(
+            settings.table_name, S3ArtifactStore(settings.artifact_bucket)
+        ),
         sources=DynamoSourceRepository(settings.table_name),
         artifacts=S3ArtifactStore(settings.artifact_bucket),
         profile_fn=profile_source_table,
@@ -234,7 +236,9 @@ def _csv_import() -> CsvImportPipeline:
             ),
         ),
         artifacts=S3ArtifactStore(settings.artifact_bucket),
-        runs=DynamoAnalysisRepository(settings.table_name),
+        runs=DynamoAnalysisRepository(
+            settings.table_name, S3ArtifactStore(settings.artifact_bucket)
+        ),
         default_budget_bytes=settings.analysis_budget_bytes,
         context_ready=lambda source: _context().capture_ready(source),
         context_pin=lambda run: _context().pin(run),
@@ -449,7 +453,9 @@ def _context_apply(event: dict[str, Any]) -> dict[str, Any]:
     if draft.attempt != event["attempt"]:
         return {"done": True, "analysis": None}
     return ContextJobs(
-        service, DynamoAnalysisRepository(settings.table_name), settings.analysis_budget_bytes
+        service,
+        DynamoAnalysisRepository(settings.table_name, S3ArtifactStore(settings.artifact_bucket)),
+        settings.analysis_budget_bytes,
     ).apply(event["project_id"], event["draft_id"], event["revision"])
 
 
