@@ -1,0 +1,150 @@
+"""Over a re-analysis of unchanged tables, what a table is stays what it was (its label,
+the concept its rows are), references into one population of a concept stay aligned,
+and a candidate that unsettles them is flagged. Synthetic tables only."""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_query_semantics import column, join, snapshot, table
+
+from core.knowledge.concepts import derive_concepts
+from core.knowledge.merge import replace_source
+from core.knowledge.model import Concept
+from core.knowledge.stability import concept_regressions
+
+DEVICES, HEALTH, LOGS = "d.devices", "d.health", "d.logs"
+
+
+def devices(**extra):
+    return table(
+        DEVICES,
+        [column("id", "string", "identifier"), column("model", "string", "dimension")],
+        role="dimension",
+        label="단말",
+        key_columns=["id"],
+        key_verified=True,
+        rows=100,
+        **extra,
+    )
+
+
+def health(label="헬스 스냅샷", **extra):
+    return table(
+        HEALTH,
+        [
+            column("id", "string", "identifier"),
+            column("deviceid", "string", "identifier"),
+            column("score", "bigint", "measure"),
+        ],
+        role="snapshot",
+        label=label,
+        key_columns=["id"],
+        key_verified=True,
+        unique_sets=[["deviceid"]],
+        rows=100,
+        **extra,
+    )
+
+
+def logs():
+    return table(
+        LOGS,
+        [column("log_id", "string", "identifier"), column("deviceid", "string", "identifier")],
+        key_columns=["log_id"],
+        key_verified=True,
+        rows=1000,
+    )
+
+
+def joined(**fields):
+    found = join(LOGS, DEVICES, ("deviceid", "id"))
+    return found.model_copy(update={"coverage": 0.99, "parent_unique": True, **fields})
+
+
+def knowledge(concepts, *, label="헬스 스냅샷", joins_=None, extra_columns=False):
+    tables = [devices(), health(label=label), logs()]
+    if extra_columns:
+        tables[1] = tables[1].model_copy(
+            update={"columns": [*tables[1].columns, column("battery", "bigint", "measure")]}
+        )
+    known = snapshot(
+        tables,
+        joins_ if joins_ is not None else [joined()],
+        schema_version=3,
+        identifier_format="scoped-v1",
+        identifier_manifest="reviewed-manifest",
+    )
+    return derive_concepts(
+        known.model_copy(update={"concepts": concepts, "analysis_runs": ["run"]})
+    )
+
+
+PUBLISHED = [
+    Concept(
+        name="device",
+        label="단말",
+        identifiers=[f"{DEVICES}.id", f"{HEALTH}.deviceid", f"{LOGS}.deviceid"],
+    ),
+    Concept(name="health_score", label="헬스", identifiers=[f"{HEALTH}.id"]),
+]
+# The next analysis drops the snapshot's own concept: its unique device id then reads it
+# as a device identity.
+CHURNED = [
+    Concept(
+        name="device",
+        label="단말",
+        identifiers=[f"{DEVICES}.id", f"{HEALTH}.deviceid", f"{LOGS}.deviceid"],
+    ),
+]
+
+
+def identities(snap):
+    return {(c.name, b.table): b.columns for c in snap.concepts for b in c.bindings if b.identity}
+
+
+def test_an_unchanged_table_keeps_its_label_and_its_own_concept():
+    active = knowledge(PUBLISHED)
+    fresh = knowledge(CHURNED, label="단말 헬스 점수 스냅샷")
+    merged = derive_concepts(replace_source(active, fresh, "s"))
+    assert identities(merged)[("health_score", HEALTH)] == ["id"]
+    assert ("device", HEALTH) not in identities(merged)
+    assert [t.label for t in merged.tables if t.id == HEALTH] == ["헬스 스냅샷"]
+    assert concept_regressions(active, merged) == []
+
+
+def test_a_changed_table_is_read_again():
+    active = knowledge(PUBLISHED)
+    fresh = knowledge(CHURNED, label="단말 헬스 점수 스냅샷", extra_columns=True)
+    merged = derive_concepts(replace_source(active, fresh, "s"))
+    assert [t.label for t in merged.tables if t.id == HEALTH] == ["단말 헬스 점수 스냅샷"]
+    assert ("device", HEALTH) in identities(merged)
+
+
+def test_references_into_one_population_of_identities_stay_aligned():
+    # The churned reading: two device identity tables, joined one to one on their keys.
+    one_to_one = join(HEALTH, DEVICES, ("deviceid", "id")).model_copy(
+        update={"cardinality": "1:1", "coverage": 1.0, "parent_unique": True}
+    )
+    to_health = join(LOGS, HEALTH, ("deviceid", "deviceid")).model_copy(
+        update={"id": "logs->health", "coverage": 0.99, "parent_unique": True}
+    )
+    churned = knowledge(CHURNED, joins_=[joined(), to_health, one_to_one])
+    [device] = [c for c in churned.concepts if c.name == "device"]
+    [ref] = [b for b in device.bindings if b.table == LOGS]
+    assert ref.aligned and ref.join == joined().id  # the identity most references reach
+    # Not one population (no 1:1 join between them): left for review, as before.
+    apart = knowledge(CHURNED, joins_=[joined(), to_health])
+    [device] = [c for c in apart.concepts if c.name == "device"]
+    assert not next(b for b in device.bindings if b.table == LOGS).aligned
+
+
+def test_a_candidate_that_unsettles_unchanged_tables_is_flagged():
+    active = knowledge(PUBLISHED)
+    to_health = join(LOGS, HEALTH, ("deviceid", "deviceid")).model_copy(
+        update={"id": "logs->health", "coverage": 0.99, "parent_unique": True}
+    )
+    candidate = knowledge(CHURNED, joins_=[joined(), to_health])
+    said = concept_regressions(active, candidate)
+    assert "identity device d.health(deviceid)" in said
+    assert "unaligned device d.logs(deviceid)" in said

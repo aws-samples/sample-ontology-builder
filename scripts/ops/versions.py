@@ -111,12 +111,15 @@ def carried_edits(args: argparse.Namespace) -> None:
 
 
 def lost_in_candidate(project_id: str, active: int, candidate: int, settings: Any) -> int:
-    """Read only: the person edits of version `active` that `candidate` lost, each named;
-    1 if any (a re-analysis that dropped a person's ruling is not handed off)."""
+    """Read only: the person edits of version `active` that `candidate` lost, each named,
+    and the concepts it unsettled on unchanged tables (stability.concept_regressions); 1 if
+    any (a re-analysis that dropped a person's ruling, or unaligned what was aligned, is
+    not handed off)."""
     from adapters.persistence.artifacts import S3ArtifactStore
     from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
     from application.knowledge.knowledge_store import find_version, load_snapshot
     from core.knowledge.edit import lost_edits
+    from core.knowledge.stability import concept_regressions
 
     repo = DynamoKnowledgeRepository(settings.table_name)
     store = S3ArtifactStore(settings.artifact_bucket)
@@ -131,7 +134,12 @@ def lost_in_candidate(project_id: str, active: int, candidate: int, settings: An
     print(f"edits v{active} {len(snapshots[0].edits)}, lost in v{candidate} {len(lost)}")
     for said in lost:
         print(f"  LOST {said}")
-    return 1 if lost else 0
+    # On tables whose data did not change: references unaligned, identities gained.
+    unsettled = concept_regressions(snapshots[0], snapshots[1])
+    print(f"concepts unsettled on unchanged tables in v{candidate}: {len(unsettled)}")
+    for said in unsettled:
+        print(f"  UNSETTLED {said}")
+    return 1 if lost or unsettled else 0
 
 
 def compare_versions(args: argparse.Namespace) -> None:

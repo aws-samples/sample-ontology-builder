@@ -47,8 +47,47 @@ def _same_evidence(before: TableKnowledge, after: TableKnowledge) -> bool:
     return large <= ROWS_ALIKE * small if small else large == 0
 
 
+def _held_identities(
+    active: KnowledgeSnapshot, tables: list[TableKnowledge], concepts: dict[str, Concept]
+) -> dict[str, Concept]:
+    """A table's own record concept kept over a re-analysis of the unchanged table
+    (_same_evidence): the concept active's knowledge has the table as the identity of,
+    on the same columns, claimed again, and another concept's claim of exactly those
+    columns there dropped. Which concept a table's rows are is the interpret model's
+    reading, and two analyses of one unchanged table read it differently (2026-10-25
+    v129 to v138: a health-score snapshot's own concept dropped, so its unique device id
+    made it a device identity, and deleted devices became devices: eight JAI references
+    lost their device, and a service's role with them). A table that changed is read
+    again; a person's concept edit is replayed after the merge."""
+    published = {t.id: t for t in active.tables}
+    unchanged = {
+        t.id
+        for t in tables
+        if t.id in published
+        and published[t.id].source_id == t.source_id
+        and _same_evidence(published[t.id], t)
+    }
+    owned: dict[tuple[str, tuple[str, ...]], str] = {}
+    for concept in active.concepts:
+        for binding in concept.bindings:
+            if binding.identity and binding.aligned and binding.table in unchanged:
+                owned[(binding.table, tuple(binding.columns))] = concept.name
+    if not owned:
+        return concepts
+    held = dict(concepts)
+    for (table, columns), name in sorted(owned.items()):
+        claim = {f"{table}.{c}" for c in columns}
+        for other, concept in list(held.items()):
+            if other != name and claim & set(concept.identifiers):
+                kept = [i for i in concept.identifiers if i not in claim]
+                held[other] = concept.model_copy(update={"identifiers": kept})
+        own = held.get(name) or next(c for c in active.concepts if c.name == name)
+        held[name] = own.model_copy(update={"identifiers": sorted({*own.identifiers, *claim})})
+    return held
+
+
 def _held_roles(active: KnowledgeSnapshot, tables: list[TableKnowledge]) -> list[TableKnowledge]:
-    """A table's published role (and the time character read with it) kept over a
+    """A table's published role (and the time character read with it) and label kept over a
     re-analysis whose evidence of it is unchanged (_same_evidence): the role is the
     interpret model's reading of the same columns and rows, and two analyses of one
     unchanged table read it differently (2026-10-23 v118 to v119: 51 of 233 tables),
@@ -62,13 +101,24 @@ def _held_roles(active: KnowledgeSnapshot, tables: list[TableKnowledge]) -> list
         if (
             before is None
             or before.source_id != table.source_id
-            or before.role == table.role
+            or (before.role, before.label) == (table.role, table.label)
             or not _same_evidence(before, table)
         ):
             held.append(table)
             continue
         held.append(
-            table.model_copy(update={"role": before.role, "time_character": before.time_character})
+            table.model_copy(
+                update={
+                    "role": before.role,
+                    "time_character": before.time_character,
+                    # Its name too: a family's members are told apart by their labels'
+                    # common words (2026-10-25 v138: "JME 프로파일(US)" read as "JME 등록
+                    # 프로파일(US)" lost the family's question back).
+                    # A label the analysis gave is held; none (an interpretation that
+                    # failed) is left as read.
+                    "label": before.label if table.label else table.label,
+                }
+            )
         )
     return held
 
@@ -210,6 +260,7 @@ def replace_source(
         for table in fresh.tables
     ]
     tables = _confirmed_roles(active, _held_roles(active, tables))
+    held_concepts = _held_identities(active, tables, concepts)
     merged = fresh.model_copy(
         update={
             # A republish of the same run is one run.
@@ -234,7 +285,7 @@ def replace_source(
             + fresh.unconfirmed_pairs,
             "code_domains": [d for d in active.code_domains if keeps(d.table)] + fresh.code_domains,
             "code_sets": [s for s in active.code_sets if keeps(s.table)] + fresh.code_sets,
-            "concepts": sorted(concepts.values(), key=lambda c: c.name),
+            "concepts": sorted(held_concepts.values(), key=lambda c: c.name),
             "metrics": metrics,
             "definition_pairs": _definition_pairs(active, fresh, keeps, metrics),
             # Terms belong to the project's users, not to an analysis: they stay.

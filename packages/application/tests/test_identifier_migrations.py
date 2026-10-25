@@ -924,7 +924,7 @@ def test_reanalysis_and_promotion_keep_legacy_permissions_and_approved_scopes(mi
     fresh, held = registered_source(active, old, "s", "Source", migration.identifiers, frozenset())
     fresh = fresh.model_copy(
         update={
-            "tables": [fresh.tables[0].model_copy(update={"label": "Reviewed users"})],
+            "tables": [fresh.tables[0].model_copy(update={"description": "Reviewed users"})],
         }
     )
     merged = replace_source(active, fresh, "s", held).model_copy(update={"version": 3})
@@ -1388,7 +1388,7 @@ def test_a_second_analysis_keeps_the_first_versions_ids(new_project):
         update={
             "version": 2,
             "tables": [
-                t.model_copy(update={"label": "Reviewed"}) if t.name == "users" else t
+                t.model_copy(update={"description": "Reviewed"}) if t.name == "users" else t
                 for t in first.tables
             ],
         }

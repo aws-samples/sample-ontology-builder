@@ -219,7 +219,10 @@ def test_a_reanalysis_that_names_a_concept_differently_keeps_the_published_name(
         ],
     )
     merged = replace_source(published, fresh, "s1")
-    assert [c.name for c in merged.concepts] == ["user"]
+    # The published name, never the new one; the other tables' own concepts, unchanged
+    # and not read again, are held (merge._held_identities).
+    names = [c.name for c in merged.concepts]
+    assert "user" in names and "gamer" not in names
     assert "게이머" in of(merged, "user").synonyms
 
 
