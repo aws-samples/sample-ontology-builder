@@ -134,7 +134,7 @@ export type Fallthrough = {
   shape?: string;
   sql?: string;
   /** What is shown of it beside a later path's answer whose SQL its words contradict. */
-  shown?: Note;
+  shown?: Note | null;
 };
 
 export type Question = {
