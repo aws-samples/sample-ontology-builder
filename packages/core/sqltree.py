@@ -68,6 +68,16 @@ def iso_day(ref: exp.Expr) -> exp.Expr:
     return fragment("try(date(substr(CAST(:r AS VARCHAR), 1, 10)))", r=ref)
 
 
+def iso_instant(ref: exp.Expr) -> exp.Expr:
+    """Text written as an ISO time (2026-07-31T04:58:44.921Z, or with a space, no zone) as
+    a TIMESTAMP to the millisecond; else NULL. Its zone is UTC's or none: one written with
+    an offset is no such text (key_days refuses a condition on it)."""
+    return fragment(
+        "try(CAST(replace(replace(CAST(:r AS VARCHAR), 'T', ' '), 'Z', '') AS TIMESTAMP(3)))",
+        r=ref,
+    )
+
+
 def compact_day(ref: exp.Expr) -> exp.Expr:
     """Text written as 20260701 (a time after it or not) as a DATE; else NULL."""
     return fragment(
