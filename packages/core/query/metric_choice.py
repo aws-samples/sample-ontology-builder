@@ -798,6 +798,21 @@ def threshold_choice(
             ]
             if slot == "metric" and threshold(chosen, tables[chosen.table]) is not None:
                 members = _with_sides(snapshot, chosen, members, tables, at)
+            # Each reading divides by its own side's denominator: the measure's, read on
+            # that side's column where it reads the chosen one's (review bc73f5177 No 2:
+            # the arrival count over the departures with a delay, [1/3, 1] for [1/3, 1/2]);
+            # a side with no such denominator is no option.
+            denominators: dict[str, str | None] = {}
+            if (
+                slot == "metric"
+                and measure.divide_by
+                and threshold(chosen, tables[chosen.table]) is not None
+            ):
+                for m in members:
+                    denominators[m.id] = _side_denominator(
+                        snapshot, measure.divide_by, at(chosen)[0], at(m)[0]
+                    )
+                members = [m for m in members if denominators[m.id] is not None]
             if len(members) < 2:
                 continue
             name, chosen_op, chosen_value = at(chosen)
@@ -812,7 +827,9 @@ def threshold_choice(
                         name, chosen_op, chosen_value = at(chosen)
                         if len(members) == 1:
                             measures = list(spec.measures)
-                            measures[index] = measure.model_copy(update={slot: chosen.id})
+                            measures[index] = measure.model_copy(
+                                update={slot: chosen.id, **_over(denominators, chosen)}
+                            )
                             spec = spec.model_copy(update={"measures": measures})
                             continue
             sides = {at(m)[0] for m in members}
@@ -822,7 +839,7 @@ def threshold_choice(
                 and _both_asked(question, tables[chosen.table], sides)
             ):
                 return _both_sides(
-                    snapshot, spec, index, measure, chosen, members, tables, at,
+                    snapshot, spec, index, measure, chosen, members, tables, at, denominators,
                     said_quantities(
                         question, spec,
                         next(c for c in tables[chosen.table].columns if c.name == at(chosen)[0]),
@@ -853,7 +870,7 @@ def threshold_choice(
                 # Two numbers said of one side: which is meant is asked, never one picked.
                 if slot == "metric":
                     return _threshold_asked(
-                        snapshot, spec, measure, chosen, members, tables, at, reader
+                        snapshot, spec, measure, chosen, members, tables, at, reader, denominators
                     )
                 continue
             picked: MetricKnowledge | None = None
@@ -866,7 +883,7 @@ def threshold_choice(
                     # The number said, the side not: asked among that number's readings.
                     if slot == "metric" and len(same) > 1:
                         return _threshold_asked(
-                            snapshot, spec, measure, chosen, same, tables, at, reader
+                            snapshot, spec, measure, chosen, same, tables, at, reader, denominators
                         )
                 elif (
                     op is not None
@@ -884,7 +901,7 @@ def threshold_choice(
             if picked is None and not said and slot == "divide_by":
                 continue  # a denominator no number is said of: as the spec wrote
             if picked is not None:
-                update: dict[str, object] = {slot: picked.id}
+                update: dict[str, object] = {slot: picked.id, **_over(denominators, picked)}
                 if written is not None:
                     update["filters"] = [*measure.filters, written]
                 measures = list(spec.measures)
@@ -899,7 +916,15 @@ def threshold_choice(
                 if len(members) > _ASKED_AT_MOST:
                     members = [m for m in members if at(m)[2] == chosen_value] or members
                 return _threshold_asked(
-                    snapshot, spec, measure, chosen, members[:_ASKED_AT_MOST], tables, at, reader
+                    snapshot,
+                    spec,
+                    measure,
+                    chosen,
+                    members[:_ASKED_AT_MOST],
+                    tables,
+                    at,
+                    reader,
+                    denominators,
                 )
     return spec, None
 
@@ -941,6 +966,36 @@ def _as_count_over(
         if m.status == "valid" and not m.divide_by and m.id in paired and key(m) == key(rate)
     ]
     return found[0] if len(found) == 1 else None
+
+
+def _side_denominator(
+    snapshot: KnowledgeSnapshot, denominator: str, column: str, other: str
+) -> str | None:
+    """The metric a reading on `other` divides by, where the measure divides by
+    `denominator` reading on `column`: it, when it reads not `column`; else the valid
+    metric computing it on `other` (thresholds._on_column), if one does. None: none."""
+    from core.knowledge.thresholds import _on_column, _same_figure
+
+    base = next((m for m in snapshot.metrics if m.id == denominator), None)
+    if base is None or column == other:
+        return denominator
+    if base.target_column != column and all(f.column != column for f in base.filters):
+        return denominator
+    wanted = _on_column(base.model_copy(update={"divide_by": None}), column, other, [])
+    found = next(
+        (
+            m
+            for m in snapshot.metrics
+            if wanted is not None and m.divide_by is None and _same_figure(m, wanted)
+        ),
+        None,
+    )
+    return found.id if found is not None else None
+
+
+def _over(over: dict[str, str | None], m: MetricKnowledge) -> dict[str, object]:
+    """The measure's denominator for a reading, when it divides: its side's."""
+    return {"divide_by": over[m.id]} if m.id in over else {}
 
 
 # The options one question back offers at most (grounded_options keeps four).
@@ -987,12 +1042,25 @@ _EACH = re.compile(
 )
 
 
+def _side_text(question: str, table: TableKnowledge, sides: set[str]) -> str:
+    """The question with every other column's label it says blanked out: a side word inside
+    one names that column, not a side ("출발 공항이 JFK인 … 도착 지연": no departure asked,
+    review bc73f5177 No 3)."""
+    said = question.lower()
+    for column in table.columns:
+        label = (column.label or "").lower().strip()
+        if column.name in sides or len(label.split()) < 2:
+            continue
+        said = re.sub(r"\s*".join(map(re.escape, label.split())), " " * len(label), said)
+    return said
+
+
 def _both_asked(question: str, table: TableKnowledge, sides: set[str]) -> bool:
     """Whether the question asks every side (review 4f37d263e No 2: "출발·도착 비율을 각각
     비교" was asked to pick one): it says each side's own word, or asks for each of them."""
     from core.knowledge.thresholds import side
 
-    said = question.lower()
+    said = _side_text(question, table, sides)
     words = {c: side(table, c) for c in sides}
     own = {c: w - set().union(*(v for k, v in words.items() if k != c)) for c, w in words.items()}
     return all(any(x in said for x in w) for w in own.values() if w) or bool(_EACH.search(said))
@@ -1007,15 +1075,27 @@ def _both_sides(
     members: list[MetricKnowledge],
     tables: dict[str, TableKnowledge],
     at: Callable[[MetricKnowledge], tuple[str, str, float]],
+    over: dict[str, str | None],
     quantities: list[Quantity],
     reader: str = "ko",
 ) -> tuple[QuerySpec, Clarification | None]:
     """The spec with one measure a side, each at one reading: the question's number, else
     the spec's own; the readings asked when the sides hold several and the question says
     none, one option a reading naming every side's figure (answer._edited reads them in
-    order)."""
+    order). A side another measure of the spec reads already is not added again (review
+    bc73f5177 No 3: [출발, 도착] read as [출발, 도착, 도착]); each side divides by its own
+    side's denominator (`over`)."""
+    from core.knowledge.thresholds import threshold
+
     table = tables[chosen.table]
-    columns = sorted({at(m)[0] for m in members}, key=lambda c: (c != at(chosen)[0], c))
+    by_id = {m.id: m for m in snapshot.metrics}
+    covered: set[str] = set()
+    for i, other in enumerate(spec.measures):
+        held = by_id.get(other.metric or "")
+        found = threshold(held, table) if i != index and held is not None else None
+        if held is not None and found is not None and held.table == table.id:
+            covered.add(held.filters[found[0]].column)
+    columns = sorted({at(m)[0] for m in members} - covered, key=lambda c: (c != at(chosen)[0], c))
     said = {q.value: q.op for q in quantities}
     value = next(iter(said)) if len(said) == 1 else at(chosen)[2]
     op = said.get(value)
@@ -1033,7 +1113,13 @@ def _both_sides(
     named = {c.name: c.label or c.name for c in table.columns}
     measures = list(spec.measures)
     measures[index : index + 1] = [
-        measure.model_copy(update={"metric": m.id, "label": f"{measure.label} ({named[c]})"})
+        measure.model_copy(
+            update={
+                "metric": m.id,
+                "label": measure.label if covered else f"{measure.label} ({named[c]})",
+                **_over(over, m),
+            }
+        )
         for c, m in zip(columns, picked, strict=True)
         if m is not None
     ]
@@ -1076,7 +1162,7 @@ def _sides_said(question: str, table: TableKnowledge, sides: set[str]) -> str | 
     지연"), no other's; None: none, or several."""
     from core.knowledge.thresholds import side
 
-    said = question.lower()
+    said = _side_text(question, table, sides)
     words = {c: side(table, c) for c in sides}
     named = [
         c
@@ -1095,9 +1181,12 @@ def _threshold_asked(
     tables: dict[str, TableKnowledge],
     at: Callable[[MetricKnowledge], tuple[str, str, float]],
     reader: str = "ko",
+    over: dict[str, str | None] | None = None,
 ) -> tuple[QuerySpec, Clarification]:
     """The question asked back among a threshold's readings, each option saying its own in
-    the reader's language (`reader`)."""
+    the reader's language (`reader`), and the denominator it divides by (`over`: "÷ id",
+    answer._edited reads it)."""
+    over = over or {}
     members = sorted(members, key=lambda m: at(m)[2])
     word = measure.label or chosen.label
     options = []
@@ -1109,7 +1198,9 @@ def _threshold_asked(
         label = reading_label(
             snapshot, tables[m.table], [name], op, value, _kind(measure, m), reader
         )
-        options.append(option.model_copy(update={"label": label}))
+        denominator = over.get(m.id)
+        meaning = option.meaning + (f" ÷ {denominator}" if denominator else "")
+        options.append(option.model_copy(update={"label": label, "meaning": meaning}))
     asking = Clarification(
         kind="choice",
         term=word,

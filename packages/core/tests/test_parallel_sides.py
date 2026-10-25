@@ -253,3 +253,100 @@ def test_options_are_said_in_the_reader_s_language():
     )
     _, asked = threshold_choice(bare, spec(), "What share of trips were late?")
     assert asked is not None and asked.options[0].label == "출발 지연 over 0 share"
+
+
+def _own_denominators():
+    """Each side's rate over its own side's recorded rows (review bc73f5177 No 2)."""
+    from core.knowledge.definitions import threshold_pairs
+    from core.knowledge.model import DefinitionPair
+
+    trips = TRIPS.model_copy(
+        update={"columns": [*TRIPS.columns, column("origin", "string", "code", label="출발 공항")]}
+    )
+    metrics = []
+    for side in ("out_late", "in_late"):
+        for value in ("0", "15"):
+            metrics.append(
+                count(
+                    f"{side}_{value}", f"{side} {value}", Filter(column=side, op=">", value=value)
+                )
+            )
+        metrics.append(
+            count(
+                f"{side}_present", f"{side} 기록", Filter(column=side, op="is not null", value="")
+            )
+        )
+        metrics.append(
+            count(
+                f"{side}_rate",
+                f"{side} 비율",
+                Filter(column=side, op=">", value="0"),
+                over=f"{side}_present",
+            )
+        )
+    data = snapshot([trips], metrics=metrics)
+    return data.model_copy(
+        update={
+            "definition_pairs": [
+                DefinitionPair(metrics=(a.id, b.id)) for a, b in threshold_pairs(data)
+            ]
+        }
+    )
+
+
+ROWS = {
+    "d.trips": [
+        ("a", 10, 10, 1, 1, "JFK"),
+        ("b", None, 0, 1, 1, "JFK"),
+        ("c", 0, None, 1, 1, "JFK"),
+        ("d", 0, None, 1, 1, "LGA"),
+    ]
+}
+
+
+def _ran_spec(data, spec_, question):
+    from test_query_semantics import _ran, loaded
+
+    from core.query.plan import compile_plan
+
+    sql = compile_plan(data, spec_, question=question).sql
+    return [round(v, 4) for v in _ran(loaded(data, ROWS), sql)[0]]
+
+
+def test_each_side_divides_by_its_own_side_s_denominator():
+    """Review bc73f5177 No 2: the arrival count spread from the departure rate kept the
+    departures' denominator, [1/3, 1] for [1/3, 1/2]."""
+    data = _own_denominators()
+    rate = QuerySpec(
+        answerable=True, measures=[Measure(metric="d.trips.out_late_rate", label="지연 비율")]
+    )
+    question = "출발과 도착이 0분 넘게 지연된 운행 비율을 각각 비교해줘"
+    out, asked = threshold_choice(data, rate, question)
+    assert asked is None and _ran_spec(data, out, question) == [round(1 / 3, 4), 0.5]
+    question = "도착이 0분 넘게 지연된 운행 비율은?"
+    out, asked = threshold_choice(data, rate, question)
+    assert asked is None and _ran_spec(data, out, question) == [0.5]
+
+
+def test_a_spec_reading_both_sides_is_one_measure_a_side():
+    """Review bc73f5177 No 3: [출발, 도착] read as [출발, 도착, 도착]; and a side word inside
+    another column's label ("출발 공항") is no side asked."""
+    data = _own_denominators()
+    both = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(metric="d.trips.out_late_rate", label="출발 지연 비율"),
+            Measure(metric="d.trips.in_late_rate", label="도착 지연 비율"),
+        ],
+    )
+    question = "출발이 0분 넘게 지연된 운행 비율과 도착이 0분 넘게 지연된 운행 비율을 각각 비교해줘"
+    out, asked = threshold_choice(data, both, question)
+    assert asked is None and len(out.measures) == 2
+    assert _ran_spec(data, out, question) == [round(1 / 3, 4), 0.5]
+    arrival = QuerySpec(
+        answerable=True, measures=[Measure(metric="d.trips.in_late_rate", label="도착 지연 비율")]
+    )
+    question = "출발 공항이 JFK인 운행 중 도착이 0분 넘게 지연된 운행 비율은?"
+    out, asked = threshold_choice(data, arrival, question)
+    assert asked is None and len(out.measures) == 1
+    assert _ran_spec(data, out, question) == [0.5]
