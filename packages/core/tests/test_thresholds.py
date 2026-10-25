@@ -98,8 +98,7 @@ def test_the_person_s_number_picks_a_reading_else_the_question_is_asked():
     fifteen = next(m for m in known.metrics if m.name == "late_trips_at_15")
     out, asked = threshold_choice(known, spec(LATE), "지연된 운행 비율은?")
     assert asked is not None and not out.answerable
-    assert ["지연 > 0" in o.label for o in asked.options] == [True, False]
-    assert ["지연 > 15" in o.label for o in asked.options] == [False, True]
+    assert [o.label for o in asked.options] == ["지연 0 초과 비율", "지연 15 초과 비율"]
     out, asked = threshold_choice(known, spec(LATE), "15분 넘게 지연된 운행 비율은?")
     assert asked is None and out.measures[0].metric == fifteen.id
     # A person's ruling on the pair reads theirs, the question saying no number.
