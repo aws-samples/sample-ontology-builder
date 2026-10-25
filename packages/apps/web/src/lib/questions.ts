@@ -133,6 +133,8 @@ export type Fallthrough = {
   reason: string;
   shape?: string;
   sql?: string;
+  /** What is shown of it beside a later path's answer whose SQL its words contradict. */
+  shown?: Note;
 };
 
 export type Question = {

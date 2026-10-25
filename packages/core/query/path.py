@@ -70,6 +70,10 @@ class Fallthrough(BaseModel):
     difference: str = ""
     stated: str = ""
     column: str = ""
+    # What the answer shows of it when a later path answered and its reason denies a step
+    # that answer's SQL takes (claims.attempt_shown): a neutral word on the attempt; the
+    # reason itself stays for the fall-through report.
+    shown: Note | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 @dataclass(frozen=True)

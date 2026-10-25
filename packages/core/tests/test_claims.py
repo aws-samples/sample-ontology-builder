@@ -85,6 +85,22 @@ def test_a_later_path_s_reason_is_its_own_words_held_to_its_sql():
                    later=[LaterPath("ontop", ontop)])  # fmt: skip
     assert found.engine == "ontop"
     assert found.reason_shown == "재생 시간 평균을 60000으로 나누어 분으로 환산했습니다."
+    # The QuerySpec's attempt, shown neutrally beside it (fea20f125 follow-up): its words
+    # kept only for the fall-through report.
+    from core.query.claims import OTHER_PATH
+    from core.query.notes import KO
+
+    [attempt] = found.fallthrough
+    assert attempt.reason == said and attempt.shown is not None
+    assert attempt.shown.code == OTHER_PATH
+    assert found.spec is not None and found.spec.reason == KO[OTHER_PATH]
+    # An attempt whose words the SQL does not contradict is shown as it is.
+    plain = by_country(answerable=False, unsupported="자기 참조", reason="자기 참조 조회입니다.")
+    kept = answer("트랙 평균 길이는 몇 분이야?", SNAPSHOT,
+                  client=FakeModel(plain.model_dump(mode="json")), model_id="m",
+                  run_sql=lambda *a: result_rows(), today=date(2026, 7, 29),
+                  later=[LaterPath("ontop", ontop)])  # fmt: skip
+    assert kept.fallthrough[0].shown is None and kept.spec.reason == "자기 참조 조회입니다."
 
 
 PLAYLIST = table(

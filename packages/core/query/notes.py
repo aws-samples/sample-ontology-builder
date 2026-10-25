@@ -423,6 +423,7 @@ KO = {
         "{column}의 나이·기간 조건은 기간의 마지막 날({day}) 기준으로 셌습니다."
     ),
     "filter.matched_values": "{column}: '{pattern}'를 낱말로 담은 값 {n}개를 셌습니다: {values}.",
+    "fallthrough.other_path": "구조화 질의로는 이 계산을 표현하지 못해 다른 경로로 계산했습니다.",
     "filter.shared_name": (
         "{table}에는 {column}이(가) '{value}'인 행이 {n}개({keys}) 있어 모두 함께 셌습니다."
     ),

@@ -563,6 +563,7 @@ function VerifyAnswer({
 /** The paths that did not answer, and why. */
 function Fallthroughs({ passed }: { passed: Fallthrough[] }) {
   const { t } = useTranslation('project');
+  const { t: tn } = useTranslation('notes');
   return (
     <ul className="answer-fallthrough">
       {passed.map((f) => (
@@ -572,7 +573,8 @@ function Fallthroughs({ passed }: { passed: Fallthrough[] }) {
             {t(`paths.kind.${f.kind}`, { defaultValue: f.kind })}
             {f.shape ? ` · ${f.shape}` : ''}
           </span>
-          {f.reason && <small>{f.reason}</small>}
+          {/* An attempt whose words a later path's SQL contradicts is said neutrally. */}
+          {f.shown ? <small>{sayNote(tn, f.shown)}</small> : f.reason && <small>{f.reason}</small>}
         </li>
       ))}
     </ul>

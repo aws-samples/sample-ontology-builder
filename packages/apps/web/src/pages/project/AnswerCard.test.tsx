@@ -863,3 +863,36 @@ test('an explanation with no source quote remains visible instead of leaving emp
     await act(() => i18n.changeLanguage('ko'));
   }
 });
+
+test("an earlier attempt a later path's SQL contradicts is shown by its neutral word", async () => {
+  // fea20f125 follow-up (Chinook): the QuerySpec's "60,000으로 나누기 계산은 표현할 수
+  // 없습니다" beside an answer whose SQL divides by 60,000.
+  const contradicted = '60,000으로 나누기 계산은 이 스펙의 필드로 표현할 수 없습니다.';
+  render(
+    <AnswerCard
+      question={question({
+        answer: {
+          ...answer,
+          engine: 'ontop',
+          fallthrough: [
+            {
+              engine: 'queryspec',
+              kind: 'shape',
+              reason: contradicted,
+              shown: {
+                code: 'fallthrough.other_path',
+                params: {},
+                text: '구조화 질의로는 이 계산을 표현하지 못해 다른 경로로 계산했습니다.',
+              },
+            },
+          ],
+        },
+      })}
+    />,
+  );
+  await userEvent.click(screen.getByRole('button', { name: /만들어진 과정|근거|계산/ }));
+  expect(
+    screen.getByText('구조화 질의로는 이 계산을 표현하지 못해 다른 경로로 계산했습니다.'),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(contradicted)).toBeNull();
+});
