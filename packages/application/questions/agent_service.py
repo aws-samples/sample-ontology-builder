@@ -60,6 +60,11 @@ class AgentService:
         # review (question_terms.proposed): the same pending changes the engine's go to.
         self.changes = changes
         self.source_readable: Callable[[AgentTurn], bool] = lambda _turn: True
+        # Which of these documents the turn's reader may see now (agent_setup: their
+        # document access); progress words name no other (agent_steps.progress_event).
+        self.documents_readable: Callable[[AgentTurn, set[str]], set[str]] = lambda _turn, _ids: (
+            set()
+        )
 
     def get(self, project: str, turn_id: str, user: str) -> AgentTurn:
         require(self.projects, project, user, Role.VIEWER)

@@ -290,15 +290,22 @@ def thinking(turn: AgentTurn) -> None:
 def unsay_compose(turn: AgentTurn) -> None:
     """A response streamed as an answer turned out to call a tool: its text was a preface,
     not the answer being written (as agent_loop drops its compose progress)."""
-    if (
-        _kept(turn)
-        and turn.steps
-        and turn.steps[-1].step == "composing"
-        and turn.steps[-1].finished_at is None
-    ):
-        turn.steps.pop()
-        if turn.steps:
-            turn.steps[-1].finished_at = None
+    if not _kept(turn) or not turn.steps:
+        return
+    composing = turn.steps[-1]
+    if composing.step != "composing" or composing.finished_at is not None:
+        return
+    # A reader may have been sent the compose step's number: the step before it goes on
+    # under that number, never under its own lower one again (REVIEW d035bb96e #6).
+    turn.steps.pop()
+    before = turn.steps.pop() if turn.steps else None
+    turn.steps.append(
+        before.model_copy(update={"sequence": composing.sequence, "finished_at": None})
+        if before is not None
+        else TurnStep(
+            sequence=composing.sequence, step="understanding", started_at=composing.started_at
+        )
+    )
 
 
 def close(turn: AgentTurn, now: datetime | None = None) -> None:
@@ -388,7 +395,30 @@ def total_ms(turn: AgentTurn) -> int | None:
     return _ms(turn.created_at, turn.finished_at) if turn.finished_at else None
 
 
-def shown(step: TurnStep, language: str | None, now: datetime) -> dict[str, Any]:
+def step_documents(turn: AgentTurn) -> set[str]:
+    """The documents the turn's steps name, by the id their call read."""
+    return {id for id in _named(turn).values() if id}
+
+
+def _named(turn: AgentTurn) -> dict[int, str]:
+    """Each step whose words name a document: the document's id ("" when its call is not
+    known, which no reader's access can clear)."""
+    calls = {call.id: call for call in turn.calls}
+    found: dict[int, str] = {}
+    for step in turn.steps:
+        if "document" in step.words:
+            call = calls.get(step.call_id)
+            id = call.arguments.get("document_id") if call is not None else None
+            found[step.sequence] = id if isinstance(id, str) else ""
+    return found
+
+
+def shown(
+    step: TurnStep, language: str | None, now: datetime, hidden: bool = False
+) -> dict[str, Any]:
+    """A step as a reader is sent it; `hidden`, its words left out (its plain sentence)."""
+    if hidden:
+        step = step.model_copy(update={"words": {}})
     return {
         "sequence": step.sequence,
         "step": step.step,
@@ -400,13 +430,24 @@ def shown(step: TurnStep, language: str | None, now: datetime) -> dict[str, Any]
     }
 
 
-def progress_event(turn: AgentTurn, now: datetime | None = None) -> dict[str, Any] | None:
-    """The stream's `progress` event: the current step, and the history it ends."""
+def progress_event(
+    turn: AgentTurn,
+    now: datetime | None = None,
+    readable_documents: set[str] | None = None,
+) -> dict[str, Any] | None:
+    """The stream's `progress` event: the current step, and the history it ends. With
+    `readable_documents` (the documents its reader may see now), a step naming any other
+    document is sent without its words, live or replayed (REVIEW d035bb96e #7)."""
     if not turn.steps:
         return None
     now = now or datetime.now(UTC)
     language = turn.response_language or "ko"
-    history = [shown(step, language, now) for step in turn.steps]
+    named = _named(turn) if readable_documents is not None else {}
+    allowed = readable_documents or set()
+    history = [
+        shown(step, language, now, step.sequence in named and named[step.sequence] not in allowed)
+        for step in turn.steps
+    ]
     current = history[-1]
     finished = turn.finished_at is not None
     return {
@@ -422,11 +463,8 @@ def progress_event(turn: AgentTurn, now: datetime | None = None) -> dict[str, An
     }
 
 
-def progress_key(turn: AgentTurn) -> tuple[int, str, bool]:
-    """What a stream has sent of the turn's progress: a new key is a new event."""
-    current = turn.steps[-1] if turn.steps else None
-    return (
-        current.sequence if current else 0,
-        repr(sorted(current.words.items())) if current else "",
-        turn.finished_at is not None,
-    )
+def progress_key(event: dict[str, Any]) -> str:
+    """What a `progress` event says, its clocks aside: a new key is a new event (a step,
+    its words, any step of its history, or its end changed)."""
+    said = [(s["sequence"], s["step"], s["words"], s["finished_at"]) for s in event["history"]]
+    return repr((said, event["finished"], event["first_result_ms"]))

@@ -831,3 +831,87 @@ test('a running turn says one step at a time and shows a settled result before i
     await c.clean();
   }
 });
+
+test('leaving a running turn for the project list and coming back shows its step and early result again', async ({
+  page,
+}) => {
+  // REVIEW d035bb96e #8: the stream lives on while the screen is gone; the screen that
+  // comes back joins it, is told its current step and settled part, and the ones after.
+  const c = await conversation(page);
+  try {
+    const thread = page.locator('.question-thread');
+    const at = new Date().toISOString();
+    const step = (sequence: number, text: string) => ({
+      type: 'progress',
+      turn_id: c.root.id,
+      sequence,
+      step: 'reading_data',
+      text,
+      words: {},
+      language: 'ko',
+      started_at: at,
+      finished_at: null,
+      elapsed_ms: 500,
+      turn_elapsed_ms: 3000,
+      finished: false,
+      first_result_ms: 2500,
+      total_ms: null,
+      history: [
+        {
+          sequence,
+          step: 'reading_data',
+          text,
+          words: {},
+          started_at: at,
+          finished_at: null,
+          elapsed_ms: 500,
+        },
+      ],
+    });
+    await c.progress(
+      {
+        calls: [{ id: 'calculation', name: 'ask', status: 'running', elapsed_ms: 0 }],
+        question_ids: [c.child.id],
+      },
+      true,
+    );
+    await c.emit(step(1, '데이터를 조회하고 있습니다'));
+    await c.emit({
+      type: 'result_ready',
+      turn_id: c.root.id,
+      part_id: c.child.id,
+      call_id: 'calculation',
+      index: 0,
+      of: 1,
+      ready_at: at,
+      elapsed_ms: 2500,
+      question: c.child,
+    });
+    const line = thread.locator('.agent-live-step');
+    const results = thread.locator('.agent-results');
+    await expect(line).toHaveText('데이터를 조회하고 있습니다');
+    await expect(results.locator('.answer-figure strong')).toHaveText(['12']);
+
+    // Away to the project list and back, inside the app: no reload, no second stream.
+    await page.evaluate(() => ((window as unknown as { kept: boolean }).kept = true));
+    await page.locator('.header-project').click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(thread).toHaveCount(0);
+    await page.goBack();
+    await expect(page).toHaveURL(/conversation=agent-conversation/);
+    expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
+    await expect(line).toHaveText('데이터를 조회하고 있습니다');
+    await expect(results.locator('.answer-figure strong')).toHaveText(['12']);
+    expect(await page.evaluate(() => (window as unknown as Channel).agentConnections)).toBe(1);
+
+    // What the stream says next reaches the screen that came back.
+    await c.emit(step(2, '확인한 내용을 살펴보고 있습니다'));
+    await expect(line).toHaveText('확인한 내용을 살펴보고 있습니다');
+    await c.finish();
+    await expect(thread.locator('.answer-chat-text strong')).toHaveText('사업 AU는 12명');
+    await expect(results.locator('.answer-slot')).toHaveCount(1);
+    expect(c.posts()).toBe(1);
+  } finally {
+    await c.clean();
+  }
+});

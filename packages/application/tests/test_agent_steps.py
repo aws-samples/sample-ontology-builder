@@ -248,3 +248,36 @@ def test_the_turn_records_its_first_result_and_total_on_its_span():
     assert span["first_result_ms"] == first_result_ms(turn) and span["first_result_ms"] >= 1000
     assert span["total_ms"] == total_ms(turn) >= span["first_result_ms"]
     assert span["results_early"] == 1
+
+
+def test_taking_back_a_preface_keeps_every_number_already_given():
+    from application.questions.agent_steps import unsay_compose
+
+    turn = a_turn()
+    step_to(turn, "understanding")
+    step_to(turn, "composing")
+    sent = turn.steps[-1].sequence
+    unsay_compose(turn)
+    assert turn.steps[-1].sequence >= sent and turn.steps[-1].step == "understanding"
+    assert turn.steps[-1].finished_at is None
+    step_to(turn, "checking_definition", "c1")
+    assert turn.steps[-1].sequence > sent
+    numbers = [s.sequence for s in turn.steps]
+    assert numbers == sorted(set(numbers))
+
+
+def test_a_steps_words_naming_an_unreadable_document_are_left_out():
+    turn = a_turn()
+    turn.calls += [
+        ToolCall(id="a", name="get_document_evidence", arguments={"document_id": "doc-a"}),
+        ToolCall(id="b", name="get_document_knowledge", arguments={"document_id": "doc-b"}),
+    ]
+    step_to(turn, "reading_documents", "a", {"document": "공개.pdf"})
+    step_to(turn, "reading_documents", "b", {"document": "비공개.pdf"})
+    from application.questions.agent_steps import step_documents
+
+    assert step_documents(turn) == {"doc-a", "doc-b"}
+    event = progress_event(turn, readable_documents={"doc-a"})
+    assert event is not None
+    assert [s["words"] for s in event["history"]] == [{"document": "공개.pdf"}, {}]
+    assert event["words"] == {} and "비공개" not in str(event)
