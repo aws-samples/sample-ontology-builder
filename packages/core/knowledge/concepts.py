@@ -204,6 +204,57 @@ def joined_attribute_scopes(
     return shared
 
 
+def one_population(
+    snapshot: KnowledgeSnapshot,
+    identity: dict[str, tuple[str, list[str]]],
+    options: list[tuple[ConceptBinding, str]],
+) -> list[tuple[ConceptBinding, str]]:
+    """Of a reference's targets in several identity tables of its concept, the one target
+    to take when those tables are one population: each joined to another of them one row
+    to one on their identity columns (a device list and a device's health snapshot,
+    1:1 on the device id), measured with a unique parent. The target most references
+    point to, then by table: never a guess between unrelated issuers, which stay
+    ambiguous (empty: no choice made)."""
+    joins = {j.id: j for j in snapshot.joins}
+    parents = {}
+    for binding, scope in options:
+        join = joins.get(binding.join or "")
+        if join is None:
+            return []
+        parents[join.parent_table] = (binding, scope)
+    if len(parents) < 2:
+        return []
+    keys = {t: tuple(identity[t][1]) for t in parents if t in identity}
+    if len(keys) != len(parents):
+        return []
+    linked: dict[str, set[str]] = defaultdict(set)
+    for j in snapshot.joins:
+        if (
+            j.child_table in keys
+            and j.parent_table in keys
+            and j.child_table != j.parent_table
+            and j.cardinality == "1:1"
+            and j.parent_unique is True
+            and not j.parent_conditions
+            and tuple(c for c, _ in j.pairs) == keys[j.child_table]
+            and tuple(p for _, p in j.pairs) == keys[j.parent_table]
+        ):
+            linked[j.child_table].add(j.parent_table)
+            linked[j.parent_table].add(j.child_table)
+    # One population: every target reaches every other through such joins.
+    start = next(iter(parents))
+    seen, todo = {start}, [start]
+    while todo:
+        for other in linked[todo.pop()] - seen:
+            seen.add(other)
+            todo.append(other)
+    if seen != set(parents):
+        return []
+    pointed = Counter(j.parent_table for j in snapshot.joins if j.parent_table in parents)
+    chosen = min(parents, key=lambda t: (-pointed[t], t))
+    return [parents[chosen]]
+
+
 def derive_concepts(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
     # A concept of a role only is derived again below (concept_roles), its words in other
     # languages kept with its name.
@@ -282,7 +333,7 @@ def derive_concepts(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
             for binding, scope in options
             if snapshot.identity_scopes.get(binding_key(name, table, binding.columns)) == scope
         ]
-        choices = selected or options
+        choices = selected or one_population(snapshot, identity, options) or options
         targets = {(scope, tuple(binding.columns)) for binding, scope in choices}
         binding, scope = choices[0]
         if len(targets) != 1:
