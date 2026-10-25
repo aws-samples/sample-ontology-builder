@@ -915,3 +915,47 @@ test('leaving a running turn for the project list and coming back shows its step
     await c.clean();
   }
 });
+
+test("going straight to another project leaves a running turn's stream to its own project", async ({
+  page,
+}) => {
+  // REVIEW 4b350ef47 #2: the screen stays mounted when the project changes under it. A's
+  // stream, still running, writes only A's state; back on A, the screen shows what it said.
+  const c = await conversation(page);
+  const other = await page.request.post('/api/projects', { data: { name: 'Other project' } });
+  const { id: b } = await other.json();
+  await showcase(page, b);
+  await agentChatOn(page, b);
+  try {
+    const thread = page.locator('.question-thread');
+    await c.emit({ type: 'agent_turn', turn: { ...c.turn, revision: 2, draft: 'A의 처음 진행' } });
+    await expect(thread.locator('.agent-response')).toContainText('A의 처음 진행');
+    await page.evaluate(() => ((window as unknown as { kept: boolean }).kept = true));
+    // A link within the app straight to B: the same route, the screen kept.
+    await page.evaluate((b) => {
+      window.history.pushState({}, '', `/projects/${b}`);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }, b);
+    await expect(page).toHaveURL(new RegExp(`/projects/${b}$`));
+    await expect(page.locator('.header-project')).toContainText('Other project');
+    // Said by A's stream while B is shown, never by A's turns list read again.
+    await c.emit({
+      type: 'agent_turn',
+      turn: { ...c.turn, revision: 3, draft: 'A에서 이어지는 진행' },
+    });
+    await expect(page.getByText('A에서 이어지는 진행')).toHaveCount(0);
+
+    await page.goBack();
+    await expect(page).toHaveURL(/conversation=agent-conversation/);
+    await expect(page.locator('.header-project')).toContainText('Agent conversation');
+    expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
+    await expect(thread.locator('.agent-response')).toContainText('A에서 이어지는 진행');
+    expect(await page.evaluate(() => (window as unknown as Channel).agentConnections)).toBe(1);
+    await c.finish();
+    await expect(thread.locator('.answer-chat-text strong')).toHaveText('사업 AU는 12명');
+    expect(c.posts()).toBe(1);
+  } finally {
+    await page.request.delete(`/api/projects/${b}`, { data: { confirm: 'Other project' } });
+    await c.clean();
+  }
+});
