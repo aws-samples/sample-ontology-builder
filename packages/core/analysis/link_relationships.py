@@ -163,9 +163,26 @@ PARENTS_ALIKE = "link.parents_alike"
 BESIDE_KEY = "link.beside_key"
 
 
+# A join onto a column that is a reference of its own table, not its key (a customer's
+# address_id, unique only because each customer has an address of its own), where that
+# table has a key of its own (customer_id):
+# - SIBLING_REFERENCE: the child column joins the same key that column refers to (a
+#   staff member's address_id and a customer's both name addresses): two tables naming
+#   one parent's rows, neither the other's parent;
+# - REVERSED_REFERENCE: the child column is its own table's key, and the reference joins
+#   it the other way (an address's address_id read as naming customers): the parent
+#   named by its child, the direction that is the reference kept.
+# Kept with why, unconfirmed (2026-10-26, Pagila: staff, store and address joined to
+# customer on address_id).
+SIBLING_REFERENCE = "link.sibling_reference"
+REVERSED_REFERENCE = "link.reversed_reference"
+
+
 UNCONFIRMED = frozenset(
     {
         BESIDE_KEY,
+        SIBLING_REFERENCE,
+        REVERSED_REFERENCE,
         DENSE_KEYS,
         DENSE_KEYS_UNNAMED,
         ROLE_REFERENCE,
@@ -422,6 +439,51 @@ def one_parent_per_column(
             if not any(subject is s for s in alive):
                 for rel in subject:
                     rel.status, rel.why = "shared_domain", PARENT_NAMED_ELSEWHERE
+
+
+def unconfirm_references_as_parents(
+    relationships: list[Relationship], columns: list[Column], own: frozenset[str]
+) -> None:
+    """Every single-pair join whose parent column is a reference of its own table rather
+    than its key is left unconfirmed, its measurement kept (SIBLING_REFERENCE,
+    REVERSED_REFERENCE): its table has a key of its own (unique, and its row number or
+    named after the table), the parent column is not it, and the parent column joins
+    another table's own key that the child joins too, or that the child is. Two columns
+    joining the same parent key are siblings: the pair between them is no join, whichever
+    is unique. A twin the parent column is joined to one row to one on a key neither
+    table owns (a hub and a service's devices on koid) is no such parent."""
+    by_table: dict[str, list[Column]] = defaultdict(list)
+    for c in columns:
+        by_table[c.table_id].append(c)
+
+    def own_key(table: str, name: str) -> bool:
+        lowered = name.lower()
+        return name == ROW_ID or lowered in own or _named_after(name, table.split(".", 1)[-1])
+
+    def keyed(table: str) -> bool:
+        return any(c.unique and own_key(table, c.name) for c in by_table.get(table, []))
+
+    joins = [
+        r
+        for r in relationships
+        if r.status == "join" and len(r.pairs) == 1 and not r.parent_conditions
+    ]
+    refers: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
+    for r in joins:
+        refers[(r.child_table, r.pairs[0].child)].add((r.parent_table, r.pairs[0].parent))
+    for r in joins:
+        [pair] = r.pairs
+        child, parent = (r.child_table, pair.child), (r.parent_table, pair.parent)
+        if own_key(*parent) or not keyed(parent[0]):
+            continue  # the parent column is its table's key, or the table has none other
+        # The keys the parent column refers to that are their own table's key: a
+        # reference's target, not a twin it is joined to one row to one (a service's
+        # devices and the hub of devices on a koid both hold).
+        above = {k for k in refers[parent] if own_key(*k) and k[0] != parent[0]}
+        if child in above:
+            r.status, r.why = "shared_domain", REVERSED_REFERENCE
+        elif above & refers[child]:
+            r.status, r.why = "shared_domain", SIBLING_REFERENCE
 
 
 def _role_of(child: str, parent: str) -> bool:
