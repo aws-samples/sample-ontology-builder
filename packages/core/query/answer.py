@@ -1044,11 +1044,13 @@ def _spec_rows(
 
 
 def _asks_through_self_join(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> bool:
-    """Whether the spec's question back names a column a join of its table to itself
-    leaves from (an employee's reports_to): what it asks is the parent row of that role,
-    which no spec reads (2026-10-25: "who reports to Nancy" asked which employee Nancy
-    is, where SQL joining the table to itself answers)."""
-    if spec.clarify is None:
+    """Whether the spec's question back, of one reading (no choice), names a column a join
+    of its table to itself leaves from (an employee's reports_to): it asks how to read
+    the role, the parent row of it, which no spec reads (2026-10-25: "who reports to
+    Nancy" asked which employee Nancy is, where SQL joining the table to itself answers)."""
+    if spec.clarify is None or len(spec.clarify.options) >= 2:
+        # Two readings or more are a choice for the person (one of two employees named
+        # Nancy): asked, whatever column they name.
         return False
     named = {
         (ref.table, ref.column)

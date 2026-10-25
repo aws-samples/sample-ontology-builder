@@ -110,3 +110,37 @@ def test_a_question_back_through_a_self_join_falls_to_a_path_writing_sql():
 def test_without_the_self_join_the_question_back_is_asked_as_before():
     got = asked(*staff(self_join=False))
     assert got.status == "needs_clarification"
+
+
+def test_a_pick_between_two_people_of_one_name_is_still_asked():
+    # Two employees named Nancy: which one is the person's to say, through the role or not.
+    two = {
+        **ASKED,
+        "clarify": {
+            **ASKED["clarify"],
+            "question": "Nancy가 두 명입니다. 어느 Nancy인가요?",
+            "options": [
+                {
+                    "label": f"Nancy ({dept})",
+                    "description": f"{dept} 부서의 Nancy에게 보고하는 직원",
+                    "meaning": f"{dept} 부서의 Nancy",
+                    "refers": [
+                        {"table": "tpch.employee", "column": "employee_id", "values": [key]},
+                        {"table": "tpch.employee", "column": "reports_to", "values": []},
+                    ],
+                }
+                for dept, key in (("North", "2"), ("South", "5"))
+            ],
+        },
+    }
+    known, run_sql = staff()
+    got = answer(
+        "Nancy가 두 명인데, 한 명을 골라 그 직원에게 보고하는 직원만 보여줘",
+        known,
+        client=FakeModel(two),
+        model_id="fake",
+        run_sql=run_sql,
+        today=TODAY,
+    )
+    assert got.status == "needs_clarification"
+    assert len(got.clarification.options) == 2

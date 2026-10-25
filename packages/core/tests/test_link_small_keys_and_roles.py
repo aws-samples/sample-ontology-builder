@@ -231,3 +231,58 @@ def test_a_plan_compiles_beside_a_self_reference():
         dimensions=[Dimension(table="tpch.employee", column="first_name", label="이름")],
     )
     assert compile_plan(known, count, today_is=date(2026, 10, 25)).sql
+
+
+def test_a_declared_reference_of_attribute_columns_beside_a_key_join_is_kept():
+    # An approver's email the catalog declares a foreign key to the account's contact
+    # email, beside the owner's account_id: a reference someone wrote, measured, kept.
+    from test_link_purchasing import linked
+
+    from core.knowledge.assemble import assemble
+
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA tpch")
+    db.execute(
+        "CREATE TABLE tpch.account AS SELECT CAST(i AS BIGINT) AS account_id, "
+        "'Account ' || i AS account_name, 'person' || i || '@example.test' AS contact_email "
+        "FROM range(40) t(i)"
+    )
+    db.execute(
+        "CREATE TABLE tpch.invoice AS SELECT CAST(i AS BIGINT) AS invoice_id, "
+        "CAST(i % 40 AS BIGINT) AS owner_id, "
+        "'person' || ((i + 1) % 40) || '@example.test' AS approver_email, "
+        "CAST(10 AS BIGINT) AS amount FROM range(60) t(i)"
+    )
+    comments = {
+        ("invoice", "owner_id"): "Foreign key to account.account_id",
+        ("invoice", "approver_email"): "Foreign key to account.contact_email",
+    }
+    measured, profiles, catalog = linked(db, comments)
+    read = {
+        "tpch.account": _read(
+            "tpch.account",
+            {"account_id": "identifier", "account_name": "attribute", "contact_email": "attribute"},
+        ),
+        "tpch.invoice": _read(
+            "tpch.invoice",
+            {"invoice_id": "identifier", "owner_id": "identifier", "approver_email": "attribute"},
+        ),
+    }
+    known = assemble(
+        project_id="p",
+        version=1,
+        source_id="s",
+        run_id="r",
+        catalog=catalog,
+        profiles={f"{p.database}.{p.table}": p for p in profiles},
+        relationships=measured.relationships,
+        interpretations=read,
+        dictionary_rows=measured.dictionary_rows,
+    )
+    pairs = {j.pairs[0] for j in known.joins if j.child_table == "tpch.invoice"}
+    assert {("owner_id", "account_id"), ("approver_email", "contact_email")} <= pairs
+    # Undeclared, the same pair of attributes is the coincidence the rule is for.
+    [email] = [r for r in measured.relationships if r.pairs[0].child == "approver_email"]
+    undeclared = email.model_copy(update={"declared": False})
+    owner = [r for r in measured.relationships if r.pairs[0].child == "owner_id"]
+    assert [r.why for r in beside_keys([*owner, undeclared], read)][-1] == BESIDE_KEY
