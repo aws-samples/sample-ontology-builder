@@ -142,6 +142,12 @@ def test_concurrent_intake_only_admits_one_agent(store):
 PAST_WINDOW = CLAIM_SECONDS + 5
 
 
+def settled(repo, ended):
+    """What AgentService.settle writes last, its cleanup done: the slot is released."""
+    ended.cleanup_pending = False
+    repo.save(ended)
+
+
 def claimed(repo, id, project="p"):
     held = repo.get(project, id)
     held.status, held.lease = "running", "lease"
@@ -158,6 +164,13 @@ def test_a_turn_no_runner_started_gives_up_the_slot_after_the_claim_window(repo)
     assert ended is not None and ended.id == "t1"
     assert repo.get("p", "t1").status == "failed"
     assert repo.get("p", "t1").error == UNSTARTED
+    # Ended, its cleanup still to do (AgentService.settle): it holds the slot till then,
+    # and the next supersede hands it back for that cleanup.
+    assert repo.active("alice").id == "t1"
+    assert supersede_stalled(repo, "alice", datetime.now(UTC)).id == "t1"
+    with pytest.raises(Refused):
+        repo.create(turn("t2", project="other", request="test-request-0002"))
+    settled(repo, ended)
     assert repo.active("alice") is None
     assert repo.create(turn("t2", project="other", request="test-request-0002")).id == "t2"
     assert repo.active("alice").id == "t2"
@@ -215,6 +228,7 @@ def test_two_intakes_superseding_the_same_turn_admit_one(repo, monkeypatch):
     outcomes = [supersede_stalled(repo, "alice", now) for _ in range(2)]
     monkeypatch.undo()
     assert [bool(o) for o in outcomes] == [True, False]
+    settled(repo, outcomes[0])
     admitted = []
     for index in (2, 3):
         try:
@@ -242,6 +256,7 @@ def test_a_turn_whose_runner_went_silent_gives_up_the_slot_after_the_lease_grace
     ended = supersede_stalled(repo, "alice", datetime.now(UTC))
     assert ended is not None and ended.id == "t1"
     assert (repo.get("p", "t1").status, repo.get("p", "t1").error) == ("failed", UNFINISHED)
+    settled(repo, ended)
     assert repo.create(turn("t2", request="test-request-0002")).id == "t2"
 
 

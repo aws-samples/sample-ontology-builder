@@ -65,10 +65,13 @@ def supersede_stalled(turns: TurnRepository, user: str, now: datetime) -> AgentT
     ending the same turn, one write lands. Ending it releases the slot as any ended turn
     does (`save`); the slot's own write still admits one new turn."""
     held = turns.active(user)
+    if held is not None and held.cleanup_pending:
+        return held  # ended already; its cleanup was cut off (AgentService.settle)
     reason = stalled(held, now) if held is not None else ""
     if held is None or not reason:
         return None
     held.status, held.finished_at, held.error = "failed", now, reason
+    held.cleanup_pending = True
     # A runner writes by its lease (AgentService.save), not by the revision it read:
     # taking the lease away is what refuses a runner that was alive after all.
     held.lease = ""
@@ -130,7 +133,7 @@ class InMemoryTurnRepository:
                 (
                     t.model_copy(deep=True)
                     for t in self._items.values()
-                    if t.user == user and t.status not in ENDED and t.deadline > now
+                    if t.user == user and t.holds_slot and t.deadline > now
                 ),
                 None,
             )

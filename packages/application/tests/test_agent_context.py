@@ -255,7 +255,7 @@ def loop_for(model, limits, data=None):
         return documents(60, call.id)
 
     loop = AgentLoop(
-        SimpleNamespace(cancel_children=lambda *_: None),
+        SimpleNamespace(cancel_children=lambda *_: None, settle=lambda turn: turn),
         model,
         SimpleNamespace(schemas=schemas, execute=execute),
     )

@@ -11,6 +11,7 @@ from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 
 from application.questions.agent_choices import asked_back
 from application.questions.agent_models import AgentTurn, ClarifyInput, ToolCall
+from application.questions.agent_service import renew_due
 from application.questions.agent_steps import note_ready, split_done
 from application.questions.answer_grounding import GroundedAnswer, references, rendered, resolve
 from mcp_contract.client import McpCallError, ProjectClient
@@ -398,9 +399,7 @@ class ModelTools:
                     step=str(result.get("step", "")),
                 )
                 # Keeping a worker lease is independent of how often UI progress changes.
-                if advanced or (
-                    turn.lease_until and (turn.lease_until - datetime.now(UTC)).total_seconds() < 60
-                ):
+                if advanced or renew_due(turn, datetime.now(UTC)):
                     await self.checkpoint(turn)
                 if result["status"] == "split":
                     for part in result.get("parts", []):

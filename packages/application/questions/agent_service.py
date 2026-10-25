@@ -3,6 +3,7 @@
 import hashlib
 import logging
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -33,7 +34,17 @@ from core.query.answer import Answer
 from core.query.firewall import DataScope
 
 LEASE_SECONDS = 120
+# A runner renews its lease once less than this is left of it: from any work it does, a
+# checkpoint or not (a response being streamed but not yet shown, a data question waited
+# on), so a live runner is never taken for a dead one (agent_store.stalled).
+RENEW_SECONDS = LEASE_SECONDS // 2
 log = logging.getLogger(__name__)
+
+
+def renew_due(turn: AgentTurn, now: datetime) -> bool:
+    return turn.lease_until is not None and turn.lease_until - now < timedelta(
+        seconds=RENEW_SECONDS
+    )
 
 
 class AgentService:
@@ -71,7 +82,7 @@ class AgentService:
         turn = self.turns.get(project, turn_id)
         if turn is None or turn.user != user:
             raise Refused(404, "턴을 찾을 수 없습니다.")
-        return turn
+        return self.settle(turn)
 
     def readable(self, turn: AgentTurn, scope: DataScope | None = None) -> bool:
         # Even a running turn has read context; check a message against the scope its
@@ -218,8 +229,7 @@ class AgentService:
             log.warning(
                 "agent.turn_stalled turn=%s claimed=%s", superseded.id, bool(superseded.lease)
             )
-            self.cancel_children(superseded)
-            self.project(superseded)
+            self.settle(superseded)
         turn = self.turns.create(turn)
         # A simultaneous intake of the same request id may have won: it is held to this
         # request as an early retry is, so a turn of another conversation is never given.
@@ -361,6 +371,7 @@ class AgentService:
         turn.cancel_requested |= latest.cancel_requested
         if turn.cancel_requested:
             turn.status, turn.text, turn.draft, turn.error = "cancelled", "", "", ""
+            turn.cleanup_pending = True
             turn.finished_at = turn.finished_at or datetime.now(UTC)
         turn.revision = latest.revision
         turn.lease_until = datetime.now(UTC) + timedelta(seconds=LEASE_SECONDS)
@@ -380,13 +391,29 @@ class AgentService:
         stored = self.turns.get(turn.project_id, turn.id)
         if stored is not None and stored.status in ENDED and stored.finished_at is not None:
             return False
+        turn.cleanup_pending = turn.status in {"failed", "cancelled"}
         try:
             self.save(turn)
         except TurnChanged:
             return False
-        if turn.status in {"failed", "cancelled"}:
-            self.cancel_children(turn)
+        self.settle(turn)
         return True
+
+    def settle(self, turn: AgentTurn) -> AgentTurn:
+        """Finish an ended turn's cleanup: stop its data questions, show its end, then
+        say so (`cleanup_pending`, written with its end). Each step may be repeated (a
+        child stopped once is left alone, a projection is of the stored end), so a
+        cleanup cut off by an error is finished by the next reader of the turn: its
+        person's next intake (it holds their slot until then) or a read of the turn. A
+        turn not ended is never touched: its children are its live runner's."""
+        if not turn.cleanup_pending or turn.status not in ENDED:
+            return turn
+        self.cancel_children(turn)
+        self.project(turn)
+        turn.cleanup_pending = False
+        with suppress(TurnChanged):  # another reader finished the same cleanup
+            self.turns.save(turn)
+        return turn
 
     def cancel_children(self, turn: AgentTurn) -> None:
         pending = list(
@@ -431,6 +458,7 @@ class AgentService:
             # check and writes the same end.
             if turn.lease_until is None or turn.lease_until <= now:
                 turn.status, turn.finished_at = "cancelled", now
+                turn.cleanup_pending = True
             try:
                 self.turns.save(turn)
                 break
@@ -438,6 +466,10 @@ class AgentService:
                 continue
         else:
             raise Refused(409, "턴 상태가 바뀌었습니다. 다시 중지해 주세요.")
+        if turn.cleanup_pending:
+            return self.settle(turn)
+        # A runner still holds it: its person's stop reaches its data questions now, and
+        # the runner writes the end at its next check.
         self.cancel_children(turn)
         self.project(turn)
         return turn
