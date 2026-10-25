@@ -1038,10 +1038,9 @@ def _both_sides(
             continue
         f = side_figures[0]
         assert f is not None
-        written = f"{at(f)[1]} {str(v).removesuffix('.0')}"
         options.append(
             Option(
-                label=f"{written} ({', '.join(named[c] for c in columns)})",
+                label=reading_label(snapshot, table, columns, at(f)[1], v, _kind(measure, f)),
                 description=", ".join(m.label for m in side_figures if m is not None),
                 meaning=f"'{measure.label}'은(는) 각각 "
                 + ", ".join(f"{m.label}({m.id})" for m in side_figures if m is not None),
@@ -1090,17 +1089,11 @@ def _threshold_asked(
     options = []
     for m in members:
         option = metric_option(snapshot, word, m)
-        name, op, _ = at(m)
-        f = next(x for x in m.filters if x.column == name and x.op == op)
-        said_as = f"{f.op} {f.value}"
-        if said_as not in option.label:
-            # Each reading says its threshold, the one written first too.
-            named = next(
-                (c.label or c.name for c in tables[m.table].columns if c.name == f.column),
-                f.column,
-            )
-            option = option.model_copy(update={"label": f"{option.label} ({named} {said_as})"})
-        options.append(option)
+        name, op, value = at(m)
+        # What the option computes, from its column and comparison: never a sibling
+        # metric's own label ("출발 지연 편수(15분 초과) (출발 지연 > 0)").
+        label = reading_label(snapshot, tables[m.table], [name], op, value, _kind(measure, m))
+        options.append(option.model_copy(update={"label": label}))
     asking = Clarification(
         kind="choice",
         term=word,
@@ -1108,6 +1101,62 @@ def _threshold_asked(
         options=options,
     )
     return spec.model_copy(update={"answerable": False, "clarify": asking}), asking
+
+
+_OP_WORDS = {
+    "ko": {">": "초과", ">=": "이상", "<": "미만", "<=": "이하"},
+    "ja": {">": "超", ">=": "以上", "<": "未満", "<=": "以下"},
+    "en": {">": "over", ">=": "at least", "<": "under", "<=": "at most"},
+}
+_KIND_WORDS = {
+    "ko": {"ratio": "비율", "count": "수", "avg": "평균", "sum": "합계"},
+    "ja": {"ratio": "割合", "count": "件数", "avg": "平均", "sum": "合計"},
+    "en": {"ratio": "share", "count": "count", "avg": "average", "sum": "total"},
+}
+
+
+def _kind(measure: Measure, m: MetricKnowledge) -> str:
+    """What a measure reading `m` computes: a ratio (it or the measure divides), else its
+    aggregation."""
+    if measure.divide_by or m.divide_by:
+        return "ratio"
+    return "count" if m.aggregation in ("count", "count_distinct") else m.aggregation
+
+
+def reading_label(
+    snapshot: KnowledgeSnapshot,
+    table: TableKnowledge,
+    columns: list[str],
+    op: str,
+    value: float,
+    kind: str,
+) -> str:
+    """An option's label saying what it computes, in the knowledge's language: the side
+    (its columns' labels), the threshold (value, unit, comparison) and the figure's kind:
+    "출발 지연 0분 초과 비율", "Departure delay over 15 min share", "出発遅延 15分超の割合"."""
+    language = snapshot.base_language if snapshot.base_language in _OP_WORDS else "ko"
+    by = {c.name: c for c in table.columns}
+
+    def label_of(name: str) -> str:
+        column = by.get(name)
+        if column is None:
+            return name
+        form = column.i18n.get(language)
+        return (form.label if form and form.label else column.label) or name
+
+    named = [label_of(c) for c in columns]
+    unit = next((by[c].unit for c in columns if c in by and by[c].unit), None) or ""
+    if language != "ko" and re.search(r"[가-힣]", unit):
+        unit = ""  # a unit written in Korean, said in no other language
+    number = f"{value:g}"
+    said = _OP_WORDS[language].get(op, op)
+    kind_said = _KIND_WORDS[language].get(kind, kind)
+    side = "·".join(named)
+    if language == "en":
+        return f"{side} {said} {number}{(' ' + unit) if unit else ''} {kind_said}"
+    if language == "ja":
+        return f"{side} {number}{unit}{said}の{kind_said}"
+    return f"{side} {number}{unit} {said} {kind_said}"
 
 
 def _words(text: str) -> set[str]:

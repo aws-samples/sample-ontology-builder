@@ -165,3 +165,53 @@ def test_a_rate_with_no_reading_of_its_own_is_asked_as_its_count_over_its_denomi
     for option in asked.options:
         edited = _edited(data, out, option)
         assert edited is not None and edited.measures[0].divide_by == ALL.id
+
+
+def test_each_option_says_what_it_computes():
+    """Review of bc73f5177: "출발 지연 편수(15분 초과) (출발 지연 > 0)" read as contradictory.
+    An option's label is its side, threshold and kind, from its column and comparison."""
+    from core.knowledge.model import TextForm
+    from core.query.metric_choice import reading_label
+
+    out_count = count(
+        "out_late", "출발 지연 편수(15분 초과)", Filter(column="out_late", op=">", value="0"),
+        unknowns=["지연의 기준(0분 초과 또는 15분 이상 등)은 확정되지 않았다."],
+    )  # fmt: skip
+    counted = with_threshold_readings(snapshot([TRIPS], metrics=[ALL, out_count, IN_COUNT]))
+    data = counted.model_copy(update={"metrics": [*counted.metrics, OUT_RATE]})
+    _, asked = threshold_choice(data, spec(), "지연된 운행 비율은?")
+    assert asked is not None
+    assert [o.label for o in asked.options] == [
+        "출발 지연 0 초과 비율",
+        "도착 지연 0 초과 비율",
+        "출발 지연 15 초과 비율",
+        "도착 지연 15 초과 비율",
+    ]
+    # Its unit, and the knowledge's language with the column's words in it.
+    timed = TRIPS.model_copy(
+        update={
+            "columns": [
+                c.model_copy(
+                    update={
+                        "unit": "min",
+                        "i18n": {
+                            "ja": TextForm(label="出発遅延", origin="generated", basis="b"),
+                            "en": TextForm(label="Departure delay", origin="generated", basis="b"),
+                        },
+                    }
+                )
+                if c.name == "out_late"
+                else c
+                for c in TRIPS.columns
+            ]
+        }
+    )
+    ko = snapshot([timed])
+    assert reading_label(ko, timed, ["out_late"], ">=", 15.0, "count") == "출발 지연 15min 이상 수"
+    en = ko.model_copy(update={"base_language": "en"})
+    assert (
+        reading_label(en, timed, ["out_late"], ">", 15.0, "ratio")
+        == "Departure delay over 15 min share"
+    )
+    ja = ko.model_copy(update={"base_language": "ja"})
+    assert reading_label(ja, timed, ["out_late"], ">", 15.0, "ratio") == "出発遅延 15min超の割合"
