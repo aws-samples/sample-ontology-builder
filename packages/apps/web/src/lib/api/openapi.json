@@ -20499,6 +20499,16 @@
       "type": "string",
       "title": "Column",
       "default": ""
+     },
+     "shown": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Note"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",

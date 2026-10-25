@@ -184,6 +184,10 @@ export default {
     newest_unsized:
       'The size of {{table}} is unknown, so its newest day was not measured again: how far its data goes is as of analysis.',
   },
+  fallthrough: {
+    other_path:
+      'The structured query could not express this calculation, so another path computed it.',
+  },
   across: {
     dates:
       'The figures of {{table}} were each counted by their own date and met on the time breakdown.',

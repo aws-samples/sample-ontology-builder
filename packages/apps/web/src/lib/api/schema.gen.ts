@@ -7168,6 +7168,7 @@ export interface components {
              * @default
              */
             column: string;
+            shown?: components["schemas"]["Note"] | null;
         };
         /** FallthroughReport */
         FallthroughReport: {

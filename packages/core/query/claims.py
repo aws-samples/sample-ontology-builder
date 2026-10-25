@@ -116,6 +116,30 @@ def held_to_sql(text: str, sql: str) -> str:
     return " ".join(s for s in _SENTENCE.split(text.strip()) if not denies(s))
 
 
+# The words an earlier attempt shows beside a later path's answer when its own words
+# denied a step that answer's SQL takes (Chinook, 2026-10-25, fea20f125 follow-up).
+OTHER_PATH = "fallthrough.other_path"
+
+
+def attempt_shown(reason: str, sql: str) -> Note | None:
+    """The note an earlier attempt is shown by beside an answer whose SQL is `sql`, when
+    its reason denies a step that SQL takes; None when it denies none (shown as it is)."""
+    if held_to_sql(reason, sql) == reason.strip() or not reason.strip():
+        return None
+    return note(OTHER_PATH)
+
+
+def held_spec_reason(reason: str, sql: str) -> str:
+    """A failed attempt's reason, carried on a later path's answer, held to that answer's
+    SQL: its denials of a step the SQL takes give way to the neutral attempt words."""
+    held = held_to_sql(reason, sql)
+    if held == reason.strip():
+        return reason
+    from core.query.notes import KO
+
+    return " ".join(p for p in (held, KO[OTHER_PATH]) if p)
+
+
 def held_note(said: Note, sql: str) -> Note | None:
     """A `text` note (a path's own words) held to the SQL it explains; None when nothing
     of it is left. Any other note is code's, as it is."""

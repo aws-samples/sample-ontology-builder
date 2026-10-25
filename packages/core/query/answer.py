@@ -28,7 +28,7 @@ from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermRef
 from core.query import plan as plan_compiler
 from core.query.age_reference import age_reference
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
-from core.query.claims import held_note, held_to_sql
+from core.query.claims import attempt_shown, held_note, held_spec_reason, held_to_sql
 from core.query.code_set_choice import code_set_choice
 from core.query.context import ContextTooLarge, ModelBusy
 from core.query.data_dates import checked, measured_days
@@ -2479,6 +2479,19 @@ def _cascade(
         notes = [held_note(Note.model_validate(n), got.sql) for n in got.notes]
         notes = [n for n in notes if n is not None]
         own = next((n.text for n in notes if n.code == "text"), "")
+        # The attempts before it, as shown: one whose words deny a step this SQL takes is
+        # a neutral word on the attempt (its reason kept for the fall-through report).
+        shown = [
+            f.model_copy(update={"shown": attempt_shown(f.reason, got.sql)})
+            if attempt_shown(f.reason, got.sql) is not None
+            else f
+            for f in passed
+        ]
+        spec = (
+            first.spec.model_copy(update={"reason": held_spec_reason(first.spec.reason, got.sql)})
+            if first.spec is not None
+            else None
+        )
         return first.model_copy(
             update={
                 "status": "answered",
@@ -2494,7 +2507,8 @@ def _cascade(
                 "message": "",
                 "refusal": None,
                 "clarification": None,
-                "fallthrough": passed,
+                "fallthrough": shown,
+                "spec": spec,
                 "tokens": tokens,
                 "elapsed_ms": elapsed,
                 "scanned_bytes": got.scanned_bytes,
