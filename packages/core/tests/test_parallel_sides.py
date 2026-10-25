@@ -215,3 +215,41 @@ def test_each_option_says_what_it_computes():
     )
     ja = ko.model_copy(update={"base_language": "ja"})
     assert reading_label(ja, timed, ["out_late"], ">", 15.0, "ratio") == "出発遅延 15min超の割合"
+
+
+def test_options_are_said_in_the_reader_s_language():
+    """The options of one question back are in the language it was asked in, the columns'
+    translations where the knowledge holds them, else their base labels."""
+    from core.knowledge.model import TextForm
+
+    def form(label):
+        return TextForm(label=label, origin="generated", basis="b")
+
+    words = {"out_late": ("Departure delay", "出発遅延"), "in_late": ("Arrival delay", "到着遅延")}
+    trips = TRIPS.model_copy(
+        update={
+            "columns": [
+                c.model_copy(
+                    update={"i18n": {"en": form(words[c.name][0]), "ja": form(words[c.name][1])}}
+                )
+                if c.name in words
+                else c
+                for c in TRIPS.columns
+            ]
+        }
+    )
+    base = snapshot([trips], metrics=[ALL, OUT_RATE, IN_COUNT])
+    data = with_threshold_readings(with_parallel_readings(base))
+    for question, first in (
+        ("지연된 운행 비율은?", "출발 지연 0 초과 비율"),
+        ("What share of trips were late?", "Departure delay over 0 share"),
+        ("遅延した運行の割合は?", "出発遅延 0超の割合"),
+    ):
+        _, asked = threshold_choice(data, spec(), question)
+        assert asked is not None and asked.options[0].label == first, question
+    # No translation: the base label, the reader's words around it.
+    bare = with_threshold_readings(
+        with_parallel_readings(snapshot([TRIPS], metrics=[ALL, OUT_RATE, IN_COUNT]))
+    )
+    _, asked = threshold_choice(bare, spec(), "What share of trips were late?")
+    assert asked is not None and asked.options[0].label == "출발 지연 over 0 share"

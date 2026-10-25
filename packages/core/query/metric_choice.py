@@ -759,6 +759,10 @@ def threshold_choice(
 
     if not question:
         return spec, None
+    from core.knowledge.forms import question_language
+
+    # The reader's language: the question's; its options are said in it.
+    reader = question_language(question, snapshot.base_language)
     pairs = threshold_pairs(snapshot)
     tables = {t.id: t for t in snapshot.tables}
     by_id = {m.id: m for m in snapshot.metrics}
@@ -824,6 +828,7 @@ def threshold_choice(
                         next(c for c in tables[chosen.table].columns if c.name == at(chosen)[0]),
                         members,
                     ),
+                    reader,
                 )  # fmt: skip
             if slot == "metric" and any(
                 c.column == name and c.table == chosen.table for c in measure.filters
@@ -847,7 +852,9 @@ def threshold_choice(
             if len(said) > 1:
                 # Two numbers said of one side: which is meant is asked, never one picked.
                 if slot == "metric":
-                    return _threshold_asked(snapshot, spec, measure, chosen, members, tables, at)
+                    return _threshold_asked(
+                        snapshot, spec, measure, chosen, members, tables, at, reader
+                    )
                 continue
             picked: MetricKnowledge | None = None
             written: Condition | None = None
@@ -858,7 +865,9 @@ def threshold_choice(
                 elif len(sides) > 1:
                     # The number said, the side not: asked among that number's readings.
                     if slot == "metric" and len(same) > 1:
-                        return _threshold_asked(snapshot, spec, measure, chosen, same, tables, at)
+                        return _threshold_asked(
+                            snapshot, spec, measure, chosen, same, tables, at, reader
+                        )
                 elif (
                     op is not None
                     and slot == "metric"
@@ -890,7 +899,7 @@ def threshold_choice(
                 if len(members) > _ASKED_AT_MOST:
                     members = [m for m in members if at(m)[2] == chosen_value] or members
                 return _threshold_asked(
-                    snapshot, spec, measure, chosen, members[:_ASKED_AT_MOST], tables, at
+                    snapshot, spec, measure, chosen, members[:_ASKED_AT_MOST], tables, at, reader
                 )
     return spec, None
 
@@ -999,6 +1008,7 @@ def _both_sides(
     tables: dict[str, TableKnowledge],
     at: Callable[[MetricKnowledge], tuple[str, str, float]],
     quantities: list[Quantity],
+    reader: str = "ko",
 ) -> tuple[QuerySpec, Clarification | None]:
     """The spec with one measure a side, each at one reading: the question's number, else
     the spec's own; the readings asked when the sides hold several and the question says
@@ -1040,7 +1050,9 @@ def _both_sides(
         assert f is not None
         options.append(
             Option(
-                label=reading_label(snapshot, table, columns, at(f)[1], v, _kind(measure, f)),
+                label=reading_label(
+                    snapshot, table, columns, at(f)[1], v, _kind(measure, f), reader
+                ),
                 description=", ".join(m.label for m in side_figures if m is not None),
                 meaning=f"'{measure.label}'은(는) 각각 "
                 + ", ".join(f"{m.label}({m.id})" for m in side_figures if m is not None),
@@ -1082,8 +1094,10 @@ def _threshold_asked(
     members: list[MetricKnowledge],
     tables: dict[str, TableKnowledge],
     at: Callable[[MetricKnowledge], tuple[str, str, float]],
+    reader: str = "ko",
 ) -> tuple[QuerySpec, Clarification]:
-    """The question asked back among a threshold's readings, each option saying its own."""
+    """The question asked back among a threshold's readings, each option saying its own in
+    the reader's language (`reader`)."""
     members = sorted(members, key=lambda m: at(m)[2])
     word = measure.label or chosen.label
     options = []
@@ -1092,7 +1106,9 @@ def _threshold_asked(
         name, op, value = at(m)
         # What the option computes, from its column and comparison: never a sibling
         # metric's own label ("출발 지연 편수(15분 초과) (출발 지연 > 0)").
-        label = reading_label(snapshot, tables[m.table], [name], op, value, _kind(measure, m))
+        label = reading_label(
+            snapshot, tables[m.table], [name], op, value, _kind(measure, m), reader
+        )
         options.append(option.model_copy(update={"label": label}))
     asking = Clarification(
         kind="choice",
@@ -1130,11 +1146,13 @@ def reading_label(
     op: str,
     value: float,
     kind: str,
+    language: str | None = None,
 ) -> str:
     """An option's label saying what it computes, in the knowledge's language: the side
     (its columns' labels), the threshold (value, unit, comparison) and the figure's kind:
     "출발 지연 0분 초과 비율", "Departure delay over 15 min share", "出発遅延 15分超の割合"."""
-    language = snapshot.base_language if snapshot.base_language in _OP_WORDS else "ko"
+    language = language or snapshot.base_language
+    language = language if language in _OP_WORDS else "ko"
     by = {c.name: c for c in table.columns}
 
     def label_of(name: str) -> str:
