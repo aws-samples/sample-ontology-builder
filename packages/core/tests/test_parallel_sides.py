@@ -85,3 +85,62 @@ def test_a_question_naming_no_side_is_asked_once_with_the_readings():
     assert asked is None and by[out.measures[0].metric].name == "out_rate_on_in_late_at_15"
     _, asked = threshold_choice(data, spec(), "15분 넘게 지연된 운행 비율은?")
     assert asked is not None and len(asked.options) == 2
+
+
+def test_the_copy_reads_every_reference_on_the_other_side():
+    """Review 4f37d263e No 1: "도착 지연 평균" averaged the departure column (6.67 for 20).
+    The column it computes, each condition and what it divides by move; one that cannot is
+    no copy."""
+    from test_query_semantics import _ran, loaded
+
+    from core.query.plan import compile_plan
+
+    late_out = Filter(column="out_late", op=">", value="0")
+    mean = MetricKnowledge(
+        id="d.trips.out_mean", name="out_mean", label="출발 지연 평균", table="d.trips",
+        aggregation="avg", target_column="out_late", filters=[late_out], time_column=None,
+    )  # fmt: skip
+    made = {
+        m.name: m
+        for m in with_parallel_readings(snapshot([TRIPS], metrics=[ALL, mean, IN_COUNT])).metrics
+    }
+    copy = made["out_mean_on_in_late"]
+    assert (copy.target_column, [f.column for f in copy.filters]) == ("in_late", ["in_late"])
+    known = snapshot([TRIPS], metrics=[ALL, mean, IN_COUNT, copy])
+    rows = {"d.trips": [("a", 5, 30, 1, 1), ("b", 10, 10, 1, 1), ("c", 0, 0, 1, 1)]}
+    sql = compile_plan(
+        known, QuerySpec(answerable=True, measures=[Measure(metric=copy.id, label="x")])
+    ).sql
+    assert _ran(loaded(known, rows), sql) == [(20.0,)]
+    # Divided by a count of the departure column that no metric reads on arrival: none.
+    timed = count(
+        "out_timed", "출발 기록 수", Filter(column="out_late", op="is not null", value="")
+    )
+    share = count("out_share", "출발 지연 비율", late_out, over="out_timed")
+    bare = snapshot([TRIPS], metrics=[ALL, timed, share, IN_COUNT])
+    assert "out_share_on_in_late" not in {m.name for m in with_parallel_readings(bare).metrics}
+
+
+def test_a_question_asking_every_side_reads_each():
+    """Review 4f37d263e No 2: "출발·도착 지연 비율을 각각 비교" was asked to pick one. Each
+    side a measure; the readings asked once when the question says none."""
+    from core.query.answer import _edited
+
+    data = known()
+    by = {m.id: m for m in data.metrics}
+    out, asked = threshold_choice(data, spec(), "출발·도착 지연 비율을 각각 비교해줘")
+    assert asked is not None and len(asked.options) == 2
+    assert [by[m.metric].name for m in out.measures] == ["out_rate", "out_rate_on_in_late"]
+    # An option reads both sides at its reading.
+    edited = _edited(data, out, asked.options[1])
+    assert edited is not None
+    assert [by[m.metric].name for m in edited.measures] == [
+        "out_rate_at_15",
+        "out_rate_on_in_late_at_15",
+    ]
+    out, asked = threshold_choice(data, spec(), "출발과 도착이 15분 넘게 지연된 비율을 비교해줘")
+    assert asked is None
+    assert [by[m.metric].name for m in out.measures] == [
+        "out_rate_at_15",
+        "out_rate_on_in_late_at_15",
+    ]
