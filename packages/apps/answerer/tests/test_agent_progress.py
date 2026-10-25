@@ -220,3 +220,153 @@ def test_a_withheld_turn_sends_no_progress_or_results(
     finally:
         enabled.readable = readable
     assert NEW.isdisjoint(kinds(events))
+
+
+def test_a_preface_taken_back_never_sends_a_lower_step_number(
+    app, client, as_user, connected, enabled
+):
+    """A response streamed as text, then ended with a tool call: its compose step is taken
+    back, but the step numbers a reader already got never go down nor are issued again
+    (REVIEW d035bb96e #6)."""
+    import asyncio
+
+    from knoria_answerer.agent_stream import AgentServices, stream
+    from knoria_answerer.stream import Services
+
+    receipt = create(client, as_user, connected)
+    seen_compose = asyncio.Event()
+
+    class Prefacing(Model):
+        async def stream(self, model_id, messages, tools, output_tokens, on_text):
+            reply = self.responses.pop(0)
+            text = [b["text"] for b in reply.content if "text" in b]
+            if text:
+                await on_text(text[0])
+                await asyncio.wait_for(seen_compose.wait(), 2)
+            return reply
+
+    preface = ModelReply(
+        [
+            {"text": "자료를 확인하겠습니다."},
+            {"toolUse": {"toolUseId": "call-1", "name": "list_metrics", "input": {}}},
+        ]
+    )
+    routing = Prefacing(preface, ModelReply([{"text": "등록된 지표는 두 개입니다."}]))
+
+    async def scenario():
+        events = []
+        async for event in stream(
+            AgentServices(Services(api=app, poll_seconds=0.01), routing),
+            "alice",
+            connected,
+            receipt["turn"]["id"],
+        ):
+            events.append(event)
+            if event["type"] == "progress" and event["step"] == "composing":
+                seen_compose.set()
+        return events
+
+    events = asyncio.run(asyncio.wait_for(scenario(), 10))
+    progress = [e for e in events if e["type"] == "progress"]
+    assert "composing" in [e["step"] for e in progress]  # the preface was observed
+    numbers = [e["sequence"] for e in progress]
+    assert numbers == sorted(numbers), numbers
+    # A number names one step: never a different step under a number already sent.
+    named: dict[int, str] = {}
+    for event in progress:
+        for step in event["history"]:
+            assert step["sequence"] <= event["sequence"]
+        first = named.setdefault(event["sequence"], event["step"])
+        assert first == event["step"] or first == "composing", (event["sequence"], first)
+    turn = enabled.get(connected, receipt["turn"]["id"], "alice")
+    assert [s.sequence for s in turn.steps] == sorted({s.sequence for s in turn.steps})
+    assert "composing" not in [s.step for s in turn.steps[:-1]]
+
+
+def test_a_document_the_reader_can_no_longer_see_is_not_named_again(
+    app, client, as_user, connected, enabled
+):
+    """A turn that read a document ends (failed: the document went away), and its
+    progress replayed on reconnect names it no more: every step's words pass the reader's
+    current document access, as the live events do (REVIEW d035bb96e #7)."""
+    from datetime import UTC, datetime
+
+    from application.questions.agent_models import ToolCall
+    from application.questions.agent_steps import close, step_to
+    from core.documents.model import Document
+
+    name = "비공개 인수 검토 자료.pdf"
+    app.state.documents.put(
+        Document(
+            id="doc-private",
+            project_id=connected,
+            name=name,
+            media_type="application/pdf",
+            uploaded_by="alice",
+            uploaded_at=datetime.now(UTC),
+            status="analyzed",
+            analysis_version=1,
+        )
+    )
+    receipt = create(client, as_user, connected)
+    turn = enabled.claim(enabled.get(connected, receipt["turn"]["id"], "alice"))
+    turn.calls.append(
+        ToolCall(id="read", name="get_document_evidence", arguments={"document_id": "doc-private"})
+    )
+    step_to(turn, "understanding")
+    step_to(turn, "reading_documents", "read", {"document": name})
+    turn.status, turn.error = "failed", "답변에 사용한 자료가 삭제되거나 철회되었습니다."
+    turn.finished_at = datetime.now(UTC)
+    close(turn, turn.finished_at)
+    enabled.save(turn)
+
+    visible = run(app, Model(), connected, turn.id)
+    assert name in json.dumps([e for e in visible if e["type"] == "progress"], ensure_ascii=False)
+
+    app.state.documents.delete(connected, "doc-private")
+    events = run(app, Model(), connected, turn.id)
+    progress = [e for e in events if e["type"] == "progress"]
+    assert progress, "the steps are still told, without the name"
+    assert name not in json.dumps(progress, ensure_ascii=False)
+    read = next(s for s in progress[-1]["history"] if s["step"] == "reading_documents")
+    assert read["words"] == {} and read["text"] == "자료를 읽고 있습니다"
+
+
+def test_a_stop_between_progress_and_a_result_sends_no_result(
+    app, client, as_user, connected, model, enabled
+):
+    """A turn stopped while a reader was being sent its progress is sent no result after
+    (the stop is read again before each result_ready)."""
+    import asyncio
+
+    from knoria_answerer.agent_stream import AgentServices, stream
+    from knoria_answerer.stream import Services
+
+    model.spec = COUNTED
+    receipt = create(client, as_user, connected)
+    run(
+        app,
+        Model(tool("ask", {"question": "결제 건수"}), ModelReply([{"text": "끝."}])),
+        connected,
+        receipt["turn"]["id"],
+    )
+
+    # The finished turn is read as one still being stopped: the replay's progress goes
+    # first, then the stop lands.
+    async def scenario():
+        events = []
+        async for event in stream(
+            AgentServices(Services(api=app, poll_seconds=0.01), Model()),
+            "alice",
+            connected,
+            receipt["turn"]["id"],
+        ):
+            events.append(event)
+            if event["type"] == "progress":
+                held = enabled.turns.get(connected, receipt["turn"]["id"])
+                held.cancel_requested = True
+                enabled.turns.save(held)
+        return events
+
+    events = asyncio.run(asyncio.wait_for(scenario(), 10))
+    assert "progress" in kinds(events) and "result_ready" not in kinds(events)

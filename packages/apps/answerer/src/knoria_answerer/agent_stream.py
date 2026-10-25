@@ -14,7 +14,7 @@ from application.observing import polling_watch
 from application.questions.agent_loop import AgentModel
 from application.questions.agent_models import ENDED, AgentTurn, ReadyPart, TurnView, view
 from application.questions.agent_service import AgentService
-from application.questions.agent_steps import progress_event, progress_key
+from application.questions.agent_steps import progress_event, progress_key, step_documents
 from application.questions.agent_store import TurnChanged
 from application.questions.execution_trace import keep as keep_trace
 from application.refusals import Refused
@@ -177,7 +177,8 @@ async def stream(
         seen: tuple[int, str] | None = None
         pending: TurnView | None = None
         # The additive events this connection sent (docs/AGENT-PROGRESS-EVENTS.md).
-        progressed: tuple[int, str, bool] | None = None
+        progressed = ""
+        sent_sequence = 0
         offered: set[str] = set()
         while True:
             turn = await asyncio.to_thread(services.agent.get, project, turn_id, user)
@@ -208,13 +209,28 @@ async def stream(
                 }
                 seen = (current.revision, withheld)
             if not withheld:
-                if progressed != progress_key(turn) and (step := progress_event(turn)):
+                # The documents its steps name, as this reader may see them now.
+                named = step_documents(turn)
+                visible = (
+                    await asyncio.to_thread(services.agent.documents_readable, turn, named)
+                    if named
+                    else set()
+                )
+                step = progress_event(turn, readable_documents=visible)
+                if (
+                    step is not None
+                    and step["sequence"] >= sent_sequence
+                    and progressed != (key := progress_key(step))
+                ):
                     yield step
-                    progressed = progress_key(turn)
-                stopped = turn.cancel_requested or turn.status in {"failed", "cancelled"}
-                for part in [] if stopped else turn.ready:
+                    progressed, sent_sequence = key, step["sequence"]
+                for part in turn.ready:
                     if part.part_id in offered:
                         continue
+                    # A stop that landed while the last event was being sent sends no more.
+                    latest = await asyncio.to_thread(services.agent.get, project, turn_id, user)
+                    if latest.cancel_requested or latest.status in {"failed", "cancelled"}:
+                        break
                     offered.add(part.part_id)
                     ready = await asyncio.to_thread(ready_event, api, principal, turn, part)
                     if ready is not None:

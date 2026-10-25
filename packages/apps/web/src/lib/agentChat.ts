@@ -2,6 +2,7 @@ import i18n, { locale } from '../i18n';
 import { request } from './api';
 import { invocationsOf, invokeRuntime, runtimeSession } from './agentcore';
 import type { AnswerEvent, Following } from './answerStream';
+import type { LiveEvent } from './agentProgress';
 import type { ClarifyReply, Question } from './questions';
 
 export type AgentTurn = {
@@ -69,43 +70,96 @@ export const agentTurns = {
     }),
 };
 
-const connected = new Map<string, Promise<void>>();
+/**
+ * One stream per turn, however many screens observe it. A screen that comes back while its
+ * stream lives (it left the project and returned) is attached to it and told what the
+ * stream has said so far: its connection, the latest turn, the current step and the
+ * results settled early (REVIEW d035bb96e #8). A screen that goes calls `leaveAgent`.
+ */
+type Stream = {
+  question: Question;
+  done: Promise<void>;
+  observers: Set<Following>;
+  state: AgentConnection;
+  turn?: AgentTurn;
+  progress?: LiveEvent;
+  ready: LiveEvent[];
+};
+const connected = new Map<string, Stream>();
+
+function attach(stream: Stream, following: Following) {
+  if (stream.observers.has(following)) return;
+  stream.observers.add(following);
+  following.accepted?.(stream.question);
+  following.connection?.(stream.question, stream.state);
+  if (stream.turn) following.agent?.(stream.turn);
+  for (const event of [...(stream.progress ? [stream.progress] : []), ...stream.ready])
+    following.live?.(event);
+}
+
+/** The screen behind `following` is gone: its stream goes on for the others, and the server. */
+export function leaveAgent(following: Following) {
+  for (const stream of connected.values()) stream.observers.delete(following);
+}
 
 export function resumeAgent(project: string, question: Question, following: Following) {
   const key = `${project}/${question.id}`;
   const existing = connected.get(key);
-  if (existing) return existing;
+  if (existing) {
+    attach(existing, following);
+    return existing.done;
+  }
   let completed = false;
+  const stream: Stream = {
+    question,
+    done: Promise.resolve(),
+    observers: new Set([following]),
+    state: 'connecting',
+    ready: [],
+  };
+  const each = (tell: (observer: Following) => void) => [...stream.observers].forEach(tell);
+  const state = (next: AgentConnection) => {
+    stream.state = next;
+    each((o) => o.connection?.(question, next));
+  };
   following.accepted?.(question);
-  following.connection?.(question, 'connecting');
-  const connection = invokeRuntime<AnswerEvent>(
+  state('connecting');
+  stream.done = invokeRuntime<AnswerEvent>(
     url,
     runtimeSession('answerer', project),
     { action: 'agent_run', project_id: project, turn_id: question.id },
     (event) => {
-      following.connection?.(question, 'live');
-      if (event.type === 'agent_turn') following.agent?.(event.turn);
-      else if (event.type === 'progress' || event.type === 'result_ready') following.live?.(event);
-      else if (event.type === 'stage' || event.type === 'answer')
-        following.changed(question, event);
+      if (stream.state !== 'live') state('live');
+      if (event.type === 'agent_turn') {
+        stream.turn = event.turn;
+        each((o) => o.agent?.(event.turn));
+      } else if (event.type === 'progress' || event.type === 'result_ready') {
+        if (event.type === 'progress') stream.progress = event;
+        else if (
+          !stream.ready.some((e) => e.type === 'result_ready' && e.part_id === event.part_id)
+        )
+          stream.ready.push(event);
+        each((o) => o.live?.(event));
+      } else if (event.type === 'stage' || event.type === 'answer')
+        each((o) => o.changed(question, event));
       else if (event.type === 'done') completed = true;
     },
     i18n.t('project:page.answererUnreachable'),
   )
     .then(() => {
       if (!completed) throw new Error(i18n.t('project:page.answererUnreachable'));
-      following.connection?.(question, 'closed');
+      state('closed');
     })
     .catch((error: unknown) => {
-      following.connection?.(question, 'disconnected');
+      state('disconnected');
       throw error;
     })
     .finally(() => {
       connected.delete(key);
-      following.ended(question);
+      each((o) => o.ended(question));
     });
-  connected.set(key, connection);
-  return connection;
+  connected.set(key, stream);
+  return stream.done;
 }
 
 export async function askAgent(

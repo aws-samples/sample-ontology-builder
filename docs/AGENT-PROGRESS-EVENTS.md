@@ -19,7 +19,7 @@ answerer runtime의 `agent_run` 스트림(`knoria_answerer.agent_stream.stream`)
 |---|---|---|
 | `type` | `"progress"` | |
 | `turn_id` | string | 턴 ID (= `accepted.question_id`) |
-| `sequence` | int | 현재 단계의 번호. 턴 안에서 증가만 한다 |
+| `sequence` | int | 현재 단계의 번호. 턴 안에서 감소하지 않고, 한 번 보낸 번호보다 낮은 번호를 다시 쓰지 않는다. 도구 호출로 끝난 응답의 소개 문장(`composing`)을 거둘 때는 그 앞 단계가 거둔 단계의 번호를 이어받는다(같은 번호에서 `step`만 바뀔 수 있다) |
 | `step` | string | 단계 코드(아래 표). 바뀌지 않는 식별자 |
 | `text` | string | `language`로 쓴 한 문장. 고정 템플릿에 `words`만 채운 것 |
 | `words` | object | 문장을 채운 값. 키: `metric`, `table`, `document`(문자열), `done`, `total`(정수) |
@@ -55,6 +55,8 @@ answerer runtime의 `agent_run` 스트림(`knoria_answerer.agent_stream.stream`)
 만든다. `words`에는 사람이 이미 화면에서 보는 말만 들어간다: 카탈로그의 지표·테이블 라벨,
 문서 이름, 개수. 모델이 쓴 말, ID, SQL은 들어가지 않으며 ID와 같은 라벨이나 식별자 모양
 (`_`/`.`가 있는 한 단어)의 라벨은 버린다. 한 줄로 정리하고 80자에서 자른다. 문서 이름은
+보낼 때마다(실시간이든 재접속의 `history`든) 읽는 사람의 현재 문서 권한으로 다시 확인한다.
+지금 볼 수 없는 문서(권한 철회·삭제)를 가리키는 단계는 `words` 없이 기본 문장으로 간다. 문서 이름은
 원본이 정한 문자열이므로 반드시 텍스트로 그린다(HTML 해석 금지).
 
 기간(period)은 진행 문장에 넣지 않는다. 데이터 엔진이 기간을 확정하는 것은 답을 낼 때이므로
@@ -96,7 +98,7 @@ answerer runtime의 `agent_run` 스트림(`knoria_answerer.agent_stream.stream`)
   최종 `answer`와 턴 아래 결과에 한 번 보인다). 되묻는 부분에 답하면 그 부분만 이어서 계산된다.
 - 스트림은 보내기 직전에 그 결과를 공개 필터로 다시 읽는다. 지금 가려졌거나 이 턴의 결과가
   아니면 보내지 않는다(그 연결에서 다시 시도하지 않는다).
-- 턴 중지·실패 뒤에는 새 `result_ready`를 보내지 않는다. 이미 보낸 결과는 실제로 계산되어
+- 턴 중지·실패 뒤에는 새 `result_ready`를 보내지 않는다(각 `result_ready` 직전에 턴을 다시 읽는다). 이미 보낸 결과는 실제로 계산되어
   검증된 결과이며, 기존 화면도 끝난 턴 아래에 그 결과를 보인다.
 
 ## 순서 보장
@@ -110,6 +112,7 @@ answerer runtime의 `agent_run` 스트림(`knoria_answerer.agent_stream.stream`)
 3. 모든 `progress`와 `result_ready`는 `answer`보다 먼저 온다. 턴이 끝나면 `finished: true`인
    마지막 `progress`, 남은 `result_ready`, `answer`, `done` 순이다.
 4. `progress.sequence`는 감소하지 않는다. 같은 `part_id`는 한 연결에서 한 번만 온다.
+   같은 번호의 `progress`가 다시 오면(단계·`words`·이력이 바뀐 경우) 앞의 것을 대신한다.
 5. 다시 연결하면(같은 턴 ID로 `agent_run`) 현재 `progress`(전체 `history` 포함)와 지금까지
    확정된 `result_ready`가 다시 온다. 클라이언트는 `part_id`로 중복을 걸러 낸다.
 6. `agent_turn.turn.withheld`가 있는(권한이 좁아진) 동안에는 두 이벤트 모두 보내지 않는다.
@@ -142,3 +145,10 @@ revision만 큰 `agent_turn`이 하나 더 올 수 있다. 기존 클라이언�
  "question": {"id": "question-…-a1", "status": "answered", "agent_turn_id": "question-…",
               "answer": {"columns": ["…"], "rows": [["…"]], "column_readings": ["…"], "notes": []}}}
 ```
+
+## 웹의 관찰자
+
+웹(`lib/agentChat.ts`)은 턴마다 연결을 하나만 연다. 실행 중에 화면을 떠났다가(SPA 안의 이동)
+돌아오면 새 화면은 살아 있는 연결에 붙고, 그 연결이 지금까지 받은 연결 상태·마지막
+`agent_turn`·현재 `progress`·`result_ready`를 먼저 받은 뒤 이후 이벤트를 받는다. 떠난 화면은
+`leaveAgent`로 빠진다. 전체 새로고침은 새 연결을 열고 서버가 같은 내용을 다시 보낸다.

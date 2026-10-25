@@ -41,7 +41,13 @@ def attach(app: FastAPI, settings: Settings, turns: TurnRepository | None = None
             policy.allows(document) for document in documents
         )
 
+    def documents_readable(turn: AgentTurn, ids: set[str]) -> set[str]:
+        documents = app.state.documents.get_many(turn.project_id, sorted(ids))
+        policy = app.state.document_access.policy(turn.project_id, turn.user)
+        return {document.id for document in documents if policy.allows(document)}
+
     app.state.agent_service.source_readable = source_readable
+    app.state.agent_service.documents_readable = documents_readable
 
 
 def agent_backend(settings: Settings) -> FastAPI:

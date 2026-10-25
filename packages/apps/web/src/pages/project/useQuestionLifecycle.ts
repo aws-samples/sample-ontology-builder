@@ -1,5 +1,13 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from 'react';
 import {
   answersStream,
   askStreamed,
@@ -20,6 +28,7 @@ import { threadOf } from './question-thread';
 import {
   agentTurns,
   askAgent,
+  leaveAgent,
   resumeAgent,
   mergeTurns,
   turnActive,
@@ -157,7 +166,7 @@ export function useQuestionLifecycle({
   // A question streamed by the answerer: each step and its answer put where the screen
   // reads the question (its conversation, the one just sent); once the stream ends, from
   // the API again, read as any other.
-  const following: Following = {
+  const thisRender: Following = {
     agent: (turn) => {
       const key = keys.agentTurns(projectId, turn.conversation_id);
       const previous = queryClient
@@ -202,6 +211,24 @@ export function useQuestionLifecycle({
       refresh(taken.conversation_id);
     },
   };
+  // One observer for this screen's whole life, telling its latest render: a stream it
+  // joins again is joined once (agentChat.resumeAgent), and it leaves when the screen goes.
+  const latest = useRef(thisRender);
+  useLayoutEffect(() => {
+    latest.current = thisRender;
+  });
+  const following = useMemo<Following>(
+    () => ({
+      agent: (turn) => latest.current.agent?.(turn),
+      live: (event) => latest.current.live?.(event),
+      connection: (question, state) => latest.current.connection?.(question, state),
+      accepted: (question) => latest.current.accepted?.(question),
+      changed: (question, event) => latest.current.changed(question, event),
+      ended: (question) => latest.current.ended(question),
+    }),
+    [],
+  );
+  useEffect(() => () => leaveAgent(following), [following]);
   const ask = useMutation({
     mutationFn: (question: string) =>
       useAgent
