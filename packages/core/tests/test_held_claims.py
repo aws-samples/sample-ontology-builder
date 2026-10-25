@@ -11,7 +11,7 @@ from test_query_semantics import column, join, snapshot, table
 from core.knowledge.concepts import derive_concepts
 from core.knowledge.merge import replace_source
 from core.knowledge.model import Concept
-from core.knowledge.stability import concept_regressions
+from core.knowledge.stability import concept_regressions, dropped_bindings
 
 DEVICES, HEALTH, LOGS = "d.devices", "d.health", "d.logs"
 
@@ -148,3 +148,61 @@ def test_a_candidate_that_unsettles_unchanged_tables_is_flagged():
     said = concept_regressions(active, candidate)
     assert "identity device d.health(deviceid)" in said
     assert "unaligned device d.logs(deviceid)" in said
+
+
+KEY = "d.products"
+
+
+def test_a_held_composite_identity_keeps_another_concepts_reference_to_a_part_of_it():
+    products = table(
+        "d.products",
+        [
+            column("game_id", "string", "identifier"),
+            column("product_id", "string", "identifier"),
+            column("price", "bigint", "measure"),
+        ],
+        role="dimension",
+        label="상품",
+        key_columns=["game_id", "product_id"],
+        key_verified=True,
+        rows=50,
+    )
+    concepts = [
+        Concept(
+            name="product",
+            label="상품",
+            identifiers=["d.products.game_id", "d.products.product_id"],
+        ),
+        Concept(name="game", label="게임", identifiers=[f"{KEY}.game_id"]),
+    ]
+
+    def known():
+        made = snapshot(
+            [products],
+            schema_version=3,
+            identifier_format="scoped-v1",
+            identifier_manifest="reviewed-manifest",
+        )
+        return derive_concepts(
+            made.model_copy(update={"concepts": concepts, "analysis_runs": ["r"]})
+        )
+
+    merged = derive_concepts(replace_source(known(), known(), "s"))
+    [game] = [c for c in merged.concepts if c.name == "game"]
+    assert game.identifiers == ["d.products.game_id"]
+    assert [(b.table, b.columns) for b in game.bindings] == [("d.products", ["game_id"])]
+    # A candidate without it is flagged.
+    lost = merged.model_copy(
+        update={
+            "concepts": [c for c in merged.concepts if c.name != "game"]
+            + [game.model_copy(update={"bindings": []})]
+        }
+    )
+    assert dropped_bindings(merged, lost) == ["dropped game d.products(game_id)"]
+
+
+def test_an_empty_published_label_takes_the_analysis_label():
+    active = knowledge(PUBLISHED, label="")
+    fresh = knowledge(PUBLISHED, label="헬스 스냅샷")
+    merged = replace_source(active, fresh, "s")
+    assert [t.label for t in merged.tables if t.id == HEALTH] == ["헬스 스냅샷"]

@@ -78,7 +78,11 @@ def _held_identities(
     for (table, columns), name in sorted(owned.items()):
         claim = {f"{table}.{c}" for c in columns}
         for other, concept in list(held.items()):
-            if other != name and claim & set(concept.identifiers):
+            # Only another concept claiming exactly those columns there (another reading
+            # of what the rows are): one claiming a part of them (a game a product of
+            # (game_id, product_id) belongs to) is a reference, and stays.
+            mine = {i for i in concept.identifiers if i.startswith(f"{table}.")}
+            if other != name and mine == claim:
                 kept = [i for i in concept.identifiers if i not in claim]
                 held[other] = concept.model_copy(update={"identifiers": kept})
         own = held.get(name) or next(c for c in active.concepts if c.name == name)
@@ -114,9 +118,9 @@ def _held_roles(active: KnowledgeSnapshot, tables: list[TableKnowledge]) -> list
                     # Its name too: a family's members are told apart by their labels'
                     # common words (2026-10-25 v138: "KME 프로파일(US)" read as "KME 등록
                     # 프로파일(US)" lost the family's question back).
-                    # A label the analysis gave is held; none (an interpretation that
-                    # failed) is left as read.
-                    "label": before.label if table.label else table.label,
+                    # A published label held over the analysis's; none published, or none
+                    # given (an interpretation that failed), the label as read.
+                    "label": before.label if before.label and table.label else table.label,
                 }
             )
         )

@@ -51,3 +51,29 @@ def concept_regressions(active: KnowledgeSnapshot, candidate: KnowledgeSnapshot)
             ):
                 found.append(f"identity {where}")
     return sorted(found)
+
+
+def dropped_bindings(active: KnowledgeSnapshot, candidate: KnowledgeSnapshot) -> list[str]:
+    """`dropped concept table(columns)`: an aligned binding, on a table of unchanged
+    evidence, of a concept both versions hold, gone from the candidate altogether (a
+    game's reference to a product's game_id). Said beside concept_regressions, not
+    blocking: the analysis's claims still churn this way (2026-10-25: v129 to v138 had
+    57), and each one is a person's to look at."""
+    before = {t.id: t for t in active.tables}
+    names = {t.id: f"{t.database}.{t.name}" for t in candidate.tables}
+    unchanged = {
+        t.id
+        for t in candidate.tables
+        if t.id in before
+        and before[t.id].source_id == t.source_id
+        and _same_evidence(before[t.id], t)
+    }
+    present = {(c.name, b.table, tuple(b.columns)) for c in candidate.concepts for b in c.bindings}
+    held = {c.name for c in candidate.concepts}
+    return sorted(
+        f"dropped {c.name} {names[b.table]}({', '.join(b.columns)})"
+        for c in active.concepts
+        if c.name in held
+        for b in c.bindings
+        if b.table in unchanged and b.aligned and (c.name, b.table, tuple(b.columns)) not in present
+    )
