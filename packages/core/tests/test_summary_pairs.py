@@ -282,3 +282,16 @@ def test_a_pair_s_kept_measure_is_keyed_by_what_its_ratios_divide_by():
     )
     pair = (BATCH_RATE, GADGET_RATE)
     assert pair_key(known, pair) != pair_key(edited, pair)
+
+
+def test_a_summary_matching_most_groups_is_a_pair_half_is_not():
+    """2026-10-25, a customer project: a summary's counts equal the rows for 64 of 116
+    groups (counts kept as of each group's start drift from rows that moved): held apart at
+    0.9. A majority of exact groups says the summary counts those rows."""
+    from core.knowledge.definitions import summarizes
+    from core.knowledge.model import SummaryMatch
+
+    assert summarizes(SummaryMatch(column="c", groups=116, matched=64))
+    assert not summarizes(SummaryMatch(column="c", groups=2, matched=1))
+    assert not summarizes(SummaryMatch(column="c", groups=135, matched=30))
+    assert not summarizes(SummaryMatch(column="c", groups=0, matched=0))
