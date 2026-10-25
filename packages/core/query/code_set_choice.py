@@ -13,6 +13,7 @@ from typing import Any
 
 from core.knowledge.model import CodeSet, KnowledgeSnapshot, TermRef
 from core.query.alike_tables import named_values
+from core.query.asked_words import asked
 from core.query.spec import Clarification, Option, QuerySpec
 
 
@@ -71,7 +72,7 @@ def _ask(name: str, sets: list[CodeSet]) -> Clarification:
     return Clarification(
         kind="choice",
         term=name,
-        question=f"어느 {name}로 볼까요? {', '.join(said(s) for s in sets)}",
+        question=asked("code_set", word=name, options=", ".join(said(s) for s in sets)),
         options=[
             Option(
                 label=said(s),

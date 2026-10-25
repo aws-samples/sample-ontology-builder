@@ -350,3 +350,52 @@ def test_a_spec_reading_both_sides_is_one_measure_a_side():
     out, asked = threshold_choice(data, arrival, question)
     assert asked is None and len(out.measures) == 1
     assert _ran_spec(data, out, question) == [0.5]
+
+
+def test_the_question_back_is_asked_in_the_reader_s_language():
+    """The sentence of a question back follows the question's language too, as its options
+    do (asked_words); Korean where none is set."""
+    from core.query.asked_words import READER, asked
+
+    data = with_threshold_readings(
+        with_parallel_readings(snapshot([TRIPS], metrics=[ALL, OUT_RATE, IN_COUNT]))
+    )
+    for question, head in (
+        ("지연된 운행 비율은?", "'지연 비율'은(는) 어느 기준으로 볼까요?"),
+        ("What share of trips were late?", "Which threshold do you mean for '지연 비율'?"),
+        ("遅延した運行の割合は?", "「지연 비율」はどの基準で見ますか?"),
+    ):
+        _, asking = threshold_choice(data, spec(), question)
+        assert asking is not None and asking.question.startswith(head), question
+    assert asked("service", options="A, B") == "어느 서비스 기준으로 볼까요? A, B"
+    token = READER.set("en")
+    try:
+        assert asked("service", options="A, B") == "Which service do you mean? A, B"
+        assert (
+            asked("metric", word="sales", options="x") == "Which figure do you mean by 'sales'? x"
+        )
+    finally:
+        READER.reset(token)
+    assert asked("year", word="7월", options="2024年", language="ja").startswith("データには")
+
+
+def test_the_answer_path_asks_back_in_the_question_s_language():
+    from datetime import date
+
+    from test_query import FakeModel
+
+    from core.analysis.athena import QueryResult
+    from core.query.answer import answer
+
+    data = with_threshold_readings(
+        with_parallel_readings(snapshot([TRIPS], metrics=[ALL, OUT_RATE, IN_COUNT]))
+    )
+    counter = iter(range(100))
+    got = answer(
+        "What share of trips were late?", data, client=FakeModel(spec().model_dump(mode="json")),
+        model_id="m", run_sql=lambda *a: QueryResult(["m0"], [[str(next(counter))]], 0),
+        today=date(2026, 10, 25),
+    )  # fmt: skip
+    assert got.status == "needs_clarification"
+    assert got.clarification is not None
+    assert got.clarification.question.startswith("Which threshold do you mean")

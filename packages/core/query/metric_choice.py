@@ -32,6 +32,7 @@ from core.knowledge.model import (
 )
 from core.knowledge.name_collisions import names_of
 from core.knowledge.semantics import _norm
+from core.query.asked_words import asked
 from core.query.spec import Clarification, Measure, Option, QuerySpec
 
 
@@ -405,7 +406,7 @@ def _ask(
         return Clarification(
             kind="choice",
             term=word,
-            question=f"어느 서비스 기준으로 볼까요? {', '.join(services)}",
+            question=asked("service", options=", ".join(services)),
             options=options,
         )
     spread = _by_service(snapshot, members)
@@ -416,7 +417,7 @@ def _ask(
     return Clarification(
         kind="choice",
         term=word,
-        question=f"'{word}'은(는) 어느 지표로 볼까요? " + ", ".join(o.label for o in options),
+        question=asked("metric", word=word, options=", ".join(o.label for o in options)),
         options=options,
     )
 
@@ -440,7 +441,7 @@ def _service_asked(
     return Clarification(
         kind="choice",
         term=word,
-        question=f"어느 서비스 기준으로 볼까요? {', '.join(spread)}",
+        question=asked("service", options=", ".join(spread)),
         options=options,
     )
 
@@ -522,7 +523,7 @@ def namesake_choice(
         asking = Clarification(
             kind="choice",
             term=word,
-            question=f"'{word}'은(는) 어느 지표로 볼까요? " + ", ".join(o.label for o in options),
+            question=asked("metric", word=word, options=", ".join(o.label for o in options)),
             options=options,
         )
         return spec.model_copy(update={"answerable": False, "clarify": asking}), asking, None
@@ -597,7 +598,7 @@ def _across(
     asking = Clarification(
         kind="choice",
         term=word,
-        question=f"'{word}'은(는) 어느 지표로 볼까요? " + ", ".join(o.label for o in options),
+        question=asked("metric", word=word, options=", ".join(o.label for o in options)),
         options=options,
     )
     return spec.model_copy(update={"answerable": False, "clarify": asking}), asking, None
@@ -1151,7 +1152,9 @@ def _both_sides(
     asking = Clarification(
         kind="choice",
         term=word,
-        question=f"'{word}'은(는) 어느 기준으로 볼까요? " + ", ".join(o.label for o in options),
+        question=asked(
+            "threshold", word=word, options=", ".join(o.label for o in options), language=reader
+        ),
         options=options[:_ASKED_AT_MOST],
     )
     return both.model_copy(update={"answerable": False, "clarify": asking}), asking
@@ -1204,7 +1207,9 @@ def _threshold_asked(
     asking = Clarification(
         kind="choice",
         term=word,
-        question=f"'{word}'은(는) 어느 기준으로 볼까요? " + ", ".join(o.label for o in options),
+        question=asked(
+            "threshold", word=word, options=", ".join(o.label for o in options), language=reader
+        ),
         options=options,
     )
     return spec.model_copy(update={"answerable": False, "clarify": asking}), asking

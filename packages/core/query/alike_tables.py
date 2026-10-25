@@ -46,6 +46,7 @@ from pydantic import BaseModel
 from core.knowledge.labels import alike_groups, name_words, note_names, table_families
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge, TermRef
 from core.knowledge.partitions import confirmed
+from core.query.asked_words import asked
 from core.query.execution_policy import policy
 from core.query.notes import Note, note
 from core.query.spec import (
@@ -531,7 +532,7 @@ def _ask(term: str, ids: list[str], shown: dict[str, str], each: bool = False) -
     return Clarification(
         kind="choice",
         term=term,
-        question=f"어느 범위로 볼까요? {', '.join(shown[i] for i in ids)}",
+        question=asked("range", options=", ".join(shown[i] for i in ids)),
         options=options,
     )
 

@@ -25,6 +25,7 @@ from core.knowledge.document_definitions import DocumentDefinition, canonical, s
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TermRef
 from core.knowledge.name_collisions import names_of
 from core.knowledge.semantics import _norm
+from core.query.asked_words import asked
 from core.query.metric_choice import metric_option
 from core.query.notes import Note, note
 from core.query.spec import Clarification, Option, QuerySpec
@@ -159,10 +160,7 @@ def definition_choice(
         return Clarification(
             kind="choice",
             term=written,
-            question=(
-                f"'{written}'은(는) 문서의 정의와 데이터의 지표가 다릅니다. 어느 정의로 볼까요? "
-                + ", ".join(o.label for o in options)
-            ),
+            question=asked("definition", word=written, options=", ".join(o.label for o in options)),
             options=options,
         )
     return None
