@@ -90,26 +90,36 @@ JULY = Period(start=date(2025, 7, 1), end=date(2025, 7, 31), quote="2025년 7월
 QUESTION = "2025년 7월 공급사별 구매 금액 상위 5곳은?"
 
 
-def written(metric_id, label="총 결제 금액"):
+def written(metric_id, label="총 결제 금액", by_vendor=True):
+    from core.query.spec import Dimension
+
     return QuerySpec(
         answerable=True,
         measures=[Measure(metric=metric_id, label=label)],
+        dimensions=[Dimension(table="shop.vendor", column="vendor_id", label="공급사")]
+        if by_vendor
+        else [],
         time_sense="period",
         period=JULY,
     )
 
 
-def test_a_mistyped_id_reads_the_metric_its_label_or_its_id_names():
+def test_a_mistyped_id_reads_the_metric_only_its_label_its_id_and_the_spec_all_name():
     data = known(PO, LINES)
-    # Two of that name: the one whose id it begins as.
+    # Its label names two; its id begins as one's; the spec reads that one's vendor.
     assert settle(data, written(MISTYPED)).measures[0].metric == PO.id
-    # One of that name: it, whatever the id.
-    alone = known(PO)
-    assert settle(alone, written("metric_0000")).measures[0].metric == PO.id
-    # Neither: as written, and no refusal for a sense of time (the plan names the unknown
-    # metric, which a repair reads again).
+    # Never guessed (review d035bb96e No 3): the label alone with no id alike, the id
+    # alike with no label naming it, or no other part of the spec read beside it.
+    for unrepaired in (
+        written("metric_0000"),
+        written(MISTYPED, label="소계"),
+        written(MISTYPED, by_vendor=False),
+        written("shop.po_header.subtotal"),
+    ):
+        assert settle(data, unrepaired).measures[0].metric == unrepaired.measures[0].metric
+    # Unrepaired, no refusal for a sense of time: the plan names the unknown metric,
+    # which a repair reads again.
     unnamed = written("metric_0000", label="다른 것")
-    assert settle(data, unnamed).measures[0].metric == "metric_0000"
     assert not by_sense(data, unnamed).refused
 
 

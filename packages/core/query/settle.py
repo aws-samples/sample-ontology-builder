@@ -40,44 +40,73 @@ def _plain(measure: Measure) -> bool:
 
 # How many characters of a metric id's random part a model's mistyped id must share with it.
 SAME_PREFIX = 6
-_ID_HEAD = len("metric_")
+_ID_PREFIX = "metric_"
+
+
+def _context_tables(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure) -> set[str]:
+    """The tables the spec reads besides the measure: its other measures' (metrics,
+    tables), its breakdowns', its conditions'."""
+    metrics = {m.id: m for m in snapshot.metrics}
+    found = {
+        t
+        for m in spec.measures
+        if m is not measure
+        for t in [m.table, metrics[m.metric].table if m.metric in metrics else None]
+        if t
+    }
+    found |= {d.table for d in spec.dimensions if d.table}
+    found |= {c.table for c in [*spec.filters, *measure.filters] if c.table}
+    return found
 
 
 def _named_metric(
-    snapshot: KnowledgeSnapshot, published: list[MetricKnowledge], measure: Measure
+    snapshot: KnowledgeSnapshot,
+    published: list[MetricKnowledge],
+    measure: Measure,
+    spec: QuerySpec,
 ) -> MetricKnowledge | None:
-    """The metric a measure naming an id the knowledge holds no metric of means: the one
-    valid metric its own label names (a label, alias or synonym), when one does
-    (2026-10-24 purchasing: "metric_1c24d640d1b5f4bcd0f91b817d1", a model's id of
-    "총 결제 금액 합계", read as a figure of no time and refused). None: no one metric."""
+    """The metric a measure naming an id the knowledge holds no metric of means, never
+    guessed (review d035bb96e No 3: an unknown "...subtotal" read as the table's "total_due",
+    330 for 300): the one valid metric that its label names (a label, alias or synonym),
+    whose random id the model's begins as by more than chance (SAME_PREFIX characters after
+    "metric_", one in 16^6, and no other alike), and that the rest of the spec reads beside
+    (its table one the spec reads, or joined to one). Else None: the plan says the metric is
+    unknown, and a repair reads the question again (2026-10-24 purchasing:
+    "metric_1c24d640d1b5f4bcd0f91b817d1" for the purchase orders' "총 결제 금액 합계",
+    beside their supplier)."""
     from core.knowledge.name_collisions import names_of
 
-    if not measure.metric or any(m.id == measure.metric for m in snapshot.metrics):
+    wrote = measure.metric or ""
+    if not wrote.startswith(_ID_PREFIX) or any(m.id == wrote for m in snapshot.metrics):
         return None
     said = _norm(measure.label)
-    named = [m for m in published if said and said in names_of(m)]
-    if len(named) == 1:
-        return named[0]
+    named = [m for m in published if said and said in names_of(m) and m.id.startswith(_ID_PREFIX)]
 
-    # Several of that name (two tables' "총 결제 금액 합계"): the one whose id the model's
-    # begins as, by more than chance (ids are random hex: SAME_PREFIX shared characters
-    # are one in 16^6), and no other alike.
     def shared(m: MetricKnowledge) -> int:
-        return len(os.path.commonprefix([m.id, measure.metric or ""]))
+        return len(os.path.commonprefix([m.id, wrote])) - len(_ID_PREFIX)
 
-    pool = named or published
-    best = max((shared(m) for m in pool), default=0)
-    found = [m for m in pool if shared(m) == best]
-    if len(found) == 1 and best - _ID_HEAD >= SAME_PREFIX:
-        return found[0]
-    return None
+    best = max((shared(m) for m in named), default=0)
+    found = [m for m in named if shared(m) == best]
+    if len(found) != 1 or best < SAME_PREFIX:
+        return None
+    [metric] = found
+    beside = _context_tables(snapshot, spec, measure)
+    joined = {
+        other
+        for j in snapshot.joins
+        for a, other in ((j.child_table, j.parent_table), (j.parent_table, j.child_table))
+        if a == metric.table
+    }
+    if not beside or not ({metric.table} | joined) & beside:
+        return None
+    return metric
 
 
 def settle(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
     published = [m for m in snapshot.metrics if m.status == "valid"]
     measures = []
     for measure in spec.measures:
-        if (named := _named_metric(snapshot, published, measure)) is not None:
+        if (named := _named_metric(snapshot, published, measure, spec)) is not None:
             measure = measure.model_copy(update={"metric": named.id})
         if measure.metric and (measure.aggregation or measure.table or measure.column):
             # A metric computes itself: an aggregation written beside it says nothing.
