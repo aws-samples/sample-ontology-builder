@@ -10,10 +10,12 @@ from adapters.persistence.agent_store import DynamoTurnRepository
 from application.questions.agent_models import AgentTurn
 from application.questions.agent_store import (
     CLAIM_SECONDS,
+    LEASE_GRACE_SECONDS,
+    UNFINISHED,
     UNSTARTED,
     InMemoryTurnRepository,
     TurnChanged,
-    supersede_unstarted,
+    supersede_stalled,
 )
 from application.questions.question_store import AnsweredScope
 from application.refusals import Refused
@@ -152,7 +154,7 @@ def test_a_turn_no_runner_started_gives_up_the_slot_after_the_claim_window(repo)
     repo.create(turn("t1", age=PAST_WINDOW))
     with pytest.raises(Refused):
         repo.create(turn("t2", project="other", request="test-request-0002"))
-    ended = supersede_unstarted(repo, "alice", datetime.now(UTC))
+    ended = supersede_stalled(repo, "alice", datetime.now(UTC))
     assert ended is not None and ended.id == "t1"
     assert repo.get("p", "t1").status == "failed"
     assert repo.get("p", "t1").error == UNSTARTED
@@ -165,7 +167,7 @@ def test_a_turn_no_runner_started_gives_up_the_slot_after_the_claim_window(repo)
 
 def test_an_unstarted_turn_keeps_the_slot_within_the_claim_window(repo):
     repo.create(turn("t1", age=CLAIM_SECONDS - 30))
-    assert supersede_unstarted(repo, "alice", datetime.now(UTC)) is None
+    assert supersede_stalled(repo, "alice", datetime.now(UTC)) is None
     assert repo.get("p", "t1").status == "queued"
     with pytest.raises(Refused) as denied:
         repo.create(turn("t2", request="test-request-0002"))
@@ -177,10 +179,10 @@ def test_a_claimed_turn_holds_the_slot_past_the_claim_window(repo):
     one waiting on its reader) is never superseded, however long since it was taken in."""
     repo.create(turn("t1", age=PAST_WINDOW))
     held = claimed(repo, "t1")
-    assert supersede_unstarted(repo, "alice", datetime.now(UTC)) is None
+    assert supersede_stalled(repo, "alice", datetime.now(UTC)) is None
     held.status = "waiting"
     repo.save(held)
-    assert supersede_unstarted(repo, "alice", datetime.now(UTC)) is None
+    assert supersede_stalled(repo, "alice", datetime.now(UTC)) is None
     assert repo.get("p", "t1").status == "waiting"
     with pytest.raises(Refused):
         repo.create(turn("t2", request="test-request-0002"))
@@ -196,7 +198,7 @@ def test_a_claim_between_the_read_and_the_supersede_keeps_the_running_turn(repo,
         return seen
 
     monkeypatch.setattr(repo, "active", claimed_after_read)
-    assert supersede_unstarted(repo, "alice", datetime.now(UTC)) is None
+    assert supersede_stalled(repo, "alice", datetime.now(UTC)) is None
     monkeypatch.undo()
     assert repo.get("p", "t1").status == "running"
     with pytest.raises(Refused):
@@ -210,7 +212,7 @@ def test_two_intakes_superseding_the_same_turn_admit_one(repo, monkeypatch):
     reads = [repo.active("alice"), repo.active("alice")]
     monkeypatch.setattr(repo, "active", lambda user: reads.pop(0))
     now = datetime.now(UTC)
-    outcomes = [supersede_unstarted(repo, "alice", now) for _ in range(2)]
+    outcomes = [supersede_stalled(repo, "alice", now) for _ in range(2)]
     monkeypatch.undo()
     assert [bool(o) for o in outcomes] == [True, False]
     admitted = []
@@ -221,3 +223,66 @@ def test_two_intakes_superseding_the_same_turn_admit_one(repo, monkeypatch):
             assert refused.status_code == 429
     assert admitted == ["t2"]
     assert repo.active("alice").id == "t2"
+
+
+def lapsed(repo, id, seconds, project="p"):
+    """The turn's runner last renewed its lease so that it ran out `seconds` ago."""
+    held = repo.get(project, id)
+    held.lease_until = datetime.now(UTC) - timedelta(seconds=seconds)
+    repo.save(held)
+    return held
+
+
+def test_a_turn_whose_runner_went_silent_gives_up_the_slot_after_the_lease_grace(repo):
+    repo.create(turn("t1"))
+    claimed(repo, "t1")
+    lapsed(repo, "t1", LEASE_GRACE_SECONDS + 5)
+    with pytest.raises(Refused):
+        repo.create(turn("t2", request="test-request-0002"))
+    ended = supersede_stalled(repo, "alice", datetime.now(UTC))
+    assert ended is not None and ended.id == "t1"
+    assert (repo.get("p", "t1").status, repo.get("p", "t1").error) == ("failed", UNFINISHED)
+    assert repo.create(turn("t2", request="test-request-0002")).id == "t2"
+
+
+def test_a_lapsed_lease_within_the_grace_keeps_the_slot(repo):
+    repo.create(turn("t1"))
+    claimed(repo, "t1")
+    held = lapsed(repo, "t1", LEASE_GRACE_SECONDS - 20)
+    held.status = "waiting"
+    repo.save(held)
+    assert supersede_stalled(repo, "alice", datetime.now(UTC)) is None
+    assert repo.get("p", "t1").status == "waiting"
+    with pytest.raises(Refused):
+        repo.create(turn("t2", request="test-request-0002"))
+
+
+def test_a_runner_renewing_between_the_read_and_the_supersede_keeps_its_turn(repo, monkeypatch):
+    repo.create(turn("t1"))
+    claimed(repo, "t1")
+    lapsed(repo, "t1", LEASE_GRACE_SECONDS + 5)
+    read = repo.active
+
+    def renewed_after_read(user):
+        seen = read(user)
+        claimed(repo, "t1")  # the live runner's checkpoint renews the lease
+        return seen
+
+    monkeypatch.setattr(repo, "active", renewed_after_read)
+    assert supersede_stalled(repo, "alice", datetime.now(UTC)) is None
+    monkeypatch.undo()
+    assert repo.get("p", "t1").status == "running"
+    with pytest.raises(Refused):
+        repo.create(turn("t2", request="test-request-0002"))
+
+
+def test_a_runner_superseded_while_silent_cannot_write_over_the_end(repo):
+    repo.create(turn("t1"))
+    runner = claimed(repo, "t1")
+    lapsed(repo, "t1", LEASE_GRACE_SECONDS + 5)
+    runner = repo.get("p", "t1")
+    assert supersede_stalled(repo, "alice", datetime.now(UTC)) is not None
+    runner.lease_until = datetime.now(UTC) + timedelta(seconds=120)
+    with pytest.raises(TurnChanged):
+        repo.save(runner)
+    assert repo.get("p", "t1").status == "failed"
