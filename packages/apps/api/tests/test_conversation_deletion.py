@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from application.knowledge.evaluation_models import ReferenceCase
 from application.projects.access import Role
 from application.questions.agent_models import AgentTurn
-from application.questions.agent_store import CLAIM_SECONDS, supersede_unstarted
+from application.questions.agent_store import CLAIM_SECONDS, supersede_stalled
 from application.questions.question_store import (
     AnsweredScope,
     Conversation,
@@ -183,7 +183,7 @@ def test_a_turn_no_runner_started_ended_by_the_next_question_does_not_hold_it(
         created_at=now() - timedelta(seconds=CLAIM_SECONDS + 1),
     )
     turns = app.state.agent_service.turns
-    assert supersede_unstarted(turns, held.created_by, now()) is not None
+    assert supersede_stalled(turns, held.created_by, now()) is not None
     assert turns.get(project_id, taken.id).status == "failed"
     assert delete(client, project_id, held.id, as_user("mia")).status_code == 200
 

@@ -14,6 +14,12 @@ from application.refusals import Refused
 # turn would otherwise hold the slot to its deadline (15 minutes) with nothing running.
 CLAIM_SECONDS = 90
 UNSTARTED = "응답 서버가 이 질문을 시작하지 못해 다음 질문으로 넘어갔습니다."
+# How long past its lease a claimed turn's runner may stay silent before the next
+# question may take the slot: a live runner renews its lease (two minutes, from each
+# checkpoint) well within it, so a turn past it has no runner (an observer would
+# reclaim it from the moment its lease ran out).
+LEASE_GRACE_SECONDS = 60
+UNFINISHED = "응답 서버가 이 질문을 끝내지 못해 다음 질문으로 넘어갔습니다."
 
 
 class TurnChanged(Exception):
@@ -34,27 +40,38 @@ class TurnRepository(Protocol):
     ) -> builtins.list[AgentTurn]: ...
 
 
-def unstarted(turn: AgentTurn, now: datetime) -> bool:
-    """No runner ever claimed `turn` (a claim sets its lease and running status, and a
-    turn never returns to queued) and the claim window since it was taken in has passed."""
-    return (
-        turn.status == "queued"
-        and turn.lease_until is None
-        and turn.created_at + timedelta(seconds=CLAIM_SECONDS) <= now
-    )
+def stalled(turn: AgentTurn, now: datetime) -> str:
+    """Why `turn` holds its person's slot with nothing running it, or "" if it may yet run:
+    no runner claimed it within the claim window (a claim sets its lease and running
+    status, and a turn never returns to queued), or the runner that claimed it renewed
+    its lease (every checkpoint does) last more than the grace before now (it died: a
+    runtime restart, a lost host)."""
+    if turn.status in ENDED:
+        return ""
+    if turn.lease_until is None:
+        unclaimed = turn.status == "queued"
+        late = turn.created_at + timedelta(seconds=CLAIM_SECONDS) <= now
+        return UNSTARTED if unclaimed and late else ""
+    return UNFINISHED if turn.lease_until + timedelta(seconds=LEASE_GRACE_SECONDS) <= now else ""
 
 
-def supersede_unstarted(turns: TurnRepository, user: str, now: datetime) -> AgentTurn | None:
-    """End the turn holding `user`'s slot if no runner started it within the claim window,
-    so their next question is taken in rather than refused until its deadline. Returns
-    the turn ended, or None. A runner that claims it meanwhile moves its revision, so this
-    write of the earlier read is refused (TurnChanged) and the running turn keeps the slot;
-    of two intakes ending the same turn, one write lands. Ending it releases the slot as
-    any ended turn does (`save`); the slot's own write still admits one new turn."""
+def supersede_stalled(turns: TurnRepository, user: str, now: datetime) -> AgentTurn | None:
+    """End the turn holding `user`'s slot if it is stalled, so their next question is
+    taken in rather than refused until its deadline. Returns the turn ended, or None. A
+    runner that claims or renews it meanwhile moves its revision, so this write of the
+    earlier read is refused (TurnChanged) and the live turn keeps the slot; a runner that
+    renews only after this write no longer holds the lease, so its own write is refused
+    and it stops. Of two intakes
+    ending the same turn, one write lands. Ending it releases the slot as any ended turn
+    does (`save`); the slot's own write still admits one new turn."""
     held = turns.active(user)
-    if held is None or not unstarted(held, now):
+    reason = stalled(held, now) if held is not None else ""
+    if held is None or not reason:
         return None
-    held.status, held.finished_at, held.error = "failed", now, UNSTARTED
+    held.status, held.finished_at, held.error = "failed", now, reason
+    # A runner writes by its lease (AgentService.save), not by the revision it read:
+    # taking the lease away is what refuses a runner that was alive after all.
+    held.lease = ""
     try:
         turns.save(held)
     except TurnChanged:

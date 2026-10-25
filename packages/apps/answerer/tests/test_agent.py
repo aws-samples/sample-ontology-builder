@@ -1754,3 +1754,48 @@ def test_a_raced_request_naming_another_conversation_is_refused_not_given_that_t
     monkeypatch.undo()
     assert [t.conversation_id for t in enabled.turns.list(connected, one, "alice")] == [one]
     assert enabled.turns.list(connected, two, "alice") == []
+
+
+def test_a_turn_whose_runner_died_gives_its_slot_and_its_children_to_the_next_question(
+    app, client, as_user, connected, enabled
+):
+    """The runtime restarted under a claimed turn: once its lease is past the grace, the
+    next question is taken in, the turn reads failed, its data question stops, and the
+    runner (were it alive after all) cannot write over that end."""
+    from datetime import UTC, datetime, timedelta
+
+    from application.questions.agent_store import LEASE_GRACE_SECONDS, UNFINISHED, TurnChanged
+
+    runner, child = _running_with_child(enabled, connected, create(client, as_user, connected))
+    second = {"request_id": "agent-request-00002", "question": "지표 설명"}
+    path = f"/projects/{connected}/chat/turns"
+    assert client.post(path, headers=as_user("alice"), json=second).status_code == 429
+    silent = enabled.turns.get(connected, runner.id)
+    silent.lease_until = datetime.now(UTC) - timedelta(seconds=LEASE_GRACE_SECONDS + 1)
+    enabled.turns.save(silent)
+    response = client.post(path, headers=as_user("alice"), json=second)
+    assert response.status_code == 202, response.text
+    ended = enabled.turns.get(connected, runner.id)
+    assert (ended.status, ended.error) == ("failed", UNFINISHED)
+    assert app.state.questions.get(connected, runner.id).status == "failed"
+    assert app.state.questions.get(connected, child).cancel_requested
+    with pytest.raises(TurnChanged):
+        enabled.save(silent)
+    assert enabled.claim(enabled.turns.get(connected, runner.id)) is None
+
+
+def test_a_runner_within_the_lease_grace_keeps_its_slot(client, as_user, connected, enabled):
+    from datetime import UTC, datetime, timedelta
+
+    from application.questions.agent_store import LEASE_GRACE_SECONDS
+
+    runner, _ = _running_with_child(enabled, connected, create(client, as_user, connected))
+    held = enabled.turns.get(connected, runner.id)
+    held.lease_until = datetime.now(UTC) - timedelta(seconds=LEASE_GRACE_SECONDS - 20)
+    enabled.turns.save(held)
+    response = client.post(
+        f"/projects/{connected}/chat/turns",
+        headers=as_user("alice"),
+        json={"request_id": "agent-request-00002", "question": "지표 설명"},
+    )
+    assert response.status_code == 429

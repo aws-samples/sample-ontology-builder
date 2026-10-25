@@ -12,7 +12,7 @@ from application.projects.access import Role, require
 from application.projects.repository import ProjectRepository
 from application.questions.agent_choices import taught_term
 from application.questions.agent_models import ENDED, AgentLimits, AgentTurn, TurnInput
-from application.questions.agent_store import TurnChanged, TurnRepository, supersede_unstarted
+from application.questions.agent_store import TurnChanged, TurnRepository, supersede_stalled
 from application.questions.answer_scope import Relations, within_scope
 from application.questions.question_intake import conversation_or_404
 from application.questions.question_models import claude_only, picked
@@ -211,10 +211,14 @@ class AgentService:
             turn.collection_revisions = dict(parent.collection_revisions)
             self.taught(turn, parent)
         # A question is never submitted twice (its request id, above); a turn no runner
-        # started gives the person's slot to this one rather than refuse it to its deadline.
-        superseded = supersede_unstarted(self.turns, user, now)
+        # started, or whose runner died, gives the person's slot to this one rather than
+        # refuse it to its deadline. Its data questions stop after its end is written.
+        superseded = supersede_stalled(self.turns, user, now)
         if superseded is not None:
-            log.warning("agent.turn_unstarted turn=%s", superseded.id)
+            log.warning(
+                "agent.turn_stalled turn=%s claimed=%s", superseded.id, bool(superseded.lease)
+            )
+            self.cancel_children(superseded)
             self.project(superseded)
         turn = self.turns.create(turn)
         # A simultaneous intake of the same request id may have won: it is held to this
