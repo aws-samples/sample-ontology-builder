@@ -380,6 +380,8 @@ export default {
     catalog_trimmed:
       'The knowledge is large, so part of the catalog sent with the question (sample values, synonyms and the like) was cut.',
     truncated: 'The result was cut at {{limit}} rows. Ask for all of them to see every row.',
+    literal_unlike_values:
+      "A condition's value is written unlike the column's stored values, so no row may have matched: {{columns}}. Whether 0 is the data's answer needs the value written as the data writes it.",
     truncated_newest:
       'The result was cut at {{limit}} rows: the newest {{limit}} are shown. Ask with a period to see earlier ones.',
   },

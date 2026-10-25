@@ -745,15 +745,25 @@ def family_choice(
 
 
 def _stem(family: list[TableKnowledge]) -> list[str]:
-    """The words every member's label shares when the labels differ by one mark each
-    ("JC 라이선스(EU)", "JC 라이선스(US)": jc, 라이선스): the family's own name, in the
-    first label's order. None: a member without a label, or labels apart by more."""
+    """The words every member's label shares when what each label has beyond them holds
+    that member's own mark ("JC 라이선스(EU)", "JC 라이선스(US)": jc, 라이선스): the family's
+    own name, in the first label's order. A member's mark is a word of its table name no
+    other member's name has (jme_profiles_eu: eu); a label may say more beside it ("JME
+    등록 프로파일(US)": 등록), so a relabel adding a qualifier keeps the family's name
+    (U review No 14). None: a member without a label, a label whose own words hold no
+    mark of its member (labels apart otherwise), or no shared word."""
     labels = [name_words(t.label) for t in family]
     if not all(labels):
         return []
     common = set.intersection(*(set(words) for words in labels))
-    if any(len(set(words) - common) != 1 for words in labels):
-        return []
+    names = [set(name_words(t.name)) for t in family]
+    for i, words in enumerate(labels):
+        own = set(words) - common
+        if len(own) == 1:
+            continue  # apart by its one mark
+        marks = names[i] - set().union(*(n for j, n in enumerate(names) if j != i))
+        if not own & marks:
+            return []
     return [w for w in dict.fromkeys(labels[0]) if w in common and len(w) > 1]
 
 

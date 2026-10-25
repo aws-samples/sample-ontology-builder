@@ -134,7 +134,21 @@ def uncovered(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> list[TermRef]
                     (b.table, b.columns[0]),
                     TermRef(table=b.table, column=b.columns[0], values=list(ref.values)),
                 )
-    return [found[k] for k in sorted(found)]
+    # One column a table (U review No 47: an upload's own customer beside its uploader's
+    # and its first uploader's; held together, three conditions where one is meant): the
+    # one named as the term's own are, else the shortest name of those listing its value.
+    best: dict[str, TermRef] = {}
+    for table, column in sorted(found):
+        ref = found[(table, column)]
+        kept = best.get(table)
+        rank = (_leaf(column) not in leaves, len(column), column)
+        if kept is None or rank < (
+            _leaf(kept.column or "") not in leaves,
+            len(kept.column or ""),
+            kept.column or "",
+        ):
+            best[table] = ref
+    return [best[t] for t in sorted(best)]
 
 
 def _leaf(name: str) -> str:

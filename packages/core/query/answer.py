@@ -57,6 +57,7 @@ from core.query.execution_policy import policy
 from core.query.execution_trace import span
 from core.query.grounding import check as grounding_check
 from core.query.intent import IntentError
+from core.query.literal_shapes import unlike_stored
 from core.query.metric_choice import (
     asks_service,
     metric_asked,
@@ -912,6 +913,18 @@ def _spec_path(
             return result.model_copy(
                 update={"status": "not_answerable", "message": absent, "rows": []}
             ), _fell("not_answerable", absent, sql=result.sql)
+        unlike = (
+            unlike_stored(snapshot, spec)
+            if not unavailable and _says_nothing(rows.rows, len(spec.measures))
+            else []
+        )
+        if unlike and not attempt:
+            # A literal written apart from its column's values (U review No 43): read once
+            # more with them said, never answered as nothing on the first reading.
+            failed, why = (spec, _UNLIKE.format(said=", ".join(unlike))), "empty"
+            continue
+        if unlike:
+            result.notes.append(note("answer.literal_unlike_values", columns=", ".join(unlike)))
         none = (
             None
             if unavailable
@@ -1756,6 +1769,10 @@ _RELATIVE_DAYS = (
     "연도와 함께 말한 날짜만 적고, 그 말을 quote에 질문 그대로 적으세요. 상대로 말한 기간(어제, "
     "지난주, 최근 N일·N주·N개월, 올해)이나 연도 없는 날짜(7월, 7월 3일)는 날짜를 쓰지 말고 "
     "period_relative에 그 종류만 적으세요(period는 null)."
+)
+_UNLIKE = (
+    "결과에 맞는 행이 없는데, 조건 값의 모양이 그 컬럼에 저장된 값과 다릅니다: {said}. 카탈로그의 "
+    "값 표기(예: 날짜·시각의 형식)대로 다시 적거나, 날짜라면 period로 적어 다시 답하세요."
 )
 _EMPTY = (
     "행은 나왔지만 수치가 모두 비었습니다. 조건끼리 어긋나지 않았는지, 카탈로그에서 보지 못한 "

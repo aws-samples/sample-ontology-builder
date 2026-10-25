@@ -14,10 +14,11 @@ condition with no period (a list of days, a day for some figures) cannot be said
 period and would meet the newest pin: refused, with what to write.
 """
 
+import re
 from datetime import date
 
 from core.knowledge.days import day_of
-from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.query.spec import ColumnRef, Condition, InnerQuery, Measure, Period, QuerySpec
 
 CODE = "period.key_condition"
@@ -61,13 +62,108 @@ def _refuse(c: Condition, why: str) -> KeyConditionRefused:
     )
 
 
+def _refuse_text(c: Condition, why: str) -> KeyConditionRefused:
+    return KeyConditionRefused(
+        f"{c.table}.{c.column}은(는) 문자로 저장된 시각 컬럼입니다: {why}"
+        " 날짜는 조건이 아니라 period(start·end, column은 이 컬럼)로 적으세요."
+    )
+
+
 def as_period(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
     """The spec with a dated partition key's day written as a condition read as its
     period (the question asks no period); so too of the inner query it is over, which
-    reads its own rows by its own period."""
+    reads its own rows by its own period. And the days written as a condition on a
+    time column stored as text (_text_days)."""
     if spec.over is not None:
-        spec = spec.model_copy(update={"over": _lifted(snapshot, spec.over)})
-    return _lifted(snapshot, spec)
+        spec = spec.model_copy(update={"over": _text_days(snapshot, _lifted(snapshot, spec.over))})
+    return _text_days(snapshot, _lifted(snapshot, spec))
+
+
+# A literal's time of day: after the date, by a space or a T.
+_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}([ T])(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?")
+
+
+def _text_time(snapshot: KnowledgeSnapshot, c: Condition) -> ColumnKnowledge | None:
+    """The column of a condition when it is a time column (role time) held as text: its
+    values compared as strings, not as instants (2026-07-31T04:58:44.921Z)."""
+    table = next((t for t in snapshot.tables if t.id == c.table), None)
+    column = next((x for x in table.columns if x.name == c.column), None) if table else None
+    if column is None or column.role != "time":
+        return None
+    kind = column.type.lower()
+    return column if kind.startswith(("string", "varchar", "char")) else None
+
+
+def _whole_days(c: Condition) -> tuple[date, date] | None:
+    """The days a condition on such a column holds whole: a day, a day's list of one, or
+    days between, written as dates or from the first moment of the first to the last of
+    the last (00:00:00 .. 23:59:59); None otherwise."""
+    values = [str(v) for v in (c.value if isinstance(c.value, list) else [c.value])]
+    days = _days(c)
+    if days is None:
+        return None
+    times = [_TIME.match(v) for v in values]
+    if c.op in ("=", "in"):
+        return days if times[0] is None else None
+    start, end = times
+    starts = start is None or (start.group(2), start.group(3)) == ("00", "00")
+    ends = end is None or (end.group(2), end.group(3)) == ("23", "59")
+    return days if starts and ends else None
+
+
+def _shape_differs(column: ColumnKnowledge, c: Condition) -> bool:
+    """Whether a literal's time is written apart from the column's stored values (a space
+    where they write T): compared as text, it meets none of them."""
+    stored = {m.group(1) for v in column.values if (m := _TIME.match(str(v)))}
+    said = {
+        m.group(1)
+        for v in (c.value if isinstance(c.value, list) else [c.value])
+        if (m := _TIME.match(str(v)))
+    }
+    return bool(stored and said and not said <= stored)
+
+
+def _text_days[Q: (QuerySpec, InnerQuery)](snapshot: KnowledgeSnapshot, spec: Q) -> Q:
+    """A question of no period whose days a condition writes on a time column held as
+    text (U review No 43: createtime between '2026-07-31 00:00:00' and '… 23:59:59' over
+    values written 2026-07-31T04:58:44.921Z; as strings, ' ' < 'T', no row): those days
+    are its period on that column, which the plan reads by its dates. One written so
+    that no period can say (a time of day, a list of days), or a literal written apart
+    from the column's values, is refused with what to write, never compared as text."""
+    texts = [
+        (c, column)
+        for c in spec.filters
+        if c.op in ("=", "in", "between", ">", ">=", "<", "<=")
+        and (column := _text_time(snapshot, c)) is not None
+        and all(day_of(str(v)) for v in (c.value if isinstance(c.value, list) else [c.value]))
+    ]
+    if not texts:
+        return spec
+    fixing = [(c, column) for c, column in texts if _fixing(c)]
+    if len(fixing) == 1 and spec.period is None and (days := _whole_days(fixing[0][0])):
+        c = fixing[0][0]
+        start, end = days
+        return spec.model_copy(
+            update={
+                "filters": [f for f in spec.filters if f != c],
+                "period": Period(
+                    start=start, end=end, column=ColumnRef(table=c.table, column=c.column)
+                ),
+            }
+        )
+    for c, column in texts:
+        if _shape_differs(column, c):
+            raise _refuse_text(
+                c,
+                "값의 시각 표기가 컬럼에 저장된 값(T로 이은 ISO 시각)과 달라 문자열로는 "
+                "맞는 행이 없습니다.",
+            )
+    if fixing and spec.period is None:
+        raise _refuse_text(
+            fixing[0][0],
+            "날짜 조건이 여럿이거나, 하루(=) 또는 이어진 날들(between)의 하루 전체가 아닙니다.",
+        )
+    return spec
 
 
 def _lifted[Q: (QuerySpec, InnerQuery)](snapshot: KnowledgeSnapshot, spec: Q) -> Q:
