@@ -9,6 +9,7 @@ from adapters.persistence.analysis_progress import DynamoProgressRepository
 from adapters.persistence.analysis_store import DynamoAnalysisRepository
 from application.analysis.progress import InMemoryProgressRepository, Reporter
 from application.analysis.round_reads import RoundPaused
+from application.artifacts import InMemoryArtifactStore
 from core.analysis.athena import QueryResult
 
 
@@ -104,7 +105,7 @@ def test_progress_is_invisible_to_old_analysis_list_readers(progress):
         return
     progress.begin("p", "r", "profile", "tables", 1)
     progress.record("p", "r", "profile", "one", "completed")
-    assert DynamoAnalysisRepository("progress-test").list("p", "s") == []
+    assert DynamoAnalysisRepository("progress-test", InMemoryArtifactStore()).list("p", "s") == []
 
 
 def test_an_observation_failure_does_not_fail_or_repeat_a_query():

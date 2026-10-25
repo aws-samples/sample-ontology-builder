@@ -76,10 +76,14 @@ def _runs(settings: Settings) -> Overdue:
     """The analysis runs, read as the API reads them (deadlines.Overdue): a run past its
     deadline is failed, so a wait on it ends, rather than polling a stale record forever."""
     from adapters.persistence.analysis_store import DynamoAnalysisRepository
+    from adapters.persistence.artifacts import S3ArtifactStore
     from application.analysis import deadlines
     from application.analysis.deadlines import Overdue
 
-    return Overdue(DynamoAnalysisRepository(settings.table_name), deadlines.run)
+    return Overdue(
+        DynamoAnalysisRepository(settings.table_name, S3ArtifactStore(settings.artifact_bucket)),
+        deadlines.run,
+    )
 
 
 def analyze_source(args: argparse.Namespace) -> None:

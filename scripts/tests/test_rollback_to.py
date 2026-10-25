@@ -228,7 +228,7 @@ def test_a_tree_not_at_the_ref_or_not_clean_refuses_before_anything_is_discarded
 
 def test_a_running_candidate_analysis_refuses_the_rollback(table, tree):
     published(table, "p1", candidates=1)
-    DynamoAnalysisRepository(table).put(
+    DynamoAnalysisRepository(table, InMemoryArtifactStore()).put(
         AnalysisRun(
             id="analysis-1",
             project_id="p1",
@@ -386,7 +386,7 @@ def test_a_candidate_analysis_past_its_deadline_does_not_hold_the_rollback(table
     """It stopped for certain (deadlines.py): read as failed, it publishes nothing later."""
     from application.analysis.deadlines import PIPELINE_DEADLINE
 
-    DynamoAnalysisRepository(table).put(
+    DynamoAnalysisRepository(table, InMemoryArtifactStore()).put(
         AnalysisRun(
             id="analysis-1",
             project_id="p1",

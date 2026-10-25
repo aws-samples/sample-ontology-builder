@@ -119,7 +119,7 @@ def services() -> tuple[Settings, IdentifierMigrations]:
         DynamoEvaluationRepository(settings.table_name, artifacts),
         DynamoVerifiedRepository(settings.table_name),
         DynamoSourceRepository(settings.table_name),
-        DynamoAnalysisRepository(settings.table_name),
+        DynamoAnalysisRepository(settings.table_name, artifacts),
     )
     migrations = IdentifierMigrations(
         artifacts,
