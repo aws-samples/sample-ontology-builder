@@ -2203,7 +2203,11 @@ def _edited(snapshot: KnowledgeSnapshot, spec: QuerySpec, option: Option) -> Que
     edited = spec.model_copy(update={"answerable": True, "clarify": None})
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     # Ids said as whole ids: one is no other's that it begins (a.rate in a.rate_at_15).
-    meaning = option.meaning or ""
+    # "… ÷ id": the metric the option's figure divides by (metric_choice._threshold_asked).
+    meaning, _, over = (option.meaning or "").partition(" ÷ ")
+    over = over.strip()
+    if over and over not in valid:
+        return None
     named = [i for i in valid if re.search(rf"(?<![\w.]){re.escape(i)}(?![\w.])", meaning)]
     changed = False
     if len(named) == 1:
@@ -2212,7 +2216,13 @@ def _edited(snapshot: KnowledgeSnapshot, spec: QuerySpec, option: Option) -> Que
         [m] = edited.measures
         metric = valid[named[0]]
         edited = edited.model_copy(
-            update={"measures": [m.model_copy(update={"metric": metric.id})]}
+            update={
+                "measures": [
+                    m.model_copy(
+                        update={"metric": metric.id, **({"divide_by": over} if over else {})}
+                    )
+                ]
+            }
         )
         changed = True
     elif len(named) > 1 and len(named) == len(edited.measures):
