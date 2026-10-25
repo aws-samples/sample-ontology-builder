@@ -399,3 +399,28 @@ def test_the_answer_path_asks_back_in_the_question_s_language():
     assert got.status == "needs_clarification"
     assert got.clarification is not None
     assert got.clarification.question.startswith("Which threshold do you mean")
+
+
+def test_rewriting_sides_keeps_every_measure_and_what_refers_to_it():
+    """Review 7a258b7f6 No 1: a departure count beside the departure and arrival rates was
+    taken for the departure rate, which was dropped; the difference of the two rates then
+    read the arrival rate less the count (-1.75 for 0.25). Measures keep their places."""
+    from core.query.spec import Derived
+
+    data = _own_denominators()
+    written = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(metric="d.trips.out_late_rate", label="출발 지연 비율"),
+            Measure(metric="d.trips.in_late_rate", label="도착 지연 비율"),
+            Measure(metric="d.trips.out_late_0", label="출발 지연 건수"),
+            Measure(label="비율 차이", derive=Derived(op="difference", of=0, other=1)),
+        ],
+    )
+    question = (
+        "출발과 도착이 0분 넘게 지연된 운행 비율을 각각 비교하고, "
+        "출발 지연 운행 수와 두 비율의 차이도 알려줘"
+    )
+    out, asked = threshold_choice(data, written, question)
+    assert asked is None and len(out.measures) == 4
+    assert _ran_spec(data, out, question) == [round(1 / 3, 4), 0.5, 1, round(1 / 3 - 0.5, 4)]

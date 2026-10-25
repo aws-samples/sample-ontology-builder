@@ -1090,13 +1090,27 @@ def _both_sides(
 
     table = tables[chosen.table]
     by_id = {m.id: m for m in snapshot.metrics}
+
+    def kind(m: Measure, metric: MetricKnowledge) -> tuple:
+        return (metric.aggregation, bool(m.divide_by or metric.divide_by))
+
+    # A side another measure reads already as the same kind of figure (a rate beside a
+    # rate, not a count beside a rate: review 7a258b7f6 No 1 took a count for the rate and
+    # dropped the rate).
     covered: set[str] = set()
     for i, other in enumerate(spec.measures):
         held = by_id.get(other.metric or "")
         found = threshold(held, table) if i != index and held is not None else None
-        if held is not None and found is not None and held.table == table.id:
+        if (
+            held is not None
+            and found is not None
+            and held.table == table.id
+            and not other.derive
+            and kind(other, held) == kind(measure, chosen)
+        ):
             covered.add(held.filters[found[0]].column)
-    columns = sorted({at(m)[0] for m in members} - covered, key=lambda c: (c != at(chosen)[0], c))
+    mine = at(chosen)[0]
+    columns = [mine, *sorted({at(m)[0] for m in members} - covered - {mine})]
     said = {q.value: q.op for q in quantities}
     value = next(iter(said)) if len(said) == 1 else at(chosen)[2]
     op = said.get(value)
@@ -1112,8 +1126,7 @@ def _both_sides(
     if None in picked:
         return spec, None  # a side not read at that reading: as the spec wrote
     named = {c.name: c.label or c.name for c in table.columns}
-    measures = list(spec.measures)
-    measures[index : index + 1] = [
+    sides = [
         measure.model_copy(
             update={
                 "metric": m.id,
@@ -1124,7 +1137,16 @@ def _both_sides(
         for c, m in zip(columns, picked, strict=True)
         if m is not None
     ]
+    # The measure keeps its place (its own side), every other measure its own; the other
+    # sides come after them all: what refers to a measure by its place (a derived figure's
+    # of and other) still reads it (review 7a258b7f6 No 1: a difference of two rates read
+    # as the arrival rate less a count, -1.75 for 0.25).
+    measures = list(spec.measures)
+    measures[index] = sides[0]
+    measures += sides[1:]
     both = spec.model_copy(update={"measures": measures})
+    if not _refers_alike(spec, both):
+        return spec, None
     values = sorted({at(m)[2] for m in members})
     if said or len(values) == 1 or _decided(snapshot, members) is not None:
         return both, None
@@ -1158,6 +1180,24 @@ def _both_sides(
         options=options[:_ASKED_AT_MOST],
     )
     return both.model_copy(update={"answerable": False, "clarify": asking}), asking
+
+
+def _refers_alike(before: QuerySpec, after: QuerySpec) -> bool:
+    """Whether every measure a derived figure refers to by its place is, after a rewrite,
+    the same kind of figure in the same place (a ratio still, derived or not), and every
+    place exists."""
+    for m in after.measures:
+        if m.derive is None:
+            continue
+        for at_ in (m.derive.of, m.derive.other):
+            if at_ is None:
+                continue
+            if at_ >= len(before.measures) or at_ >= len(after.measures):
+                return False
+            was, now = before.measures[at_], after.measures[at_]
+            if (bool(was.divide_by), was.derive) != (bool(now.divide_by), now.derive):
+                return False
+    return True
 
 
 def _sides_said(question: str, table: TableKnowledge, sides: set[str]) -> str | None:
