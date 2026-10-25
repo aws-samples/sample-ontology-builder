@@ -259,6 +259,7 @@ def test_completed_checkpoint_resumes_without_another_model_call_but_rechecks_au
     latest.cancel_requested = True
     loop.service = SimpleNamespace(
         cancel_children=lambda *_: None,
+        settle=lambda turn: turn,
         turns=SimpleNamespace(get=lambda *_: latest),
     )
     before = len(checks)

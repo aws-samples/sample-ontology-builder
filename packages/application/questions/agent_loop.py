@@ -22,7 +22,7 @@ from application.questions.agent_context import (
     sources_read,
 )
 from application.questions.agent_models import AgentTurn, Phase, ToolCall
-from application.questions.agent_service import AgentService
+from application.questions.agent_service import AgentService, renew_due
 from application.questions.agent_steps import (
     close,
     first_result_ms,
@@ -530,7 +530,11 @@ class AgentLoop:
         async def text(delta: str) -> None:
             nonlocal flushed
             if turn.source_revisions:
-                # Source prose waits until its reference/basis checks pass.
+                # Source prose waits until its reference/basis checks pass; the runner
+                # streaming it is alive all the same, so it keeps its lease.
+                if renew_due(turn, datetime.now(UTC)):
+                    await self.check(turn)
+                    await asyncio.to_thread(self.service.save, turn, project=False)
                 return
             turn.draft = (turn.draft + delta)[:16000]
             # Persist a recoverable response at most three times a second. The ordinary
@@ -887,13 +891,14 @@ class AgentLoop:
                 # Its end is written only while this runner holds the turn, and its
                 # children stopped only after (as AgentService.end): a runner taken over
                 # leaves both to the one that took the turn.
+                turn.cleanup_pending = turn.status in {"failed", "cancelled"}
                 try:
                     await self.checkpoint(turn)
                     written = True
                 except TurnChanged:
                     written = False
-                if written and turn.status in {"failed", "cancelled"}:
-                    await asyncio.to_thread(self.service.cancel_children, turn)
+                if written:
+                    await asyncio.to_thread(self.service.settle, turn)
 
     def _room(self, turn: AgentTurn, results: list[dict[str, Any]]) -> int:
         """The bytes a new tool result may take: older results are compacted to make room

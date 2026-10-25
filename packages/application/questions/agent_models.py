@@ -220,6 +220,10 @@ class AgentTurn(BaseModel):
     status: TurnStatus = "queued"
     finished_at: datetime | None = None
     cancel_requested: bool = False
+    # Its end is written but stopping its data questions and showing that end are not
+    # yet done (AgentService.settle): whoever reads it next finishes them, and until then
+    # it keeps its person's slot.
+    cleanup_pending: bool = Field(default=False, exclude_if=lambda v: not v)
     revision: int = 0
     lease: str = ""
     lease_until: datetime | None = None
@@ -256,6 +260,11 @@ class AgentTurn(BaseModel):
     # review when they said remember (a pending change), else applied to this turn alone.
     knowledge_added: KnowledgeAdded | None = None
     applied_answer: KnowledgeAdded | None = None
+
+    @property
+    def holds_slot(self) -> bool:
+        """Running or about to, or ended with its cleanup still to finish."""
+        return self.status not in ENDED or self.cleanup_pending
 
     @property
     def reference_day(self) -> date:

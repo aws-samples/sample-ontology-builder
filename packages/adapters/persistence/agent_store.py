@@ -9,7 +9,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from application.questions.agent_models import ENDED, AgentTurn
+from application.questions.agent_models import AgentTurn
 from application.questions.agent_store import TurnChanged
 from application.refusals import Refused
 from core.knowledge.model import STORED
@@ -71,7 +71,7 @@ class DynamoTurnRepository(DynamoTurnReader):
         slot = self._table.get_item(Key=key, ConsistentRead=True).get("Item", {})
         if slot.get("turn_id") and slot.get("project_id"):
             previous = self.get(slot["project_id"], slot["turn_id"])
-            if previous is None or previous.status in ENDED:
+            if previous is None or not previous.holds_slot:
                 try:
                     self._table.update_item(
                         Key=key,
@@ -144,7 +144,7 @@ class DynamoTurnRepository(DynamoTurnReader):
         if int(slot.get("deadline", 0)) < int(datetime.now(UTC).timestamp()):
             return None
         held = self.get(slot["project_id"], slot["turn_id"])
-        return held if held is not None and held.status not in ENDED else None
+        return held if held is not None and held.holds_slot else None
 
     def save(self, turn: AgentTurn) -> None:
         previous = turn.revision
@@ -160,7 +160,7 @@ class DynamoTurnRepository(DynamoTurnReader):
                 raise TurnChanged() from error
             raise
         turn.revision = saved.revision
-        if turn.status in ENDED:
+        if not turn.holds_slot:
             try:
                 self._table.update_item(
                     Key={"PK": f"AGENT_USER#{turn.user}", "SK": "ACTIVE"},
