@@ -2198,6 +2198,21 @@ def _edited(snapshot: KnowledgeSnapshot, spec: QuerySpec, option: Option) -> Que
             update={"measures": [m.model_copy(update={"metric": metric.id})]}
         )
         changed = True
+    elif len(named) > 1 and len(named) == len(edited.measures):
+        # An option naming one metric a measure (each side of one measure at one reading:
+        # metric_choice._both_sides), in the order it says them.
+        if not all(m.metric for m in edited.measures):
+            return None
+        ordered = sorted(named, key=lambda i: meaning.index(i))
+        edited = edited.model_copy(
+            update={
+                "measures": [
+                    m.model_copy(update={"metric": i})
+                    for m, i in zip(edited.measures, ordered, strict=True)
+                ]
+            }
+        )
+        changed = True
     refs = [r for r in option.refers if r.table]
     if named:
         # A ref naming the metric's own column with no value is the metric, said again.

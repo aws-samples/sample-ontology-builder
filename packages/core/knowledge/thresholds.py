@@ -220,6 +220,60 @@ def side(table: TableKnowledge, column: str) -> set[str]:
     return set(words[:-1])
 
 
+def _on_column(
+    metric: MetricKnowledge, column: str, other: str, every: list[MetricKnowledge]
+) -> MetricKnowledge | None:
+    """`metric` with every reference to `column` read on `other`: the column it computes,
+    each condition, and what it divides by (a metric of the knowledge computing that, read
+    on `other` too); None when one cannot be carried (its time column, or a denominator no
+    metric computes so). Review 4f37d263e No 1: a copy that moved only the condition
+    averaged the source column (6.67 for 20)."""
+    if metric.time_column == column:
+        return None
+    moved = metric.model_copy(
+        update={
+            "target_column": other if metric.target_column == column else metric.target_column,
+            "filters": [
+                f.model_copy(update={"column": other}) if f.column == column else f
+                for f in metric.filters
+            ],
+        }
+    )
+    over = next((m for m in every if m.id == metric.divide_by), None) if metric.divide_by else None
+    if over is not None and (
+        over.target_column == column or any(f.column == column for f in over.filters)
+    ):
+        wanted = _on_column(over.model_copy(update={"divide_by": None}), column, other, [])
+        found = next(
+            (
+                m
+                for m in every
+                if wanted is not None and m.divide_by is None and _same_figure(m, wanted)
+            ),
+            None,
+        )
+        if found is None:
+            return None
+        moved = moved.model_copy(update={"divide_by": found.id})
+    elif metric.divide_by and over is None:
+        return None
+    return moved
+
+
+def _same_figure(a: MetricKnowledge, b: MetricKnowledge) -> bool:
+    def key(m: MetricKnowledge) -> tuple:
+        return (
+            m.table,
+            m.aggregation,
+            m.target_column,
+            m.time_column,
+            m.divide_by,
+            tuple(sorted(f.model_dump_json() for f in m.filters)),
+        )
+
+    return a.status == "valid" and key(a) == key(b)
+
+
 def with_parallel_readings(
     snapshot: KnowledgeSnapshot, published: KnowledgeSnapshot | None = None
 ) -> KnowledgeSnapshot:
@@ -263,7 +317,12 @@ def with_parallel_readings(
         for other in table.columns:
             if not parallel(table, column, other.name) or (other.name, op, value) not in seen:
                 continue
-            if (shape(metric, at), other.name, op, value) in shapes:
+            mapped = _on_column(metric, column, other.name, every)
+            if mapped is None:
+                continue  # a reference to the column it cannot carry over: no copy
+            if (shape(mapped, at), other.name, op, value) in shapes or any(
+                _same_figure(mapped, m) for m in every if m.table == metric.table
+            ):
                 continue  # computed already, under whatever name
             name = f"{metric.name}_on_{other.name}"
             if (metric.table, name) in names:
@@ -274,16 +333,13 @@ def with_parallel_readings(
                 if mine.label and mine.label in metric.label
                 else f"{metric.label} ({other.label or other.name})"
             )
-            filters = list(metric.filters)
-            filters[at] = filters[at].model_copy(update={"column": other.name})
             added.append(
-                metric.model_copy(
+                mapped.model_copy(
                     update={
                         "id": f"{metric.table}.{name}",
                         "name": name,
                         "label": label,
                         "synonyms": [],
-                        "filters": filters,
                         "unknowns": [],
                         "proposed": None,
                         "proposed_by": None,

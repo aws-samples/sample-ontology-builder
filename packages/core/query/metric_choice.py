@@ -799,6 +799,19 @@ def threshold_choice(
                             spec = spec.model_copy(update={"measures": measures})
                             continue
             sides = {at(m)[0] for m in members}
+            if (
+                len(sides) > 1
+                and slot == "metric"
+                and _both_asked(question, tables[chosen.table], sides)
+            ):
+                return _both_sides(
+                    snapshot, spec, index, measure, chosen, members, tables, at,
+                    said_quantities(
+                        question, spec,
+                        next(c for c in tables[chosen.table].columns if c.name == at(chosen)[0]),
+                        members,
+                    ),
+                )  # fmt: skip
             if slot == "metric" and any(
                 c.column == name and c.table == chosen.table for c in measure.filters
             ):
@@ -905,6 +918,94 @@ def _with_sides(
         if parallel(table, column, at(m)[0]):
             found.append(m)
     return found
+
+
+# A question asking for each of several figures, not one of them.
+_EACH = re.compile(
+    r"비교|각각|둘\s*다|모두|양쪽|따로|별로|\b(?:vs|versus|compare|both|each)\b", re.I
+)
+
+
+def _both_asked(question: str, table: TableKnowledge, sides: set[str]) -> bool:
+    """Whether the question asks every side (review 4f37d263e No 2: "출발·도착 비율을 각각
+    비교" was asked to pick one): it says each side's own word, or asks for each of them."""
+    from core.knowledge.thresholds import side
+
+    said = question.lower()
+    words = {c: side(table, c) for c in sides}
+    own = {c: w - set().union(*(v for k, v in words.items() if k != c)) for c, w in words.items()}
+    return all(any(x in said for x in w) for w in own.values() if w) or bool(_EACH.search(said))
+
+
+def _both_sides(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    index: int,
+    measure: Measure,
+    chosen: MetricKnowledge,
+    members: list[MetricKnowledge],
+    tables: dict[str, TableKnowledge],
+    at: Callable[[MetricKnowledge], tuple[str, str, float]],
+    quantities: list[Quantity],
+) -> tuple[QuerySpec, Clarification | None]:
+    """The spec with one measure a side, each at one reading: the question's number, else
+    the spec's own; the readings asked when the sides hold several and the question says
+    none, one option a reading naming every side's figure (answer._edited reads them in
+    order)."""
+    table = tables[chosen.table]
+    columns = sorted({at(m)[0] for m in members}, key=lambda c: (c != at(chosen)[0], c))
+    said = {q.value: q.op for q in quantities}
+    value = next(iter(said)) if len(said) == 1 else at(chosen)[2]
+    op = said.get(value)
+
+    def on(column: str, at_value: float) -> MetricKnowledge | None:
+        found = [
+            m for m in members
+            if at(m)[0] == column and at(m)[2] == at_value and (op is None or at(m)[1] == op)
+        ]  # fmt: skip
+        return found[0] if found else None
+
+    picked = [on(c, value) for c in columns]
+    if None in picked:
+        return spec, None  # a side not read at that reading: as the spec wrote
+    named = {c.name: c.label or c.name for c in table.columns}
+    measures = list(spec.measures)
+    measures[index : index + 1] = [
+        measure.model_copy(update={"metric": m.id, "label": f"{measure.label} ({named[c]})"})
+        for c, m in zip(columns, picked, strict=True)
+        if m is not None
+    ]
+    both = spec.model_copy(update={"measures": measures})
+    values = sorted({at(m)[2] for m in members})
+    if said or len(values) == 1 or _decided(snapshot, members) is not None:
+        return both, None
+    options = []
+    for v in values:
+        side_figures = [on(c, v) for c in columns]
+        if None in side_figures:
+            continue
+        f = side_figures[0]
+        assert f is not None
+        written = f"{at(f)[1]} {str(v).removesuffix('.0')}"
+        options.append(
+            Option(
+                label=f"{written} ({', '.join(named[c] for c in columns)})",
+                description=", ".join(m.label for m in side_figures if m is not None),
+                meaning=f"'{measure.label}'은(는) 각각 "
+                + ", ".join(f"{m.label}({m.id})" for m in side_figures if m is not None),
+                refers=[TermRef(table=table.id, column=c) for c in columns],
+            )
+        )
+    if len(options) < 2:
+        return both, None
+    word = measure.label or chosen.label
+    asking = Clarification(
+        kind="choice",
+        term=word,
+        question=f"'{word}'은(는) 어느 기준으로 볼까요? " + ", ".join(o.label for o in options),
+        options=options[:_ASKED_AT_MOST],
+    )
+    return both.model_copy(update={"answerable": False, "clarify": asking}), asking
 
 
 def _sides_said(question: str, table: TableKnowledge, sides: set[str]) -> str | None:
