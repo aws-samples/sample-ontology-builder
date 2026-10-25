@@ -22,6 +22,8 @@ from datetime import date, datetime
 from core.knowledge.days import newest_day
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.sql import coverage
+from core.query.asked_words import READER
+from core.query.asked_words import asked as asked_sentence
 from core.query.notes import Note, note
 from core.query.plan.errors import ResolveError
 from core.query.plan.periods import check_quote, clock_from, relative_days, states_year
@@ -43,6 +45,9 @@ _RELATIVE = re.compile(
     r"\b(past|last)\s+\d+\s+(days?|weeks?|months?)\b|今日|昨日|先週|今週|先月|今月|今年|去年|直近",
     re.IGNORECASE,
 )
+
+# How a year is said beside its number, by language.
+_YEAR_SAID = {"ko": "년", "ja": "年"}
 
 
 def says_relative(question: str) -> bool:
@@ -623,9 +628,10 @@ def _in_data_year(
             Clarification(
                 kind="choice",
                 term=asked,
-                question=(
-                    f"데이터에 {asked}이(가) 여러 해 있습니다. 어느 해의 {asked}로 볼까요? "
-                    + ", ".join(f"{y}년" for y in years)
+                question=asked_sentence(
+                    "year",
+                    word=asked,
+                    options=", ".join(f"{y}{_YEAR_SAID.get(READER.get(), '')}" for y in years),
                 ),
                 options=options,
             )

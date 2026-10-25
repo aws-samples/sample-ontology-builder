@@ -58,6 +58,7 @@ from core.knowledge.model import (
     TermRef,
 )
 from core.query.alike_tables import EACH, _each_spec, _mentioned, _read
+from core.query.asked_words import asked
 from core.query.notes import Note, note
 from core.query.spec import Clarification, Condition, Option, QuerySpec
 
@@ -348,7 +349,7 @@ def _ask(concept: str, services: list[Service], shown: dict[str, str]) -> Clarif
     return Clarification(
         kind="choice",
         term=concept,
-        question=f"어느 서비스 기준으로 볼까요? {', '.join(s.name for s in services)}",
+        question=asked("service", options=", ".join(s.name for s in services)),
         options=options,
     )
 

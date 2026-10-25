@@ -21,6 +21,7 @@ from typing import Literal
 
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.knowledge.semantics import _norm
+from core.query.asked_words import asked as asked_sentence
 from core.query.default_filter import _kinds, placed_refs, with_default_filters
 from core.query.notes import Note, note
 from core.query.spec import Clarification, Option, QuerySpec
@@ -145,8 +146,7 @@ def scope_choice(
     return Clarification(
         kind="choice",
         term=asked,
-        question=f"'{asked}' 기준으로 볼 범위를 골라 주세요. "
-        + ", ".join(o.label for o in options),
+        question=asked_sentence("scope", word=asked, options=", ".join(o.label for o in options)),
         options=options,
     )
 

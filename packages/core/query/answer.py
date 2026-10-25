@@ -2965,7 +2965,15 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     # Whether a relative period past the data's newest day is counted to it too (another
     # pass of the paths): the question runner's, not every caller's (a replay, a test).
     to_the_data = bool(options.pop("count_to_the_data", False))
-    given = _answer(question, snapshot, **options)
+    # The code's own questions back are said in the question's language (asked_words).
+    from core.knowledge.forms import question_language
+    from core.query.asked_words import READER
+
+    reading = READER.set(question_language(question, snapshot.base_language))
+    try:
+        given = _answer(question, snapshot, **options)
+    finally:
+        READER.reset(reading)
     # The data's ends are those of the tables the answer read (its period's own column's
     # table among them), not another table's: a model said a detail table's newest day as
     # the header's whose order date the period was on (2026-10-22).
