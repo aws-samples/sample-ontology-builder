@@ -4,7 +4,8 @@ Names follow conventions only some warehouses keep (`country_iso2_cd` joins
 `first_login_country_cd`), so relationships come from value containment:
 
 1. candidate columns hold key-like values: text or integers, short, not prose,
-   not dates, more than one value;
+   not dates, more than one value; or days written as a number (a calendar's key),
+   compared only with one their name points at;
 2. a value that names nothing (profile.names_nothing: no letter or digit, short), one
    out of the column's shape (profile.dominant_shape: a word among numbers), or a
    column's own "no value" marker as known, is not compared unless the source or a
@@ -22,7 +23,8 @@ Names follow conventions only some warehouses keep (`country_iso2_cd` joins
 5. a composite key is formed only when the single best column is not unique on
    the parent side, and only from columns of the same parent table; or from a key
    struct an importer flattened into columns, toward the tables holding its leaves
-   (link_struct_keys);
+   (link_struct_keys); or, between tables of any size, from an identifier repeated in
+   the parent and the number of the row within it, named alike (line_keys);
 6. every relationship is measured: matched rows and fan-out in both directions.
    N:M results are shared value domains, not joins.
 """
@@ -65,6 +67,7 @@ from core.analysis.link_relationships import (
     fanout_sql,
     find_candidates,
     judge,
+    line_keys,
     one_parent_per_column,
     two_own_keys,
     unconfirm_dense_keys,
@@ -211,7 +214,11 @@ def discover(
     arrays = frozenset(
         f"{p.database}.{p.table}" for p in profiles if any(c.name == PARENT_ID for c in p.columns)
     )
-    relationships = best_per_child(keyed, arrays) + composites(partial, keyed, reference, own=own)
+    relationships = [
+        *best_per_child(keyed, arrays),
+        *composites(partial, keyed, reference, own=own),
+        *line_keys(partial, keyed, columns, reference, own),
+    ]
     lap("candidates", keyed=len(keyed), partial=len(partial), relationships=len(relationships))
     if measure:
         joined = {

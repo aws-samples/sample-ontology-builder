@@ -5,6 +5,7 @@ a shared value domain; two dense sequences tied by nothing but their values are 
 unconfirmed (part of link).
 """
 
+import re
 from collections import defaultdict
 from collections.abc import Sequence
 from typing import Literal
@@ -598,6 +599,13 @@ def find_candidates(
         # a name pointing at the key is evidence, and the measurement then decides.
         if not _by_value_alone(child, parent, own, j in counted):
             continue
+        if (child.days or parent.days) and not (
+            child.days and parent.days and names_agree(child, parent, own)
+        ):
+            # Days held alike say only that rows fell on the same days: a calendar's key
+            # is named by each role referring to it (placed_day_key, sent_day_key of
+            # day_key), and a reference so named is measured as any.
+            continue
         if (str(child), str(parent)) in looked_up:
             shared, share = looked_up[(str(child), str(parent))]
         elif (i, j) in named and (i, j) in pairs:
@@ -672,6 +680,115 @@ def composites(
                 )
             )
     return relationships
+
+
+# What a name ends in when it is a document's identifier (invoice_no, ticket_id,
+# claimNumber), and when it is a row's number within one (line_no, item_seq): a line's
+# key is named so in both tables; a model, an address, a count or a flag held alike is not.
+_IDENTIFIER_SUFFIXES = frozenset({"id", "no", "key", "number", "num"})
+_ROW_NUMBER_SUFFIXES = frozenset({"no", "number", "num", "seq", "sn"})
+
+
+def _suffix(name: str) -> str:
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).lower().rsplit("_", 1)[-1]
+
+
+def _numbers_rows(column: Column) -> bool:
+    """Whether the column numbers rows within something else: named as a number
+    (_ROW_NUMBER_SUFFIXES), integers counted from 0 or 1, filling their range, repeated
+    (a line's number within its invoice: 1 to 7)."""
+    if _suffix(column.name) not in _ROW_NUMBER_SUFFIXES:
+        return False
+    if column.unique or not _numeric(column) or not _dense(column):
+        return False
+    numbers = [int(v.value) for v in column.profile.values if v.value.lstrip("-").isdigit()]
+    return bool(numbers) and min(numbers) in (0, 1)
+
+
+def line_keys(
+    partial: list[Candidate],
+    keyed: list[Candidate],
+    columns: list[Column],
+    reference: set[str],
+    own: frozenset[str] = frozenset({"id"}),
+) -> list[Relationship]:
+    """A child naming a parent's rows by the two columns that key them: an identifier
+    repeated within the parent (an invoice's number, held by each of its lines) and the
+    number of the row within it (the line's), both named alike in the child. Between
+    large tables too, which composites leaves alone: the identifier holds many values
+    (PARTIAL_PARENT_KEYS) whose names agree, not a code shared by chance, and the
+    measurement decides whether the two key the parent. Both are named for what they are
+    (_IDENTIFIER_SUFFIXES, _ROW_NUMBER_SUFFIXES). A reference table's composites
+    are composites'. Neither parent column is a reference itself (`keyed`: a child of
+    another table's key, an item or a store each line names): references alike in
+    two tables name the same rows elsewhere, not each other's. One per pair of tables,
+    the identifier best contained."""
+    refers = {str(c) for c, _, _ in keyed}
+    by_table: dict[str, list[Column]] = defaultdict(list)
+    for column in columns:
+        by_table[column.table_id].append(column)
+    best: dict[tuple[str, str], tuple[Candidate, Column, Column, int, float]] = {}
+    for child, parent, evidence in partial:
+        if (
+            parent.table_id in reference
+            or child.days
+            or _suffix(parent.name) not in _IDENTIFIER_SUFFIXES
+            or parent.distinct < PARTIAL_PARENT_KEYS
+            or str(parent) in refers
+            or not names_agree(child, parent, own)
+        ):
+            continue
+        for number in by_table[parent.table_id]:
+            if (
+                number is parent
+                or str(number) in refers
+                or number.distinct >= parent.distinct
+                or not _numbers_rows(number)
+            ):
+                continue
+            mine = next(
+                (
+                    c
+                    for c in by_table[child.table_id]
+                    if c is not child and names_agree(c, number, own)
+                ),
+                None,
+            )
+            if mine is None:
+                continue
+            shared, share = _compare_all(mine, number)
+            if share < MIN_CONTAINMENT or shared < 1:
+                continue
+            tables = (child.table_id, parent.table_id)
+            rank = (evidence.containment, evidence.shared, share)
+            current = best.get(tables)
+            if current is None or rank > (
+                current[0][2].containment,
+                current[0][2].shared,
+                current[4],
+            ):
+                best[tables] = ((child, parent, evidence), mine, number, shared, share)
+    return [
+        Relationship(
+            child_table=child.table_id,
+            parent_table=parent.table_id,
+            pairs=[
+                Pair(child=child.name, parent=parent.name),
+                Pair(child=mine.name, parent=number.name),
+            ],
+            evidence=[
+                evidence,
+                Evidence(
+                    child=str(mine),
+                    parent=str(number),
+                    shared=shared,
+                    containment=round(share, 4),
+                    sketch_level=0,
+                ),
+            ],
+        )
+        for (child, parent, evidence), mine, number, shared, share in best.values()
+    ]
 
 
 def _compare_all(child: Column, parent: Column) -> tuple[int, float]:
