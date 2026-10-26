@@ -77,3 +77,24 @@ def dropped_bindings(active: KnowledgeSnapshot, candidate: KnowledgeSnapshot) ->
         for b in c.bindings
         if b.table in unchanged and b.aligned and (c.name, b.table, tuple(b.columns)) not in present
     )
+
+
+def blocking_drops(active: KnowledgeSnapshot, candidate: KnowledgeSnapshot) -> list[str]:
+    """Of dropped_bindings, those that block a hand-off: a concept issuing instances (one
+    with an identity table in the active version: a customer, a user) losing a reference
+    no concept of the candidate claims at all (a device's customer id left to nothing:
+    its default filter and its row rules then miss the table). One the candidate claims
+    for another concept is a reading of it, said but not blocking."""
+    issuing = {c.name for c in active.concepts if any(b.identity for b in c.bindings)}
+    claimed = {i for c in candidate.concepts for i in c.identifiers}
+    tables = {f"{t.database}.{t.name}": t.id for t in candidate.tables}
+    found = []
+    for line in dropped_bindings(active, candidate):
+        _, name, place = line.split(" ", 2)
+        table, columns = place[:-1].split("(", 1)
+        table_id = tables.get(table)
+        if name not in issuing or table_id is None:
+            continue
+        if not any(f"{table_id}.{c}" in claimed for c in columns.split(", ")):
+            found.append(line)
+    return found
