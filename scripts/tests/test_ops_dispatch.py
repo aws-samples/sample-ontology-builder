@@ -22,6 +22,7 @@ RUNS = {
     "republish": ("analysis", "republish_run"),
     "scope-probe": ("analysis", "scope_probe"),
     "document": ("analysis", "analyze_document"),
+    "analysis-run-bodies": ("analysis", "move_run_bodies"),
     "ask": ("questions", "ask_questions"),
     "fallthroughs": ("questions", "fallthroughs_report"),
     "evaluate": ("evaluation", "evaluate_cases"),
