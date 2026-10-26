@@ -34,9 +34,10 @@ def per_row(
     tables: dict[str, TableKnowledge] | None = None,
 ) -> bool:
     """Whether `metric` is a sum of a measure column with no condition over a count of
-    its table's rows with none, on one time column, no whole count said: the plan counts
-    the rows holding a value of it then (D32 ratio.defined), so it is their average
-    (2026-10-26 flights v9: "운항당 평균 출발 지연" beside "평균 출발 지연", asked which)."""
+    its table's rows (counts_rows) with none, on one time column, no whole count said:
+    the plan counts the rows holding a value of it then (D32 ratio.defined), so it is
+    their average (2026-10-26 flights v9: "운항당 평균 출발 지연" beside "평균 출발 지연",
+    asked which)."""
     from core.query.plan.resolve_fields import _whole_said
 
     over = by_id.get(metric.divide_by or "")
@@ -50,7 +51,8 @@ def per_row(
         and over is not None
         and over.table == metric.table
         and over.time_column == metric.time_column
-        and over.aggregation in ("count", "count_distinct")
+        and table is not None
+        and counts_rows(table, over)
         and not over.filters
         and not over.divide_by
         and not _whole_said(over)

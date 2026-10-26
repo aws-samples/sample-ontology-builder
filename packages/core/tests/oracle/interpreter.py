@@ -1130,8 +1130,23 @@ def _defined(data: Data, table: str, conditions: list, other, summed: str | None
     measures = {c.name for c in data.table(table).columns if c.role == "measure"}
     held = {f.column for f in other.filters}
     columns: list[str] = []
-    if summed is not None and summed in measures and summed not in held:
-        columns.append(summed)  # a sum of a measure over its rows: those holding it
+    t = data.table(table)
+    one_a_row = (
+        set()
+        if t.temporal_partition_keys or t.latest_partition
+        else {
+            *(t.key_columns if t.key_verified and len(t.key_columns) == 1 else []),
+            *(u[0] for u in t.unique_sets if len(u) == 1),
+        }
+    )
+    rows = not (t.temporal_partition_keys or t.latest_partition) and (
+        (other.target_column is None and other.aggregation == "count")
+        or other.target_column in one_a_row
+    )
+    if summed is not None and summed in measures and summed not in held and rows:
+        # A sum of a measure over the table's rows (not an entity's, such as users):
+        # those holding it.
+        columns.append(summed)
     for c in conditions:
         if (
             c.table == table

@@ -230,3 +230,33 @@ def test_a_sum_over_a_count_of_other_dated_rows_is_left_as_written():
         QuerySpec(answerable=True, measures=[Measure(metric=total.id, label="x")]),
     )
     assert "ratio.defined_rows" not in [n.code for n in compiled.notes]
+
+
+def test_a_sum_over_a_count_of_an_entity_keeps_every_one():
+    """main 862a25feb: ARPU (revenue over the players active) divided by the paying
+    players alone once a sum over a count read as an average. A count of an entity's
+    values (not one a row) is no count of the rows the sum is read on."""
+    from core.knowledge.namesakes import per_row
+
+    trips = TRIPS.model_copy(
+        update={"columns": [*TRIPS.columns, column("rider", "string", "identifier")]}
+    )
+    riders = MetricKnowledge(
+        id="d.trips.riders", name="riders", label="이용자 수", table="d.trips",
+        aggregation="count_distinct", target_column="rider", filters=[], time_column=None,
+    )  # fmt: skip
+    per_rider = MetricKnowledge(
+        id="d.trips.per_rider", name="per_rider", label="이용자당 지연", table="d.trips",
+        aggregation="sum", target_column="late", filters=[], time_column=None,
+        divide_by=riders.id,
+    )  # fmt: skip
+    known = snapshot([trips], metrics=[riders, per_rider])
+    compiled = compile_plan(
+        known, QuerySpec(answerable=True, measures=[Measure(metric=per_rider.id, label="x")])
+    )
+    rows = {
+        "d.trips": [("a", 5, 1, "u1"), ("b", -3, 2, "u2"), ("c", 0, 3, "u3"), ("d", None, 4, "u4")]
+    }
+    [[value]] = _ran(loaded(known, rows), compiled.sql)
+    assert value == 0.5 and "ratio.defined_rows" not in [n.code for n in compiled.notes]
+    assert not per_row(per_rider, {m.id: m for m in known.metrics}, {trips.id: trips})
