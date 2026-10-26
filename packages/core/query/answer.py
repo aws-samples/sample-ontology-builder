@@ -57,6 +57,7 @@ from core.query.execution_policy import policy
 from core.query.execution_trace import span
 from core.query.grounding import check as grounding_check
 from core.query.intent import IntentError
+from core.query.key_names import named_keys
 from core.query.literal_shapes import unlike_stored
 from core.query.metric_choice import (
     asks_service,
@@ -2093,6 +2094,9 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
                 "fallthrough": [*given.fallthrough, part],
             }
         )
+    # A key another path grouped by, shown with its entity's name as the plan shows it
+    # (query/key_names.py).
+    given = named_keys(snapshot, given, options.get("run_sql"))
     # The figure's other definition, when it has one (query/definition_notes.py).
     defined = definition_notes(
         snapshot,
