@@ -310,3 +310,20 @@ def test_no_pruning_without_a_recorded_column_or_on_another_time_column():
     on_metric = [Measure(metric=f"{lead}.amount", label="금액")]
     got = compiled(snap, lead, date(2023, 2, 1), date(2023, 2, 28), measures=on_metric)
     assert read_months(got.sql) == ["2023_02"]
+
+
+def test_a_confirmed_familys_members_move_with_their_tables_ids():
+    # The analysis confirms on its tables' physical names; the registry then gives every
+    # table its id (identifier_source.registered_source): the family must move with them,
+    # or no family of the snapshot is the one confirmed (2026-10-26 Pagila v2).
+    from core.knowledge.identifier_references import remap_references
+    from core.knowledge.partitions import confirmed as still
+
+    snap, _ = ranged()
+    ids = sorted(t.id for t in snap.tables)
+    moved_ids = {old: f"table_{n:032x}" for n, old in enumerate(ids)}
+    moved = remap_references(snap, moved_ids)
+    [family] = moved.partitioned_families
+    assert sorted(family.members) == sorted(moved_ids.values())
+    assert set(family.ranges) == set(moved_ids.values()) == set(family.held)
+    assert set(still(moved)) == set(moved_ids.values())
