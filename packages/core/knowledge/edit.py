@@ -1131,14 +1131,24 @@ def _family_partitioned(
     if problems := partition_problems(snapshot, members, change.measured):
         raise EditError(" ".join(problems))
     assert change.measured is not None
+    measured = change.measured
+    if measured.whole:
+        from core.knowledge.partitions import family_of
+        from core.knowledge.small_partitions import schema
+
+        # Stored in the current form: a proof read in its old id form (small_partitions.
+        # current) is kept as the hash of the same family, not of the ids it had.
+        family = family_of(snapshot, members) or []
+        measured = measured.model_copy(
+            update={"whole": {**measured.whole, "schema": schema(snapshot, family)}}, deep=True
+        )
     # In its place when confirmed again (a re-analysis carrying the edit): applied twice,
     # the families read as applied once (lost_edits compares the snapshots whole).
     families = [
-        change.measured if sorted(p.members) == members else p
-        for p in snapshot.partitioned_families
+        measured if sorted(p.members) == members else p for p in snapshot.partitioned_families
     ]
     if len(kept) == len(families):
-        families.append(change.measured)
+        families.append(measured)
     return snapshot.model_copy(update={"partitioned_families": families})
 
 

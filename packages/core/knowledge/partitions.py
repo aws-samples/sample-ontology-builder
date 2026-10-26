@@ -245,9 +245,9 @@ def partition_problems(
             f"{ENOUGH}개 이상) 서로 겹치지 않는다는 측정이 있어야 합니다."
         )
     if measured is not None and measured.whole:
-        from core.knowledge.small_partitions import schema
+        from core.knowledge.small_partitions import current
 
-        if measured.whole.get("schema") != schema(snapshot, family) or any(
+        if not current(snapshot, family, measured.whole.get("schema")) or any(
             t.temporal_partition_keys
             or t.latest_partition
             or measured.whole.get("rows", {}).get(t.id) != t.rows
