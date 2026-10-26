@@ -1,7 +1,9 @@
 """The columns a relationship is looked for among (link, steps 1 and 2): key-like ones,
-text or integers, short, not prose, not dates, more than one value. Each holds its values,
-knows which of them are none of its own (no_value, its shape) and the level its sketch is
-read at, from the values its profile estimates (part of link).
+text or integers, short, not prose, not dates, more than one value; or days written as a
+number (20130101, day_keys): a calendar's key, which a reference names by its role
+(placed_day_key of day_key) and only so (link_relationships.find_candidates). Each holds
+its values, knows which of them are none of its own (no_value, its shape) and the level
+its sketch is read at, from the values its profile estimates (part of link).
 """
 
 import math
@@ -72,6 +74,9 @@ class Column:
     # What its values look like (profile.dominant_shape); a value out of it is no key.
     shape: Shape | None = None
     defined: frozenset[str] = frozenset()
+    # Days written as a number (day_keys): compared only with another such column its
+    # name points at.
+    days: bool = False
 
     def keeps(self, value: str | None) -> TypeGuard[str]:
         """Whether `value` is a value of the column's domain, one to compare: not no
@@ -106,6 +111,20 @@ def _key_like(profile: ColumnProfile) -> bool:
     spaced = sum(" " in v for v in values) / len(values)
     dated = sum(bool(_DATE.match(v)) for v in values) / len(values)
     return mean <= MAX_MEAN_LENGTH and spaced <= MAX_SPACE_SHARE and dated < DATE_SHARE
+
+
+def day_keys(profile: ColumnProfile) -> bool:
+    """Days written as a number, as a calendar keys its rows (20130101; an integer, or
+    text of its digits): a key many tables name, each in a role of its own (the day a
+    parcel was placed, the day it was sent). Never a date written as one (2013-01-01, a
+    timestamp): when a row happened, not a reference."""
+    from core.knowledge.days import day_of  # the knowledge model imports link's
+
+    values = [v.value for v in profile.values]
+    if not values or not profile.type.lower().startswith(_KEY_TYPES):
+        return False
+    days = sum(len(v) == 8 and day_of(v) is not None for v in values)
+    return days >= DATE_SHARE * len(values)
 
 
 def estimated_distinct(profile: ColumnProfile, table: TableProfile) -> int:
@@ -145,7 +164,8 @@ def candidate_columns(
             continue
         known = (markers or {}).get(f"{table.database}.{table.table}", {})
         for profile in table.columns:
-            if profile.distinct < 2 or not _key_like(profile):
+            days = day_keys(profile)
+            if profile.distinct < 2 or not (days or _key_like(profile)):
                 continue
             complete = profile.values_complete
             marked = known.get(profile.name, frozenset())
@@ -174,6 +194,7 @@ def candidate_columns(
                     marked=marked,
                     shape=shape,
                     defined=defined,
+                    days=days,
                 )
             )
     return columns
