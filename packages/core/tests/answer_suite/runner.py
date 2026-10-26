@@ -40,6 +40,8 @@ def quoted(name):
 def database(case: Case, world: World):
     db = duckdb.connect(config={"enable_external_access": "false", "threads": "1"})
     try:
+        # Bulk fixture creation stays in one transaction, including larger count golds.
+        db.execute("BEGIN")
         for table in case.snapshot.tables:
             db.execute(f"CREATE SCHEMA IF NOT EXISTS {quoted(table.database)}")
             types = {
@@ -54,9 +56,13 @@ def database(case: Case, world: World):
             db.execute(f"CREATE TABLE {target} ({columns})")
             rows = world.rows.get(table.id, [])
             if rows:
-                db.executemany(
-                    f"INSERT INTO {target} VALUES ({', '.join('?' for _ in table.columns)})", rows
-                )
+                if any(len(row) != len(table.columns) for row in rows):
+                    raise AssertionError(f"Wrong fixture width for {table.id}")
+                # One vector per column avoids thousands of Python/SQL round trips.
+                vectors = [list(values) for values in zip(*rows, strict=True)]
+                selected = ", ".join("unnest(?)" for _ in table.columns)
+                db.execute(f"INSERT INTO {target} SELECT {selected}", vectors)
+        db.execute("COMMIT")
         yield db
     finally:
         db.close()
