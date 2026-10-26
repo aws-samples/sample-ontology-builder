@@ -68,12 +68,19 @@ def _held_identities(
         and _same_evidence(published[t.id], t)
     }
     owned: dict[tuple[str, tuple[str, ...]], str] = {}
+    stated: list[tuple[str, str, str]] = []  # (concept, table, column) of a reference stated
     for concept in active.concepts:
         for binding in concept.bindings:
-            if binding.identity and binding.aligned and binding.table in unchanged:
+            if not binding.aligned or binding.table not in unchanged:
+                continue
+            if binding.identity:
                 owned[(binding.table, tuple(binding.columns))] = concept.name
-    if not owned:
+            elif binding.join is None and len(binding.columns) == 1:
+                stated.append((concept.name, binding.table, binding.columns[0]))
+    if not owned and not stated:
         return concepts
+    keys = {t.id: [c for c in t.key_columns if c not in t.temporal_partition_keys] for t in tables}
+    names = {t.id: {c.name for c in t.columns} for t in tables}
     held = dict(concepts)
     for (table, columns), name in sorted(owned.items()):
         claim = {f"{table}.{c}" for c in columns}
@@ -86,7 +93,29 @@ def _held_identities(
                 kept = [i for i in concept.identifiers if i not in claim]
                 held[other] = concept.model_copy(update={"identifiers": kept})
         own = held.get(name) or next(c for c in active.concepts if c.name == name)
-        held[name] = own.model_copy(update={"identifiers": sorted({*own.identifiers, *claim})})
+        # Its own claim of the table's key, where the identity was another set counted
+        # unique (a user table keyed by id whose identity is its userid, every log naming
+        # users by it): the key would take the identity, and part the references from it.
+        key = keys.get(table, [])
+        extra = (
+            {f"{table}.{c}" for c in key if c not in columns}
+            if key and list(key) != list(columns)
+            else set()
+        )
+        held[name] = own.model_copy(
+            update={"identifiers": sorted({*own.identifiers, *claim} - extra)}
+        )
+    # A reference the active version states (a device's customerinformation_customerid of
+    # a customer) the re-analysis no longer claims at all, its column still there: kept.
+    # One the re-analysis claims for another concept is its reading, and stands.
+    claimed = {i for concept in held.values() for i in concept.identifiers}
+    for name, table, column in sorted(stated):
+        where = f"{table}.{column}"
+        if where in claimed or column not in names.get(table, set()):
+            continue
+        own = held.get(name) or next(c for c in active.concepts if c.name == name)
+        held[name] = own.model_copy(update={"identifiers": sorted({*own.identifiers, where})})
+        claimed.add(where)
     return held
 
 

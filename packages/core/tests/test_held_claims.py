@@ -206,3 +206,87 @@ def test_an_empty_published_label_takes_the_analysis_label():
     fresh = knowledge(PUBLISHED, label="헬스 스냅샷")
     merged = replace_source(active, fresh, "s")
     assert [t.label for t in merged.tables if t.id == HEALTH] == ["헬스 스냅샷"]
+
+
+def test_a_stated_reference_the_reanalysis_drops_is_held_unless_read_otherwise():
+    from core.knowledge.stability import blocking_drops
+
+    owner = column("owner_id", "string", "identifier")
+    tables = [devices(), health(), logs().model_copy(update={"columns": [*logs().columns, owner]})]
+    with_owner = [
+        *PUBLISHED,
+        Concept(name="owner", label="소유자", identifiers=[f"{LOGS}.owner_id"]),
+        Concept(name="team", label="팀", identifiers=[f"{HEALTH}.id"]),
+    ]
+
+    def known(concepts):
+        made = snapshot(
+            tables,
+            [joined()],
+            schema_version=3,
+            identifier_format="scoped-v1",
+            identifier_manifest="reviewed-manifest",
+        )
+        return derive_concepts(
+            made.model_copy(update={"concepts": concepts, "analysis_runs": ["r"]})
+        )
+
+    active = known(with_owner)
+    # The re-analysis claims no concept on owner_id: held.
+    fresh = known([c for c in with_owner if c.name != "owner"])
+    merged = derive_concepts(replace_source(active, fresh, "s"))
+    [owner_c] = [c for c in merged.concepts if c.name == "owner"]
+    assert owner_c.identifiers == [f"{LOGS}.owner_id"]
+    assert blocking_drops(active, merged) == []
+    # Read as another concept: that reading stands, the column never claimed twice.
+    reread = known(
+        [
+            *(c for c in with_owner if c.name != "owner"),
+            Concept(name="person", label="사람", identifiers=[f"{LOGS}.owner_id"]),
+        ]
+    )
+    merged = derive_concepts(replace_source(active, reread, "s"))
+    holders = [c.name for c in merged.concepts if f"{LOGS}.owner_id" in c.identifiers]
+    assert len(holders) == 1
+
+
+def test_a_held_identity_on_a_unique_set_is_not_taken_by_the_key():
+    users = table(
+        "d.users",
+        [column("id", "string", "identifier"), column("userid", "string", "identifier")],
+        role="dimension",
+        key_columns=["id"],
+        key_verified=True,
+        unique_sets=[["userid"]],
+        rows=10,
+    )
+    events = table(
+        "d.events",
+        [column("event_id", "string", "identifier"), column("userid", "string", "identifier")],
+        key_columns=["event_id"],
+        key_verified=True,
+        rows=100,
+    )
+    by_userid = join("d.events", "d.users", ("userid", "userid")).model_copy(
+        update={"coverage": 1.0, "parent_unique": True}
+    )
+
+    def known(claims):
+        made = snapshot(
+            [users, events],
+            [by_userid],
+            schema_version=3,
+            identifier_format="scoped-v1",
+            identifier_manifest="reviewed-manifest",
+        )
+        concepts = [Concept(name="user", label="사용자", identifiers=claims)]
+        return derive_concepts(
+            made.model_copy(update={"concepts": concepts, "analysis_runs": ["r"]})
+        )
+
+    active = known(["d.users.userid", "d.events.userid"])
+    fresh = known(["d.users.id", "d.users.userid", "d.events.userid"])
+    merged = derive_concepts(replace_source(active, fresh, "s"))
+    [user] = merged.concepts
+    assert [(b.table, b.columns) for b in user.bindings if b.identity] == [("d.users", ["userid"])]
+    assert next(b for b in user.bindings if b.table == "d.events").aligned

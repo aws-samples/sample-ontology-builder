@@ -119,7 +119,11 @@ def lost_in_candidate(project_id: str, active: int, candidate: int, settings: An
     from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
     from application.knowledge.knowledge_store import find_version, load_snapshot
     from core.knowledge.edit import lost_edits
-    from core.knowledge.stability import concept_regressions, dropped_bindings
+    from core.knowledge.stability import (
+        blocking_drops,
+        concept_regressions,
+        dropped_bindings,
+    )
 
     repo = DynamoKnowledgeRepository(settings.table_name)
     store = S3ArtifactStore(settings.artifact_bucket)
@@ -140,10 +144,14 @@ def lost_in_candidate(project_id: str, active: int, candidate: int, settings: An
     for said in unsettled:
         print(f"  UNSETTLED {said}")
     dropped = dropped_bindings(snapshots[0], snapshots[1])
-    print(f"bindings dropped on unchanged tables in v{candidate} (to look at): {len(dropped)}")
+    blocking = blocking_drops(snapshots[0], snapshots[1])
+    print(
+        f"bindings dropped on unchanged tables in v{candidate}: {len(dropped)}, "
+        f"blocking {len(blocking)} (an issuing concept's reference no concept claims)"
+    )
     for said in dropped:
-        print(f"  {said}")
-    return 1 if lost or unsettled else 0
+        print(f"  {'BLOCKING ' if said in blocking else ''}{said}")
+    return 1 if lost or unsettled or blocking else 0
 
 
 def compare_versions(args: argparse.Namespace) -> None:
