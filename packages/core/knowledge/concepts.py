@@ -35,7 +35,7 @@ from core.knowledge.model import (
     TableKnowledge,
 )
 from core.knowledge.reference_reviews import ReferenceCase, ReferenceChoice
-from core.sources.json_files import ROW_ID, SYSTEM
+from core.sources.json_files import PARENT_ID, ROW_ID, SYSTEM
 
 # A claim longer than this is a list of separate identifiers, not a composite key.
 MAX_KEY_COLUMNS = 4
@@ -255,6 +255,67 @@ def one_population(
     return [parents[chosen]]
 
 
+def identities(snapshot: KnowledgeSnapshot) -> dict[str, tuple[str, list[str]]]:
+    """Table -> the concept its rows are, and the columns naming one: of the concepts
+    claiming columns there, the one its key names, else the most widely held."""
+    tables = {t.id: t for t in snapshot.tables}
+    claimed = claims(snapshot)
+    spread = Counter(name for name, _ in claimed)
+    candidates = []
+    for (name, table_id), columns in claimed.items():
+        own = _identity_columns(tables[table_id], columns)
+        if own is not None:
+            by_key = own == natural_key(tables[table_id])
+            candidates.append((not by_key, -spread[name], name, table_id, own))
+    identity: dict[str, tuple[str, list[str]]] = {}
+    for *_, name, table_id, own in sorted(candidates):
+        identity.setdefault(table_id, (name, own))
+    return identity
+
+
+def parent_row_references(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
+    """An array's `_parent_id` (json_files.PARENT_ID) names the record it was flattened
+    out of: joined to that record's `_record_id`, it is claimed for the concept the
+    parent's rows are (its identity, one column), and for no other. Which concept that
+    is was the interpret model's reading of each array alone, and two analyses of the
+    same unchanged arrays read it differently (2026-10-26: a deleted-device record's
+    hash lists read as a device's, a service's admin users' lists as another concept's,
+    one in three arrays naming another concept than its parent's rows). A parent no
+    concept is the identity of, or two parents, leave the analysis's claims as they are."""
+    tables = {t.id: t for t in snapshot.tables}
+    identity = identities(snapshot)
+    parents: dict[str, set[str]] = defaultdict(set)
+    for join in snapshot.joins:
+        child = tables.get(join.child_table)
+        own = identity.get(join.parent_table)
+        if (
+            child is None
+            or join.parent_conditions
+            or [tuple(p) for p in join.pairs] != [(PARENT_ID, ROW_ID)]
+            or not any(c.name == PARENT_ID for c in child.columns)
+            or own is None
+            or len(own[1]) != 1
+            or identity.get(join.child_table, (None,))[0] == own[0]
+        ):
+            continue
+        parents[join.child_table].add(own[0])
+    places = {
+        f"{table}.{PARENT_ID}": next(iter(names))
+        for table, names in parents.items()
+        if len(names) == 1
+    }
+    if not places:
+        return snapshot
+    concepts = []
+    for concept in snapshot.concepts:
+        kept = {i for i in concept.identifiers if places.get(i, concept.name) == concept.name}
+        kept |= {place for place, name in places.items() if name == concept.name}
+        if kept != set(concept.identifiers):
+            concept = concept.model_copy(update={"identifiers": sorted(kept)})
+        concepts.append(concept)
+    return snapshot.model_copy(update={"concepts": concepts})
+
+
 def derive_concepts(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
     # A concept of a role only is derived again below (concept_roles), its words in other
     # languages kept with its name.
@@ -273,18 +334,7 @@ def derive_concepts(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
     concepts = {c.name: c for c in snapshot.concepts}
     scoped = snapshot.identifier_format == "scoped-v1"
     claimed = claims(snapshot)
-    spread = Counter(name for name, _ in claimed)
-
-    # Identity first: one concept per table, the one its key names, else the most widely held.
-    candidates = []
-    for (name, table_id), columns in claimed.items():
-        own = _identity_columns(tables[table_id], columns)
-        if own is not None:
-            by_key = own == natural_key(tables[table_id])
-            candidates.append((not by_key, -spread[name], name, table_id, own))
-    identity: dict[str, tuple[str, list[str]]] = {}
-    for *_, name, table_id, own in sorted(candidates):
-        identity.setdefault(table_id, (name, own))
+    identity = identities(snapshot)
 
     bindings: dict[str, list[ConceptBinding]] = defaultdict(list)
     for table_id, (name, columns) in identity.items():

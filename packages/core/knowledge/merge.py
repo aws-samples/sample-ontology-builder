@@ -1,9 +1,10 @@
 """Combine a source's new knowledge with what the project already knows."""
 
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable
 
+from core.knowledge.concepts import parent_row_references
 from core.knowledge.counted import counts_rows
 from core.knowledge.edit import no_value_basis
 from core.knowledge.identifiers import binding_key, column_parts
@@ -18,6 +19,7 @@ from core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
+from core.sources.json_files import SYSTEM
 from core.sources.value_definitions import defined_code
 
 
@@ -84,13 +86,26 @@ def _held_identities(
     held = dict(concepts)
     for (table, columns), name in sorted(owned.items()):
         claim = {f"{table}.{c}" for c in columns}
+        # The importer's row number as the table's key, the identity another set: a claim
+        # of that number names this table's rows (it is no other table's instance), so
+        # another concept claiming it reads the rows as another concept, and would take
+        # the identity by the key (an array of hashes whose hash was the identity read
+        # next as an "entry" by its row number).
+        row_key = (
+            {f"{table}.{c}" for c in keys.get(table, [])}
+            if keys.get(table) and set(keys[table]) <= SYSTEM and set(keys[table]) != set(columns)
+            else set()
+        )
         for other, concept in list(held.items()):
+            if other == name:
+                continue
             # Only another concept claiming exactly those columns there (another reading
             # of what the rows are): one claiming a part of them (a game a product of
             # (game_id, product_id) belongs to) is a reference, and stays.
             mine = {i for i in concept.identifiers if i.startswith(f"{table}.")}
-            if other != name and mine == claim:
-                kept = [i for i in concept.identifiers if i not in claim]
+            gone = (claim if mine == claim else set()) | (mine & row_key)
+            if gone:
+                kept = [i for i in concept.identifiers if i not in gone]
                 held[other] = concept.model_copy(update={"identifiers": kept})
         own = held.get(name) or next(c for c in active.concepts if c.name == name)
         # Its own claim of the table's key, where the identity was another set counted
@@ -117,6 +132,45 @@ def _held_identities(
         held[name] = own.model_copy(update={"identifiers": sorted({*own.identifiers, where})})
         claimed.add(where)
     return held
+
+
+def _held_unique_sets(
+    active: KnowledgeSnapshot, tables: list[TableKnowledge]
+) -> list[TableKnowledge]:
+    """The set of columns an unchanged table's identity was counted unique on in the
+    active version (a hash list's hash, its key the importer's row number), kept among
+    its unique sets where the re-analysis did not count it: a table whose key another
+    concept claimed is not counted again (concepts.uniqueness_candidates), and without
+    the count the identity _held_identities keeps would be no identity at all."""
+    published = {t.id: t for t in active.tables}
+    sets: dict[str, list[list[str]]] = defaultdict(list)
+    for concept in active.concepts:
+        for binding in concept.bindings:
+            before = published.get(binding.table)
+            if (
+                binding.identity
+                and binding.aligned
+                and before is not None
+                and binding.columns in before.unique_sets
+            ):
+                sets[binding.table].append(list(binding.columns))
+    found = []
+    for table in tables:
+        before = published.get(table.id)
+        carried = [
+            s
+            for s in sets.get(table.id, [])
+            if s not in table.unique_sets and s != table.key_columns
+        ]
+        if (
+            carried
+            and before is not None
+            and before.source_id == table.source_id
+            and _same_evidence(before, table)
+        ):
+            table = table.model_copy(update={"unique_sets": [*table.unique_sets, *carried]})
+        found.append(table)
+    return found
 
 
 def _held_roles(active: KnowledgeSnapshot, tables: list[TableKnowledge]) -> list[TableKnowledge]:
@@ -202,7 +256,9 @@ def replace_source(
 
     Concepts are shared across sources, so they are merged by name, identifiers
     of the replaced source dropped first. Like metrics, a published concept keeps its
-    name: a new analysis calling the same columns something else adds a synonym.
+    name: a new analysis calling the same columns something else adds a synonym. An
+    array's `_parent_id` is claimed for the concept its parent's rows are, whatever either
+    analysis read it as (concepts.parent_row_references), before people's edits replay.
 
     Published metrics outlive a re-analysis: the model does not answer the same way
     twice, and "매출" must not change its meaning because it was asked again. A metric
@@ -215,7 +271,7 @@ def replace_source(
     """
     run = fresh.analysis_runs[-1] if fresh.analysis_runs else None
     if active is None:
-        return _stamped(fresh, run)
+        return _stamped(parent_row_references(fresh), run)
     held = frozenset(held) & {t.id for t in active.tables if t.source_id == source_id}
     if held:
         fresh = _without(fresh, held)
@@ -292,7 +348,7 @@ def replace_source(
         )
         for table in fresh.tables
     ]
-    tables = _confirmed_roles(active, _held_roles(active, tables))
+    tables = _held_unique_sets(active, _confirmed_roles(active, _held_roles(active, tables)))
     held_concepts = _held_identities(active, tables, concepts)
     merged = fresh.model_copy(
         update={
@@ -370,7 +426,7 @@ def replace_source(
             "reference_reviews": [r for r in merged.reference_reviews if r.table in alive],
         }
     )
-    return _stamped(merged, run)
+    return _stamped(parent_row_references(merged), run)
 
 
 def _without(fresh: KnowledgeSnapshot, held: frozenset[str]) -> KnowledgeSnapshot:

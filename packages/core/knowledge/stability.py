@@ -84,16 +84,25 @@ def blocking_drops(active: KnowledgeSnapshot, candidate: KnowledgeSnapshot) -> l
     with an identity table in the active version: a customer, a user) losing a reference
     no concept of the candidate claims at all (a device's customer id left to nothing:
     its default filter and its row rules then miss the table). One the candidate claims
-    for another concept is a reading of it, said but not blocking."""
+    for another concept is a reading of it, said but not blocking; so is one of a table
+    the candidate still refers to that concept from by a measured join on other columns
+    (a device's profile name, beside its profile id joined to the profile table: the
+    table still reaches the profile)."""
     issuing = {c.name for c in active.concepts if any(b.identity for b in c.bindings)}
     claimed = {i for c in candidate.concepts for i in c.identifiers}
+    joined = {
+        (c.name, b.table)
+        for c in candidate.concepts
+        for b in c.bindings
+        if not b.identity and b.aligned and b.join is not None
+    }
     tables = {f"{t.database}.{t.name}": t.id for t in candidate.tables}
     found = []
     for line in dropped_bindings(active, candidate):
         _, name, place = line.split(" ", 2)
         table, columns = place[:-1].split("(", 1)
         table_id = tables.get(table)
-        if name not in issuing or table_id is None:
+        if name not in issuing or table_id is None or (name, table_id) in joined:
             continue
         if not any(f"{table_id}.{c}" in claimed for c in columns.split(", ")):
             found.append(line)
