@@ -10,17 +10,59 @@ MAX_ROWS = 1000
 
 
 def schema(snapshot: KnowledgeSnapshot, family: list[TableKnowledge]) -> str:
+    """What the whole-set proof was measured on: each member's physical table, shape, key
+    and rows, and its source's approved revision. Not the members' ids: the registry
+    renames a table's id with its schema and rows unchanged (identifier_references), and
+    the proof stays the proof of those rows."""
+    from core.knowledge.partitions import shape
+
+    members = sorted(
+        (
+            (t.database, t.name, t.source_id, shape(t), t.key_columns, t.key_verified, t.rows)
+            for t in family
+        ),
+        key=lambda member: (member[0], member[1]),
+    )
+    return fingerprint(
+        [
+            {"members": members},
+            {t.source_id: snapshot.source_context.get(t.source_id) for t in family},
+        ]
+    )
+
+
+def _id_schema(
+    snapshot: KnowledgeSnapshot, family: list[TableKnowledge], ids: dict[str, str]
+) -> str:
+    """The proof's hash as stored before 2026-10-26: with each member's id, here the id it
+    was measured under (`ids`, by its current id)."""
     from core.knowledge.partitions import shape
 
     return fingerprint(
         [
             [
-                (t.id, t.source_id, shape(t), t.key_columns, t.key_verified, t.rows)
-                for t in sorted(family, key=lambda table: table.id)
+                (ids[t.id], t.source_id, shape(t), t.key_columns, t.key_verified, t.rows)
+                for t in sorted(family, key=lambda table: ids[table.id])
             ],
             {t.source_id: snapshot.source_context.get(t.source_id) for t in family},
         ]
     )
+
+
+def current(snapshot: KnowledgeSnapshot, family: list[TableKnowledge], stored: object) -> bool:
+    """The stored proof's hash is the family's as it is now. A proof stored in the id
+    form is read once more: under the ids it can have been measured under (the members'
+    own, their physical tables', or the ids the snapshot renamed to theirs), with every
+    other part of the shape the same, so a schema or row change still fails."""
+    if stored == schema(snapshot, family):
+        return True
+    renamed = {new: old for old, new in snapshot.table_aliases.items()}
+    candidates = [
+        {t.id: t.id for t in family},
+        {t.id: f"{t.database}.{t.name}" for t in family},
+        {t.id: renamed.get(t.id, t.id) for t in family},
+    ]
+    return any(stored == _id_schema(snapshot, family, ids) for ids in candidates)
 
 
 def contract(snapshot: KnowledgeSnapshot, family: list[TableKnowledge]) -> dict[str, Any] | None:
