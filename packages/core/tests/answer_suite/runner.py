@@ -68,8 +68,11 @@ def database(case: Case, world: World):
         db.close()
 
 
-def run_answer(case: Case, world: World, reading: Reading):
-    model = ScriptedModel(reading)
+def run_answer(case: Case, world: World, reading: Reading | None, *, model=None, **options):
+    """`case` answered on `world`'s rows by the reading scripted (or `model`'s own), with
+    `options` given to answer (another snapshot, what the person answered)."""
+    model = model or ScriptedModel(reading)
+    snapshot = options.pop("snapshot", case.snapshot)
     executed: list[str] = []
     with database(case, world) as db:
 
@@ -84,13 +87,14 @@ def run_answer(case: Case, world: World, reading: Reading):
 
         found = answer(
             case.question,
-            case.snapshot.model_copy(deep=True),
+            snapshot.model_copy(deep=True),
             client=model,
             model_id="answer-suite-scripted",
             run_sql=run_sql,
             today=case.today,
             check=False,
             later=(),
+            **options,
         )
     return found, executed, model.calls
 

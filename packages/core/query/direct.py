@@ -106,6 +106,11 @@ Rules:
   period its figure reads its newest partition alone, said in `reason`; a stated day
   or a period reads those partitions. Its states are never added up across partitions:
   across days it is read per day, or on the one day asked.
+- A period of a calendar the data or the project defines, not the civil one (회계연도,
+  회계 분기; fiscal year, FY2013; 会計年度, 2013年度), is read from the data: its column (a
+  fiscal year or quarter of a date table), or an example's or a rule's definition. Never
+  from a convention you know (a well-known dataset's, an industry's): with none in the
+  catalog, set answerable=false and say in Korean which definition is missing.
 - A median or percentile is approx_percentile(x, 1, p, 0.0001): Athena's default
   accuracy drifts between runs.
 - Name every output column in Korean for a reader (AS "국가", AS "매출").

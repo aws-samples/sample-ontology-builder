@@ -363,6 +363,8 @@ export default {
     retried_unreadable:
       'The first reading was not in the expected form, so the question was read again.',
     retried_relative_days: 'The first reading wrote days the question does not state; read again.',
+    retried_calendar:
+      'The first reading guessed the days of a calendar the data or the project defines (a fiscal year); read again.',
     retried_matched_values:
       'Read again after seeing the values the first reading’s condition matched.',
     retried_compile:

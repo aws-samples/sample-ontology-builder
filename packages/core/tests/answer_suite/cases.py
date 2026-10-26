@@ -23,6 +23,7 @@ from core.query.spec import (
 )
 
 from .builders import column, knowledge, metric, read, table
+from .fiscal_year import FISCAL_YEAR
 from .model import Case, World, WrongAnswer
 from .recent_year import RECENT_YEAR_CASES
 
@@ -683,4 +684,16 @@ SIDES = Case(
     ),
 )
 
-CASES = (DEFINED, EXPLICIT, GE, TWO_SIDES, AVERAGE, TIME, AGE, COMPARE, SIDES, *RECENT_YEAR_CASES)
+CASES = (
+    DEFINED,
+    EXPLICIT,
+    GE,
+    TWO_SIDES,
+    AVERAGE,
+    TIME,
+    AGE,
+    COMPARE,
+    SIDES,
+    *RECENT_YEAR_CASES,
+    FISCAL_YEAR,
+)
