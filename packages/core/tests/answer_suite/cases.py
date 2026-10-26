@@ -4,17 +4,13 @@ The easy world deliberately lets each wrong answer pass. Later worlds separate i
 Fixture labels are synthetic and carry no customer data.
 """
 
-from datetime import UTC, date, datetime
+from datetime import date
 
 from core.analysis.interpret import Filter
 from core.knowledge.definitions import threshold_pairs
 from core.knowledge.model import (
-    ColumnKnowledge,
     DefinitionPair,
     JoinKnowledge,
-    KnowledgeSnapshot,
-    MetricKnowledge,
-    TableKnowledge,
 )
 from core.knowledge.thresholds import with_threshold_readings
 from core.query.spec import (
@@ -24,63 +20,11 @@ from core.query.spec import (
     Measure,
     MeasureCompare,
     Period,
-    QuerySpec,
 )
 
-from .model import Case, Reading, World, WrongAnswer
-
-
-def column(name, type_, role, **kwargs):
-    return ColumnKnowledge(name=name, type=type_, role=role, **kwargs)
-
-
-def table(id_, columns, **kwargs):
-    database, name = id_.split(".")
-    return TableKnowledge(
-        id=id_,
-        source_id="synthetic",
-        database=database,
-        name=name,
-        columns=columns,
-        role=kwargs.pop("role", "event"),
-        **kwargs,
-    )
-
-
-def knowledge(tables, metrics=(), joins=()):
-    return KnowledgeSnapshot(
-        project_id="answer-suite",
-        version=1,
-        created_at=datetime(2026, 10, 1, tzinfo=UTC),
-        analysis_runs=[],
-        tables=list(tables),
-        metrics=list(metrics),
-        joins=list(joins),
-        code_domains=[],
-        concepts=[],
-    )
-
-
-def metric(
-    table_, name, label, aggregation=("count"), target=None, filters=(), over=None, **kwargs
-):
-    return MetricKnowledge(
-        id=f"{table_}.{name}",
-        name=name,
-        label=label,
-        table=table_,
-        aggregation=aggregation,
-        target_column=target,
-        filters=list(filters),
-        time_column=None,
-        divide_by=over,
-        **kwargs,
-    )
-
-
-def read(name, *measures, **kwargs):
-    return Reading(name, QuerySpec(answerable=True, measures=list(measures), **kwargs))
-
+from .builders import column, knowledge, metric, read, table
+from .model import Case, World, WrongAnswer
+from .recent_year import RECENT_YEAR_CASES
 
 TRIPS = table(
     "d.trips",
@@ -739,4 +683,4 @@ SIDES = Case(
     ),
 )
 
-CASES = (DEFINED, EXPLICIT, GE, TWO_SIDES, AVERAGE, TIME, AGE, COMPARE, SIDES)
+CASES = (DEFINED, EXPLICIT, GE, TWO_SIDES, AVERAGE, TIME, AGE, COMPARE, SIDES, *RECENT_YEAR_CASES)

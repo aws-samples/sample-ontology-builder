@@ -13,7 +13,9 @@ from .cases import CASES
 from .runner import database, run_answer, same_table
 
 
-def report(cases=CASES):
+def report(cases=None):
+    include_followups = cases is None
+    cases = CASES if cases is None else cases
     cases_report = []
     passed = True
     for case in cases:
@@ -73,8 +75,53 @@ def report(cases=CASES):
                 }
             )
         cases_report.append(entry)
+    followups = []
+    if include_followups:
+        from .category_name import WORLDS, MissingWinnerName, check_winner, run
+        from .monthly_registration import check_registration
+
+        for size in (37, 727):
+            try:
+                details = check_registration(size)
+                followups.append(
+                    {"check": f"monthly_registration/{size}", "status": "passed", **details}
+                )
+            except AssertionError as error:
+                passed = False
+                followups.append(
+                    {
+                        "check": f"monthly_registration/{size}",
+                        "status": "failed",
+                        "detail": str(error),
+                    }
+                )
+        for world in WORLDS:
+            result, _sql = run(world)
+            try:
+                check_winner(result, world)
+            except MissingWinnerName as error:
+                status, detail = "xfail", str(error)
+            except AssertionError as error:
+                status, detail, passed = "failed", str(error), False
+            else:
+                status, detail, passed = (
+                    "xpass",
+                    "Name is now present: remove the strict xfail",
+                    False,
+                )
+            followups.append(
+                {
+                    "check": f"category_name/{world.name}",
+                    "status": status,
+                    "detail": detail,
+                    "expected": world.expected,
+                    "actual": result.rows,
+                }
+            )
     return {
         "passed": bool(passed),
+        "followups": followups,
+        "known_failure_count": sum(item["status"] == "xfail" for item in followups),
         "case_count": len(cases),
         "world_count": sum(len(c.worlds) for c in cases),
         "wrong_answer_count": sum(len(c.wrong_answers) for c in cases),
@@ -94,6 +141,10 @@ def main():
         f"{'PASS' if result['passed'] else 'FAIL'}: {result['case_count']} cases, "
         f"{result['world_count']} worlds, {result['wrong_answer_count']} wrong answers"
     )
+    for item in result["followups"]:
+        print(f"  {item['status'].upper()}: {item['check']}")
+    if result["known_failure_count"]:
+        print(f"  {result['known_failure_count']} known failures remain (strict xfail)")
     for case in result["cases"]:
         for wrong in case["wrong_answers"]:
             print(
