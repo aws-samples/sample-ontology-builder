@@ -5,13 +5,20 @@ from typing import Any
 
 from pydantic import BaseModel, TypeAdapter
 
-from core.knowledge.edit import Change, CodeSetAttach, CodeSetDetach, FormSet
+from core.knowledge.edit import (
+    Change,
+    CodeSetAttach,
+    CodeSetDetach,
+    FamilyPartitioned,
+    FormSet,
+)
 from core.knowledge.identifiers import binding_key
 from core.knowledge.model import (
     STORED,
     CodeDomain,
     CodeSet,
     ConceptRelation,
+    FamilyPartition,
     JoinKnowledge,
     KnowledgeSnapshot,
     MetricKnowledge,
@@ -102,6 +109,17 @@ def remap_references(
                 field == "members" and isinstance(value, ValueDecision)
             ):
                 updates[field] = [column(i) for i in item]
+            elif field == "members" and isinstance(value, FamilyPartition | FamilyPartitioned):
+                # A family's members are tables: a family read under its tables' old ids is
+                # no family of the snapshot (partitions.family_of), and is never read.
+                updates[field] = [tables.get(i, i) for i in item]
+            elif field in {"held", "ranges"} and isinstance(value, FamilyPartition):
+                updates[field] = {tables.get(k, k): v for k, v in item.items()}
+            elif field == "whole" and isinstance(value, FamilyPartition):
+                updates[field] = {
+                    k: {tables.get(t, t): n for t, n in v.items()} if isinstance(v, dict) else v
+                    for k, v in item.items()
+                }
             elif field == "column" and isinstance(value, CodeSetAttach | CodeSetDetach):
                 updates[field] = column(item)
             elif field == "columns" and isinstance(value, CodeSet):
