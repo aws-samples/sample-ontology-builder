@@ -53,7 +53,7 @@ def add(commands: Commands) -> None:
     republish.set_defaults(handler=republish_run)
     bodies = commands.add_parser(
         "analysis-run-bodies",
-        help="move analysis run records still kept whole on their item to S3 (once)",
+        help="move analysis run records kept whole on their item (a rolled-back release's) to S3",
     )
     bodies.add_argument("--apply", action="store_true", help="move them (default: count only)")
     bodies.set_defaults(handler=move_run_bodies)
@@ -164,8 +164,10 @@ def scope_probe(args: argparse.Namespace) -> None:
 
 
 def move_run_bodies(args: argparse.Namespace) -> None:
-    """The one-time move of every analysis run record written before records moved to S3:
-    counted (a dry run) unless --apply (adapters.persistence.analysis_store)."""
+    """Every analysis run record kept whole on its item moved to S3: counted (a dry run)
+    unless --apply (adapters.persistence.analysis_store). Moved all on 2026-10-26; left
+    for runs a release before the move writes after a rollback to it, which the readers
+    refuse until moved."""
     from knoria_ops import deployed_settings
 
     from adapters.persistence.analysis_store import move_inline_records

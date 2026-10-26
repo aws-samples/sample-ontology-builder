@@ -149,14 +149,15 @@ class DynamoAnalysisRepository:
 
     def _load(self, item: dict[str, Any]) -> AnalysisRun:
         run = AnalysisRun.model_validate_json(item["run"])
-        if "body_key" in item:
-            whole = AnalysisRun.model_validate_json(self._bodies.get_json(item["body_key"]))
-            # The record is the pointer's while the item holds its summary: a release
-            # before the move rewrites `run` alone (its record whole), the pointer left.
-            if without_per_source(whole) == run:
-                run = whole
-        # TODO(remove after `knoria_ops analysis-run-bodies --apply` has run): an item
-        # written before every record moved holds its record whole as `run`, no pointer.
+        if "body_key" not in item:
+            # Only a release before the move writes one (a rollback's new run): moved by
+            # `knoria_ops analysis-run-bodies --apply`, not read here.
+            raise ValueError(f"analysis run {item['SK']} has no body_key: move it first")
+        whole = AnalysisRun.model_validate_json(self._bodies.get_json(item["body_key"]))
+        # The record is the pointer's while the item holds its summary: a release before
+        # the move rewrites `run` alone (its record whole), the pointer left behind.
+        if without_per_source(whole) == run:
+            run = whole
         return run.model_copy(
             update={
                 **{
@@ -245,8 +246,8 @@ def move_inline_records(
 ) -> dict[str, int | bool]:
     """The one-time move of every run record written before records moved to S3 (an item
     with no `body_key`): counted, and moved when `apply` (DynamoAnalysisRepository
-    .move_inline, each only while as scanned). Once none is left, the legacy inline read
-    of `_load` goes (its TODO)."""
+    .move_inline, each only while as scanned). Kept for the one case left: runs a release
+    before the move writes after a rollback to it, which `_load` refuses until moved."""
     table = boto3.resource("dynamodb").Table(table_name)
     scan: dict[str, Any] = {
         "FilterExpression": Attr("SK").begins_with("ANALYSIS#") & Attr("body_key").not_exists(),

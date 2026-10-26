@@ -122,7 +122,7 @@ def legacy(table, id, pairs=2):
     return item
 
 
-def test_a_record_before_the_move_is_read_and_moved_once_by_the_migration(table):
+def test_a_record_before_the_move_is_refused_until_the_migration_moves_it(table):
     from adapters.persistence.analysis_store import move_inline_records
 
     bodies = InMemoryArtifactStore()
@@ -130,7 +130,8 @@ def test_a_record_before_the_move_is_read_and_moved_once_by_the_migration(table)
     legacy(table, "old-1")
     legacy(table, "old-2", pairs=4)
     runs.put(run(pairs=1))
-    assert len(runs.get("p", "old-1").definition_pairs) == 2
+    with pytest.raises(ValueError, match="has no body_key"):
+        runs.get("p", "old-1")
     dry = move_inline_records(TABLE, bodies, apply=False)
     assert (dry["inline"], dry["projects"], dry["applied"]) == (2, 1, False)
     assert "body_key" not in table.get_item(Key={"PK": "PROJECT#p", "SK": "ANALYSIS#old-1"})["Item"]
