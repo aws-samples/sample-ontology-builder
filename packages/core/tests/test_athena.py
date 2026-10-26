@@ -202,6 +202,63 @@ def test_a_result_says_each_columns_type_a_decimal_with_its_scale():
     assert run_query(Session(Finished(1)), target, "SELECT 1").types == ("",)
 
 
+class Valued(Finished):
+    """A query that succeeded with the given rows of values, as the engine wrote them."""
+
+    def __init__(self, values, info):
+        super().__init__(len(values), info)
+        self.values = values
+
+    def get_paginator(self, operation):
+        rows = [[c["Name"] for c in self.info], *self.values]
+        info = self.info
+
+        class Pages:
+            def paginate(self, **_):
+                yield {
+                    "ResultSet": {
+                        "ResultSetMetadata": {"ColumnInfo": info},
+                        "Rows": [{"Data": [{"VarCharValue": v} for v in r]} for r in rows],
+                    }
+                }
+
+        return Pages()
+
+
+def test_a_float_the_engine_wrote_with_an_exponent_reads_in_plain_digits():
+    target = AthenaTarget(workgroup="primary", output_location="s3://r/")
+    info = [
+        {"Name": "total", "Type": "double"},
+        {"Name": "share", "Type": "real"},
+        {"Name": "code", "Type": "varchar"},
+    ]
+    values = [
+        ["2.935867722065041E7", "1.0E-5", "1E5"],
+        ["9805009.748103876", "0.25", "A1"],
+        ["-1.2E7", None, "2.5E3"],
+        ["1.0E7", "NaN", ""],
+    ]
+    found = run_query(Session(Valued(values, info)), target, "SELECT 1")
+    assert found.rows == [
+        # Its exact value, every digit the engine wrote.
+        ["29358677.22065041", "0.00001", "1E5"],
+        # A float written plain already, and text, are as they were.
+        ["9805009.748103876", "0.25", "A1"],
+        ["-12000000", None, "2.5E3"],
+        ["10000000", "NaN", ""],
+    ]
+
+
+def test_a_number_past_its_exponent_limit_is_written_as_given():
+    from core.literals import plain_number
+
+    assert plain_number("1.7976931348623157E308") == "1.7976931348623157E308"
+    assert plain_number("4.9E-324") == "4.9E-324"
+    assert plain_number("0.0E0") == "0"
+    assert plain_number(" 1.5e2 ") == "150"
+    assert plain_number("12") == "12" and plain_number(None) is None
+
+
 def test_a_query_stopped_at_its_time_says_what_was_billed(monkeypatch):
     """Every byte a query we started scanned is charged: one stopped at its timeout too."""
     from adapters.warehouse import athena as module

@@ -24,6 +24,7 @@ from core.analysis.athena import (
     cut,
     log,
 )
+from core.literals import plain_number
 from core.query.execution_trace import annotate, traced
 from core.stopping import Cancelled, Stopped
 
@@ -249,12 +250,14 @@ def run_query(
     columns: list[str] = []
     types: tuple[str, ...] = ()
     rows: list[list[str | None]] = []
+    floats: list[int] = []
     pages = athena.get_paginator("get_query_results").paginate(QueryExecutionId=execution_id)
     for number, page in enumerate(pages):
         if number == 0:
             info = page["ResultSet"]["ResultSetMetadata"]["ColumnInfo"]
             columns = [c["Name"] for c in info]
             types = tuple(_type(c) for c in info)
+            floats = [i for i, kind in enumerate(types) if kind in _FLOATS]
         # For SELECT results the first row of the first page repeats the column names.
         for row in page["ResultSet"]["Rows"][1 if number == 0 else 0 :]:
             if len(rows) >= max_rows:
@@ -270,8 +273,16 @@ def run_query(
                     sql,
                     whole,
                 )
-            rows.append([cell.get("VarCharValue") for cell in row["Data"]])
+            values = [cell.get("VarCharValue") for cell in row["Data"]]
+            for i in floats:
+                values[i] = plain_number(values[i])
+            rows.append(values)
     return QueryResult(columns, rows, scanned, types=types, billing_known=billing_known)
+
+
+# The engine's float types: written with an exponent past seven digits, read plain
+# (core.literals.plain_number). Text that looks so (a code "1E5") is left as it is.
+_FLOATS = {"double", "real", "float"}
 
 
 def _type(info: dict) -> str:
