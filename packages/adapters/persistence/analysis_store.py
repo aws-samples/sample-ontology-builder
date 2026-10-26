@@ -22,42 +22,33 @@ from application.analysis.analysis_store import (
 )
 from application.artifacts import ArtifactStore
 
-# A record over this many bytes is kept whole in the artifact store, the item holding
-# where (`body_key`) and, as its `run`, the record without its per-source lists: within
-# DynamoDB's 400 KB item with the item's other attributes (its tables' progress sets).
-INLINE_MOST = 300_000
-
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
     "DynamoAnalysisRepository": ("api", "worker"),
+    "move_inline_records": ("operator",),
 }
 
 
 class DynamoAnalysisRepository:
     """PK PROJECT#{project}, SK ANALYSIS#{run}. scanned_bytes and the per-table progress
     counts are also top-level numbers so parallel workers can ADD to them without
-    rewriting the record. A record over INLINE_MOST is kept whole in `bodies` under its
-    run's folder (record_key), the item's `run` its counts and status without the
-    per-source lists: what a release before the move reads, every reader since reads the
-    whole. A record replaced is left in its folder, gone with its project; never deleted
-    under a reader that read the item before the write."""
+    rewriting the record. Every record is kept whole in `bodies` under its run's folder
+    (record_key), the item holding where (`body_key`) and, as its `run`, the record's
+    summary: its status, stage, version, counts and errors, without the per-source lists
+    (what a release before the move reads). A record replaced is left in its folder, gone
+    with its project; never deleted under a reader that read the item before the write."""
 
     def __init__(self, table_name: str, bodies: ArtifactStore) -> None:
         self._table = boto3.resource("dynamodb").Table(table_name)
         self._bodies = bodies
 
     def _stored(self, run: AnalysisRun) -> tuple[str, str]:
-        """The item's `run` and its `body_key` ("" when the record is the item's)."""
+        """The item's `run` (the summary) and its `body_key`, the whole record written."""
         body = run.model_dump_json()
-        if len(body.encode()) <= INLINE_MOST:
-            return body, ""
         key = record_key(run, body)
         # Written before the item, so the item never points at none.
         self._bodies.put_json(key, body)
-        inline = without_per_source(run).model_dump_json()
-        if len(inline.encode()) > INLINE_MOST:
-            raise ValueError("An analysis record's counts alone are over its item's size")
-        return inline, key
+        return without_per_source(run).model_dump_json(), key
 
     @staticmethod
     def _key(project_id: str, run_id: str) -> dict[str, str]:
@@ -119,18 +110,16 @@ class DynamoAnalysisRepository:
         self._table.update_item(
             Key=self._key(run.project_id, run.id),
             UpdateExpression=(
-                "SET #run = :run, source_id = :source"
-                + (", body_key = :body " if body_key else " ")
-                + "ADD scanned_bytes :zero, profiled_done :zero, interpreted_done :zero, "
+                "SET #run = :run, source_id = :source, body_key = :body "
+                "ADD scanned_bytes :zero, profiled_done :zero, interpreted_done :zero, "
                 + ", ".join(f"scanned_{stage} :zero" for stage in SCAN_STAGES)
-                + ("" if body_key else " REMOVE body_key")
             ),
             ExpressionAttributeNames={"#run": "run"},
             ExpressionAttributeValues={
                 ":run": inline,
                 ":source": run.source_id,
                 ":zero": 0,
-                **({":body": body_key} if body_key else {}),
+                ":body": body_key,
             },
         )
 
@@ -142,14 +131,13 @@ class DynamoAnalysisRepository:
         try:
             self._table.update_item(
                 Key=self._key(read.project_id, read.id),
-                UpdateExpression="SET #run = :run"
-                + (", body_key = :body" if body_key else " REMOVE body_key"),
+                UpdateExpression="SET #run = :run, body_key = :body",
                 ConditionExpression="contains(#run, :status) AND contains(#run, :started)",
                 ExpressionAttributeNames={"#run": "run"},
                 ExpressionAttributeValues={
                     ":run": inline,
                     **as_json(read, status=":status", started_at=":started"),
-                    **({":body": body_key} if body_key else {}),
+                    ":body": body_key,
                 },
             )
         except ClientError as error:
@@ -161,12 +149,14 @@ class DynamoAnalysisRepository:
 
     def _load(self, item: dict[str, Any]) -> AnalysisRun:
         run = AnalysisRun.model_validate_json(item["run"])
-        if item.get("body_key"):
+        if "body_key" in item:
             whole = AnalysisRun.model_validate_json(self._bodies.get_json(item["body_key"]))
-            # The whole record is the item's only while the item's counts are its own: a
-            # release before the move rewrites `run` alone, its pointer left behind.
+            # The record is the pointer's while the item holds its summary: a release
+            # before the move rewrites `run` alone (its record whole), the pointer left.
             if without_per_source(whole) == run:
                 run = whole
+        # TODO(remove after `knoria_ops analysis-run-bodies --apply` has run): an item
+        # written before every record moved holds its record whole as `run`, no pointer.
         return run.model_copy(
             update={
                 **{
@@ -206,6 +196,26 @@ class DynamoAnalysisRepository:
                 return runs
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
+    def move_inline(self, item: dict[str, Any]) -> bool:
+        """The item's whole record moved to `bodies`, the item left its summary and the
+        pointer: only while the item is as read (its `run`, no pointer yet), so a run
+        written since is not undone. Whether it moved."""
+        run = AnalysisRun.model_validate_json(item["run"])
+        inline, body_key = self._stored(run)
+        try:
+            self._table.update_item(
+                Key={"PK": item["PK"], "SK": item["SK"]},
+                UpdateExpression="SET #run = :run, body_key = :body",
+                ConditionExpression="#run = :read AND attribute_not_exists(body_key)",
+                ExpressionAttributeNames={"#run": "run"},
+                ExpressionAttributeValues={":run": inline, ":body": body_key, ":read": item["run"]},
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return False
+            raise
+        return True
+
     def add_scanned(self, project_id: str, run_id: str, scanned: int, stage: str = "") -> int:
         response = self._table.update_item(
             Key=self._key(project_id, run_id),
@@ -228,3 +238,36 @@ class DynamoAnalysisRepository:
         except ClientError as error:
             if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
                 raise
+
+
+def move_inline_records(
+    table_name: str, bodies: ArtifactStore, *, apply: bool
+) -> dict[str, int | bool]:
+    """The one-time move of every run record written before records moved to S3 (an item
+    with no `body_key`): counted, and moved when `apply` (DynamoAnalysisRepository
+    .move_inline, each only while as scanned). Once none is left, the legacy inline read
+    of `_load` goes (its TODO)."""
+    table = boto3.resource("dynamodb").Table(table_name)
+    scan: dict[str, Any] = {
+        "FilterExpression": Attr("SK").begins_with("ANALYSIS#") & Attr("body_key").not_exists(),
+        "ConsistentRead": True,
+    }
+    items: builtins.list[dict[str, Any]] = []
+    while True:
+        page = table.scan(**scan)
+        items += page["Items"]
+        if "LastEvaluatedKey" not in page:
+            break
+        scan["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+    said: dict[str, int | bool] = {
+        "inline": len(items),
+        "bytes": sum(len(str(i["run"]).encode()) for i in items),
+        "projects": len({i["PK"] for i in items}),
+        "applied": apply,
+    }
+    if apply:
+        runs = DynamoAnalysisRepository(table_name, bodies)
+        moved = sum(runs.move_inline(i) for i in items)
+        # A run written between the scan and its move is written in the new form already.
+        said |= {"moved": moved, "written_since": len(items) - moved}
+    return said

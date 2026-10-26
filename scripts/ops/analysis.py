@@ -51,6 +51,12 @@ def add(commands: Commands) -> None:
     republish.add_argument("project_id")
     republish.add_argument("run_id")
     republish.set_defaults(handler=republish_run)
+    bodies = commands.add_parser(
+        "analysis-run-bodies",
+        help="move analysis run records still kept whole on their item to S3 (once)",
+    )
+    bodies.add_argument("--apply", action="store_true", help="move them (default: count only)")
+    bodies.set_defaults(handler=move_run_bodies)
     document = commands.add_parser("document")
     document.add_argument("project_id")
     document.add_argument("file")
@@ -155,6 +161,20 @@ def scope_probe(args: argparse.Namespace) -> None:
         if held
         else "ENGINE DOES NOT HOLD THE SCOPE: turn KNORIA_SCOPE_ENGINE off"
     )
+
+
+def move_run_bodies(args: argparse.Namespace) -> None:
+    """The one-time move of every analysis run record written before records moved to S3:
+    counted (a dry run) unless --apply (adapters.persistence.analysis_store)."""
+    from knoria_ops import deployed_settings
+
+    from adapters.persistence.analysis_store import move_inline_records
+    from adapters.persistence.artifacts import S3ArtifactStore
+
+    settings = deployed_settings()
+    bodies = S3ArtifactStore(settings.artifact_bucket)
+    said = move_inline_records(settings.table_name, bodies, apply=args.apply)
+    print(json.dumps(said, sort_keys=True))
 
 
 def republish_run(args: argparse.Namespace) -> None:
