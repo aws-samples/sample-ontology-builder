@@ -17,6 +17,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from core.knowledge.counted import counts_rows
 from core.knowledge.days import earliest_day, newest_day
 from core.knowledge.model import (
     JoinKnowledge,
@@ -220,11 +221,12 @@ def _defined_rows(
     a measure column (its interpreted role) compared on the counted table, and a
     denominator that counts rows, conditions nothing on it, and is no whole count said:
     the question saying every row, or the denominator's definition saying it (_whole_said),
-    keeps it whole. A sum of a measure (`summed`) over a count of rows on its time
-    column (the caller's) is so too: its
-    rows are those holding a value of it, an average of them (2026-10-26 flights v9:
-    "운항당 평균 출발 지연", the delays' sum over every flight, cancelled ones counted as no
-    delay)."""
+    keeps it whole. A sum of a measure (`summed`) over a count of the table's rows
+    (counts_rows: one a row, never of an entity such as payers or players) on its time
+    column (the caller's) is so too: its rows are those holding a value of it, an
+    average of them (2026-10-26 flights v9: "운항당 평균 출발 지연", the delays' sum over
+    every flight, cancelled ones counted as no delay). A sum over distinct users (ARPU)
+    keeps every user."""
     if denominator.aggregation not in ("count", "count_distinct") or _whole_said(
         denominator, quote
     ):
@@ -232,7 +234,12 @@ def _defined_rows(
     roles = {c.name: c.role for c in table.columns}
     own = {f.column for f in denominator.filters}
     found: dict[str, Condition] = {}
-    if summed is not None and roles.get(summed) == "measure" and summed not in own:
+    if (
+        summed is not None
+        and roles.get(summed) == "measure"
+        and summed not in own
+        and counts_rows(table, denominator)
+    ):
         found[summed] = Condition(table=table.id, column=summed, op="is not null")
     for c in numerator:
         if c.table != table.id or c.op not in _COMPARED or roles.get(c.column) != "measure":
