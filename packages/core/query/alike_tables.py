@@ -46,6 +46,7 @@ from pydantic import BaseModel
 from core.knowledge.labels import alike_groups, name_words, note_names, table_families
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge, TermRef
 from core.knowledge.partitions import confirmed
+from core.knowledge.time_partitions import time_partitioned
 from core.query.asked_words import asked
 from core.query.execution_policy import policy
 from core.query.notes import Note, note
@@ -597,6 +598,7 @@ def family_choice(
     refs = named_values(snapshot, words, spec, question or "")
     defaults = _defaults(snapshot)
     partitioned = confirmed(snapshot)
+    timed = time_partitioned(snapshot)
     shown = note_names(snapshot)
     for table_id in _read(snapshot, spec, scope_refs=policy().flow):
         family = families.get(table_id)
@@ -657,6 +659,17 @@ def family_choice(
                 _scoped(snapshot, ids, named_values(snapshot, words, original=question or "")),
                 question or "",
             )
+        if (
+            table_id in timed
+            and selected is None
+            and not any(
+                _mentioned(snapshot.table(i).name.lower(), words, question or "") for i in ids
+            )
+        ):
+            # One table cut by time (time_partitions): a period the question says picks
+            # rows, read across the members, never a member by the words of its label
+            # ("2023년" is in "2023년 1월 결제" and eleven more).
+            picked = []
         if not picked and selected is None and table_id not in partitioned:
             # A value the question names (or its default filter) held by one member only,
             # known whole or measured (value_probe): that member, said why. Not of a

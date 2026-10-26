@@ -97,6 +97,11 @@ from core.knowledge.scan_floor import answered, propose_floors
 from core.knowledge.scope_coverage import measure_scope_coverage
 from core.knowledge.semantics import measure_semantics, propose_labels
 from core.knowledge.thresholds import with_parallel_readings, with_threshold_readings
+from core.knowledge.time_partitions import (
+    confirm_time_partitions,
+    named_metrics,
+    one_metric_per_family,
+)
 from core.knowledge.verify import (
     carry_unverified,
     held_as_verified,
@@ -792,6 +797,16 @@ class Pipeline:
             fresh = verify_exclusions(fresh, query)
         with report.phase("verify_identities"):
             fresh = verify_identities(fresh, query)
+            # A family that is one table cut by time (a payment table a month), measured
+            # so, confirmed by the analysis, and its metrics made once (time_partitions).
+            fresh, timed = confirm_time_partitions(
+                fresh,
+                lambda cap: report.query(every_row(query_factory(source, measuring, cap))),
+                max(0, left),
+                run.id,
+            )
+            left -= sum(t.scanned_bytes for t in timed)
+            fresh = one_metric_per_family(fresh)
         # One metric per definition on each table, namesakes told apart, on the rows as
         # counted: a count of them is one whichever key it names (namesakes.py).
         fresh = fresh.model_copy(
@@ -857,6 +872,9 @@ class Pipeline:
                 run.source_id,
                 held=held,
             )
+            # The published per-member metrics of a family it confirmed, made once too;
+            # one a person's edit or term names stays.
+            snapshot = one_metric_per_family(snapshot, keep=named_metrics(snapshot))
             context = self.context_for_run(run) if self.context_for_run else None
             if context:
                 required = {
