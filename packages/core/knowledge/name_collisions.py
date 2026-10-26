@@ -21,6 +21,7 @@ from collections.abc import Callable
 from core.analysis.interpret import condition_key
 from core.knowledge.counted import counts_rows
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, NameCollision, TableKnowledge
+from core.knowledge.namesakes import per_row
 from core.knowledge.semantics import _heads, _norm
 
 
@@ -61,7 +62,11 @@ def _subjects(snapshot: KnowledgeSnapshot) -> Callable[[MetricKnowledge], set[tu
     return keys
 
 
-def _apart(group: list[MetricKnowledge], tables: dict[str, TableKnowledge]) -> set[str]:
+def _apart(
+    group: list[MetricKnowledge],
+    tables: dict[str, TableKnowledge],
+    by_id: dict[str, MetricKnowledge] | None = None,
+) -> set[str]:
     """The metrics of one subject group each defined apart from another of it (other
     conditions, or on one table another aggregation, column or ratio): every one, when
     the group holds two conditions; else those of a table holding two computations. A
@@ -72,9 +77,13 @@ def _apart(group: list[MetricKnowledge], tables: dict[str, TableKnowledge]) -> s
     for m in group:
         table = tables.get(m.table)
         rows = table is not None and counts_rows(table, m)
-        by_table[m.table].add(
-            ("rows", None, m.divide_by) if rows else (m.aggregation, m.target_column, m.divide_by)
-        )
+        if rows:
+            key: tuple[str, str | None, str | None] = ("rows", None, m.divide_by)
+        elif per_row(m, by_id or {}, tables):
+            key = ("avg", m.target_column, None)  # their average (namesakes.per_row)
+        else:
+            key = (m.aggregation, m.target_column, m.divide_by)
+        by_table[m.table].add(key)
     return {m.id for m in group if len(by_table[m.table]) > 1}
 
 
@@ -83,6 +92,7 @@ def name_collisions(snapshot: KnowledgeSnapshot) -> list[NameCollision]:
     every such metric it names, by word: those of a pair of one subject (sharing a
     subject key, _subjects) defined apart (_apart), found by group, not by pair."""
     valid = sorted((m for m in snapshot.metrics if m.status == "valid"), key=lambda m: m.id)
+    by_id = {m.id: m for m in snapshot.metrics}
     by_word: dict[str, list[MetricKnowledge]] = defaultdict(list)
     for m in valid:
         for word in names_of(m):
@@ -97,7 +107,7 @@ def name_collisions(snapshot: KnowledgeSnapshot) -> list[NameCollision]:
         for m in named:
             for key in keys(m):
                 groups[key].append(m)
-        clash = set().union(*(_apart(g, tables) for g in groups.values() if len(g) > 1))
+        clash = set().union(*(_apart(g, tables, by_id) for g in groups.values() if len(g) > 1))
         if len(clash) > 1:
             found.append(NameCollision(word=word, metrics=sorted(clash)))
     return found

@@ -133,9 +133,11 @@ def _copy_ids(snapshot: KnowledgeSnapshot, table_id: str) -> set[str]:
 def _one_per_copy(
     snapshot: KnowledgeSnapshot, members: list[MetricKnowledge]
 ) -> list[MetricKnowledge]:
-    """The members with those on a region's copy of another's table (_copy_ids) defined
-    as it is (but for the table) made one, the first kept: one figure split by region is
-    one option, never one per copy."""
+    """The members with those on a region's copy of another's table (_copy_ids), or on
+    its own table, defined as it is (but for the table) made one, the first kept: one
+    figure split by region is one option, never one per copy; one figure written twice
+    (a sum over the rows holding it and their average, namesakes.per_row: 2026-10-26
+    flights v9, stored as a collision before it was one) is one too."""
     from core.knowledge.namesakes import _computes
 
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
@@ -149,8 +151,7 @@ def _one_per_copy(
     kept: list[MetricKnowledge] = []
     for m in members:
         if not any(
-            k.table != m.table
-            and m.table in _copy_ids(snapshot, k.table)
+            (k.table == m.table or m.table in _copy_ids(snapshot, k.table))
             and definition(k) == definition(m)
             for k in kept
         ):
@@ -780,7 +781,9 @@ def threshold_choice(
             chosen = by_id.get(getattr(measure, slot) or "")
             if chosen is None:
                 continue
-            if slot == "metric" and not measure.divide_by:
+            if slot == "metric" and measure.divide_by in (None, chosen.divide_by):
+                # The spec dividing a rate by the rate's own denominator again reads the
+                # rate (the plan divides once: 2026-10-26 flights v9, nothing asked).
                 unfolded = _as_count_over(snapshot, chosen, pairs, tables)
                 if unfolded is not None:
                     # A rate read as its count over its denominator: the count's readings

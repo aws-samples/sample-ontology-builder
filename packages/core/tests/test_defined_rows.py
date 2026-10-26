@@ -194,3 +194,39 @@ def test_a_whole_period_is_no_whole_count():
         known, QuerySpec(answerable=True, measures=[measure]), question="전체 운행 중 지연 비율은?"
     )
     assert ran(loaded(known, ROWS), compiled.sql) == [(0.25,)]
+
+
+def test_a_sum_of_a_measure_over_a_count_of_rows_is_their_average():
+    """2026-10-26 flights v9: "운항당 평균 출발 지연" summed the delays over every flight,
+    the cancelled ones (no delay) counted as none: 1 of 4 rows' empty value divided too."""
+    total = MetricKnowledge(
+        id="d.trips.per_trip", name="per_trip", label="운행당 지연", table="d.trips",
+        aggregation="sum", target_column="late", filters=[], time_column=None,
+        divide_by=TRIPS_N.id,
+    )  # fmt: skip
+    known = snapshot([TRIPS], metrics=[TRIPS_N, total])
+    value, notes = share(known, Measure(metric=total.id, label="운행당 지연"))
+    assert round(value, 4) == round(2 / 3, 4) and "ratio.defined_rows" in notes
+    # A sum of an attribute is left as written: over every row.
+    seats = total.model_copy(update={"id": "d.trips.seats", "target_column": "seats"})
+    value, notes = share(
+        snapshot([TRIPS], metrics=[TRIPS_N, seats]), Measure(metric=seats.id, label="x")
+    )
+    assert value == 2.5 and "ratio.defined_rows" not in notes
+
+
+def test_a_sum_over_a_count_of_other_dated_rows_is_left_as_written():
+    """The approved per-shipment amount: the orders' amount by order date over the
+    shipments by shipment date, two populations, not an average of one."""
+    trips = TRIPS.model_copy(update={"columns": [*TRIPS.columns, column("on", "string", "time")]})
+    dated = TRIPS_N.model_copy(update={"time_column": "on"})
+    total = MetricKnowledge(
+        id="d.trips.per_trip", name="per_trip", label="운행당 지연", table="d.trips",
+        aggregation="sum", target_column="late", filters=[], time_column=None,
+        divide_by=TRIPS_N.id,
+    )  # fmt: skip
+    compiled = compile_plan(
+        snapshot([trips], metrics=[dated, total]),
+        QuerySpec(answerable=True, measures=[Measure(metric=total.id, label="x")]),
+    )
+    assert "ratio.defined_rows" not in [n.code for n in compiled.notes]
