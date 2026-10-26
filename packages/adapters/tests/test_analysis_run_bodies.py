@@ -11,7 +11,8 @@ from botocore.exceptions import ClientError
 from moto import mock_aws
 
 from adapters.persistence.analysis_store import DynamoAnalysisRepository
-from application.analysis.analysis_store import AnalysisRun, TableResult
+from application.analysis.analysis import Pipeline
+from application.analysis.analysis_store import AnalysisRun, TableResult, UnreadableRun
 from application.artifacts import InMemoryArtifactStore
 from core.knowledge.definitions import PairRead
 
@@ -130,7 +131,7 @@ def test_a_record_before_the_move_is_refused_until_the_migration_moves_it(table)
     legacy(table, "old-1")
     legacy(table, "old-2", pairs=4)
     runs.put(run(pairs=1))
-    with pytest.raises(ValueError, match="has no body_key"):
+    with pytest.raises(UnreadableRun, match="has no body_key"):
         runs.get("p", "old-1")
     dry = move_inline_records(TABLE, bodies, apply=False)
     assert (dry["inline"], dry["projects"], dry["applied"]) == (2, 1, False)
@@ -175,3 +176,70 @@ def test_an_overdue_run_is_settled_with_its_whole_record(table):
     assert runs.settle_overdue(read, settled)
     again = runs.get("p", "analysis-1")
     assert (again.status, len(again.definition_pairs)) == ("failed", 1495)
+
+
+def pipeline(runs):
+    unused = lambda *_: pytest.fail("no stage runs an unreadable run")  # noqa: E731
+    return Pipeline(
+        runs,
+        None,  # type: ignore[arg-type]
+        InMemoryArtifactStore(),
+        profile_fn=unused,
+        query_factory=unused,
+        interpret_fn=unused,
+    )
+
+
+def test_a_record_no_stage_can_read_ends_failed_with_its_cause(table):
+    """2026-10-27: a run an operator's older tree wrote without body_key failed its every
+    stage, the failure task too, and read "queued" two hours until its deadline, with no
+    cause. The failure task writes it failed from the item's summary, the stage's error
+    said, its source let go; the record is not read as it was (no legacy reader)."""
+    runs = DynamoAnalysisRepository(TABLE, InMemoryArtifactStore())
+    legacy(table, "old-1")
+    table.put_item(
+        Item={"PK": "PROJECT#p", "SK": "RUNLOCK#s", "run_id": "old-1", "until": "9999-01-01"}
+    )
+    with pytest.raises(UnreadableRun) as unreadable:
+        pipeline(runs).prepare({"project_id": "p", "run_id": "old-1"})
+    stage_error = {"Error": "UnreadableRun", "Cause": str(unreadable.value)}
+    said = pipeline(runs).fail({"project_id": "p", "run_id": "old-1", "error": stage_error})
+    assert said["status"] == "failed" and "has no body_key" in said["error"]
+    got = runs.get("p", "old-1")
+    assert got.status == "failed" and got.finished_at is not None
+    assert got.error.startswith("UnreadableRun: analysis run old-1 cannot be read")
+    assert [r.status for r in runs.list("p", "s")] == ["failed"]
+    assert "Item" not in table.get_item(Key={"PK": "PROJECT#p", "SK": "RUNLOCK#s"})
+
+
+def test_a_record_whose_body_is_gone_ends_failed_with_why_it_cannot_be_read(table):
+    bodies = InMemoryArtifactStore()
+    runs = DynamoAnalysisRepository(TABLE, bodies)
+    runs.put(run(pairs=2))
+    item = table.get_item(Key={"PK": "PROJECT#p", "SK": "ANALYSIS#analysis-1"})["Item"]
+    bodies.delete(item["body_key"])
+    with pytest.raises(UnreadableRun, match="KeyError"):
+        runs.get("p", "analysis-1")
+    # No stage error given: why it cannot be read is the cause.
+    said = pipeline(runs).fail({"project_id": "p", "run_id": "analysis-1"})
+    assert said["status"] == "failed"
+    got = runs.get("p", "analysis-1")
+    assert (got.status, got.knowledge_version) == ("failed", 1)
+    assert "cannot be read" in got.error and item["body_key"] in got.error
+
+
+def test_an_unreadable_run_written_since_it_was_read_is_not_undone(table):
+    runs = DynamoAnalysisRepository(TABLE, InMemoryArtifactStore())
+    legacy(table, "old-1")
+    real_get = runs._table.get_item
+
+    def read_then_written(**kwargs):
+        read = real_get(**kwargs)
+        runs.put(run().model_copy(update={"id": "old-1", "status": "succeeded"}))
+        return read
+
+    runs._table.get_item = read_then_written  # type: ignore[method-assign]
+    assert runs.fail_unreadable("p", "old-1", "x") is False
+    runs._table.get_item = real_get  # type: ignore[method-assign]
+    assert runs.get("p", "old-1").status == "succeeded"
+    assert runs.fail_unreadable("p", "missing", "x") is False

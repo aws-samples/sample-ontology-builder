@@ -16,6 +16,7 @@ from application.analysis.analysis_store import (
     SCAN_STAGES,
     AnalysisRun,
     SourceBusy,
+    UnreadableRun,
     as_json,
     record_key,
     without_per_source,
@@ -150,10 +151,21 @@ class DynamoAnalysisRepository:
     def _load(self, item: dict[str, Any]) -> AnalysisRun:
         run = AnalysisRun.model_validate_json(item["run"])
         if "body_key" not in item:
-            # Only a release before the move writes one (a rollback's new run): moved by
-            # `knoria_ops analysis-run-bodies --apply`, not read here.
-            raise ValueError(f"analysis run {item['SK']} has no body_key: move it first")
-        whole = AnalysisRun.model_validate_json(self._bodies.get_json(item["body_key"]))
+            # Only a release before the move writes one (a rollback's new run, an
+            # operator's old tree): moved by `knoria_ops analysis-run-bodies --apply`, not
+            # read here. Its failure task writes it failed (fail_unreadable).
+            raise UnreadableRun(
+                run.project_id,
+                run.id,
+                "its item has no body_key (written by a release before records moved); "
+                "move it with `knoria_ops analysis-run-bodies --apply`",
+            )
+        try:
+            whole = AnalysisRun.model_validate_json(self._bodies.get_json(item["body_key"]))
+        except Exception as error:
+            raise UnreadableRun(
+                run.project_id, run.id, f"its record {item['body_key']}: {type(error).__name__}"
+            ) from error
         # The record is the pointer's while the item holds its summary: a release before
         # the move rewrites `run` alone (its record whole), the pointer left behind.
         if without_per_source(whole) == run:
@@ -215,6 +227,34 @@ class DynamoAnalysisRepository:
             if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
                 return False
             raise
+        return True
+
+    def fail_unreadable(self, project_id: str, run_id: str, error: str) -> bool:
+        """The run failed with `error`, from its item's summary (every release writes one):
+        its record written whole as any run's is, so it reads failed with its cause where
+        it is shown; only while the item's summary is as read. Its counters stay."""
+        item = self._table.get_item(Key=self._key(project_id, run_id), ConsistentRead=True).get(
+            "Item"
+        )
+        if item is None:
+            return False
+        failed = AnalysisRun.model_validate_json(item["run"]).model_copy(
+            update={"status": "failed", "error": error, "finished_at": datetime.now(UTC)}
+        )
+        inline, body_key = self._stored(failed)
+        try:
+            self._table.update_item(
+                Key=self._key(project_id, run_id),
+                UpdateExpression="SET #run = :run, body_key = :body",
+                ConditionExpression="#run = :read",
+                ExpressionAttributeNames={"#run": "run"},
+                ExpressionAttributeValues={":run": inline, ":body": body_key, ":read": item["run"]},
+            )
+        except ClientError as error_:
+            if error_.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return False
+            raise
+        self._let_go(failed)
         return True
 
     def add_scanned(self, project_id: str, run_id: str, scanned: int, stage: str = "") -> int:

@@ -23,6 +23,7 @@ from application.analysis.analysis_store import (
     AnalysisRun,
     SourceBusy,
     TableResult,
+    UnreadableRun,
     interpretation_key,
     profile_key,
     relationships_key,
@@ -1271,9 +1272,18 @@ class Pipeline:
         return max(made) if made else None
 
     def fail(self, event: dict[str, Any]) -> dict[str, Any]:
-        run = self._run(event)
         error = event.get("error") or {}
         message = _failure_message(error)
+        try:
+            run = self._run(event)
+        except UnreadableRun as unreadable:
+            # Its record cannot be read, so no stage ran it: written failed from its
+            # item's summary, with what failed (the stage's error, else why it cannot be
+            # read), never left "running" until its deadline without a cause.
+            message = message if error else str(unreadable)
+            log.warning("analysis.unreadable run=%s %s", unreadable.run_id, message)
+            written = self.runs.fail_unreadable(unreadable.project_id, unreadable.run_id, message)
+            return {"status": "failed" if written else "unchanged", "error": message}
         version = self._published_version(run)
         if version is not None:
             # Its knowledge was published: the analysis did what it is for. What failed
