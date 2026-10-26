@@ -217,6 +217,9 @@ class Scan(Part):
     members: tuple[BoundTable, ...] = ()
     # Per-member counterparts of joined parents, proved by the same N:1 contract.
     member_parents: tuple[tuple[BoundTable, tuple[BoundTable, ...]], ...] = ()
+    # False: the table itself holds none of the question's period (a member of a table
+    # cut by time whose range it does not overlap): only its members are read.
+    self_read: bool = True
 
     def __post_init__(self) -> None:
         if not isinstance(self.days, NotSnapshot | Newest | Within | Each):
@@ -231,6 +234,8 @@ class Scan(Part):
             _refuse(self, "member parent mappings are an immutable tuple")
         if self.member_parents and not self.members:
             _refuse(self, "member parent mappings require combined members")
+        if not self.self_read and not self.members:
+            _refuse(self, "a table not read itself has members read in its place")
         parent_ids = [parent.id for parent, _ in self.member_parents]
         if len(parent_ids) != len(set(parent_ids)):
             _refuse(self, "each joined parent is mapped once")

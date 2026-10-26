@@ -174,3 +174,139 @@ def test_metrics_a_persons_edit_names_are_kept():
     edits = [{"changes": [{"kind": "metric.update", "id": f"{ids[1]}.amount"}]}]
     named = named_metrics(known.model_copy(update={"metrics": metrics, "edits": edits}))
     assert named == frozenset({f"{ids[1]}.amount"})
+
+
+def test_a_period_reads_only_the_members_whose_ranges_overlap_it():
+    from datetime import date
+
+    from core.query.plan import compile_plan
+    from core.query.spec import ColumnRef, Measure, Period, QuerySpec
+
+    confirmed, _ = confirm_time_partitions(knowledge(), within(warehouse()), 10**9, "r1")
+    [family] = confirmed.partitioned_families
+    assert family.ranged_by == "payment_date" and len(family.ranges) == 4
+    lead = sorted(family.members)[0]
+
+    def reads(period=None, snap=confirmed):
+        spec = QuerySpec(
+            answerable=True,
+            measures=[Measure(table=lead, aggregation="sum", column="amount", label="금액")],
+            period=period,
+            combined=[lead],
+        )
+        sql = compile_plan(snap, spec, today_is=date(2026, 10, 26)).sql
+        return sorted(m for m in MONTHS if f'"payment_p{m}"' in sql)
+
+    def months(start, end, quote):
+        column = ColumnRef(table=lead, column="payment_date")
+        return Period(start=start, end=end, column=column, quote=quote)
+
+    # February to March 2023: the two members holding it, not the January lead.
+    assert reads(months(date(2023, 2, 1), date(2023, 3, 31), "2023년 2월~3월")) == [
+        "2023_02",
+        "2023_03",
+    ]
+    # No period: every member.
+    assert reads() == MONTHS
+    # A member of no known range is read whatever the period.
+    unknown = confirmed.model_copy(
+        update={
+            "partitioned_families": [
+                family.model_copy(
+                    update={"ranges": {k: v for k, v in family.ranges.items() if "2024" not in k}}
+                )
+            ]
+        }
+    )
+    got = reads(months(date(2023, 2, 1), date(2023, 2, 28), "2023년 2월"), unknown)
+    assert got == ["2023_02", "2024_01"]
+
+
+RANGES = {
+    "2023_01": ["2023-01-01", "2023-01-31"],
+    "2023_02": ["2023-02-01", "2023-02-28"],
+    "2023_03": ["2023-03-01", "2023-03-31"],
+    "2024_01": ["2024-01-01", "2024-01-31"],
+}
+
+
+def ranged(**family_fields):
+    known = knowledge()
+    ids = {t.name.removeprefix("payment_p"): t.id for t in known.tables}
+    family = FamilyPartition(
+        members=sorted(ids.values()),
+        key="payment_id",
+        held=dict.fromkeys(ids.values(), 100),
+        shared=0,
+        run=f"{BY_ANALYSIS}r",
+        ranges={ids[m]: r for m, r in RANGES.items()},
+        ranged_by="payment_date",
+    ).model_copy(update=family_fields)
+    lead = sorted(ids.values())[0]
+    metrics = [
+        metric(lead, "amount"),
+        metric(lead, "undated").model_copy(update={"time_column": None}),
+        metric(lead, "by_other").model_copy(update={"time_column": "settled_at"}),
+    ]
+    return known.model_copy(update={"partitioned_families": [family], "metrics": metrics}), lead
+
+
+def compiled(snap, lead, start=None, end=None, **fields):
+    from datetime import date
+
+    from core.query.plan import compile_plan
+    from core.query.spec import ColumnRef, Measure, Period, QuerySpec
+
+    period = None
+    if start is not None:
+        period = Period(
+            start=start,
+            end=end,
+            column=ColumnRef(table=lead, column="payment_date"),
+            quote=f"{start.year}년",
+        )
+    measures = fields.pop(
+        "measures", [Measure(table=lead, aggregation="sum", column="amount", label="금액")]
+    )
+    spec = QuerySpec(answerable=True, measures=measures, period=period, combined=[lead], **fields)
+    return compile_plan(snap, spec, today_is=date(2026, 10, 26))
+
+
+def read_months(sql):
+    return sorted(m for m in MONTHS if f'"payment_p{m}"' in sql)
+
+
+def test_a_period_touching_a_members_first_or_last_day_reads_it():
+    from datetime import date
+
+    snap, lead = ranged()
+    # Ending on February's first day, starting on January's last: both read.
+    got = compiled(snap, lead, date(2023, 1, 31), date(2023, 2, 1))
+    assert read_months(got.sql) == ["2023_01", "2023_02"]
+    # A period of no member's: the first member alone, its rows held to it.
+    got = compiled(snap, lead, date(2025, 5, 1), date(2025, 5, 31))
+    assert read_months(got.sql) == ["2023_01"]
+
+
+def test_the_note_names_the_members_read():
+    from datetime import date
+
+    snap, lead = ranged()
+    got = compiled(snap, lead, date(2023, 2, 1), date(2023, 3, 31))
+    [said] = [n for n in got.notes if n.code == "table.combined"]
+    assert said.params["n"] == 2
+
+
+def test_no_pruning_without_a_recorded_column_or_on_another_time_column():
+    from datetime import date
+
+    from core.query.spec import Measure
+
+    snap, lead = ranged(ranged_by="")
+    got = compiled(snap, lead, date(2023, 2, 1), date(2023, 2, 28))
+    assert read_months(got.sql) == MONTHS
+    snap, lead = ranged()
+    # A metric on its own time column: the members its period overlaps.
+    on_metric = [Measure(metric=f"{lead}.amount", label="금액")]
+    got = compiled(snap, lead, date(2023, 2, 1), date(2023, 2, 28), measures=on_metric)
+    assert read_months(got.sql) == ["2023_02"]

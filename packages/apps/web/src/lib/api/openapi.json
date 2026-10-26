@@ -20580,6 +20580,21 @@
       "additionalProperties": true,
       "type": "object",
       "title": "Whole"
+     },
+     "ranges": {
+      "additionalProperties": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "type": "object",
+      "title": "Ranges"
+     },
+     "ranged_by": {
+      "type": "string",
+      "title": "Ranged By",
+      "default": ""
      }
     },
     "additionalProperties": false,

@@ -178,7 +178,12 @@ def confirm_time_partitions(
         if partition_problems(trial, members, measured):
             reads.append(TimePartitionRead(members=members, outcome="time.refused"))
             continue
-        families.append(measured)
+        n = columns.index(within[0])
+        ranges = {
+            t.id: [str(by_member[i][2 * n])[:10], str(by_member[i][2 * n + 1])[:10]]
+            for i, t in enumerate(family)
+        }
+        families.append(measured.model_copy(update={"ranges": ranges, "ranged_by": within[0]}))
         reads.append(TimePartitionRead(members=members, outcome="confirmed", column=within[0]))
     return snapshot.model_copy(update={"partitioned_families": families}), reads
 

@@ -122,6 +122,59 @@ def _cover(table: TableKnowledge, every: tuple[TableKnowledge, ...]) -> TableKno
     )
 
 
+def _ranged(snapshot: KnowledgeSnapshot, ids: list[str]) -> tuple[dict[str, list[str]], str]:
+    """The confirmed family of these members' measured ranges and the column they are on."""
+    for family in snapshot.partitioned_families:
+        if sorted(family.members) == sorted(ids) and family.ranges and family.ranged_by:
+            return family.ranges, family.ranged_by
+    return {}, ""
+
+
+def _period_column(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> str | None:
+    """The one time column the spec's period is read on, or None when it is not one (a
+    measure reading another, a spec of several periods)."""
+    if (
+        spec.period is None
+        or spec.compare
+        or spec.windows
+        or spec.during
+        or spec.funnel
+        or spec.rows_in
+        or spec.over is not None
+    ):
+        return None
+    columns = set()
+    if spec.period.column is not None:
+        columns.add(spec.period.column.column)
+    metrics = {m.id: m for m in snapshot.metrics}
+    for measure in spec.measures:
+        if measure.metric is not None:
+            metric = metrics.get(measure.metric)
+            if metric is None or metric.time_column is None:
+                return None
+            columns.add(metric.time_column)
+    return next(iter(columns)) if len(columns) == 1 else None
+
+
+def _overlapping(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, every: tuple[TableKnowledge, ...]
+) -> tuple[TableKnowledge, ...]:
+    """The members a question's period reads of a table cut by time (time_partitions):
+    those whose measured range on the period's column overlaps it, and every one whose
+    range is not known; all of them for a question of no period, or of a period on
+    another column. Never none: the first member stays, its rows held to the period."""
+    ranges, column = _ranged(snapshot, [t.id for t in every])
+    if not ranges or spec.period is None or _period_column(snapshot, spec) != column:
+        return every
+    start, end = spec.period.start.isoformat(), spec.period.end.isoformat()
+    kept = tuple(
+        t
+        for t in every
+        if t.id not in ranges or (ranges[t.id][0] <= end and start <= ranges[t.id][1])
+    )
+    return kept or every[:1]
+
+
 def combined_view(
     snapshot: KnowledgeSnapshot, spec: QuerySpec
 ) -> tuple[KnowledgeSnapshot, Members]:
@@ -145,26 +198,34 @@ def combined_view(
             raise Unsupported("across.sources", tables=", ".join(ids))
         if len({_rule_signature(snapshot, table) for table in every}) > 1:
             raise Unsupported("plan.unplanned", field="combined")
-        members[table_id] = every
+        members[table_id] = _overlapping(snapshot, spec, every)
     if not members:
         return snapshot, members
     tables = [_cover(t, members[t.id]) if t.id in members else t for t in snapshot.tables]
     return snapshot.model_copy(update={"tables": tables}), members
 
 
-def _rebuilt(node: Any, scanned: dict[str, tuple[Any, ...]]) -> Any:
-    """`node` with each scan of a combined table reading its members too."""
+def _rebuilt(
+    node: Any, scanned: dict[str, tuple[Any, ...]], unread: frozenset[str] = frozenset()
+) -> Any:
+    """`node` with each scan of a combined table reading its members too (and not itself,
+    the table one of `unread`: no row of it in the question's period)."""
     if isinstance(node, Scan) and node.table.id in scanned:
-        return replace(node, members=scanned[node.table.id], source=node.source | {"combined"})
+        return replace(
+            node,
+            members=scanned[node.table.id],
+            source=node.source | {"combined"},
+            self_read=node.table.id not in unread,
+        )
     if not isinstance(node, Part):
         return node
     changed: dict[str, Any] = {}
     for f in fields(node):
         value = getattr(node, f.name)
         if isinstance(value, Part):
-            changed[f.name] = _rebuilt(value, scanned)
+            changed[f.name] = _rebuilt(value, scanned, unread)
         elif isinstance(value, tuple) and any(isinstance(v, Part) for v in value):
-            changed[f.name] = tuple(_rebuilt(v, scanned) for v in value)
+            changed[f.name] = tuple(_rebuilt(v, scanned, unread) for v in value)
     return replace(node, **changed) if changed else node
 
 
@@ -184,7 +245,8 @@ def with_members(plan: Plan, members: Members, snapshot: KnowledgeSnapshot | Non
     parent or by itself. Refused: the newest partition read of members whose newest
     partitions differ (family.newest_differs)."""
     scanned = {t: tuple(bound_table(m) for m in every if m.id != t) for t, every in members.items()}
-    built: Plan = _rebuilt(plan, scanned)
+    unread = frozenset(t for t, every in members.items() if t not in {m.id for m in every})
+    built: Plan = _rebuilt(plan, scanned, unread)
     nodes = list(walk(built))
     scans = {n.table.id for n in nodes if isinstance(n, Scan)}
     others = {m.id for every in members.values() for m in every} - set(members)
@@ -365,16 +427,27 @@ def _kept_by(select: exp.Select, alias: str, keys: set[str]) -> list[exp.Expr]:
 
 
 def _union(scan: Scan, kept: list[exp.Expr], marker: str = "") -> exp.Query:
+    if not scan.self_read and not scan.member_parents:
+        # The members alone (the table holds none of the period), in its columns' order.
+        return _union_tables(scan.table, scan.members, kept, marker, read_first=False)
     return _union_tables(scan.table, scan.members, kept, marker)
 
 
 def _union_tables(
-    first: BoundTable, members: tuple[BoundTable, ...], kept: list[exp.Expr], marker: str = ""
+    first: BoundTable,
+    members: tuple[BoundTable, ...],
+    kept: list[exp.Expr],
+    marker: str = "",
+    *,
+    read_first: bool = True,
 ) -> exp.Query:
-    """Every member's rows, the table's columns in its order, each branch kept by `kept`."""
+    """Every member's rows, the table's columns in its order, each branch kept by `kept`
+    (`first` itself not read where not `read_first`)."""
     names = [c.name for c in first.knowledge.columns]
     branches = []
     for index, table in enumerate((first, *members)):
+        if index == 0 and not read_first:
+            continue
         branch = exp.select(*(exp.column(n, quoted=True) for n in names)).from_(
             table_ref(table.database, table.name)
         )
@@ -387,6 +460,15 @@ def _union_tables(
     for branch in branches[1:]:
         query = exp.union(query, branch, distinct=False)
     return query
+
+
+def unread_tables(plan: Plan) -> frozenset[str]:
+    """The combined tables the SQL reads only the members of (Scan.self_read false), read
+    by no other scan of the plan itself."""
+    scans = [n for n in walk(plan) if isinstance(n, Scan)]
+    unread = {s.table.id for s in scans if s.members and not s.self_read and not s.member_parents}
+    read = {s.table.id for s in scans if s.self_read or not s.members or s.member_parents}
+    return frozenset(unread - read)
 
 
 def union_sources(tree: exp.Expr, plan: Plan) -> frozenset[str]:
@@ -472,7 +554,7 @@ def combined_notes(plan: Plan, said: Said, snapshot: KnowledgeSnapshot) -> None:
         if scan.table.id in told:
             continue
         told.add(scan.table.id)
-        ids = [scan.table.id, *(m.id for m in scan.members)]
+        ids = [*([scan.table.id] if scan.self_read else []), *(m.id for m in scan.members)]
         said.add(scan, note("table.combined", n=len(ids), tables=", ".join(shown[i] for i in ids)))
         days = {i: newest_day(snapshot.table(i)) for i in ids}
         if len(set(days.values())) > 1:

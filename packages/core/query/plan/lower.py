@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from sqlglot import exp
 
-from core.query.plan.combined import union_sources
+from core.query.plan.combined import union_sources, unread_tables
 from core.query.plan.errors import Unsupported
 from core.query.plan.lower_nodes import _part, _rows, _shown
 from core.query.plan.lower_relations import _Lowering
@@ -128,7 +128,7 @@ def lower(plan: Plan, *, drop_hidden: bool = False) -> Lowered:
     # 정의 표 family.combined: a table read with its family's other members, their rows
     # together wherever the query reads it. (`select` is read for its outputs alone, I14.)
     combined = union_sources(query, plan)
-    return Lowered(query, frozenset(ctx.reads) | combined, select)
+    return Lowered(query, (frozenset(ctx.reads) - unread_tables(plan)) | combined, select)
 
 
 def _placed(value: exp.Expr, among: tuple[str, ...]) -> exp.Expr:
