@@ -557,6 +557,17 @@ def _across(
         if i != chosen.id and i in valid and valid[i].table != chosen.table
     ]
     measure = spec.measures[index]
+    # A partner on a table another of the spec's measures reads (or a region copy of it,
+    # _copy_ids) is that measure's own figure, read beside this one on purpose: never
+    # another reading of this one (eval V: each service's device count side by side, one's
+    # label saying a word of another service's count's names, was asked back).
+    read_beside = {
+        valid[m.metric].table if m.metric in valid else m.table
+        for i, m in enumerate(spec.measures)
+        if i != index
+    }
+    beside = set().union(*(_copy_ids(snapshot, t) for t in read_beside if t))
+    others = [o for o in others if o.table not in beside]
     if not others:
         return None
 
