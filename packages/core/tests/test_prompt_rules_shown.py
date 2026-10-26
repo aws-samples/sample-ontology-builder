@@ -36,11 +36,15 @@ PLAIN = snapshot(
 # measured N=3 on the fixture); intent's with an ask-back option saying the words it leaves
 # unread (2026-10-22, prompt-ab N=3 on the fixture); intent's with words saying who asks
 # setting no condition (2026-10-22, prompt-ab N=3 on the fixture: asked 3 -> 0); intent's
-# writing those words in asked_as (2026-10-23, prompt-ab N=2 on the fixture: OK).
+# writing those words in asked_as (2026-10-23, prompt-ab N=2 on the fixture: OK); intent's
+# and direct's with a fiscal or other defined calendar read from the data, never a known
+# convention (2026-10-27, prompt-ab N=5 on the fixture: OK; N=6 on fiscal questions of a
+# date-table warehouse: intent asked back 36/36 unjoined (base guessed), filtered on the
+# fiscal column 36/36 joined; direct read the fiscal column 36/36, base 26).
 BEFORE = {
-    intent: "da4e8f62d3ea416950530ea394813557adbe1dd0f2e4e67e98648b67367255ec",
+    intent: "705133ba8756610a0614f17a8d072ed0093a2747ef42583d98d4600e2bcfb261",
     sparql: "03c9b6bc5bf2ba64030de006fad3246e7fbc58632ab8446d9600769d2da1812d",
-    direct: "a3576db042f6a9950896dc03e23f18366d09ee4c4e1ccb2b557e1f1c69d713ed",
+    direct: "f642715cd6ccc354c51ab8b04140ece50772ae5c67a9bd7d0a87963ad7cff3d2",
 }
 PATHS = [intent, sparql, direct]
 

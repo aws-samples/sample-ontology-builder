@@ -206,6 +206,13 @@ Rules:
   is `named_range` with both ends' month and day. `period` is for days the question states with
   their year (2026년 7월 1일~15일, 2026-07-03), its words as asked in `quote`. No period in
   the question means both are null.
+- A period of a calendar the data or the project defines, not the civil one (회계연도,
+  회계 분기, 사업연도; fiscal year, FY2013; 会計年度, 2013年度), is never days you write from
+  a convention you know (a well-known dataset's, an industry's, a country's). It is a
+  filter on the column holding it (a fiscal year or quarter of a date table) only where
+  the figure's table joins that table by the catalog's joins, or a term's definition.
+  When neither reaches the figure (that table not joined to it, no term), ask it back:
+  clarify kind "term" with the period's words, never refused, never assumed.
 - Write the period the question asks, even past the data's newest date ("2026년 7월" is
   07-01 to 07-31 whatever day the data ends): the code answers the days the data holds and
   says so. Never narrow it to the data yourself; a period the data covers only in part is

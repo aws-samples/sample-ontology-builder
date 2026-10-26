@@ -497,6 +497,10 @@ KO = {
     "answer.retried_relative_days": (
         "첫 해석이 질문이 날짜로 말하지 않은 기간의 날짜를 직접 적어, 다시 해석했습니다."
     ),
+    "answer.retried_calendar": (
+        "첫 해석이 데이터나 프로젝트가 정하는 달력(회계연도 등)의 기간을 짐작한 날짜로 적어, "
+        "다시 해석했습니다."
+    ),
     "answer.retried_compile": "첫 해석을 쿼리로 만들 수 없어 다시 해석했습니다.",
     "answer.retried_matched_values": "첫 해석의 조건이 맞은 값들을 보고 다시 해석했습니다.",
     "answer.retried_run": "첫 쿼리가 실행되지 않아 다시 해석했습니다.",

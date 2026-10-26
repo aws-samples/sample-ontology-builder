@@ -76,6 +76,7 @@ from core.query.path import (
     parallel_types,
     stated_periods,
 )
+from core.query.period_calendar import calendar_asked, calendar_guessed
 from core.query.plan.crash import digest, unplanned_field
 from core.query.plan.errors import ResolveError
 from core.query.plan.resolve_tables import DATA_UNMET, dead_joins, scope_orphans
@@ -630,6 +631,15 @@ def _spec_path(
                     "period.unstated", unstated.text
                 )
             failed, why = (spec, _RELATIVE_DAYS), "relative_days"
+            continue
+        if not authored.replayed and (guessed := calendar_guessed(snapshot, spec, answered)):
+            # A fiscal year or another calendar the data or the project defines, written
+            # as days by the writer's own convention (period_calendar): read once more,
+            # told to filter on the column defining it or ask back; so again, asked back.
+            if attempt:
+                result.spec = spec
+                return _asked_back(result, snapshot, calendar_asked(snapshot, spec))
+            failed, why = (spec, guessed), "calendar"
             continue
         try:
             spec, period_said = resolved(snapshot, spec, today, question, chosen)

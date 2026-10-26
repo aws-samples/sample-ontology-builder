@@ -54,6 +54,36 @@ _SAID: dict[str, dict[str, str]] = {
         "en": "Which {word} do you mean? {options}",
         "ja": "どの{word}で見ますか? {options}",
     },
+    # A period of a calendar the data or the project defines, nothing the question reaches
+    # defining it (period_calendar); `options` the columns holding one it cannot read.
+    "calendar": {
+        "ko": (
+            "'{word}'은(는) 어느 기간인가요? 이 질문의 데이터에서 그 기간을 정한 곳을 찾지 "
+            "못했습니다. 시작하는 달이나 그 기간의 날짜로 알려 주세요."
+        ),
+        "en": (
+            "Which days do you mean by '{word}'? Nothing this question's data reaches defines "
+            "them. Tell me the month it starts in, or its dates."
+        ),
+        "ja": (
+            "「{word}」はどの期間ですか? この質問のデータにはその期間の定義が見つかりません"
+            "でした。始まる月か、期間の日付を教えてください。"
+        ),
+    },
+    "calendar_unjoined": {
+        "ko": (
+            "'{word}'은(는) 어느 기간인가요? 그 정의는 {options}에 있지만 이 질문의 테이블과 "
+            "이어져 있지 않습니다. 시작하는 달이나 그 기간의 날짜로 알려 주세요."
+        ),
+        "en": (
+            "Which days do you mean by '{word}'? {options} defines them, but this question's "
+            "table does not join it. Tell me the month it starts in, or its dates."
+        ),
+        "ja": (
+            "「{word}」はどの期間ですか? 定義は{options}にありますが、この質問のテーブルと"
+            "つながっていません。始まる月か、期間の日付を教えてください。"
+        ),
+    },
     "year": {
         "ko": "데이터에 {word}이(가) 여러 해 있습니다. 어느 해의 {word}로 볼까요? {options}",
         "en": "The data holds {word} in several years. Which year do you mean? {options}",
