@@ -7212,6 +7212,15 @@ export interface components {
             whole?: {
                 [key: string]: unknown;
             };
+            /** Ranges */
+            ranges?: {
+                [key: string]: string[];
+            };
+            /**
+             * Ranged By
+             * @default
+             */
+            ranged_by: string;
         };
         /**
          * FamilyPartitioned

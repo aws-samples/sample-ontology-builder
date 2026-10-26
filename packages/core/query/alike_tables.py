@@ -876,11 +876,14 @@ def family_gate(
     refs = named_values(snapshot, words, spec, original=question)
     defaults = _defaults(snapshot)
     partitioned = confirmed(snapshot)
+    # A table cut by time read for the plan's period: only the members it overlaps were
+    # read (plan/combined.py), a part of the family by design, not a pick to ask about.
+    timed = time_partitioned(snapshot) if spec is not None and spec.period is not None else set()
     shown = note_names(snapshot)
     said: Note | None = None
     for table_id in sorted(tables):
         family = families.get(table_id)
-        if family is None:
+        if family is None or table_id in timed:
             continue
         ids = [t.id for t in family]
         if sum(i in tables for i in ids) > 1:

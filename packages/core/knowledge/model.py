@@ -400,6 +400,12 @@ class FamilyPartition(Persisted):
     shared: int
     run: str = ""
     whole: dict[str, Any] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # A family the analysis confirmed as one table cut by time (time_partitions): each
+    # member's first and last day on `ranged_by` (ISO dates), as measured over every row;
+    # a question's period then reads only the members it overlaps (plan/combined.py).
+    # Additive: a release before it reads every member.
+    ranges: dict[str, list[str]] = Field(default_factory=dict, exclude_if=lambda v: not v)
+    ranged_by: str = Field(default="", exclude_if=lambda v: not v)
 
 
 class UnconfirmedPair(SharedAxis):
