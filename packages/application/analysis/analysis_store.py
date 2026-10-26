@@ -157,6 +157,11 @@ class AnalysisRepository(Protocol):
         before the run is written, so two starts at once are one run. A run written ended
         lets it go; one whose end never came, after SOURCE_HELD_FOR."""
 
+    def fail_unreadable(self, project_id: str, run_id: str, error: str) -> bool:
+        """A run whose record cannot be read (UnreadableRun) written failed with `error`,
+        from its item's summary alone, its source let go: only while the item is as read.
+        Whether it was written (False: no such run, or one written since)."""
+
 
 def profile_key(run: AnalysisRun, database: str, table: str) -> str:
     return profile_path(run.project_id, run.source_id, run.id, database, table)
@@ -217,6 +222,19 @@ class SourceBusy(Exception):
     """The source is held for another run."""
 
 
+class UnreadableRun(ValueError):
+    """A run whose whole record cannot be read: its item holds no `body_key` (written by a
+    release before records moved, never read here), or its record is not there. Every
+    stage fails on it, the failure task too; that task writes it failed from the item's
+    summary (AnalysisRepository.fail_unreadable), so the run ends with its cause, not
+    "running" until its deadline with none (2026-10-27)."""
+
+    def __init__(self, project_id: str, run_id: str, why: str) -> None:
+        super().__init__(f"analysis run {run_id} cannot be read: {why}")
+        self.project_id = project_id
+        self.run_id = run_id
+
+
 class InMemoryAnalysisRepository:
     def __init__(self) -> None:
         self.source_epoch = SourceEpoch()
@@ -268,6 +286,18 @@ class InMemoryAnalysisRepository:
         if now is None or (now.status, now.started_at) != (read.status, read.started_at):
             return False
         self.put(settled)
+        return True
+
+    def fail_unreadable(self, project_id: str, run_id: str, error: str) -> bool:
+        # Every record here is readable: as a run failed with its error.
+        run = self._runs.get((project_id, run_id))
+        if run is None:
+            return False
+        self.put(
+            run.model_copy(
+                update={"status": "failed", "error": error, "finished_at": datetime.now(UTC)}
+            )
+        )
         return True
 
     def get(self, project_id: str, run_id: str) -> AnalysisRun | None:
