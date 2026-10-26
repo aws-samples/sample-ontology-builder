@@ -295,3 +295,44 @@ def test_a_summary_matching_most_groups_is_a_pair_half_is_not():
     assert not summarizes(SummaryMatch(column="c", groups=2, matched=1))
     assert not summarizes(SummaryMatch(column="c", groups=135, matched=30))
     assert not summarizes(SummaryMatch(column="c", groups=0, matched=0))
+
+
+def test_a_partner_another_measure_reads_beside_it_is_no_reading_to_ask():
+    """Eval V: a spec reading each place's count side by side, one measure's label saying
+    a word of a paired count's names, asked back which count it meant; the pair's other
+    count was another measure of the same spec (on its table, or a copy of it per
+    region). That other is the spec's own figure read beside it: nothing is asked."""
+    unit_columns = [
+        column("id", "string", "identifier"),
+        column("model", "string", "dimension"),
+        column("place", "string", "dimension"),
+        column("state", "string", "dimension"),
+        column("added", "timestamp", "time"),
+    ]
+    kits = table(
+        "d.kits",
+        [column("id", "string", "identifier"), column("kind", "string", "dimension")],
+        role="dimension",
+    )
+    east = table("d.units_east", unit_columns, role="dimension")
+    west = table("d.units_west", unit_columns, role="dimension")
+    kit_count = known("kits", "키트 수", "d.kits", "count_distinct", "id")
+    east_count = known("units", "유닛 수", "d.units_east", "count_distinct", "id")
+    west_count = known(
+        "units", "유닛 수", "d.units_west", "count_distinct", "id", synonyms=["유닛 대수"]
+    )
+    paired = snapshot(
+        [kits, east, west],
+        metrics=[kit_count, east_count, west_count],
+        definition_pairs=[DefinitionPair(metrics=(kit_count.id, west_count.id))],
+    )
+    question = "각 곳에 몇 대씩 있는지 비교해 줘"
+    alone = QuerySpec(answerable=True, measures=[Measure(metric=kit_count.id, label="키트 대수")])
+    _, asked, _ = namesake_choice(paired, alone, question)
+    assert asked is not None and len(asked.options) == 2
+    for beside in (west_count, east_count):  # the partner's table, or its copy
+        both = alone.model_copy(
+            update={"measures": [*alone.measures, Measure(metric=beside.id, label="유닛 대수")]}
+        )
+        out, asked, _ = namesake_choice(paired, both, question)
+        assert asked is None and out == both
