@@ -28,12 +28,47 @@ from core.knowledge.model import MetricKnowledge, TableKnowledge
 from core.knowledge.semantics import _norm
 
 
+def per_row(
+    metric: MetricKnowledge,
+    by_id: dict[str, MetricKnowledge],
+    tables: dict[str, TableKnowledge] | None = None,
+) -> bool:
+    """Whether `metric` is a sum of a measure column with no condition over a count of
+    its table's rows with none, on one time column, no whole count said: the plan counts
+    the rows holding a value of it then (D32 ratio.defined), so it is their average
+    (2026-10-26 flights v9: "운항당 평균 출발 지연" beside "평균 출발 지연", asked which)."""
+    from core.query.plan.resolve_fields import _whole_said
+
+    over = by_id.get(metric.divide_by or "")
+    table = (tables or {}).get(metric.table)
+    roles = {c.name: c.role for c in table.columns} if table is not None else {}
+    return (
+        metric.aggregation == "sum"
+        and not metric.filters
+        and metric.target_column is not None
+        and roles.get(metric.target_column) == "measure"
+        and over is not None
+        and over.table == metric.table
+        and over.time_column == metric.time_column
+        and over.aggregation in ("count", "count_distinct")
+        and not over.filters
+        and not over.divide_by
+        and not _whole_said(over)
+    )
+
+
 def _computes(
     metric: MetricKnowledge,
     by_id: dict[str, MetricKnowledge],
     tables: dict[str, TableKnowledge] | None = None,
 ) -> tuple:
     tables = tables or {}
+    if per_row(metric, by_id, tables):
+        # Its average (per_row): one figure with the column's avg.
+        return (
+            (metric.table, "avg", metric.target_column, (), metric.time_column),
+            None,
+        )
 
     def own(m: MetricKnowledge) -> tuple:
         table = tables.get(m.table)

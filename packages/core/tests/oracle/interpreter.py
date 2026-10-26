@@ -1094,14 +1094,20 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
             Measure(
                 metric=other.id,
                 label=f"{m.label}/",
-                filters=_defined(data, table, conditions, other),
+                filters=_defined(
+                    data,
+                    table,
+                    conditions,
+                    other,
+                    column if agg == "sum" and metric_time == other.time_column else None,
+                ),
             ),
         )
     return figure
 
 
-def _defined(data: Data, table: str, conditions: list, other) -> list:
-    """D32 ratio.defined: a count dividing a share that compares a measure column of the
+def _defined(data: Data, table: str, conditions: list, other, summed: str | None = None) -> list:
+    """D32 ratio.defined: a count dividing a share that compares (or sums) a measure column of the
     counted table counts only the rows where that column holds a value, unless it holds
     the column to a condition itself, or its names or description say every row (the
     oracle asks no question in words)."""
@@ -1124,6 +1130,8 @@ def _defined(data: Data, table: str, conditions: list, other) -> list:
     measures = {c.name for c in data.table(table).columns if c.role == "measure"}
     held = {f.column for f in other.filters}
     columns: list[str] = []
+    if summed is not None and summed in measures and summed not in held:
+        columns.append(summed)  # a sum of a measure over its rows: those holding it
     for c in conditions:
         if (
             c.table == table

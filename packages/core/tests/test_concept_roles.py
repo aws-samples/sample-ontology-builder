@@ -252,7 +252,8 @@ def rates(*labels):
             id=f"dw.alpha_status.rate_{i}", name=f"rate_{i}", label=label,
             synonyms=["적용 성공률"], table="dw.alpha_status", aggregation="count",
             target_column=None, time_column=None,
-            filters=[KnownFilter(column="laststatus", op="=", value="Success")],
+            # Each its own condition: two definitions (one written twice is one figure).
+            filters=[KnownFilter(column="laststatus", op="=", value=f"Success{i or ''}")],
         )
         for i, label in enumerate(labels)
     ]  # fmt: skip

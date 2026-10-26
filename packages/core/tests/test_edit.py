@@ -388,3 +388,23 @@ def test_a_replayed_metric_added_before_the_rule_is_named_by_its_name():
     assert said == [
         "metric.add: [label.not_a_name] replayed edit dw.sales.pay_count: label kept as description"
     ]
+
+
+def test_a_condition_on_a_missing_value_types_no_value():
+    """2026-10-26 flights: a count of the rows with no time ("x is null") on a number
+    column was refused as the empty value not being a number."""
+    added = apply_changes(
+        snapshot(),
+        [
+            MetricAdd(
+                table="dw.sales",
+                name="unflagged",
+                definition=MetricDefinition(
+                    label="미표시 건수",
+                    aggregation="count",
+                    filters=[Filter(column="flag", op="is null", value="")],
+                ),
+            )
+        ],
+    )
+    assert "dw.sales.unflagged" in [m.id for m in added.metrics]

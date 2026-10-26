@@ -211,6 +211,7 @@ def _defined_rows(
     numerator: list[Condition],
     denominator: MetricKnowledge,
     quote: str | None = None,
+    summed: str | None = None,
 ) -> list[Condition]:
     """What a count dividing a share of compared measures counts besides its own: the
     rows where each such measure holds a value. A row with no value (a cancelled flight's
@@ -219,7 +220,11 @@ def _defined_rows(
     a measure column (its interpreted role) compared on the counted table, and a
     denominator that counts rows, conditions nothing on it, and is no whole count said:
     the question saying every row, or the denominator's definition saying it (_whole_said),
-    keeps it whole."""
+    keeps it whole. A sum of a measure (`summed`) over a count of rows on its time
+    column (the caller's) is so too: its
+    rows are those holding a value of it, an average of them (2026-10-26 flights v9:
+    "운항당 평균 출발 지연", the delays' sum over every flight, cancelled ones counted as no
+    delay)."""
     if denominator.aggregation not in ("count", "count_distinct") or _whole_said(
         denominator, quote
     ):
@@ -227,6 +232,8 @@ def _defined_rows(
     roles = {c.name: c.role for c in table.columns}
     own = {f.column for f in denominator.filters}
     found: dict[str, Condition] = {}
+    if summed is not None and roles.get(summed) == "measure" and summed not in own:
+        found[summed] = Condition(table=table.id, column=summed, op="is not null")
     for c in numerator:
         if c.table != table.id or c.op not in _COMPARED or roles.get(c.column) != "measure":
             continue
@@ -455,6 +462,8 @@ def _measure(
             [*conditions, *metric_conditions],
             other,
             spec.period.quote if spec.period is not None else None,
+            # A sum over the rows the count counts (one time column): their average.
+            column if agg == "sum" and metric_time == other.time_column else None,
         )
         divided = _measure(
             snapshot,

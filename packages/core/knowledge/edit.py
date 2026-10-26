@@ -478,6 +478,8 @@ def check_metric(metric: MetricKnowledge, table: TableKnowledge) -> None:
         raise EditError(f"{metric.aggregation}은(는) 숫자 컬럼에만 쓸 수 있습니다.")
     for f in metric.filters:
         known(f.column, "조건")
+        if f.op in ("is null", "is not null"):
+            continue  # no value to type: 2026-10-26 flights, "dep_time is null" refused
         for value in f.value if isinstance(f.value, list) else [f.value]:
             try:
                 typed(types[f.column], value)
