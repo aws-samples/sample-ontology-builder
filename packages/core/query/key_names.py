@@ -1,0 +1,176 @@
+"""A grouped key shown with its entity's name, whichever path wrote the answer's SQL.
+
+The QuerySpec path names a code it groups by itself (plan.resolve_fields._name_beside): the
+name of the table of names its column joins, else its own row's name. SQL another path
+wrote (Ontop's, a model's) groups by what it chose: on Pagila (2026-10-26, v4) the same
+question grouped rentals by film_category.category_id, and one run's SPARQL named the
+category, the next did not, so "1위" was 13 rather than New.
+
+After such an answer, each of its columns read plainly from a table's column (through the
+subqueries and CTEs selecting it as it is: sql_reads._origin) that the knowledge names the
+same way the plan does gets the name beside it, unless the answer shows that name already:
+the names of the keys the answer holds are read from the table of names in one bounded
+query, through the row rules any answer's SQL reads through. A key no name was found for
+is shown with none. Nothing is computed again: the figures are the path's own.
+"""
+
+from collections.abc import Callable
+from typing import Any
+
+import sqlglot
+from sqlglot import exp
+from sqlglot.optimizer.scope import build_scope
+
+from core.knowledge.model import KnowledgeSnapshot
+from core.query.notes import note
+from core.query.sql_reads import _origin
+
+# The keys an answer's names are read for, at most: an answer shows no more rows.
+KEYS_NAMED = 1000
+# The bytes the read of names may scan, at most (value_probe's bound for its probes).
+NAMES_BYTES = 1 << 30
+
+
+def name_of(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> tuple[str, str, str] | None:
+    """(the table of names, its key column, its name column) for a column grouped on: a
+    dictionary's or dimension's names its plain join reaches (one pair, no condition, a
+    unique parent), else the table's own row name of its key; None when it has none."""
+    table = next((t for t in snapshot.tables if t.id == table_id), None)
+    if table is None:
+        return None
+    for join in snapshot.joins:
+        if join.child_table != table_id or join.parent_conditions or len(join.pairs) != 1:
+            continue
+        [(child, key)] = join.pairs
+        if child != column or join.parent_unique is False:
+            continue
+        parent = next((t for t in snapshot.tables if t.id == join.parent_table), None)
+        if parent is None or parent.role not in ("dictionary", "dimension"):
+            continue
+        if name := parent.names.get(key):
+            return parent.id, key, name
+    keyed = column in table.key_columns or any(
+        j.parent_table == table_id
+        and not j.parent_conditions
+        and j.parent_unique is not False
+        and column in dict(j.pairs).values()
+        for j in snapshot.joins
+    )
+    own = table.names.get(column) if keyed else None
+    return (table.id, column, own) if own else None
+
+
+def _origins(snapshot: KnowledgeSnapshot, sql: str) -> list[tuple[str, str] | None]:
+    """Each output column's (table id, column) where it is read as it is; None else."""
+    try:
+        root = sqlglot.parse_one(sql, read="trino")
+        scope = build_scope(root)
+    except Exception:
+        return []
+    if scope is None or not isinstance(scope.expression, exp.Select):
+        return []
+    known = {f"{t.database}.{t.name}".lower(): t.id for t in snapshot.tables}
+    columns = {t.id: {c.name.lower(): c.name for c in t.columns} for t in snapshot.tables}
+    found: list[tuple[str, str] | None] = []
+    for projection in scope.expression.expressions:
+        inner = projection.this if isinstance(projection, exp.Alias) else projection
+        origin = _origin(scope, inner, known) if isinstance(inner, exp.Column) else None
+        if origin is None:
+            found.append(None)
+            continue
+        table, _, name = origin.rpartition(".")
+        found.append((table, columns.get(table, {}).get(name, name)))
+    return found
+
+
+def named_keys(snapshot: KnowledgeSnapshot, answer: Any, run_sql: Callable[..., Any] | None) -> Any:
+    """`answer` with each grouped key's name beside it (module docstring); as it was when
+    no column is such a key, the names are shown already, or they cannot be read."""
+    if (
+        run_sql is None
+        or answer.status != "answered"
+        or answer.engine == "queryspec"
+        or not answer.sql
+        or not answer.rows
+    ):
+        return answer
+    origins = _origins(snapshot, answer.sql)
+    if len(origins) != len(answer.columns):
+        return answer
+    shown = {o for o in origins if o is not None}
+    columns, types = list(answer.columns), list(answer.column_types)
+    rows = [list(r) for r in answer.rows]
+    said = []
+    # From the last column back, so each name goes beside its own key.
+    for index in reversed(range(len(origins))):
+        origin = origins[index]
+        named = name_of(snapshot, *origin) if origin is not None else None
+        if named is None or (named[0], named[2]) in shown:
+            continue
+        keys = sorted({str(r[index]) for r in rows if index < len(r) and r[index] is not None})
+        if not keys or len(keys) > KEYS_NAMED:
+            continue
+        names = _names(snapshot, *named, keys, run_sql)
+        if names is None:
+            continue
+        table = snapshot.table(named[0])
+        column = next(c for c in table.columns if c.name == named[2])
+        columns.insert(index + 1, column.label or column.name)
+        if types:
+            types.insert(index + 1, "varchar")
+        for r in rows:
+            r.insert(index + 1, names.get(str(r[index])) if index < len(r) else None)
+        said.append(
+            note(
+                "group.named",
+                column=answer.columns[index],
+                name=column.label or column.name,
+                table=table.label or table.name,
+            )
+        )
+    if not said:
+        return answer
+    return answer.model_copy(
+        update={
+            "columns": columns,
+            "column_types": types,
+            "rows": rows,
+            "notes": [*answer.notes, *reversed(said)],
+        }
+    )
+
+
+def _names(
+    snapshot: KnowledgeSnapshot,
+    table_id: str,
+    key: str,
+    name: str,
+    keys: list[str],
+    run_sql: Callable[..., Any],
+) -> dict[str, str] | None:
+    """Each key's name, read from the table of names; None when it cannot be read."""
+    from core.query.row_policy import protect_row_policies
+    from core.query.scan_estimate import upper_bound
+
+    table = snapshot.table(table_id)
+    listed = ", ".join("'" + k.replace("'", "''") + "'" for k in keys)
+    sql = (
+        f'SELECT CAST("{key}" AS VARCHAR) AS "key", CAST("{name}" AS VARCHAR) AS "name" '
+        f'FROM "{table.database}"."{table.name}" WHERE CAST("{key}" AS VARCHAR) IN ({listed})'
+    )
+    try:
+        # Through the approved row rules, as any answer's SQL reads: the runner checks
+        # them again.
+        sql = protect_row_policies(snapshot, sql)
+        # A table of names of unmeasured size is read under the runner's own cap.
+        bound = upper_bound(snapshot, sql)
+        if bound is not None and bound > NAMES_BYTES:
+            return None
+        found = run_sql(table_id, sql)
+    except Exception:
+        return None
+    names: dict[str, str] = {}
+    for row in found.rows:
+        if row and row[0] is not None and row[1] is not None:
+            names.setdefault(str(row[0]), str(row[1]))
+    return names

@@ -523,6 +523,7 @@ SAID_NOTES = frozenset(
         "figure.project_definition",
         "table.alike",
         "group.no_value",
+        "group.named",  # the table of names it read beside the answer's SQL
         "value.document_labels",
         "value.document_names",
         "table.picked_by_value",

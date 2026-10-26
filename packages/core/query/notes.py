@@ -279,6 +279,8 @@ KO = {
         "{table}을(를) 읽었습니다: {column} 값 '{value}'은(는) {others}에는 없고 이 테이블에만 "
         "있습니다."
     ),
+    # A key another path grouped by, its entity's name read beside it (key_names.py).
+    "group.named": "{column} 옆에 {table}의 {name}을(를) 찾아 보였습니다.",
     # A breakdown's group of no value (a NULL or empty key), shown as {shown} (answer.py).
     "group.no_value": "{column}의 값이 없는 행은 '{shown}'(으)로 묶어 보였습니다.",
     # Value labels a document gave a column no code table or comment covers (answer.py).

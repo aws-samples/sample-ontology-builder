@@ -25,14 +25,6 @@ def test_category_answer_counts_the_real_rows(world):
     assert Decimal(str(result.rows[0][-1])) == world.expected[0][-1]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=MissingWinnerName,
-    reason=(
-        "Pagila v4 result-name regression: correct count but no category name; "
-        "remove this mark when fixed"
-    ),
-)
 @pytest.mark.parametrize("world", WORLDS, ids=lambda w: w.name)
 def test_top_category_returns_name_and_count(world):
     result, _ = run(world)

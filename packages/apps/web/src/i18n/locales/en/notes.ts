@@ -236,6 +236,7 @@ export default {
       '{{step}}: written as a day only, so a row on the day of the step before counts as after it.',
   },
   group: {
+    named: '{{name}} from {{table}} is shown beside {{column}}.',
     no_value: "Rows with no {{column}} are grouped as '{{shown}}'.",
   },
   value: {

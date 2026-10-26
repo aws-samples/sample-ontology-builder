@@ -228,6 +228,7 @@ export default {
     same_day: '{{step}}: 日付だけのため、前の段階と同じ日なら後に行ったものとして数えました。',
   },
   group: {
+    named: '{{column}} の横に {{table}} の {{name}} を示しました。',
     no_value: "{{column}} の値がない行は '{{shown}}' としてまとめました。",
   },
   value: {

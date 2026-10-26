@@ -241,6 +241,7 @@ export default {
     same_day: '{{step}}: 날짜만 있어, 앞 단계와 같은 날이면 그 뒤에 한 것으로 셌습니다.',
   },
   group: {
+    named: '{{column}} 옆에 {{table}}의 {{name}}을(를) 찾아 보였습니다.',
     no_value: "{{column}}의 값이 없는 행은 '{{shown}}'(으)로 묶어 보였습니다.",
   },
   value: {
