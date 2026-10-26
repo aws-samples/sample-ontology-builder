@@ -840,6 +840,49 @@ def test_a_month_s_last_week_moves_the_measures_own_ranges_with_the_period():
     assert "2026-09-17" not in sql and "2026-09-24" not in sql
 
 
+def test_a_month_s_last_week_says_its_days_in_the_labels_that_wrote_the_model_s():
+    """Eval V: the model's 9/24~9/30 and 9/17~9/23 stayed in its measures' labels when
+    the period moved to the calendar weeks, so the columns named days they did not read.
+    A label with no range, or with two (a comparison's), is as the model wrote it."""
+    from core.query.spec import Derived, Measure
+
+    asked = "9월 마지막 주 대비 그 전주 매출 증감"
+    labels = ["매출(9/24~9/30)", "직전 주 매출(2026-09-17~2026-09-23)", "매출 증감률"]
+    spec = by_country(
+        period=Period(start=D(2026, 9, 24), end=D(2026, 9, 30)),
+        measures=[
+            Measure(metric="dw.sales.revenue", label=labels[0]),
+            Measure(metric="dw.sales.revenue", label=labels[1], period_shift="previous"),
+            Measure(label=labels[2], derive=Derived(op="change_rate", of=0, other=1)),
+        ],
+    )
+    read, _ = resolved(SNAPSHOT, spec, D(2026, 10, 8), asked)
+    assert [m.label for m in read.measures] == [
+        "매출(9/28~10/4)", "직전 주 매출(9/21~9/27)", "매출 증감률",
+    ]  # fmt: skip
+    # The week before not asked: the shifted measure's label is left as it was.
+    alone, _ = resolved(SNAPSHOT, spec, D(2026, 10, 8), "9월 마지막 주 매출")
+    assert [m.label for m in alone.measures][1] == labels[1]
+    for kept in ("매출 9월 24일~30일 대비 9월 17일~23일", "주간 매출"):
+        one = spec.model_copy(update={"measures": [Measure(metric="dw.sales.revenue", label=kept)]})
+        assert resolved(SNAPSHOT, one, D(2026, 10, 8), asked)[0].measures[0].label == kept
+    # A measure keeping days of its own (the person's "9월 29일부터"): its label too.
+    from core.query.spec import Condition
+
+    own = Condition(table="dw.sales", column="base_dt", op=">=", value="2026-09-29")
+    since = spec.model_copy(
+        update={"measures": [Measure(metric="dw.sales.revenue", label=labels[0], filters=[own])]}
+    )
+    held, _ = resolved(SNAPSHOT, since, D(2026, 10, 8), "9월 마지막 주 9월 29일부터 매출")
+    assert held.measures[0].filters == [own] and held.measures[0].label == labels[0]
+    korean = spec.model_copy(
+        update={"measures": [Measure(metric="dw.sales.revenue", label="매출 9월 24일~30일")]}
+    )
+    assert resolved(SNAPSHOT, korean, D(2026, 10, 8), asked)[0].measures[0].label == (
+        "매출 9/28~10/4"
+    )
+
+
 def test_ranges_that_map_onto_no_week_pair_keep_the_spec_as_written():
     three = _weekly(
         ("2026-09-24", "2026-09-30"), ("2026-09-17", "2026-09-23"), ("2026-09-10", "2026-09-16")

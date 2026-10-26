@@ -17,7 +17,7 @@ not answer it (period.unstated): its days would be the model's.
 
 import re
 from collections.abc import Sequence
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from core.knowledge.days import newest_day
 from core.knowledge.model import KnowledgeSnapshot
@@ -314,11 +314,41 @@ def month_last_week(
     )
     if measures is None:
         return spec, []
+    weeks = {None: (start, end)}
+    if len(said) > 1:
+        weeks["previous"] = (start - timedelta(days=7), start - timedelta(days=1))
+    measures = [_relabelled(m, weeks) for m in measures]
     column = (spec.period or spec.period_relative or Period(start=start, end=end)).column
     period = Period(start=start, end=end, column=column)
     return spec.model_copy(
         update={"period": period, "period_relative": None, "measures": measures}
     ), said
+
+
+# A range of days a measure's label writes ("(9/24~9/30)", "09-17~09-23", "9월 24일~30일").
+_LABEL_DAY = r"(?:\d{4}\s*[-./]\s*)?\d{1,2}\s*[-./]\s*\d{1,2}|\d{1,2}\s*월\s*\d{1,2}\s*일?"
+_LABEL_RANGE = re.compile(
+    rf"(?<![\d/.\-])(?:{_LABEL_DAY})\s*[~\uff5e\u2013-]\s*(?:{_LABEL_DAY}|\d{{1,2}}\s*일)(?![\d/.\-])"
+)
+
+
+def _relabelled(measure: Measure, weeks: dict[str | None, tuple[date, date]]) -> Measure:
+    """The measure with the one range of days its label writes said as the week it reads
+    (`weeks`, by its period_shift): the model's own days, moved to the calendar week, were
+    left in the label, and its column said 9/24~9/30 over 9/28~10/4's figure (eval V).
+    A label writing no range, or several (a comparison's), a measure reading no week of
+    them, or one keeping days of its own (the person's, _ranges_moved), is as it was."""
+    week = weeks.get(measure.period_shift)
+    if week is None or measure.derive is not None or not measure.label:
+        return measure
+    if any(_is_range(c) for c in measure.filters):
+        return measure
+    found = _LABEL_RANGE.findall(measure.label)
+    if len(found) != 1:
+        return measure
+    first, last = week
+    label = _LABEL_RANGE.sub(f"{first.month}/{first.day}~{last.month}/{last.day}", measure.label)
+    return measure.model_copy(update={"label": label})
 
 
 def _day(value: str) -> date | None:
