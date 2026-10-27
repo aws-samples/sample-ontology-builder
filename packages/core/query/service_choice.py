@@ -1266,15 +1266,13 @@ def service_before_definition(
     twin/role gates may reveal a relevant service the model omitted from its choices.
     A mixed-service calculation or an ungrounded/document choice is left alone.
     """
-    from core.query.metric_choice import asks_service
     from core.query.requested_service import requested_service
 
     person = person_words()
-    if requested_service(snapshot, question, chosen) is not None or asks_service(clarification):
+    if requested_service(snapshot, question, chosen) is not None:
         return None
     groups = service_groups(snapshot)
     selected: dict[str, Service] = {}
-    tables: dict[str, set[str]] = {}
     for option in clarification.options:
         refs = [(ref.table, ref.column) for ref in option.refers if ref.table is not None]
         if len(refs) != len(option.refers) or any(table not in groups for table, _ in refs):
@@ -1284,15 +1282,16 @@ def service_before_definition(
             return None
         group = groups[refs[0][0]]
         selected.setdefault(group.name, Service(group.name, group.words, group.tables))
-        for table, column in refs:
-            columns = tables.setdefault(table, set())
-            if column:
-                columns.add(column)
     if len(selected) < 2:
         return None
-    for table_id, columns in tables.items():
+    discovered: dict[str, Service] = {}
+    supported_by: dict[str, set[str]] = {}
+    # A service choice carries no metric definition. Use the selected services'
+    # tables, not only the particular metric columns the model happened to propose.
+    tables = sorted({table for service in selected.values() for table in service.tables})
+    for table_id in tables:
         asking, _ = service_gate(
-            snapshot, question, {table_id}, person=person, columns={table_id: columns}
+            snapshot, question, {table_id}, person=person, columns={table_id: set()}
         )
         if asking is None:
             continue
@@ -1303,5 +1302,12 @@ def service_before_definition(
             names = {groups[table].name for table in refs}
             if len(names) == 1:
                 group = groups[refs[0]]
-                selected.setdefault(group.name, Service(group.name, group.words, group.tables))
+                discovered.setdefault(group.name, Service(group.name, group.words, group.tables))
+                supported_by.setdefault(group.name, set()).add(groups[table_id].name)
+    original = set(selected)
+    for name, service in discovered.items():
+        # One unrelated table must not add its own alternatives to the question.
+        # Require the missing service to be supported by each original service.
+        if supported_by[name] >= original:
+            selected.setdefault(name, service)
     return _ask(clarification.term, list(selected.values()), note_names(snapshot))

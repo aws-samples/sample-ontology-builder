@@ -244,7 +244,7 @@ def _vocabulary(snapshot: KnowledgeSnapshot) -> set[str]:
 
 
 def _qualified(
-    said: str, start: int, words: set[str], scopes: dict[str, set[str]], vocabulary: set[str]
+    said: str, start: int, words: set[str], scopes: Iterable[str], vocabulary: set[str]
 ) -> bool:
     """Whether the word said at `start` follows a word of its own phrase that names none
     of the metrics (`words`) nor a service but is a word the knowledge names fields by:
@@ -273,13 +273,14 @@ def metric_asked(snapshot: KnowledgeSnapshot, question: str) -> Clarification | 
     said = _norm(question)
     defined = {_norm(w) for t in snapshot.terms for w in [t.term, *t.synonyms] if w.strip()}
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
-    from core.query.service_choice import _all_asked, named_scopes, person_words
+    from core.query.requested_service import requested_service
+    from core.query.service_choice import _all_asked
 
     found = []
-    # The services the question or, for a part asked apart, the person named.
-    person = person_words()
-    scopes = named_scopes(snapshot, question if person is None else person)
-    held = set().union(*scopes.values()) if scopes else set()
+    # Match the catalog and post-authoring guard: a part can narrow the original scope.
+    selected = requested_service(snapshot, question)
+    scopes = selected.names if selected is not None else ()
+    held = selected.tables if selected is not None else frozenset()
     vocabulary = _vocabulary(snapshot)
     for collision in snapshot.name_collisions:
         at = _occurrences(collision.word, said)
