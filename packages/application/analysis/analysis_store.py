@@ -159,8 +159,9 @@ class AnalysisRepository(Protocol):
 
     def fail_unreadable(self, project_id: str, run_id: str, error: str) -> bool:
         """A run whose record cannot be read (UnreadableRun) written failed with `error`,
-        from its item's summary alone, its source let go: only while the item is as read.
-        Whether it was written (False: no such run, or one written since)."""
+        from its item's summary alone, its source let go: only while the item is as read
+        and the run still running. Whether it was written (False: no such run, one
+        written since, or one already ended, whose record stays as it ended)."""
 
 
 def profile_key(run: AnalysisRun, database: str, table: str) -> str:
@@ -224,13 +225,26 @@ class SourceBusy(Exception):
 
 class UnreadableRun(ValueError):
     """A run whose whole record cannot be read: its item holds no `body_key` (written by a
-    release before records moved, never read here), or its record is not there. Every
+    release before records moved, never read here), or its record is not there or is no
+    record (a read that failed on the way, a timeout or a throttled call, is not this). Every
     stage fails on it, the failure task too; that task writes it failed from the item's
     summary (AnalysisRepository.fail_unreadable), so the run ends with its cause, not
     "running" until its deadline with none (2026-10-27)."""
 
     def __init__(self, project_id: str, run_id: str, why: str) -> None:
         super().__init__(f"analysis run {run_id} cannot be read: {why}")
+        self.project_id = project_id
+        self.run_id = run_id
+
+
+class RunReadFailed(RuntimeError):
+    """A run's record not read this time: the read failed on the way (a timeout, a
+    throttled call), which says nothing of the record, so it is no UnreadableRun and
+    nothing is written of it. The state machine's failure task asks again on it
+    (infra app-stack, RecordFailure); a stage failing on it fails as on any error."""
+
+    def __init__(self, project_id: str, run_id: str, why: str) -> None:
+        super().__init__(f"analysis run {run_id} not read this time: {why}")
         self.project_id = project_id
         self.run_id = run_id
 
@@ -291,7 +305,7 @@ class InMemoryAnalysisRepository:
     def fail_unreadable(self, project_id: str, run_id: str, error: str) -> bool:
         # Every record here is readable: as a run failed with its error.
         run = self._runs.get((project_id, run_id))
-        if run is None:
+        if run is None or run.status != "running":
             return False
         self.put(
             run.model_copy(
