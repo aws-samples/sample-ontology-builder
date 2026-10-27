@@ -69,6 +69,8 @@ def _held_identities(
         and published[t.id].source_id == t.source_id
         and _same_evidence(published[t.id], t)
     }
+    # What the re-analysis counted and found to repeat: no identity, whatever was held.
+    repeating = {t.id: t.counted_not_unique for t in tables}
     owned: dict[tuple[str, tuple[str, ...]], str] = {}
     stated: list[tuple[str, str, str]] = []  # (concept, table, column) of a reference stated
     for concept in active.concepts:
@@ -76,6 +78,8 @@ def _held_identities(
             if not binding.aligned or binding.table not in unchanged:
                 continue
             if binding.identity:
+                if list(binding.columns) in repeating.get(binding.table, []):
+                    continue
                 owned[(binding.table, tuple(binding.columns))] = concept.name
             elif binding.join is None and len(binding.columns) == 1:
                 stated.append((concept.name, binding.table, binding.columns[0]))
@@ -141,7 +145,10 @@ def _held_unique_sets(
     active version (a hash list's hash, its key the importer's row number), kept among
     its unique sets where the re-analysis did not count it: a table whose key another
     concept claimed is not counted again (concepts.uniqueness_candidates), and without
-    the count the identity _held_identities keeps would be no identity at all."""
+    the count the identity _held_identities keeps would be no identity at all. One the
+    re-analysis counted and found to repeat (counted_not_unique: a hash list now holding
+    a hash twice) is not held: the new count is the evidence, the unchanged columns and
+    row count of _same_evidence say nothing of the values (review f8e882776 No 1)."""
     published = {t.id: t for t in active.tables}
     sets: dict[str, list[list[str]]] = defaultdict(list)
     for concept in active.concepts:
@@ -160,7 +167,9 @@ def _held_unique_sets(
         carried = [
             s
             for s in sets.get(table.id, [])
-            if s not in table.unique_sets and s != table.key_columns
+            if s not in table.unique_sets
+            and s != table.key_columns
+            and s not in table.counted_not_unique
         ]
         if (
             carried

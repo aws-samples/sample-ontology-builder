@@ -342,6 +342,10 @@ class TableKnowledge(Persisted):
     # analysis said identify a concept, when they are not the key (knowledge/concepts.py),
     # and the identifiers its metrics count, counted in the key's read (verify.counted_ids).
     unique_sets: list[list[str]] = []
+    # Column sets the analysis counted, in the same reads, and found to hold not one value a
+    # row (a value repeated or missing): measured, so what an earlier version counted unique
+    # of them is not held over the count (merge._held_unique_sets), nor read as one a row.
+    counted_not_unique: list[list[str]] = Field(default_factory=list, exclude_if=lambda v: not v)
     # A key column -> the column naming each of its values (a country code -> the country's
     # name), measured on the profile: text as varied as the keys (assemble.label_column).
     names: dict[str, str] = {}

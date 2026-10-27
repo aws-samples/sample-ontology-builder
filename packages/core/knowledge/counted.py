@@ -52,7 +52,9 @@ def one_per_row(table: TableKnowledge) -> frozenset[str]:
         return frozenset()
     key = table.key_columns if table.key_verified else []
     single = [u[0] for u in table.unique_sets if len(u) == 1]
-    return frozenset([*(key if len(key) == 1 else []), *single])
+    # A column the newest analysis counted repeating is none, whatever was held of it.
+    repeating = {u[0] for u in table.counted_not_unique if len(u) == 1}
+    return frozenset([*(key if len(key) == 1 else []), *single]) - repeating
 
 
 def counts_rows(table: TableKnowledge, metric: MetricKnowledge) -> bool:

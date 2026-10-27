@@ -11630,6 +11630,8 @@ export interface components {
              * @default []
              */
             unique_sets: string[][];
+            /** Counted Not Unique */
+            counted_not_unique?: string[][];
             /**
              * Names
              * @default {}

@@ -156,6 +156,14 @@ def _verify(
     )
 
 
+def _counted_not_unique(table: TableKnowledge, sets: list[list[str]]) -> TableKnowledge:
+    """`table` with `sets`, counted not to hold one value a row, among its counted_not_unique."""
+    more = [s for s in sets if s not in table.counted_not_unique]
+    if not more:
+        return table
+    return table.model_copy(update={"counted_not_unique": [*table.counted_not_unique, *more]})
+
+
 def _turned_away(
     table: TableKnowledge, part: str, error: QueryFailed | None
 ) -> dict[str, dict[str, str]]:
@@ -177,7 +185,9 @@ def row_key(table: TableKnowledge) -> list[str]:
 MAX_KEY_TRIES = 5
 
 
-def _unique(table: TableKnowledge, key: list[str], query: Callable[[str], QueryResult]) -> bool:
+def _unique(
+    table: TableKnowledge, key: list[str], query: Callable[[str], QueryResult]
+) -> bool | None:
     return _unique_with(table, key, [], query)[0]
 
 
@@ -186,9 +196,10 @@ def _unique_with(
     key: list[str],
     also: Sequence[str],
     query: Callable[[str], QueryResult],
-) -> tuple[bool, list[str]]:
-    """Whether `key` is unique within the newest partition, and which of the single
-    columns `also` are too, counted in the same read."""
+) -> tuple[bool | None, list[str], list[str]]:
+    """Whether `key` is unique within the newest partition (None: no verdict, no row to
+    count or the query refused as written), and which of the single columns `also` are,
+    and which are counted not to be (a value repeated or missing), in the same read."""
     from core.knowledge.ontop_rows import _key_value
 
     where = all_of(newest_partition(table))
@@ -213,8 +224,12 @@ def _unique_with(
     except QueryFailed as error:
         if error.transient:
             raise  # not counted: no verdict
-        return False, []
-    return rows == distinct > 0, [c for c, n in zip(also, others, strict=True) if rows == n > 0]
+        return None, [], []
+    if rows == 0:
+        return None, [], []
+    counted = list(zip(also, others, strict=True))
+    unique = [c for c, n in counted if n == rows]
+    return rows == distinct, unique, [c for c, n in counted if n < rows]
 
 
 # Columns besides the key a key's read counts the distinct values of, at most.
@@ -276,23 +291,33 @@ def _verify_key(
     extra = [c.name for c in table.columns if c.role == "identifier" and c.name not in key]
     away = None
     unique: list[list[str]] = []
+    repeating: list[list[str]] = []
     for at, candidate in enumerate([key, *([*key, c] for c in extra[: MAX_KEY_TRIES - 1])]):
         try:
-            found, ids = _unique_with(table, candidate, list(also) if at == 0 else [], query)
+            found, ids, not_ids = _unique_with(
+                table, candidate, list(also) if at == 0 else [], query
+            )
         except QueryFailed as error:
             away = error
             continue
         if at == 0:
             unique = [[c] for c in ids]
+            repeating = [[c] for c in not_ids]
         if found:
             return table.model_copy(
-                update={"key_columns": candidate, "key_verified": True, "unique_sets": unique}
+                update={
+                    "key_columns": candidate,
+                    "key_verified": True,
+                    "unique_sets": unique,
+                    "counted_not_unique": repeating,
+                }
             )
     return table.model_copy(
         update={
             "key_columns": key,
             "key_verified": False,
             "unique_sets": unique,
+            "counted_not_unique": repeating,
             **_turned_away(table, "key", away),
         }
     )
@@ -416,9 +441,10 @@ def _business_key(
         key=lambda n: (n != "id", n),
     )[:MAX_KEY_CANDIDATES]
     try:
-        own, singles = _unique_with(table, [ROW_ID], candidates, query)
+        own, singles, not_singles = _unique_with(table, [ROW_ID], candidates, query)
     except QueryFailed as error:
         return table.model_copy(update=_turned_away(table, "key", error))
+    table = _counted_not_unique(table, [[c] for c in not_singles])
     sets = [[c] for c in singles] + [
         list(u) for u in table.unique_sets if len(u) > 1 and not set(u) & SYSTEM
     ]
@@ -650,7 +676,7 @@ def verify_identities(
     tables = {t.id: t for t in snapshot.tables}
     candidates = uniqueness_candidates(snapshot)
 
-    def unique(candidate: tuple[str, list[str]]) -> bool | QueryFailed:
+    def unique(candidate: tuple[str, list[str]]) -> bool | QueryFailed | None:
         table = tables[candidate[0]]
         try:
             return _unique(table, [*table.temporal_partition_keys, *candidate[1]], query)
@@ -660,17 +686,22 @@ def verify_identities(
     with ThreadPoolExecutor(max_workers=6) as pool:
         found = list(pool.map(unique, candidates))
     unique_sets: dict[str, list[list[str]]] = {}
+    # A claim counted and found to repeat (or miss) a value: measured, it is no identity,
+    # and what the version before counted of it is not held over it (merge).
+    repeating: dict[str, list[list[str]]] = {}
     away: dict[str, QueryFailed] = {}
     for (table_id, columns), is_unique in zip(candidates, found, strict=True):
         if isinstance(is_unique, QueryFailed):
             away[table_id] = is_unique
         elif is_unique:
             unique_sets.setdefault(table_id, []).append(columns)
+        elif is_unique is False:
+            repeating.setdefault(table_id, []).append(columns)
     return snapshot.model_copy(
         update={
             "tables": [
                 _without_parent_keys(
-                    t.model_copy(
+                    _counted_not_unique(t, repeating.get(t.id, [])).model_copy(
                         update={
                             # The columns the key's read counted unique (counted_ids) stay.
                             "unique_sets": [
