@@ -733,13 +733,20 @@ def test_sql_a_later_path_writes_reads_one_row_past_those_shown_and_is_cut_to_th
     source_queries.sql.clear()
     answered = ask(client, project_id, as_user("alice")).json()
 
-    assert source_queries.sql[-1].endswith(f"ORDER BY 1\nLIMIT {ROWS_SHOWN + 1}")
+    # The rows past those shown counted after: the same SQL without its cap or order.
+    assert source_queries.sql[-2].endswith(f"ORDER BY 1\nLIMIT {ROWS_SHOWN + 1}")
+    assert source_queries.sql[-1] == (
+        f'SELECT COUNT(*) AS row_count FROM (SELECT guid AS "유저" FROM {table}) AS counted_rows'
+    )
     assert answered["answer"]["engine"] == "direct"
     # The SQL shown is the SQL that ran: copied and run again, it reads the same rows.
     assert answered["answer"]["sql"].endswith(f"LIMIT {ROWS_SHOWN + 1}")
     assert at_most(answered["answer"]["sql"], ROWS_SHOWN + 1) == answered["answer"]["sql"]
     assert len(answered["answer"]["rows"]) == ROWS_SHOWN
-    assert "answer.truncated" in [n["code"] for n in answered["answer"]["notes"]]
+    # The count read back is not a number past those shown: said as more than shown.
+    codes = [n["code"] for n in answered["answer"]["notes"]]
+    assert "answer.truncated" in codes and "answer.rows_uncounted" in codes
+    assert "total_rows" not in answered["answer"]
 
 
 def test_a_question_no_longer_running_is_not_answered_again(

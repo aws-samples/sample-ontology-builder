@@ -12709,6 +12709,17 @@
       "title": "Rows",
       "default": []
      },
+     "total_rows": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Total Rows"
+     },
      "notes": {
       "items": {
        "$ref": "#/components/schemas/Note"

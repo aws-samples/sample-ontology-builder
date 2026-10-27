@@ -28,7 +28,7 @@ def at_most(sql: str, rows: int) -> str:
         # Appended, the SQL otherwise exactly as written. On a line of its own: a trailing
         # comment does not swallow it.
         capped = sql.rstrip().rstrip(";").rstrip() + f"\nLIMIT {rows}"
-        if _limit(capped) == rows:
+        if limit_of(capped) == rows:
             return capped
     elif limit is not None:
         count = _count(limit)
@@ -48,7 +48,7 @@ def _count(limit: exp.Expression) -> int | None:
     return int(count.this) if isinstance(count, exp.Literal) and count.is_int else None
 
 
-def _limit(sql: str) -> int | None:
+def limit_of(sql: str) -> int | None:
     """The top-level limit of `sql` when it is one query, else None."""
     try:
         statements = [s for s in sqlglot.parse(sql, dialect="trino") if s is not None]
@@ -72,3 +72,41 @@ def _says_limit(sql: str) -> bool:
         elif depth == 0 and token.token_type in {TokenType.LIMIT, TokenType.FETCH}:
             return True
     return False
+
+
+def counting(sql: str, cap: int) -> str | None:
+    """The query counting every row `sql` returns past its screen cap: `sql` read to its
+    first `cap` rows (at_most) shows them, this one says how many there are. Its own
+    limit stays when larger than the cap (it returns no more than that); a top level
+    cut at the cap is taken off, its ORDER BY with it (a count reads no order). None:
+    not one query, a limit not a number or within the cap (no rows beyond it), an
+    OFFSET (the rows shown are not its first)."""
+    try:
+        statements = [s for s in sqlglot.parse(sql, dialect="trino") if s is not None]
+    except SqlglotError:
+        return None
+    if len(statements) != 1 or not isinstance(statements[0], exp.Query):
+        return None
+    query = statements[0].copy()
+    if query.args.get("offset") is not None:
+        return None
+    limit = query.args.get("limit")
+    if limit is None and _says_limit(sql):
+        return None
+    if limit is not None:
+        count = _count(limit)
+        if count is None or count < cap:
+            return None
+        if count == cap:
+            query.set("limit", None)
+            query.set("order", None)
+    # The query's WITH goes on the count: a subquery holding its own is not read by
+    # every engine alike.
+    ctes = query.args.get("with_")
+    query.set("with_", None)
+    counted = exp.select(exp.alias_(exp.Count(this=exp.Star()), "row_count")).from_(
+        query.subquery("counted_rows")
+    )
+    if ctes is not None:
+        counted.set("with_", ctes)
+    return counted.sql(dialect="trino")

@@ -372,5 +372,8 @@ export default {
       '条件の値の形式が列に保存された値と異なるため、一致する行がなかった可能性があります: {{columns}}。0件がデータの答えかどうかは、表記を合わせて確認する必要があります。',
     truncated_newest:
       '結果が{{limit}}行で切れたため、最新の{{limit}}行だけを表示しました。それより前は期間を指定して聞いてください。',
+    rows_counted: '条件に合う行は全部で{{total}}行で、そのうち{{limit}}行だけを表示しました。',
+    rows_uncounted:
+      '全体の行数は数えられませんでした。{{limit}}行より多く、{{limit}}行は全体の数ではありません。',
   },
 } satisfies Messages<typeof ko>;

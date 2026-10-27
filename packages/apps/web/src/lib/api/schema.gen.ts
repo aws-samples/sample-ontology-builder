@@ -3603,6 +3603,8 @@ export interface components {
              * @default []
              */
             rows: (string | null)[][];
+            /** Total Rows */
+            total_rows?: number | null;
             /**
              * Notes
              * @default []

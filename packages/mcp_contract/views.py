@@ -10,6 +10,19 @@ MAX_ROWS = 200
 MAX_CELL = 2000
 
 
+def row_count_said(shown: int, total: object) -> str:
+    """What a data result cut at its `shown` rows says of how many there are."""
+    if isinstance(total, int) and total > shown:
+        return (
+            f"The result has {total:,} rows in all; only the first {shown:,} are shown. "
+            f"Say {total:,} as the count, never {shown:,}."
+        )
+    return (
+        f"The result has more than {shown:,} rows; the total was not counted. Never say "
+        f"{shown:,} as the count: say more than {shown:,} (Korean: {shown:,}건 이상)."
+    )
+
+
 def metric_view(metric: dict[str, Any], table_label: str = "") -> dict[str, Any]:
     """A metric as listed. Its labels are what a reader is told; its ids are for calls."""
     column = metric.get("target_column") or "*"
@@ -113,6 +126,12 @@ def answer_view(
     ) or bool(answer.get("truncated"))
     original = answer.get("rows") or []
     columns = answer.get("columns") or []
+    # Rows cut at those shown: how many there are, counted (core Answer.total_rows), else
+    # unknown and more than shown. Said in so many words beside them: their number shown
+    # is never the count (2026-10-28: "1,000건입니다" of 14,181).
+    counted = answer.get("total_rows") if data_cut else None
+    if data_cut:
+        found["row_count"] = row_count_said(len(original), counted)
     # A share's column shown as a percentage, as the screen shows it (core readings): the
     # words written from this view say 39.49%, never 0.3949; the data keeps the value.
     readings = answer.get("column_readings") or []
@@ -151,7 +170,7 @@ def answer_view(
         rows=rows,
         row_offset=offset,
         rows_available=len(original),
-        total_rows=None if data_cut else len(original),
+        total_rows=counted if data_cut else len(original),
         next_offset=next_offset,
         truncated=data_cut or clipped or offset > 0 or next_offset is not None,
         data_truncated=data_cut,
