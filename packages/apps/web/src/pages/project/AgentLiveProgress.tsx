@@ -1,9 +1,7 @@
-import { Check, ChevronDown } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Check } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { LoaderMark } from '../../components/LoaderMark';
-import { locale } from '../../i18n';
 import {
   durationSeconds,
   stepMs,
@@ -12,8 +10,8 @@ import {
   type ProgressStep,
 } from '../../lib/agentProgress';
 
-// Which words a step's sentence is filled with, in the order the server tries them
-// (application/questions/agent_steps.py TEMPLATES); none: the plain sentence.
+// Which words name a step's target, in the order the server tries them
+// (application/questions/agent_steps.py TEMPLATES); none: the step has no target.
 const FILLED: Record<string, readonly string[]> = {
   understanding: [],
   checking_definition: ['metric', 'table'],
@@ -27,15 +25,21 @@ const FILLED: Record<string, readonly string[]> = {
   coverage_repair: [],
 };
 
-/**
- * A step in the reader's language: the server's own sentence when the turn was answered in
- * it, else the same template filled with the same words; an unknown step, as sent.
- */
-function said(t: TFunction<'agent'>, step: ProgressStep, language: string): string {
+/** Done chips the row keeps before folding the earlier ones: with the current one, four. */
+export const KEPT_DONE = 3;
+
+/** A step's short name in the reader's language, and the word it is about (if any). */
+function named(t: TFunction<'agent'>, step: ProgressStep): { name: string; target?: string } {
   const slots = FILLED[step.step];
-  if (language === locale() || !slots) return step.text;
-  const slot = slots.find((name) => name in step.words) ?? 'plain';
-  return t(`steps.${step.step}.${slot}` as 'steps.understanding.plain', step.words);
+  if (!slots) return { name: step.text };
+  const slot = slots.find((s) => s in step.words);
+  const name = t(`steps.${step.step}.${slot ?? 'plain'}` as 'steps.understanding.plain');
+  if (!slot) return { name };
+  const target =
+    slot === 'total'
+      ? `${step.words.done ?? 0}/${step.words.total}`
+      : `'${String(step.words[slot])}'`;
+  return { name, target };
 }
 
 function useNow(running: boolean) {
@@ -49,8 +53,10 @@ function useNow(running: boolean) {
 }
 
 /**
- * One sentence for what the turn is doing now, replaced as it moves on, with the time the
- * turn has taken; the steps so far, and how long each took, folded beneath it.
+ * The steps a running turn has taken, as one row of chips: each finished step a short
+ * checked name (its time in the tooltip), the current one at the right end, shimmering,
+ * with what it is about and its seconds ticking. Earlier chips fold into "···" when there
+ * are many or the row runs out of width; the row never wraps or scrolls.
  */
 export function AgentLiveProgress({
   progress,
@@ -61,54 +67,97 @@ export function AgentLiveProgress({
 }) {
   const { t } = useTranslation('agent');
   const now = useNow(!progress.finished);
-  const waited = progress.turn_elapsed_ms + (progress.finished ? 0 : Math.max(0, now - receivedAt));
   const history = progress.history.length ? progress.history : [progress];
+  const current = history.at(-1)!;
+  const done = history.slice(0, -1);
+  // How many done chips fit: lowered while the row overflows, reset when it widens.
+  const [fit, setFit] = useState(KEPT_DONE);
+  const [open, setOpen] = useState(false);
+  const row = useRef<HTMLOListElement>(null);
+  const aim = useRef<HTMLSpanElement>(null);
+  const shown = done.slice(Math.max(0, done.length - fit));
+  const folded = done.slice(0, done.length - shown.length);
+  const { name, target } = named(t, current);
+  useLayoutEffect(() => {
+    // Earlier chips fold before the current step's target is cut short.
+    const el = row.current;
+    const cut = aim.current && aim.current.scrollWidth > aim.current.clientWidth;
+    if (el && fit > 0 && (cut || el.scrollWidth > el.clientWidth)) setFit(fit - 1);
+  }, [fit, history.length, name, target]);
+  useEffect(() => {
+    const el = row.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth > width) setFit(KEPT_DONE);
+      width = el.clientWidth;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const seconds = (step: ProgressStep) =>
+    t('seconds', { count: durationSeconds(stepMs(step, receivedAt, now)) });
+  const working = !current.finished_at;
   return (
-    <div className="question-progress agent-live-progress">
-      <p className="question-progress-line">
-        <LoaderMark />
-        {/* Read out when the step changes; the ticking seconds are not. */}
-        <span className="agent-live-step" role="status" aria-live="polite">
-          <span key={progress.sequence} className="agent-live-step-text">
-            {said(t, progress, progress.language)}
+    <div className="agent-live-progress">
+      {/* Read out when the step changes; the ticking seconds are not. */}
+      <span className="visually-hidden" role="status" aria-live="polite">
+        {target ? `${name} ${target}` : name}
+      </span>
+      <ol ref={row} className="agent-chips" aria-label={t('title')}>
+        {folded.length > 0 && (
+          <li className="agent-step">
+            <button
+              type="button"
+              className="agent-chip agent-chip-fold"
+              aria-expanded={open}
+              aria-label={t('moreSteps', { count: folded.length })}
+              title={folded.map((s) => `${named(t, s).name} · ${seconds(s)}`).join('\n')}
+              onClick={() => setOpen(!open)}
+              onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}
+            >
+              ···
+            </button>
+          </li>
+        )}
+        {shown.map((s) => (
+          <li key={s.sequence} className="agent-step">
+            <span className="agent-chip" data-state="done" title={seconds(s)}>
+              <Check size={12} aria-hidden="true" />
+              <span className="agent-chip-name">{named(t, s).name}</span>
+            </span>
+          </li>
+        ))}
+        <li key={current.sequence} className="agent-step" data-current aria-current="step">
+          <span className="agent-chip" data-state={working ? 'now' : 'done'}>
+            {working ? (
+              <span className="agent-chip-dot" aria-hidden="true" />
+            ) : (
+              <Check size={12} aria-hidden="true" />
+            )}
+            <span className="agent-chip-name">
+              {working ? t('stepNow', { label: name }) : name}
+            </span>
+            {target && (
+              <span ref={aim} className="agent-chip-target">
+                {target}
+              </span>
+            )}
+            <small className="agent-chip-seconds">{seconds(current)}</small>
           </span>
-        </span>
-        <span className="question-progress-seconds" aria-hidden="true">
-          {t('seconds', { count: Math.round(waited / 1000) })}
-        </span>
-      </p>
-      <details className="agent-turn-history agent-live-steps">
-        <summary>
-          <span>{t('showSteps')}</span>
-          <ChevronDown size={14} className="agent-turn-chevron" aria-hidden="true" />
-        </summary>
-        <ol className="question-progress-steps" aria-label={t('title')}>
-          {history.map((step) => {
-            const current = step.sequence === progress.sequence && !step.finished_at;
-            return (
-              <li
-                key={step.sequence}
-                className="question-progress-step"
-                data-state={current ? 'now' : 'done'}
-              >
-                <div className="question-step-body">
-                  <span className="question-step-mark" aria-hidden="true">
-                    {!current && <Check size={12} />}
-                  </span>
-                  <div className="question-step-title">
-                    <span>{said(t, step, progress.language)}</span>
-                    <small>
-                      {t('seconds', {
-                        count: durationSeconds(stepMs(step, receivedAt, now)),
-                      })}
-                    </small>
-                  </div>
-                </div>
-              </li>
-            );
-          })}
+        </li>
+      </ol>
+      {open && folded.length > 0 && (
+        <ol className="agent-chip-folded">
+          {folded.map((s) => (
+            <li key={s.sequence}>
+              <Check size={12} aria-hidden="true" />
+              <span>{named(t, s).name}</span>
+              <small>{seconds(s)}</small>
+            </li>
+          ))}
         </ol>
-      </details>
+      )}
     </div>
   );
 }

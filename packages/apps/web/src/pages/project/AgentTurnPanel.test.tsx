@@ -96,7 +96,15 @@ const reading: ProgressStep = {
   elapsed_ms: 2300,
 };
 
-test('a told step is one sentence in place of the rail, replaced as the turn moves on', () => {
+const done = (sequence: number, step: string, words = {}): ProgressStep => ({
+  ...earlier,
+  sequence,
+  step,
+  text: step,
+  words,
+});
+
+test('a told turn is one row of chips: checked names, the current step last with its seconds', () => {
   const { container, rerender } = render(
     <AgentTurnPanel
       turn={{
@@ -108,46 +116,69 @@ test('a told step is one sentence in place of the rail, replaced as the turn mov
       live={told(2, '데이터를 조회하고 있습니다', [earlier, reading])}
     />,
   );
-  const line = screen.getByRole('status');
-  expect(line).toHaveAttribute('aria-live', 'polite');
-  expect(line).toHaveTextContent('데이터를 조회하고 있습니다');
-  expect(screen.getByText('7초')).toBeVisible();
-  // The rail and the generic heading are folded into the one line.
+  expect(screen.getByRole('status')).toHaveTextContent('데이터 조회');
+  // The rail, the generic heading and the server's sentence give way to the chips.
   expect(screen.queryByText('답변을 준비하고 있습니다')).not.toBeInTheDocument();
-  expect(container.querySelectorAll('.question-progress-line')).toHaveLength(1);
-  const steps = container.querySelector('details.agent-live-steps')!;
-  expect(steps).not.toHaveAttribute('open');
-  expect(within(steps as HTMLElement).getByText('과정 보기')).toBeInTheDocument();
-  expect(within(steps as HTMLElement).getByText('1.4초')).toBeInTheDocument();
-  const composing = {
+  expect(screen.queryByText('데이터를 조회하고 있습니다')).not.toBeInTheDocument();
+  const chips = container.querySelectorAll('.agent-chips > .agent-step');
+  expect(chips).toHaveLength(2);
+  expect(chips[0]).toHaveTextContent('질문 이해');
+  expect(within(chips[0] as HTMLElement).getByTitle('1.4초')).toBeInTheDocument();
+  expect(chips[1]).toHaveAttribute('aria-current', 'step');
+  expect(chips[1]).toHaveTextContent('데이터 조회 중…');
+  expect(chips[1]).toHaveTextContent('2.3초');
+  const metric = {
     ...reading,
     sequence: 3,
-    step: 'composing',
-    text: '답변을 작성하고 있습니다',
+    step: 'checking_definition',
+    words: { metric: '총 통화 수' },
   };
   rerender(
     <AgentTurnPanel
       turn={turn}
       connection="live"
       onResume={vi.fn()}
-      live={told(
-        3,
-        '답변을 작성하고 있습니다',
-        [earlier, { ...reading, finished_at: 'x' }, composing],
-        {
-          step: 'composing',
-        },
-      )}
+      live={told(3, '…', [earlier, { ...reading, finished_at: 'x' }, metric], metric)}
     />,
   );
-  expect(screen.getByRole('status')).toHaveTextContent('답변을 작성하고 있습니다');
-  expect(
-    screen.queryByText('데이터를 조회하고 있습니다', { selector: '.agent-live-step-text' }),
-  ).toBeNull();
-  expect(container.querySelectorAll('.agent-live-steps .question-progress-step')).toHaveLength(3);
+  const now = container.querySelector('.agent-step[data-current]')!;
+  expect(now).toHaveTextContent("지표 확인 중…'총 통화 수'");
+  // Only the current step carries its target; a finished one is its short name.
+  expect(container.querySelectorAll('.agent-chips > .agent-step')[1]).toHaveTextContent(
+    /^데이터 조회$/,
+  );
 });
 
-test('the told line is gone once the turn finishes, and says itself in the reader language', async () => {
+test('more than four steps fold the earlier ones into a chip that lists them', () => {
+  const steps = [
+    earlier,
+    done(2, 'checking_definition', { metric: '총 통화 수' }),
+    done(3, 'reading_data'),
+    done(4, 'reviewing_results'),
+    done(5, 'reading_data'),
+    { ...reading, sequence: 6, step: 'composing' },
+  ];
+  const { container } = render(
+    <AgentTurnPanel
+      turn={turn}
+      connection="live"
+      onResume={vi.fn()}
+      live={told(6, '…', steps, { step: 'composing' })}
+    />,
+  );
+  const chips = container.querySelectorAll('.agent-chips > .agent-step');
+  // The fold, three finished steps, the current one.
+  expect(chips).toHaveLength(5);
+  const fold = screen.getByRole('button', { name: '앞선 2단계' });
+  expect(fold).toHaveAttribute('aria-expanded', 'false');
+  expect(chips[4]).toHaveTextContent('답변 작성 중…');
+  act(() => fold.click());
+  const listed = container.querySelector('.agent-chip-folded')!;
+  expect(listed).toHaveTextContent('질문 이해');
+  expect(listed).toHaveTextContent('지표 확인');
+});
+
+test('the chips are gone once the turn finishes, and name themselves in the reader language', async () => {
   const { rerender } = render(
     <AgentTurnPanel
       turn={turn}
@@ -158,17 +189,18 @@ test('the told line is gone once the turn finishes, and says itself in the reade
   expect(screen.queryByRole('status')).not.toBeInTheDocument();
   try {
     await act(() => i18n.changeLanguage('en'));
+    const parts = { ...reading, words: { done: 1, total: 2 } };
     rerender(
       <AgentTurnPanel
         turn={turn}
         onResume={vi.fn()}
-        live={told(2, '데이터를 조회하고 있습니다 (2개 중 1개 완료)', [earlier, reading], {
+        live={told(2, '데이터를 조회하고 있습니다 (2개 중 1개 완료)', [earlier, parts], {
           words: { done: 1, total: 2 },
         })}
       />,
     );
-    expect(screen.getByRole('status')).toHaveTextContent('Reading data (1 of 2 parts done)');
-    expect(screen.getByText('Show steps')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Read data 1/2');
+    expect(screen.getByText('Understand')).toBeInTheDocument();
   } finally {
     await act(() => i18n.changeLanguage('ko'));
   }
