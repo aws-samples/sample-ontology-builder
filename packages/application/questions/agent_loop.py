@@ -24,8 +24,11 @@ from application.questions.agent_context import (
 from application.questions.agent_models import AgentTurn, Phase, ToolCall
 from application.questions.agent_service import AgentService, renew_due
 from application.questions.agent_steps import (
+    answered_parts,
     close,
     first_result_ms,
+    narrate_agent,
+    narrate_data,
     note_ready,
     step_to,
     thinking,
@@ -507,6 +510,24 @@ class AgentLoop:
         await self.checkpoint(turn)
         return True
 
+    async def _narrate(self, turn: AgentTurn, result: dict[str, Any]) -> None:
+        """Say what a data result decided (agent_steps.narrate_data): the metrics its
+        stored calculation measured are read from its question, no model asked."""
+        if not isinstance(result, dict):
+            return
+        measured: dict[str, list[str]] = {}
+        for part_id in answered_parts(result):
+            try:
+                question = await asyncio.to_thread(
+                    self.service.questions.get, turn.project_id, part_id
+                )
+            except Exception:  # narration never fails a turn
+                question = None
+            spec = question.answer.spec if question and question.answer else None
+            if spec is not None:
+                measured[part_id] = [m.metric for m in spec.measures if m.metric]
+        narrate_data(turn, result, measured)
+
     async def checkpoint(self, turn: AgentTurn) -> None:
         await asyncio.to_thread(self.service.save, turn)
         if self.changed:
@@ -721,6 +742,7 @@ class AgentLoop:
                         turn.advance("query", call.id)
                         executed = await self.tools.execute(turn, call)
                         note_ready(turn, call.id, executed)
+                        await self._narrate(turn, executed)
                         call.result = model_result(executed, turn.limits.result_bytes)
                         call.finished_at = datetime.now(UTC)
                         call.elapsed_ms = int(
@@ -833,6 +855,8 @@ class AgentLoop:
                     if turn.progress and turn.progress[-1].phase == "compose":
                         turn.progress.pop()  # a preface to a tool was not a final response
                     unsay_compose(turn)
+                    # The preface the person saw streaming stays, as a narration line.
+                    narrate_agent(turn, content)
                 turn.messages.append({"role": "assistant", "content": content})
                 for block in content:
                     if "toolUse" not in block:
@@ -1187,6 +1211,7 @@ class AgentLoop:
                 if call.name in DATA_TOOLS:
                     # Before its card replaces it: a split's answered parts settled too.
                     note_ready(turn, call.id, result)
+                    await self._narrate(turn, result)
                 asked = person_asked(result)
                 if asked is not None:
                     # The engine's choice card is the person's to answer, as the engine

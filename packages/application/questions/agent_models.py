@@ -76,6 +76,20 @@ class ReadyPart(BaseModel):
     ready_at: datetime
 
 
+class NarrationLine(BaseModel):
+    """A sentence the person is told and kept as the turn works (agent_steps.narrate):
+    the agent's own words before a tool call (source agent, its `text`), or a fact the
+    host decided of a data result (source host, a fixed template filled with `words`)."""
+
+    sequence: int
+    source: Literal["agent", "host"]
+    kind: str = ""
+    call_id: str = ""
+    text: str = ""
+    words: dict[str, str | int] = {}
+    at: datetime
+
+
 class ChoiceInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     label: str = Field(
@@ -238,6 +252,8 @@ class AgentTurn(BaseModel):
     steps: list[TurnStep] = Field(default_factory=list, exclude_if=lambda v: not v)
     # The data results shown before the final answer, in the order they settled.
     ready: list[ReadyPart] = Field(default_factory=list, exclude_if=lambda v: not v)
+    # The sentences the person is told as the turn works, accumulated (agent_steps).
+    narration: list[NarrationLine] = Field(default_factory=list, exclude_if=lambda v: not v)
     # When the person had a first useful result: the first ready part, else the answer.
     first_result_at: datetime | None = Field(default=None, exclude_if=lambda v: v is None)
     error: str = ""

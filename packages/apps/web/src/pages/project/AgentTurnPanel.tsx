@@ -158,8 +158,19 @@ export function AgentTurnPanel({
   // A stream that tells its steps replaces the rail and the generic line while the turn
   // runs; one that does not (an earlier answerer, a polled turn) keeps them.
   const told = live?.progress;
+  // What the turn has said so far, kept line by line above the one live sentence.
+  const narration = active ? (live?.narration ?? []) : [];
   return (
     <div className="agent-turn" data-active={active || undefined}>
+      {narration.length > 0 && (
+        <ol className="agent-narration" aria-live="polite">
+          {narration.map((line) => (
+            <li key={line.sequence} className="agent-narration-line" data-source={line.source}>
+              {line.text}
+            </li>
+          ))}
+        </ol>
+      )}
       {active && told ? (
         !told.finished && <AgentLiveProgress progress={told} receivedAt={live.receivedAt} />
       ) : active && !turn.draft ? (

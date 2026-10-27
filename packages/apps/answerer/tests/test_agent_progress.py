@@ -13,7 +13,7 @@ from packages.apps.answerer.tests.test_answerer import CLARIFY, COUNTED
 
 # What the stream sent before these events: an old client's whole contract.
 OLD = {"accepted", "agent_turn", "stage", "answer", "done", "working", "error"}
-NEW = {"progress", "result_ready"}
+NEW = {"progress", "result_ready", "narration"}
 
 
 @pytest.fixture
@@ -87,6 +87,45 @@ def test_progress_is_one_current_step_with_history_and_a_settled_result_precedes
     again = run(app, routing, connected, turn.id)
     assert [e["part_id"] for e in again if e["type"] == "result_ready"] == turn.question_ids
     assert [e for e in again if e["type"] == "progress"][-1]["history"] == last["history"]
+
+
+def test_narration_accumulates_the_agents_preface_and_the_data_facts(
+    app, client, as_user, connected, model, enabled, scoped
+):
+    """The agent's sentence before a tool call and what its data result decided arrive as
+    `narration` lines, each once, numbered in order, before the answer; a reconnect replays
+    the same lines."""
+    (sales,) = scoped(connected, [SALES])
+    model.spec = COUNTED
+    preface = "'건수'를 결제 기록으로 보겠습니다."
+    routing = Model(
+        tool("list_metrics", {}),
+        ModelReply(
+            [
+                {"text": preface},
+                {
+                    "toolUse": {
+                        "toolUseId": "call-2",
+                        "name": "ask",
+                        "input": {"question": "결제 건수"},
+                    }
+                },
+            ]
+        ),
+        ModelReply([{"text": "결제 건수를 조회했습니다."}]),
+    )
+    receipt = create(client, as_user, connected)
+    events = run(app, routing, connected, receipt["turn"]["id"])
+    said = [e for e in events if e["type"] == "narration"]
+    assert said and kinds(events).index("narration") < kinds(events).index("answer")
+    assert [e["sequence"] for e in said] == list(range(1, len(said) + 1))
+    assert (said[0]["source"], said[0]["text"], said[0]["final"]) == ("agent", preface, True)
+    host = {e["kind"]: e for e in said if e["source"] == "host"}
+    assert host["metric"]["words"]["metric"] == "건수" and "'건수'" in host["metric"]["text"]
+    assert {"rows", "no_rows"} & set(host)
+    assert sales not in json.dumps(said, ensure_ascii=False)
+    again = run(app, routing, connected, receipt["turn"]["id"])
+    assert [e for e in again if e["type"] == "narration"] == said
 
 
 def test_old_events_are_unchanged_by_the_new_ones(app, client, as_user, connected, model, enabled):

@@ -6,6 +6,11 @@ fixed template in the turn's language, filled only with labels the person can al
 elsewhere on the screen (a metric's or table's label from the catalog, a document's name)
 and counts. An id never fills one: a label that is only an id is dropped.
 
+Narration lines accumulate beside the steps (`narrate_agent`, `narrate_data`): the agent's
+own sentence before a tool call (the text its response already carried, checked as an
+answer's words are for internal names), and the facts a data result already decided (its
+metric and table, the period it read, a default filter, its rows), said by templates.
+
 A data question's result is shown before the final answer once nothing left in the turn
 can change it (`settled`); the stream reads its rows through the public question filter
 (docs/AGENT-PROGRESS-EVENTS.md).
@@ -17,13 +22,14 @@ from typing import Any
 
 from application.questions.agent_models import (
     AgentTurn,
+    NarrationLine,
     Phase,
     ReadyPart,
     StepCode,
     ToolCall,
     TurnStep,
 )
-from application.questions.agent_words import IDENTIFIER, tool_results
+from application.questions.agent_words import IDENTIFIER, leaks, names_read, tool_results
 
 # The steps a turn keeps for its history ("과정 보기"): the most recent.
 MAX_STEPS = 64
@@ -103,6 +109,56 @@ TEMPLATES: dict[StepCode, dict[str, tuple[tuple[str, str], ...]]] = {
         "ko": (("", "빠진 부분을 보완하고 있습니다"),),
         "en": (("", "Completing the parts still missing"),),
         "ja": (("", "足りない部分を補っています"),),
+    },
+}
+
+# The narration a turn keeps (the most recent), and how long the agent's own sentence may be.
+MAX_NARRATION = 64
+MAX_SAID = 400
+# What a data result's facts are said as, by kind: (with its words, without) as TEMPLATES.
+NARRATION: dict[str, dict[str, tuple[tuple[str, str], ...]]] = {
+    "metric": {
+        "ko": (
+            ("table", "'{metric}'을(를) '{table}'의 수치로 계산했습니다"),
+            ("", "'{metric}'을(를) 계산했습니다"),
+        ),
+        "en": (("table", "Computed '{metric}' from '{table}'"), ("", "Computed '{metric}'")),
+        "ja": (
+            ("table", "「{metric}」を「{table}」の数値で計算しました"),
+            ("", "「{metric}」を計算しました"),
+        ),
+    },
+    "period": {
+        "ko": (
+            ("start", "기간은 {start}~{end}로 읽었습니다"),
+            ("latest", "기간이 없어 최신 데이터({latest}) 기준으로 계산했습니다"),
+            ("", "기간이 없어 전체 기간으로 계산했습니다"),
+        ),
+        "en": (
+            ("start", "Read the period {start} to {end}"),
+            ("latest", "No period was given, so the latest data ({latest}) was used"),
+            ("", "No period was given, so the whole period was computed"),
+        ),
+        "ja": (
+            ("start", "期間は{start}〜{end}で読みました"),
+            ("latest", "期間の指定がないため最新データ({latest})で計算しました"),
+            ("", "期間の指定がないため全期間で計算しました"),
+        ),
+    },
+    "default_filter": {
+        "ko": (("term", "기본 필터 '{term}'을(를) 적용했습니다"),),
+        "en": (("term", "Applied the default filter '{term}'"),),
+        "ja": (("term", "既定のフィルター「{term}」を適用しました"),),
+    },
+    "rows": {
+        "ko": (("rows", "결과 {rows}행을 준비했습니다"), ("", "수치를 준비했습니다")),
+        "en": (("rows", "Prepared {rows} result rows"), ("", "The figure is ready")),
+        "ja": (("rows", "結果{rows}行を用意しました"), ("", "数値を用意しました")),
+    },
+    "no_rows": {
+        "ko": (("", "조건에 맞는 행이 없습니다"),),
+        "en": (("", "No rows matched"),),
+        "ja": (("", "条件に合う行はありません"),),
     },
 }
 
@@ -468,3 +524,182 @@ def progress_key(event: dict[str, Any]) -> str:
     its words, any step of its history, or its end changed)."""
     said = [(s["sequence"], s["step"], s["words"], s["finished_at"]) for s in event["history"]]
     return repr((said, event["finished"], event["first_result_ms"]))
+
+
+def narration_text(line: NarrationLine, language: str | None) -> str:
+    """A narration line's sentence: the agent's own words, or its kind's template in
+    `language` (Korean when it has none) filled with its words."""
+    if line.source == "agent":
+        return line.text
+    templates = NARRATION[line.kind]
+    for _slot, template in templates.get(language or "ko", templates["ko"]):
+        needed = re.findall(r"{(\w+)}", template)
+        if not all(name in line.words for name in needed):
+            continue
+        return template.format(**line.words) if needed else template
+    return ""
+
+
+def _say(turn: AgentTurn, line: dict[str, Any], now: datetime) -> None:
+    last = turn.narration[-1].sequence if turn.narration else 0
+    turn.narration = [
+        *turn.narration,
+        NarrationLine(sequence=last + 1, at=now, **line),
+    ][-MAX_NARRATION:]
+
+
+def narrate_agent(
+    turn: AgentTurn, content: list[dict[str, Any]], now: datetime | None = None
+) -> bool:
+    """A response that calls a tool: the sentence it wrote before the call is kept as a
+    narration line. Not when the turn read sources (their prose waits for its checks, as
+    the draft does) or when it says an internal name. Whether a line was added."""
+    if not _kept(turn) or turn.source_revisions:
+        return False
+    if not any("toolUse" in block for block in content):
+        return False
+    said = " ".join(
+        " ".join(_CONTROL.sub(" ", str(block.get("text", ""))).split())
+        for block in content
+        if "text" in block and "toolUse" not in block
+    ).strip()
+    if not said or leaks(said, names_read(turn.messages)):
+        return False
+    if len(said) > MAX_SAID:
+        said = said[: MAX_SAID - 1] + "…"
+    _say(turn, {"source": "agent", "kind": "preface", "text": said}, now or datetime.now(UTC))
+    return True
+
+
+def _metric_tables(turn: AgentTurn) -> dict[str, str]:
+    """The metrics the turn's tool results listed, by id: their table's label ("" none)."""
+    found: dict[str, str] = {}
+
+    def walk(value: Any) -> None:
+        if isinstance(value, dict):
+            id = value.get("id")
+            if "definition_tool" in value and isinstance(id, str):
+                found.setdefault(id, _word(value.get("table_label")))
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    for result in tool_results(turn.messages):
+        walk(result)
+    return found
+
+
+def _date(value: Any) -> str:
+    return (
+        value[:10] if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}.*", value) else ""
+    )
+
+
+def _facts(turn: AgentTurn, part: dict[str, Any], metrics: list[str]) -> list[dict[str, Any]]:
+    """What one answered data result already decided, as narration lines' kinds and words:
+    `metrics`, the metric ids its calculation measured (said by the labels the turn's
+    tool results gave them, an id never)."""
+    found: list[dict[str, Any]] = []
+    columns = part.get("columns") or []
+    named = labels(turn)["metric"]
+    tables = _metric_tables(turn)
+    for metric in metrics:
+        if label := named.get(metric):
+            table = tables.get(metric, "")
+            found.append(
+                {
+                    "kind": "metric",
+                    "words": {"metric": label, **({"table": table} if table else {})},
+                }
+            )
+            break
+    notes = [n for n in part.get("notes") or [] if isinstance(n, dict)]
+    codes = {str(n.get("code", "")): n.get("params") or {} for n in notes}
+    period = part.get("period") if isinstance(part.get("period"), dict) else None
+    if period and (start := _date(period.get("start"))) and (end := _date(period.get("end"))):
+        found.append({"kind": "period", "words": {"start": start, "end": end}})
+    elif "period.latest" in codes and (
+        latest := _word(str(codes["period.latest"].get("latest", "")))
+    ):
+        found.append({"kind": "period", "words": {"latest": latest}})
+    elif "period.whole" in codes:
+        found.append({"kind": "period", "words": {}})
+    if "scope.default_filter" in codes and (
+        term := _word(str(codes["scope.default_filter"].get("term", "")))
+    ):
+        found.append({"kind": "default_filter", "words": {"term": term}})
+    rows = part.get("total_rows")
+    if rows is None:
+        rows = part.get("rows_available")
+    if isinstance(rows, int):
+        figure = rows == 1 and len(columns) == 1
+        if rows == 0:
+            found.append({"kind": "no_rows", "words": {}})
+        else:
+            found.append({"kind": "rows", "words": {} if figure else {"rows": rows}})
+    return found
+
+
+def narrate_data(
+    turn: AgentTurn,
+    result: dict[str, Any],
+    measured: dict[str, list[str]] | None = None,
+    now: datetime | None = None,
+) -> bool:
+    """A data call's result: each answered part (a split's parts too) is said in a few
+    lines from what it decided, once per part, never for one withheld or asked back.
+    `measured`: the metric ids each part's calculation measured, by part id. Whether a
+    line was added."""
+    if not _kept(turn) or not isinstance(result, dict):
+        return False
+    now = now or datetime.now(UTC)
+    if result.get("status") == "split":
+        parts = [p for p in result.get("part_results") or [] if isinstance(p, dict)]
+    else:
+        parts = [result]
+    said = {line.call_id for line in turn.narration if line.source == "host"}
+    added = False
+    for part in parts:
+        part_id = part.get("question_id")
+        if (
+            not isinstance(part_id, str)
+            or part_id in said
+            or part.get("status") != "answered"
+            or part.get("withheld")
+            or part.get("clarification")
+        ):
+            continue
+        for fact in _facts(turn, part, (measured or {}).get(part_id, [])):
+            _say(turn, {"source": "host", "call_id": part_id, **fact}, now)
+            added = True
+        said.add(part_id)
+    return added
+
+
+def narration_event(turn: AgentTurn, line: NarrationLine) -> dict[str, Any]:
+    """The stream's `narration` event for one line (docs/AGENT-PROGRESS-EVENTS.md)."""
+    language = turn.response_language or "ko"
+    return {
+        "type": "narration",
+        "turn_id": turn.id,
+        "sequence": line.sequence,
+        "source": line.source,
+        "kind": line.kind,
+        "text": narration_text(line, language),
+        "words": dict(line.words),
+        "language": language,
+        "at": line.at.isoformat(),
+        "final": True,
+    }
+
+
+def answered_parts(result: dict[str, Any]) -> list[str]:
+    """The ids of a data call's answered parts (a split's too), as narrate_data says them."""
+    parts = result.get("part_results") if result.get("status") == "split" else [result]
+    return [
+        str(p["question_id"])
+        for p in parts or []
+        if isinstance(p, dict) and p.get("status") == "answered" and p.get("question_id")
+    ]

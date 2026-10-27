@@ -79,7 +79,11 @@ function observer() {
     agent: () => (told.agent += 1),
     connection: (_q, state) => told.states.push(state),
     live: (event) =>
-      told.live.push(event.type === 'progress' ? `p${event.sequence}` : event.part_id),
+      told.live.push(
+        event.type === 'result_ready'
+          ? event.part_id
+          : `${event.type === 'progress' ? 'p' : 'n'}${event.sequence}`,
+      ),
   };
   return { following, told };
 }

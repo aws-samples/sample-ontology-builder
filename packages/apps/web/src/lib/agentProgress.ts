@@ -37,7 +37,22 @@ export type ResultReadyEvent = {
   question: Question;
 };
 
-export type LiveEvent = ProgressEvent | ResultReadyEvent;
+/** A sentence kept as the turn works: the agent's own words before a tool call, or a fact a
+ * data result decided (source host). Lines accumulate in `sequence` order, each once. */
+export type NarrationEvent = {
+  type: 'narration';
+  turn_id: string;
+  sequence: number;
+  source: 'agent' | 'host';
+  kind: string;
+  text: string;
+  words: Record<string, string | number>;
+  language: string;
+  at: string;
+  final: boolean;
+};
+
+export type LiveEvent = ProgressEvent | ResultReadyEvent | NarrationEvent;
 
 /** A turn as its stream told it: the current step, when it came, and its settled parts. */
 export type LiveTurn = {
@@ -46,12 +61,15 @@ export type LiveTurn = {
   receivedAt: number;
   /** Settled parts in the order they are shown; a part once placed keeps its place. */
   ready: ResultReadyEvent[];
+  /** Narration lines so far, in order; a replayed line (same sequence) replaces its copy. */
+  narration?: NarrationEvent[];
 };
 
 const EMPTY: LiveTurn = { receivedAt: 0, ready: [] };
 
 /**
- * The turn after one event. A step replaces the one before it (an older sequence, as a
+ * The turn after one event. A narration line is added (accumulated, never replaced by the
+ * next). A step replaces the one before it (an older sequence, as a
  * reconnect may replay, is ignored); a part is kept once, by `part_id`. Parts of one call
  * sit together in `index` order, calls in the order their first part came.
  */
@@ -62,6 +80,11 @@ export function advanceLive(held: LiveTurn | undefined, event: LiveEvent, now: n
     if (previous && previous.sequence > event.sequence) return live;
     if (previous?.finished && !event.finished) return live;
     return { ...live, progress: event, receivedAt: now };
+  }
+  if (event.type === 'narration') {
+    const kept = (live.narration ?? []).filter((line) => line.sequence !== event.sequence);
+    const narration = [...kept, event].sort((a, b) => a.sequence - b.sequence);
+    return { ...live, narration };
   }
   if (live.ready.some((part) => part.part_id === event.part_id)) return live;
   const calls = [...new Set(live.ready.map((part) => part.call_id))];
