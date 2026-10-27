@@ -103,23 +103,153 @@
   vertical-align: -0.1em;
 }
 
-/* The one sentence a running turn is at: replaced in place, never a growing list. */
+/* A running turn's steps: one row of chips, the current one at the right end. The row
+   keeps one height; it folds earlier chips rather than wrapping or scrolling. */
 .agent-live-progress {
-  gap: 4px;
-}
-
-.agent-live-step {
+  position: relative;
   min-width: 0;
-  overflow-wrap: anywhere;
 }
 
-.agent-live-step-text {
-  display: inline-block;
-  animation: agent-live-step-in 320ms ease both;
+.agent-chips {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
 }
 
-.agent-live-steps summary {
-  padding-inline-start: 34px;
+.agent-step {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-width: 0;
+}
+
+.agent-step[data-current] {
+  flex: 0 1 auto;
+  animation: agent-chip-in 320ms ease both;
+}
+
+.agent-step + .agent-step::before {
+  content: '›';
+  padding-inline: 6px;
+  color: rgb(var(--glass-edge-rgb) / 40%);
+}
+
+.agent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid rgb(var(--glass-edge-rgb) / 12%);
+  border-radius: 999px;
+  background: rgb(var(--surface-rgb) / 55%);
+  backdrop-filter: blur(8px);
+  color: inherit;
+  font: inherit;
+}
+
+.agent-chip[data-state='done'] svg {
+  color: var(--brand);
+}
+
+.agent-chip[data-state='now'] {
+  border-color: rgb(var(--teal-rgb) / 35%);
+  color: var(--ink);
+}
+
+button.agent-chip-fold {
+  cursor: pointer;
+  letter-spacing: 1px;
+}
+
+button.agent-chip-fold:hover,
+button.agent-chip-fold[aria-expanded='true'] {
+  color: var(--ink);
+}
+
+.agent-chip-name {
+  flex: none;
+}
+
+.agent-chip[data-state='now'] .agent-chip-name {
+  background: linear-gradient(
+      90deg,
+      var(--ink) 0%,
+      var(--ink) 40%,
+      rgb(var(--teal-rgb) / 90%) 50%,
+      var(--ink) 60%,
+      var(--ink) 100%
+    )
+    0 0 / 250% 100%;
+  background-clip: text;
+  color: transparent;
+  animation: agent-chip-shimmer 1.8s linear infinite;
+}
+
+.agent-chip-target {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agent-chip-seconds {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-chip-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--brand);
+  animation: agent-chip-pulse 1.3s ease-in-out infinite;
+}
+
+/* The earlier steps the fold holds, opened beneath the row without moving it. */
+.agent-chip-folded {
+  position: absolute;
+  z-index: 2;
+  top: 32px;
+  left: 0;
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid rgb(var(--glass-edge-rgb) / 14%);
+  border-radius: 12px;
+  background: rgb(var(--surface-rgb) / 92%);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+  color: var(--muted);
+  font-size: 12px;
+  list-style: none;
+}
+
+.agent-chip-folded li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.agent-chip-folded svg {
+  color: var(--brand);
+}
+
+.agent-chip-folded small {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .agent-results-more {
@@ -129,50 +259,32 @@
   line-height: 1.6;
 }
 
-@keyframes agent-live-step-in {
+@keyframes agent-chip-in {
   from {
     opacity: 0;
-    transform: translateY(3px);
+    transform: translateX(12px);
   }
 }
 
-/* What a running turn has said so far: lines added, never replaced. */
-.agent-narration {
-  display: grid;
-  gap: 2px;
-  margin: 0 0 6px;
-  padding: 0;
-  list-style: none;
+@keyframes agent-chip-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -150% 0;
+  }
 }
 
-.agent-narration-line {
-  color: var(--ink);
-  font-size: 14px;
-  line-height: 1.7;
-  overflow-wrap: anywhere;
-  animation: agent-live-step-in 320ms ease both;
-}
-
-.agent-narration-line[data-source='host'] {
-  color: var(--muted);
-}
-
-/* Kept with a finished turn, above its answer: compact and quiet, the agent's own words
-   in ink, the host's facts muted. */
-.agent-narration[data-settled] {
-  gap: 0;
-  margin: 0 0 10px;
-}
-
-.agent-narration[data-settled] .agent-narration-line {
-  font-size: 13px;
-  line-height: 1.6;
-  animation: none;
+@keyframes agent-chip-pulse {
+  50% {
+    opacity: 0.35;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agent-live-step-text,
-  .agent-narration-line {
+  .agent-step[data-current],
+  .agent-chip-dot,
+  .agent-chip[data-state='now'] .agent-chip-name {
     animation: none;
   }
 }

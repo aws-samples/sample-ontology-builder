@@ -12,8 +12,11 @@ answerer runtime의 `agent_run` 스트림(`knoria_answerer.agent_stream.stream`)
 
 ## `progress`
 
-현재 단계 하나와 그 단계까지의 이력이다. 화면은 현재 단계를 **교체**해서 보여 주고(추가하지
-않는다), `history`는 접힌 "과정 보기"에 쓴다.
+현재 단계 하나와 그 단계까지의 이력이다. 웹은 `history`를 한 줄의 칩으로 그린다
+(`AgentLiveProgress`): 끝난 단계는 짧은 이름과 ✓(걸린 시간은 툴팁), 현재 단계는 오른쪽 끝에서
+반짝이는 이름, 대상 낱말(`words`, 말줄임), 흐르는 초. 칩이 넷을 넘거나 폭이 모자라면 앞 칩부터
+"···" 칩으로 접는다(누르면 목록). 줄바꿈·가로 스크롤 없이 높이는 같다. 짧은 이름은 웹의 번역
+(`agent.steps`)이며 서버 `text`는 모르는 `step`에만 쓴다. 답이 오면 기존 "확인한 과정" 접기로 바뀐다.
 
 | 필드 | 형식 | 뜻 |
 |---|---|---|
@@ -103,8 +106,8 @@ answerer runtime의 `agent_run` 스트림(`knoria_answerer.agent_stream.stream`)
 
 ## `narration`
 
-턴이 일하는 동안 사람에게 하는 말을 한 줄씩 **쌓는다**(`progress`처럼 교체하지 않는다). 화면은
-받은 순서대로 현재 진행 문장 위에 둔다. 모델 호출을 더하지 않고 프롬프트도 바꾸지 않는다
+턴이 일하는 동안 사람에게 하는 말을 한 줄씩 **쌓는다**(`progress`처럼 교체하지 않는다). 웹은 지금
+이 줄을 그리지 않는다(2026-10-28, 실행 중에도 끝난 답 위에도). 모델 호출을 더하지 않고 프롬프트도 바꾸지 않는다
 (`agent_steps.narrate_agent`, `narrate_plan`, `narrate_data`).
 
 | 필드 | 형식 | 뜻 |
@@ -144,8 +147,7 @@ answerer runtime의 `agent_run` 스트림(`knoria_answerer.agent_stream.stream`)
   무시한다).
 - 턴이 끝난 뒤에도 남는다: `TurnView.narration`(턴 API, 대화의 `/turns`, 스트림의 `agent_turn`)은
   각 줄의 `sequence`, `source`, `kind`, `text`(턴의 언어로 말한 문장)다. 가려진(withheld) 턴은 빈
-  목록이다. 웹은 실행 중에는 진행 문장 위에, 끝난 턴은 답 위에 작게 보인다(agent 줄은 본문 색,
-  host 줄은 흐리게). 새로고침해도 같다.
+  목록이다. 웹은 그리지 않는다.
 
 ```json
 {"type": "narration", "turn_id": "question-…", "sequence": 1, "source": "agent", "kind": "preface",
