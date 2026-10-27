@@ -472,13 +472,13 @@ def test_direct_sql_leaving_the_default_out_is_written_again_with_it_required():
 @pytest.mark.parametrize(
     "question", ["디바이스와 티켓 수 합계", "전체 지역 디바이스와 티켓 수 합계"]
 )
-def test_direct_sql_written_unfiltered_twice_says_the_default_was_not_applied(question):
+def test_direct_sql_written_unfiltered_twice_is_never_run(question):
     # The live case: each table counted and added, no customer named; "every region" is
     # not every customer (all_scopes), the default still holds.
     given, _, ran = _direct(question, SUMMED, SUMMED)
-    assert (given.status, given.engine) == ("answered", "direct"), given.message
-    assert ran == [SUMMED]
-    assert _codes(given) == ["scope.default_filter_unapplied"] * 2
+    assert given.status == "not_answerable", given.message
+    assert ran == [] and given.rows == []
+    assert given.refusal.code == "scope.default_filter_unapplied"
 
 
 @pytest.mark.parametrize(
@@ -511,10 +511,10 @@ def test_ontop_sql_leaving_the_default_out_passes_to_the_direct_path():
     assert (given.engine, ran) == ("direct", [HELD])
     assert "scope.default_filter_unapplied" in [f.kind for f in given.fallthrough]
     assert _codes(given) == ["scope.default_filter"]
-    # No path after it answers: Ontop's answer stands, saying the default was not applied.
+    # No path after it answers: the unfiltered result is never a fallback.
     given, _, _ = _direct("svc-x 디바이스 수", ontop=ontop)
-    assert (given.status, given.engine, given.rows) == ("answered", "ontop", [["4"]])
-    assert _codes(given) == ["scope.default_filter_unapplied"]
+    assert given.status == "not_answerable" and given.rows == []
+    assert given.refusal.code == "scope.default_filter_unapplied"
 
 
 # The reviewer (review.py) is told the asker's default scope, and a doubt of that scope
@@ -961,3 +961,42 @@ def test_a_null_test_on_the_default_s_column_neither_lifts_nor_holds_it(op):
     assert applied.defaulted == [OURS]
     assert lifted_notes(known, devices(tested), question) == []
     assert counted(known, applied) == ([(2,)] if op == "is not null" else [(0,)])
+
+
+@pytest.mark.parametrize("read_metadata", [False, True])
+@pytest.mark.parametrize("last", [False, True])
+def test_unfiltered_result_never_returns_when_scoped_result_is_empty(read_metadata, last):
+    from core.query.answer import answer
+    from core.query.path import Path as LaterPath
+    from core.query.read import answer_read
+
+    known = knowing()
+    unfiltered = PathAnswer(
+        status="answered",
+        sql=LOOSE,
+        columns=["n"],
+        rows=[["1428"]],
+        read=answer_read(known, LOOSE, None) if read_metadata else None,
+    )
+    scoped_empty = PathAnswer(
+        status="answered",
+        sql=HELD,
+        columns=["n"],
+        rows=[[None]],
+        read=answer_read(known, HELD, None),
+    )
+    paths = [LaterPath("ontop", lambda *_: unfiltered)]
+    if not last:
+        paths.append(LaterPath("direct", lambda *_: scoped_empty))
+    result = answer(
+        "svc-x 디바이스 수",
+        known,
+        client=Writing(),
+        model_id="test",
+        today=T,
+        run_sql=lambda *_: pytest.fail("A replay must not execute SQL"),
+        later=paths,
+    )
+    assert result.status == "not_answerable" and result.rows == []
+    assert result.refusal.code == "scope.default_filter_unapplied"
+    assert not result.sql and not result.columns

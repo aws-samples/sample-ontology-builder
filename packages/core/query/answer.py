@@ -33,6 +33,7 @@ from core.query.code_set_choice import code_set_choice
 from core.query.context import ContextTooLarge, ModelBusy
 from core.query.data_dates import checked, measured_days
 from core.query.default_filter import (
+    DEFAULT_UNAPPLIED,
     default_filter_notes,
     lifted_notes,
     required_conditions,
@@ -1733,9 +1734,6 @@ _FINAL = {
 }
 # A later path not started because the question's time was spent (answer's start_by).
 OUT_OF_TIME = "question.out_of_time"
-# A later path's SQL leaving a person's default filter out (default_filter.py), a path after
-# it to try.
-DEFAULT_UNAPPLIED = "scope.default_filter_unapplied"
 
 
 def _over_budget(result: Answer, spec: QuerySpec, sized: Estimate) -> tuple[Answer, Fallthrough]:
@@ -2559,6 +2557,7 @@ def _cascade(
     kept: tuple[Path, PathAnswer, list[Note]] | None = None
     kept_doubt: Fallthrough | None = None
     data_refusal: Refusal | None = None
+    scope_refused = False
 
     def by(path: Path, got: PathAnswer, cut: list[Note]) -> Answer:
         """The answer a later path gave, with why each before it did not answer. Its
@@ -2626,6 +2625,36 @@ def _cascade(
             cut = [note("answer.truncated", limit=ROWS_SHOWN)] if len(got.rows) > ROWS_SHOWN else []
             got = got.model_copy(update={"rows": got.rows[:ROWS_SHOWN]}) if cut else got
             tokens = {k: tokens.get(k, 0) + got.tokens.get(k, 0) for k in {*tokens, *got.tokens}}
+            # Check before any route can keep this answer (including a period or
+            # review fallback). Read metadata is optional; the SQL is authoritative.
+            if got.failure_code == DEFAULT_UNAPPLIED:
+                scope_refused = True
+                passed.append(
+                    Fallthrough(
+                        engine=path.engine,
+                        kind=DEFAULT_UNAPPLIED,
+                        code=DEFAULT_UNAPPLIED,
+                        reason=got.message,
+                        sql=got.sql,
+                    )
+                )
+                continue
+            if got.status == "answered" and (
+                default_missed := unapplied_defaults(
+                    seen, question, _logical_reads(seen, got.sql), got.sql, used
+                )
+            ):
+                scope_refused = True
+                passed.append(
+                    Fallthrough(
+                        engine=path.engine,
+                        kind=DEFAULT_UNAPPLIED,
+                        code=DEFAULT_UNAPPLIED,
+                        reason=required_conditions(seen, default_missed),
+                        sql=got.sql,
+                    )
+                )
+                continue
             # SPARQL that relates no rows cannot compute a figure the question relates them
             # for (a running total, the top n in each group): it answers another question.
             missed = construct_refusal(first.spec, got.source) if got.source else ""
@@ -2650,27 +2679,6 @@ def _cascade(
                     if kept is None:
                         kept, kept_doubt = (path, got, cut), None
                     continue
-            if (
-                got.status == "answered"
-                and got.read is not None
-                and path is not later[-1]
-                and (
-                    missed := unapplied_defaults(
-                        snapshot, question, _tables_of(got.read), got.sql, used
-                    )
-                )
-            ):
-                # SQL leaving a person's default filter out passes to the next path, which is
-                # asked with it required (direct.py); kept, said unapplied, when none answers.
-                reason = required_conditions(snapshot, missed)
-                passed.append(
-                    Fallthrough(
-                        engine=path.engine, kind=DEFAULT_UNAPPLIED, reason=reason, sql=got.sql
-                    )
-                )
-                if kept is None:
-                    kept, kept_doubt = (path, got, cut), None
-                continue
             if got.status == "answered" and got.rows and not _all_empty(got.rows, 1):
                 doubt = None
                 if check:
@@ -2718,6 +2726,30 @@ def _cascade(
             # Doubted, yet the only answer: it stands, with every reason, its own doubt too,
             # unless its doubt refuses it.
             return begun.settled(_gated(by(*kept), kept_doubt))
+        if scope_refused and first.status != "answered":
+            from core.query.asked_words import asked as asked_words
+
+            return begun.settled(
+                first.model_copy(
+                    update={
+                        "status": "not_answerable",
+                        "message": asked_words("default_scope_failed", options=""),
+                        "refusal": _refusal(DEFAULT_UNAPPLIED, {}),
+                        "sql": "",
+                        "sql_pretty": "",
+                        "source": "",
+                        "columns": [],
+                        "column_types": [],
+                        "column_readings": [],
+                        "rows": [],
+                        "read": None,
+                        "reason_shown": "",
+                        "fallthrough": passed,
+                        "tokens": tokens,
+                        "elapsed_ms": elapsed,
+                    }
+                )
+            )
         if data_refusal is not None:
             return begun.settled(
                 first.model_copy(

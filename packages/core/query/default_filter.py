@@ -29,8 +29,9 @@ so, scope.default_filter_unreached).
 
 A path writing its own SQL (Ontop, the model's SQL) is not rewritten here: SQL leaving a
 column the default holds unconditioned (unapplied_defaults) is written again with the
-condition required (direct.py), or passed to the next path (answer.py); one answered so
-anyway says it was not applied (unapplied_notes), never left silent.
+condition required (direct.py), or passed to the next path (answer.py). An answer with a
+missing condition is never kept as a fallback, even when no later path finds scoped rows.
+Both SQL-writing paths reject a missing default before execution.
 """
 
 import json
@@ -72,6 +73,9 @@ NEAR = 8
 # A test of the column's nulls holds no value and names none other (F11): the default
 # neither lifted nor held by it, as SQL reading it so is read (_sql_held).
 _NULL_TESTS = frozenset({"is null", "is not null"})
+
+# Shared by pre-execution checks and the final answer gate.
+DEFAULT_UNAPPLIED = "scope.default_filter_unapplied"
 
 
 def default_filters(snapshot: KnowledgeSnapshot) -> list[tuple[TermKnowledge, TermRef]]:

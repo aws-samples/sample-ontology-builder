@@ -14,6 +14,7 @@ from core.knowledge.identifiers import physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.ontop_rows import ExpandError, expand
 from core.knowledge.sql import row_rules, without_hidden_rules
+from core.query.default_filter import DEFAULT_UNAPPLIED, required_conditions, unapplied_defaults
 from core.query.evaluate import NotReadOnly, read_only_tables
 from core.query.grounding import check as grounding_check
 from core.query.notes import note, plain, texts
@@ -224,6 +225,17 @@ def sparql_path(
                 if expanded.tables
                 else physical_ids(snapshot).get(tables[0].lower(), tables[0])
             )
+            physical = physical_ids(snapshot)
+            logical = {physical[t.lower()] for t in tables if t.lower() in physical}
+            if missed := unapplied_defaults(snapshot, question, logical, expanded.sql):
+                return PathAnswer(
+                    status="not_answerable",
+                    source=written.sparql,
+                    sql=shown,
+                    message=required_conditions(snapshot, missed),
+                    failure_code=DEFAULT_UNAPPLIED,
+                    tokens=tokens,
+                )
             found = run_sql(snapshot)(where, expanded.sql, *([checked] if checked else []))
             # Its groups of no value and the code labels shown beside codes.
             found, values = shown_values(snapshot, expanded.sql, found)
