@@ -3,7 +3,10 @@ never answered on its guessed days (fiscal_year.py; 2026-10-27 live)."""
 
 import json
 from copy import deepcopy
+from dataclasses import replace
+from datetime import UTC, datetime
 
+from core.knowledge.model import TermKnowledge
 from core.query.period_calendar import calendar_guessed
 from core.query.spec import Period
 
@@ -99,7 +102,9 @@ def test_a_civil_year_or_a_used_term_is_not_a_guessed_calendar():
     )
     assert calendar_guessed(FISCAL_YEAR.snapshot, civil) is None
     termed = GUESSED.spec.model_copy(update={"used_terms": ["회계연도"], "assumed_terms": []})
-    assert calendar_guessed(FISCAL_YEAR.snapshot, termed) is None
+    assert calendar_guessed(_with_term("회계연도"), termed) is None
+    # By a synonym the term holds, too.
+    assert calendar_guessed(_with_term("회계 기간", "회계연도"), termed) is None
     # The words alone, with no assumed term pointing anywhere, are still a fiscal year.
     bare = GUESSED.spec.model_copy(update={"assumed_terms": []})
     assert calendar_guessed(FISCAL_YEAR.snapshot, bare)
@@ -110,3 +115,50 @@ def test_a_civil_year_or_a_used_term_is_not_a_guessed_calendar():
 def test_the_column_reading_is_answered_at_once():
     found, _, calls = run_answer(FISCAL_YEAR, EDGES, BY_COLUMN)
     assert found.status == "answered" and calls == 1
+
+
+def _with_term(name: str, *synonyms: str):
+    """The fiscal-year knowledge with a project term of that name defining the year."""
+    term = TermKnowledge(
+        term=name,
+        meaning="4월 1일에 시작해 3월 31일에 끝나는 해",
+        synonyms=list(synonyms),
+        source="test",
+        added_by="test",
+        added_at=datetime(2026, 10, 1, tzinfo=UTC),
+    )
+    return FISCAL_YEAR.snapshot.model_copy(update={"terms": [term]})
+
+
+def test_a_used_term_the_knowledge_does_not_hold_defines_no_period():
+    """Review f8e882776 #4: listing "회계연도" as used, with no such term, answered the
+    guessed days (7 for 60) at once; it is read again, then asked back, never run."""
+    claimed = GUESSED.spec.model_copy(update={"used_terms": ["회계연도"], "assumed_terms": []})
+    assert calendar_guessed(FISCAL_YEAR.snapshot, claimed)
+    found, executed = asked(
+        FISCAL_YEAR.snapshot, Sequence(type(GUESSED)("claimed", claimed)), EDGES
+    )
+    assert found.status == "needs_clarification" and executed == []
+
+
+def test_days_the_question_writes_whole_define_the_fiscal_year():
+    """Review f8e882776 #5: the person wrote the days; quoting them with the year's words
+    asked back what they had said."""
+    question = "회계연도 2013년(2013-04-01~2014-03-31) 매출은?"
+    for quote in ("회계연도 2013년(2013-04-01~2014-03-31)", "2013-04-01~2014-03-31"):
+        spec = GUESSED.spec.model_copy(
+            update={
+                "period": Period(start="2013-04-01", end="2014-03-31", quote=quote),
+                "assumed_terms": [],
+            }
+        )
+        assert calendar_guessed(FISCAL_YEAR.snapshot, spec, question=question) is None
+        found, _, calls = run_answer(
+            replace(FISCAL_YEAR, question=question), EDGES, type(GUESSED)("said", spec)
+        )
+        assert found.status == "answered" and calls == 1, found.message
+        assert same_table(found.rows, EDGES.expected, FISCAL_YEAR.columns)
+    # Days the question does not write whole (the year alone, or one of the two) are not.
+    guessed = GUESSED.spec.model_copy(update={"assumed_terms": []})
+    for said in ("회계연도 2013년 매출은?", "회계연도 2013년(2013-04-01부터) 매출은?"):
+        assert calendar_guessed(FISCAL_YEAR.snapshot, guessed, question=said)
