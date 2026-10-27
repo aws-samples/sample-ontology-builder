@@ -12,7 +12,12 @@ from moto import mock_aws
 
 from adapters.persistence.analysis_store import DynamoAnalysisRepository
 from application.analysis.analysis import Pipeline
-from application.analysis.analysis_store import AnalysisRun, TableResult, UnreadableRun
+from application.analysis.analysis_store import (
+    AnalysisRun,
+    RunReadFailed,
+    TableResult,
+    UnreadableRun,
+)
 from application.artifacts import InMemoryArtifactStore
 from core.knowledge.definitions import PairRead
 
@@ -243,3 +248,68 @@ def test_an_unreadable_run_written_since_it_was_read_is_not_undone(table):
     runs._table.get_item = real_get  # type: ignore[method-assign]
     assert runs.get("p", "old-1").status == "succeeded"
     assert runs.fail_unreadable("p", "missing", "x") is False
+
+
+class FailingOnce(InMemoryArtifactStore):
+    """A store whose next read of `key` fails on the way with `error`, once."""
+
+    key: str | None = None
+    error: BaseException | None = None
+
+    def get_json(self, key):
+        if key == self.key and self.error is not None:
+            error, self.error = self.error, None
+            raise error
+        return super().get_json(key)
+
+
+def throttled():
+    return ClientError({"Error": {"Code": "SlowDown", "Message": "slow down"}}, "GetObject")
+
+
+@pytest.mark.parametrize("error", [TimeoutError("read timed out"), throttled()])
+def test_a_read_failing_on_the_way_is_asked_again_not_a_succeeded_run_failed(table, error):
+    """Review f8e882776 No 3: a late failure task whose one read of a succeeded run's
+    record timed out wrote it failed from its summary, its tables' record lost from view."""
+    bodies = FailingOnce()
+    runs = DynamoAnalysisRepository(TABLE, bodies)
+    runs.put(run(pairs=2, tables=2, status="succeeded", stage="done", knowledge_version=9))
+    item = table.get_item(Key={"PK": "PROJECT#p", "SK": "ANALYSIS#analysis-1"})["Item"]
+    bodies.key, bodies.error = item["body_key"], error
+    with pytest.raises(RunReadFailed, match=type(error).__name__):
+        pipeline(runs).fail({"project_id": "p", "run_id": "analysis-1"})
+    after = table.get_item(Key={"PK": "PROJECT#p", "SK": "ANALYSIS#analysis-1"})["Item"]
+    assert after["body_key"] == item["body_key"]
+    got = runs.get("p", "analysis-1")
+    assert (got.status, got.knowledge_version, len(got.tables)) == ("succeeded", 9, 2)
+    # Asked again (the state machine's retry), the read succeeds: the run stays succeeded.
+    assert pipeline(runs).fail({"project_id": "p", "run_id": "analysis-1"}) == {
+        "status": "succeeded"
+    }
+    assert len(runs.get("p", "analysis-1").tables) == 2
+
+
+def test_a_record_gone_by_its_store_s_own_word_is_unreadable(table):
+    bodies = FailingOnce()
+    runs = DynamoAnalysisRepository(TABLE, bodies)
+    runs.put(run())
+    item = table.get_item(Key={"PK": "PROJECT#p", "SK": "ANALYSIS#analysis-1"})["Item"]
+    bodies.key = item["body_key"]
+    bodies.error = ClientError({"Error": {"Code": "NoSuchKey", "Message": "gone"}}, "GetObject")
+    with pytest.raises(UnreadableRun, match="ClientError"):
+        runs.get("p", "analysis-1")
+
+
+def test_an_ended_run_whose_record_is_gone_is_not_ended_again(table):
+    """Unreadable for good, a run already ended keeps its summary as it ended: only a run
+    still running is written failed from it."""
+    bodies = InMemoryArtifactStore()
+    runs = DynamoAnalysisRepository(TABLE, bodies)
+    runs.put(run(tables=2, status="succeeded", stage="done", knowledge_version=9))
+    item = table.get_item(Key={"PK": "PROJECT#p", "SK": "ANALYSIS#analysis-1"})["Item"]
+    bodies.delete(item["body_key"])
+    said = pipeline(runs).fail({"project_id": "p", "run_id": "analysis-1"})
+    assert said["status"] == "unchanged"
+    after = table.get_item(Key={"PK": "PROJECT#p", "SK": "ANALYSIS#analysis-1"})["Item"]
+    assert after["run"] == item["run"] and after["body_key"] == item["body_key"]
+    assert AnalysisRun.model_validate_json(after["run"]).status == "succeeded"

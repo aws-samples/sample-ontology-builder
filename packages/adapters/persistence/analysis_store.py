@@ -15,6 +15,7 @@ from application.analysis import analysis_store as analysis_rules
 from application.analysis.analysis_store import (
     SCAN_STAGES,
     AnalysisRun,
+    RunReadFailed,
     SourceBusy,
     UnreadableRun,
     as_json,
@@ -22,6 +23,7 @@ from application.analysis.analysis_store import (
     without_per_source,
 )
 from application.artifacts import ArtifactStore
+from core.outside_errors import error_code
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
@@ -163,6 +165,18 @@ class DynamoAnalysisRepository:
         try:
             whole = AnalysisRun.model_validate_json(self._bodies.get_json(item["body_key"]))
         except Exception as error:
+            # Unreadable only where the record is not there or is no record: a read that
+            # failed on the way (a timeout, a throttled or refused call) says nothing of
+            # the record, for the caller to try again; read as
+            # unreadable, a late failure task wrote a succeeded run failed from its
+            # summary (review f8e882776 No 3). Raised as RunReadFailed, asked again.
+            if not (
+                isinstance(error, (KeyError, ValueError))
+                or error_code(error) in ("NoSuchKey", "404")
+            ):
+                raise RunReadFailed(
+                    run.project_id, run.id, f"its record {item['body_key']}: {type(error).__name__}"
+                ) from error
             raise UnreadableRun(
                 run.project_id, run.id, f"its record {item['body_key']}: {type(error).__name__}"
             ) from error
@@ -232,13 +246,17 @@ class DynamoAnalysisRepository:
     def fail_unreadable(self, project_id: str, run_id: str, error: str) -> bool:
         """The run failed with `error`, from its item's summary (every release writes one):
         its record written whole as any run's is, so it reads failed with its cause where
-        it is shown; only while the item's summary is as read. Its counters stay."""
+        it is shown; only while the item's summary is as read and still running (one
+        ended is not ended again: a succeeded run keeps its record). Its counters stay."""
         item = self._table.get_item(Key=self._key(project_id, run_id), ConsistentRead=True).get(
             "Item"
         )
         if item is None:
             return False
-        failed = AnalysisRun.model_validate_json(item["run"]).model_copy(
+        summary = AnalysisRun.model_validate_json(item["run"])
+        if summary.status != "running":
+            return False
+        failed = summary.model_copy(
             update={"status": "failed", "error": error, "finished_at": datetime.now(UTC)}
         )
         inline, body_key = self._stored(failed)

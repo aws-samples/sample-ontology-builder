@@ -1077,6 +1077,9 @@ describe('app', () => {
       expect(retried, name).toContain('Lambda.TooManyRequestsException');
     }
     const byName = Object.fromEntries(tasks);
+    // A failure task whose read of the run failed on the way asks again (RunReadFailed).
+    const recorded = (byName.RecordFailure.Retry ?? []).flatMap((r) => r.ErrorEquals);
+    expect(recorded).toContain('RunReadFailed');
     for (const [stage, failed] of [
       ['Profile', 'ProfileFailed'],
       ['Interpret', 'InterpretFailed'],

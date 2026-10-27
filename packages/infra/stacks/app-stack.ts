@@ -656,7 +656,7 @@ export class AppStack extends Stack {
           .next(linked),
       )
       .addCatch(
-        stage('RecordFailure', 'fail', { ...ids, 'error.$': '$' }).next(
+        runReadAgain(stage('RecordFailure', 'fail', { ...ids, 'error.$': '$' })).next(
           new Fail(this, 'AnalysisFailed'),
         ),
       );
@@ -2599,6 +2599,22 @@ function modelRetried<T extends LambdaInvoke>(task: T): T {
   task.addRetry({
     errors: ['ThrottlingException', 'ServiceUnavailableException', 'ModelNotReadyException'],
     interval: Duration.seconds(30),
+    maxAttempts: 4,
+    backoffRate: 2,
+    jitterStrategy: JitterType.FULL,
+  });
+  return task;
+}
+
+/**
+ * The failure task whose read of the run's record failed on the way (RunReadFailed: a
+ * timeout, a throttled call; application/analysis/analysis_store.py) is asked again: read
+ * as unreadable, it would write a run that already ended failed from its summary.
+ */
+function runReadAgain<T extends LambdaInvoke>(task: T): T {
+  task.addRetry({
+    errors: ['RunReadFailed'],
+    interval: Duration.seconds(5),
     maxAttempts: 4,
     backoffRate: 2,
     jitterStrategy: JitterType.FULL,
