@@ -91,7 +91,7 @@ from core.knowledge.forms import carried
 from core.knowledge.labels import label_collisions
 from core.knowledge.merge import replace_source
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
-from core.knowledge.namesakes import one_per_definition
+from core.knowledge.namesakes import fold_published, one_per_definition
 from core.knowledge.null_meanings import with_null_readings
 from core.knowledge.row_identity import measure_row_identities
 from core.knowledge.scan_floor import answered, propose_floors
@@ -876,6 +876,9 @@ class Pipeline:
             # The published per-member metrics of a family it confirmed, made once too;
             # one a person's edit or term names stays.
             snapshot = one_metric_per_family(snapshot, keep=named_metrics(snapshot))
+            # Published metrics of the tables analysed computing alike made one too, but for
+            # those a person named (namesakes.fold_published).
+            snapshot = fold_published(snapshot, (t.id for t in effective.tables))
             context = self.context_for_run(run) if self.context_for_run else None
             if context:
                 required = {

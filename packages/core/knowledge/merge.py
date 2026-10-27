@@ -675,9 +675,10 @@ def _one_per_definition(
 
     The model names metrics differently from one analysis to the next ("총 매출액",
     "총 결제금액"); the first one, the published one, stays and takes the new ones'
-    names as synonyms. A published metric is never folded into another: two published
-    metrics that now compute alike (a ratio an older writer saved as its numerator)
-    are two things people named, and what is proposed for each stays with it.
+    names as synonyms. A published metric is never folded into another here: two
+    published metrics that now compute alike (a ratio an older writer saved as its
+    numerator, its proposal waiting) keep what is proposed for each; those no person
+    named and nothing waits on are made one after the merge (namesakes.fold_published).
 
     A ratio divided by a metric folded away is divided by the one it was folded into:
     the new analysis's "paying users" folded into the published one leaves the new ARPPU
