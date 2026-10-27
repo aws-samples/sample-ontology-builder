@@ -97,26 +97,15 @@ def _within_picked(
     question: str,
     chosen: Sequence[str],
 ) -> list[MetricKnowledge]:
-    """The members (the spec's first, always kept) on the service the question names (or,
+    """The members on the service the question names (or,
     for a part asked apart, the person did), else on the one the latest pick of the
     conversation (`chosen`) is a table of: a service picked is asked no more, its own
     figures are."""
-    from core.query.alike_tables import EACH
-    from core.query.service_choice import named_scopes, person_words, table_service
+    from core.query.requested_service import requested_service
 
-    first, rest = members[0], members[1:]
-    scopes = named_scopes(snapshot, question) or named_scopes(snapshot, person_words() or "")
-    if scopes:
-        held = set().union(*scopes.values())
-        return [first, *(m for m in rest if _copy_ids(snapshot, m.table) & held)]
-    services = {m.id: table_service(snapshot, m.table) for m in members}
-    for pick in reversed(chosen):
-        tables = pick.removeprefix(EACH).split(",") if pick.startswith(EACH) else [pick]
-        known = {t.id for t in snapshot.tables}
-        hit = {table_service(snapshot, t) for t in tables if t in known} & set(services.values())
-        hit.discard(None)
-        if len(hit) == 1:
-            return [first, *(m for m in rest if services[m.id] in hit)]
+    scope = requested_service(snapshot, question, chosen)
+    if scope is not None:
+        return [m for m in members if _copy_ids(snapshot, m.table) & scope.tables]
     return members
 
 
@@ -288,7 +277,8 @@ def metric_asked(snapshot: KnowledgeSnapshot, question: str) -> Clarification | 
 
     found = []
     # The services the question or, for a part asked apart, the person named.
-    scopes = named_scopes(snapshot, question) or named_scopes(snapshot, person_words() or "")
+    person = person_words()
+    scopes = named_scopes(snapshot, question if person is None else person)
     held = set().union(*scopes.values()) if scopes else set()
     vocabulary = _vocabulary(snapshot)
     for collision in snapshot.name_collisions:

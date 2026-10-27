@@ -1,0 +1,113 @@
+"""Explicit service names constrain candidate discovery, not access permissions.
+
+Use only service/group terms already grounded in the visible knowledge. The person's
+original request wins over an agent's rewritten calculation. Shared tables and declared
+metric dependencies remain available for joins; unrelated services are not candidates.
+"""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from core.knowledge.concept_roles import scope_terms, service_groups
+from core.knowledge.model import KnowledgeSnapshot
+from core.query.service_choice import named_scopes, person_words
+from core.query.spec import QuerySpec
+
+
+@dataclass(frozen=True)
+class RequestedService:
+    names: tuple[str, ...]
+    tables: frozenset[str]
+    outside: frozenset[str]
+
+    def mismatch(self, snapshot: KnowledgeSnapshot, spec: QuerySpec) -> str | None:
+        metrics = {m.id: m for m in snapshot.metrics}
+        read: set[str] = set()
+        for measure in spec.measures:
+            metric = metrics.get(measure.metric or "")
+            if metric is not None:
+                read.add(metric.table)
+            elif measure.table:
+                read.add(measure.table)
+            # An explicit extra denominator must stay in scope; a published formula's
+            # own denominator remains its definition, including shared populations.
+            denominator = metrics.get(measure.divide_by or "")
+            if denominator is not None and (metric is None or metric.divide_by != denominator.id):
+                read.add(denominator.table)
+        if spec.clarify:
+            read.update(
+                r.table for option in spec.clarify.options for r in option.refers if r.table
+            )
+        wrong = read & self.outside
+        if not wrong:
+            return None
+        return (
+            f"The person explicitly selected service(s) {', '.join(self.names)}. "
+            f"These candidate tables belong to other services: {', '.join(sorted(wrong))}. "
+            "Read the request again using the selected service's metrics or columns. "
+            "Do not ask the person to select an unrelated service. If its definition is "
+            "ambiguous, ask only about alternatives within the requested service."
+        )
+
+
+def requested_service(
+    snapshot: KnowledgeSnapshot, question: str, chosen: Sequence[str] = ()
+) -> RequestedService | None:
+    # The original person may have named a service that the agent omitted or changed.
+    person = person_words()
+    scopes = named_scopes(snapshot, question if person is None else person)
+    if not scopes and chosen:
+        from core.query.alike_tables import EACH
+
+        groups = service_groups(snapshot)
+        for pick in reversed(chosen):
+            ids = pick.removeprefix(EACH).split(",") if pick.startswith(EACH) else [pick]
+            matched = {groups[id].name: groups[id] for id in ids if id in groups}
+            if matched:
+                scopes = {name: set(group.tables) for name, group in matched.items()}
+                break
+    if not scopes:
+        return None
+    known = {t.id for t in snapshot.tables}
+    tables = set().union(*scopes.values()) & known
+    assigned = {
+        r.table
+        for term in scope_terms(snapshot)
+        for r in term.refers
+        if r.table is not None and r.table in known
+    }
+    return RequestedService(tuple(scopes), frozenset(tables), frozenset(assigned - tables))
+
+
+def candidate_catalog(
+    snapshot: KnowledgeSnapshot, question: str, chosen: Sequence[str] = ()
+) -> KnowledgeSnapshot:
+    scope = requested_service(snapshot, question, chosen)
+    if scope is None:
+        return snapshot
+    from core.query.linking import expanded, restricted
+
+    metrics = {m.id: m for m in snapshot.metrics}
+    kept = {m.id for m in snapshot.metrics if m.table in scope.tables}
+    pending = list(kept)
+    while pending:
+        metric = metrics[pending.pop()]
+        denominator = metric.divide_by
+        if denominator is not None and denominator in metrics and denominator not in kept:
+            kept.add(denominator)
+            pending.append(denominator)
+    available = snapshot.model_copy(
+        update={"metrics": [m for m in snapshot.metrics if m.id in kept]}
+    )
+    tables = set(scope.tables)
+    tables.update(m.table for m in available.metrics)
+    while True:
+        wider = expanded(available, tables, joined="parents")
+        if wider == tables:
+            break
+        tables = wider
+    selected = restricted(available, tables)
+    # Linking's old tier-zero list came from the full catalog. Refit the smaller
+    # prompt instead of leaking the unrelated candidates back through that list.
+    selected._linked = None
+    return selected

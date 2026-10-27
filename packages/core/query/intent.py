@@ -526,7 +526,7 @@ def _unwrapped(found: Any, depth: int = 0) -> Any:
 
 # The names the question is sent to the model with (question_payload): the model may write
 # them in its reason, and the reason shown says them in words (shown_reason).
-PAYLOAD_KEYS = ("today", "question", "data_until", "answered")
+PAYLOAD_KEYS = ("today", "question", "data_until", "answered", "requested_services")
 
 
 def question_payload(
@@ -534,10 +534,12 @@ def question_payload(
     snapshot: KnowledgeSnapshot,
     today: date,
     answered: list[dict[str, str]] | None = None,
+    chosen: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """The question as the model reads it, with the day and the data's last day."""
     from core.query.alike_tables import selection_payload
     from core.query.partitioned_scope import payload as partitioned_payload
+    from core.query.requested_service import requested_service
 
     payload: dict[str, Any] = {
         "today": today.isoformat(),
@@ -545,6 +547,17 @@ def question_payload(
         **selection_payload(snapshot),
         **partitioned_payload(snapshot),
     }
+    selected = requested_service(snapshot, question, chosen)
+    if selected is not None:
+        payload["requested_services"] = {
+            "names": list(selected.names),
+            "tables": sorted(selected.tables),
+            "rule": (
+                "These services were explicitly selected by the person. Choose metrics "
+                "and clarification alternatives within them. Other tables are "
+                "join/dependency context only."
+            ),
+        }
     newest = _newest_data(snapshot)
     if newest:
         # Relative dates ("this year", "last month") count from here, not from today.
@@ -606,6 +619,7 @@ def to_spec(
     failed: tuple[QuerySpec | None, str] | None = None,
     answered: list[dict[str, str]] | None = None,
     fitted: Fitted | None = None,
+    chosen: tuple[str, ...] = (),
 ) -> tuple[QuerySpec, dict[str, int]]:
     """`failed`: a previous spec for this question and why it could not run.
     `answered`: the user's answers to what was asked back about it. `fitted`: the
@@ -616,7 +630,7 @@ def to_spec(
         BLOCK,
         *(fitted or fitted_catalog(snapshot)).blocks(),
     ]
-    payload = question_payload(question, snapshot, today, answered)
+    payload = question_payload(question, snapshot, today, answered, chosen)
     messages = []
     for turn in history or []:
         messages.append({"role": "user", "content": [{"text": turn["question"]}]})

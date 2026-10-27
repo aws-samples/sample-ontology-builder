@@ -22,6 +22,11 @@ _SAID: dict[str, dict[str, str]] = {
         "en": "Which threshold do you mean for '{word}'? {options}",
         "ja": "「{word}」はどの基準で見ますか? {options}",
     },
+    "service_scope_failed": {
+        "ko": "지정한 서비스({word}) 범위에 맞는 답변을 만들지 못했습니다.",
+        "en": "Could not produce an answer within the requested service scope ({word}).",
+        "ja": "指定されたサービス({word})の範囲に合う回答を作成できませんでした。",
+    },
     "service": {
         "ko": "어느 서비스 기준으로 볼까요? {options}",
         "en": "Which service do you mean? {options}",

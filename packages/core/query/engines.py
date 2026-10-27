@@ -17,6 +17,7 @@ from typing import Any, Protocol
 
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.intent import fitted_catalog, to_spec
+from core.query.requested_service import candidate_catalog
 from core.query.spec import QuerySpec
 
 
@@ -32,6 +33,8 @@ class SpecRequest:
     # This engine's previous spec for the question (None: its answer was not a spec) and
     # why it did not hold: it did not compile or run, came back empty, or was doubted.
     failed: tuple[QuerySpec | None, str] | None = None
+    # Service/table choices the person already made, oldest first.
+    chosen: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -67,10 +70,11 @@ class ModelSpecEngine:
     name: str = "llm"
 
     def author(self, request: SpecRequest) -> Authored:
-        fitted = fitted_catalog(request.snapshot)
+        candidates = candidate_catalog(request.snapshot, request.question, request.chosen)
+        fitted = fitted_catalog(candidates)
         spec, tokens = to_spec(
             request.question,
-            request.snapshot,
+            candidates,
             self.client,
             self.model_id,
             request.today,
@@ -78,6 +82,7 @@ class ModelSpecEngine:
             failed=request.failed,
             answered=request.answered,
             fitted=fitted,
+            chosen=request.chosen,
         )
         return Authored(spec, tokens, fitted.dropped, fitted.linked)
 
