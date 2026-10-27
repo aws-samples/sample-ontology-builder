@@ -14,11 +14,15 @@ from test_agent_context import answered, loop_for, tool_use
 from application.questions.agent_loop import ModelReply
 from application.questions.agent_models import AgentLimits, StepCode, ToolCall
 from application.questions.agent_steps import (
+    NARRATION,
     TEMPLATES,
     close,
     first_result_ms,
     follow,
     labels,
+    narrate_agent,
+    narrate_data,
+    narration_text,
     note_ready,
     progress_event,
     settled,
@@ -281,3 +285,73 @@ def test_a_steps_words_naming_an_unreadable_document_are_left_out():
     assert event is not None
     assert [s["words"] for s in event["history"]] == [{"document": "공개.pdf"}, {}]
     assert event["words"] == {} and "비공개" not in str(event)
+
+
+def test_a_data_result_is_narrated_once_from_what_it_decided_in_each_language():
+    turn = a_turn()
+    turn.messages = [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "toolResult": {
+                        "toolUseId": "call-1",
+                        "content": [
+                            {
+                                "text": untrusted(
+                                    {
+                                        "metrics": [
+                                            {
+                                                "id": "db.calls.call_count",
+                                                "label": "총 통화 수",
+                                                "table": "db.calls",
+                                                "table_label": "교대조 실적",
+                                                "definition_tool": "get_metric",
+                                            }
+                                        ]
+                                    }
+                                )
+                            }
+                        ],
+                    }
+                }
+            ],
+        }
+    ]
+    result = {
+        "question_id": "q-1",
+        "status": "answered",
+        "columns": ["총 통화 수"],
+        "rows_available": 1,
+        "total_rows": 1,
+        "period": None,
+        "notes": [
+            {"code": "period.whole", "params": {}},
+            {"code": "scope.default_filter", "params": {"term": "정상 통화"}},
+        ],
+    }
+    assert narrate_data(turn, result, {"q-1": ["db.calls.call_count"]})
+    assert not narrate_data(turn, result, {"q-1": ["db.calls.call_count"]})  # once a part
+    assert [line.kind for line in turn.narration] == ["metric", "period", "default_filter", "rows"]
+    said = [narration_text(line, "ko") for line in turn.narration]
+    assert said[0] == "'총 통화 수'을(를) '교대조 실적'의 수치로 계산했습니다"
+    assert said[1] == "기간이 없어 전체 기간으로 계산했습니다"
+    assert "db.calls" not in " ".join(said)
+    for language in ("en", "ja"):
+        assert all("{" not in narration_text(line, language) for line in turn.narration)
+    assert set(NARRATION) >= {line.kind for line in turn.narration}
+    # Asked back or withheld: nothing said.
+    asked = {**result, "question_id": "q-2", "status": "needs_clarification"}
+    assert not narrate_data(turn, asked) and not narrate_data(
+        turn, {**result, "question_id": "q-3", "withheld": "access.narrowed"}
+    )
+
+
+def test_the_agents_preface_is_kept_unless_it_says_an_internal_name():
+    turn = a_turn()
+    use = {"toolUse": {"toolUseId": "c", "name": "ask", "input": {}}}
+    assert narrate_agent(turn, [{"text": "기간이 없어\n전체 기간으로 계산하겠습니다."}, use])
+    assert turn.narration[-1].text == "기간이 없어 전체 기간으로 계산하겠습니다."
+    assert not narrate_agent(turn, [{"text": "sales_txn_rows를 보겠습니다."}, use])
+    assert not narrate_agent(turn, [{"text": "답입니다."}])  # an answer, not a preface
+    assert len(turn.narration) == 1

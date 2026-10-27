@@ -5,6 +5,7 @@ import {
   durationSeconds,
   stepMs,
   type LiveTurn,
+  type NarrationEvent,
   type ProgressEvent,
   type ResultReadyEvent,
 } from './agentProgress';
@@ -145,4 +146,25 @@ test('the agent stream hands progress and settled results to the screen, in orde
   const live = vi.fn();
   await resumeAgent('p', question, { changed: vi.fn(), ended: vi.fn(), live });
   expect(live.mock.calls.map(([event]) => event.type)).toEqual(['progress', 'result_ready']);
+});
+
+const line = (sequence: number, text: string): NarrationEvent => ({
+  type: 'narration',
+  turn_id: 'turn',
+  sequence,
+  source: 'agent',
+  kind: 'preface',
+  text,
+  words: {},
+  language: 'ko',
+  at: '2026-10-24T03:12:00Z',
+  final: true,
+});
+
+test('narration lines accumulate in order, a replayed line kept once', () => {
+  let live = advanceLive(undefined, line(2, '기간이 없어 전체 기간으로 계산하겠습니다.'), 0);
+  live = advanceLive(live, line(1, "'총 통화 수'를 보겠습니다."), 0);
+  live = advanceLive(live, line(2, '기간이 없어 전체 기간으로 계산하겠습니다.'), 0);
+  expect(live.narration?.map((l) => l.sequence)).toEqual([1, 2]);
+  expect(live.ready).toEqual([]);
 });

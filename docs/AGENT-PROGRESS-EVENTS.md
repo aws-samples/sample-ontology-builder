@@ -1,7 +1,7 @@
-# 에이전트 채팅 진행 이벤트 (`progress`, `result_ready`)
+# 에이전트 채팅 진행 이벤트 (`progress`, `result_ready`, `narration`)
 
 answerer runtime의 `agent_run` 스트림(`knoria_answerer.agent_stream.stream`)에 더한 두 이벤트의
-계약이다. 기존 이벤트(`accepted`, `agent_turn`, `stage`, `answer`, `done`, `working`, `error`)의
+계약이다(`narration`은 나중에 더했다, 아래). 기존 이벤트(`accepted`, `agent_turn`, `stage`, `answer`, `done`, `working`, `error`)의
 이름·필드·순서는 그대로다. 새 이벤트는 그 사이에 끼어들 뿐이므로, 모르는 `type`을 무시하는 기존
 클라이언트(`web/src/lib/agentChat.ts`)는 그대로 동작한다. 턴 API(`GET /chat/turns/{id}`,
 대화의 `/turns`)와 `TurnView`도 바뀌지 않았다.
@@ -101,12 +101,53 @@ answerer runtime의 `agent_run` 스트림(`knoria_answerer.agent_stream.stream`)
 - 턴 중지·실패 뒤에는 새 `result_ready`를 보내지 않는다(각 `result_ready` 직전에 턴을 다시 읽는다). 이미 보낸 결과는 실제로 계산되어
   검증된 결과이며, 기존 화면도 끝난 턴 아래에 그 결과를 보인다.
 
+## `narration`
+
+턴이 일하는 동안 사람에게 하는 말을 한 줄씩 **쌓는다**(`progress`처럼 교체하지 않는다). 화면은
+받은 순서대로 현재 진행 문장 위에 둔다. 모델 호출을 더하지 않고 프롬프트도 바꾸지 않는다
+(`agent_steps.narrate_agent`, `narrate_data`).
+
+| 필드 | 형식 | 뜻 |
+|---|---|---|
+| `type` | `"narration"` | |
+| `turn_id` | string | 턴 ID |
+| `sequence` | int | 턴 안의 줄 번호, 1부터 1씩. 한 연결에서 같은 번호는 한 번만 오고, 재접속하면 처음부터 다시 온다(번호로 중복을 거른다) |
+| `source` | `"agent"`/`"host"` | `agent`: 에이전트가 도구를 부르기 전에 쓴 자기 문장. `host`: 데이터 결과가 이미 정한 사실 |
+| `kind` | string | `preface`(agent), `metric`, `period`, `default_filter`, `rows`, `no_rows`(host). 모르는 kind는 `text`를 그대로 보인다 |
+| `text` | string | 보일 문장. host 줄은 `language`의 고정 템플릿(`agent_steps.NARRATION`)에 `words`를 채운 것 |
+| `words` | object | host 줄을 채운 값: `metric`, `table`(카탈로그 라벨), `start`, `end`, `latest`(날짜), `term`(기본 필터 용어), `rows`(행 수). agent 줄은 `{}` |
+| `language` | `"ko"`/`"en"`/`"ja"` | 턴의 응답 언어 |
+| `at` | ISO 8601 | 줄이 생긴 서버 시각 |
+| `final` | bool | 늘 true(완성된 한 줄). 그 문장이 만들어지는 동안의 글자는 지금처럼 `agent_turn.turn.draft`로 흐르고, 응답이 도구 호출로 끝나는 순간 이 줄로 남는다. `delta`는 보내지 않는다 |
+
+- agent 줄: 도구 호출로 끝난 응답의 글(지금까지 `composing`으로 보였다가 거둬지던 소개 문장).
+  한 줄로 정리하고 400자에서 자른다. 턴이 자료(source)를 읽었으면 보내지 않는다(그 글은 검사
+  뒤에만 보이는 draft와 같다). 답의 내부 이름 검사(`agent_words.leaks`)에 걸리면 보내지 않는다.
+  최종 답은 지금처럼 검사 뒤 `answer`로 온다.
+- host 줄: 답한 데이터 질문(분할이면 답한 부분마다) 한 번씩, 많아야 네 줄. 지표와 테이블(그
+  계산의 spec이 잰 지표 ID를 이 턴의 도구 결과가 준 라벨로; 라벨이 없으면 줄이 없다), 읽은 기간
+  (`period`, 없으면 `period.latest`/`period.whole` 메모로 "전체 기간"), 기본 필터(`scope.default_filter`
+  메모의 용어), 결과 행 수. 되묻기·가려짐(withheld)·실패한 결과는 말하지 않는다. ID·SQL은 들어가지
+  않는다.
+- 턴의 `narration`(최근 64줄)에 저장되고, 비어 있으면 저장하지 않는다(기존 reader는 모르는 필드를
+  무시한다).
+
+```json
+{"type": "narration", "turn_id": "question-…", "sequence": 1, "source": "agent", "kind": "preface",
+ "text": "'총 통화 수'를 교대조 실적의 통화 건수 합계로 보겠습니다.", "words": {}, "language": "ko",
+ "at": "2026-10-27T03:12:04.120+00:00", "final": true}
+{"type": "narration", "turn_id": "question-…", "sequence": 2, "source": "host", "kind": "period",
+ "text": "기간이 없어 전체 기간으로 계산했습니다", "words": {}, "language": "ko",
+ "at": "2026-10-27T03:12:09.410+00:00", "final": true}
+```
+
 ## 순서 보장
 
 한 연결 안에서:
 
 1. `accepted`가 처음이다.
-2. 스트림이 깨어날 때마다(체크포인트·로컬 알림): 새 revision이면 `agent_turn`, 현재 단계나
+2. 스트림이 깨어날 때마다(체크포인트·로컬 알림): 새 revision이면 `agent_turn`, 새 줄마다
+   `narration`(번호 순), 현재 단계나
    그 `words`가 바뀌었으면 `progress`, 새로 확정된 결과마다 `result_ready`(확정된 순서) 순으로
    보낸다. 깨어나는 사이에 지나간 단계는 별도 이벤트 없이 다음 `progress`의 `history`에 있다.
 3. 모든 `progress`와 `result_ready`는 `answer`보다 먼저 온다. 턴이 끝나면 `finished: true`인
@@ -115,7 +156,7 @@ answerer runtime의 `agent_run` 스트림(`knoria_answerer.agent_stream.stream`)
    같은 번호의 `progress`가 다시 오면(단계·`words`·이력이 바뀐 경우) 앞의 것을 대신한다.
 5. 다시 연결하면(같은 턴 ID로 `agent_run`) 현재 `progress`(전체 `history` 포함)와 지금까지
    확정된 `result_ready`가 다시 온다. 클라이언트는 `part_id`로 중복을 걸러 낸다.
-6. `agent_turn.turn.withheld`가 있는(권한이 좁아진) 동안에는 두 이벤트 모두 보내지 않는다.
+6. `agent_turn.turn.withheld`가 있는(권한이 좁아진) 동안에는 `progress`·`result_ready`·`narration`을 보내지 않는다.
    withheld를 받으면 이미 그린 진행 문장과 결과도 기존 draft 규칙처럼 가린다.
 
 분할 질문에서 부분이 확정되거나 완료 수가 바뀌면 체크포인트가 한 번 더 저장되어, 내용이 같고

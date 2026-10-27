@@ -84,6 +84,7 @@ type Stream = {
   turn?: AgentTurn;
   progress?: LiveEvent;
   ready: LiveEvent[];
+  narration: LiveEvent[];
 };
 const connected = new Map<string, Stream>();
 
@@ -93,7 +94,11 @@ function attach(stream: Stream, following: Following) {
   following.accepted?.(stream.question);
   following.connection?.(stream.question, stream.state);
   if (stream.turn) following.agent?.(stream.turn);
-  for (const event of [...(stream.progress ? [stream.progress] : []), ...stream.ready])
+  for (const event of [
+    ...stream.narration,
+    ...(stream.progress ? [stream.progress] : []),
+    ...stream.ready,
+  ])
     following.live?.(event);
 }
 
@@ -116,6 +121,7 @@ export function resumeAgent(project: string, question: Question, following: Foll
     observers: new Set([following]),
     state: 'connecting',
     ready: [],
+    narration: [],
   };
   const each = (tell: (observer: Following) => void) => [...stream.observers].forEach(tell);
   const state = (next: AgentConnection) => {
@@ -133,9 +139,18 @@ export function resumeAgent(project: string, question: Question, following: Foll
       if (event.type === 'agent_turn') {
         stream.turn = event.turn;
         each((o) => o.agent?.(event.turn));
-      } else if (event.type === 'progress' || event.type === 'result_ready') {
+      } else if (
+        event.type === 'progress' ||
+        event.type === 'result_ready' ||
+        event.type === 'narration'
+      ) {
         if (event.type === 'progress') stream.progress = event;
-        else if (
+        else if (event.type === 'narration') {
+          if (
+            !stream.narration.some((e) => e.type === 'narration' && e.sequence === event.sequence)
+          )
+            stream.narration.push(event);
+        } else if (
           !stream.ready.some((e) => e.type === 'result_ready' && e.part_id === event.part_id)
         )
           stream.ready.push(event);

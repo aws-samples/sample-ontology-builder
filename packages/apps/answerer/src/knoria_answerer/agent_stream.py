@@ -14,7 +14,12 @@ from application.observing import polling_watch
 from application.questions.agent_loop import AgentModel
 from application.questions.agent_models import ENDED, AgentTurn, ReadyPart, TurnView, view
 from application.questions.agent_service import AgentService
-from application.questions.agent_steps import progress_event, progress_key, step_documents
+from application.questions.agent_steps import (
+    narration_event,
+    progress_event,
+    progress_key,
+    step_documents,
+)
 from application.questions.agent_store import TurnChanged
 from application.questions.execution_trace import keep as keep_trace
 from application.refusals import Refused
@@ -179,6 +184,7 @@ async def stream(
         # The additive events this connection sent (docs/AGENT-PROGRESS-EVENTS.md).
         progressed = ""
         sent_sequence = 0
+        narrated = 0
         offered: set[str] = set()
         while True:
             turn = await asyncio.to_thread(services.agent.get, project, turn_id, user)
@@ -209,6 +215,11 @@ async def stream(
                 }
                 seen = (current.revision, withheld)
             if not withheld:
+                # Narration accumulates: each line once, in order, above the current step.
+                for line in turn.narration:
+                    if line.sequence > narrated:
+                        yield narration_event(turn, line)
+                        narrated = line.sequence
                 # The documents its steps name, as this reader may see them now.
                 named = step_documents(turn)
                 visible = (

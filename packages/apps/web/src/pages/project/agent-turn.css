@@ -136,8 +136,30 @@
   }
 }
 
+/* What a running turn has said so far: lines added, never replaced. */
+.agent-narration {
+  display: grid;
+  gap: 2px;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-narration-line {
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  animation: agent-live-step-in 320ms ease both;
+}
+
+.agent-narration-line[data-source='host'] {
+  color: var(--muted);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .agent-live-step-text {
+  .agent-live-step-text,
+  .agent-narration-line {
     animation: none;
   }
 }
