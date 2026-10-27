@@ -401,3 +401,62 @@ def test_a_plan_is_said_before_its_rows_and_the_result_then_says_its_rows_alone(
     # Kept with the turn once it ends: served in its language, withheld never.
     assert [line.text for line in view(turn).narration] == [*said, "수치를 받았습니다"]
     assert view(turn, withheld="access.narrowed").narration == []
+
+
+def test_an_answer_a_later_path_computed_is_never_said_as_the_failed_specs_plan():
+    """Review f8e882776 #6: the direct path summed one table while the QuerySpec that fell
+    through measured another; its metric was said as the one computed. The plan's lines go,
+    no metric is said, the rows are."""
+    turn = a_turn()
+    listed_calls(turn)
+    running = {
+        "question_id": "q-1",
+        "status": "running",
+        "planned": PlannedCalculation(
+            measures=[PlannedMeasure(metric="db.calls.call_count", label="call_count")],
+            whole=True,
+        ).model_dump(mode="json"),
+    }
+    assert narrate_plan(turn, running)
+    returned = {
+        "question_id": "q-1",
+        "status": "answered",
+        "engine": "direct",
+        "columns": ["total"],
+        "rows_available": 1,
+        "total_rows": 1,
+        "notes": [{"code": "scope.default_filter", "params": {"term": "우리 회사"}}],
+    }
+    assert narrate_data(turn, returned, {"q-1": ["db.calls.call_count"]})
+    assert [line.kind for line in turn.narration] == ["default_filter", "rows"]
+    # Narrated from its stored question: the spec it keeps is not read.
+    from application.questions.question_store import InMemoryQuestionRepository, Question
+    from core.query.answer import Answer
+    from core.query.spec import Measure, QuerySpec
+
+    spec = QuerySpec(answerable=True, measures=[Measure(metric="db.calls.call_count", label="n")])
+    questions = InMemoryQuestionRepository()
+    for engine in ("direct", "queryspec"):
+        questions.put(
+            Question(
+                id=f"q-{engine}",
+                project_id="p",
+                conversation_id="c",
+                question="통화 수",
+                asked_by="owner",
+                asked_at=datetime.now(UTC),
+                status="answered",
+                answer=Answer(
+                    question="통화 수", knowledge_version=1, status="answered", engine=engine,
+                    spec=spec,
+                    columns=["n"], rows=[["7"]],
+                ),
+            )
+        )  # fmt: skip
+        loop, fresh = loop_for(None, AgentLimits())
+        listed_calls(fresh)
+        loop.service = type("S", (), {"questions": questions})()
+        result = {**returned, "question_id": f"q-{engine}", "engine": engine, "notes": []}
+        asyncio.run(loop._narrate(fresh, result))
+        kinds = [line.kind for line in fresh.narration]
+        assert kinds == (["rows"] if engine == "direct" else ["metric", "rows"])
