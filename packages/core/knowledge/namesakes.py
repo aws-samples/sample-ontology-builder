@@ -13,6 +13,8 @@ counted (keys verified, columns counted unique), before the knowledge is merged:
   the verified key's distinct values, another column counted one a row): 2026-10-23 review
   O, No 3, "등록 완료 단말 수" by the key and "등록 시작 단말 수" by a second identifier,
   one filter, asked back as two figures;
+- the same on the knowledge as merged, published ones too, but for those a person named
+  (fold_published);
 - metrics of one table sharing a label and computing apart each keep their own, told
   apart by their name after it ("구성 성공률 (config_success_rate_finished)"): a word they
   still share (a synonym) is a name collision (name_collisions), asked back when a
@@ -24,8 +26,14 @@ from collections.abc import Iterable
 
 from core.analysis.interpret import condition_key
 from core.knowledge.counted import counts_rows
-from core.knowledge.model import MetricKnowledge, TableKnowledge
+from core.knowledge.model import (
+    KnowledgeSnapshot,
+    MetricComputation,
+    MetricKnowledge,
+    TableKnowledge,
+)
 from core.knowledge.semantics import _norm
+from core.knowledge.time_partitions import named_metrics
 
 
 def per_row(
@@ -93,6 +101,33 @@ def one_per_definition(
     """`metrics` with each table's alike ones made one and its namesakes told apart
     (module docstring), in their order. `tables`: what was counted of their rows (keys
     verified, unique columns); without them a count is one with another of its own key."""
+    metrics = fold_alike(metrics, tables)
+    # One label, several definitions on one table: each its own label.
+    labelled: dict[tuple[str, str], list[MetricKnowledge]] = defaultdict(list)
+    for m in metrics:
+        labelled[(m.table, _norm(m.label))].append(m)
+    told = {
+        m.id: f"{m.label} ({m.name})"
+        for group in labelled.values()
+        if len(group) > 1
+        for m in group
+    }
+    return [m.model_copy(update={"label": told[m.id]}) if m.id in told else m for m in metrics]
+
+
+def fold_alike(
+    metrics: list[MetricKnowledge],
+    tables: Iterable[TableKnowledge] = (),
+    keep: frozenset[str] = frozenset(),
+) -> list[MetricKnowledge]:
+    """`metrics` with each table's valid ones computing alike (module docstring) made one,
+    in their order: the first is kept, the others' labels and synonyms become its synonyms,
+    and what divided by them (a ratio, a waiting proposal, a declined definition) divides
+    by it.
+
+    `keep`: ids never folded away (a person's edit or term names them, a proposal waits on
+    them). One of them computing alike with others is the one they fold into, the first
+    of them if several: two a person named stay two."""
     by_id = {m.id: m for m in metrics}
     counted = {t.id: t for t in tables}
     # Denominators first (they divide by nothing), so a ratio's own reads them merged.
@@ -109,33 +144,71 @@ def one_per_definition(
             over = by_id[merged[metric.divide_by]]
             computes = (computes[0], _computes(over, by_id, counted)[0])
         first = kept.setdefault(computes, metric.id)
-        if first != metric.id:
+        if first == metric.id:
+            continue
+        if metric.id not in keep:
             merged[metric.id] = first
-    if merged:
-        words: dict[str, list[str]] = defaultdict(list)
-        for gone, into in merged.items():
-            words[into] += [by_id[gone].label, *by_id[gone].synonyms]
-        out = []
-        for m in metrics:
-            if m.id in merged:
-                continue
-            update: dict[str, object] = {}
-            if m.id in words:
-                said = {_norm(m.label), *(_norm(s) for s in m.synonyms)}
-                more = [w for w in dict.fromkeys(words[m.id]) if w.strip() and _norm(w) not in said]
-                update["synonyms"] = [*m.synonyms, *more]
-            if m.divide_by in merged:
-                update["divide_by"] = merged[m.divide_by]
-            out.append(m.model_copy(update=update) if update else m)
-        metrics = out
-    # One label, several definitions on one table: each its own label.
-    labelled: dict[tuple[str, str], list[MetricKnowledge]] = defaultdict(list)
+        elif first not in keep:
+            # The one a person named is the one kept: the first, unnamed, folds into it.
+            kept[computes] = metric.id
+            merged = {g: metric.id if i == first else i for g, i in merged.items()}
+            merged[first] = metric.id
+    if not merged:
+        return metrics
+    words: dict[str, list[str]] = defaultdict(list)
+    for gone in (m for m in metrics if m.id in merged):
+        words[merged[gone.id]] += [gone.label, *gone.synonyms]
+
+    def over(m: MetricKnowledge | MetricComputation) -> MetricKnowledge | MetricComputation:
+        if m.divide_by not in merged:
+            return m
+        return m.model_copy(update={"divide_by": merged[m.divide_by]})
+
+    out = []
     for m in metrics:
-        labelled[(m.table, _norm(m.label))].append(m)
-    told = {
-        m.id: f"{m.label} ({m.name})"
-        for group in labelled.values()
-        if len(group) > 1
-        for m in group
+        if m.id in merged:
+            continue
+        update: dict[str, object] = {}
+        if m.id in words:
+            said = {_norm(m.label), *(_norm(s) for s in m.synonyms)}
+            more = [w for w in dict.fromkeys(words[m.id]) if w.strip() and _norm(w) not in said]
+            update["synonyms"] = [*m.synonyms, *more]
+        if m.divide_by in merged:
+            update["divide_by"] = merged[m.divide_by]
+        if m.proposed is not None and m.proposed.divide_by in merged:
+            update["proposed"] = over(m.proposed)
+        if any(d.divide_by in merged for d in m.declined):
+            update["declined"] = [over(d) for d in m.declined]
+        out.append(m.model_copy(update=update) if update else m)
+    return out
+
+
+def fold_published(snapshot: KnowledgeSnapshot, analysed: Iterable[str]) -> KnowledgeSnapshot:
+    """The knowledge as merged over an analysis of the `analysed` tables, their valid
+    metrics computing alike made one (fold_alike), published or not.
+
+    A re-analysis folds what it proposes into the published metric of its definition
+    (merge._one_per_definition), but two published ones stayed two: once in, by a release
+    before the rule or a run that read one invalid, every later analysis kept both, and a
+    question saying a word of both was asked which (2026-10-27: 77 such on one project's
+    tables, one of them two labels of one ratio, each published). Those a person's edit or
+    term names, or a proposal or a declined definition waits on, are never folded away
+    (fold_alike's `keep`); other tables' metrics are not this analysis's to fold. A
+    definition pair holding one folded away goes: it is measured again from the knowledge
+    as published (definitions.py)."""
+    tables = set(analysed)
+    keep = named_metrics(snapshot) | {
+        m.id for m in snapshot.metrics if m.table not in tables or m.proposed or m.declined
     }
-    return [m.model_copy(update={"label": told[m.id]}) if m.id in told else m for m in metrics]
+    metrics = fold_alike(snapshot.metrics, snapshot.tables, keep)
+    if len(metrics) == len(snapshot.metrics):
+        return snapshot
+    ids = {m.id for m in metrics}
+    return snapshot.model_copy(
+        update={
+            "metrics": metrics,
+            "definition_pairs": [
+                p for p in snapshot.definition_pairs if all(i in ids for i in p.metrics)
+            ],
+        }
+    )

@@ -258,3 +258,76 @@ def test_name_collisions_and_namesake_asks_see_one_count_of_the_rows():
     lone = held.model_copy(update={"metrics": [by_id, by_ref]})
     lone = lone.model_copy(update={"name_collisions": name_collisions(apart)})
     assert namesake_choice(lone, spec, "준비 단말 수 알려줘")[1] is None
+
+
+def _published(*metrics, **extra):
+    columns = [column("id", "string", "identifier"), column("state", "string", "code")]
+    tables = [table("d.devices", columns), table("d.other", columns)]
+    return snapshot(tables, metrics=list(metrics), **extra)
+
+
+def test_published_metrics_computing_alike_are_made_one_unless_a_person_named_them():
+    from core.knowledge.model import DefinitionPair, MetricComputation
+    from core.knowledge.namesakes import fold_published
+
+    metrics = [
+        known("all", "전체 단말 수"),
+        known("finished", "결과 확정 단말 수", FINISHED),
+        known("finished_2", "완료 단말 수", Filter(column="state", op="in", value=["FAIL", "OK"])),
+        known("rate", "완료율", DONE, over="finished", synonyms=["완료 비율"]),
+        known("share", "완료 단말 비율", DONE, over="finished_2"),
+        # Waiting on its denominator: its proposal and a declined definition divide by it.
+        known("waits", "대기율", DONE, over="all").model_copy(
+            update={
+                "proposed": known("waits", "대기율", DONE, over="finished_2"),
+                "declined": [
+                    MetricComputation(
+                        aggregation="count_distinct",
+                        target_column="id",
+                        time_column=None,
+                        divide_by="d.devices.finished_2",
+                    )
+                ],
+            }
+        ),
+    ]
+    pair = DefinitionPair(metrics=("d.devices.share", "d.devices.all"))
+    out = fold_published(_published(*metrics, definition_pairs=[pair]), ["d.devices"])
+    by = {m.name: m for m in out.metrics}
+    assert set(by) == {"all", "finished", "rate", "waits"}
+    assert by["finished"].synonyms == ["완료 단말 수"]
+    assert by["rate"].synonyms == ["완료 비율", "완료 단말 비율"]
+    assert by["waits"].proposed.divide_by == "d.devices.finished"
+    assert by["waits"].declined[0].divide_by == "d.devices.finished"
+    # A pair holding one folded away is measured again, not kept naming nothing.
+    assert out.definition_pairs == []
+
+    # A person's edit names the second: it is the one kept, the first folds into it.
+    edits = [{"kind": "metric.update", "metric": "d.devices.share", "label": "완료 단말 비율"}]
+    named = fold_published(_published(*metrics, edits=edits), ["d.devices"])
+    assert {m.name for m in named.metrics} == {"all", "finished", "share", "waits"}
+    assert "완료율" in next(m for m in named.metrics if m.name == "share").synonyms
+    # Both named: both stay.
+    both = [*edits, {"kind": "metric.update", "metric": "d.devices.rate", "label": "완료율"}]
+    kept = fold_published(_published(*metrics, edits=both), ["d.devices"])
+    assert {"rate", "share"} <= {m.name for m in kept.metrics}
+    # Not this analysis's tables, or a proposal waiting on it: not folded away.
+    assert fold_published(_published(*metrics), ["d.other"]).metrics == metrics
+    proposing = metrics[4].model_copy(update={"proposed": known("share", "x", DONE, over="all")})
+    waiting = fold_published(_published(*metrics[:4], proposing), ["d.devices"])
+    assert "share" in {m.name for m in waiting.metrics}
+
+
+def test_a_metric_folded_away_by_another_named_later_folds_into_that_one():
+    from core.knowledge.namesakes import fold_alike
+
+    metrics = [
+        known("a", "확정 수", FINISHED),
+        known("b", "완료 수", FINISHED),
+        known("c", "끝난 수", FINISHED),
+        known("rate", "완료율", DONE, over="a"),
+    ]
+    out = {m.name: m for m in fold_alike(metrics, keep=frozenset({"d.devices.c"}))}
+    assert set(out) == {"c", "rate"}
+    assert out["c"].synonyms == ["확정 수", "완료 수"]
+    assert out["rate"].divide_by == "d.devices.c"
