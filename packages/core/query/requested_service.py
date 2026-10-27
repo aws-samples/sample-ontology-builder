@@ -68,6 +68,14 @@ def requested_service(
                 break
     if not scopes:
         return None
+    if person is not None:
+        # A split calculation may narrow the user's selection, never widen it or
+        # create one. Keep all requested services when this part names none of them.
+        part = named_scopes(snapshot, question)
+        allowed = set().union(*scopes.values())
+        part_tables = set().union(*part.values()) if part else set()
+        if part_tables and part_tables <= allowed:
+            scopes = part
     known = {t.id for t in snapshot.tables}
     tables = set().union(*scopes.values()) & known
     assigned = {

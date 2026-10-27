@@ -356,7 +356,8 @@ def test_unscoped_definition_choices_ask_for_service_without_carrying_metric_fil
     assert not executed and len(model.calls) == 1
 
 
-def test_service_question_can_include_a_grounded_twin_omitted_by_the_model():
+@pytest.mark.parametrize("column", ["state", None])
+def test_service_question_can_include_a_grounded_twin_omitted_by_the_model(column):
     from core.query.service_choice import service_before_definition
 
     snapshot = known()
@@ -370,8 +371,8 @@ def test_service_question_can_include_a_grounded_twin_omitted_by_the_model():
         term="정책 성공률",
         question="Which rate?",
         options=[
-            Option(label="Alpha rate", refers=[TermRef(table="d.alpha", column="state")]),
-            Option(label="Bravo rate", refers=[TermRef(table="d.bravo", column="state")]),
+            Option(label="Alpha rate", refers=[TermRef(table="d.alpha", column=column)]),
+            Option(label="Bravo rate", refers=[TermRef(table="d.bravo", column=column)]),
         ],
     )
     asking = service_before_definition(snapshot, clarification, "정책 성공률은?")
@@ -379,6 +380,75 @@ def test_service_question_can_include_a_grounded_twin_omitted_by_the_model():
     assert {o.label for o in asking.options} == {"Alpha", "Bravo", "Charlie"}
     # An explicit service still uses the scope guard/re-read path, not another service question.
     assert service_before_definition(snapshot, clarification, "Alpha 정책 성공률은?") is None
+
+
+def test_definition_to_service_choice_uses_the_same_complete_service_options():
+    from core.query.service_choice import service_before_definition
+
+    snapshot = known()
+    snapshot.tables.append(table("charlie"))
+    snapshot.terms.append(
+        snapshot.terms[0].model_copy(
+            update={"term": "Charlie", "synonyms": [], "refers": [TermRef(table="d.charlie")]}
+        )
+    )
+    options = []
+    for term, name in zip(snapshot.terms[:2], ("alpha", "bravo"), strict=True):
+        # These definition tables have no cross-service counterpart. Their service's
+        # event table does; asking for a service must not preselect the definition.
+        special = table(f"{name}_special").model_copy(
+            update={
+                "columns": [
+                    ColumnKnowledge(name="id", type="string", role="identifier"),
+                    ColumnKnowledge(name=f"{name}_result", type="string", role="code"),
+                ]
+            }
+        )
+        snapshot.tables.append(special)
+        term.refers.append(TermRef(table=special.id))
+        options.append(
+            Option(
+                label=f"{name} result",
+                refers=[TermRef(table=special.id, column=f"{name}_result", values=["Success"])],
+            )
+        )
+    clarification = Clarification(term="policy rate", question="Which definition?", options=options)
+    asking = service_before_definition(snapshot, clarification, "policy rate?")
+    assert asking is not None
+    assert {o.label for o in asking.options} == {"Alpha", "Bravo", "Charlie"}
+    assert all(not r.column and not r.values for o in asking.options for r in o.refers)
+
+
+def test_service_options_do_not_expand_through_one_services_unrelated_tables():
+    from core.query.service_choice import service_before_definition
+
+    snapshot = known()
+    for name in ("alpha_accounts", "delta_accounts"):
+        snapshot.tables.append(table(name).model_copy(update={"role": "dimension"}))
+    snapshot.terms[0].refers.append(TermRef(table="d.alpha_accounts"))
+    snapshot.terms.append(
+        snapshot.terms[1].model_copy(
+            update={
+                "term": "Delta",
+                "synonyms": [],
+                "refers": [TermRef(table="d.delta_accounts")],
+            }
+        )
+    )
+    clarification = Clarification(
+        term="policy rate",
+        question="Which service?",
+        options=[
+            Option(
+                label="Alpha",
+                refers=[TermRef(table="d.alpha"), TermRef(table="d.alpha_accounts")],
+            ),
+            Option(label="Bravo", refers=[TermRef(table="d.bravo")]),
+        ],
+    )
+    asking = service_before_definition(snapshot, clarification, "policy rate?")
+    assert asking is not None
+    assert {o.label for o in asking.options} == {"Alpha", "Bravo"}
 
 
 def test_a_service_already_chosen_constrains_the_next_reading():
@@ -461,3 +531,68 @@ def test_a_service_question_does_not_drop_options_after_the_fourth():
         "Echo",
         "Foxtrot",
     }
+
+
+def test_a_part_can_narrow_to_one_of_the_services_the_person_requested():
+    snapshot = known()
+    with asked_by_person("Alpha와 Bravo 정책 성공률을 각각 알려줘"):
+        scope = requested_service(snapshot, "Alpha 정책 성공률은?")
+        assert scope is not None and scope.tables == {"d.alpha"}
+        assert {m.table for m in candidate_catalog(snapshot, "Alpha 정책 성공률은?").metrics} == {
+            "d.alpha"
+        }
+        # A part without a service still inherits the whole request.
+        inherited = requested_service(snapshot, "정책 성공률은?")
+        assert inherited is not None and inherited.tables == {"d.alpha", "d.bravo"}
+        both = requested_service(snapshot, "Alpha와 Bravo 정책 성공률을 비교해줘")
+        assert both is not None and both.tables == inherited.tables
+
+
+def test_a_split_part_cannot_answer_from_another_requested_parts_service():
+    model = Model(spec("bravo"), spec("alpha"))
+    with asked_by_person("Alpha와 Bravo 정책 성공률을 각각 알려줘"):
+        result, executed = run(model, "Alpha 정책 성공률은?")
+    assert result.status == "answered", result.message
+    assert float(result.rows[0][0]) == pytest.approx(2 / 3)
+    assert len(model.calls) == 2
+    assert executed and all('"bravo"' not in sql for sql in executed)
+
+
+def test_early_definition_choices_follow_the_same_part_scope():
+    from core.query.metric_choice import metric_asked
+
+    snapshot = known()
+    one = metrics("bravo")[1].model_copy(update={"label": "등록 기기", "synonyms": []})
+    two = one.model_copy(
+        update={"id": "d.bravo.other", "name": "other", "filters": [], "divide_by": None}
+    )
+    snapshot.metrics = [*metrics("alpha"), one, two]
+    snapshot.name_collisions = [NameCollision(word="등록 기기", metrics=[one.id, two.id])]
+    with asked_by_person("Alpha와 Bravo 등록 기기를 각각 알려줘"):
+        assert metric_asked(snapshot, "Alpha 등록 기기는?") is None
+
+
+def test_a_part_cannot_expand_the_original_multi_service_selection():
+    snapshot = known()
+    snapshot.tables.append(table("charlie"))
+    snapshot.terms.append(
+        snapshot.terms[0].model_copy(
+            update={
+                "term": "Charlie",
+                "synonyms": [],
+                "refers": [TermRef(table="d.charlie")],
+            }
+        )
+    )
+    with asked_by_person("Alpha와 Bravo 정책 성공률을 각각 알려줘"):
+        scope = requested_service(snapshot, "Alpha와 Charlie 정책 성공률을 비교해줘")
+        assert scope is not None and scope.tables == {"d.alpha", "d.bravo"}
+        assert "d.charlie" in scope.outside
+
+
+def test_a_part_can_narrow_a_previously_chosen_service_set():
+    from core.query.alike_tables import EACH
+
+    with asked_by_person("선택한 서비스의 정책 성공률을 알려줘"):
+        scope = requested_service(known(), "Alpha 정책 성공률은?", (EACH + "d.alpha,d.bravo",))
+        assert scope is not None and scope.tables == {"d.alpha"}
