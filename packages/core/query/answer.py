@@ -90,6 +90,7 @@ from core.query.relative_days import (
     month_last_weeks,
     resolved,
 )
+from core.query.requested_service import requested_service
 from core.query.retry_policy import SelectionMismatch, semantic_failure
 from core.query.review import (
     REFUSED_KINDS,
@@ -590,7 +591,7 @@ def _spec_path(
                 sent = (as_written(failed[0], written), failed[1])
             with span("intent", correction=bool(sent)):
                 authored = engine.author(
-                    SpecRequest(question, hinted, today, history, answered, sent)
+                    SpecRequest(question, hinted, today, history, answered, sent, tuple(chosen))
                 )
             result.tokens = _added(result.tokens, authored.tokens)
         except (ContextTooLarge, ModelBusy) as error:
@@ -618,6 +619,26 @@ def _spec_path(
         if fresh is not None:
             snapshot = fresh(hinted)
         spec = canonical_tables(spec, snapshot.table_aliases)
+        service = requested_service(snapshot, question, chosen)
+        if service is not None and (service_mismatch := service.mismatch(snapshot, spec)):
+            if attempt:
+                from core.query.asked_words import asked as asked_words
+
+                message = asked_words(
+                    "service_scope_failed", word=", ".join(service.names), options=""
+                )
+                return result.model_copy(
+                    update={
+                        "status": "not_answerable",
+                        "spec": spec,
+                        "message": message,
+                        "refusal": _refusal(
+                            "service.scope_mismatch", {"services": list(service.names)}
+                        ),
+                    }
+                ), None
+            failed, why = (spec, service_mismatch), "compile"
+            continue
         if not authored.replayed and days_not_stated(question, spec):
             # Days the question does not state (a relative phrase, a date without its
             # year, no quote of its words): code's to find, never the model's
@@ -1123,9 +1144,19 @@ def _what_it_asks(
         refused = result.model_copy(update={"status": "not_answerable", "message": said})
         return spec, (refused, _fell("shape", said, shape="join.self_role"))
     if not spec.answerable and spec.clarify:
+        from core.query.service_choice import service_before_definition
+
+        service = service_before_definition(snapshot, spec.clarify, question, chosen)
+        if service is not None:
+            spec = spec.model_copy(update={"clarify": service})
+            result.spec = spec
         # The model's question back, said in labels (shown_clarification).
         clarification = shown_clarification(
-            grounded_options(spec.clarify, snapshot), spec, snapshot
+            grounded_options(
+                spec.clarify, snapshot, SERVICE_OPTIONS if asks_service(spec.clarify) else 4
+            ),
+            spec,
+            snapshot,
         )
         asked = result.model_copy(
             update={

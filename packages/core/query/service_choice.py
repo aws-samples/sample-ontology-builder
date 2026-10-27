@@ -1252,3 +1252,56 @@ def _apart(
         if unkept(snapshot, required, split, part) or lost_shape(snapshot, spec, m, part):
             return None  # a part that would count otherwise (a ratio as a sum): asked
     return split
+
+
+def service_before_definition(
+    snapshot: KnowledgeSnapshot,
+    clarification: Clarification,
+    question: str,
+    chosen: Sequence[str] = (),
+) -> Clarification | None:
+    """A model's cross-service definition choices must ask for the service first.
+
+    Ground services in their table groups, not in the model's option labels. Existing
+    twin/role gates may reveal a relevant service the model omitted from its choices.
+    A mixed-service calculation or an ungrounded/document choice is left alone.
+    """
+    from core.query.metric_choice import asks_service
+    from core.query.requested_service import requested_service
+
+    person = person_words()
+    if requested_service(snapshot, question, chosen) is not None or asks_service(clarification):
+        return None
+    groups = service_groups(snapshot)
+    selected: dict[str, Service] = {}
+    tables: dict[str, set[str]] = {}
+    for option in clarification.options:
+        refs = [(ref.table, ref.column) for ref in option.refers if ref.table is not None]
+        if len(refs) != len(option.refers) or any(table not in groups for table, _ in refs):
+            return None
+        names = {groups[table].name for table, _ in refs}
+        if len(names) != 1:
+            return None
+        group = groups[refs[0][0]]
+        selected.setdefault(group.name, Service(group.name, group.words, group.tables))
+        for table, column in refs:
+            columns = tables.setdefault(table, set())
+            if column:
+                columns.add(column)
+    if len(selected) < 2:
+        return None
+    for table_id, columns in tables.items():
+        asking, _ = service_gate(
+            snapshot, question, {table_id}, person=person, columns={table_id: columns}
+        )
+        if asking is None:
+            continue
+        for option in asking.options:
+            refs = [
+                ref.table for ref in option.refers if ref.table is not None and ref.table in groups
+            ]
+            names = {groups[table].name for table in refs}
+            if len(names) == 1:
+                group = groups[refs[0]]
+                selected.setdefault(group.name, Service(group.name, group.words, group.tables))
+    return _ask(clarification.term, list(selected.values()), note_names(snapshot))
