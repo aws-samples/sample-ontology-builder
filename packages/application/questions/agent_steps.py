@@ -6,10 +6,12 @@ fixed template in the turn's language, filled only with labels the person can al
 elsewhere on the screen (a metric's or table's label from the catalog, a document's name)
 and counts. An id never fills one: a label that is only an id is dropped.
 
-Narration lines accumulate beside the steps (`narrate_agent`, `narrate_data`): the agent's
-own sentence before a tool call (the text its response already carried, checked as an
-answer's words are for internal names), and the facts a data result already decided (its
-metric and table, the period it read, a default filter, its rows), said by templates.
+Narration lines accumulate beside the steps (`narrate_agent`, `narrate_plan`,
+`narrate_data`): the agent's own sentence before a tool call (the text its response already
+carried, checked as an answer's words are for internal names), what a data question is about
+to compute as its SQL starts (its metric and table, its period, a default filter), and what
+its result decided once it returns (its rows; the rest too when its plan was not seen),
+said by templates.
 
 A data question's result is shown before the final answer once nothing left in the turn
 can change it (`settled`); the stream reads its rows through the public question filter
@@ -151,9 +153,67 @@ NARRATION: dict[str, dict[str, tuple[tuple[str, str], ...]]] = {
         "ja": (("term", "既定のフィルター「{term}」を適用しました"),),
     },
     "rows": {
-        "ko": (("rows", "결과 {rows}행을 준비했습니다"), ("", "수치를 준비했습니다")),
-        "en": (("rows", "Prepared {rows} result rows"), ("", "The figure is ready")),
-        "ja": (("rows", "結果{rows}行を用意しました"), ("", "数値を用意しました")),
+        "ko": (("rows", "결과 {rows}행을 받았습니다"), ("", "수치를 받았습니다")),
+        "en": (("rows", "Received {rows} result rows"), ("", "Received the figure")),
+        "ja": (("rows", "結果{rows}行を受け取りました"), ("", "数値を受け取りました")),
+    },
+    # Said as a data question's SQL starts (narrate_plan): what it is about to compute.
+    "plan": {
+        "ko": (
+            ("table start", "'{metric}'을(를) '{table}'에서 {start}~{end} 기간으로 계산하겠습니다"),
+            (
+                "table latest",
+                "'{metric}'을(를) '{table}'에서 최신 데이터({latest}) 기준으로 계산하겠습니다",
+            ),
+            ("table whole", "'{metric}'을(를) '{table}'에서 전체 기간으로 계산하겠습니다"),
+            ("table", "'{metric}'을(를) '{table}'에서 계산하겠습니다"),
+            ("start", "'{metric}'을(를) {start}~{end} 기간으로 계산하겠습니다"),
+            ("latest", "'{metric}'을(를) 최신 데이터({latest}) 기준으로 계산하겠습니다"),
+            ("whole", "'{metric}'을(를) 전체 기간으로 계산하겠습니다"),
+            ("", "'{metric}'을(를) 계산하겠습니다"),
+        ),
+        "en": (
+            ("table start", "Computing '{metric}' from '{table}' for {start} to {end}"),
+            ("table latest", "Computing '{metric}' from '{table}' on the latest data ({latest})"),
+            ("table whole", "Computing '{metric}' from '{table}' over the whole period"),
+            ("table", "Computing '{metric}' from '{table}'"),
+            ("start", "Computing '{metric}' for {start} to {end}"),
+            ("latest", "Computing '{metric}' on the latest data ({latest})"),
+            ("whole", "Computing '{metric}' over the whole period"),
+            ("", "Computing '{metric}'"),
+        ),
+        "ja": (
+            ("table start", "「{metric}」を「{table}」から{start}〜{end}の期間で計算します"),
+            ("table latest", "「{metric}」を「{table}」から最新データ({latest})で計算します"),
+            ("table whole", "「{metric}」を「{table}」から全期間で計算します"),
+            ("table", "「{metric}」を「{table}」から計算します"),
+            ("start", "「{metric}」を{start}〜{end}の期間で計算します"),
+            ("latest", "「{metric}」を最新データ({latest})で計算します"),
+            ("whole", "「{metric}」を全期間で計算します"),
+            ("", "「{metric}」を計算します"),
+        ),
+    },
+    "plan_period": {
+        "ko": (
+            ("start", "{start}~{end} 기간으로 계산하겠습니다"),
+            ("latest", "기간이 없어 최신 데이터({latest}) 기준으로 계산하겠습니다"),
+            ("whole", "기간이 없어 전체 기간으로 계산하겠습니다"),
+        ),
+        "en": (
+            ("start", "Computing for {start} to {end}"),
+            ("latest", "No period was given, so computing on the latest data ({latest})"),
+            ("whole", "No period was given, so computing over the whole period"),
+        ),
+        "ja": (
+            ("start", "{start}〜{end}の期間で計算します"),
+            ("latest", "期間の指定がないため最新データ({latest})で計算します"),
+            ("whole", "期間の指定がないため全期間で計算します"),
+        ),
+    },
+    "plan_default_filter": {
+        "ko": (("term", "기본 필터 '{term}'을(를) 적용합니다"),),
+        "en": (("term", "Applying the default filter '{term}'"),),
+        "ja": (("term", "既定のフィルター「{term}」を適用します"),),
     },
     "no_rows": {
         "ko": (("", "조건에 맞는 행이 없습니다"),),
@@ -528,15 +588,20 @@ def progress_key(event: dict[str, Any]) -> str:
 
 def narration_text(line: NarrationLine, language: str | None) -> str:
     """A narration line's sentence: the agent's own words, or its kind's template in
-    `language` (Korean when it has none) filled with its words."""
+    `language` (Korean when it has none) filled with its words: the first whose slot's
+    words and placeholders it has."""
     if line.source == "agent":
         return line.text
-    templates = NARRATION[line.kind]
-    for _slot, template in templates.get(language or "ko", templates["ko"]):
-        needed = re.findall(r"{(\w+)}", template)
+    templates = NARRATION.get(line.kind)
+    if templates is None:
+        return line.text
+    for slot, template in templates.get(language or "ko", templates["ko"]):
+        # Its slot's words and its placeholders' are all there (a slot may name a word it
+        # does not show: whole).
+        needed = [*slot.split(), *re.findall(r"{(\w+)}", template)]
         if not all(name in line.words for name in needed):
             continue
-        return template.format(**line.words) if needed else template
+        return template.format(**line.words)
     return ""
 
 
@@ -642,6 +707,74 @@ def _facts(turn: AgentTurn, part: dict[str, Any], metrics: list[str]) -> list[di
     return found
 
 
+# The lines said of a calculation about to run (narrate_plan), by kind.
+PLAN_KINDS = frozenset({"plan", "plan_period", "plan_default_filter"})
+MAX_PLANNED_FILTERS = 2
+
+
+def _planned_words(turn: AgentTurn, planned: dict[str, Any]) -> list[dict[str, Any]]:
+    """What a running calculation is about to compute (question_store.PlannedCalculation,
+    as get_question serves it), as narration lines' kinds and words: its first measure by
+    the label the turn's tool results gave its metric (else its result column's name),
+    the table that label is of, its period, and its default filters' terms."""
+    found: list[dict[str, Any]] = []
+    period: dict[str, str | int] = {}
+    if (start := _date(planned.get("start"))) and (end := _date(planned.get("end"))):
+        period = {"start": start, "end": end}
+    elif latest := _word(str(planned.get("latest") or "")):
+        period = {"latest": latest}
+    elif planned.get("whole") is True:
+        period = {"whole": 1}
+    named, tables = labels(turn)["metric"], _metric_tables(turn)
+    read = names_read(turn.messages)
+    for measure in planned.get("measures") or []:
+        if not isinstance(measure, dict):
+            continue
+        metric = str(measure.get("metric") or "")
+        # A column's name the model wrote is checked as its words are; a catalog label not.
+        label = named.get(metric) or _word(measure.get("label"))
+        if not label or (label not in named.values() and leaks(label, read)):
+            continue
+        table = tables.get(metric, "")
+        found.append(
+            {
+                "kind": "plan",
+                "words": {"metric": label, **({"table": table} if table else {}), **period},
+            }
+        )
+        break
+    else:
+        if period:
+            found.append({"kind": "plan_period", "words": period})
+    for term in (planned.get("default_filters") or [])[:MAX_PLANNED_FILTERS]:
+        if (word := _word(term)) and not leaks(word, read):
+            found.append({"kind": "plan_default_filter", "words": {"term": word}})
+    return found
+
+
+def narrate_plan(turn: AgentTurn, question: dict[str, Any], now: datetime | None = None) -> bool:
+    """A data question (or a split's part) as get_question serves it while it runs: what
+    its calculation is about to compute is said once, before its rows come, never for one
+    withheld. Whether a line was added."""
+    if not _kept(turn) or not isinstance(question, dict):
+        return False
+    planned, part_id = question.get("planned"), question.get("question_id")
+    if (
+        not isinstance(planned, dict)
+        or not isinstance(part_id, str)
+        or question.get("status") != "running"
+        or question.get("withheld")
+    ):
+        return False
+    if any(line.call_id == part_id for line in turn.narration if line.source == "host"):
+        return False
+    now = now or datetime.now(UTC)
+    found = _planned_words(turn, planned)
+    for fact in found:
+        _say(turn, {"source": "host", "call_id": part_id, **fact}, now)
+    return bool(found)
+
+
 def narrate_data(
     turn: AgentTurn,
     result: dict[str, Any],
@@ -649,9 +782,9 @@ def narrate_data(
     now: datetime | None = None,
 ) -> bool:
     """A data call's result: each answered part (a split's parts too) is said in a few
-    lines from what it decided, once per part, never for one withheld or asked back.
-    `measured`: the metric ids each part's calculation measured, by part id. Whether a
-    line was added."""
+    lines from what it decided, once per part, never for one withheld or asked back; a
+    part whose plan was said (narrate_plan) by its rows alone. `measured`: the metric ids
+    each part's calculation measured, by part id. Whether a line was added."""
     if not _kept(turn) or not isinstance(result, dict):
         return False
     now = now or datetime.now(UTC)
@@ -659,7 +792,9 @@ def narrate_data(
         parts = [p for p in result.get("part_results") or [] if isinstance(p, dict)]
     else:
         parts = [result]
-    said = {line.call_id for line in turn.narration if line.source == "host"}
+    host = [line for line in turn.narration if line.source == "host"]
+    said = {line.call_id for line in host if line.kind not in PLAN_KINDS}
+    planned = {line.call_id for line in host if line.kind in PLAN_KINDS}
     added = False
     for part in parts:
         part_id = part.get("question_id")
@@ -671,7 +806,10 @@ def narrate_data(
             or part.get("clarification")
         ):
             continue
-        for fact in _facts(turn, part, (measured or {}).get(part_id, [])):
+        facts = _facts(turn, part, (measured or {}).get(part_id, []))
+        if part_id in planned:
+            facts = [f for f in facts if f["kind"] in {"rows", "no_rows"}]
+        for fact in facts:
             _say(turn, {"source": "host", "call_id": part_id, **fact}, now)
             added = True
         said.add(part_id)

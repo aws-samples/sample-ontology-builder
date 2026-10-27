@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from test_agent_context import answered, loop_for, tool_use
 
 from application.questions.agent_loop import ModelReply
-from application.questions.agent_models import AgentLimits, StepCode, ToolCall
+from application.questions.agent_models import AgentLimits, AgentTurn, StepCode, ToolCall, view
 from application.questions.agent_steps import (
     NARRATION,
     TEMPLATES,
@@ -22,6 +22,7 @@ from application.questions.agent_steps import (
     labels,
     narrate_agent,
     narrate_data,
+    narrate_plan,
     narration_text,
     note_ready,
     progress_event,
@@ -31,6 +32,7 @@ from application.questions.agent_steps import (
     total_ms,
 )
 from application.questions.agent_words import untrusted
+from application.questions.question_store import PlannedCalculation, PlannedMeasure
 
 CODES: tuple[StepCode, ...] = tuple(TEMPLATES)
 WORDS = {
@@ -287,8 +289,8 @@ def test_a_steps_words_naming_an_unreadable_document_are_left_out():
     assert event["words"] == {} and "비공개" not in str(event)
 
 
-def test_a_data_result_is_narrated_once_from_what_it_decided_in_each_language():
-    turn = a_turn()
+def listed_calls(turn: AgentTurn) -> None:
+    """The turn's tool results listed one metric, with its label and its table's."""
     turn.messages = [
         {
             "role": "user",
@@ -318,6 +320,11 @@ def test_a_data_result_is_narrated_once_from_what_it_decided_in_each_language():
             ],
         }
     ]
+
+
+def test_a_data_result_is_narrated_once_from_what_it_decided_in_each_language():
+    turn = a_turn()
+    listed_calls(turn)
     result = {
         "question_id": "q-1",
         "status": "answered",
@@ -355,3 +362,42 @@ def test_the_agents_preface_is_kept_unless_it_says_an_internal_name():
     assert not narrate_agent(turn, [{"text": "sales_txn_rows를 보겠습니다."}, use])
     assert not narrate_agent(turn, [{"text": "답입니다."}])  # an answer, not a preface
     assert len(turn.narration) == 1
+
+
+def test_a_plan_is_said_before_its_rows_and_the_result_then_says_its_rows_alone():
+    turn = a_turn()
+    listed_calls(turn)
+    running = {
+        "question_id": "q-1",
+        "status": "running",
+        "step": "query",
+        "planned": PlannedCalculation(
+            measures=[PlannedMeasure(metric="db.calls.call_count", label="call_count")],
+            whole=True,
+            default_filters=["우리 회사"],
+        ).model_dump(mode="json"),
+    }
+    assert narrate_plan(turn, running)
+    assert not narrate_plan(turn, running)  # once a part
+    assert not narrate_plan(turn, {**running, "question_id": "q-2", "withheld": "access.narrowed"})
+    said = [narration_text(line, "ko") for line in turn.narration]
+    assert said == [
+        "'총 통화 수'을(를) '교대조 실적'에서 전체 기간으로 계산하겠습니다",
+        "기본 필터 '우리 회사'을(를) 적용합니다",
+    ]
+    for language in ("en", "ja"):
+        assert all("{" not in narration_text(line, language) for line in turn.narration)
+    returned = {
+        "question_id": "q-1",
+        "status": "answered",
+        "columns": ["총 통화 수"],
+        "rows_available": 1,
+        "total_rows": 1,
+        "notes": [{"code": "period.whole", "params": {}}],
+    }
+    assert narrate_data(turn, returned, {"q-1": ["db.calls.call_count"]})
+    assert [line.kind for line in turn.narration] == ["plan", "plan_default_filter", "rows"]
+    assert narration_text(turn.narration[-1], "ko") == "수치를 받았습니다"
+    # Kept with the turn once it ends: served in its language, withheld never.
+    assert [line.text for line in view(turn).narration] == [*said, "수치를 받았습니다"]
+    assert view(turn, withheld="access.narrowed").narration == []

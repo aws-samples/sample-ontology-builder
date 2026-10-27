@@ -382,6 +382,16 @@ class CallView(BaseModel):
     elapsed_ms: int
 
 
+class NarrationView(BaseModel):
+    """A narration line as served with its turn (docs/AGENT-PROGRESS-EVENTS.md): its
+    sentence in the turn's language, as the stream's `narration` event said it."""
+
+    sequence: int
+    source: Literal["agent", "host"]
+    kind: str = ""
+    text: str
+
+
 class TurnView(BaseModel):
     id: str
     conversation_id: str
@@ -400,6 +410,8 @@ class TurnView(BaseModel):
     draft: str = ""
     progress: list[TurnProgress] = []
     withheld: str = ""
+    # What the turn told the person as it worked, kept after it ends (agent_steps).
+    narration: list[NarrationView] = []
 
 
 def view(turn: AgentTurn, *, withheld: str = "") -> TurnView:
@@ -430,4 +442,22 @@ def view(turn: AgentTurn, *, withheld: str = "") -> TurnView:
         draft="" if withheld or turn.cancel_requested or turn.status in ENDED else turn.draft,
         progress=[] if withheld else turn.progress,
         withheld=withheld,
+        narration=[] if withheld else narration_views(turn),
     )
+
+
+def narration_views(turn: AgentTurn) -> list[NarrationView]:
+    """The turn's narration lines, each said in its language (agent_steps.narration_text)."""
+    from application.questions.agent_steps import narration_text
+
+    language = turn.response_language or "ko"
+    return [
+        NarrationView(
+            sequence=line.sequence,
+            source=line.source,
+            kind=line.kind,
+            text=text,
+        )
+        for line in turn.narration
+        if (text := narration_text(line, language))
+    ]

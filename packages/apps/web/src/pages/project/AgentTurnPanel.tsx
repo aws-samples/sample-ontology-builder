@@ -78,6 +78,30 @@ function stations(turn: AgentTurn): Station[] {
   return found;
 }
 
+/** The lines a turn told as it worked: added while it runs, kept compact once it ends. */
+export function AgentNarration({
+  lines,
+  live = false,
+}: {
+  lines: { sequence: number; source: 'agent' | 'host'; text: string }[];
+  live?: boolean;
+}) {
+  if (lines.length === 0) return null;
+  return (
+    <ol
+      className="agent-narration"
+      data-settled={live ? undefined : true}
+      aria-live={live ? 'polite' : undefined}
+    >
+      {lines.map((line) => (
+        <li key={line.sequence} className="agent-narration-line" data-source={line.source}>
+          {line.text}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 /** The same growing rail as a data question, driven by work the host actually observed. */
 export function AgentTurnPanel({
   turn,
@@ -158,19 +182,12 @@ export function AgentTurnPanel({
   // A stream that tells its steps replaces the rail and the generic line while the turn
   // runs; one that does not (an earlier answerer, a polled turn) keeps them.
   const told = live?.progress;
-  // What the turn has said so far, kept line by line above the one live sentence.
-  const narration = active ? (live?.narration ?? []) : [];
+  // What the turn has said so far, kept line by line above the one live sentence; the
+  // turn's own copy when the stream has told none yet (a reload while it runs).
+  const said = live?.narration?.length ? live.narration : (turn.narration ?? []);
   return (
     <div className="agent-turn" data-active={active || undefined}>
-      {narration.length > 0 && (
-        <ol className="agent-narration" aria-live="polite">
-          {narration.map((line) => (
-            <li key={line.sequence} className="agent-narration-line" data-source={line.source}>
-              {line.text}
-            </li>
-          ))}
-        </ol>
-      )}
+      {active && <AgentNarration lines={said} live />}
       {active && told ? (
         !told.finished && <AgentLiveProgress progress={told} receivedAt={live.receivedAt} />
       ) : active && !turn.draft ? (

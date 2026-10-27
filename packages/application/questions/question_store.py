@@ -7,7 +7,7 @@ import random
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal, Protocol, Self
 
@@ -15,7 +15,9 @@ from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from core.query.answer import Answer
 from core.query.firewall import DataScope
+from core.query.notes import Note
 from core.query.path import parallel_types
+from core.query.spec import QuerySpec
 from core.response_language import ResponseLanguage
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -172,6 +174,42 @@ class QuestionProgress(BaseModel):
     tried: list[str] = []
 
 
+class PlannedMeasure(BaseModel):
+    metric: str = ""
+    # Its result column's name: what the person is shown of it once answered.
+    label: str = ""
+
+
+class PlannedCalculation(BaseModel):
+    """What a running question's calculation is about to compute, kept as its SQL is about
+    to run (spec_running.plans) and replaced by the next: its measures, its period (stated
+    days, the latest data, or the whole period) and the default filters' terms it applies.
+    Said to the person watching before the rows come (agent_steps.narrate_plan); served as
+    what the question says beside its rows (answer_scope.SAID_QUESTION)."""
+
+    measures: list[PlannedMeasure] = []
+    start: date | None = None
+    end: date | None = None
+    latest: str = ""
+    whole: bool = False
+    default_filters: list[str] = []
+
+
+def planned_of(spec: QuerySpec, notes: Sequence[Note]) -> PlannedCalculation:
+    """`spec`, about to run, and the notes said of it so far, as planned."""
+    said = {n.code: n.params for n in notes}
+    terms = [str(n.params.get("term", "")) for n in notes if n.code == "scope.default_filter"]
+    period = spec.period
+    return PlannedCalculation(
+        measures=[PlannedMeasure(metric=m.metric or "", label=m.label) for m in spec.measures][:12],
+        start=period.start if period else None,
+        end=period.end if period else None,
+        latest="" if period else str(said.get("period.latest", {}).get("latest", "")),
+        whole=period is None and "period.whole" in said,
+        default_filters=list(dict.fromkeys(t for t in terms if t))[:6],
+    )
+
+
 class QuestionSpend(BaseModel):
     """What a question spent that ended with no answer to carry it (failed): its model
     calls' tokens and its queries' billed bytes (db2943084 review 6). A failure is no
@@ -201,6 +239,8 @@ class Question(BaseModel):
     # Stored with the same conditional write as its current step. Read separately by
     # the progress API, after the usual ownership/scope check; not a second answer DTO.
     progress: list[QuestionProgress] = Field(default_factory=list, exclude=True)
+    # While it runs: what its calculation is about to compute (PlannedCalculation).
+    planned: PlannedCalculation | None = Field(default=None, exclude_if=lambda value: value is None)
     # When the worker began it: its deadline counts from here, or from asked_at before
     # (an invoke can wait in Lambda's queue).
     started_at: datetime | None = None
@@ -513,7 +553,14 @@ def stored_json(question: Question) -> str:
     return json.dumps(data, ensure_ascii=False)
 
 
-def with_progress(question: Question, *, stage: str, step: str, tried: list[str]) -> Question:
+def with_progress(
+    question: Question,
+    *,
+    stage: str,
+    step: str,
+    tried: list[str],
+    planned: PlannedCalculation | None = None,
+) -> Question:
     """Keep transitions with the current step, bounded to the most recent 256.
 
     Repeated writes of a step do not invent events. Sequence numbers keep increasing
@@ -535,7 +582,13 @@ def with_progress(question: Question, *, stage: str, step: str, tried: list[str]
             )
         )
     return question.model_copy(
-        update={"stage": stage, "step": step, "tried": tried, "progress": progress[-256:]}
+        update={
+            "stage": stage,
+            "step": step,
+            "tried": tried,
+            "progress": progress[-256:],
+            "planned": planned,
+        }
     )
 
 

@@ -4,7 +4,7 @@ answerer runtime의 `agent_run` 스트림(`knoria_answerer.agent_stream.stream`)
 계약이다(`narration`은 나중에 더했다, 아래). 기존 이벤트(`accepted`, `agent_turn`, `stage`, `answer`, `done`, `working`, `error`)의
 이름·필드·순서는 그대로다. 새 이벤트는 그 사이에 끼어들 뿐이므로, 모르는 `type`을 무시하는 기존
 클라이언트(`web/src/lib/agentChat.ts`)는 그대로 동작한다. 턴 API(`GET /chat/turns/{id}`,
-대화의 `/turns`)와 `TurnView`도 바뀌지 않았다.
+대화의 `/turns`)와 `TurnView`는 필드 하나(`narration`, 아래)만 더했다. 기존 필드는 그대로다.
 
 둘 다 모델 호출을 더하지 않고 프롬프트도 바꾸지 않는다. 진행은 실행기가 이미 관찰하는
 도구 시작·종료와 검토 단계에서 만들고(`application/questions/agent_steps.py`), 결과는 데이터
@@ -105,7 +105,7 @@ answerer runtime의 `agent_run` 스트림(`knoria_answerer.agent_stream.stream`)
 
 턴이 일하는 동안 사람에게 하는 말을 한 줄씩 **쌓는다**(`progress`처럼 교체하지 않는다). 화면은
 받은 순서대로 현재 진행 문장 위에 둔다. 모델 호출을 더하지 않고 프롬프트도 바꾸지 않는다
-(`agent_steps.narrate_agent`, `narrate_data`).
+(`agent_steps.narrate_agent`, `narrate_plan`, `narrate_data`).
 
 | 필드 | 형식 | 뜻 |
 |---|---|---|
@@ -113,9 +113,9 @@ answerer runtime의 `agent_run` 스트림(`knoria_answerer.agent_stream.stream`)
 | `turn_id` | string | 턴 ID |
 | `sequence` | int | 턴 안의 줄 번호, 1부터 1씩. 한 연결에서 같은 번호는 한 번만 오고, 재접속하면 처음부터 다시 온다(번호로 중복을 거른다) |
 | `source` | `"agent"`/`"host"` | `agent`: 에이전트가 도구를 부르기 전에 쓴 자기 문장. `host`: 데이터 결과가 이미 정한 사실 |
-| `kind` | string | `preface`(agent), `metric`, `period`, `default_filter`, `rows`, `no_rows`(host). 모르는 kind는 `text`를 그대로 보인다 |
+| `kind` | string | `preface`(agent). host: 계산 시작 전 `plan`, `plan_period`, `plan_default_filter`; 결과 뒤 `metric`, `period`, `default_filter`, `rows`, `no_rows`. 모르는 kind는 `text`를 그대로 보인다 |
 | `text` | string | 보일 문장. host 줄은 `language`의 고정 템플릿(`agent_steps.NARRATION`)에 `words`를 채운 것 |
-| `words` | object | host 줄을 채운 값: `metric`, `table`(카탈로그 라벨), `start`, `end`, `latest`(날짜), `term`(기본 필터 용어), `rows`(행 수). agent 줄은 `{}` |
+| `words` | object | host 줄을 채운 값: `metric`, `table`(카탈로그 라벨), `start`, `end`, `latest`(날짜), `whole`(1: 전체 기간), `term`(기본 필터 용어), `rows`(행 수). agent 줄은 `{}` |
 | `language` | `"ko"`/`"en"`/`"ja"` | 턴의 응답 언어 |
 | `at` | ISO 8601 | 줄이 생긴 서버 시각 |
 | `final` | bool | 늘 true(완성된 한 줄). 그 문장이 만들어지는 동안의 글자는 지금처럼 `agent_turn.turn.draft`로 흐르고, 응답이 도구 호출로 끝나는 순간 이 줄로 남는다. `delta`는 보내지 않는다 |
@@ -124,20 +124,39 @@ answerer runtime의 `agent_run` 스트림(`knoria_answerer.agent_stream.stream`)
   한 줄로 정리하고 400자에서 자른다. 턴이 자료(source)를 읽었으면 보내지 않는다(그 글은 검사
   뒤에만 보이는 draft와 같다). 답의 내부 이름 검사(`agent_words.leaks`)에 걸리면 보내지 않는다.
   최종 답은 지금처럼 검사 뒤 `answer`로 온다.
-- host 줄: 답한 데이터 질문(분할이면 답한 부분마다) 한 번씩, 많아야 네 줄. 지표와 테이블(그
-  계산의 spec이 잰 지표 ID를 이 턴의 도구 결과가 준 라벨로; 라벨이 없으면 줄이 없다), 읽은 기간
-  (`period`, 없으면 `period.latest`/`period.whole` 메모로 "전체 기간"), 기본 필터(`scope.default_filter`
-  메모의 용어), 결과 행 수. 되묻기·가려짐(withheld)·실패한 결과는 말하지 않는다. ID·SQL은 들어가지
-  않는다.
+- host 계획 줄(SQL이 돌기 전, 미래형): 데이터 질문(분할이면 부분마다)의 spec이 정해지고 SQL을
+  돌리기 직전에 엔진이 `spec_running.plans`로 알리면, 질문 실행기가 그 계산을 실행 중인 질문의
+  `planned`(`question_store.PlannedCalculation`: 지표 ID와 결과 열 이름, 기간 `start`/`end` 또는
+  `latest`/`whole`, 기본 필터 용어)로 `query` 단계와 함께 저장한다. MCP `get_question`은 실행 중인
+  질문에만 `planned`를 보이고, 에이전트(`mcp_contract.agent._wait_question`)가 그것을 읽는 대로
+  `agent_steps.narrate_plan`이 한 번 말한다: "'총 통화 수'을(를) '교대조 실적'에서 전체 기간으로
+  계산하겠습니다", "기본 필터 '우리 회사'을(를) 적용합니다". 지표 라벨은 이 턴의 도구 결과가 준 것,
+  없으면 결과 열 이름(내부 이름 검사를 거친다), 둘 다 없으면 기간만(`plan_period`). `planned`는
+  질문이 끝나면 지워지고, 데이터 범위가 좁혀진 사람에게는 보이지 않는다(`answer_scope.SAID_QUESTION`;
+  그때는 결과 뒤 줄만 온다). QuerySpec 경로만 계획을 알린다(Ontop·직접 SQL은 결과 뒤 줄만).
+- host 결과 줄(결과 뒤, 과거형): 답한 데이터 질문(분할이면 답한 부분마다) 한 번씩. 계획 줄을 이미
+  말한 부분은 결과 행 수 한 줄("결과 N행을 받았습니다", 한 칸이면 "수치를 받았습니다")만. 계획을
+  못 본 부분(빨리 끝났거나 다른 경로)은 많아야 네 줄: 지표와 테이블(그 계산의 spec이 잰 지표 ID를
+  이 턴의 도구 결과가 준 라벨로; 라벨이 없으면 줄이 없다), 읽은 기간(`period`, 없으면
+  `period.latest`/`period.whole` 메모로 "전체 기간"), 기본 필터(`scope.default_filter` 메모의 용어),
+  결과 행 수. 되묻기·가려짐(withheld)·실패한 결과는 말하지 않는다. ID·SQL은 들어가지 않는다.
 - 턴의 `narration`(최근 64줄)에 저장되고, 비어 있으면 저장하지 않는다(기존 reader는 모르는 필드를
   무시한다).
+- 턴이 끝난 뒤에도 남는다: `TurnView.narration`(턴 API, 대화의 `/turns`, 스트림의 `agent_turn`)은
+  각 줄의 `sequence`, `source`, `kind`, `text`(턴의 언어로 말한 문장)다. 가려진(withheld) 턴은 빈
+  목록이다. 웹은 실행 중에는 진행 문장 위에, 끝난 턴은 답 위에 작게 보인다(agent 줄은 본문 색,
+  host 줄은 흐리게). 새로고침해도 같다.
 
 ```json
 {"type": "narration", "turn_id": "question-…", "sequence": 1, "source": "agent", "kind": "preface",
  "text": "'총 통화 수'를 교대조 실적의 통화 건수 합계로 보겠습니다.", "words": {}, "language": "ko",
  "at": "2026-10-27T03:12:04.120+00:00", "final": true}
-{"type": "narration", "turn_id": "question-…", "sequence": 2, "source": "host", "kind": "period",
- "text": "기간이 없어 전체 기간으로 계산했습니다", "words": {}, "language": "ko",
+{"type": "narration", "turn_id": "question-…", "sequence": 2, "source": "host", "kind": "plan",
+ "text": "'총 통화 수'을(를) '교대조 실적'에서 전체 기간으로 계산하겠습니다",
+ "words": {"metric": "총 통화 수", "table": "교대조 실적", "whole": 1}, "language": "ko",
+ "at": "2026-10-27T03:12:06.020+00:00", "final": true}
+{"type": "narration", "turn_id": "question-…", "sequence": 3, "source": "host", "kind": "rows",
+ "text": "수치를 받았습니다", "words": {}, "language": "ko",
  "at": "2026-10-27T03:12:09.410+00:00", "final": true}
 ```
 
