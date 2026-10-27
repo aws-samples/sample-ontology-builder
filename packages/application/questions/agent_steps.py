@@ -707,6 +707,12 @@ def _facts(turn: AgentTurn, part: dict[str, Any], metrics: list[str]) -> list[di
     return found
 
 
+def by_spec(answer: dict[str, Any]) -> bool:
+    """Whether an answer (as get_question serves it) was computed by its QuerySpec: one a
+    later path answered keeps the spec that did not only to say why it fell through."""
+    return answer.get("engine") in (None, "queryspec")
+
+
 # The lines said of a calculation about to run (narrate_plan), by kind.
 PLAN_KINDS = frozenset({"plan", "plan_period", "plan_default_filter"})
 MAX_PLANNED_FILTERS = 2
@@ -806,6 +812,19 @@ def narrate_data(
             or part.get("clarification")
         ):
             continue
+        if not by_spec(part):
+            # A later path answered (its own SQL): the QuerySpec the plan was said of did
+            # not, and what it was to compute is no word on these rows (review f8e882776
+            # #6); its lines go, and its metrics are none of this part's.
+            turn.narration = [
+                line
+                for line in turn.narration
+                if not (
+                    line.source == "host" and line.call_id == part_id and line.kind in PLAN_KINDS
+                )
+            ]
+            planned.discard(part_id)
+            measured = {**(measured or {}), part_id: []}
         facts = _facts(turn, part, (measured or {}).get(part_id, []))
         if part_id in planned:
             facts = [f for f in facts if f["kind"] in {"rows", "no_rows"}]

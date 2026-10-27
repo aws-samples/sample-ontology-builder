@@ -512,7 +512,9 @@ class AgentLoop:
 
     async def _narrate(self, turn: AgentTurn, result: dict[str, Any]) -> None:
         """Say what a data result decided (agent_steps.narrate_data): the metrics its
-        stored calculation measured are read from its question, no model asked."""
+        stored calculation measured are read from its question, no model asked; only of
+        an answer its QuerySpec computed (one a later path answered keeps the spec that
+        did not, for its fall-through alone)."""
         if not isinstance(result, dict):
             return
         measured: dict[str, list[str]] = {}
@@ -523,7 +525,8 @@ class AgentLoop:
                 )
             except Exception:  # narration never fails a turn
                 question = None
-            spec = question.answer.spec if question and question.answer else None
+            answer = question.answer if question else None
+            spec = answer.spec if answer and answer.engine == "queryspec" else None
             if spec is not None:
                 measured[part_id] = [m.metric for m in spec.measures if m.metric]
         narrate_data(turn, result, measured)
