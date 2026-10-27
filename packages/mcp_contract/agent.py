@@ -12,7 +12,7 @@ from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 from application.questions.agent_choices import asked_back
 from application.questions.agent_models import AgentTurn, ClarifyInput, ToolCall
 from application.questions.agent_service import renew_due
-from application.questions.agent_steps import note_ready, split_done
+from application.questions.agent_steps import narrate_plan, note_ready, split_done
 from application.questions.answer_grounding import GroundedAnswer, references, rendered, resolve
 from mcp_contract.client import McpCallError, ProjectClient
 
@@ -398,6 +398,8 @@ class ModelTools:
                     stage=str(result.get("stage", "")),
                     step=str(result.get("step", "")),
                 )
+                # What it is about to compute, said once as its SQL starts.
+                advanced = narrate_plan(turn, result) or advanced
                 # Keeping a worker lease is independent of how often UI progress changes.
                 if advanced or renew_due(turn, datetime.now(UTC)):
                     await self.checkpoint(turn)
@@ -411,8 +413,11 @@ class ModelTools:
                     ]
                     # A part settled is shown as it settles, its siblings still running.
                     counted = split_done(turn, call.id, parts)
-                    if note_ready(turn, call.id, {"status": "split", "part_results": parts}) or (
-                        counted
+                    planned = [narrate_plan(turn, part) for part in parts]
+                    if (
+                        note_ready(turn, call.id, {"status": "split", "part_results": parts})
+                        or counted
+                        or any(planned)
                     ):
                         await self.checkpoint(turn)
                     if any(p["status"] == "running" for p in parts):

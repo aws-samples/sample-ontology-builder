@@ -29,6 +29,8 @@ export type AgentTurn = {
     step: string;
   }[];
   withheld: string;
+  /** What the turn told the person as it worked, kept after it ends (narration lines). */
+  narration?: { sequence: number; source: 'agent' | 'host'; kind: string; text: string }[];
 };
 
 export type AgentConnection = 'connecting' | 'live' | 'disconnected' | 'closed';

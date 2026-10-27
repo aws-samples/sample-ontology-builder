@@ -46,6 +46,7 @@ from application.questions.question_store import (
     AnsweredScope,
     KnowledgeAdded,
     LeaseLost,
+    PlannedCalculation,
     Question,
     QuestionChanged,
     QuestionRepository,
@@ -54,6 +55,7 @@ from application.questions.question_store import (
     claim,
     holds,
     new_id,
+    planned_of,
     update,
     with_progress,
 )
@@ -82,9 +84,11 @@ from core.query.engines import DEFAULT_ENGINE, SpecEngine, spec_engine
 from core.query.execution_policy import policy
 from core.query.execution_trace import Trace, fingerprint, span, tracing
 from core.query.firewall import EVERYTHING, DataScope, visible
+from core.query.notes import Note
 from core.query.path import Fallthrough, Path, PathAnswer, PathRun, StatedPeriod
 from core.query.service_choice import asked_by_person
-from core.query.spec_running import hearing_specs
+from core.query.spec import QuerySpec
+from core.query.spec_running import hearing_plans, hearing_specs
 from core.response_language import ResponseLanguageClient
 from core.source_context.project import runtime_view
 from core.sources import scope_policy
@@ -315,7 +319,13 @@ class QuestionRunner(TermLearning, NewestData):
         finished = within | finished
         # What the answer's step owns, and nothing else: what the person did meanwhile
         # (remembered, confirmed, compared) is theirs, read again as it is.
-        finished |= {"finished_at": datetime.now(UTC), "stage": "", "step": "", "tried": []}
+        finished |= {
+            "finished_at": datetime.now(UTC),
+            "stage": "",
+            "step": "",
+            "tried": [],
+            "planned": None,
+        }
         # A spend kept beside a failure is this run's alone: none from an earlier one.
         finished = {"spent": None} | finished
         said = finished.get("answer")
@@ -615,6 +625,8 @@ class QuestionRunner(TermLearning, NewestData):
         # The path now trying and its step, for the person watching the question run, and
         # the paths tried before it that did not answer.
         live: dict[str, Any] = {"stage": "", "step": "", "tried": []}
+        # What its calculation is about to compute, kept on it with its step (planned_of).
+        plan: list[PlannedCalculation | None] = [None]
 
         def shown() -> None:
             if watch is not None:
@@ -632,7 +644,9 @@ class QuestionRunner(TermLearning, NewestData):
                     question.project_id,
                     question.id,
                     lambda q: (
-                        with_progress(q, **live) if lease is None or holds(q, lease) else None
+                        with_progress(q, **live, planned=plan[0])
+                        if lease is None or holds(q, lease)
+                        else None
                     ),
                     tries=2,
                 )
@@ -648,11 +662,16 @@ class QuestionRunner(TermLearning, NewestData):
             else:
                 tried = [*live["tried"], live["stage"]] if live["stage"] else live["tried"]
             live.update(stage=engine, step="", tried=tried)
+            plan[0] = None
             shown()
 
         def on_step(step: str) -> None:
             live["step"] = step
             shown()
+
+        def planned(spec: QuerySpec, notes: Sequence[Note]) -> None:
+            # Written with the query step that follows it (answer._spec_path).
+            plan[0] = planned_of(spec, notes)
 
         chain = self._replies(question) if question.term_answer else []
         logical_task = question.agent_turn_id or (
@@ -699,6 +718,7 @@ class QuestionRunner(TermLearning, NewestData):
             asked_by_person(question.person_words),
             ontop_turn(question.project_id, logical_task),
             hearing_specs(early.begin if early is not None else None),
+            hearing_plans(planned),
         ):
             result = self.ask(
                 question.project_id,

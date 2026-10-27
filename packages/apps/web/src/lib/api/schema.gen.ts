@@ -8792,6 +8792,27 @@ export interface components {
             /** Metrics */
             metrics: string[];
         };
+        /**
+         * NarrationView
+         * @description A narration line as served with its turn (docs/AGENT-PROGRESS-EVENTS.md): its
+         *     sentence in the turn's language, as the stream's `narration` event said it.
+         */
+        NarrationView: {
+            /** Sequence */
+            sequence: number;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "agent" | "host";
+            /**
+             * Kind
+             * @default
+             */
+            kind: string;
+            /** Text */
+            text: string;
+        };
         /** Note */
         Note: {
             /** Code */
@@ -9182,6 +9203,53 @@ export interface components {
              * @default []
              */
             frames: string[];
+        };
+        /**
+         * PlannedCalculation
+         * @description What a running question's calculation is about to compute, kept as its SQL is about
+         *     to run (spec_running.plans) and replaced by the next: its measures, its period (stated
+         *     days, the latest data, or the whole period) and the default filters' terms it applies.
+         *     Said to the person watching before the rows come (agent_steps.narrate_plan); served as
+         *     what the question says beside its rows (answer_scope.SAID_QUESTION).
+         */
+        PlannedCalculation: {
+            /**
+             * Measures
+             * @default []
+             */
+            measures: components["schemas"]["PlannedMeasure"][];
+            /** Start */
+            start?: string | null;
+            /** End */
+            end?: string | null;
+            /**
+             * Latest
+             * @default
+             */
+            latest: string;
+            /**
+             * Whole
+             * @default false
+             */
+            whole: boolean;
+            /**
+             * Default Filters
+             * @default []
+             */
+            default_filters: string[];
+        };
+        /** PlannedMeasure */
+        PlannedMeasure: {
+            /**
+             * Metric
+             * @default
+             */
+            metric: string;
+            /**
+             * Label
+             * @default
+             */
+            label: string;
         };
         /** PolicyInput */
         PolicyInput: {
@@ -12195,6 +12263,11 @@ export interface components {
              * @default
              */
             withheld: string;
+            /**
+             * Narration
+             * @default []
+             */
+            narration: components["schemas"]["NarrationView"][];
         };
         /** TurnsResponse */
         TurnsResponse: {
@@ -12848,6 +12921,7 @@ export interface components {
              * @default []
              */
             tried: string[];
+            planned?: components["schemas"]["PlannedCalculation"] | null;
             /** Started At */
             started_at?: string | null;
             /** Finished At */

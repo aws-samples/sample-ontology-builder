@@ -293,6 +293,8 @@ SAID_QUESTION = frozenset(
         "term_answer",
         "knowledge_added",
         "applied_answer",
+        # What a running calculation is about to compute (its metrics, period, filters).
+        "planned",
         # Ambiguous, so not served: the indices of the assumptions confirmed name nothing,
         # but each points to one of assumed_terms, which is not served.
         "remembered",

@@ -24459,6 +24459,39 @@
     "title": "NameCollision",
     "description": "A word several valid metrics are named by (a label, its alias, or a synonym), of\none subject but defined apart (other conditions, another aggregation): a question\nsaying it is asked which one is meant, never answered from one picked silently\n(knowledge/name_collisions.py, query/metric_choice.py). Found at publish from the\nstructure alone; a person's term for the word answers it."
    },
+   "NarrationView": {
+    "properties": {
+     "sequence": {
+      "type": "integer",
+      "title": "Sequence"
+     },
+     "source": {
+      "type": "string",
+      "enum": [
+       "agent",
+       "host"
+      ],
+      "title": "Source"
+     },
+     "kind": {
+      "type": "string",
+      "title": "Kind",
+      "default": ""
+     },
+     "text": {
+      "type": "string",
+      "title": "Text"
+     }
+    },
+    "type": "object",
+    "required": [
+     "sequence",
+     "source",
+     "text"
+    ],
+    "title": "NarrationView",
+    "description": "A narration line as served with its turn (docs/AGENT-PROGRESS-EVENTS.md): its\nsentence in the turn's language, as the stream's `narration` event said it."
+   },
    "Note": {
     "properties": {
      "code": {
@@ -25212,6 +25245,79 @@
     ],
     "title": "PlanCrash",
     "description": "A plan.crash of one spec: what was compiled, the exception's type and words, and the\nframes of the plan compiler it passed through (file:function:line), to reproduce it."
+   },
+   "PlannedCalculation": {
+    "properties": {
+     "measures": {
+      "items": {
+       "$ref": "#/components/schemas/PlannedMeasure"
+      },
+      "type": "array",
+      "title": "Measures",
+      "default": []
+     },
+     "start": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Start"
+     },
+     "end": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "End"
+     },
+     "latest": {
+      "type": "string",
+      "title": "Latest",
+      "default": ""
+     },
+     "whole": {
+      "type": "boolean",
+      "title": "Whole",
+      "default": false
+     },
+     "default_filters": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Default Filters",
+      "default": []
+     }
+    },
+    "type": "object",
+    "title": "PlannedCalculation",
+    "description": "What a running question's calculation is about to compute, kept as its SQL is about\nto run (spec_running.plans) and replaced by the next: its measures, its period (stated\ndays, the latest data, or the whole period) and the default filters' terms it applies.\nSaid to the person watching before the rows come (agent_steps.narrate_plan); served as\nwhat the question says beside its rows (answer_scope.SAID_QUESTION)."
+   },
+   "PlannedMeasure": {
+    "properties": {
+     "metric": {
+      "type": "string",
+      "title": "Metric",
+      "default": ""
+     },
+     "label": {
+      "type": "string",
+      "title": "Label",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "title": "PlannedMeasure"
    },
    "PolicyInput": {
     "properties": {
@@ -31827,6 +31933,14 @@
       "type": "string",
       "title": "Withheld",
       "default": ""
+     },
+     "narration": {
+      "items": {
+       "$ref": "#/components/schemas/NarrationView"
+      },
+      "type": "array",
+      "title": "Narration",
+      "default": []
      }
     },
     "type": "object",
@@ -33192,6 +33306,16 @@
       "type": "array",
       "title": "Tried",
       "default": []
+     },
+     "planned": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/PlannedCalculation"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "started_at": {
       "anyOf": [

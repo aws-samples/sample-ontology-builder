@@ -159,6 +159,8 @@ def test_old_events_are_unchanged_by_the_new_ones(app, client, as_user, connecte
         "draft",
         "progress",
         "withheld",
+        # Added: the turn's narration kept after it ends, ignored by an old reader.
+        "narration",
     }
     for event in old:
         if event["type"] == "agent_turn":

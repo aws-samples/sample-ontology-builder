@@ -130,7 +130,7 @@ from core.query.shown_values import (
 )
 from core.query.sparql import CONSTRUCT_MISSING, construct_refusal
 from core.query.spec import ROWS_SHOWN, Clarification, Condition, Option, QuerySpec
-from core.query.spec_running import spec_runs
+from core.query.spec_running import plans, spec_runs
 from core.query.terms import grounded_options
 from core.query.value_probe import (
     Probe,
@@ -879,6 +879,8 @@ def _spec_path(
                 }
             ), None
         shown = _shown(result, spec, compiled, snapshot, period_said, reading, scoped)
+        # What it is about to compute, told before the step that runs it (spec_running).
+        plans(spec, result.notes)
         on_step("query")
         spec_runs(spec)
         sized = estimate(

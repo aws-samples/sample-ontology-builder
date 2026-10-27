@@ -318,6 +318,34 @@ def test_through_the_answer_the_spec_path_counts_the_default_and_says_so():
     assert "customer_id" in ran[-1]
 
 
+def test_what_the_spec_path_is_about_to_compute_is_told_before_its_sql_runs():
+    from test_query import FakeModel
+
+    from core.query.answer import answer
+    from core.query.spec_running import hearing_plans
+
+    written = devices().model_dump(mode="json", exclude={"defaulted", "combined"})
+    ran: list[str] = []
+    heard: list[tuple[int, list[str], list[str]]] = []
+
+    def run_sql(table_id, sql, *checked):
+        ran.append(sql)
+        return QueryResult(["n"], [["2"]], 0)
+
+    def planned(spec, notes):
+        terms = [str(n.params.get("term")) for n in notes if n.code == "scope.default_filter"]
+        heard.append((len(ran), [m.metric or m.label for m in spec.measures], terms))
+
+    with hearing_plans(planned):
+        given = answer(
+            "svc-x 디바이스 수", knowing(), client=FakeModel(written), model_id="m",
+            run_sql=run_sql, today=T,
+        )  # fmt: skip
+    assert given.status == "answered", given.message
+    # Heard once, its default filter's term with it, before any SQL ran.
+    assert heard and heard[0][0] == 0 and heard[0][2] == [OURS] and heard[0][1]
+
+
 def test_through_the_answer_a_breakdown_by_customer_is_counted_unscoped_and_says_so():
     from test_query import FakeModel
 

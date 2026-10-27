@@ -685,6 +685,7 @@ function AnswerCardContent({
   onAsk,
   snapshot,
   progress,
+  preface,
   markdown = false,
   embedded = false,
   draft = '',
@@ -711,6 +712,8 @@ function AnswerCardContent({
   /** The knowledge: what a ratio's parts count (metrics, concepts), for how it reads. */
   snapshot?: KnowledgeSnapshot;
   progress?: ReactNode;
+  /** Shown above the answer once it is in (what an agent turn told as it worked). */
+  preface?: ReactNode;
   /** Its words in words alone are a model's markdown (an agent turn's), drawn as such. */
   markdown?: boolean;
   /** Internal calculations have results, not another bubble from the person. */
@@ -791,6 +794,7 @@ function AnswerCardContent({
             : undefined
         }
       >
+        {question.status !== 'running' && !question.withheld && preface}
         {question.status === 'running' ? (
           <>
             {progress ?? (

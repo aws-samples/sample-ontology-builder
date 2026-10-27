@@ -95,6 +95,9 @@ def answer_view(
         return bounded(found)
     if question["status"] == "running":
         found["next_action"] = "Call get_question with this question_id; do not submit it again."
+        # What its calculation is about to compute, for the host to say while it runs.
+        if isinstance(question.get("planned"), dict):
+            found["planned"] = question["planned"]
     for key in ("stage", "step", "finished_at", "knowledge_added", "cancel_requested"):
         if question.get(key) is not None:
             found[key] = question[key]

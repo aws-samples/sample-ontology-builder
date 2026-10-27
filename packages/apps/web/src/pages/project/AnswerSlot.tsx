@@ -5,7 +5,7 @@ import type { AnswerTrace } from '../source/knowledge-search';
 import { AnswerCard } from './AnswerCard';
 import type { AgentConnection, AgentTurn } from '../../lib/agentChat';
 import type { LiveTurn } from '../../lib/agentProgress';
-import { AgentTurnPanel } from './AgentTurnPanel';
+import { AgentNarration, AgentTurnPanel } from './AgentTurnPanel';
 
 /** What a card does, through one stable object (Conversation keeps it stable). */
 export type SlotActions = {
@@ -88,6 +88,14 @@ export const AnswerSlot = memo(function AnswerSlot({
               onResume={() => act.resume(question.id)}
               connection={connection}
               live={live}
+            />
+          )
+        }
+        preface={
+          turn &&
+          !turn.withheld && (
+            <AgentNarration
+              lines={turn.narration?.length ? turn.narration : (live?.narration ?? [])}
             />
           )
         }
