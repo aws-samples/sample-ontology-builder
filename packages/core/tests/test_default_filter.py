@@ -21,6 +21,7 @@ from core.analysis.athena import QueryResult
 from core.knowledge.edit import EditError, TermAdd, TermUpdate, apply_change
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, TermRef
 from core.query.default_filter import (
+    DEFAULT_UNAPPLIED,
     default_filter_notes,
     lifted_notes,
     unapplied_notes,
@@ -772,7 +773,7 @@ def test_a_table_out_of_reach_of_the_default_is_still_refused_not_dropped():
 def test_through_the_answer_a_figure_the_default_cannot_reach_is_never_answered_unscoped():
     from test_query import FakeModel
 
-    from core.query.answer import DEFAULT_UNAPPLIED, answer
+    from core.query.answer import answer
 
     known = _regions(ours(refers=[_refer(REGION_A)]))
     written = _each_region().model_dump(mode="json", exclude={"defaulted", "combined"})
@@ -1028,3 +1029,65 @@ def test_unfiltered_result_never_returns_when_scoped_result_is_empty(read_metada
     assert result.status == "not_answerable" and result.rows == []
     assert result.refusal.code == "scope.default_filter_unapplied"
     assert not result.sql and not result.columns
+
+
+# A default is held only where every row read passes it (review f8e882776 P1): a
+# top-level AND of the WHERE, an inner join's ON, a derived table or CTE the rows come
+# through, each UNION branch; never an equality under an OR, a NOT, a CASE or an outer
+# join's ON (the OR case counted another customer's rows as ours).
+_WHERE = 'SELECT count(*) FROM "dw"."devices" WHERE '
+_BRANCH = 'SELECT count(*) AS n FROM "dw"."devices" WHERE "service" = \'svc-x\''
+_ROWS = 'SELECT * FROM "dw"."devices" WHERE "service" = \'svc-x\''
+_OURS = "\"customer_id\" = 'c-001'"
+_SVC = "\"service\" = 'svc-x'"
+_ON = "\"state\" = 'on'"
+_HELD, _LIFTED = "scope.default_filter", "scope.default_filter_lifted"
+
+
+@pytest.mark.parametrize(
+    ("sql", "code"),
+    [
+        (f"{_WHERE}{_OURS} AND {_SVC}", _HELD),
+        (f"{_WHERE}({_SVC} AND (\"customer_id\" IN ('c-001')))", _HELD),
+        (f"{_WHERE}{_SVC} AND ({_OURS} OR {_ON})", DEFAULT_UNAPPLIED),
+        (f"{_WHERE}({_OURS} AND {_SVC}) OR {_ON}", DEFAULT_UNAPPLIED),
+        (f"{_WHERE}NOT ({_OURS} AND {_ON})", _LIFTED),
+        (f"{_WHERE}{_OURS} OR \"customer_id\" = 'c-002'", _LIFTED),
+        (f'SELECT sum(CASE WHEN {_OURS} THEN 1 END) FROM "dw"."devices"', DEFAULT_UNAPPLIED),
+        (f'SELECT count(*) FROM (SELECT * FROM "dw"."devices" WHERE {_OURS}) d', _HELD),
+        (
+            f'WITH ours AS (SELECT * FROM "dw"."devices") SELECT count(*) FROM ours WHERE {_OURS}',
+            _HELD,
+        ),
+        (
+            'SELECT count(*) FROM "dw"."tickets" t LEFT JOIN "dw"."devices" d '
+            f'ON t."device_id" = d."device_id" AND d.{_OURS}',
+            DEFAULT_UNAPPLIED,
+        ),
+        (
+            'SELECT count(*) FROM "dw"."devices" d JOIN "dw"."tickets" t '
+            f'ON t."device_id" = d."device_id" AND d.{_OURS}',
+            _HELD,
+        ),
+        # A subquery in a condition holds its own rows, not the ones counted.
+        (
+            f'{_WHERE}"device_id" IN (SELECT "device_id" FROM "dw"."devices" WHERE {_OURS})',
+            DEFAULT_UNAPPLIED,
+        ),
+        (f"{_BRANCH} AND {_OURS} UNION ALL {_BRANCH} AND {_OURS}", _HELD),
+        (f"{_BRANCH} AND {_OURS} UNION ALL {_BRANCH}", DEFAULT_UNAPPLIED),
+        (f"SELECT count(*) FROM ({_ROWS} UNION ALL {_ROWS}) u WHERE {_OURS}", _HELD),
+    ],
+)
+def test_a_default_is_held_only_where_every_row_read_passes_it(sql, code):
+    assert [n.code for n in unapplied_notes(knowing(), "svc-x 디바이스 수", {DEVICES}, sql)] == [
+        code
+    ]
+
+
+def test_direct_sql_holding_the_default_only_under_an_or_is_written_again():
+    loose = LOOSE + " AND (\"customer_id\" = 'c-001' OR \"state\" = 'on')"
+    given, _, ran = _direct("svc-x 디바이스 수", loose, HELD)
+    assert (given.status, given.engine) == ("answered", "direct"), given.message
+    assert ran == [HELD]  # the OR never ran
+    assert _codes(given) == ["scope.default_filter"]

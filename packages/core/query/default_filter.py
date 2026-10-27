@@ -28,9 +28,11 @@ default is never answered without it (answer.py: a later path, or a refusal that
 so, scope.default_filter_unreached).
 
 A path writing its own SQL (Ontop, the model's SQL) is not rewritten here: SQL leaving a
-column the default holds unconditioned (unapplied_defaults) is written again with the
-condition required (direct.py), or passed to the next path (answer.py). An answer with a
-missing condition is never kept as a fallback, even when no later path finds scoped rows.
+column the default holds unconditioned (unapplied_defaults; held to its values only
+under an OR, a CASE or an outer join's ON holds some rows only, so it is unconditioned)
+is written again with the condition required (direct.py), or passed to the next path
+(answer.py). An answer with a missing condition is never kept as a fallback, even when
+no later path finds scoped rows.
 Both SQL-writing paths reject a missing default before execution.
 """
 
@@ -642,15 +644,20 @@ def _aggregates(select: exp.Expression | None) -> bool:
     )
 
 
-def _sql_held(sql: str, column: str) -> tuple[list[list[str]], bool]:
-    """The value lists the SQL holds a column of that name to (= or IN of literals), and
-    whether it reads the column any other way in a condition or a grouping (a join on it,
-    or a test of its nulls, holds no value and reads none other)."""
+def _sql_held(
+    sql: str, column: str, tables: set[str]
+) -> tuple[set[tuple[str, ...]], list[list[str]], bool]:
+    """How the SQL reads a column of that name: the value lists every row it reads of
+    `tables` (physical database.table names, lower case) passes a condition holding the
+    column to (_every_row), the value lists it is held to anywhere (= or IN of literals,
+    never turned by a NOT), and whether it reads the column any other way in a condition
+    or a grouping (a value turned by a NOT, a range, a breakdown; a join on it, or a test
+    of its nulls, holds no value and reads none other)."""
     try:
         tree = sqlglot.parse_one(sql, dialect="trino")
     except sqlglot.errors.ParseError:
-        return [], True  # not read: nothing said of it
-    held: list[list[str]] = []
+        return set(), [], True  # not read: nothing said of it
+    named: list[list[str]] = []
     other = False
     for found in tree.find_all(exp.Column):
         if found.name != column:
@@ -669,13 +676,122 @@ def _sql_held(sql: str, column: str) -> tuple[list[list[str]], bool]:
             isinstance(side, exp.Column) for side in (predicate.left, predicate.right)
         ):
             continue  # a join's keys: the rows of every value still counted
-        literals = [lit.this for lit in predicate.find_all(exp.Literal)]
-        turned = isinstance(predicate.parent, exp.Not)
-        if isinstance(predicate, exp.EQ | exp.In) and literals and not turned:
-            held.append(sorted(literals))
+        held = _value_list(predicate)
+        if held is not None and not _turned(predicate):
+            named.append(held)
         else:
             other = True
-    return held, other
+    return _every_row(tree, column, tables), named, other
+
+
+def _value_list(predicate: exp.Expr) -> list[str] | None:
+    """The values (sorted) an = or IN of literals holds its column to, else None."""
+    if not isinstance(predicate, exp.EQ | exp.In):
+        return None
+    literals = [lit.this for lit in predicate.find_all(exp.Literal)]
+    return sorted(literals) if literals else None
+
+
+def _turned(predicate: exp.Expr) -> bool:
+    """Whether a NOT turns the predicate, however far above it within its condition."""
+    turned = predicate.find_ancestor(exp.Not, exp.Query)
+    return isinstance(turned, exp.Not)
+
+
+def _conjuncts(condition: exp.Expr | None) -> list[exp.Expr]:
+    """The parts of a condition every row it passes passes: its top-level ANDs only (a part
+    under an OR, a NOT or a CASE holds only some rows)."""
+    if condition is None:
+        return []
+    if isinstance(condition, exp.Paren):
+        return _conjuncts(condition.this)
+    if isinstance(condition, exp.And):
+        return [*_conjuncts(condition.left), *_conjuncts(condition.right)]
+    return [condition]
+
+
+def _holds_of(condition: exp.Expr | None, column: str) -> set[tuple[str, ...]]:
+    """The value lists a condition holds every row it passes to, on a column of that name."""
+    held = set()
+    for part in _conjuncts(condition):
+        if not isinstance(part, exp.EQ | exp.In):
+            continue
+        sides = [part.this] if isinstance(part, exp.In) else [part.left, part.right]
+        if not any(isinstance(s, exp.Column) and s.name == column for s in sides):
+            continue
+        if (values := _value_list(part)) is not None:
+            held.add(tuple(values))
+    return held
+
+
+def _every_row(tree: exp.Expr, column: str, tables: set[str]) -> set[tuple[str, ...]]:
+    """The value lists (sorted) every row the SQL reads of `tables` passes a condition
+    holding the column to (review f8e882776 P1: an equality inside an OR counted another
+    customer's rows as held). A condition holds every row only as a top-level AND of the
+    WHERE of the scope reading the table or of a scope its rows reach the answer through
+    (a derived table, a CTE it names, a UNION branch: each branch held), or of an inner
+    join's ON there; never an outer join's ON, nor a scope reading it apart
+    (a subquery in a condition or a column holds only its own rows). Each read of the
+    table is held so, by the same values; with no read of `tables` found, each read of a
+    table."""
+    ctes = {cte.alias_or_name.lower(): cte.this for cte in tree.find_all(exp.CTE)}
+    reads: list[set[tuple[str, ...]]] = []
+    every: list[set[tuple[str, ...]]] = []
+
+    def visit(node: exp.Expr, inherited: set[tuple[str, ...]], depth: int) -> None:
+        if depth > 32:  # a CTE naming itself: read no further
+            return
+        if isinstance(node, exp.Subquery):
+            visit(node.this, inherited, depth + 1)
+            return
+        if isinstance(node, exp.SetOperation):
+            visit(node.left, inherited, depth + 1)
+            visit(node.right, inherited, depth + 1)
+            return
+        if not isinstance(node, exp.Select):
+            return
+        where = node.args.get("where")
+        own = set(inherited) | _holds_of(where.this if where else None, column)
+        joins = node.args.get("joins") or []
+        for join in joins:
+            if not join.args.get("side"):  # inner or cross: its ON holds every row
+                own |= _holds_of(join.args.get("on"), column)
+        start = node.args.get("from_")
+        sources = [start.this] if start else []
+        sources += [join.this for join in joins]
+        for source in sources:
+            if isinstance(source, exp.Table) and not source.db and source.name.lower() in ctes:
+                visit(ctes[source.name.lower()], own, depth + 1)
+                continue
+            if isinstance(source, exp.Table):
+                every.append(own)
+                if f"{source.db}.{source.name}".lower() in tables:
+                    reads.append(own)
+                continue
+            visit(source, own, depth + 1)
+        # A scope reading rows apart (a subquery in a column, a condition, an ORDER BY):
+        # its rows are held by its own conditions only.
+        for key, value in node.args.items():
+            if key in ("from_", "joins", "with_"):
+                continue
+            for child in value if isinstance(value, list) else [value]:
+                if not isinstance(child, exp.Expr):
+                    continue
+                for inner in child.find_all(exp.Query):
+                    if _query_parent(inner) is node:
+                        visit(inner, set(), depth + 1)
+
+    visit(tree, set(), 0)
+    counted = reads or every
+    return set.intersection(*counted) if counted else set()
+
+
+def _query_parent(query: exp.Expr) -> exp.Expr | None:
+    """The query a query stands in (the nearest Select or set operation above it)."""
+    above = query.parent
+    while above is not None and not isinstance(above, exp.Query):
+        above = above.parent
+    return above
 
 
 def _judged(
@@ -690,16 +806,22 @@ def _judged(
     of it), or "lifted" (the question named another value or all of them, or the SQL
     reads the column some other way: another value, a breakdown, a NOT)."""
     judged = []
+    physical: dict[str, set[str]] = {}
+    for name, logical in physical_ids(snapshot).items():
+        physical.setdefault(logical, set()).add(name)
     for term, ref in default_filters(snapshot):
         if ref.table not in tables:
             continue
         if _named_other(snapshot, term, ref, question or "", list(used_terms or [])):
             judged.append((term, ref, "lifted"))
             continue
-        held, other = _sql_held(sql, ref.column or "")
-        if sorted(ref.values) in held:
+        held, named, other = _sql_held(sql, ref.column or "", physical.get(ref.table or "", set()))
+        values = sorted(ref.values)
+        if tuple(values) in held:
             judged.append((term, ref, "held"))
-        elif not held and not other:
+        elif not other and all(found == values for found in named):
+            # Never conditioned, or held to its values only under an OR, a CASE or an
+            # outer join's ON (some rows only): the default was not applied.
             judged.append((term, ref, "unapplied"))
         else:
             judged.append((term, ref, "lifted"))
