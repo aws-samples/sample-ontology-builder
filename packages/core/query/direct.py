@@ -51,7 +51,7 @@ from core.knowledge.sql import (
 )
 from core.query.context import converse_within
 from core.query.data_availability import shown_availability
-from core.query.default_filter import required_conditions, unapplied_defaults
+from core.query.default_filter import DEFAULT_UNAPPLIED, required_conditions, unapplied_defaults
 from core.query.evaluate import NotReadOnly, read_only_tables
 from core.query.grounding import catalog_context
 from core.query.grounding import check as grounding_check
@@ -551,7 +551,7 @@ def answer_directly(
     failure_code = ""
     fitted = fitted_catalog(snapshot)
     semantic = False
-    for attempt in range(2):
+    for _ in range(2):
         try:
             written, used = write_sql(
                 question,
@@ -580,6 +580,7 @@ def answer_directly(
             # not written again over nothing, which the model refuses as an empty block.
             said = plain(written.reason) or EMPTY_SQL
             return PathAnswer(status="not_answerable", message=said, tokens=tokens)
+        failure_code = ""
         try:
             tables = read_only_tables(sql)
             if any(t.lower() not in known for t in tables):
@@ -595,11 +596,9 @@ def answer_directly(
                     message=f"[{missing.code}] {missing.message}",
                     tokens=tokens,
                 )
-            # SQL leaving a person's default filter out, of a question naming no value of
-            # its column, is written again with it required before it runs; written so
-            # again, it runs and its answer says the default was not applied
-            # (default_filter.unapplied_notes, at the answer's gate).
-            if attempt == 0 and (missed := unapplied_defaults(snapshot, question, logical, sql)):
+            # Every attempt must hold the default. A second unfiltered reading is
+            # refused before execution rather than returned with a warning.
+            if missed := unapplied_defaults(snapshot, question, logical, sql):
                 raise Unfiltered(required_conditions(snapshot, missed))
             base = next(known[t.lower()] for t in sorted(tables) if t.lower() in known)
             ensure_sql_available(snapshot, sql, snapshot.table(base).source_id)
@@ -608,6 +607,7 @@ def answer_directly(
             return PathAnswer(status="not_answerable", message=str(error), tokens=tokens)
         except Unfiltered as error:
             last_error = str(error)
+            failure_code = DEFAULT_UNAPPLIED
         except (NotReadOnly, StopIteration) as error:
             last_error = f"읽기 전용 SELECT 한 문장이 아니거나 아는 테이블이 없습니다: {error}"
         except QueryFailed as error:
@@ -640,7 +640,7 @@ def answer_directly(
             )
         failed = (sql, last_error)
     return PathAnswer(
-        status="failed",
+        status="not_answerable" if failure_code == DEFAULT_UNAPPLIED else "failed",
         sql=failed[0] if failed else "",
         message=last_error,
         tokens=tokens,

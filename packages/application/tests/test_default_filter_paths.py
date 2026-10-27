@@ -1,0 +1,201 @@
+"""Every SQL path enforces a declared default before reading other customers' rows."""
+
+import sys
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+import duckdb
+import pytest
+
+from application.questions.paths import sparql_path
+from core.analysis.athena import QueryResult
+from core.knowledge.model import TermKnowledge, TermRef
+from core.query.answer import answer
+from core.query.direct import answer_directly
+from core.query.path import Path as AnswerPath
+from core.query.path import PathAnswer
+
+sys.path.insert(0, str(Path(__file__).parents[2] / "core" / "tests"))
+from test_default_filter import Writing
+from test_query_semantics import column, snapshot, table
+
+DAY = date(2026, 10, 27)
+TABLE = "dw.licenses"
+SQL = "SELECT SUM(remaining) AS total FROM dw.licenses WHERE name = 'shared-license'"
+HELD = SQL + " AND customer_id = 'customer-a'"
+QUESTION = "shared-license 라이선스의 잔여 수량"
+
+
+def known():
+    return snapshot(
+        [
+            table(
+                TABLE,
+                [
+                    column("id", "string", "identifier"),
+                    column("customer_id", "string", "identifier", label="고객사"),
+                    column("name", "string", "dimension"),
+                    column("remaining", "bigint", "measure"),
+                ],
+            )
+        ],
+        terms=[
+            TermKnowledge(
+                term="우리 회사",
+                meaning="현재 고객",
+                refers=[TermRef(table=TABLE, column="customer_id", values=["customer-a"])],
+                default_filter=True,
+                source="test",
+                added_by="tester",
+                added_at=datetime(2026, 1, 1, tzinfo=UTC),
+            )
+        ],
+    )
+
+
+@pytest.fixture
+def database():
+    with duckdb.connect() as db:
+        db.execute("CREATE SCHEMA dw")
+        db.execute(
+            "CREATE TABLE dw.licenses("
+            "id VARCHAR, customer_id VARCHAR, name VARCHAR, remaining BIGINT)"
+        )
+        db.executemany(
+            "INSERT INTO dw.licenses VALUES (?, ?, ?, ?)",
+            [
+                ("one", "customer-a", "shared-license", 236),
+                ("two", "customer-b", "shared-license", 1428),
+            ],
+        )
+        yield db
+
+
+def runner(database, ran):
+    def run(_table, sql, *_checked):
+        ran.append(sql)
+        result = database.execute(sql)
+        return QueryResult(
+            [c[0] for c in result.description],
+            [[None if v is None else str(v) for v in row] for row in result.fetchall()],
+            0,
+        )
+
+    return run
+
+
+def ontop(sql, run_sql):
+    class Model:
+        def converse(self, **_):
+            return {
+                "output": {
+                    "message": {
+                        "content": [
+                            {
+                                "toolUse": {
+                                    "input": {
+                                        "answerable": True,
+                                        "sparql": (
+                                            "SELECT (SUM(?v) AS ?total) WHERE { "
+                                            "?r <urn:test:remaining> ?v }"
+                                        ),
+                                    }
+                                }
+                            }
+                        ]
+                    }
+                },
+                "usage": {"inputTokens": 1, "outputTokens": 1},
+            }
+
+    return sparql_path(
+        project_id="p",
+        client=Model(),
+        model_id="test",
+        today=DAY,
+        translate=lambda *_: {"sql": sql},
+        run_sql=lambda _: run_sql,
+    )
+
+
+def test_ontop_missing_default_never_reaches_database(database):
+    ran = []
+    result = ontop(SQL, runner(database, ran))(QUESTION, known())
+    assert result.status == "not_answerable"
+    assert result.failure_code == "scope.default_filter_unapplied"
+    assert result.rows == [] and ran == []
+
+
+@pytest.mark.parametrize("path", ["ontop", "direct"])
+def test_each_path_only_counts_the_requested_customer(database, path):
+    ran = []
+    run_sql = runner(database, ran)
+    if path == "ontop":
+        result = ontop(HELD, run_sql)(QUESTION, known())
+    else:
+        result = answer_directly(
+            QUESTION,
+            known(),
+            client=Writing(SQL, HELD),
+            model_id="test",
+            run_sql=run_sql,
+            today=DAY,
+        )
+    assert result.status == "answered", result.message
+    assert result.rows == [["236"]]
+    assert len(ran) == 1 and "customer-a" in ran[0]
+
+
+@pytest.mark.parametrize("path", ["ontop", "direct"])
+def test_explicit_all_customers_still_allows_the_wider_total(database, path):
+    ran = []
+    run_sql = runner(database, ran)
+    question = "전체 고객사 shared-license 라이선스의 잔여 수량"
+    if path == "ontop":
+        result = ontop(SQL, run_sql)(question, known())
+    else:
+        result = answer_directly(
+            question,
+            known(),
+            client=Writing(SQL),
+            model_id="test",
+            run_sql=run_sql,
+            today=DAY,
+        )
+    assert result.status == "answered", result.message
+    assert result.rows == [["1664"]]
+
+
+def test_empty_customer_result_cannot_fall_back_to_another_customers_total(database):
+    database.execute("DELETE FROM dw.licenses WHERE customer_id = 'customer-a'")
+    # Both statements run against the same tiny database. The 1428 is demonstrably
+    # another customer's data; an empty scoped aggregate must never resurrect it.
+    run_sql = runner(database, [])
+    loose = run_sql(TABLE, SQL)
+    scoped = run_sql(TABLE, HELD)
+    assert loose.rows == [["1428"]] and scoped.rows == [[None]]
+    paths = [
+        AnswerPath(
+            "ontop",
+            lambda *_: PathAnswer(
+                status="answered", sql=SQL, columns=loose.columns, rows=loose.rows
+            ),
+        ),
+        AnswerPath(
+            "direct",
+            lambda *_: PathAnswer(
+                status="answered", sql=HELD, columns=scoped.columns, rows=scoped.rows
+            ),
+        ),
+    ]
+    result = answer(
+        QUESTION,
+        known(),
+        client=Writing(),
+        model_id="test",
+        today=DAY,
+        run_sql=run_sql,
+        later=paths,
+    )
+    assert result.status == "not_answerable" and result.rows == []
+    assert result.refusal.code == "scope.default_filter_unapplied"

@@ -22,6 +22,16 @@ _SAID: dict[str, dict[str, str]] = {
         "en": "Which threshold do you mean for '{word}'? {options}",
         "ja": "「{word}」はどの基準で見ますか? {options}",
     },
+    "default_scope_failed": {
+        "ko": (
+            "기본 필터를 적용한 답변을 확인하지 못했습니다. 범위를 벗어난 결과는 표시하지 않습니다."
+        ),
+        "en": (
+            "Could not confirm an answer with the default filters applied. "
+            "Results outside that scope are not shown."
+        ),
+        "ja": "既定のフィルターを適用した回答を確認できませんでした。範囲外の結果は表示しません。",
+    },
     "service_scope_failed": {
         "ko": "지정한 서비스({word}) 범위에 맞는 답변을 만들지 못했습니다.",
         "en": "Could not produce an answer within the requested service scope ({word}).",
