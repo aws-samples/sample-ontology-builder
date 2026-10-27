@@ -365,13 +365,27 @@ def _day(value: str) -> date | None:
     return None
 
 
+def _whole_day(day: date) -> list[str]:
+    """The forms writing a day whole, its year with it (2023-06-01, 2023.6.1, 2023년 6월 1일)."""
+    y, m, d = day.year, day.month, day.day
+    return [
+        rf"(?<!\d){y}\s*[-./]\s*0?{m}\s*[-./]\s*0?{d}(?!\d)",
+        rf"(?<!\d){y}\s*년\s*0?{m}\s*월\s*0?{d}\s*일",
+    ]
+
+
+def wrote_days(start: date, end: date, text: str) -> bool:
+    """Whether the text writes both days whole, each with its year: a period a person
+    stated as days, not one a reading of its words made (period_calendar)."""
+    return all(any(re.search(f, text) for f in _whole_day(day)) for day in (start, end))
+
+
 def _said_day(day: date, question: str) -> bool:
     """Whether the question writes the day (2023-06-01, 2023.6.1, 2023년 6월 1일, 6월 1일,
     6/1; its month or year alone when it is the month's or the year's first)."""
     y, m, d = day.year, day.month, day.day
     forms = [
-        rf"{y}\s*[-./]\s*0?{m}\s*[-./]\s*0?{d}(?!\d)",
-        rf"{y}\s*년\s*0?{m}\s*월\s*0?{d}\s*일",
+        *_whole_day(day),
         rf"(?<!\d)0?{m}\s*월\s*0?{d}\s*일",
         rf"(?<![\d/.\-])0?{m}/0?{d}(?![\d/])",
     ]

@@ -11,8 +11,10 @@ instead of reading it.
 So a stated period whose words name such a calendar, or that the writer read through a
 column it does not read, has days no one stated: read once more, told to filter on the
 column defining it or ask back; written so again, asked back here. What defines it for
-the question is a project term the spec used, or what the person said when asked
-(`answered`): read as they say, never asked again.
+the question is a project term the spec used (one the knowledge holds: a name the writer
+lists that no term has defines nothing, review f8e882776 #4), what the person said when
+asked (`answered`): read as they say, never asked again, or the days themselves when the
+question writes both whole ("회계연도 2013년(2013-04-01~2014-03-31)", review #5).
 """
 
 import re
@@ -22,6 +24,7 @@ from core.knowledge.labels import labelled
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.semantics import _norm
 from core.query.asked_words import asked
+from core.query.relative_days import wrote_days
 from core.query.spec import Clarification, QuerySpec
 
 # Words naming a year (or its parts) a business counts its own way: a fiscal or business
@@ -89,10 +92,18 @@ def _said(words: str, quote: str) -> bool:
     return bool(a and b) and (a in b or b in a)
 
 
-def _defined(spec: QuerySpec, quote: str, answered: list[dict[str, str]] | None) -> bool:
+def _defined(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    quote: str,
+    answered: list[dict[str, str]] | None,
+) -> bool:
     """The period's words have a definition the question may use: a project term the spec
-    used, or what the person said of them when asked."""
-    return any(_said(t, quote) for t in spec.used_terms) or any(
+    used that the knowledge holds (by its name or a synonym; the words the period's or the
+    term's), or what the person said of them when asked."""
+    terms = {_norm(w): t for t in snapshot.terms for w in [t.term, *t.synonyms] if _norm(w)}
+    used = [terms[_norm(u)] for u in spec.used_terms if _norm(u) in terms]
+    return any(_said(w, quote) for t in used for w in [t.term, *t.synonyms]) or any(
         _said(a.get("term", ""), quote) for a in answered or []
     )
 
@@ -114,14 +125,18 @@ def calendar_guessed(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
     answered: list[dict[str, str]] | None = None,
+    question: str | None = None,
 ) -> str | None:
     """What the writer is told when the spec's stated period is a calendar the data or
     the project defines, written as days nothing defines (module docstring); None when
-    it is not: no period, a civil one, one a used term or the person's answer defines."""
+    it is not: no period, a civil one, one a used term or the person's answer defines,
+    or days the question writes whole."""
     if not spec.answerable or spec.period is None or not spec.period.quote:
         return None
     quote = spec.period.quote
-    if _defined(spec, quote, answered):
+    if wrote_days(spec.period.start, spec.period.end, question or ""):
+        return None
+    if _defined(snapshot, spec, quote, answered):
         return None
     unread = _unread(snapshot, spec, quote)
     if not unread and not _OWN_CALENDAR.search(quote):
