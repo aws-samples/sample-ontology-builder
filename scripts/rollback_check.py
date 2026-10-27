@@ -274,6 +274,8 @@ def _snapshot() -> Any:
                 key_columns=["user_id"],
                 key_verified=True,
                 unique_sets=[["user_id"]],
+                # Known to a newer tree only: a set counted not one value a row (2026-10-28).
+                counted_not_unique=[["joined_at"]],
                 rows=1000,
             ),
             table(

@@ -30630,6 +30630,16 @@
       "title": "Unique Sets",
       "default": []
      },
+     "counted_not_unique": {
+      "items": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "type": "array",
+      "title": "Counted Not Unique"
+     },
      "names": {
       "additionalProperties": {
        "type": "string"

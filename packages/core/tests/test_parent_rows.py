@@ -183,3 +183,26 @@ def test_a_reference_dropped_beside_a_measured_one_of_its_concept_does_not_block
     alone = derive_concepts(alone)
     active_alone = derive_concepts(active.model_copy(update={"joins": []}))
     assert blocking_drops(active_alone, alone) == ["dropped owner d.units(owner_name)"]
+
+
+def test_an_arrays_value_counted_repeating_now_is_not_held_unique():
+    """Review f8e882776 No 1: the hash list's value, unique in the active version, counted
+    again with a hash twice: the count is the evidence, not the unchanged columns."""
+    code = Concept(name="code", label="코드", identifiers=[f"{CODES}.value"])
+    active = knowledge([RETIRED, code], codes_unique=[["value"]])
+    assert identities(active)[("code", CODES)] == ["value"]
+    fresh = knowledge([RETIRED, code])
+    fresh = fresh.model_copy(
+        update={
+            "tables": [
+                t.model_copy(update={"counted_not_unique": [["value"]]}) if t.id == CODES else t
+                for t in fresh.tables
+            ]
+        }
+    )
+    merged = derive_concepts(replace_source(active, fresh, "s"))
+    assert merged.table(CODES).unique_sets == []
+    assert ("code", CODES) not in identities(merged)
+    # Not counted at all (the table keyed by a claimed row number), it is held as before.
+    held = derive_concepts(replace_source(active, knowledge([RETIRED, code]), "s"))
+    assert held.table(CODES).unique_sets == [["value"]]
