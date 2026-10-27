@@ -527,6 +527,12 @@ KO = {
         "결과가 {limit}행에서 잘려 가장 최근 {limit}행만 보였습니다. "
         "그 전은 기간을 정해 물어 주세요."
     ),
+    # Beside a truncated note: how many rows there are, the shown ones never said as the
+    # count (2026-10-28: "1,000건입니다" of 14,181 rows cut at 1,000).
+    "answer.rows_counted": "조건에 맞는 행은 모두 {total}행이며, 그중 {limit}행만 보였습니다.",
+    "answer.rows_uncounted": (
+        "전체 행 수는 세지 못했습니다. {limit}행보다 많으며, {limit}행이 전체 수는 아닙니다."
+    ),
 }
 
 CODES = frozenset(KO)

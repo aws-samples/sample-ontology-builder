@@ -2723,9 +2723,11 @@ def test_a_later_paths_rows_past_those_shown_are_cut_before_they_are_read_or_kep
     reviewed: list = []
     cut = ask_with(ROWS_SHOWN + 1)
     assert cut.rows == [[str(i)] for i in range(ROWS_SHOWN)]
-    assert [n.code for n in cut.notes] == ["answer.truncated"]
+    # Its SQL read no table known: the rows are not counted, said as more than shown.
+    assert [n.code for n in cut.notes] == ["answer.truncated", "answer.rows_uncounted"]
+    assert cut.total_rows is None
     # The reviewer is told the rows were cut, as the reader is.
-    assert reviewed[0]["notes"] == [n.text for n in cut.notes]
+    assert reviewed[0]["notes"] == [cut.notes[0].text]
     whole = ask_with(ROWS_SHOWN)
     assert len(whole.rows) == ROWS_SHOWN and whole.notes == []
 

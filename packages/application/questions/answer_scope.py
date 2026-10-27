@@ -186,6 +186,7 @@ COMPUTED_ANSWER = frozenset(
         "column_types",
         "column_readings",  # how each column is shown, of its measures or its SQL
         "rows",
+        "total_rows",  # how many rows its SQL returns, counted over that SQL
         "notes",  # those of COMPUTED_NOTES alone, below
         "knowledge_version",
         "elapsed_ms",
@@ -509,6 +510,8 @@ COMPUTED_NOTES = frozenset(
         "answer.catalog_trimmed",
         "answer.truncated",
         "answer.truncated_newest",
+        "answer.rows_counted",
+        "answer.rows_uncounted",
         "documents.evidence_partial",
     }
 )

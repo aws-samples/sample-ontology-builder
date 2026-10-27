@@ -387,5 +387,8 @@ export default {
       "A condition's value is written unlike the column's stored values, so no row may have matched: {{columns}}. Whether 0 is the data's answer needs the value written as the data writes it.",
     truncated_newest:
       'The result was cut at {{limit}} rows: the newest {{limit}} are shown. Ask with a period to see earlier ones.',
+    rows_counted: 'There are {{total}} rows in all; {{limit}} of them are shown.',
+    rows_uncounted:
+      'The rows were not counted: there are more than {{limit}}, and {{limit}} is not their total.',
   },
 } satisfies Messages<typeof ko>;

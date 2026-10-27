@@ -194,7 +194,17 @@ def compacted(result: Any, *, keep_rows: bool = False) -> dict[str, Any]:
     if result.get("compacted_by_host"):
         return result if keep_rows else _rows_dropped(result)
     kept: dict[str, Any] = {"compacted_by_host": COMPACTED}
-    for key in ("status", "question_id", "uri", "tool_error", "total_rows", "rows_available"):
+    # A result cut at its rows shown keeps how many there are (views.row_count_said).
+    for key in (
+        "status",
+        "question_id",
+        "uri",
+        "tool_error",
+        "total_rows",
+        "rows_available",
+        "data_truncated",
+        "row_count",
+    ):
         if result.get(key) is not None:
             kept[key] = result[key]
     if isinstance(result.get("message"), str) and result["message"]:

@@ -547,7 +547,7 @@ def _graded(
         sql=answer.sql[:32_000],
         columns=columns,
         rows=rows,
-        total_rows=None if actual.truncated else len(actual.rows),
+        total_rows=answer.total_rows if actual.truncated else len(actual.rows),
         row_lower_bound=len(actual.rows),
         truncated=actual.truncated,
         elapsed_ms=spent.elapsed,

@@ -67,7 +67,7 @@ from core.query.metric_choice import (
     namesake_choice,
     threshold_choice,
 )
-from core.query.notes import Note, note, plain, texts
+from core.query.notes import TRUNCATED, Note, note, plain, texts
 from core.query.part_unmet import unmet_note, without_figures
 from core.query.path import (
     Fallthrough,
@@ -101,6 +101,7 @@ from core.query.review import (
     rules_applied,
     same_column,
 )
+from core.query.row_cap import counting, limit_of
 from core.query.scan_estimate import (
     QUESTION_SCAN_BUDGET_BYTES,
     Estimate,
@@ -203,6 +204,10 @@ class Answer(BaseModel):
     # none a share (or an answer stored before it was kept). The rows keep the values.
     column_readings: list[str] = []
     rows: list[list[str | None]] = []
+    # Of rows cut at those shown (answer.truncated): how many its SQL returns in all, as
+    # counted (_row_total). None: rows not cut (all shown are all there are), or cut and
+    # not counted, only known to be more than shown (answer.rows_uncounted).
+    total_rows: int | None = Field(default=None, exclude_if=lambda value: value is None)
     # How it was computed, each a code with its values (notes.py); the screen says them.
     notes: list[Note] = []
     # How the spec read the question, in the person's words (shown_reason): the spec's
@@ -245,6 +250,9 @@ class Answer(BaseModel):
     # The relative periods the QuerySpec path found the days of, for the paths after it
     # (said to them as facts); not stored or shown.
     _periods: tuple[StatedPeriod, ...] = PrivateAttr(default=())
+    # Of rows cut at those shown: the count of all of them its SQL returns (_row_total),
+    # run once on the answer kept (_rows_said), never on a reading set aside.
+    _count_rows: Callable[[], int | None] | None = PrivateAttr(default=None)
 
     @model_validator(mode="after")
     def _types_parallel(self) -> Self:
@@ -986,6 +994,7 @@ def _spec_path(
             result.notes.append(note(f"answer.retried_{why}"))
             _log_retried(question, why, failed[1])
         found, rows = _found(result, spec, compiled, rows, said, snapshot, shown, sized, authored)
+        found._count_rows = _spec_counter(snapshot, spec, compiled, run_sql, found)
         # A name it filtered by that several rows hold (two playlists named "Music"): said.
         found.notes += shared_name_notes(snapshot, spec, run_sql)
         # The values a text's containment matched over the answer's own rows, said; a term
@@ -1539,6 +1548,81 @@ def _found(
         }
     )
     return found, rows
+
+
+def _spec_counter(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    compiled: _Ready,
+    run_sql: Callable[..., QueryResult],
+    found: Answer,
+) -> Callable[[], int | None] | None:
+    """How the rows of a spec's answer cut at those shown are counted: its compiled SQL
+    without its cap, counted (row_cap.counting), with the rules it was certified with.
+    None: not cut; cut by the first n asked (the answer is those n); or its cap is not
+    the SQL's own top level (a series' newest rows: the SQL returns the cap's rows)."""
+    from core.query.row_policy import certified_sql
+
+    if found.status != "answered" or not any(n.code in TRUNCATED for n in found.notes):
+        return None
+    cap = spec.limit + 1
+    if spec.top is not None or spec.offset or limit_of(compiled.sql) != cap:
+        return None
+    sql = counting(compiled.sql, cap)
+    checked = counting(compiled.checked_sql, cap) if compiled.checked_sql else None
+    if sql is None or (compiled.checked_sql and checked is None):
+        return None
+    table = compiled.base_table
+    return partial(
+        _row_total,
+        run_sql,
+        table,
+        certified_sql(snapshot, sql, table),
+        *([checked] if checked else []),
+    )
+
+
+def _row_total(run_sql: Callable[..., QueryResult], table: str, *sql: str) -> int | None:
+    """The count a counting query (row_cap.counting) returns; None when it does not run
+    (refused, stopped at its scan cap, failed): the rows are then only known to be more
+    than those shown. A stopped question stops it (Cancelled is not caught)."""
+    try:
+        found = run_sql(table, *sql)
+    except (QueryFailed, SourceUnreachable, LookupError, ValueError) as error:
+        log.info("rows.uncounted %s", type(error).__name__)
+        return None
+    value = found.rows[0][0] if found.rows and found.rows[0] else None
+    try:
+        return int(str(value))
+    except ValueError:
+        return None
+
+
+def _rows_said(given: Answer) -> Answer:
+    """An answer whose rows were cut at those shown, with how many there are: counted
+    (total_rows, answer.rows_counted), else said to be more than shown, never their
+    number (answer.rows_uncounted). 2026-10-28: 14,181 rows cut at 1,000 were said as
+    "1,000건입니다"."""
+    cut = next((n for n in given.notes if n.code in TRUNCATED), None)
+    if given.status != "answered" or cut is None or given.total_rows is not None:
+        return given
+    shown = len(given.rows)
+    counter, started = given._count_rows, time.monotonic()
+    total = counter() if counter is not None else None
+    elapsed = dict(given.elapsed_ms)
+    if counter is not None:
+        elapsed["query"] = elapsed.get("query", 0) + int((time.monotonic() - started) * 1000)
+    if total is not None and total > shown:
+        said = note("answer.rows_counted", total=f"{total:,}", limit=f"{shown:,}")
+        update: dict[str, Any] = {"total_rows": total}
+    else:
+        said = note("answer.rows_uncounted", limit=f"{shown:,}")
+        update = {}
+    found = given.model_copy(
+        update={**update, "notes": [*given.notes, said], "elapsed_ms": elapsed}
+    )
+    found._count_rows = None
+    return found
 
 
 def _reviewed(
@@ -2584,7 +2668,7 @@ def _cascade(
             if first.spec is not None
             else None
         )
-        return first.model_copy(
+        answered = first.model_copy(
             update={
                 "status": "answered",
                 "engine": path.engine,
@@ -2607,6 +2691,8 @@ def _cascade(
                 "read": got.read,
             }
         )
+        answered._count_rows = _later_counter(run_sql, got) if cut else None
+        return answered
 
     # A later path reads the newest data as measured (fresh), as the QuerySpec compiled.
     seen = fresh(snapshot) if fresh is not None else snapshot
@@ -2779,6 +2865,17 @@ def _cascade(
 
 # A later path's SQL holding the period's days to another column than the one stated.
 PERIOD_COLUMN = "period.column_differs"
+
+
+def _later_counter(
+    run_sql: Callable[..., QueryResult], got: PathAnswer
+) -> Callable[[], int | None] | None:
+    """How a later path's rows cut at those shown are counted: its SQL as it wrote it
+    (the runner capped it), counted (row_cap.counting) where a table it read lives,
+    through the same firewall. None: no table read known, or no count of it to write."""
+    tables = sorted(_tables_of(got.read)) if got.read is not None else []
+    sql = counting(got.sql, ROWS_SHOWN + 1) if tables else None
+    return partial(_row_total, run_sql, tables[0], sql) if sql is not None else None
 
 
 def _periods_on(
@@ -3052,7 +3149,7 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
 
     reading = READER.set(question_language(question, snapshot.base_language))
     try:
-        given = _answer(question, snapshot, **options)
+        given = _rows_said(_answer(question, snapshot, **options))
     finally:
         READER.reset(reading)
     # The data's ends are those of the tables the answer read (its period's own column's
@@ -3114,6 +3211,7 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
             reason = update.get("spec", given.spec).reason if given.spec is not None else ""
             update |= {
                 "status": "answered",
+                "total_rows": None,
                 "sql": counted.sql,
                 "sql_pretty": _pretty(counted.sql),
                 "read": counted.read,
@@ -3190,14 +3288,16 @@ def _said_of_rows(found: Answer) -> Answer:
     """The answer's words held to its rows (result_claims): a clause saying its rows may
     repeat beside rows none of which does, distinct beside repeated ones, or another
     number of rows, dropped."""
-    from core.query.result_claims import held_to_rows
+    from core.query.result_claims import count_held, held_to_rows
 
     if found.status != "answered" or not found.rows:
         return found
-    whole = not any(n.code in ("answer.truncated", "answer.truncated_newest") for n in found.notes)
+    whole = not any(n.code in TRUNCATED for n in found.notes)
+    # Of rows cut at those shown, their number is never said as how many there are.
+    cuts = [] if whole else [(len(found.rows), found.total_rows)]
 
     def held(text: str) -> str:
-        return held_to_rows(text, found.rows, whole=whole)
+        return count_held(held_to_rows(text, found.rows, whole=whole), cuts)
 
     notes = []
     for n in found.notes:
@@ -3207,7 +3307,11 @@ def _said_of_rows(found: Answer) -> Answer:
                 continue
             n = note("text", text=text)
         notes.append(n)
-    update: dict[str, Any] = {"notes": notes, "reason_shown": held(found.reason_shown)}
+    update: dict[str, Any] = {
+        "notes": notes,
+        "reason_shown": held(found.reason_shown),
+        "message": count_held(found.message, cuts),
+    }
     if found.spec is not None and (found.spec.reason or found.spec.assumed_terms):
         assumed = [
             a.model_copy(update={"meaning": held(a.meaning) or a.meaning})

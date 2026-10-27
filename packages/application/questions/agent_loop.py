@@ -21,6 +21,7 @@ from application.questions.agent_context import (
     read_anything,
     sources_read,
 )
+from application.questions.agent_counts import row_cuts, sections_held, text_held
 from application.questions.agent_models import AgentTurn, Phase, ToolCall
 from application.questions.agent_service import AgentService, renew_due
 from application.questions.agent_steps import (
@@ -1189,7 +1190,8 @@ class AgentLoop:
                 turn.answer_sections = [section.model_dump(mode="json") for section in sections]
                 turn.text = rendered(sections, turn.response_language or "ko")
             else:
-                turn.text = text
+                # The rows shown of a result cut at them are never said as its count.
+                turn.text = text_held(text, row_cuts(turn.messages))
             # The data's dates the words claim are those the tools' results measured.
             turn.text = checked(turn.text, measured_in(turn))
             if not await self._coverage_ready(turn):
@@ -1267,6 +1269,14 @@ class AgentLoop:
             call_id, result = grounded
             turn.answer_sections = result["sections"]
             turn.text = result["message"]
+            if cuts := row_cuts(turn.messages):
+                # Each section citing a result cut at its rows shown never says them as
+                # its count (agent_counts).
+                turn.answer_sections = sections_held(result["sections"], cuts)
+                turn.text = rendered(
+                    [AnswerSection.model_validate(s) for s in turn.answer_sections],
+                    turn.response_language or "ko",
+                )
             if not await self._coverage_ready(turn, call_id):
                 return True
             said(turn)

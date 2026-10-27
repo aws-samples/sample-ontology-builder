@@ -23,6 +23,14 @@ def test_stored_rows_page_and_the_data_truncation_flag_remains_truthful():
     clipped = answer_view("p", q, offset=200)
     assert clipped["data_truncated"] and clipped["truncated"]
     assert clipped["total_rows"] is None
+    # Not counted: said as more than shown, never their number as the count.
+    assert "more than 250" in clipped["row_count"] and "250건 이상" in clipped["row_count"]
+    q["answer"]["total_rows"] = 14_181
+    counted = answer_view("p", q)
+    assert counted["total_rows"] == 14_181 and counted["rows_available"] == 250
+    assert "14,181 rows in all" in counted["row_count"]
+    whole = answer_view("p", question([["1"]]))
+    assert whole["total_rows"] == 1 and "row_count" not in whole
 
 
 def test_wide_rows_do_not_exceed_the_response_budget_or_look_complete():
