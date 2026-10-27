@@ -59,7 +59,10 @@ NAME_WORDS = 2
 
 def scope_terms(snapshot: KnowledgeSnapshot) -> list[TermKnowledge]:
     """Terms naming a set of tables and nothing in them: a service or group. Not a pick
-    the person made in a conversation, nor a family's default (those pick, not group)."""
+    the person made in a conversation, nor a family's default (those pick, not group),
+    nor a document's definition of a word: one table's rows read as the document says
+    (definition_choice.document_terms), which names that table and no column when its
+    rule conditions none, and groups nothing."""
     known = {t.id for t in snapshot.tables}
     return [
         t
@@ -69,7 +72,7 @@ def scope_terms(snapshot: KnowledgeSnapshot) -> list[TermKnowledge]:
         and any(r.table in known for r in t.refers)
         and not t.default_scope
         and not t.default_filter
-        and not t.source.startswith("conversation:")
+        and not t.source.startswith(("conversation:", "document:"))
     ]
 
 
