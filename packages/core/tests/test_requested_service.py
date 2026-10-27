@@ -596,3 +596,31 @@ def test_a_part_can_narrow_a_previously_chosen_service_set():
     with asked_by_person("선택한 서비스의 정책 성공률을 알려줘"):
         scope = requested_service(known(), "Alpha 정책 성공률은?", (EACH + "d.alpha,d.bravo",))
         assert scope is not None and scope.tables == {"d.alpha"}
+
+
+def test_a_documents_definition_of_a_word_is_no_service_scope():
+    # A document defines a word as one table's rows with no condition: read in for the
+    # question as a term naming that table alone. It says what the word means, not which
+    # service the question asks of: the catalog stays whole, the other tables in it.
+    from core.knowledge.document_definitions import DocumentDefinition
+    from core.query.definition_choice import document_terms
+
+    snapshot = known()
+    snapshot.terms = []
+    snapshot._document_definitions = [
+        DocumentDefinition(
+            word="등급",
+            meaning="거래처 평가 등급",
+            document_id="doc-1",
+            usable=True,
+            structure={"mapped": True, "table": "d.shared", "aggregation": "count"},
+        )
+    ]
+    question = "등급이 낮은 거래처의 완료 건수는?"
+    read = document_terms(snapshot, question)
+    assert [(t.term, [(r.table, r.column) for r in t.refers]) for t in read] == [
+        ("등급", [("d.shared", None)])
+    ]
+    asked = snapshot.model_copy(update={"terms": read})
+    assert requested_service(asked, question) is None
+    assert candidate_catalog(asked, question) is asked
