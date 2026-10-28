@@ -1,0 +1,244 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Knoria deployment: a CodeBuild project that builds the web app, the Lambda bundles and
+  the AgentCore/Lambda container images, and deploys every Knoria stack with CDK.
+  Created and deleted by deploy.sh (run from AWS CloudShell).
+
+Parameters:
+  SourceBucket:
+    Type: String
+    Description: The bucket in this account holding the uploaded source zip and settings.
+  SourceKey:
+    Type: String
+    Description: The source zip's key (made with git archive).
+  SettingsKey:
+    Type: String
+    Description: The settings file's key (KNORIA_NAME=value lines, written by deploy.sh).
+
+Resources:
+  CodeBuildServiceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: codebuild.amazonaws.com
+            Action: sts:AssumeRole
+      # The build bootstraps CDK, creates the worker role and runs cdk deploy, which
+      # assumes the bootstrap roles. Instead of the managed PowerUserAccess, the policy
+      # names the services the Knoria stacks hold, and IAM only for the bootstrap, Knoria
+      # and worker roles. It is docs/deployment/iam/codebuild-policy.json, statement for
+      # statement (scripts/tests/test_cloudshell_deploy.py keeps the three the same).
+      Policies:
+        - PolicyName: knoria-deploy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: CloudFormationAndBootstrap
+                Effect: Allow
+                Action:
+                  - cloudformation:*
+                  - ssm:GetParameter
+                  - ssm:GetParameters
+                  - ssm:GetParametersByPath
+                  - ssm:PutParameter
+                  - ssm:DeleteParameter
+                  - ssm:DeleteParameters
+                  - ssm:AddTagsToResource
+                  - ssm:RemoveTagsFromResource
+                  - ssm:ListTagsForResource
+                  - tag:GetResources
+                Resource: '*'
+              - Sid: AssumeCdkBootstrapRoles
+                Effect: Allow
+                Action: 'sts:AssumeRole'
+                Resource: 'arn:aws:iam::*:role/cdk-hnb659fds-*'
+              - Sid: ComputeAndStorage
+                Effect: Allow
+                Action:
+                  - lambda:*
+                  - s3:*
+                  - s3vectors:*
+                  - dynamodb:*
+                  - sqs:*
+                  - sns:*
+                  - states:*
+                  - events:*
+                  - logs:*
+                  - cloudwatch:*
+                  - secretsmanager:*
+                  - athena:*
+                  - glue:*
+                  - ecs:*
+                  - servicediscovery:*
+                  - route53:*
+                Resource: '*'
+              - Sid: Encryption
+                Effect: Allow
+                Action:
+                  - kms:DescribeKey
+                  - kms:ListAliases
+                  - kms:CreateGrant
+                  - kms:Encrypt
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                  - kms:GenerateDataKeyWithoutPlaintext
+                Resource: '*'
+              - Sid: ContainerImages
+                Effect: Allow
+                Action:
+                  - ecr:*
+                  - ecr-public:GetAuthorizationToken
+                  - sts:GetServiceBearerToken
+                Resource: '*'
+              - Sid: GraphNetwork
+                Effect: Allow
+                Action:
+                  - ec2:Describe*
+                  - ec2:CreateVpc
+                  - ec2:DeleteVpc
+                  - ec2:ModifyVpcAttribute
+                  - ec2:CreateSubnet
+                  - ec2:DeleteSubnet
+                  - ec2:ModifySubnetAttribute
+                  - ec2:CreateRouteTable
+                  - ec2:DeleteRouteTable
+                  - ec2:CreateRoute
+                  - ec2:DeleteRoute
+                  - ec2:AssociateRouteTable
+                  - ec2:DisassociateRouteTable
+                  - ec2:CreateSecurityGroup
+                  - ec2:DeleteSecurityGroup
+                  - ec2:AuthorizeSecurityGroupIngress
+                  - ec2:AuthorizeSecurityGroupEgress
+                  - ec2:RevokeSecurityGroupIngress
+                  - ec2:RevokeSecurityGroupEgress
+                  - ec2:CreateNetworkInterface
+                  - ec2:DeleteNetworkInterface
+                  - ec2:CreateVpcEndpoint
+                  - ec2:ModifyVpcEndpoint
+                  - ec2:DeleteVpcEndpoints
+                  - ec2:CreateTags
+                  - ec2:DeleteTags
+                Resource: '*'
+              - Sid: Graph
+                Effect: Allow
+                Action:
+                  - rds:*
+                  - neptune-db:*
+                Resource: '*'
+              - Sid: Models
+                Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:InvokeModelWithResponseStream
+                  - bedrock:GetInferenceProfile
+                  - bedrock:GetFoundationModel
+                Resource:
+                  - 'arn:aws:bedrock:*::foundation-model/anthropic.claude-*'
+                  - 'arn:aws:bedrock:*:*:inference-profile/global.anthropic.claude-*'
+                  - 'arn:aws:bedrock:*::foundation-model/amazon.nova-2-multimodal-embeddings-v1:0'
+              - Sid: AgentRuntimes
+                Effect: Allow
+                Action: 'bedrock-agentcore:*'
+                Resource: '*'
+              - Sid: WebAndSignIn
+                Effect: Allow
+                Action:
+                  - cloudfront:*
+                  - wafv2:*
+                  - apigateway:*
+                  - execute-api:*
+                  - cognito-idp:*
+                Resource: '*'
+              - Sid: KnoriaAndBootstrapRoles
+                Effect: Allow
+                Action:
+                  - iam:CreateRole
+                  - iam:DeleteRole
+                  - iam:GetRole
+                  - iam:TagRole
+                  - iam:UntagRole
+                  - iam:ListRoleTags
+                  - iam:UpdateRole
+                  - iam:UpdateRoleDescription
+                  - iam:UpdateAssumeRolePolicy
+                  - iam:AttachRolePolicy
+                  - iam:DetachRolePolicy
+                  - iam:PutRolePolicy
+                  - iam:DeleteRolePolicy
+                  - iam:GetRolePolicy
+                  - iam:ListRolePolicies
+                  - iam:ListAttachedRolePolicies
+                  - iam:PassRole
+                Resource:
+                  - 'arn:aws:iam::*:role/cdk-hnb659fds-*'
+                  - 'arn:aws:iam::*:role/Knoria-*'
+                  - 'arn:aws:iam::*:role/text2sql-api-role'
+              - Sid: ServiceLinkedRoles
+                Effect: Allow
+                Action:
+                  - iam:CreateServiceLinkedRole
+                  - iam:GetRole
+                Resource: 'arn:aws:iam::*:role/aws-service-role/*'
+
+  CodeBuildProject:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: !Ref AWS::StackName
+      ServiceRole: !GetAtt CodeBuildServiceRole.Arn
+      Artifacts:
+        Type: NO_ARTIFACTS
+      TimeoutInMinutes: 180
+      Environment:
+        # Every Lambda, image and AgentCore runtime is arm64: built natively, no emulation.
+        Type: ARM_CONTAINER
+        ComputeType: BUILD_GENERAL1_LARGE
+        Image: aws/codebuild/amazonlinux-aarch64-standard:3.0
+        # Docker builds the container images.
+        PrivilegedMode: true
+        EnvironmentVariables:
+          - Name: SOURCE_BUCKET
+            Value: !Ref SourceBucket
+          - Name: SOURCE_KEY
+            Value: !Ref SourceKey
+          - Name: SETTINGS_KEY
+            Value: !Ref SettingsKey
+      Source:
+        Type: NO_SOURCE
+        BuildSpec: |
+          version: 0.2
+          env:
+            shell: bash
+          phases:
+            install:
+              runtime-versions:
+                # Only so the image starts; scripts/cloudshell/build-deploy.sh installs the
+                # node major mise.toml names, and uv at its version.
+                nodejs: 22
+            pre_build:
+              commands:
+                - set -euo pipefail
+                - echo "Fetching s3://$SOURCE_BUCKET/$SOURCE_KEY"
+                - aws s3 cp --quiet "s3://$SOURCE_BUCKET/$SOURCE_KEY" /tmp/source.zip
+                - aws s3 cp --quiet "s3://$SOURCE_BUCKET/$SETTINGS_KEY" /tmp/settings.env
+                - mkdir -p /tmp/project && unzip -q /tmp/source.zip -d /tmp/project
+                # A zip that wraps the tree in one top folder is entered.
+                - |
+                  cd /tmp/project
+                  if [ ! -f mise.toml ]; then
+                    top=$(find . -mindepth 2 -maxdepth 2 -name mise.toml -printf '%h\n' | head -n 1)
+                    [ -n "$top" ] || { echo "no mise.toml in the source zip: not a Knoria tree"; exit 1; }
+                    cd "$top"
+                  fi
+                  pwd > /tmp/project_root
+            build:
+              commands:
+                - set -euo pipefail
+                - cd "$(cat /tmp/project_root)" && bash scripts/cloudshell/build-deploy.sh /tmp/source.zip /tmp/settings.env
+
+Outputs:
+  ProjectName:
+    Value: !Ref CodeBuildProject

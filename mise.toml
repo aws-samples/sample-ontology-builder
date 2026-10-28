@@ -174,7 +174,7 @@ run = "uv run python scripts/mutation_gate.py"
 [tasks.lint]
 description = "Lint and format-check all packages"
 run = [
-  "if command -v shellcheck >/dev/null 2>&1; then shellcheck scripts/release/*.sh scripts/merge_queue.sh; fi",
+  "if command -v shellcheck >/dev/null 2>&1; then shellcheck scripts/release/*.sh scripts/merge_queue.sh scripts/cloudshell/*.sh deploy.sh destroy.sh preflight.sh; fi",
   "uv run ruff check .",
   "uv run ruff format --check .",
   # The plan compiler, link.py and its link_*.py modules and scripts/, strictly typed, and
