@@ -398,7 +398,12 @@ def link(
 ) -> Linked:
     """The question's tables: BM25's top `most` and the model's pick of as many (R1 + R2,
     the one that found every answer's tables at every size measured), with what they need
-    beside them one join away either way. The model failing leaves BM25's."""
+    beside them one join away either way. The model failing leaves BM25's. A bracketed
+    label of the person's ("(test-07)": follow_up.TEST_LABEL) is no word to link by: its
+    parts matched other tables' words (2026-10-28)."""
+    from core.query.follow_up import TEST_LABEL
+
+    question = TEST_LABEL.sub(" ", question).strip() or question
     ranked = [i for i, _ in index_for(snapshot).rank(question)]
     picked: list[str] = []
     tokens: dict[str, int] = {}

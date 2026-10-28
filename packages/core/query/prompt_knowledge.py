@@ -70,6 +70,10 @@ def needed_tables(snapshot: KnowledgeSnapshot, seeds: Iterable[str], question: s
             for neighbour in sorted(graph[node] - visited):
                 visited.add(neighbour)
                 queue.append((neighbour, (*path, neighbour)))
+    from core.query.service_choice import region_copies
+
+    # A service's region copies of a table needed are needed beside it (region_copies).
+    selected |= region_copies(snapshot, selected)
     return rule_tables(with_row_rules(snapshot), selected)
 
 

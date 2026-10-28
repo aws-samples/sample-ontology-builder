@@ -7,11 +7,15 @@ metric dependencies remain available for joins; unrelated services are not candi
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from core.knowledge.concept_roles import scope_terms, service_groups
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.service_choice import named_scopes, person_words
 from core.query.spec import QuerySpec
+
+if TYPE_CHECKING:
+    from core.query.linking import Linked
 
 
 @dataclass(frozen=True)
@@ -115,7 +119,40 @@ def candidate_catalog(
             break
         tables = wider
     selected = restricted(available, tables)
-    # Linking's old tier-zero list came from the full catalog. Refit the smaller
-    # prompt instead of leaking the unrelated candidates back through that list.
-    selected._linked = None
-    return selected
+    return _relinked(selected, snapshot._linked)
+
+
+def _relinked(selected: KnowledgeSnapshot, linked: Linked | None) -> KnowledgeSnapshot:
+    """The service's catalog linked as the whole one was: every one of its tables a line
+    (tier 0) and in full only those the question needs among them. Unlinked, a service of
+    many tables is its whole catalog in the prompt (2026-10-28: 39 tables, past the
+    limit, where the linked prompt fitted). The whole catalog's tier 0 is never kept:
+    its other services' tables would come back through it. The tables linked for the
+    question that are the service's stay; the question's own best within the service
+    (BM25 over its tables, linking.MOST of them) join them, so a pick made among other
+    services' tables still leaves the service its own."""
+    if linked is None:
+        selected._linked = None
+        return selected
+    from core.query.linking import Linked, index_for, tier0
+    from core.query.linking import linked as linked_to
+    from core.query.prompt_knowledge import needed_tables
+
+    known = {t.id for t in selected.tables}
+    question = linked.question
+    ranked = [i for i, _ in index_for(selected).rank(question)] if question else []
+    seeds = [*(t for t in linked.ranked if t in known), *ranked[: linked.most]]
+    kept = (linked.tables & known) | (needed_tables(selected, seeds, question) & known)
+    return linked_to(
+        selected,
+        Linked(
+            frozenset(kept),
+            tier0(selected),
+            linked.most,
+            {},  # the pick was billed where it was made
+            question,
+            linked.repair,
+            ranked=tuple(dict.fromkeys(seeds)),
+            budget=linked.budget,
+        ),
+    )
