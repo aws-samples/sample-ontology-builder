@@ -1,7 +1,6 @@
-import { Check } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
+import { useTranslation } from 'react-i18next';
+import { useNow } from '../../components/useNow';
 import {
   durationSeconds,
   stepMs,
@@ -9,6 +8,7 @@ import {
   type ProgressEvent,
   type ProgressStep,
 } from '../../lib/agentProgress';
+import { ProgressChips, type ChipStep } from './ProgressChips';
 
 // Which words name a step's target, in the order the server tries them
 // (application/questions/agent_steps.py TEMPLATES); none: the step has no target.
@@ -25,9 +25,6 @@ const FILLED: Record<string, readonly string[]> = {
   coverage_repair: [],
 };
 
-/** Done chips the row keeps before folding the earlier ones: with the current one, four. */
-export const KEPT_DONE = 3;
-
 /** A step's short name in the reader's language, and the word it is about (if any). */
 function named(t: TFunction<'agent'>, step: ProgressStep): { name: string; target?: string } {
   const slots = FILLED[step.step];
@@ -42,22 +39,31 @@ function named(t: TFunction<'agent'>, step: ProgressStep): { name: string; targe
   return { name, target };
 }
 
-function useNow(running: boolean) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [running]);
-  return now;
+/**
+ * The steps a turn's stream told, as chips (or rows): each with its short name and its
+ * time, the current one with what it is about. A step the stream has not closed is `now`.
+ */
+export function toldSteps(
+  t: TFunction<'agent'>,
+  progress: ProgressEvent,
+  receivedAt: LiveTurn['receivedAt'],
+  now: number,
+): ChipStep[] {
+  const history = progress.history.length ? progress.history : [progress];
+  return history.map((step, index) => {
+    const { name, target } = named(t, step);
+    const last = index === history.length - 1;
+    return {
+      key: step.sequence,
+      name,
+      target: last ? target : undefined,
+      state: last && !step.finished_at ? 'now' : 'done',
+      seconds: t('seconds', { count: durationSeconds(stepMs(step, receivedAt, now)) }),
+    };
+  });
 }
 
-/**
- * The steps a running turn has taken, as one row of chips: each finished step a short
- * checked name (its time in the tooltip), the current one at the right end, shimmering,
- * with what it is about and its seconds ticking. Earlier chips fold into "···" when there
- * are many or the row runs out of width; the row never wraps or scrolls.
- */
+/** A running turn's steps as its stream tells them, in the one row of chips. */
 export function AgentLiveProgress({
   progress,
   receivedAt,
@@ -67,97 +73,5 @@ export function AgentLiveProgress({
 }) {
   const { t } = useTranslation('agent');
   const now = useNow(!progress.finished);
-  const history = progress.history.length ? progress.history : [progress];
-  const current = history.at(-1)!;
-  const done = history.slice(0, -1);
-  // How many done chips fit: lowered while the row overflows, reset when it widens.
-  const [fit, setFit] = useState(KEPT_DONE);
-  const [open, setOpen] = useState(false);
-  const row = useRef<HTMLOListElement>(null);
-  const aim = useRef<HTMLSpanElement>(null);
-  const shown = done.slice(Math.max(0, done.length - fit));
-  const folded = done.slice(0, done.length - shown.length);
-  const { name, target } = named(t, current);
-  useLayoutEffect(() => {
-    // Earlier chips fold before the current step's target is cut short.
-    const el = row.current;
-    const cut = aim.current && aim.current.scrollWidth > aim.current.clientWidth;
-    if (el && fit > 0 && (cut || el.scrollWidth > el.clientWidth)) setFit(fit - 1);
-  }, [fit, history.length, name, target]);
-  useEffect(() => {
-    const el = row.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    let width = el.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (el.clientWidth > width) setFit(KEPT_DONE);
-      width = el.clientWidth;
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  const seconds = (step: ProgressStep) =>
-    t('seconds', { count: durationSeconds(stepMs(step, receivedAt, now)) });
-  const working = !current.finished_at;
-  return (
-    <div className="agent-live-progress">
-      {/* Read out when the step changes; the ticking seconds are not. */}
-      <span className="visually-hidden" role="status" aria-live="polite">
-        {target ? `${name} ${target}` : name}
-      </span>
-      <ol ref={row} className="agent-chips" aria-label={t('title')}>
-        {folded.length > 0 && (
-          <li className="agent-step">
-            <button
-              type="button"
-              className="agent-chip agent-chip-fold"
-              aria-expanded={open}
-              aria-label={t('moreSteps', { count: folded.length })}
-              title={folded.map((s) => `${named(t, s).name} · ${seconds(s)}`).join('\n')}
-              onClick={() => setOpen(!open)}
-              onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}
-            >
-              ···
-            </button>
-          </li>
-        )}
-        {shown.map((s) => (
-          <li key={s.sequence} className="agent-step">
-            <span className="agent-chip" data-state="done" title={seconds(s)}>
-              <Check size={12} aria-hidden="true" />
-              <span className="agent-chip-name">{named(t, s).name}</span>
-            </span>
-          </li>
-        ))}
-        <li key={current.sequence} className="agent-step" data-current aria-current="step">
-          <span className="agent-chip" data-state={working ? 'now' : 'done'}>
-            {working ? (
-              <span className="agent-chip-dot" aria-hidden="true" />
-            ) : (
-              <Check size={12} aria-hidden="true" />
-            )}
-            <span className="agent-chip-name">
-              {working ? t('stepNow', { label: name }) : name}
-            </span>
-            {target && (
-              <span ref={aim} className="agent-chip-target">
-                {target}
-              </span>
-            )}
-            <small className="agent-chip-seconds">{seconds(current)}</small>
-          </span>
-        </li>
-      </ol>
-      {open && folded.length > 0 && (
-        <ol className="agent-chip-folded">
-          {folded.map((s) => (
-            <li key={s.sequence}>
-              <Check size={12} aria-hidden="true" />
-              <span>{named(t, s).name}</span>
-              <small>{seconds(s)}</small>
-            </li>
-          ))}
-        </ol>
-      )}
-    </div>
-  );
+  return <ProgressChips steps={toldSteps(t, progress, receivedAt, now)} label={t('title')} />;
 }

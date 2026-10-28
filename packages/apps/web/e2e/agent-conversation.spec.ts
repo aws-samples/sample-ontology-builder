@@ -179,7 +179,10 @@ test('one user message owns its progress, streamed words and data results', asyn
   const c = await conversation(page);
   try {
     const thread = page.locator('.question-thread');
-    await expect(thread.getByText('질문 읽기', { exact: true })).toBeVisible();
+    const names = thread.locator('.progress-chips .progress-chip-name');
+    // Before the stream tells a step: the one row of chips, from the work observed.
+    await expect(names).toHaveText(['질문 읽기 중…']);
+    await expect(thread.locator('.question-progress-steps')).toHaveCount(0);
     await expect(thread.getByText('도구 0회')).toHaveCount(0);
     await expect(thread.getByRole('button', { name: '이어서 보기' })).toHaveCount(0);
     await c.progress(
@@ -203,8 +206,7 @@ test('one user message owns its progress, streamed words and data results', asyn
       },
       true,
     );
-    await expect(thread.getByText('관련 지표 찾기', { exact: true })).toBeVisible();
-    await expect(thread.getByText('데이터 조회', { exact: true })).toBeVisible();
+    await expect(names).toHaveText(['질문 읽기', '관련 지표 찾기', '데이터 조회 중…']);
     await expect(thread.locator('.qa-question')).toHaveText([c.root.question]);
     await expect(thread.locator('.agent-results')).toHaveCount(0);
     await page.screenshot({
@@ -650,7 +652,10 @@ test("the agent's own question about a word is choice buttons, and the word kept
   }
 });
 
-test('long live progress folds itself and preserves an explicit expansion', async ({ page }) => {
+test('long live progress folds its earlier steps into one chip that lists them', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
   const c = await conversation(page);
   try {
     const progress = Array.from({ length: 9 }, (_, i) => ({
@@ -660,22 +665,26 @@ test('long live progress folds itself and preserves an explicit expansion', asyn
       stage: '',
       step: '',
     }));
-    await c.progress({ progress: progress.slice(0, 5) });
+    await c.progress({ progress: progress.slice(0, 4) });
     const panel = page.locator('.agent-turn');
-    await expect(panel.locator('.question-progress-step')).toHaveCount(5);
-    await expect(panel.getByRole('button', { name: /중간 단계/ })).toHaveCount(0);
-    await c.progress({ progress: progress.slice(0, 7) });
-    await expect(panel.locator('.question-progress-step')).toHaveCount(5);
-    await panel.getByRole('button', { name: '중간 단계 2개 펼치기' }).click();
-    await expect(panel.locator('.question-progress-step')).toHaveCount(7);
+    const chips = panel.locator('.progress-chips > .progress-chip-step');
+    await expect(chips).toHaveCount(4);
+    await expect(panel.locator('.progress-chip-fold')).toHaveCount(0);
     await c.progress({ progress });
-    await expect(panel.locator('.question-progress-step')).toHaveCount(9);
-    await panel.getByRole('button', { name: '진행 단계 접기' }).click();
-    await expect(panel.locator('.question-progress-step')).toHaveCount(5);
+    // The fold, three done chips and the current one; the row stays one line.
+    await expect(chips).toHaveCount(5);
+    const fold = panel.getByRole('button', { name: '앞선 5단계' });
+    await fold.click();
+    const listed = panel.locator('.progress-step-popover');
+    await expect(listed).toHaveClass(/glass/);
+    await expect(listed.locator('li')).toHaveCount(5);
     await page.screenshot({
-      path: '../../../docs/local/ui-review/progress-collapsed.png',
+      path: '../../../docs/local/progress-ui/agent-fold-open.png',
       animations: 'disabled',
     });
+    await page.keyboard.press('Escape');
+    await expect(listed).toHaveCount(0);
+    await expect(fold).toBeFocused();
   } finally {
     await c.clean();
   }
@@ -683,7 +692,7 @@ test('long live progress folds itself and preserves an explicit expansion', asyn
 
 test('a running turn says one step at a time and shows a settled result before its words', async ({
   page,
-}, info) => {
+}) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   const c = await conversation(page);
   try {
@@ -734,17 +743,24 @@ test('a running turn says one step at a time and shows a settled result before i
         question: part,
       });
 
+    const line = thread.locator('.progress-chip-step[data-current]');
+    const chips = thread.locator('.progress-chips > .progress-chip-step');
+    // Before the first told step: already the chips, from the work the host observed.
+    await expect(line).toHaveText(/질문 읽기 중…/);
+    await page.screenshot({
+      path: '../../../docs/local/progress-ui/agent-1-before-told.png',
+      animations: 'disabled',
+    });
     await say(told(1, 'understanding', '질문을 이해하고 있습니다'));
-    const line = thread.locator('.agent-live-step');
-    await expect(line).toHaveText('질문을 이해하고 있습니다');
-    await expect(line).toHaveAttribute('aria-live', 'polite');
-    // The rail it stands for is not drawn beside it.
-    await expect(thread.getByText('질문 읽기', { exact: true })).toHaveCount(0);
+    await expect(line).toHaveText(/질문 이해 중…/);
+    // The observed steps give way to the told ones: one row, never two displays.
+    await expect(thread.locator('.progress-chips')).toHaveCount(1);
+    await expect(thread.locator('.question-progress-steps')).toHaveCount(0);
     await say(
       told(2, 'checking_definition', "'사업 AU' 정의를 확인하고 있습니다", { metric: '사업 AU' }),
     );
-    await expect(line).toHaveText("'사업 AU' 정의를 확인하고 있습니다");
-    await expect(thread.locator('.agent-live-step-text')).toHaveCount(1);
+    await expect(line).toHaveText(/지표 확인 중…'사업 AU'/);
+    await expect(chips).toHaveCount(2);
 
     // The calculation is in the conversation, but only the part the stream settled shows.
     await c.progress(
@@ -767,25 +783,20 @@ test('a running turn says one step at a time and shows a settled result before i
     const results = thread.locator('.agent-results');
     await expect(results.locator('.answer-figure strong')).toHaveText(['12']);
     await expect(results.getByText('확인 중인 부분이 더 있습니다')).toBeVisible();
-    await expect(line).toHaveText('데이터를 조회하고 있습니다 (2개 중 1개 완료)');
+    await expect(line).toHaveText(/데이터 조회 중…1\/2/);
+    // The data question's own stages are not drawn inside the turn: its chips only.
+    await expect(thread.locator('.progress-chips')).toHaveCount(1);
     // The early card is marked: the final answer must keep this very element in place.
     await results
       .locator('.answer-slot')
       .first()
       .evaluate((slot) => slot.setAttribute('data-early', ''));
     await page.screenshot({
-      path: info.outputPath('progress-early-result.png'),
+      path: '../../../docs/local/progress-ui/agent-2-early-result.png',
       animations: 'disabled',
     });
-
-    const steps = thread.locator('.agent-live-steps');
-    await steps.getByText('과정 보기').click();
-    await expect(steps.locator('.question-progress-step')).toHaveCount(3);
-    await expect(steps.locator('.question-progress-step[data-state="now"]')).toHaveCount(1);
-    await page.screenshot({
-      path: info.outputPath('progress-steps-open.png'),
-      animations: 'disabled',
-    });
+    await expect(chips).toHaveCount(3);
+    await expect(thread.locator('.progress-chip[data-state="now"]')).toHaveCount(1);
 
     // A broken connection, resumed: the replayed step and result are not drawn twice.
     await page.evaluate(() => (window as unknown as Channel).agentDisconnect());
@@ -795,7 +806,7 @@ test('a running turn says one step at a time and shows a settled result before i
       .toBe(2);
     await say(history.at(-1)!);
     await ready(c.child, 1);
-    await expect(thread.locator('.agent-live-step-text')).toHaveCount(1);
+    await expect(chips).toHaveCount(3);
     await expect(results.locator('.answer-slot')).toHaveCount(1);
 
     // The other part settles; by index it sits first.
@@ -809,12 +820,18 @@ test('a running turn says one step at a time and shows a settled result before i
     await expect(results.locator('.answer-figure strong')).toHaveText(['30', '12']);
     await say(told(4, 'composing', '답변을 작성하고 있습니다'));
     await c.progress({ draft: '확인한 **사업 AU는' });
-    await expect(line).toHaveText('답변을 작성하고 있습니다');
+    await expect(line).toHaveText(/답변 작성 중…/);
     await expect(thread.locator('.agent-response')).toContainText('사업 AU는');
+    await page.screenshot({
+      path: '../../../docs/local/progress-ui/agent-3-composing.png',
+      animations: 'disabled',
+    });
 
+    // The stream's last step, the turn not yet recorded ended: still the chips, all done.
     await say(history.at(-1)!, true);
-    await expect(line).toHaveCount(0);
+    await expect(thread.locator('.progress-chips')).toHaveCount(1);
     await c.finish([standard, c.child]);
+    await expect(thread.locator('.progress-chips')).toHaveCount(0);
     await expect(thread.locator('.answer-chat-text strong')).toHaveText('사업 AU는 12명');
     await expect(results.locator('.answer-figure strong')).toHaveText(['30', '12']);
     await expect(results.locator('.answer-slot[data-early]')).toContainText('12');
@@ -822,8 +839,11 @@ test('a running turn says one step at a time and shows a settled result before i
     const response = await thread.locator('.answer-chat-text').boundingBox();
     const shown = await results.boundingBox();
     expect(shown!.y).toBeGreaterThan(response!.y + response!.height);
+    const fold = thread.locator('details.agent-turn-history');
+    await fold.locator('summary').click();
+    await expect(fold.locator('.progress-step-list.glass li')).toHaveCount(4);
     await page.screenshot({
-      path: info.outputPath('progress-final.png'),
+      path: '../../../docs/local/progress-ui/agent-4-finished-fold.png',
       animations: 'disabled',
     });
     expect(c.posts()).toBe(1);
@@ -841,11 +861,11 @@ test('leaving a running turn for the project list and coming back shows its step
   try {
     const thread = page.locator('.question-thread');
     const at = new Date().toISOString();
-    const step = (sequence: number, text: string) => ({
+    const step = (sequence: number, text: string, code = 'reading_data') => ({
       type: 'progress',
       turn_id: c.root.id,
       sequence,
-      step: 'reading_data',
+      step: code,
       text,
       words: {},
       language: 'ko',
@@ -859,7 +879,7 @@ test('leaving a running turn for the project list and coming back shows its step
       history: [
         {
           sequence,
-          step: 'reading_data',
+          step: code,
           text,
           words: {},
           started_at: at,
@@ -887,9 +907,9 @@ test('leaving a running turn for the project list and coming back shows its step
       elapsed_ms: 2500,
       question: c.child,
     });
-    const line = thread.locator('.agent-live-step');
+    const line = thread.locator('.progress-chip-step[data-current]');
     const results = thread.locator('.agent-results');
-    await expect(line).toHaveText('데이터를 조회하고 있습니다');
+    await expect(line).toHaveText(/데이터 조회 중…/);
     await expect(results.locator('.answer-figure strong')).toHaveText(['12']);
 
     // Away to the project list and back, inside the app: no reload, no second stream.
@@ -900,13 +920,13 @@ test('leaving a running turn for the project list and coming back shows its step
     await page.goBack();
     await expect(page).toHaveURL(/conversation=agent-conversation/);
     expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
-    await expect(line).toHaveText('데이터를 조회하고 있습니다');
+    await expect(line).toHaveText(/데이터 조회 중…/);
     await expect(results.locator('.answer-figure strong')).toHaveText(['12']);
     expect(await page.evaluate(() => (window as unknown as Channel).agentConnections)).toBe(1);
 
     // What the stream says next reaches the screen that came back.
-    await c.emit(step(2, '확인한 내용을 살펴보고 있습니다'));
-    await expect(line).toHaveText('확인한 내용을 살펴보고 있습니다');
+    await c.emit(step(2, '확인한 내용을 살펴보고 있습니다', 'reviewing_results'));
+    await expect(line).toHaveText(/결과 검토 중…/);
     await c.finish();
     await expect(thread.locator('.answer-chat-text strong')).toHaveText('사업 AU는 12명');
     await expect(results.locator('.answer-slot')).toHaveCount(1);

@@ -1,6 +1,4 @@
 export default {
-  progressExpand: '중간 단계 {{count}}개 펼치기',
-  progressCollapse: '진행 단계 접기',
   toEnd: '맨 아래로',
   textPreparing: '번역 준비 중',
   textPreparingNote: '이 언어의 문구를 아직 준비하는 중입니다. 원래 언어로 표시합니다.',

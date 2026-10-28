@@ -16,7 +16,10 @@ answerer runtime의 `agent_run` 스트림(`knoria_answerer.agent_stream.stream`)
 (`AgentLiveProgress`): 끝난 단계는 짧은 이름과 ✓(걸린 시간은 툴팁), 현재 단계는 오른쪽 끝에서
 반짝이는 이름, 대상 낱말(`words`, 말줄임), 흐르는 초. 칩이 넷을 넘거나 폭이 모자라면 앞 칩부터
 "···" 칩으로 접는다(누르면 목록). 줄바꿈·가로 스크롤 없이 높이는 같다. 짧은 이름은 웹의 번역
-(`agent.steps`)이며 서버 `text`는 모르는 `step`에만 쓴다. 답이 오면 기존 "확인한 과정" 접기로 바뀐다.
+(`agent.steps`)이며 서버 `text`는 모르는 `step`에만 쓴다. 이 칩 줄(`ProgressChips`)이 실행 중의
+유일한 진행 표시다: 스트림이 아직 `progress`를 보내지 않았거나 턴을 API로 읽을 때는 턴의
+`progress`(관찰한 도구 단계)로, 에이전트가 아닌 질문은 `stage`/`step`으로 같은 칩을 그린다. 턴이
+끝나면 "확인한 과정" 접기 안에, "···"이 여는 목록과 같은 유리 목록(`StepList`)으로 보인다.
 
 | 필드 | 형식 | 뜻 |
 |---|---|---|

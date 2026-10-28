@@ -1,17 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { LoaderMark } from '../../components/LoaderMark';
+import { useNow } from '../../components/useNow';
+import { durationSeconds } from '../../lib/agentProgress';
 import type { Question } from '../../lib/questions';
-import { PipelineRail, pathKnown } from './PipelineRail';
-import './question-progress.css';
+import { ProgressChips, type ChipStep } from './ProgressChips';
+import { extendProgress, pathKnown } from './question-stations';
 
 /** A step held this long is said with what makes it long. */
 const SLOW_STEP_SECONDS = 15;
 
 /**
  * A question on its way, in the conversation as the replies are, with no card around it:
- * the mark at work, what it is doing in words, how long it has been, and once its path is
- * known, the steps it has reached. Earlier steps remain as later attempts are appended.
+ * the steps it has reached as the same row of chips an agent turn's work is, the current
+ * one at the end with its seconds. Earlier steps remain as later attempts are appended;
+ * until its path is known, only that it is being read.
  */
 export function QuestionProgress({
   since,
@@ -27,17 +29,23 @@ export function QuestionProgress({
   tried?: Question['tried'];
 }) {
   const { t } = useTranslation('project');
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  // When the step now said began, as this screen saw it change.
-  const current = `${stage ?? ''}/${step ?? ''}`;
-  const [seen, setSeen] = useState({ step: current, at: now });
-  if (seen.step !== current) setSeen({ step: current, at: now });
-  const elapsed = Math.max(0, Math.round((now - new Date(since).getTime()) / 1000));
-  const slow = (now - seen.at) / 1000 >= SLOW_STEP_SECONDS;
+  const { t: say } = useTranslation('agent');
+  const now = useNow(true);
+  // The steps reached, each with when this screen saw it begin (the first, when asked).
+  const signature = `${since}/${stage ?? ''}/${step ?? ''}/${tried?.join(',') ?? ''}`;
+  const [trail, setTrail] = useState(() => {
+    const entries = extendProgress([], stage, step, tried);
+    return { since, signature, entries, starts: entries.map(() => Date.parse(since)) };
+  });
+  if (trail.signature !== signature) {
+    const same = trail.since === since;
+    const entries = extendProgress(same ? trail.entries : [], stage, step, tried);
+    const kept = same ? trail.starts : [];
+    const starts = entries.map((_, i) => kept[i] ?? (i === 0 ? Date.parse(since) : now));
+    setTrail({ since, signature, entries, starts });
+  }
+  const begun = trail.starts.at(-1) ?? Date.parse(since);
+  const slow = (now - begun) / 1000 >= SLOW_STEP_SECONDS;
   // Until the path is known it may be a greeting as well as a data question: only that
   // it is being read, no path and no steps it may never take.
   const known = Boolean(stage) && pathKnown(stage, step);
@@ -45,16 +53,21 @@ export function QuestionProgress({
     known && stage
       ? sayStep(t, stage, step, slow)
       : (label ?? t(slow ? 'answer.readingSlow' : 'answer.reading'));
+  const steps: ChipStep[] = trail.entries.map((entry, i) => {
+    const until = trail.starts[i + 1] ?? now;
+    const ms = until - trail.starts[i];
+    return {
+      key: `${trail.since}:${i}`,
+      name: t(`answer.rail.${entry.key}` as never),
+      // A path is named as itself while it runs ("Ontop", not "Ontop 중").
+      working: entry.key.startsWith('path.') ? t(`answer.rail.${entry.key}` as never) : undefined,
+      state: entry.state === 'next' ? 'done' : entry.state,
+      seconds: ms > 0 ? say('seconds', { count: durationSeconds(ms) }) : undefined,
+    };
+  });
   return (
     <div className="question-progress">
-      <p className="question-progress-line">
-        <LoaderMark />
-        <span>{t('answer.progressTitle')}</span>
-        <span className="question-progress-seconds" aria-hidden="true">
-          {t('answer.seconds', { value: elapsed })}
-        </span>
-      </p>
-      <PipelineRail since={since} step={step} stage={stage} tried={tried} description={said} />
+      <ProgressChips steps={steps} label={t('answer.rail.label')} said={said} />
     </div>
   );
 }

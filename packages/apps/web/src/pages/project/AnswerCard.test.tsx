@@ -288,7 +288,7 @@ test('an answer with data seen arriving takes its card as it comes; on its way t
   );
   const reply = container.querySelector('.qa-answer')!;
   expect(reply).not.toHaveClass('qa-card');
-  expect(reply.querySelector('.question-progress svg.loader-mark')).not.toBeNull();
+  expect(reply.querySelector('.question-progress .progress-chips')).not.toBeNull();
   rerender(<AnswerCard question={question({})} />);
   expect(container.querySelector('.qa-answer')).toBe(reply);
   expect(reply).toHaveClass('qa-card');

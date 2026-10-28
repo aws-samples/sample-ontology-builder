@@ -1,13 +1,12 @@
-import { CollapsibleProgress, useProgressExpansion } from './CollapsibleProgress';
 import { Check, ChevronDown, RotateCcw, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { LoaderMark } from '../../components/LoaderMark';
+import { useNow } from '../../components/useNow';
 import type { AgentConnection, AgentTurn } from '../../lib/agentChat';
 import { turnActive } from '../../lib/agentChat';
 import type { LiveTurn } from '../../lib/agentProgress';
-import { AgentLiveProgress } from './AgentLiveProgress';
-import './question-progress.css';
+import { toldSteps } from './AgentLiveProgress';
+import { ProgressChips, StepList, type ChipStep } from './ProgressChips';
 import './agent-turn.css';
 
 const toolNames = new Set([
@@ -78,7 +77,12 @@ function stations(turn: AgentTurn): Station[] {
   return found;
 }
 
-/** The same growing rail as a data question, driven by work the host actually observed. */
+/**
+ * A turn's work. While it runs: one row of chips, from what its stream tells or, before
+ * the stream has told a step (or when the turn is read from the API instead), from the
+ * work the host observed; never a second, vertical display. Once it ends: "확인한 과정",
+ * folded, the same steps as a list.
+ */
 export function AgentTurnPanel({
   turn,
   onResume,
@@ -88,20 +92,14 @@ export function AgentTurnPanel({
   turn: AgentTurn;
   onResume: () => void;
   connection?: AgentConnection;
-  /** What the turn's stream says it is doing: a live checklist in place of the rail. */
+  /** What the turn's stream says it is doing: its steps, with their names and times. */
   live?: LiveTurn;
 }) {
   const { t } = useTranslation('agent');
-  const [expanded, setExpanded] = useProgressExpansion(turn.id);
+  const [expanded, setExpanded] = useState(false);
   const active = turnActive(turn) && !turn.cancel_requested;
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!active) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [active]);
+  const now = useNow(active);
   if (turn.withheld) return null;
-  const steps = stations(turn);
   const seconds = Math.max(
     0,
     Math.round(
@@ -120,62 +118,35 @@ export function AgentTurnPanel({
       ? t(`tools.${step.name}`)
       : t(`phases.${step.phase}.title`);
   };
-  const rail = (
-    <CollapsibleProgress
-      label={t('title')}
-      expanded={expanded}
-      onExpandedChange={setExpanded}
-      items={steps.map((step, index) => {
-        const current = active && index === steps.length - 1;
-        const interrupted = !active && index === steps.length - 1 && turn.status !== 'completed';
-        const failed = step.failed || interrupted;
-        const state = current ? 'now' : failed ? 'passed' : 'done';
-        return (
-          <li key={step.sequence} className="question-progress-step" data-state={state}>
-            <div className="question-step-body">
-              <span className="question-step-mark" aria-hidden="true">
-                {!current && (failed ? <X size={12} /> : <Check size={12} />)}
-              </span>
-              <div className="question-step-title">
-                <span>{title(step)}</span>
-                {step.count > 1 && <small>{t('repeated', { count: step.count })}</small>}
-              </div>
-              {current && (
-                <p className="question-step-detail" role="status">
-                  {step.phase === 'query'
-                    ? t(
-                        `queryDetail.${queryStep(step.step) as 'interpret' | 'retry' | 'query' | 'review'}`,
-                      )
-                    : t(`phases.${step.phase}.detail`)}
-                </p>
-              )}
-            </div>
-          </li>
-        );
-      })}
-    />
-  );
-  // A stream that tells its steps replaces the rail and the generic line while the turn
-  // runs; one that does not (an earlier answerer, a polled turn) keeps them.
+  const observed = (): ChipStep[] => {
+    const found = stations(turn);
+    return found.map((step, index) => {
+      const last = index === found.length - 1;
+      const current = active && last;
+      const interrupted = !active && last && turn.status !== 'completed';
+      return {
+        key: step.sequence,
+        name: title(step),
+        note: step.count > 1 ? t('repeated', { count: step.count }) : undefined,
+        state: current ? 'now' : step.failed || interrupted ? 'failed' : 'done',
+        // Only the turn's own time is known here, not each step's.
+        seconds: current ? t('seconds', { count: seconds }) : undefined,
+      };
+    });
+  };
   const told = live?.progress;
+  const steps = told ? toldSteps(t, told, live.receivedAt, now) : observed();
   return (
     <div className="agent-turn" data-active={active || undefined}>
-      {active && told ? (
-        !told.finished && <AgentLiveProgress progress={told} receivedAt={live.receivedAt} />
-      ) : active && !turn.draft ? (
-        <div className="question-progress">
-          <p className="question-progress-line">
-            <LoaderMark />
-            <span>{t('progressTitle')}</span>
-            <span className="question-progress-seconds" aria-hidden="true">
-              {t('seconds', { count: seconds })}
-            </span>
-          </p>
-          {rail}
-        </div>
+      {active ? (
+        <ProgressChips steps={steps} label={t('title')} />
       ) : (
         turn.calls.length > 0 && (
-          <details className="agent-turn-history" open={expanded || undefined}>
+          <details
+            className="agent-turn-history"
+            open={expanded || undefined}
+            onToggle={(event) => setExpanded(event.currentTarget.open)}
+          >
             <summary>
               {turn.status === 'failed' || turn.status === 'cancelled' ? (
                 <X size={14} aria-hidden="true" />
@@ -186,7 +157,7 @@ export function AgentTurnPanel({
               <small>{t('seconds', { count: seconds })}</small>
               <ChevronDown size={14} className="agent-turn-chevron" aria-hidden="true" />
             </summary>
-            {rail}
+            <StepList steps={steps} label={t('title')} />
           </details>
         )
       )}

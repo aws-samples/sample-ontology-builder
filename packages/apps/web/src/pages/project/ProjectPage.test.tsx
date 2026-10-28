@@ -283,7 +283,7 @@ test('with the answerer on, a question streams its steps and its answer, and is 
   // A step as it happens, kept as the record keeps it.
   questions[0] = { ...taken, stage: 'queryspec', step: 'query' } as Question;
   act(() => stream.push({ type: 'stage', stage: 'queryspec', step: 'query', tried: [] }));
-  expect(await screen.findByText('조회')).toBeInTheDocument();
+  expect(await screen.findByText('조회 중…')).toBeInTheDocument();
   // Its conversation read, the question running in it; then longer than a running
   // question waits to be read again: it is not, while it streams.
   await waitUntil(() =>
