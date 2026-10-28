@@ -70,6 +70,98 @@ def searchable(fragments: list[GraphFragment]) -> list[dict]:
     ]
 
 
+# What a query read knows of a search artifact before opening it (search_index). A new
+# shape is a new name: an older index is never read as this one.
+SEARCH_INDEX = "search-index-1"
+
+
+def query_words(query: str) -> list[str]:
+    """A query's words, each once: a node is found by any of them (view.search ranks)."""
+    return list(dict.fromkeys(query.casefold().split()))
+
+
+def words_of(label: str, description: str, search_text: str = "") -> str:
+    """The text a query's words are found in, as search and the index both read it."""
+    return f"{label} {description} {search_text}".casefold()
+
+
+def search_index(body: dict[str, dict]) -> dict[str, dict]:
+    """For each unit of a search artifact (its body: unit -> content): the unit's content
+    with its document nodes alone and no links (`skeleton`, what a query read takes of a
+    unit none of whose nodes it finds: the documents stay context for what it does find),
+    and every other source node's kind and words (`nodes`). Links fragments are not
+    source nodes (a read takes those from the manifest's links)."""
+    result = {}
+    for unit, content in body.items():
+        fragments = content["fragments"]
+        result[unit] = {
+            "skeleton": {
+                **content,
+                "fragments": [
+                    {**f, "nodes": [n for n in f["nodes"] if n["kind"] == "document"], "links": []}
+                    for f in fragments
+                ],
+            },
+            "nodes": [
+                [
+                    n["kind"],
+                    words_of(n["label"], n["description"], n["properties"].get("search_text", "")),
+                ]
+                for f in fragments
+                if not f["unit"].startswith("links:")
+                for n in f["nodes"]
+                if n["kind"] != "document"
+            ],
+        }
+    return result
+
+
+def finds_any(unit: dict, words: list[str], kind: str = "") -> bool:
+    """Whether a unit's index holds a node of `kind` ("" or "all": any) with any of the
+    words (none given: any node of the kind)."""
+    return any(
+        (not kind or kind == "all" or found == kind)
+        and (not words or any(word in text for word in words))
+        for found, text in unit["nodes"]
+    )
+
+
+# Kept in a query read's units beside what it finds: documents are its context, and
+# structures what its finds are ranked by (view.ranked's STRUCTURES).
+QUERY_KEEPS = frozenset({"document", "table", "declared_table", "api_service"})
+
+
+def found_in(fragment: dict, words: list[str], kind: str = "") -> dict:
+    """A source fragment as a query read takes it: the nodes the query finds (finds_any's
+    rule), its documents and structures, and the links whose ends are kept or outside the
+    fragment (a project table's): what a page of matches shows and ranks by, without
+    building every entity and attribute of the unit."""
+    nodes = [
+        n
+        for n in fragment["nodes"]
+        if n["kind"] in QUERY_KEEPS
+        or (
+            (not kind or kind == "all" or n["kind"] == kind)
+            and any(
+                word
+                in words_of(n["label"], n["description"], n["properties"].get("search_text", ""))
+                for word in words
+            )
+        )
+    ]
+    kept = {n["id"] for n in nodes}
+    dropped = {n["id"] for n in fragment["nodes"]} - kept
+    return {
+        **fragment,
+        "nodes": nodes,
+        "links": [
+            e
+            for e in fragment["links"]
+            if e["subject"] not in dropped and e["object"] not in dropped
+        ],
+    }
+
+
 def membership(ids) -> str:
     ids = list(ids)
     size = min(65536, max(2048, ((len(ids) * 16 + 7) // 8) * 8))

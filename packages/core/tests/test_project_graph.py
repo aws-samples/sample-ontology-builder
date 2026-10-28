@@ -218,3 +218,49 @@ def test_source_projection_restores_type_attribute_and_statement_target_without_
     assert not any(n.applied for n in graph.nodes)
     again = source_projection(document, analysis, [Segment(index=0, kind="section", text=text)])
     assert graph == again
+
+
+def named(id, label, description="", *, kind="concept"):
+    return node(id, kind=kind).model_copy(update={"label": label, "description": description})
+
+
+def test_a_query_of_several_words_finds_what_any_names_and_ranks_more_of_them_first():
+    nodes = [
+        named("one", "SFDC", "case records"),
+        named("two", "security issue", "SFDC cases with a security issue"),
+        named("label", "Critical exposure", "none"),
+        named("text", "Exposure", "a critical one"),
+        named("none", "unrelated"),
+    ]
+    view = authorized([fragment(nodes)], lambda _: True, project="p")
+    # More of the words first; among as many, those whose label has more of them.
+    assert search(view, "SFDC security issue") == ["two", "one"]
+    assert search(view, "critical exposure") == ["label", "text"]
+    assert search(view, "SFDC 케이스 보안 이슈 Critical 노출") == ["label", "one", "text", "two"]
+    assert search(view, "absent words") == []
+
+
+def test_a_query_read_takes_what_it_finds_its_documents_and_structures_and_their_links():
+    from core.project_graph.index import finds_any, found_in, search_index
+
+    doc = named("doc", "Guide", kind="document")
+    table = named("tbl", "orders", kind="declared_table")
+    hit = named("hit", "refund rule")
+    miss = named("miss", "shipping")
+    links = [
+        link("p", "doc", "hit", "explains", (source(),), basis="test"),
+        link("p", "miss", "hit", "about", (source(),), basis="test"),
+        link("p", "hit", "external-table", "stored_in", (source(),), basis="test"),
+    ]
+    value = fragment([doc, table, hit, miss], links).model_dump(mode="json")
+    kept = found_in(value, ["refund"])
+    assert [n["id"] for n in kept["nodes"]] == ["doc", "tbl", "hit"]
+    # A link to a node it left out goes; one to a node outside the unit stays.
+    assert sorted((e["subject"], e["object"]) for e in kept["links"]) == [
+        ("doc", "hit"),
+        ("hit", "external-table"),
+    ]
+    index = search_index({"u": {"project": "p", "document": "guide", "fragments": [value]}})["u"]
+    assert finds_any(index, ["refund"]) and not finds_any(index, ["absent"])
+    assert finds_any(index, [], "declared_table") and not finds_any(index, [], "api_service")
+    assert [n["id"] for f in index["skeleton"]["fragments"] for n in f["nodes"]] == ["doc"]

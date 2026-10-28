@@ -4,6 +4,7 @@ from collections import defaultdict, deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
+from core.project_graph.index import query_words, words_of
 from core.project_graph.model import (
     RANKING,
     GraphFragment,
@@ -217,16 +218,21 @@ def ranked(view: GraphView, limit: int = 60, *, starts: set[str] | None = None) 
 
 
 def search(view: GraphView, query: str, *, kinds: frozenset[str] = frozenset()) -> list[str]:
-    words = query.casefold().split()
-    return [
-        n.id
-        for n in sorted(view.nodes.values(), key=lambda n: (n.label.casefold(), n.id))
-        if (not kinds or n.kind in kinds)
-        and all(
-            word in f"{n.label} {n.description} {n.properties.get('search_text', '')}".casefold()
-            for word in words
-        )
-    ]
+    """The nodes with any of the query's words, those with more of them first, then those
+    whose label has more, then by label: a query of several words finds what one of them
+    names (2026-10-28: five words found nothing, one of them a node)."""
+    words = query_words(query)
+    scored = []
+    for n in view.nodes.values():
+        if kinds and n.kind not in kinds:
+            continue
+        text = words_of(n.label, n.description, n.properties.get("search_text", ""))
+        found = [word for word in words if word in text]
+        if words and not found:
+            continue
+        label = n.label.casefold()
+        scored.append((-len(found), -sum(word in label for word in found), label, n.id))
+    return [id for *_, id in sorted(scored)]
 
 
 def neighbors(view: GraphView, node: str) -> tuple[list[str], list[LinkObservation]]:
