@@ -33480,6 +33480,11 @@
       "title": "Person Words",
       "default": ""
      },
+     "asked_as": {
+      "type": "string",
+      "title": "Asked As",
+      "default": ""
+     },
      "reference_day": {
       "anyOf": [
        {

@@ -384,6 +384,10 @@ export default {
       'Only the tables this question is about were sent in full (the others by name only).',
     catalog_trimmed:
       'The knowledge is large, so part of the catalog sent with the question (sample values, synonyms and the like) was cut.',
+    prefix_read:
+      "'{{prefix}}…' was read as a value cut short: values beginning with '{{prefix}}' were looked for.",
+    prefix_read_one:
+      "'{{prefix}}…' was read as a value cut short: values beginning with '{{prefix}}' were looked for. One value matched: '{{value}}'.",
     truncated: 'The result was cut at {{limit}} rows. Ask for all of them to see every row.',
     literal_unlike_values:
       "A condition's value is written unlike the column's stored values, so no row may have matched: {{columns}}. Whether 0 is the data's answer needs the value written as the data writes it.",

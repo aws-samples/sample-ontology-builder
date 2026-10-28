@@ -12979,6 +12979,11 @@ export interface components {
              * @default
              */
             person_words: string;
+            /**
+             * Asked As
+             * @default
+             */
+            asked_as: string;
             /** Reference Day */
             reference_day?: string | null;
             /**

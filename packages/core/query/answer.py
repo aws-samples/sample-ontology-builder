@@ -71,6 +71,7 @@ from core.query.metric_choice import (
 from core.query.notes import TRUNCATED, Note, note, plain, texts
 from core.query.outside_default import Outside
 from core.query.part_unmet import unmet_note, without_figures
+from core.query.partial_ids import prefix_reading
 from core.query.path import (
     Fallthrough,
     Path,
@@ -1727,7 +1728,8 @@ def _outside_asked(snapshot: KnowledgeSnapshot, question: str, given: Answer) ->
     same query counted without the default once; more rows there than in the answer (or
     another figure) is the person's to choose between, each with its count. The answer
     as it is otherwise: nothing counted, nothing more there, the default named in the
-    question, or a reading picked."""
+    question, or a reading picked. A person who said who they are is asked so too."""
+    from core.query.asker import asker
     from core.query.outside_default import OUTSIDE, asked_back, asks
 
     outside = given._count_outside
@@ -1735,7 +1737,9 @@ def _outside_asked(snapshot: KnowledgeSnapshot, question: str, given: Answer) ->
         return given
     rows = given.rows
     empty = not rows or (len(rows) == 1 and all(v is None or v == "" or _zero(v) for v in rows[0]))
-    if not (empty or outside.lookup) or not asks(snapshot, outside, question):
+    # Who the person said they are (asker: "I am <user>") may be someone whose own rows
+    # are not the default's: asked as a lookup is, whatever the answer holds (No 16).
+    if not (empty or outside.lookup or asker()) or not asks(snapshot, outside, question):
         return given
     every = outside.count()
     if every is None:
@@ -2400,6 +2404,10 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
                 "fallthrough": [*given.fallthrough, part],
             }
         )
+    picked_words = frozenset(t.term for t in snapshot.terms if t.source.startswith("conversation:"))
+    prefixed, prefix_asks = prefix_reading(question, given.sql, given.rows, picked_words)
+    if prefix_asks is not None:
+        return _asked_after(given, prefix_asks)
     # A key another path grouped by, shown with its entity's name as the plan shows it
     # (query/key_names.py).
     given = named_keys(snapshot, given, options.get("run_sql"))
@@ -2432,6 +2440,7 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
             *scoped,
             *documented,
             *repeated,
+            *prefixed,
         ]
         if n not in notes
     ]
@@ -3327,6 +3336,26 @@ def _crash(spec_hash: str, spec: QuerySpec, error: Exception) -> PlanCrash:
         spec=spec,
         error=f"{type(error).__name__}: {error}"[:500],
         frames=frames,
+    )
+
+
+def _asked_after(given: Answer, asking: Clarification) -> Answer:
+    """An answer any path gave, turned into the question back `asking` (a cut identifier
+    read as a prefix whose rows show several values: partial_ids)."""
+    return given.model_copy(
+        update={
+            "status": "needs_clarification",
+            "clarification": asking,
+            "message": asking.question,
+            "sql": "",
+            "sql_pretty": "",
+            "source": "",
+            "columns": [],
+            "column_types": [],
+            "rows": [],
+            "notes": [],
+            "read": None,
+        }
     )
 
 

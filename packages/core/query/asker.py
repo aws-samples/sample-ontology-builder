@@ -1,6 +1,7 @@
 """Who the person says they are ("I am <user>", "저는 <user>입니다"), as data beside the
-question: the asker's own words of the conversation, read the way the spec's `asked_as`
-is (query/scope_choice.py), on every path.
+question: the asker's own words of the conversation. On every path an answer held to
+the asker's default is asked back of the rows outside it when they said who they are
+(query/outside_default.py), as a value looked up is.
 
 A self-declared identity never grants access: what the asker may see is the session's
 (firewall), and the words neither widen nor narrow it. They state a view the default

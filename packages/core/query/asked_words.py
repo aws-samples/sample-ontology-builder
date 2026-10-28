@@ -71,6 +71,11 @@ _SAID: dict[str, dict[str, str]] = {
     },
     "rows": {"ko": "{count}건", "en": "{count} rows", "ja": "{count}件"},
     "no_rows": {"ko": "결과 없음", "en": "no rows", "ja": "結果なし"},
+    "prefix": {
+        "ko": "'{word}'(으)로 시작하는 값이 여럿입니다. 어느 값인가요? {options}",
+        "en": "Several values begin with '{word}'. Which one do you mean? {options}",
+        "ja": "「{word}」で始まる値が複数あります。どの値ですか? {options}",
+    },
     "scope": {
         "ko": "'{word}' 기준으로 볼 범위를 골라 주세요. {options}",
         "en": "Choose the scope to read '{word}' over. {options}",

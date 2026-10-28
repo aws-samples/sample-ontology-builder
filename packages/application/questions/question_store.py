@@ -276,6 +276,10 @@ class Question(BaseModel):
     # Such a calculation's person's own words (the turn's question and reply): a service
     # the agent wrote into it and the person never said is said so (service_choice).
     person_words: str = Field(default="", exclude_if=lambda value: not value)
+    # Who its person said they are in the conversation ("I am <user>": asker.stated_asker):
+    # asked back of the rows outside the default on every path (outside_default), never a
+    # grant of access.
+    asked_as: str = Field(default="", exclude_if=lambda value: not value)
     # All calculations of a turn use the day the person asked, even across midnight.
     reference_day: date | None = None
     # The model it is answered with, picked by its asker among Settings.model_choices

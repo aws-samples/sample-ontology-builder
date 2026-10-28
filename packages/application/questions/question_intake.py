@@ -29,6 +29,7 @@ from application.questions.question_store import (
 from application.questions.small_talk import reply as small_talk_reply
 from application.refusals import Refused
 from core.query.answer import Answer
+from core.query.asker import stated_asker
 from core.response_language import ResponseLanguage
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
@@ -83,6 +84,7 @@ def asked(
     agent_turn_id: str = "",
     reference_day: date | None = None,
     person_words: str = "",
+    asked_as: str = "",
 ) -> Question:
     """The question recorded, running, in its conversation (a new one without it); a
     greeting or a thanks alone recorded replied to, no worker, no model, no catalog.
@@ -134,6 +136,7 @@ def asked(
         agent_turn_id=agent_turn_id,
         reference_day=reference_day,
         person_words=person_words[:4000],
+        asked_as=(asked_as or stated_asker(body.question))[:200],
     )
     said = small_talk_reply(body.question, body.response_language)
     if said is not None:
@@ -241,6 +244,9 @@ def replied(
         model_id=model_id or asked_back.model_id,
         agent_turn_id=agent_turn_id,
         reference_day=reference_day or asked_back.reference_day,
+        # The words it was asked with: the pick answers them (outside_default.picks).
+        person_words=asked_back.person_words,
+        asked_as=asked_back.asked_as,
     )
     # A refusal leaves the original clarification available to answer later.
     questions.reserve(again)
