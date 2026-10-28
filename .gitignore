@@ -24,3 +24,5 @@ packages/mutants/
 # CDK's cache of what it looked up (availability zones), keyed by our account ID: kept
 # where cdk runs, never committed. A fresh checkout looks the zones up again on synth.
 packages/infra/cdk.context.json
+# The source zip made for a CloudShell deploy (docs/DEPLOY-CLOUDSHELL.md).
+/knoria.zip

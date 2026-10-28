@@ -1,0 +1,229 @@
+# CloudShell로 새 계정에 배포하기
+
+Knoria를 **비어 있는 새 AWS 계정**에 AWS CloudShell에서 배포하고 지우는 절차다. 노트북의
+배포(`mise run release:deploy`, `mise run deploy-app`, [RUNBOOK.md](RUNBOOK.md))와는 다른
+경로다. 그쪽 게이트는 GitLab CI, `deployed-app` 태그, 운영 중인 릴리스를 읽는데, 새 계정에는
+그 셋이 없다. 이 경로는 무엇을 건너뛰는지 대신 적는다(아래 "건너뛰는 게이트").
+
+파일:
+
+| 파일 | 하는 일 |
+|---|---|
+| `deploy.sh` | 소스 업로드, 설정 작성, CodeBuild 스택 생성, 빌드 추적, 스택 삭제, 첫 로그인 생성 |
+| `deploy-codebuild.yml` | 배포 CodeBuild 프로젝트(ARM, LARGE, privileged, 180분) |
+| `scripts/cloudshell/build-deploy.sh` | CodeBuild 안의 배포: 도구 설치, model smoke, 웹 빌드, bootstrap, worker 역할, `cdk deploy --all` |
+| `destroy.sh`, `destroy-codebuild.yml` | 삭제 CodeBuild(ARM, SMALL) 생성과 추적 |
+| `scripts/cloudshell/build-destroy.sh` | CodeBuild 안의 삭제: 스택과 스택이 남기는 리소스 |
+| `preflight.sh` | 읽기 전용 점검(권한, Bedrock, 할당량, bootstrap, 남은 이름) |
+| `docs/deployment/iam/` | 사람과 CodeBuild 역할의 IAM 정책, 그 근거 |
+
+## 왜 CodeBuild인가
+
+- CloudShell에는 Docker가 없다. AgentCore 런타임 3개(steward, evaluator, answerer)와 이미지
+  Lambda 2개(OCR, 문서 변환), 선택한 Ontop 이미지를 빌드해야 한다. 모두 arm64라 ARM
+  CodeBuild에서 그대로 빌드한다.
+- CloudShell은 `gitlab.aws.dev`에 닿지 않는다. 소스는 `git archive`로 만든 zip이고,
+  `deploy.sh`가 그것을 이 계정의 배포 버킷(`knoria-deploy-src-<계정>-<리전>`)에 올린다.
+- 첫 배포는 60–90분 걸린다. CloudShell 세션은 입력 없이 20–30분 지나면 끝나지만,
+  CodeBuild 빌드는 계속 돈다(아래 "세션이 끊기면").
+
+## 사전 준비 (새 계정)
+
+1. **리전.** 앱은 `ap-northeast-2`(기본)에, CloudFront용 WAF는 `us-east-1`에 간다. 다른
+   리전은 `--region`으로 고를 수 있지만 검증하지 않았다. CloudShell을 어느 리전에서 열든
+   앱 리전은 `--region`(기본 ap-northeast-2)이 정한다.
+2. **CodeBuild 할당량.** "Concurrently running builds for ARM/Large environment"
+   (`L-596BEAB4`)와 ARM/Small(`L-5ED1D25B`)이 1 이상이어야 한다. 새 계정은 콘솔에 1로
+   보여도 첫 빌드가 `Cannot have more than 0 builds in queue`로 거절되는 일이 있다. 그때는
+   Service Quotas에서 ARM/Large 증가를 요청하거나 AWS Support에 연다.
+3. **Lambda 동시 실행.** 스택이 함수들에 예약 동시성을 둔다(합계는 preflight가 소스에서
+   센다, 지금 87). Lambda는 100을 예약하지 않고 남기므로 계정 한도가 그 합 + 100 이상이어야
+   한다. 새 계정의 한도가 10인 경우가 있다: `L-B99A9384` 증가를 요청한다.
+4. **Bedrock 모델.** 앱은 Claude만 쓴다: `global.anthropic.claude-sonnet-5-5`(기본),
+   `global.anthropic.claude-opus-5-5`, `global.anthropic.claude-haiku-5-5`. 문서 임베딩은
+   `amazon.nova-2-multimodal-embeddings-v1:0`(us-east-1)이다. 새 계정에서 Anthropic 모델은
+   Bedrock 콘솔에서 **처음 사용 양식(use case)**을 한 번 제출해야 부를 수 있다. preflight가
+   각 모델에 짧은 합성 문장을 한 번 보내 확인한다.
+5. **IAM.** CloudShell을 쓰는 사람에게 `docs/deployment/iam/deploy-user-policy.json`(또는
+   관리자 권한)을 준다. 그 정책이 사실상 넓은 이유는
+   [iam/README.md](deployment/iam/README.md)에 있다.
+6. **비용.** 쓰기 전 고정비는 Neptune Serverless(최소 1 NCU)와 WAF로 월 약 $140–160이다.
+   Ontop을 켜면 약 $100가 더 든다([DEPLOY-STAGES.md](DEPLOY-STAGES.md)).
+
+## 배포
+
+1. 노트북에서 배포할 커밋의 zip을 만든다. `git archive`는 커밋 ID를 zip 주석에 넣고, 빌드는
+   그것을 함수에 찍는다(`KNORIA_COMMIT`).
+
+   ```bash
+   git archive --format=zip HEAD -o knoria.zip
+   ```
+
+2. 대상 계정의 콘솔에서 CloudShell을 열고 **Actions → Upload file**로 `knoria.zip`을
+   올린다. 풀어서 그 안의 스크립트를 쓴다.
+
+   ```bash
+   unzip -q knoria.zip -d knoria && cd knoria
+   ```
+
+3. 점검한다(읽기 전용, 모델 호출 4번).
+
+   ```bash
+   bash deploy.sh --preflight
+   ```
+
+   `[FAIL]`이 있으면 고친 뒤 다시 돌린다. 시뮬레이션 권한(`iam:SimulatePrincipalPolicy`)이
+   없으면 그 부분만 건너뛰고 나머지는 계속한다.
+
+4. 배포한다. 설정과 스택 목록을 보여 주고 `y`를 받은 뒤 시작한다.
+
+   ```bash
+   bash deploy.sh --source ../knoria.zip --admin-email you@example.com
+   ```
+
+   끝나면 앱 URL과 첫 로그인(사용자 이름과 임시 비밀번호)을 출력한다. 임시 비밀번호는 이
+   셸에서 만들어 Cognito에 바로 넣으므로 빌드 로그에 남지 않는다. 첫 로그인에서 새
+   비밀번호를 정한다. 알람 메일(`KNORIA_ALARM_EMAIL`, 기본은 `--admin-email`)로 온 SNS 구독
+   확인을 누른다.
+
+소스는 zip 대신 S3(`--source s3://bucket/knoria.zip`)나 CloudShell이 닿는 Git URL
+(`--source https://host/repo.git#main`)도 된다.
+
+### 주요 옵션
+
+| 옵션 | 기본 | 뜻 |
+|---|---|---|
+| `--admin-email`, `--admin-username` | 없음, 메일의 `@` 앞 | 첫 로그인. 이미 있으면 그대로 둔다 |
+| `--env-file FILE` | 없음 | `KNORIA_NAME=value` 줄로 기본 설정을 덮는다(local.env 형식, `KNORIA_INITIAL_*`는 무시) |
+| `--mcp-callback-urls` | `http://localhost:8765/callback` | MCP OAuth callback(하나 이상 필수, [MCP.md](MCP.md)) |
+| `--mcp-allowed-origins` | 빈 값 | MCP 브라우저 origin. 빈 값은 모두 거절 |
+| `--alarm-email` | `--admin-email` | 알람 메일 |
+| `--with-ontop` | 끔 | `Knoria-Ontop`도 배포(`KNORIA_ONTOP=1`) |
+| `--skip-model-smoke 이유` | 돌린다 | model smoke를 건너뛴다(이유 필수) |
+| `--ci-skip-reason 이유` | 아래 | CI를 기다리지 않는 이유 |
+| `--region` | `ap-northeast-2` | 앱 리전 |
+| `--yes` | 묻는다 | 확인 없이 진행 |
+
+### 기본 설정
+
+`deploy.sh`가 배포 버킷에 `settings.env`로 쓰고, 빌드가 `KNORIA_*` 이름만 읽어 환경에 넣는다
+(평가하지 않는다). 기존 계정에서 한 릴리스씩 켜 온 스위치는 켠다. 새 계정에는 되돌아가 읽어야
+할 이전 릴리스가 없기 때문이다.
+
+```
+KNORIA_SPLIT_QUESTIONS=1
+KNORIA_STOP_QUESTIONS=1
+KNORIA_ANSWER_STREAM=1
+KNORIA_REALTIME=1
+KNORIA_FILE_UPLOADS=1
+KNORIA_SOURCE_CONTEXT=1
+KNORIA_AGENT_CHAT=1
+KNORIA_MCP_CALLBACK_URLS=http://localhost:8765/callback
+KNORIA_MCP_ALLOWED_ORIGINS=
+```
+
+그 밖의 설정(`KNORIA_ERASE_REDRIVE`, `KNORIA_ORIGIN_CHECK`, `KNORIA_DOCUMENT_LANES`,
+`KNORIA_KNOWLEDGE_REVIEW_MODE`, `KNORIA_SOURCE_MANIFEST_WRITES` 등)은 쓰지 않아 코드의 기본값을
+따른다. `KNORIA_TRUSTED_ROLES`는 비어 있다: 새 계정의 고객 연결은 모두 External ID를 쓴다.
+바꾸려면 `--env-file`을 쓴다.
+
+### 건너뛰는 게이트
+
+| 노트북 게이트 | 이 경로 | 이유 |
+|---|---|---|
+| GitLab CI 녹색(`deploy-release.sh`, `ci_status.py`) | 기다리지 않는다. `KNORIA_CI_SKIP`에 이유를 쓰고 빌드 로그에 `CI NOT AWAITED for <커밋>: <이유>`를 남긴다 | CodeBuild는 `gitlab.aws.dev`에 닿지 않는다. 기본 이유는 `first deploy from CloudShell: …`. 배포할 커밋의 CI는 미리 노트북에서 확인한다 |
+| `deploy_approval.py`(`broadening`, 또는 보안 diff 행이 있는 `never`) | `cdk deploy --require-approval never` | CodeBuild에는 터미널이 없고, 새 계정에는 비교할 `deployed-app` 태그가 없다. `deploy.sh`의 확인(`y`)이 모든 스택의 IAM 승인이다 |
+| `deploy_env_check.py`, `deploy_lineage.py` | 돌리지 않는다 | 둘 다 배포된 Knoria-App을 읽는다. 새 계정에는 없다 |
+| `cdk diff` 검사(분할 플래그, Cognito 교체) | 돌리지 않는다 | 새로 만드는 스택이다. 다시 배포할 때도 이 경로는 위 검사를 하지 않으니, 운영 중인 계정의 갱신은 노트북 경로로 한다 |
+| model smoke | **돌린다**(`scripts/model_smoke.py`, 약 20회 호출, 1분 미만) | 이 계정의 Bedrock 접근을 실제 요청으로 확인한다. 실패하면 배포 전에 멈춘다 |
+
+### 빌드가 하는 일
+
+`scripts/cloudshell/build-deploy.sh`:
+
+1. mise.toml의 node 메이저와 uv 버전, package.json의 pnpm 버전을 설치한다(node·uv는 공개
+   SHA-256으로 확인).
+2. 설정을 읽고, CI를 기다리지 않는다고 적는다.
+3. model smoke(`uv sync --all-packages --frozen` 뒤). 컨테이너 자격 증명을
+   `knoria-codebuild` 프로필로 읽는다(`scripts/model_account.py`가 프로필을 요구한다).
+4. `pnpm install --frozen-lockfile`, 웹 빌드.
+5. 이 리전과 us-east-1의 CDK bootstrap. 이미 있으면 그대로 둔다(다른 앱과 함께 쓸 수 있다).
+6. worker 역할 `text2sql-api-role`이 없으면 만든다(Lambda 신뢰, 태그
+   `knoria:created-by=cloudshell-deploy`). App 스택은 이 역할을 이름으로 가져온다. 고객 계정이
+   이 이름을 신뢰하기 때문이다. 정책은 모두 스택이 붙인다.
+7. `cdk deploy --all`: Knoria-Edge(us-east-1), Knoria-Data, Knoria-Graph, (Knoria-Ontop),
+   Knoria-App을 의존 순서대로, 동시 3개.
+
+다시 실행하면 같은 순서로 갱신한다.
+
+## 정보 보기
+
+```bash
+bash deploy.sh --info
+```
+
+앱 URL, 사용자 풀, MCP URL과 client ID를 출력한다.
+
+## 세션이 끊기면
+
+- **Ctrl-C**: 빌드를 멈추고 CodeBuild 스택을 지운다. cdk가 배포하던 스택은 CloudFormation이
+  스스로 마치거나 되돌린다. 가라앉은 뒤 다시 배포한다.
+- **CloudShell 세션 종료**(입력 없이 20–30분): 빌드는 계속 돈다. CloudShell을 다시 열고
+  이어 받는다. 끝나면 CodeBuild 스택을 지우고 첫 로그인을 만든다.
+
+  ```bash
+  cd knoria && bash deploy.sh --follow --admin-email you@example.com
+  ```
+
+- 빌드가 도는 동안 `deploy.sh`를 다시 실행하면 두 번 시작하지 않고 `--follow`를 안내한다.
+- 빌드 로그는 `/aws/codebuild/knoria-codebuild-deploy`에 30일 남는다.
+
+## 삭제
+
+```bash
+bash destroy.sh            # 전부 (계정 ID를 입력해 확인)
+bash destroy.sh --keep-data  # 앱만. Data, Graph, 사용자 풀, Glue DB는 남는다
+```
+
+삭제 CodeBuild(`knoria-codebuild-destroy`)가 `scripts/cloudshell/build-destroy.sh`를 돌린다.
+소스는 필요 없다. 스택은 cdk destroy와 같은 역순으로 CloudFormation이 직접 지운다(합성하지
+않으니 웹 빌드나 배포 때 설정이 필요 없다).
+
+1. Knoria-App, Knoria-Ontop, Knoria-Edge(us-east-1).
+2. Neptune 클러스터(삭제 보호 해제, 최종 스냅샷 없음), Knoria-Graph. 클러스터는 Retain이고
+   그 서브넷·보안 그룹이 Graph 스택의 것이라 먼저 지운다.
+3. Knoria-Data, 그리고 스택이 남긴 것: DynamoDB 테이블(삭제 보호 해제), S3 버킷 4개(모든
+   버전과 삭제 마커), S3 Vectors 버킷과 인덱스.
+4. Cognito 사용자 풀(삭제 보호 해제, 도메인 먼저). 모든 로그인이 사라진다.
+5. 런타임이 만든 Glue DB `knoria_*`, `kcopy_*`.
+6. 로그 그룹(`Knoria-*`, `/aws/lambda/Knoria-*`, `/aws/bedrock-agentcore/runtimes/knoria_*`,
+   `/aws/codebuild/knoria-codebuild-*` 등, 두 리전), 이름이 `knoria`로 시작하는 ECR 저장소(CDK는
+   만들지 않으니 보통 없다).
+7. worker 역할 `text2sql-api-role`: `deploy.sh`가 만든 것(태그)일 때만. 태그가 없으면 고객
+   역할이 신뢰하는 기존 역할일 수 있어 남긴다.
+
+Retain된 리소스는 Knoria 스택의 리소스 목록으로 찾고, 스택이 이미 지워졌으면 그
+`aws:cloudformation:stack-name` 태그로 찾는다. 이름은 Knoria 접두사로만 고른다. CDKToolkit,
+bootstrap 이미지 저장소, 다른 프로젝트는 건드리지 않는다. 실패한 것은 이름을 출력하고 종료
+코드 1로 끝난다. 다시 돌리면 이미 지워진 것은 건너뛴다.
+
+배포 버킷은 남는다. 함께 지우려면 `--purge-deploy-bucket`.
+
+## 처음 실행에서 알려진 문제
+
+- **`Cannot have more than 0 builds in queue`**: 새 계정의 CodeBuild 할당량. 위 사전 준비 2.
+- **`Model use case details have not been submitted`, `AccessDeniedException`(preflight나 model
+  smoke)**: Anthropic 처음 사용 양식. 제출 뒤 몇 분 기다린다.
+- **`Specified ReservedConcurrentExecutions … decreases account's UnreservedConcurrentExecution
+  below its minimum value`**: Lambda 동시 실행 한도. 사전 준비 3.
+- **Athena 작업 그룹 `knoria` 또는 Cognito 도메인 `knoria-login-<계정>`이 이미 있다**: 스택 없이
+  남은 이전 설치. `destroy.sh`를 먼저 돌린다(preflight가 알려 준다).
+- **`toomanyrequests` 이미지 pull**: Ontop 이미지(`eclipse-temurin`)는 Docker Hub에서 받는다.
+  CodeBuild의 공유 IP가 익명 한도에 걸리면 잠시 뒤 다시 배포한다. 다른 이미지는 public ECR과
+  ghcr.io다.
+- **`Your account must be verified before you can add new CloudFront resources`**: 새 계정의
+  CloudFront 확인. AWS Support에 열고, 풀린 뒤 다시 배포한다(이미 만든 스택은 갱신만 한다).
+- **bootstrap 버전이 낮다**(`requires bootstrap stack version`): 계정에 이미 있던 bootstrap이
+  오래됐다. 빌드는 기존 bootstrap을 바꾸지 않는다. 계정 관리자가 `cdk bootstrap`으로 올린다.
+- **Neptune·VPC Lambda 삭제가 오래 걸린다**: 함수의 네트워크 인터페이스가 풀리는 데 20–40분
+  걸릴 수 있다. 삭제 빌드는 180분까지 기다린다.
