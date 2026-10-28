@@ -1,11 +1,8 @@
-import { useCallback, useState, type ComponentProps } from 'react';
-import { useTranslation } from 'react-i18next';
-import { locale } from '../../i18n';
-import { turnActive } from '../../lib/agentChat';
+import type { ComponentProps } from 'react';
 import type { LiveTurn } from '../../lib/agentProgress';
-import type { Question } from '../../lib/questions';
 import type { Exchange } from './agent-thread';
 import { AnswerSlot } from './AnswerSlot';
+import { AgentTurnPanel } from './AgentTurnPanel';
 
 type Shared = Pick<
   ComponentProps<typeof AnswerSlot>,
@@ -13,8 +10,8 @@ type Shared = Pick<
 >;
 
 /**
- * Hold completed calculations until the response above them has finished being shown;
- * a result the turn's stream settled early is shown when it comes and keeps its place.
+ * Model prose stays in one place while thinking. Results append below the final
+ * response, followed by the folded process history.
  */
 export function AgentExchange({
   exchange: { question, turn, results },
@@ -28,34 +25,10 @@ export function AgentExchange({
   replyFailedFor?: string;
   live?: LiveTurn;
 }) {
-  const { t } = useTranslation('agent');
-  const language = locale();
-  const [presented, setPresented] = useState<{
-    question: Question;
-    language: string;
-    ready: boolean;
-  } | null>(null);
-  const contentReady = useCallback(
-    (ready: boolean) => {
-      setPresented((previous) =>
-        previous?.question === question &&
-        previous.language === language &&
-        previous.ready === ready
-          ? previous
-          : { question, language, ready },
-      );
-    },
-    [question, language],
-  );
   // A waiting turn must still expose its choice cards so the person can answer it.
   const settled =
     turn?.status === 'waiting' ||
     (question.status !== 'running' && turn?.status !== 'running' && turn?.status !== 'queued');
-  const ready =
-    settled &&
-    presented?.question === question &&
-    presented.language === language &&
-    presented.ready;
   const completed = results.filter((result) => result.status !== 'running');
   // Settled early: shown at once, in the order they came, the conversation's own reading
   // of each once it holds one. A turn whose access narrowed shows none of them early.
@@ -66,17 +39,16 @@ export function AgentExchange({
         )
       : [];
   const later = completed.filter((result) => !early.some((part) => part.id === result.id));
-  const continuing = Boolean(turn && turnActive(turn) && !turn.cancel_requested);
-  const shown = [...early, ...(ready ? later : [])];
+  const shown = settled ? [...early, ...later] : [];
   return (
     <div className="agent-exchange" data-turn={turn ? question.id : undefined}>
       <AnswerSlot
         {...shared}
         question={question}
         turn={turn}
+        showHistory={false}
         picked={question.id === pickedId}
         replyFailed={replyFailedFor === question.id}
-        onContentReady={contentReady}
         live={turn?.withheld ? undefined : live}
       />
       {shown.length > 0 && (
@@ -91,8 +63,15 @@ export function AgentExchange({
               replyFailed={replyFailedFor === result.id}
             />
           ))}
-          {continuing && early.length > 0 && <p className="agent-results-more">{t('moreParts')}</p>}
         </div>
+      )}
+      {settled && turn && !question.withheld && !turn.withheld && (
+        <AgentTurnPanel
+          turn={turn}
+          live={live}
+          connection={shared.connection}
+          onResume={() => shared.act.resume(question.id)}
+        />
       )}
     </div>
   );

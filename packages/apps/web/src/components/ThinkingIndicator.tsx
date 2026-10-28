@@ -1,0 +1,34 @@
+import { type CSSProperties } from 'react';
+import { useTranslation } from 'react-i18next';
+import { LINES } from './brand-mesh';
+import './thinking-indicator.css';
+
+/** A fixed footprint while work continues; model prose explains the changing context. */
+export function ThinkingIndicator({ label }: { label?: string }) {
+  const { t } = useTranslation('agent');
+  return (
+    <div className="thinking-indicator" role="status" aria-label={label ?? t('thinkingLabel')}>
+      <span className="thinking-mark" aria-hidden="true">
+        <img src="/brand-mark.svg" width="28" height="28" alt="" />
+        <svg className="thinking-light" viewBox="0 0 200 200" fill="none">
+          <g className="thinking-flow">
+            {LINES.map((line) => (
+              <line
+                key={line.order}
+                x1={line.x1}
+                y1={line.y1}
+                x2={line.x2}
+                y2={line.y2}
+                pathLength={1}
+                style={{ '--order': line.order } as CSSProperties}
+              />
+            ))}
+          </g>
+        </svg>
+      </span>
+      <span className="thinking-label" aria-hidden="true">
+        {t('thinkingLabel')}…
+      </span>
+    </div>
+  );
+}

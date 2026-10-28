@@ -101,7 +101,7 @@ afterEach(async () => {
   await flush(() => i18n.changeLanguage('ko'));
 });
 
-test('a calculation that completes first waits for the final response, including streamed drafts', async () => {
+test('a settled calculation is placed before its final explanation', async () => {
   const running = { ...parent, status: 'running' as const, answer: null };
   const { container, rerender } = render(
     view(running, { ...turn, status: 'running', draft: 'Reading the demo shops…' }),
@@ -114,7 +114,9 @@ test('a calculation that completes first waits for the final response, including
   expect(container.querySelector('.agent-results')).toBeNull();
   rerender(view());
   await waitFor(() => expect(container.querySelector('.agent-results')).toBeInTheDocument());
-  const response = screen.getByText('There are twelve demo shops.');
+  const response = await screen.findByText(
+    (_, node) => node?.tagName === 'P' && node.textContent === 'There are twelve demo shops.',
+  );
   expect(
     response.compareDocumentPosition(container.querySelector('.agent-results')!) &
       Node.DOCUMENT_POSITION_FOLLOWING,
@@ -135,13 +137,15 @@ test('completed history is shown in response-then-result order without turn meta
   await waitFor(() => expect(container.querySelector('.agent-results')).toBeInTheDocument());
   expect(
     screen
-      .getByText('There are twelve demo shops.')
+      .getByText(
+        (_, node) => node?.tagName === 'P' && node.textContent === 'There are twelve demo shops.',
+      )
       .compareDocumentPosition(container.querySelector('.agent-results')!) &
       Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
 });
 
-test('results also wait for the parent response translation and are revealed after it', async () => {
+test('results are available before the final explanation finishes translating', async () => {
   await i18n.changeLanguage('en');
   const original = {
     ...parent,
@@ -163,7 +167,7 @@ test('results also wait for the parent response translation and are revealed aft
     </QueryClientProvider>,
   );
   expect(screen.getByRole('status')).toHaveTextContent('Translating');
-  expect(container.querySelector('.agent-results')).toBeNull();
+  expect(container.querySelector('.agent-results')).toBeInTheDocument();
   await flush(async () =>
     finish(
       Response.json({
@@ -177,7 +181,9 @@ test('results also wait for the parent response translation and are revealed aft
   await waitFor(() => expect(container.querySelector('.agent-results')).toBeInTheDocument());
   expect(
     screen
-      .getByText('There are twelve demo shops.')
+      .getByText(
+        (_, node) => node?.tagName === 'P' && node.textContent === 'There are twelve demo shops.',
+      )
       .compareDocumentPosition(container.querySelector('.agent-results')!) &
       Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
@@ -220,36 +226,37 @@ const part = (id: string, rows: string, index: number, of = 2): ResultReadyEvent
 const ready = (...parts: ResultReadyEvent[]) =>
   parts.reduce<LiveTurn | undefined>((live, event) => advanceLive(live, event, 0), undefined);
 
-test('a result settled early shows while the turn runs and keeps its place when the answer comes', async () => {
+test('early results stay cached until the final reply, then appear below it in arrival order', async () => {
   const running = { ...parent, status: 'running' as const, answer: null };
   const active = { ...turn, status: 'running' as const, finished_at: null };
   const first = part('east', '7', 1);
-  const { container, rerender } = render(view(running, active, [], ready(first)));
-  const results = () => [...container.querySelectorAll('.agent-results .answer-slot')];
-  expect(results()).toHaveLength(1);
-  expect(screen.getByText('Shops east')).toBeVisible();
-  expect(screen.getByText('확인 중인 부분이 더 있습니다')).toBeVisible();
-  const shown = results()[0];
-  // The other part comes later but sits first by index; the earlier card is the same node.
   const second = part('west', '5', 0);
+  const { container, rerender } = render(view(running, active, [], ready(first)));
+  expect(container.querySelector('.agent-results')).toBeNull();
   rerender(view(running, active, [], ready(first, second)));
-  expect(results()).toHaveLength(2);
-  expect(results()[1]).toBe(shown);
-  // The final words come; a result not sent early waits for them, after the early ones.
+  expect(container.querySelector('.agent-results')).toBeNull();
   const stored = [second.question, first.question, result];
   rerender(view(parent, turn, stored, ready(first, second)));
-  await waitFor(() => expect(results()).toHaveLength(3));
-  expect(results()[1]).toBe(shown);
-  expect(results().map((slot) => slot.textContent?.match(/Shops [a-z]+|Demo shops/)?.[0])).toEqual([
-    'Shops west',
+  await waitFor(() =>
+    expect(container.querySelectorAll('.agent-results .answer-slot')).toHaveLength(3),
+  );
+  const cards = [...container.querySelectorAll('.agent-results .answer-slot')];
+  expect(cards.map((slot) => slot.textContent?.match(/Shops [a-z]+|Demo shops/)?.[0])).toEqual([
     'Shops east',
+    'Shops west',
     'Demo shops',
   ]);
-  expect(screen.queryByText('확인 중인 부분이 더 있습니다')).not.toBeInTheDocument();
+  const response = await screen.findByText(
+    (_, node) => node?.tagName === 'P' && node.textContent === 'There are twelve demo shops.',
+  );
   expect(
-    screen
-      .getByText('There are twelve demo shops.')
-      .compareDocumentPosition(container.querySelector('.agent-results')!) &
+    response.compareDocumentPosition(container.querySelector('.agent-results')!) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    container
+      .querySelector('.agent-results')!
+      .compareDocumentPosition(container.querySelector('details.agent-turn-history')!) &
       Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
 });

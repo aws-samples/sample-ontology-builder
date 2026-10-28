@@ -4,7 +4,7 @@ import { showcase } from './showcase';
 // A question on its way, as the server reported it (2026-10-04, the user: "질문 하자마자
 // 이거 뜨는거 별로다"): before the path is known, only that it is being read; then the path
 // that runs and the steps it has reached, never a step ahead, never a path it is not on;
-// as the same row of chips an agent turn's work is (2026-10-28).
+// in the same compact horizontal timeline as an agent turn's work.
 // PROGRESS_SHOTS=dir keeps a picture of each.
 
 const NAME = 'e2e progress';
@@ -91,45 +91,10 @@ for (const [name, question] of CASES) {
   test(`progress: ${name}`, async ({ page }) => {
     const card = await watching(page, question);
     if (shots) await card.locator('xpath=..').screenshot({ path: `${shots}/${name}.png` });
-    const rail = card.locator('.progress-chips');
-    const stations = rail.locator('.progress-chip-step');
-    const states = rail.locator('.progress-chip');
-    const titles = rail.locator('.progress-chip-name');
-    const status = card.getByRole('status');
-    // The one live display, as an agent turn's: a row of chips, never a vertical rail.
-    await expect(card.locator('.question-progress-steps')).toHaveCount(0);
-    if (name.startsWith('1-') || name === '2-data-reading') {
-      // No engine is claimed before a data path is known.
-      await expect(status).toHaveText('질문을 읽는 중');
-      await expect(stations).toHaveCount(1);
-      await expect(card).not.toContainText('QuerySpec');
-      return;
-    }
-    if (name === '2-data-query') {
-      await expect(titles).toHaveText(['해석', '조회 중…']);
-      await expect(states.nth(0)).toHaveAttribute('data-state', 'done');
-      await expect(states.nth(1)).toHaveAttribute('data-state', 'now');
-    }
-    if (name === '2-data-review') await expect(titles).toHaveText(['해석', '조회', '검토 중…']);
-    if (name === '3-fall-ontop') {
-      await expect(titles).toHaveText(['QuerySpec', 'Ontop']);
-      await expect(states.nth(0)).toHaveAttribute('data-state', 'passed');
-      await expect(status).toHaveText('QuerySpec로 표현되지 않아 Ontop으로 다시 풀어보는 중');
-    }
-    if (name === '3-fall-direct') {
-      await expect(titles).toHaveText(['QuerySpec', 'Ontop', 'SQL']);
-      await expect(states.nth(1)).toHaveAttribute('data-state', 'passed');
-    }
-    const bounds = await stations.evaluateAll((items) =>
-      items.map((item) => ({
-        top: item.getBoundingClientRect().top,
-        left: item.getBoundingClientRect().left,
-      })),
-    );
-    for (let i = 1; i < bounds.length; i++) {
-      expect(bounds[i].left).toBeGreaterThan(bounds[i - 1].left);
-      expect(Math.abs(bounds[i].top - bounds[0].top)).toBeLessThanOrEqual(1);
-    }
-    expect(await rail.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    const status = card.getByRole('status', { name: '생각 중' });
+    await expect(status).toHaveAttribute('aria-label', '생각 중');
+    await expect(status.locator('img')).toHaveAttribute('src', '/brand-mark.svg');
+    await expect(card.locator('.progress-chips')).toHaveCount(0);
+    expect((await status.boundingBox())!.height).toBe(32);
   });
 }

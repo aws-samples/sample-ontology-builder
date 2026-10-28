@@ -5,6 +5,8 @@ import { useTranslation } from 'react-i18next';
 import { Link, Outlet, useMatch } from 'react-router';
 import { AuroraField } from '../components/AuroraField';
 import { projectsApi } from '../lib/projects';
+import { ApiError } from '../lib/api';
+import { useRealtimeQuery } from '../lib/useRealtime';
 import { AccountMenu } from './AccountMenu';
 import { LanguageMenu } from './LanguageMenu';
 import { HeaderSlotContext } from './HeaderSlot';
@@ -18,9 +20,25 @@ function HeaderProject({ projectId }: { projectId: string }) {
     queryKey: keys.projectDetail(projectId),
     queryFn: () => projectsApi.get(projectId),
   });
-  const name = project.data?.name ?? (project.isError ? t('shell.allProjects') : t('loading'));
+  const realtime = useRealtimeQuery(projectId, 'access', keys.projectDetail(projectId));
+  // The initial subscription clears pre-authority reads. Show the actual name only
+  // after that check, without substituting loading text. Background reads keep it.
+  const pending = project.isPending || realtime === 'connecting';
+  const unavailable =
+    realtime === 'denied' ||
+    (project.error instanceof ApiError && [401, 403, 404].includes(project.error.status));
+  const name = pending
+    ? undefined
+    : unavailable
+      ? t('shell.allProjects')
+      : (project.data?.name ?? t('shell.allProjects'));
   return (
-    <Link className="header-project" to="/" aria-label={t('shell.backToProjects', { name })}>
+    <Link
+      className="header-project"
+      to="/"
+      aria-busy={pending || undefined}
+      aria-label={t('shell.backToProjects', { name: name ?? t('shell.allProjects') })}
+    >
       <ArrowLeft size={16} aria-hidden="true" />
       <strong>{name}</strong>
     </Link>
@@ -42,7 +60,7 @@ export function AppShell() {
               <span>Knoria</span>
             </Link>
             <span className="header-divider" aria-hidden="true" />
-            {projectId && <HeaderProject projectId={projectId} />}
+            {projectId && <HeaderProject key={projectId} projectId={projectId} />}
           </div>
           <div className="global-header-right">
             {/* A page puts its own controls here (the conversations of a project). */}

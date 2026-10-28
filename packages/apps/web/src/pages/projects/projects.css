@@ -33,7 +33,6 @@
   border-radius: 11px;
 }
 
-.projects-toolbar,
 .projects-controls {
   display: flex;
   align-items: center;
@@ -41,8 +40,10 @@
 }
 
 .projects-toolbar {
-  flex-wrap: wrap;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 14px;
   margin-bottom: 22px;
 }
 
@@ -125,8 +126,20 @@
   min-height: 42px;
   padding: 8px 10px;
   border: 1px solid transparent;
+  border-radius: 10px;
+  outline: none;
   background: transparent;
   font-size: 13px;
+  transition:
+    border-color 160ms ease,
+    background 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.projects-sort select:focus-visible {
+  border-color: rgb(var(--teal-rgb) / 45%);
+  background: rgb(var(--shine-rgb) / 3%);
+  box-shadow: 0 0 0 3px rgb(var(--teal-rgb) / 8%);
 }
 
 .projects-error {
@@ -255,14 +268,13 @@
 
 .project-card-cover {
   position: relative;
-  height: 92px;
+  height: 112px;
   flex: none;
-  padding: 10px 14px 0;
+  padding: 4px 10px 0;
   background:
-    radial-gradient(120% 140% at 18% 0%, rgb(var(--teal-rgb) / 18%), transparent 62%),
-    radial-gradient(90% 120% at 100% 100%, rgb(var(--pearl-rgb) / 8%), transparent 60%);
-  /* The cover fades into the card, so the graph reads as behind the words. */
-  mask-image: linear-gradient(to bottom, #000 68%, transparent);
+    radial-gradient(ellipse 64% 95% at 58% 38%, rgb(var(--teal-rgb) / 13%), transparent 75%),
+    radial-gradient(ellipse 35% 70% at 90% 25%, rgb(var(--warm-rgb) / 5%), transparent 80%);
+  mask-image: linear-gradient(to bottom, #000 58%, transparent 100%);
 }
 
 .project-card-cover svg {
@@ -271,89 +283,102 @@
   height: 100%;
   overflow: visible;
   transition:
-    translate 600ms cubic-bezier(0.22, 1, 0.36, 1),
-    scale 600ms cubic-bezier(0.22, 1, 0.36, 1);
+    translate 700ms cubic-bezier(0.22, 1, 0.36, 1),
+    scale 700ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* On hover the graph leans a little away from the pointer, and comes forward. */
 .project-card:hover .project-card-cover svg {
-  translate: calc(var(--lean-x, 0) * -8px) calc(var(--lean-y, 0) * -4px);
-  scale: 1.04;
+  translate: calc(var(--lean-x, 0) * -6px) calc(var(--lean-y, 0) * -3px);
+  scale: 1.035;
+}
+
+.project-card-orbits {
+  fill: none;
+  stroke: rgb(var(--teal-rgb) / 17%);
+  stroke-width: 0.6;
+  stroke-dasharray: 1 5;
+}
+
+.project-card-orbits ellipse:last-child {
+  stroke: rgb(var(--pearl-rgb) / 9%);
+  stroke-dasharray: none;
 }
 
 .project-card-links {
   fill: none;
-  stroke: rgb(var(--pearl-rgb) / 26%);
-  stroke-width: 1.2;
-  stroke-linecap: round;
-  transition: stroke 320ms;
-}
-
-.project-card-cover rect {
-  fill: rgb(var(--snapshot-rgb) / 62%);
-  stroke: rgb(var(--shine-rgb) / 22%);
   stroke-width: 0.8;
-  transition: fill 320ms;
+  stroke-linecap: round;
+  opacity: 0.7;
+  transition: opacity 450ms;
 }
 
-.project-card-cover rect[data-lane='event'] {
-  fill: rgb(var(--event-rgb) / 66%);
+.project-cover-node {
+  color: rgb(var(--teal-rgb));
+  opacity: var(--node-opacity, 1);
 }
 
-.project-card-cover rect[data-lane='reference'] {
-  fill: rgb(var(--reference-rgb) / 66%);
+.project-cover-node[data-lane='event'] {
+  color: rgb(var(--warm-rgb));
 }
 
-.project-card-cover circle.hub {
-  fill: rgb(var(--surface-rgb) / 70%);
-  stroke: var(--brand);
-  stroke-width: 2;
+.project-cover-node[data-lane='reference'] {
+  color: rgb(var(--blue-rgb));
+}
+
+.project-node-halo {
+  opacity: 0.65;
+  transition: opacity 450ms;
+}
+
+.project-node-core {
+  fill: currentColor;
+  stroke: rgb(var(--shine-rgb) / 65%);
+  stroke-width: 0.45;
+}
+
+.project-node-ring {
+  fill: rgb(var(--surface-rgb) / 60%);
+  stroke: currentColor;
+  stroke-width: 0.65;
+  stroke-opacity: 0.5;
+}
+
+.project-cover-hub {
+  color: #c2eceb;
+}
+
+.project-hub-orbit {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 0.5;
+  stroke-opacity: 0.24;
+  stroke-dasharray: 16 6 3 6;
+  transform-box: fill-box;
+  transform-origin: center;
+  rotate: -28deg;
 }
 
 .project-card:hover .project-card-links,
 .project-card:focus-within .project-card-links {
-  stroke: rgb(var(--teal-rgb) / 70%);
+  opacity: 1;
 }
 
-.project-card:hover .project-card-cover rect {
-  fill: rgb(var(--snapshot-rgb) / 92%);
+.project-card:hover .project-node-halo,
+.project-card:focus-within .project-node-halo {
+  opacity: 1;
 }
 
-.project-card:hover .project-card-cover rect[data-lane='event'] {
-  fill: rgb(var(--event-rgb) / 95%);
-}
-
-.project-card:hover .project-card-cover rect[data-lane='reference'] {
-  fill: rgb(var(--reference-rgb) / 95%);
-}
-
-.project-card:hover .project-card-cover circle.hub {
-  animation: project-hub 1.6s ease-out infinite;
-}
-
-@keyframes project-hub {
-  0%,
-  100% {
-    filter: drop-shadow(0 0 2px rgb(var(--teal-rgb) / 50%));
-  }
-
-  50% {
-    filter: drop-shadow(0 0 8px rgb(var(--teal-rgb) / 95%));
-  }
-}
-
-/* The first showing in this tab: joins draw out from the concept, tables appear as reached. */
-.project-card-cover:not([data-drawn]) path {
+/* The constellation settles once; no continuous animation competes with the page. */
+.project-card-cover:not([data-drawn]) .project-card-links path {
   stroke-dasharray: 1;
   stroke-dashoffset: 1;
-  animation: project-draw 760ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-  animation-delay: calc(160ms + var(--i, 0) * 38ms);
+  animation: project-draw 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation-delay: calc(100ms + var(--i, 0) * 20ms);
 }
 
-.project-card-cover:not([data-drawn]) :is(rect, circle) {
-  opacity: 0;
-  animation: project-node 420ms ease-out forwards;
-  animation-delay: calc(140ms + var(--i, 0) * 60ms);
+.project-card-cover:not([data-drawn]) .project-cover-node {
+  animation: project-node 650ms ease-out backwards;
+  animation-delay: calc(80ms + var(--i, 0) * 28ms);
 }
 
 @keyframes project-draw {
@@ -363,8 +388,8 @@
 }
 
 @keyframes project-node {
-  to {
-    opacity: 1;
+  from {
+    opacity: 0;
   }
 }
 
@@ -421,10 +446,6 @@
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-}
-
-.project-card-description.empty {
-  opacity: 0.75;
 }
 
 .project-card footer {
@@ -575,21 +596,33 @@
   gap: 8px;
 }
 
+@media (max-width: 900px) {
+  .projects-toolbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .projects-controls {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    min-width: 0;
+  }
+
+  .projects-search {
+    flex: 1 1 0;
+    width: auto;
+  }
+
+  .projects-create {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}
+
 @media (max-width: 680px) {
   .page-heading {
     flex-direction: column;
     align-items: flex-start;
     gap: 18px;
-  }
-
-  .projects-controls {
-    flex: 1 1 100%;
-    flex-wrap: wrap;
-  }
-
-  .projects-search {
-    flex: 1 1 200px;
-    width: auto;
   }
 }
 
@@ -611,12 +644,9 @@
   }
 
   .project-card-cover path,
-  .project-card-cover rect,
-  .project-card-cover circle,
-  .project-card:hover .project-card-cover circle.hub {
+  .project-card-cover .project-cover-node {
     animation: none !important;
     stroke-dashoffset: 0;
-    opacity: 1;
   }
 }
 

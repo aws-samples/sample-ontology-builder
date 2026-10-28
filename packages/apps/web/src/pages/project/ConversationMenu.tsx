@@ -38,6 +38,7 @@ function LastSpoken({ iso }: { iso: string }) {
  */
 export function ConversationMenu({
   projectId,
+  ready = true,
   conversations,
   current,
   onPick,
@@ -45,6 +46,7 @@ export function ConversationMenu({
   onDeleted,
 }: {
   projectId: string;
+  ready?: boolean;
   conversations: Conversation[];
   current: string | null;
   onPick: (id: string) => void;
@@ -55,7 +57,7 @@ export function ConversationMenu({
   const [asked, setAsked] = useState<Conversation | null>(null);
   return (
     <>
-      <HeaderPortal>
+      <HeaderPortal name="conversation" ready={ready}>
         <HistoryPicker
           items={conversations.map((conversation) => ({
             id: conversation.id,

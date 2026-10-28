@@ -283,7 +283,7 @@ test('with the answerer on, a question streams its steps and its answer, and is 
   // A step as it happens, kept as the record keeps it.
   questions[0] = { ...taken, stage: 'queryspec', step: 'query' } as Question;
   act(() => stream.push({ type: 'stage', stage: 'queryspec', step: 'query', tried: [] }));
-  expect(await screen.findByText('조회 중…')).toBeInTheDocument();
+  expect(await screen.findByRole('status', { name: '생각 중' })).toBeInTheDocument();
   // Its conversation read, the question running in it; then longer than a running
   // question waits to be read again: it is not, while it streams.
   await waitUntil(() =>
@@ -364,10 +364,11 @@ test('with the answerer on, a reply to a question asked back is streamed too', a
   expect(replies).toEqual([]);
 });
 
-test('slow supporting reads do not delay the ready conversation', async () => {
+test('slow supporting reads do not delay the conversation or knowledge panel', async () => {
   failing = true;
   renderPage([source]);
   await waitUntil(() => expect(screen.getByLabelText('질문', { exact: true })).toBeEnabled());
+  expect(screen.getByRole('button', { name: '지식 그래프 보기' })).toBeInTheDocument();
   expect(screen.getByLabelText('질문', { exact: true }).closest('form')).not.toHaveAttribute(
     'inert',
   );
@@ -376,14 +377,12 @@ test('slow supporting reads do not delay the ready conversation', async () => {
   ).toHaveLength(0);
 });
 
-test('a pending source read does not claim an empty project or block the panel', async () => {
+test('the conversation and panel wait together for the source read without claiming an empty project', async () => {
   let release = () => {};
   holdSources = new Promise((done) => (release = done));
   renderPage([source]);
   await waitUntil(() =>
-    expect(screen.getByLabelText('질문', { exact: true }).closest('form')).not.toHaveAttribute(
-      'inert',
-    ),
+    expect(screen.getByLabelText('질문', { exact: true }).closest('form')).toHaveAttribute('inert'),
   );
   expect(screen.queryByRole('heading', { name: '먼저 데이터를 이어 주세요' })).toBeNull();
   expect(screen.getByLabelText('질문', { exact: true })).toBeDisabled();
@@ -521,7 +520,7 @@ test('a question is asked once knowledge is active, and waits for its answer', a
   await userEvent.type(box, '7월 매출{Enter}');
 
   expect(await screen.findByRole('article', { name: '7월 매출' })).toBeInTheDocument();
-  expect(await screen.findByText(/질문을 읽는 중/)).toBeInTheDocument();
+  expect(await screen.findByRole('status', { name: '생각 중' })).toBeInTheDocument();
 });
 
 test('a question shows the moment it is sent, and the desk waits until data is on its way', async () => {
@@ -536,7 +535,7 @@ test('a question shows the moment it is sent, and the desk waits until data is o
   // The API has not answered the send yet: the question is on the screen all the same.
   const card = screen.getByRole('article', { name: '7월 매출' });
   expect(box).toHaveValue('');
-  expect(screen.getByText(/질문을 읽는 중/)).toBeInTheDocument();
+  expect(screen.getByRole('status', { name: '생각 중' })).toBeInTheDocument();
   // Only the question is being read: nothing is coming to the desk yet.
   expect(screen.queryByRole('complementary', { name: '결과' })).toBeNull();
 

@@ -257,7 +257,7 @@ export function KnowledgePanel({
 
   return (
     <aside
-      className="knowledge-deck"
+      className="knowledge-deck knowledge-deck-ready"
       aria-label={t('panel.knowledge')}
       data-folded={!unfolded || undefined}
     >
@@ -323,10 +323,7 @@ export function KnowledgePanel({
                   {snapshot && hasSnapshotGraph ? (
                     <TracedGraphGlance snapshot={snapshot} recent={lit} />
                   ) : (
-                    <span className="deck-loading" role="status">
-                      <LoaderCircle className="spin" size={14} aria-hidden="true" />
-                      {t('panel.loading')}
-                    </span>
+                    <span aria-hidden="true" />
                   )}
                 </span>
                 <span className="deck-figures">
@@ -370,10 +367,7 @@ export function KnowledgePanel({
                 />
               </span>
             ) : loading ? (
-              <span className="deck-loading" role="status">
-                <LoaderCircle className="spin" size={14} aria-hidden="true" />
-                {t('panel.loading')}
-              </span>
+              <span aria-hidden="true" />
             ) : (
               <span className="deck-later">{t('panel.graphLater')}</span>
             )}

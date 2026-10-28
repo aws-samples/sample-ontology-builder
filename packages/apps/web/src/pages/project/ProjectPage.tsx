@@ -93,6 +93,7 @@ export function ProjectPage() {
     canImprove,
     arriving,
     panelLoading,
+    knowledgeRealtime,
     failed,
   } = useProjectReads(projectId);
   const sourceKnowledge = useSourceKnowledge(
@@ -152,6 +153,14 @@ export function ProjectPage() {
     documentData !== undefined &&
     (collectionData !== undefined || isAbsent(collections.error)) &&
     (webData !== undefined || isAbsent(webSources.error));
+  // The conversation and deck enter together after the same essential reads.
+  // Decisions, history and document counts fill in independently: a slow secondary
+  // endpoint must not leave the entire knowledge column empty.
+  const workspaceLoading =
+    arriving || knowledgeRealtime === 'connecting' || knowledge.isPending || sources.isPending;
+  const headerReady =
+    !workspaceLoading &&
+    ![registrySettings, documents, collections, webSources].some((query) => query.isPending);
   const items = summaries(
     sources.data?.sources.length,
     libraryReady
@@ -162,8 +171,8 @@ export function ProjectPage() {
   return (
     <AnswerWordingProject.Provider value={answerTranslationEnabled() ? projectId : null}>
       <StewardDock projectId={projectId} canEdit={role !== 'viewer'}>
-        {registrySettings.data?.enabled && (
-          <HeaderPortal>
+        <HeaderPortal name="review" ready={headerReady}>
+          {registrySettings.data?.enabled && (
             <Button
               variant="secondary"
               className="header-review-button"
@@ -174,8 +183,8 @@ export function ProjectPage() {
               <ClipboardCheck size={16} aria-hidden="true" />
               <span>{reviewText('registry.title')}</span>
             </Button>
-          </HeaderPortal>
-        )}
+          )}
+        </HeaderPortal>
         <div className="project-canvas">
           {failed.length > 0 && (
             <div className="project-load-error">
@@ -186,35 +195,43 @@ export function ProjectPage() {
               />
             </div>
           )}
-          <div className="glass-workspace" data-arriving={arriving || undefined}>
-            <div className="arrival-part" inert={arriving}>
-              <KnowledgePanel
-                key={projectId}
-                sourceKnowledge={sourcePage}
-                decisions={decisions.data?.items ? decisions.data : undefined}
-                onOpenDecision={(_kind, id) => setDecisionTarget(id)}
-                decisionsLoading={decisions.isPending}
-                loading={
-                  panelLoading ||
-                  (sourceKnowledge.isPending && sourceKnowledge.fetchStatus === 'fetching')
-                }
-                snapshot={retainedData(knowledge)?.snapshot}
-                changes={changes.data?.changes ?? []}
-                versions={versions.data?.versions ?? []}
-                sources={items}
-                running={activity.running}
-                recent={recent.data?.reached}
-                onOpenKnowledge={openKnowledge}
-                onOpenSources={openSources}
-                passedOn={passedOn.data?.passed_on ?? 0}
-                onOpenPassedOn={() => setPassedOnOpen(true)}
-                onOpenPending={() => setReviewing('pending')}
-                onOpenProposals={() => setReviewing('proposals')}
-                onOpenOverlaps={() => setReviewing('overlaps')}
-              />
+          <div className="glass-workspace" data-arriving={workspaceLoading || undefined}>
+            <div className="arrival-part" inert={workspaceLoading}>
+              {workspaceLoading ? (
+                <aside
+                  className="knowledge-deck"
+                  aria-label={t('panel.knowledge')}
+                  aria-busy="true"
+                />
+              ) : (
+                <KnowledgePanel
+                  key={projectId}
+                  sourceKnowledge={sourcePage}
+                  decisions={decisions.data?.items ? decisions.data : undefined}
+                  onOpenDecision={(_kind, id) => setDecisionTarget(id)}
+                  decisionsLoading={decisions.isPending}
+                  loading={
+                    panelLoading ||
+                    (sourceKnowledge.isPending && sourceKnowledge.fetchStatus === 'fetching')
+                  }
+                  snapshot={retainedData(knowledge)?.snapshot}
+                  changes={changes.data?.changes ?? []}
+                  versions={versions.data?.versions ?? []}
+                  sources={items}
+                  running={activity.running}
+                  recent={recent.data?.reached}
+                  onOpenKnowledge={openKnowledge}
+                  onOpenSources={openSources}
+                  passedOn={passedOn.data?.passed_on ?? 0}
+                  onOpenPassedOn={() => setPassedOnOpen(true)}
+                  onOpenPending={() => setReviewing('pending')}
+                  onOpenProposals={() => setReviewing('proposals')}
+                  onOpenOverlaps={() => setReviewing('overlaps')}
+                />
+              )}
             </div>
             <Conversation
-              arriving={arriving}
+              arriving={workspaceLoading}
               onTrace={setAnswerTrace}
               projectId={projectId}
               enabled={(sources.data?.sources.length ?? 0) > 0 || hasDocuments}

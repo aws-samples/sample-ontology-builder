@@ -95,7 +95,7 @@ test('an answer the model wrote the SQL for says so, and a running question says
   expect(screen.getByText(/모델이 직접 쓴 SQL로 답했습니다/)).toBeInTheDocument();
 
   rerender(<AnswerCard question={question({ status: 'running', stage: 'ontop', answer: null })} />);
-  expect(screen.getByText(/Ontop으로 다시 풀어보는 중/)).toBeInTheDocument();
+  expect(screen.getByRole('status', { name: '생각 중' })).toBeInTheDocument();
 });
 
 test('an internal calculation keeps its result without pretending the person asked again', () => {
@@ -127,29 +127,66 @@ test('a zero over unloaded days is shown as unavailable data, with its evidence 
   expect(screen.getByRole('button', { name: /만들어진 과정|근거|계산/ })).toBeInTheDocument();
 });
 
-test('a running question says the step it is on, as the answer reports it', () => {
+test.each(['period.no_data', 'period.no_data_before'])(
+  '%s is informational when no result is available, but execution failures remain errors',
+  (code) => {
+    const missing: Answer = {
+      ...answer,
+      status: 'not_answerable',
+      rows: [],
+      notes: [{ code, params: {}, text: '이 기간의 데이터가 없습니다.' }],
+    };
+    const { container, rerender } = render(
+      <AnswerCard
+        question={question({
+          status: 'not_answerable',
+          answer: missing,
+          error: '이 기간의 데이터가 없습니다.',
+        })}
+      />,
+    );
+    expect(container.querySelector('.answer-availability')).toHaveTextContent(
+      '이 기간의 데이터가 없습니다.',
+    );
+    expect(container.querySelector('.answer-problem')).toBeNull();
+    expect(container.querySelector('.answer-figure strong')).toBeNull();
+    rerender(
+      <AnswerCard
+        question={question({
+          status: 'failed',
+          answer: { ...missing, status: 'failed' },
+          error: 'Query timed out',
+        })}
+      />,
+    );
+    expect(container.querySelector('.answer-problem')).toHaveTextContent('Query timed out');
+    expect(container.querySelector('.answer-availability')).toBeNull();
+  },
+);
+
+test('a running question keeps one thinking indicator across all execution stages', () => {
   const running = (over: Partial<Question>) =>
     question({ status: 'running', answer: null, stage: 'queryspec', ...over });
   // Before the path is known it may be a greeting: only that it is read, no path, no steps.
   const { rerender } = render(<AnswerCard question={running({ step: 'interpret' })} />);
-  expect(screen.getByRole('status')).toHaveTextContent('질문을 읽는 중');
+  expect(screen.getByRole('status')).toHaveAttribute('aria-label', '생각 중');
   expect(screen.queryByText('QuerySpec')).not.toBeInTheDocument();
   rerender(<AnswerCard question={running({ stage: '', step: '' })} />);
-  expect(screen.getByRole('status')).toHaveTextContent('질문을 읽는 중');
+  expect(screen.getByRole('status')).toHaveAttribute('aria-label', '생각 중');
   expect(screen.queryByText('QuerySpec')).not.toBeInTheDocument();
 
   rerender(<AnswerCard question={running({ step: 'query' })} />);
-  expect(screen.getByRole('status')).toHaveTextContent('데이터를 조회하는 중');
+  expect(screen.getByRole('status')).toHaveAttribute('aria-label', '생각 중');
 
   rerender(<AnswerCard question={running({ step: 'retry' })} />);
-  expect(screen.getByRole('status')).toHaveTextContent('해석을 고쳐 다시 읽는 중');
+  expect(screen.getByRole('status')).toHaveAttribute('aria-label', '생각 중');
 
   rerender(<AnswerCard question={running({ step: 'review' })} />);
-  expect(screen.getByRole('status')).toHaveTextContent('결과가 질문에 맞는지 확인하는 중');
+  expect(screen.getByRole('status')).toHaveAttribute('aria-label', '생각 중');
 
   // A later path reads and runs in one step; its review is said as the review.
   rerender(<AnswerCard question={running({ stage: 'direct', step: '' })} />);
-  expect(screen.getByRole('status')).toHaveTextContent('모델이 SQL을 직접 쓰는 중');
+  expect(screen.getByRole('status')).toHaveAttribute('aria-label', '생각 중');
 });
 
 test('a question no path answered lists each path and why', () => {
@@ -288,7 +325,7 @@ test('an answer with data seen arriving takes its card as it comes; on its way t
   );
   const reply = container.querySelector('.qa-answer')!;
   expect(reply).not.toHaveClass('qa-card');
-  expect(reply.querySelector('.question-progress .progress-chips')).not.toBeNull();
+  expect(reply.querySelector('.question-progress .thinking-indicator')).not.toBeNull();
   rerender(<AnswerCard question={question({})} />);
   expect(container.querySelector('.qa-answer')).toBe(reply);
   expect(reply).toHaveClass('qa-card');
@@ -660,6 +697,26 @@ test('one value is said as it came when nothing says it is a figure: a code keep
     />,
   );
   expect(container.querySelector('.answer-figure small')?.textContent).toBe('1,234,567');
+});
+
+test('a figure repeats its full digits only when its main display is abbreviated', () => {
+  const numeric = (rows: string[][], columns = ['건수']) =>
+    answered({
+      spec: spec(columns.map((label) => ({ metric: null, label, divide_by: null }))),
+      columns,
+      column_types: columns.map(() => 'bigint'),
+      rows,
+    });
+  const { container, rerender } = render(<AnswerCard question={numeric([['43349']])} />);
+  expect(container.querySelector('.answer-figure strong')).toHaveTextContent('43,349');
+  expect(container.querySelector('.answer-figure small')).toBeNull();
+  rerender(<AnswerCard question={numeric([['43349', '12']], ['통화 수', '고객 수'])} />);
+  expect(
+    [...container.querySelectorAll('.answer-figure strong')].map((node) => node.textContent),
+  ).toEqual(['43,349', '12']);
+  expect(container.querySelectorAll('.answer-figure small')).toHaveLength(0);
+  rerender(<AnswerCard question={numeric([['1234567']])} />);
+  expect(container.querySelector('.answer-figure small')).toHaveTextContent('1,234,567');
 });
 
 const byMonth = (values: (string | null)[]) =>

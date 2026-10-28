@@ -74,9 +74,21 @@ const KnowledgeDiorama = lazy(() => import('./KnowledgeDiorama'));
 const NO_CONCEPTS: ConceptKnowledge[] = [];
 
 export function useKnowledge(projectId: string) {
+  return useKnowledgeRead(projectId).query;
+}
+
+/** The initial realtime authority can reset reads made before its acknowledgement. */
+export function useKnowledgeRead(projectId: string) {
   // Translation and graph completion can update knowledge after analysis has finished.
-  useRealtimeQuery(projectId, 'knowledge', keys.knowledge.all(projectId), '', true, false);
-  return useQuery({
+  const realtime = useRealtimeQuery(
+    projectId,
+    'knowledge',
+    keys.knowledge.all(projectId),
+    '',
+    true,
+    false,
+  );
+  const query = useQuery({
     queryKey: keys.knowledge.active(projectId),
     queryFn: async () => {
       try {
@@ -94,6 +106,7 @@ export function useKnowledge(projectId: string) {
     // looked at again after a short while.
     staleTime: (query) => (query.state.data === null ? 15_000 : 5 * 60_000),
   });
+  return { query, realtime };
 }
 
 export type KnowledgeMode = 'graph' | 'tables';

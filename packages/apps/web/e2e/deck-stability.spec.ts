@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { showcase } from './showcase';
 
 test('an empty knowledge card stays settled through resize and returning to the window', async ({
   page,
@@ -50,7 +51,7 @@ test('an empty knowledge card stays settled through resize and returning to the 
   }
 });
 
-test('initial loading has the same compact footprint without touching the card', async ({
+test('initial loading reveals the settled empty deck once without pointer input', async ({
   page,
   request,
 }) => {
@@ -69,11 +70,11 @@ test('initial loading has the same compact footprint without touching the card',
     await page.goto(`/projects/${id}`);
     await page.mouse.move(1430, 990);
     const card = page.getByRole('button', { name: '지식 그래프 보기', exact: true });
-    await expect(card).toContainText('지식 요약을 불러오는 중');
-    const before = (await card.boundingBox())!;
+    await expect(page.locator('.knowledge-deck')).toHaveAttribute('aria-busy', 'true');
+    await expect(page.locator('.knowledge-deck')).toBeEmpty();
+    await expect(card).toHaveCount(0);
     release();
     await expect(card).toContainText('분석이 끝나면 지식 그래프가 여기에 나타납니다.');
-    expect(Math.abs((await card.boundingBox())!.height - before.height)).toBeLessThan(28);
     for (const width of [1180, 1600, 1440]) {
       await page.setViewportSize({ width, height: 1000 });
       await page.mouse.move(width - 1, 990);
@@ -125,6 +126,138 @@ test('background source refresh failure keeps settled figures without pointer in
     expect((await page.locator('.knowledge-deck').boundingBox())!.height).toBe(before!.height);
     await expect(page.locator('.deck-loading')).toHaveCount(0);
   } finally {
+    await request.delete(`/api/projects/${id}`, { data: { confirm: name } });
+  }
+});
+
+test('refresh reveals the deck after realtime authority and keeps it during background reads', async ({
+  page,
+  request,
+}) => {
+  const name = 'Knowledge deck first authority';
+  const { id } = await (await request.post('/api/projects', { data: { name } })).json();
+  let acknowledge = () => {};
+  let notify: (message: object) => void = () => {};
+  let granted = false;
+  let reads = 0;
+  let releaseRead = () => {};
+  let holdRead: Promise<void> | undefined;
+  let releaseProject = () => {};
+  let holdProject: Promise<void> | undefined;
+  let checkingProject = false;
+  try {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await showcase(page, id, { review: true });
+    await page.route('**/config.json', (route) =>
+      route.fulfill({ json: { auth: 'dev', realtime: true } }),
+    );
+    await page.route('**/api/realtime/ticket', (route) =>
+      route.fulfill({
+        json: {
+          url: '/api/realtime/deck-test',
+          ticket: 'ticket.deck-test',
+          expires_at: Date.now() / 1000 + 3600,
+        },
+      }),
+    );
+    await page.routeWebSocket('**/api/realtime/deck-test', (socket) => {
+      notify = (message) => socket.send(JSON.stringify(message));
+      socket.onMessage((raw) => {
+        const message = JSON.parse(String(raw));
+        if (message.action === 'ping') notify({ type: 'pong' });
+        if (message.action !== 'subscribe') return;
+        acknowledge = () => {
+          granted = true;
+          notify({
+            type: 'subscribed',
+            revision: message.revision,
+            rejected: [],
+            grants: { [id]: 'scope' },
+          });
+        };
+        if (granted) acknowledge();
+      });
+    });
+    await page.route(`**/api/projects/${id}/knowledge/pages`, async (route) => {
+      reads++;
+      if (holdRead) await holdRead;
+      await route.fallback();
+    });
+    await page.route(`**/api/projects/${id}`, async (route) => {
+      if (granted && holdProject) {
+        checkingProject = true;
+        await holdProject;
+      }
+      await route.fallback();
+    });
+    await page.goto(`/projects/${id}`);
+    const title = page.locator('.header-project strong');
+    const deck = page.locator('.knowledge-deck');
+    const graph = deck.locator('canvas.graph-glance');
+    // REST has arrived, but the first authority will discard and reread it.
+    await expect.poll(() => reads).toBeGreaterThan(0);
+    await expect(page.getByLabel('질문', { exact: true })).toBeDisabled();
+    await expect(deck).toHaveAttribute('aria-busy', 'true');
+    await expect(deck.locator('.drill-card')).toHaveCount(0);
+    await expect(title).toHaveText('');
+    const before = reads;
+    holdRead = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    await expect(deck).toBeEmpty();
+    holdProject = new Promise<void>((resolve) => {
+      releaseProject = resolve;
+    });
+    acknowledge();
+    await expect.poll(() => checkingProject).toBe(true);
+    await expect(page.locator('.glass-workspace')).toHaveAttribute('data-arriving', 'true');
+    // Initial reads and the authority reread both leave this space quiet.
+    await expect(deck).toBeEmpty();
+    await expect(page.getByText('지식 요약을 불러오는 중', { exact: true })).toHaveCount(0);
+    releaseProject();
+    holdProject = undefined;
+    await expect.poll(() => reads).toBeGreaterThan(before);
+    await expect(deck).toHaveAttribute('aria-busy', 'true');
+    await expect(graph).toHaveCount(0);
+    releaseRead();
+    holdRead = undefined;
+    await expect(graph).toHaveAttribute('data-laid', '');
+    await expect(deck.locator('.deck-check')).toBeVisible();
+    await expect(page.getByRole('button', { name: '지식의 흐름', exact: true })).toBeVisible();
+    await expect(title).toHaveText(name);
+    const canvas = await graph.elementHandle();
+    await expect(deck).toHaveCSS('opacity', '1');
+    await expect(deck).toHaveCSS('translate', 'none');
+    const shape = await deck.boundingBox();
+    const settled = reads;
+    holdRead = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    notify({
+      type: 'changed',
+      id: 'deck-update',
+      project_id: id,
+      kind: 'knowledge',
+      resource_id: '',
+    });
+    await expect.poll(() => reads).toBeGreaterThan(settled);
+    await expect(deck).not.toHaveAttribute('aria-busy', 'true');
+    expect(await canvas!.evaluate((node) => node.isConnected)).toBe(true);
+    expect(await deck.boundingBox()).toEqual(shape);
+    await expect(title).toHaveText(name);
+    releaseRead();
+    holdRead = undefined;
+    // Losing access still clears the displayed knowledge.
+    await page.route(`**/api/projects/${id}`, (route) =>
+      route.fulfill({ status: 403, json: { detail: 'Access revoked' } }),
+    );
+    notify({ type: 'access_changed', project_id: id });
+    await expect(graph).toHaveCount(0);
+    await expect(title).toHaveText('모든 프로젝트');
+    expect(await canvas!.evaluate((node) => node.isConnected)).toBe(false);
+  } finally {
+    releaseProject();
+    releaseRead();
     await request.delete(`/api/projects/${id}`, { data: { confirm: name } });
   }
 });

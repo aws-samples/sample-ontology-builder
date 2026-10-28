@@ -1,0 +1,20 @@
+.model-word {
+  display: inline;
+  animation: model-word-arrive 240ms ease-out backwards;
+  animation-delay: calc(var(--word-group, 0) * 12ms);
+}
+
+@keyframes model-word-arrive {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .model-word {
+    animation: none;
+  }
+}

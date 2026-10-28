@@ -139,7 +139,10 @@ export function Conversation({
     last?.answer,
     turns.map((turn) => `${turn.id}:${turn.revision}:${turn.draft ?? ''}`).join('|'),
     Object.entries(live)
-      .map(([id, turn]) => `${id}:${turn.progress?.sequence ?? 0}:${turn.ready.length}`)
+      .map(
+        ([id, turn]) =>
+          `${id}:${turn.progress?.sequence ?? 0}:${turn.ready.length}:${turn.narration?.at(-1)?.sequence ?? 0}:${turn.narration?.at(-1)?.text ?? ''}`,
+      )
       .join('|'),
   ]);
   // Resolve the remembered model before the first send, including quick Enter or a
@@ -341,6 +344,7 @@ export function Conversation({
       />
       <ConversationMenu
         projectId={projectId}
+        ready={!arriving && (!enabled || !conversations.isPending)}
         conversations={conversations.data?.conversations ?? []}
         current={current}
         onPick={setCurrent}

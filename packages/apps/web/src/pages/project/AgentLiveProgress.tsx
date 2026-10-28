@@ -1,6 +1,4 @@
 import type { TFunction } from 'i18next';
-import { useTranslation } from 'react-i18next';
-import { useNow } from '../../components/useNow';
 import {
   durationSeconds,
   stepMs,
@@ -8,7 +6,8 @@ import {
   type ProgressEvent,
   type ProgressStep,
 } from '../../lib/agentProgress';
-import { ProgressChips, type ChipStep } from './ProgressChips';
+import type { ChipStep } from './ProgressChips';
+import { ThinkingIndicator } from '../../components/ThinkingIndicator';
 
 // Which words name a step's target, in the order the server tries them
 // (application/questions/agent_steps.py TEMPLATES); none: the step has no target.
@@ -64,14 +63,6 @@ export function toldSteps(
 }
 
 /** A running turn's steps as its stream tells them, in the one row of chips. */
-export function AgentLiveProgress({
-  progress,
-  receivedAt,
-}: {
-  progress: ProgressEvent;
-  receivedAt: LiveTurn['receivedAt'];
-}) {
-  const { t } = useTranslation('agent');
-  const now = useNow(!progress.finished);
-  return <ProgressChips steps={toldSteps(t, progress, receivedAt, now)} label={t('title')} />;
+export function AgentLiveProgress() {
+  return <ThinkingIndicator />;
 }

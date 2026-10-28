@@ -1,4 +1,5 @@
 import { ArrowDownRight, Check, X } from 'lucide-react';
+import { motion, useReducedMotion } from 'motion/react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import './progress-chips.css';
@@ -19,7 +20,7 @@ export type ChipStep = {
   seconds?: string;
 };
 
-/** Done chips the row keeps before folding the earlier ones: with the current one, four. */
+/** Keep three recent completed steps beside the current step; fold older history. */
 export const KEPT_DONE = 3;
 
 function Mark({ state }: { state: ChipStep['state'] }) {
@@ -60,11 +61,8 @@ export function StepList({
 }
 
 /**
- * The steps work under way has taken, as one row of chips: each finished step a short
- * checked name (its time in the tooltip), the current one at the right end, shimmering,
- * with what it is about and its seconds ticking. Earlier chips fold into "···" when there
- * are many or the row runs out of width; the row never wraps or scrolls. The one live
- * display of a running turn or question: there is no other.
+ * A compact horizontal timeline. Earlier steps fold into an ellipsis when they exceed
+ * the available width. The active step stays visible; ticking seconds never restart motion.
  */
 export function ProgressChips({
   steps,
@@ -77,35 +75,45 @@ export function ProgressChips({
   said?: string;
 }) {
   const { t } = useTranslation('agent');
+  const still = useReducedMotion();
   const current = steps.at(-1)!;
   const done = steps.slice(0, -1);
-  // How many done chips fit: lowered while the row overflows, reset when it widens.
-  const [fit, setFit] = useState(KEPT_DONE);
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLOListElement>(null);
-  const aim = useRef<HTMLSpanElement>(null);
   const fold = useRef<HTMLButtonElement>(null);
+  const [width, setWidth] = useState(0);
+  const signature = JSON.stringify([
+    width,
+    steps.map(({ key, state, name, working, target }) => [key, state, name, working, target]),
+  ]);
+  const [fitted, setFitted] = useState({ signature, count: KEPT_DONE });
+  // New content or a resized row gets a fresh chance to fit. Clock ticks do not.
+  const fit = fitted.signature === signature ? fitted.count : KEPT_DONE;
   const shown = done.slice(Math.max(0, done.length - fit));
   const folded = done.slice(0, done.length - shown.length);
-  const working = current.state === 'now';
-  useLayoutEffect(() => {
-    // Earlier chips fold before the current step's target is cut short.
-    const el = row.current;
-    const cut = aim.current && aim.current.scrollWidth > aim.current.clientWidth;
-    if (el && fit > 0 && (cut || el.scrollWidth > el.clientWidth)) setFit(fit - 1);
-  }, [fit, steps.length, current.name, current.target]);
+  const visible = [...shown, current];
+  const layoutKey = visible
+    .map((step) => `${step.key}:${step.state}:${step.name}:${step.target ?? ''}`)
+    .join('|');
   useEffect(() => {
     const el = row.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    let width = el.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (el.clientWidth > width) setFit(KEPT_DONE);
-      width = el.clientWidth;
-    });
+    const observer = new ResizeObserver(() => setWidth(el.clientWidth));
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
+  useLayoutEffect(() => {
+    const el = row.current;
+    if (!el || fit === 0) return;
+    // Fold earlier steps before clipping the active name or its target.
+    const clipped = [
+      ...el.querySelectorAll<HTMLElement>(
+        '[data-current] .progress-chip-name, [data-current] .progress-chip-target',
+      ),
+    ].some((part) => part.scrollWidth > part.clientWidth + 1);
+    if (clipped || el.scrollWidth > el.clientWidth + 1) setFitted({ signature, count: fit - 1 });
+  }, [signature, fit, current.seconds]);
   // The list closes on Escape or a press outside it, as the app's other popovers do.
   useEffect(() => {
     if (!open) return;
@@ -142,32 +150,48 @@ export function ProgressChips({
               aria-label={t('moreSteps', { count: folded.length })}
               onClick={() => setOpen(!open)}
             >
-              ···
+              <span className="progress-fold-mark" aria-hidden="true">
+                …
+              </span>
             </button>
           </li>
         )}
-        {shown.map((s) => (
-          <li key={s.key} className="progress-chip-step">
-            <span className="progress-chip" data-state={s.state} title={s.seconds}>
-              <Mark state={s.state} />
-              <span className="progress-chip-name">{s.name}</span>
-            </span>
-          </li>
-        ))}
-        <li key={current.key} className="progress-chip-step" data-current aria-current="step">
-          <span className="progress-chip" data-state={current.state}>
-            <Mark state={current.state} />
-            <span className="progress-chip-name">
-              {working ? (current.working ?? t('stepNow', { label: current.name })) : current.name}
-            </span>
-            {current.target && (
-              <span ref={aim} className="progress-chip-target">
-                {current.target}
+        {visible.map((step, index) => {
+          const active = index === visible.length - 1;
+          return (
+            <motion.li
+              key={step.key}
+              layout={still ? false : 'position'}
+              layoutDependency={layoutKey}
+              initial={false}
+              transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+              className="progress-chip-step"
+              data-current={active ? '' : undefined}
+              aria-current={active ? 'step' : undefined}
+            >
+              <span
+                className="progress-chip"
+                data-state={step.state}
+                title={
+                  active ? (step.target ? `${step.name} ${step.target}` : step.name) : step.seconds
+                }
+              >
+                <Mark state={step.state} />
+                <span className="progress-chip-name">
+                  {active && step.state === 'now'
+                    ? (step.working ?? t('stepNow', { label: step.name }))
+                    : step.name}
+                </span>
+                {active && step.target && (
+                  <span className="progress-chip-target">{step.target}</span>
+                )}
+                {active && step.seconds && (
+                  <small className="progress-chip-seconds">{step.seconds}</small>
+                )}
               </span>
-            )}
-            {current.seconds && <small className="progress-chip-seconds">{current.seconds}</small>}
-          </span>
-        </li>
+            </motion.li>
+          );
+        })}
       </ol>
       {open && folded.length > 0 && (
         <StepList

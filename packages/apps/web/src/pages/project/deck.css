@@ -21,6 +21,28 @@
   scroll-padding-block: var(--deck-gutter);
 }
 
+/* The settled deck enters once when mounted; data refreshes keep the same element. */
+.knowledge-deck-ready {
+  animation: deck-arrive 640ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@keyframes deck-arrive {
+  from {
+    opacity: 0;
+    translate: -12px 0;
+  }
+  to {
+    opacity: 1;
+    translate: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .knowledge-deck-ready {
+    animation: none;
+  }
+}
+
 .knowledge-deck .glass-card {
   padding: 12px;
 }

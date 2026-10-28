@@ -1636,7 +1636,19 @@
 .qa {
   display: grid;
   gap: 10px;
-  animation: source-view-open 220ms ease-out both;
+  animation: qa-appear 220ms ease-out both;
+}
+
+@keyframes qa-appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qa {
+    animation: none;
+  }
 }
 
 .qa-question {
@@ -1692,6 +1704,11 @@
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid rgb(var(--teal-rgb) / 12%);
+  border-radius: 10px;
+  background: rgb(var(--teal-rgb) / 4%);
   color: var(--muted);
   font-size: 13px;
   line-height: 1.8;
@@ -1700,6 +1717,7 @@
 .answer-availability > svg {
   flex: none;
   margin-top: 4px;
+  color: var(--brand);
 }
 
 .answer-availability p {
@@ -2771,12 +2789,6 @@ button.sources-panel-preview:hover .mini-graph circle {
   max-width: 100%;
 }
 
-/* Header controls */
-.header-slot {
-  display: flex;
-  align-items: center;
-}
-
 /* How an answer was made */
 .pipeline {
   display: grid;
@@ -3399,9 +3411,6 @@ button.sources-panel-preview:hover .mini-graph circle {
   }
 }
 
-.header-slot {
-  gap: 8px;
-}
 @media (min-width: 1101px) {
   .question-main {
     position: sticky;
