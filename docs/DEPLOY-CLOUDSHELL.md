@@ -2,7 +2,7 @@
 
 Knoria를 **비어 있는 새 AWS 계정**에 AWS CloudShell에서 배포하고 지우는 절차다. 노트북의
 배포(`mise run release:deploy`, `mise run deploy-app`, [RUNBOOK.md](RUNBOOK.md))와는 다른
-경로다. 그쪽 게이트는 GitLab CI, `deployed-app` 태그, 운영 중인 릴리스를 읽는데, 새 계정에는
+경로다. 그쪽 게이트는 CI 파이프라인, `deployed-app` 태그, 운영 중인 릴리스를 읽는데, 새 계정에는
 그 셋이 없다. 이 경로는 무엇을 건너뛰는지 대신 적는다(아래 "건너뛰는 게이트").
 
 파일:
@@ -24,8 +24,8 @@ Knoria를 **비어 있는 새 AWS 계정**에 AWS CloudShell에서 배포하고 
 - CloudShell에는 Docker가 없다. AgentCore 런타임 3개(steward, evaluator, answerer)와 이미지
   Lambda 2개(OCR, 문서 변환), 선택한 Ontop 이미지를 빌드해야 한다. 모두 arm64라 ARM
   CodeBuild에서 그대로 빌드한다.
-- CloudShell은 `gitlab.aws.dev`에 닿지 않는다. 소스는 `git archive`로 만든 zip이고,
-  `deploy.sh`가 그것을 이 계정의 배포 버킷(`knoria-deploy-src-<계정>-<리전>`)에 올린다.
+- 소스는 `git archive`로 만든 zip(로컬 파일 또는 S3)이나 공개 Git URL이고, `deploy.sh`가
+  그것을 이 계정의 배포 버킷(`knoria-deploy-src-<계정>-<리전>`)에 올린다. CodeBuild는 거기서 읽는다.
 - 첫 배포는 60–90분 걸린다. CloudShell 세션은 입력 없이 20–30분 지나면 끝나지만,
   CodeBuild 빌드는 계속 돈다(아래 "세션이 끊기면").
 
@@ -91,7 +91,7 @@ Knoria를 **비어 있는 새 AWS 계정**에 AWS CloudShell에서 배포하고 
    로그인에서 새 비밀번호를 정한다. 알람 메일(`KNORIA_ALARM_EMAIL`, 기본은 `--admin-email`)로 온 SNS 구독
    확인을 누른다.
 
-소스는 zip 대신 S3(`--source s3://bucket/knoria.zip`)나 CloudShell이 닿는 Git URL
+소스는 zip 대신 S3(`--source s3://bucket/knoria.zip`)나 공개 Git URL
 (`--source https://host/repo.git#main`)도 된다.
 
 ### 주요 옵션
@@ -100,7 +100,7 @@ Knoria를 **비어 있는 새 AWS 계정**에 AWS CloudShell에서 배포하고 
 |---|---|---|
 | `--admin-email`, `--admin-username` | 없음, 메일의 `@` 앞 | 첫 로그인. 이미 있으면 그대로 둔다 |
 | `--env-file FILE` | 없음 | `KNORIA_NAME=value` 줄로 기본 설정을 덮는다(local.env 형식, `KNORIA_INITIAL_*`는 무시) |
-| `--mcp-callback-urls` | `http://localhost:8765/callback` | MCP OAuth callback(하나 이상 필수, [MCP.md](MCP.md)) |
+| `--mcp-callback-urls` | 없음 | MCP OAuth callback([MCP.md](MCP.md)). 없으면 원격 MCP 엔드포인트를 만들지 않는다(아래 "원격 MCP") |
 | `--mcp-allowed-origins` | 빈 값 | MCP 브라우저 origin. 빈 값은 모두 거절 |
 | `--alarm-email` | `--admin-email` | 알람 메일 |
 | `--with-ontop` | 끔 | `Knoria-Ontop`도 배포(`KNORIA_ONTOP=1`) |
@@ -124,7 +124,7 @@ KNORIA_REALTIME=1
 KNORIA_FILE_UPLOADS=1
 KNORIA_SOURCE_CONTEXT=1
 KNORIA_AGENT_CHAT=1
-KNORIA_MCP_CALLBACK_URLS=http://localhost:8765/callback
+KNORIA_MCP_CALLBACK_URLS=
 KNORIA_MCP_ALLOWED_ORIGINS=
 ```
 
@@ -133,11 +133,30 @@ KNORIA_MCP_ALLOWED_ORIGINS=
 따른다. `KNORIA_TRUSTED_ROLES`는 비어 있다: 새 계정의 고객 연결은 모두 External ID를 쓴다.
 바꾸려면 `--env-file`을 쓴다.
 
+웹 로그인 client의 callback과 logout URL은 앱 URL 하나다. 노트북 개발 서버
+(`http://localhost:4400`)는 설치 ID가 없는 운영 설치에만 등록된다.
+
+### 원격 MCP
+
+원격 MCP(`/api/mcp`)의 OAuth client에는 로그인 뒤 돌아갈 callback이 하나 이상 필요하다.
+callback은 연결하는 에이전트가 받는 주소이고, Knoria 앱에는 그 code를 받을 화면이 없다.
+그래서 기본값은 비어 있고, 비어 있으면 원격 MCP 엔드포인트(함수, 라우트, OAuth client,
+`McpUrl` 등 출력)를 만들지 않는다. 웹의 질문(같은 MCP를 서버 안에서 부른다)과 stdio
+`knoria-mcp`는 그대로 쓴다. 켜려면 에이전트의 callback을 `--env-file`에 적고 다시 배포한다.
+
+```
+KNORIA_MCP_CALLBACK_URLS=https://agent.example/oauth/callback
+KNORIA_MCP_ALLOWED_ORIGINS=
+```
+
+`--mcp-callback-urls`로 줘도 같다. `bash deploy.sh --info`가 켜져 있으면 MCP URL과 client
+ID를, 아니면 꺼져 있다고 출력한다.
+
 ### 건너뛰는 게이트
 
 | 노트북 게이트 | 이 경로 | 이유 |
 |---|---|---|
-| GitLab CI 녹색(`deploy-release.sh`, `ci_status.py`) | 기다리지 않는다. `KNORIA_CI_SKIP`에 이유를 쓰고 빌드 로그에 `CI NOT AWAITED for <커밋>: <이유>`를 남긴다 | CodeBuild는 `gitlab.aws.dev`에 닿지 않는다. 기본 이유는 `first deploy from CloudShell: …`. 배포할 커밋의 CI는 미리 노트북에서 확인한다 |
+| CI 녹색(`deploy-release.sh`, `ci_status.py`) | 기다리지 않는다. `KNORIA_CI_SKIP`에 이유를 쓰고 빌드 로그에 `CI NOT AWAITED for <커밋>: <이유>`를 남긴다 | 이 경로의 소스(zip, 공개 Git URL)에는 읽을 CI 파이프라인이 없다. 기본 이유는 `CloudShell install: no CI pipeline for this source` |
 | `deploy_approval.py`(`broadening`, 또는 보안 diff 행이 있는 `never`) | `cdk deploy --require-approval never` | CodeBuild에는 터미널이 없고, 새 계정에는 비교할 `deployed-app` 태그가 없다. `deploy.sh`의 확인(`y`)이 모든 스택의 IAM 승인이다 |
 | `deploy_env_check.py`, `deploy_lineage.py` | 돌리지 않는다 | 둘 다 배포된 Knoria-App을 읽는다. 새 계정에는 없다 |
 | `cdk diff` 검사(분할 플래그, Cognito 교체) | 돌리지 않는다 | 새로 만드는 스택이다. 다시 배포할 때도 이 경로는 위 검사를 하지 않으니, 운영 중인 계정의 갱신은 노트북 경로로 한다 |
@@ -256,7 +275,8 @@ bash deploy.sh --info
 ```
 
 설치를 고르고(리전의 설치가 하나면 그것, `--install-id`) 설치 ID, 앱 URL, worker 역할 ARN,
-사용자 풀, MCP URL과 client ID를 출력한다. 임시 비밀번호는 출력하지 않는다.
+사용자 풀, MCP URL과 client ID(원격 MCP가 꺼져 있으면 그렇다고)를 출력한다. 임시 비밀번호는
+출력하지 않는다.
 
 ## 세션이 끊기면
 

@@ -555,6 +555,11 @@ export default {
     externalId: 'External ID',
     externalIdHint:
       'Put this value in the customer role\'s trust policy as the "sts:ExternalId" condition, so that only this project can use the role.',
+    workerRole: 'Role to trust',
+    workerRoleHint:
+      'Put this ARN in the customer role\'s trust policy as the Principal ("AWS"): Knoria connects as this role.',
+    copyRoleArn: 'Copy ARN',
+    copyExternalId: 'Copy ID',
     testing: 'Fetching list',
     retest: 'Refresh list',
     test: 'Fetch list',

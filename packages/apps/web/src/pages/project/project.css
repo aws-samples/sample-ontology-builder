@@ -975,13 +975,38 @@
   pointer-events: none;
 }
 
+.connect-trust-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .connect-external-id {
   justify-self: start;
+  min-width: 0;
   padding: 4px 8px;
   border-radius: 6px;
   background: rgb(var(--surface-rgb) / 0.6);
   font-size: 12px;
+  overflow-wrap: anywhere;
   user-select: all;
+}
+
+.connect-trust-value > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border: 1px solid rgb(var(--shine-rgb) / 12%);
+  border-radius: 8px;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.connect-trust-value > button:hover {
+  background: var(--hover);
 }
 
 .connect-databases {

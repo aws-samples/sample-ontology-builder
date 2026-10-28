@@ -14,6 +14,8 @@ const DEFAULT_BUDGET = {
   max_bytes: 10 * TIB,
 };
 
+const WORKER_ROLE = 'arn:aws:iam::123456789012:role/Knoria-acme2-Worker';
+
 type Handler = (body: unknown) => [number, unknown];
 
 function serve(routes: Record<string, Handler>) {
@@ -24,7 +26,10 @@ function serve(routes: Record<string, Handler>) {
       const path = url.replace(/^\/api/, '');
       if (path.endsWith('/athena-glue/trust')) {
         // Asked when the dialog opens; not one of the calls a test follows.
-        return new Response(JSON.stringify({ external_id: 'knoria-p1' }), { status: 200 });
+        return new Response(
+          JSON.stringify({ external_id: 'knoria-p1', worker_role_arn: WORKER_ROLE }),
+          { status: 200 },
+        );
       }
       if (path.endsWith('/source-context/capabilities')) {
         return new Response(JSON.stringify({ enabled: false, can_review: false }), { status: 200 });
@@ -79,8 +84,12 @@ test('tests access, captures the chosen databases and opens the source', async (
   });
   const { saved, chosen } = renderDialog();
   await chosen;
-  // The External ID is Knoria's, for the customer's trust to name; nobody types it.
+  // The External ID and the role it admits are Knoria's, for the customer's trust to name;
+  // nobody types them, both are there to copy.
   expect(await screen.findByText('knoria-p1')).toBeInTheDocument();
+  expect(screen.getByText(WORKER_ROLE)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'ARN 복사' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'ID 복사' })).toBeInTheDocument();
 
   await userEvent.type(screen.getByLabelText('IAM 역할 ARN'), ROLE);
   await userEvent.click(screen.getByRole('button', { name: '목록 가져오기' }));

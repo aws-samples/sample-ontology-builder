@@ -193,7 +193,11 @@ export interface AppStackProps extends StackProps {
   webAssetPath: string;
   /** Extra OAuth callback origins, e.g. the local dev server. */
   localOrigins: string[];
-  /** Explicit callback and browser-origin allowlists; no implicit local or app origins. */
+  /**
+   * Explicit callback and browser-origin allowlists; no implicit local or app origins. An
+   * install with an ID and no callback has no remote MCP endpoint (its in-process MCP, the
+   * web chat's, stays); the legacy install must name at least one.
+   */
   mcpCallbackUrls: string[];
   mcpAllowedOrigins: string[];
 }
@@ -1921,6 +1925,9 @@ export class AppStack extends Stack {
     for (const fn of [apiFunction, worker, evaluationWorker, jsonPrepareWorker, graphLoader]) {
       for (const [name, value] of Object.entries(environment)) fn.addEnvironment(name, value);
     }
+    // The role a customer's role trusts (by name, beside the project's External ID): the
+    // connect dialog shows it, as this install's (Knoria-<id>-Worker, or the legacy name).
+    apiFunction.addEnvironment('KNORIA_WORKER_ROLE_ARN', workerRole.roleArn);
     // Only the API starts runs; the worker referring to its own state machine is a cycle.
     apiFunction.addEnvironment('KNORIA_ANALYSIS_STATE_MACHINE_ARN', analysis.stateMachineArn);
     graphLoader.addEnvironment('KNORIA_GRAPH_ENDPOINT', props.graph.endpoint);
@@ -2250,47 +2257,52 @@ export class AppStack extends Stack {
       }),
     );
     // The remote surface has its own role: no Glue, Step Functions, direct model call,
-    // customer-role assumption, or writes to document/knowledge objects.
-    const mcp = new McpEndpoint(this, 'Mcp', {
-      repoRoot: props.repoRoot,
-      httpApi,
-      apiOrigin,
-      distribution,
-      userPool,
-      table: props.table,
-      artifacts: props.artifacts,
-      documents: props.documents,
-      questionWorker: mcpQuestionWorker,
-      appUrl,
-      originSecret: originValue,
-      originCheck: props.originCheck ?? 'enforce',
-      responseHeadersPolicy,
-      loginBrandingSettings,
-      callbackUrls: props.mcpCallbackUrls,
-      allowedOrigins: props.mcpAllowedOrigins,
-      environment: {
-        KNORIA_AUTH_MODE: environment.KNORIA_AUTH_MODE,
-        KNORIA_COGNITO_REGION: environment.KNORIA_COGNITO_REGION,
-        KNORIA_COGNITO_USER_POOL_ID: environment.KNORIA_COGNITO_USER_POOL_ID,
-        KNORIA_COGNITO_CLIENT_ID: environment.KNORIA_COGNITO_CLIENT_ID,
-        KNORIA_TABLE_NAME: environment.KNORIA_TABLE_NAME,
-        KNORIA_ARTIFACT_BUCKET: environment.KNORIA_ARTIFACT_BUCKET,
-        KNORIA_DOCUMENT_BUCKET: environment.KNORIA_DOCUMENT_BUCKET,
-        KNORIA_LLM_MODEL_ID: environment.KNORIA_LLM_MODEL_ID,
-        KNORIA_DOCUMENT_EMBEDDING_MODEL: environment.KNORIA_DOCUMENT_EMBEDDING_MODEL,
-        KNORIA_DOCUMENT_EMBEDDING_REGION: environment.KNORIA_DOCUMENT_EMBEDDING_REGION,
-        KNORIA_DOCUMENT_VECTOR_INDEX_ARN: environment.KNORIA_DOCUMENT_VECTOR_INDEX_ARN,
-        KNORIA_QUESTION_MODELS: environment.KNORIA_QUESTION_MODELS,
-        KNORIA_STOP_QUESTIONS: environment.KNORIA_STOP_QUESTIONS,
-        KNORIA_COMMIT: environment.KNORIA_COMMIT,
-        ...names.environment,
-      },
-    });
+    // customer-role assumption, or writes to document/knowledge objects. Its OAuth client
+    // needs a callback the agent receives the sign-in at; an install made without one
+    // (CloudShell's deploy.sh, by default) has no remote endpoint until one is configured.
+    const remoteMcp = !names.id || props.mcpCallbackUrls.length > 0;
+    const mcp = remoteMcp
+      ? new McpEndpoint(this, 'Mcp', {
+          repoRoot: props.repoRoot,
+          httpApi,
+          apiOrigin,
+          distribution,
+          userPool,
+          table: props.table,
+          artifacts: props.artifacts,
+          documents: props.documents,
+          questionWorker: mcpQuestionWorker,
+          appUrl,
+          originSecret: originValue,
+          originCheck: props.originCheck ?? 'enforce',
+          responseHeadersPolicy,
+          loginBrandingSettings,
+          callbackUrls: props.mcpCallbackUrls,
+          allowedOrigins: props.mcpAllowedOrigins,
+          environment: {
+            KNORIA_AUTH_MODE: environment.KNORIA_AUTH_MODE,
+            KNORIA_COGNITO_REGION: environment.KNORIA_COGNITO_REGION,
+            KNORIA_COGNITO_USER_POOL_ID: environment.KNORIA_COGNITO_USER_POOL_ID,
+            KNORIA_COGNITO_CLIENT_ID: environment.KNORIA_COGNITO_CLIENT_ID,
+            KNORIA_TABLE_NAME: environment.KNORIA_TABLE_NAME,
+            KNORIA_ARTIFACT_BUCKET: environment.KNORIA_ARTIFACT_BUCKET,
+            KNORIA_DOCUMENT_BUCKET: environment.KNORIA_DOCUMENT_BUCKET,
+            KNORIA_LLM_MODEL_ID: environment.KNORIA_LLM_MODEL_ID,
+            KNORIA_DOCUMENT_EMBEDDING_MODEL: environment.KNORIA_DOCUMENT_EMBEDDING_MODEL,
+            KNORIA_DOCUMENT_EMBEDDING_REGION: environment.KNORIA_DOCUMENT_EMBEDDING_REGION,
+            KNORIA_DOCUMENT_VECTOR_INDEX_ARN: environment.KNORIA_DOCUMENT_VECTOR_INDEX_ARN,
+            KNORIA_QUESTION_MODELS: environment.KNORIA_QUESTION_MODELS,
+            KNORIA_STOP_QUESTIONS: environment.KNORIA_STOP_QUESTIONS,
+            KNORIA_COMMIT: environment.KNORIA_COMMIT,
+            ...names.environment,
+          },
+        })
+      : undefined;
 
     // The answerer's agent chat searches documents by meaning as the API and MCP do (its
     // in-process MCP backend): the same model, and the vectors' query below.
     new Policy(this, 'InvokeDocumentEmbeddings', {
-      roles: [apiRole, workerRole, mcp.role, answerer.role],
+      roles: [apiRole, workerRole, ...(mcp ? [mcp.role] : []), answerer.role],
       statements: [
         new PolicyStatement({
           actions: ['bedrock:InvokeModel'],
@@ -2341,7 +2353,7 @@ export class AppStack extends Stack {
       ],
     });
     new Policy(this, 'QueryDocumentVectors', {
-      roles: [apiRole, mcp.role, answerer.role],
+      roles: [apiRole, ...(mcp ? [mcp.role] : []), answerer.role],
       statements: [
         new PolicyStatement({
           actions: ['s3vectors:QueryVectors', 's3vectors:GetVectors'],
@@ -2383,7 +2395,7 @@ export class AppStack extends Stack {
       answerer,
       chatQuestionWorker,
       mcpQuestionWorker,
-      mcp.function,
+      ...(mcp ? [mcp.function] : []),
     );
 
     const monitoring = new Monitoring(this, 'Monitoring', {
@@ -2395,7 +2407,7 @@ export class AppStack extends Stack {
     monitoring.watchFunction('RealtimeRouter', realtime.router);
     monitoring.watchFunction('RealtimeFanout', realtime.fanout);
     monitoring.watchStream('RealtimeFanout', realtime.fanout);
-    monitoring.watchFunction('Mcp', mcp.function);
+    if (mcp) monitoring.watchFunction('Mcp', mcp.function);
     monitoring.watchFunction('McpQuestions', mcpQuestionWorker);
     monitoring.watchAsyncDrops('McpQuestions', mcpQuestionWorker);
     monitoring.watchFunction('ChatQuestions', chatQuestionWorker);
@@ -2425,10 +2437,12 @@ export class AppStack extends Stack {
     new CfnOutput(this, 'EvaluatorRuntimeArn', { value: evaluator.agentRuntimeArn });
     new CfnOutput(this, 'AnswererRuntimeArn', { value: answerer.agentRuntimeArn });
     new CfnOutput(this, 'CognitoDomain', { value: domain.baseUrl() });
-    new CfnOutput(this, 'McpUrl', { value: mcp.resourceUrl });
-    new CfnOutput(this, 'McpClientId', { value: mcp.client.userPoolClientId });
-    new CfnOutput(this, 'McpIssuer', { value: mcp.issuerUrl });
-    new CfnOutput(this, 'McpScope', { value: mcp.scope });
+    if (mcp) {
+      new CfnOutput(this, 'McpUrl', { value: mcp.resourceUrl });
+      new CfnOutput(this, 'McpClientId', { value: mcp.client.userPoolClientId });
+      new CfnOutput(this, 'McpIssuer', { value: mcp.issuerUrl });
+      new CfnOutput(this, 'McpScope', { value: mcp.scope });
+    }
   }
 
   /**

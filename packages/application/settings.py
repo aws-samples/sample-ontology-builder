@@ -122,6 +122,9 @@ class Settings(BaseSettings):
     # Owned warehouse copies are granted automatically, without configuration.
     current_account_connections: dict[str, list[AthenaGlueConfig]] = {}
     current_account_scoped_reader_role_arn: str = ""
+    # The install's worker role, which a customer's role trusts beside the project's External
+    # ID (the stack sets it on the API); empty: not deployed, so none to name.
+    worker_role_arn: str = ""
     # A scoped member's queries held by the engine too (scope_policy); off: the firewall's
     # alone (to turn it off should the engine be found not to hold a scope).
     scope_engine: bool = True

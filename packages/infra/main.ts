@@ -100,7 +100,9 @@ new AppStack(app, names.appStack, {
   ontopTranslator: ontop?.translator,
   webAclArn: edge.webAclArn,
   webAssetPath,
-  localOrigins: ['http://localhost:4400'],
+  // The local dev server signs in through the production install's web client; an install
+  // with an ID (CloudShell's) admits its own URL alone.
+  localOrigins: names.id ? [] : ['http://localhost:4400'],
   mcpCallbackUrls: explicitList('KNORIA_MCP_CALLBACK_URLS'),
   mcpAllowedOrigins: explicitList('KNORIA_MCP_ALLOWED_ORIGINS'),
 });

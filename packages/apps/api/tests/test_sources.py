@@ -239,10 +239,21 @@ def test_the_external_id_is_the_projects_and_editors_see_it(app, client, project
     response = client.get(
         f"/projects/{project_id}/sources/athena-glue/trust", headers=as_user("alice")
     )
-    assert response.json() == {"external_id": f"knoria-{project_id}"}
+    assert response.json() == {"external_id": f"knoria-{project_id}", "worker_role_arn": None}
     app.state.projects.add_member(project_id, "bob", Role.VIEWER)
     viewer = client.get(f"/projects/{project_id}/sources/athena-glue/trust", headers=as_user("bob"))
     assert viewer.status_code == 403
+
+
+def test_the_trust_names_the_deployed_worker_role(app, client, project_id, as_user):
+    role = "arn:aws:iam::123456789012:role/Knoria-acme2-Worker"
+    app.state.connection_settings = app.state.connection_settings.model_copy(
+        update={"worker_role_arn": role}
+    )
+    response = client.get(
+        f"/projects/{project_id}/sources/athena-glue/trust", headers=as_user("alice")
+    )
+    assert response.json() == {"external_id": f"knoria-{project_id}", "worker_role_arn": role}
 
 
 def test_the_worker_reaches_the_customer_for_the_api(monkeypatch, connector):

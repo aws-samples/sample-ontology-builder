@@ -33,6 +33,7 @@ let data: Template;
 let graph: Template;
 let app: Template;
 let configuredApp: Template;
+let legacyWithoutCallback: string | undefined;
 let edge: Template;
 
 function lambdaNamed(name: string, template = app) {
@@ -81,10 +82,13 @@ beforeAll(() => {
     webAclArn: edgeStack.webAclArn,
   };
   const appStack = new AppStack(cdk, 'App', props);
-  // An install with an ID, as a CloudShell one is (KNORIA_INSTALL_ID).
+  // An install with an ID, as a CloudShell one is (KNORIA_INSTALL_ID): main.ts gives it no
+  // local origin, and deploy.sh no MCP callback by default.
   const configured = new AppStack(cdk, 'Configured', {
     ...props,
     names: installNames('apne2', env.region),
+    localOrigins: [],
+    mcpCallbackUrls: [],
     commit: 'evaluation-smoke-commit',
     specEngine: 'plan',
     splitQuestions: true,
@@ -93,6 +97,12 @@ beforeAll(() => {
     realtime: true,
     ontopTranslator: Lambda.fromFunctionName(graphStack, 'SmokeTranslator', 'smoke-translator'),
   });
+  // Refused while constructing, so it never reaches the synthesis below.
+  try {
+    new AppStack(new App(), 'NoCallback', { ...props, mcpCallbackUrls: [] });
+  } catch (error) {
+    legacyWithoutCallback = (error as Error).message;
+  }
   data = Template.fromStack(dataStack);
   graph = Template.fromStack(graphStack);
   app = Template.fromStack(appStack);
@@ -1660,6 +1670,42 @@ describe('app', () => {
       CallbackURLs: Match.arrayWith(['http://localhost:4400/']),
       AllowedOAuthFlows: ['code'],
     });
+  });
+
+  test("an install's web client returns to the app's URL alone", () => {
+    const clients = Object.values(configuredApp.findResources('AWS::Cognito::UserPoolClient'));
+    expect(clients).toHaveLength(1);
+    const [web] = clients;
+    expect(web.Properties.CallbackURLs).toHaveLength(1);
+    expect(web.Properties.LogoutURLs).toHaveLength(1);
+    expect(JSON.stringify(web.Properties)).not.toContain('localhost');
+  });
+
+  test('an install without an MCP callback has no remote MCP, its web chat stays', () => {
+    const functions = configuredApp.findResources('AWS::Lambda::Function');
+    expect(Object.keys(functions).some((id) => id.startsWith('McpFunction'))).toBe(false);
+    expect(Object.keys(functions).some((id) => id.startsWith('ChatQuestionWorker'))).toBe(true);
+    configuredApp.resourceCountIs('AWS::Cognito::UserPoolResourceServer', 0);
+    const outputs = Object.keys(configuredApp.findOutputs('*'));
+    expect(outputs.filter((key) => key.startsWith('Mcp'))).toEqual([]);
+    expect(outputs).toContain('AppUrl');
+    const routes = Object.values(configuredApp.findResources('AWS::ApiGatewayV2::Route'));
+    expect(routes.map((r) => r.Properties.RouteKey)).not.toContain('ANY /api/mcp');
+  });
+
+  test('the legacy install must name an MCP callback', () => {
+    expect(legacyWithoutCallback).toBe('MCP needs an explicit list of 1–20 OAuth callbacks');
+  });
+
+  test('the API names the worker role a customer role trusts, as the install names it', () => {
+    for (const [template, role] of [
+      [app, 'text2sql-api-role'],
+      [configuredApp, 'Knoria-apne2-Worker'],
+    ] as const) {
+      const [, api] = lambdaNamed('Api', template);
+      const arn = JSON.stringify(api.Properties.Environment.Variables.KNORIA_WORKER_ROLE_ARN);
+      expect(arn).toContain(`:role/${role}`);
+    }
   });
 });
 

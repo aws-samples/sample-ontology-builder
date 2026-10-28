@@ -540,6 +540,11 @@ export default {
     externalId: 'External ID',
     externalIdHint:
       '顧客ロールの信頼ポリシーの Condition に "sts:ExternalId" としてこの値を入れてください。このプロジェクトだけがそのロールに接続できます。',
+    workerRole: '信頼するロール',
+    workerRoleHint:
+      '顧客ロールの信頼ポリシーの Principal（"AWS"）にこの ARN を入れてください。Knoria はこのロールで接続します。',
+    copyRoleArn: 'ARN をコピー',
+    copyExternalId: 'ID をコピー',
     testing: '一覧を取得中',
     retest: '一覧を更新',
     test: '一覧を取得',
