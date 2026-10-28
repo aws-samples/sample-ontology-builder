@@ -49,12 +49,15 @@ function each(metricName: string, dimensions: string[], statistic: string, label
 export class Monitoring extends Construct {
   readonly topic: Topic;
   private readonly action: SnsAction;
+  /** Dashboards are one per name in the whole account, not per region. */
+  private readonly dashboardName: string;
 
-  constructor(scope: Construct, id: string, props: { email?: string }) {
+  constructor(scope: Construct, id: string, props: { email?: string; dashboardName: string }) {
     super(scope, id);
     this.topic = new Topic(this, 'Alarms', { displayName: 'Knoria alarms' });
     if (props.email) this.topic.addSubscription(new EmailSubscription(props.email));
     this.action = new SnsAction(this.topic);
+    this.dashboardName = props.dashboardName;
   }
 
   private alarm(
@@ -111,7 +114,7 @@ export class Monitoring extends Construct {
     this.alarm('ModelCostHour', usd, 20, 'The model cost $20 or more in an hour');
 
     new Dashboard(this, 'Dashboard', {
-      dashboardName: 'Knoria',
+      dashboardName: this.dashboardName,
       defaultInterval: Duration.days(7),
       widgets: [
         [

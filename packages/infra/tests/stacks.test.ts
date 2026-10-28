@@ -24,6 +24,7 @@ import { DataStack } from '../stacks/data-stack.js';
 import { BUTTON_TEXT, PRIMARY_BUTTON } from '../stacks/login-branding.js';
 import { EdgeStack, REQUESTS_PER_IP_PER_5_MIN } from '../stacks/edge-stack.js';
 import { GraphStack } from '../stacks/graph-stack.js';
+import { installNames } from '../stacks/install-names.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const env = { account: '123456789012', region: 'ap-northeast-2' };
@@ -80,8 +81,12 @@ beforeAll(() => {
     webAclArn: edgeStack.webAclArn,
   };
   const appStack = new AppStack(cdk, 'App', props);
+  // Named after its region, as a CloudShell install is (KNORIA_REGIONAL_NAMES=1).
+  const regional = installNames(env.region, true);
   const configured = new AppStack(cdk, 'Configured', {
     ...props,
+    dbAccessRoleName: regional.workerRole,
+    accountWideNameSuffix: regional.accountWideNameSuffix,
     commit: 'evaluation-smoke-commit',
     specEngine: 'plan',
     splitQuestions: true,
@@ -2197,5 +2202,59 @@ describe('the MCP contract is bundled only where it is served or consumed', () =
           handler: 'knoria_api.lambda_handler.handler',
         }),
     ).toThrow(/knoria-mcp-contract/);
+  });
+});
+
+describe('install names', () => {
+  test('the laptop release path keeps the names its deployment has', () => {
+    expect(installNames('ap-northeast-2', false)).toEqual({
+      edgeStack: 'Knoria-Edge',
+      workerRole: 'text2sql-api-role',
+    });
+  });
+
+  test('an install named after its region ends every account-wide name in it', () => {
+    expect(installNames('eu-west-1', true)).toEqual({
+      edgeStack: 'Knoria-Edge-eu-west-1',
+      workerRole: 'text2sql-api-role-eu-west-1',
+      accountWideNameSuffix: 'eu-west-1',
+    });
+    expect(() => installNames('${Token[AWS.Region]}', true)).toThrow('not a region name');
+  });
+
+  // CloudFront and CloudWatch hold these once a name per account, not per region: a second
+  // install in another region would collide with the first one's.
+  test('unnamed, the account-wide names are the ones the deployed app has', () => {
+    const [dashboard] = Object.values(app.findResources('AWS::CloudWatch::Dashboard'));
+    expect(dashboard.Properties.DashboardName).toBe('Knoria');
+    const [headers] = Object.values(app.findResources('AWS::CloudFront::ResponseHeadersPolicy'));
+    expect(headers.Properties.ResponseHeadersPolicyConfig.Name).toMatch(
+      /^AppSecurityHeaders[0-9A-F]{8}$/,
+    );
+    const [oac] = Object.values(app.findResources('AWS::CloudFront::OriginAccessControl'));
+    expect(oac.Properties.OriginAccessControlConfig.Name).toMatch(/^AppDistributionOrigin1S3/);
+    expect(JSON.stringify(app.toJSON())).not.toContain('text2sql-api-role-');
+  });
+
+  test('named after the region, the account-wide names and the worker role end in it', () => {
+    const [dashboard] = Object.values(configuredApp.findResources('AWS::CloudWatch::Dashboard'));
+    expect(dashboard.Properties.DashboardName).toBe('Knoria-ap-northeast-2');
+    configuredApp.hasResourceProperties('AWS::CloudFront::ResponseHeadersPolicy', {
+      ResponseHeadersPolicyConfig: Match.objectLike({
+        Name: 'Knoria-App-SecurityHeaders-ap-northeast-2',
+      }),
+    });
+    configuredApp.hasResourceProperties('AWS::CloudFront::OriginAccessControl', {
+      OriginAccessControlConfig: Match.objectLike({ Name: 'Knoria-App-Site-ap-northeast-2' }),
+    });
+    // Every policy the worker holds is on the region's role; none on the unsuffixed one.
+    const workerPolicies = Object.values(configuredApp.findResources('AWS::IAM::Policy')).filter(
+      (p) => JSON.stringify(p.Properties.Roles ?? []).includes('text2sql-api-role'),
+    );
+    expect(workerPolicies.length).toBeGreaterThan(5);
+    for (const policy of workerPolicies) {
+      expect(policy.Properties.Roles).toContain('text2sql-api-role-ap-northeast-2');
+      expect(policy.Properties.Roles).not.toContain('text2sql-api-role');
+    }
   });
 });

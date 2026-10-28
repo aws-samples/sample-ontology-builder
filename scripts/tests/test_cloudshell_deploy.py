@@ -9,6 +9,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -46,8 +47,13 @@ def _codebuild_policy(template: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _stack_ids() -> set[str]:
+    """main.ts's stacks; the edge stack's id is install-names.ts' (unsuffixed here)."""
     main = (ROOT / "packages/infra/main.ts").read_text()
-    return set(re.findall(r"new \w+Stack\(app, '(Knoria-[A-Za-z]+)'", main))
+    stacks = set(re.findall(r"new \w+Stack\(app, '(Knoria-[A-Za-z]+)'", main))
+    assert "new EdgeStack(app, names.edgeStack," in main
+    names = (ROOT / "packages/infra/stacks/install-names.ts").read_text()
+    [edge] = re.findall(r"edgeStack: '(Knoria-[A-Za-z]+)'", names)
+    return stacks | {edge}
 
 
 def test_both_codebuild_roles_hold_the_documented_policy_and_nothing_else():
@@ -73,7 +79,9 @@ def test_every_stack_main_ts_makes_is_deployed_and_torn_down():
     assert "deploy --all" in deploy  # every stack the app makes, in dependency order
     destroy = (ROOT / "scripts/cloudshell/build-destroy.sh").read_text()
     deleted = set(re.findall(r"delete_stack (Knoria-[A-Za-z]+) ", destroy))
-    assert deleted == stacks
+    # The edge stack by the name step 0 found for the region.
+    assert 'delete_stack "$EDGE_STACK" "$EDGE_REGION"' in destroy
+    assert deleted | {"Knoria-Edge"} == stacks
 
 
 def test_destroy_names_only_knoria_resources():
@@ -294,3 +302,201 @@ def test_the_deploy_guide_lists_the_menus_regions():
     assert _REGION_NAME.findall(listed.split("(2026-10-28에 읽음):")[1].split("preflight")[0]) == (
         _region_list()
     )
+
+
+# --------------------------------------------------------------------------
+# One install per region: what the account holds once is named after the region
+# (packages/infra/stacks/install-names.ts), and destroy deletes only its region's
+# --------------------------------------------------------------------------
+
+FAKE_AWS = Path(__file__).with_name("fake_aws.py")
+BUILD_DESTROY = ROOT / "scripts/cloudshell/build-destroy.sh"
+
+
+def test_the_scripts_name_the_install_as_install_names_ts_does():
+    names = (ROOT / "packages/infra/stacks/install-names.ts").read_text()
+    assert "edgeStack: 'Knoria-Edge', workerRole: 'text2sql-api-role'" in names
+    assert "edgeStack: `Knoria-Edge-${region}`" in names
+    assert "workerRole: `text2sql-api-role-${region}`" in names
+    region_sh = REGION_SH.read_text()
+    assert 'EDGE_STACK="Knoria-Edge-$REGION" WORKER_ROLE="text2sql-api-role-$REGION"' in region_sh
+    assert "LEGACY_EDGE_STACK=Knoria-Edge\nLEGACY_WORKER_ROLE=text2sql-api-role\n" in region_sh
+    build = (ROOT / "scripts/cloudshell/build-deploy.sh").read_text()
+    assert (
+        'EDGE_STACK="Knoria-Edge-$AWS_REGION" WORKER_ROLE="text2sql-api-role-$AWS_REGION"' in build
+    )
+    assert 'if [[ "${KNORIA_REGIONAL_NAMES:-}" == 1 ]]; then' in build
+    destroy = BUILD_DESTROY.read_text()
+    assert 'REGIONAL_EDGE_STACK="Knoria-Edge-$REGION"' in destroy
+    assert 'REGIONAL_WORKER_ROLE="text2sql-api-role-$REGION"' in destroy
+    main = (ROOT / "packages/infra/main.ts").read_text()
+    assert "installNames(region, flag('KNORIA_REGIONAL_NAMES'))" in main
+    deploy = (ROOT / "deploy.sh").read_text()
+    assert '[[ -n "$REGIONAL_NAMES" ]] && set_value KNORIA_REGIONAL_NAMES 1' in deploy
+
+
+def test_every_codebuild_role_may_manage_the_regions_worker_role():
+    documented = json.loads((IAM / "codebuild-policy.json").read_text())["Statement"]
+    [roles] = [s for s in documented if s["Sid"] == "KnoriaAndBootstrapRoles"]
+    for name in ("text2sql-api-role", "text2sql-api-role-ap-northeast-2"):
+        assert any(fnmatch.fnmatchcase(f"arn:aws:iam::1:role/{name}", r) for r in roles["Resource"])
+
+
+def _edge(serves: str | None) -> dict[str, Any]:
+    """An edge stack's template: CDK's export writer names the app's region."""
+    if serves is None:
+        return {"Resources": {"WebAcl": {"Type": "AWS::WAFv2::WebACL"}}}
+    writer = {
+        "Type": "Custom::CrossRegionExportWriter",
+        "Properties": {"WriterProps": {"region": serves}},
+    }
+    return {"Resources": {"WebAcl": {"Type": "AWS::WAFv2::WebACL"}, "Writer": writer}}
+
+
+def _fake_aws(tmp_path: Path, state: dict[str, Any]) -> dict[str, str]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(parents=True)
+    shim = bin_dir / "aws"
+    shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE_AWS}" "$@"\n')
+    shim.chmod(0o755)
+    (tmp_path / "state.json").write_text(json.dumps(state))
+    (tmp_path / "calls.log").write_text("")
+    return {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "FAKE_AWS_STATE": str(tmp_path / "state.json"),
+        "FAKE_AWS_LOG": str(tmp_path / "calls.log"),
+    }
+
+
+def _names(tmp_path: Path, region: str, state: dict[str, Any]) -> subprocess.CompletedProcess[str]:
+    env = _fake_aws(tmp_path, state)
+    script = (
+        f'set -e; source "{REGION_SH}"; REGION={region}; install_names; '
+        'echo "$EDGE_STACK|$WORKER_ROLE|$REGIONAL_NAMES"'
+    )
+    return subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, env=env, check=False
+    )
+
+
+def test_a_new_install_is_named_after_its_region_and_an_older_one_keeps_its_names(
+    tmp_path: Path,
+):
+    prod = {"stacks": {"ap-northeast-2/Knoria-App": {}, "us-east-1/Knoria-Edge": {}}}
+    # A region with no Knoria, even beside an unsuffixed install elsewhere: named after it.
+    assert _names(tmp_path / "a", "eu-west-1", prod).stdout.strip() == (
+        "Knoria-Edge-eu-west-1|text2sql-api-role-eu-west-1|1"
+    )
+    # The install deployed before region names (the laptop path's): its names are kept.
+    assert _names(tmp_path / "b", "ap-northeast-2", prod).stdout.strip() == (
+        "Knoria-Edge|text2sql-api-role|"
+    )
+    regional = {"stacks": {"us-east-1/Knoria-App": {}, "us-east-1/Knoria-Edge-us-east-1": {}}}
+    assert _names(tmp_path / "c", "us-east-1", regional).stdout.strip() == (
+        "Knoria-Edge-us-east-1|text2sql-api-role-us-east-1|1"
+    )
+    # A read that fails is not taken for "no install": the names would change under it.
+    unreadable = {**prod, "unreadable": ["ap-northeast-2/Knoria-App"]}
+    failed = _names(tmp_path / "d", "ap-northeast-2", unreadable)
+    assert failed.returncode != 0 and "could not read stack Knoria-App" in failed.stderr
+
+
+def _destroy(tmp_path: Path, region: str, state: dict[str, Any]) -> tuple[list[str], str]:
+    env = _fake_aws(tmp_path, state)
+    done = subprocess.run(
+        ["bash", str(BUILD_DESTROY)],
+        capture_output=True,
+        text=True,
+        env={
+            **env,
+            "AWS_REGION": region,
+            "KNORIA_KEEP_DATA": "1",
+            "CODEBUILD_BUILD_ID": "knoria-codebuild-destroy:1",
+        },
+        check=False,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    return (tmp_path / "calls.log").read_text().splitlines(), done.stdout
+
+
+REGIONS = ["ap-northeast-2", "eu-west-1", "us-east-1"]
+LEGACY_EDGE_LOG = "/aws/lambda/Knoria-Edge-CustomCrossRegionExportWr-AAAA"
+REGIONAL_EDGE_LOG = "/aws/lambda/Knoria-Edge-eu-west-1-CustomCrossRegionExpo-BBBB"
+
+
+def _account(*, legacy_tag: str | None) -> dict[str, Any]:
+    """An unsuffixed install in ap-northeast-2 and region-named ones in eu-west-1 and us-east-1."""
+    legacy_tags = {"knoria:created-by": legacy_tag} if legacy_tag else {}
+    return {
+        "regions": REGIONS,
+        "stacks": {
+            "ap-northeast-2/Knoria-App": {},
+            "us-east-1/Knoria-Edge": {"template": _edge("ap-northeast-2")},
+            "eu-west-1/Knoria-App": {},
+            "us-east-1/Knoria-Edge-eu-west-1": {"template": _edge("eu-west-1")},
+            "us-east-1/Knoria-App": {},
+            "us-east-1/Knoria-Edge-us-east-1": {"template": _edge(None)},
+        },
+        "roles": {
+            "text2sql-api-role": {"tags": legacy_tags},
+            "text2sql-api-role-eu-west-1": {"tags": {"knoria:created-by": "cloudshell-deploy"}},
+            "text2sql-api-role-us-east-1": {"tags": {"knoria:created-by": "cloudshell-deploy"}},
+        },
+        "log_groups": {
+            "us-east-1": [
+                LEGACY_EDGE_LOG,
+                REGIONAL_EDGE_LOG,
+                "/aws/lambda/Knoria-App-ApiFunction-CCCC",
+            ],
+            "eu-west-1": ["/aws/lambda/Knoria-App-ApiFunction-DDDD"],
+            "ap-northeast-2": ["/aws/lambda/Knoria-App-ApiFunction-EEEE"],
+        },
+    }
+
+
+def test_destroy_deletes_the_regions_edge_stack_and_role_and_nothing_of_another_install(
+    tmp_path: Path,
+):
+    calls, _ = _destroy(tmp_path, "eu-west-1", _account(legacy_tag="cloudshell-deploy"))
+    assert calls == [
+        "cloudformation delete-stack Knoria-App eu-west-1",
+        "cloudformation delete-stack Knoria-Edge-eu-west-1 us-east-1",
+        "logs delete-log-group /aws/lambda/Knoria-App-ApiFunction-DDDD eu-west-1",
+        f"logs delete-log-group {REGIONAL_EDGE_LOG} us-east-1",
+        "iam delete-role text2sql-api-role-eu-west-1 global",
+    ]
+
+
+def test_destroy_in_us_east_1_leaves_the_other_installs_edge_stacks_and_logs(tmp_path: Path):
+    calls, _ = _destroy(tmp_path, "us-east-1", _account(legacy_tag=None))
+    assert calls == [
+        "cloudformation delete-stack Knoria-App us-east-1",
+        "cloudformation delete-stack Knoria-Edge-us-east-1 us-east-1",
+        "logs delete-log-group /aws/lambda/Knoria-App-ApiFunction-CCCC us-east-1",
+        "iam delete-role text2sql-api-role-us-east-1 global",
+    ]
+
+
+def test_destroy_of_the_unsuffixed_install_takes_its_edge_and_its_role_only_when_unshared(
+    tmp_path: Path,
+):
+    calls, _ = _destroy(tmp_path / "a", "ap-northeast-2", _account(legacy_tag="cloudshell-deploy"))
+    assert calls == [
+        "cloudformation delete-stack Knoria-App ap-northeast-2",
+        "cloudformation delete-stack Knoria-Edge us-east-1",
+        "logs delete-log-group /aws/lambda/Knoria-App-ApiFunction-EEEE ap-northeast-2",
+        f"logs delete-log-group {LEGACY_EDGE_LOG} us-east-1",
+        "iam delete-role text2sql-api-role global",
+    ]
+    # The laptop path's role (no tag) is never deleted: customer roles trust it.
+    calls, out = _destroy(tmp_path / "b", "ap-northeast-2", _account(legacy_tag=None))
+    assert "iam delete-role text2sql-api-role global" not in calls
+    assert "not created by deploy.sh" in out
+
+
+def test_destroy_where_no_install_is_leaves_the_unsuffixed_ones_names(tmp_path: Path):
+    state = _account(legacy_tag="cloudshell-deploy")
+    calls, out = _destroy(tmp_path, "us-west-2", state)
+    assert calls == []
+    assert "Knoria-Edge (us-east-1) serves ap-northeast-2: kept" in out
+    assert "kept: the Knoria-App in ap-northeast-2 uses it" in out

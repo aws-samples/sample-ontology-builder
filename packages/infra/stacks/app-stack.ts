@@ -16,6 +16,7 @@ import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations
 import {
   AllowedMethods,
   CachePolicy,
+  CfnOriginAccessControl,
   Distribution,
   Function as CloudFrontFunction,
   FunctionCode,
@@ -186,6 +187,13 @@ export interface AppStackProps extends StackProps {
   ontopTranslator?: IFunction;
   /** The web ACL (in us-east-1) in front of the distribution. */
   webAclArn: string;
+  /**
+   * Set for an install named after its region (main.ts, KNORIA_REGIONAL_NAMES): the names
+   * one account holds once, whatever the region (CloudFront's response headers policy and
+   * origin access control, the CloudWatch dashboard), end in it, so a second install in
+   * another region does not take the first one's. Unset, every name is as it always was.
+   */
+  accountWideNameSuffix?: string;
 
   /** Built web app (packages/apps/web/dist). */
   webAssetPath: string;
@@ -1775,13 +1783,19 @@ export class AppStack extends Stack {
     defaultStage.defaultRouteSettings = { throttlingRateLimit: 50, throttlingBurstLimit: 50 };
 
     // The same headers on the app, the API, the steward and the answerer.
-    const responseHeadersPolicy = webSecurityHeaders(this, 'SecurityHeaders', {
-      region: this.region,
-      cognitoDomain: domain.baseUrl(),
-      csvUploadBucket: props.datalake.bucketName,
-      documentBucket: props.documents.bucketName,
-      realtimeUrl: realtime.url,
-    });
+    const suffix = props.accountWideNameSuffix;
+    const responseHeadersPolicy = webSecurityHeaders(
+      this,
+      'SecurityHeaders',
+      {
+        region: this.region,
+        cognitoDomain: domain.baseUrl(),
+        csvUploadBucket: props.datalake.bucketName,
+        documentBucket: props.documents.bucketName,
+        realtimeUrl: realtime.url,
+      },
+      suffix && `Knoria-App-SecurityHeaders-${suffix}`,
+    );
     const apiOrigin = new HttpOrigin(`${httpApi.apiId}.execute-api.${this.region}.amazonaws.com`, {
       customHeaders: { 'x-knoria-origin': originValue },
     });
@@ -1850,6 +1864,15 @@ export class AppStack extends Stack {
         },
       },
     });
+    if (suffix) {
+      // The origin access control S3BucketOrigin makes is named by its construct path,
+      // the same in every region.
+      for (const child of distribution.node.findAll()) {
+        if (child instanceof CfnOriginAccessControl) {
+          child.addPropertyOverride('OriginAccessControlConfig.Name', `Knoria-App-Site-${suffix}`);
+        }
+      }
+    }
     const appUrl = `https://${distribution.distributionDomainName}`;
 
     // The client comes after the distribution so its domain can be a callback URL.
@@ -2377,7 +2400,10 @@ export class AppStack extends Stack {
       mcp.function,
     );
 
-    const monitoring = new Monitoring(this, 'Monitoring', { email: props.alarmEmail });
+    const monitoring = new Monitoring(this, 'Monitoring', {
+      email: props.alarmEmail,
+      dashboardName: suffix ? `Knoria-${suffix}` : 'Knoria',
+    });
     monitoring.watchFunction('Api', apiFunction);
     monitoring.watchFunction('RealtimeRouter', realtime.router);
     monitoring.watchFunction('RealtimeFanout', realtime.fanout);

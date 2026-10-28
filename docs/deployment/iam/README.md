@@ -17,11 +17,13 @@
   만든다. 둘 다 `codebuild-policy.json`과 문장 하나하나가 같다
   (`scripts/tests/test_cloudshell_deploy.py`가 세 곳이 같은지 검사한다). 바꿀 때는 세 곳을
   함께 바꾼다.
-  - 하는 일: CDK bootstrap(없을 때만), worker 역할 `text2sql-api-role` 생성(없을 때만),
+  - 하는 일: CDK bootstrap(없을 때만), worker 역할 `text2sql-api-role-<리전>` 생성(없을 때만,
+    리전 이름이 붙기 전에 배포한 설치는 `text2sql-api-role`),
     model smoke(Bedrock 호출), `cdk deploy --all`, 그리고 destroy에서 스택 삭제와 스택이
     남기는 리소스 삭제.
   - AWS 관리형 `PowerUserAccess` 대신 Knoria 스택에 실제로 있는 서비스만 연다. IAM은
-    `cdk-hnb659fds-*`, `Knoria-*`, `text2sql-api-role` 역할과 서비스 연결 역할로만 좁혔다.
+    `cdk-hnb659fds-*`, `Knoria-*`, `text2sql-api-role`, `text2sql-api-role-*` 역할과 서비스
+    연결 역할로만 좁혔다.
 - **CDK bootstrap 역할**: `cdk deploy`는 bootstrap의 deploy 역할을 가정하고, 리소스는
   CloudFormation 실행 역할(`cdk-hnb659fds-cfn-exec-role-*`)이 만든다. 기본 bootstrap에서
   이 역할은 `AdministratorAccess`다.
@@ -78,5 +80,5 @@ done
 ## 리전
 
 - 앱: 고른 리전 하나(`deploy.sh`가 묻거나 `--region`; [DEPLOY-CLOUDSHELL.md](../../DEPLOY-CLOUDSHELL.md)의 "리전 고르기").
-- **us-east-1**: CloudFront용 WAF(`Knoria-Edge`)와 문서 임베딩 모델(Nova).
+- **us-east-1**: CloudFront용 WAF(`Knoria-Edge-<리전>`, 리전 이름 전의 설치는 `Knoria-Edge`)와 문서 임베딩 모델(Nova).
 - bootstrap은 두 리전 모두 필요하다. 빌드가 없을 때 만든다.
