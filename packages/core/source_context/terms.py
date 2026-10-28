@@ -28,7 +28,7 @@ _SAME = [
 
 
 # A group or service value naming several: "A, B", "A; B".
-_LIST = re.compile(r"[,;\uff0c\u3001]")
+LISTED = re.compile(r"[,;\uff0c\u3001]")
 
 # A name said with the kind of thing it names ("X 서비스", "X service"): X is the name.
 _KINDS = re.compile(r"^(?P<name>.+?)\s+(?:서비스|그룹|service|group)$", re.IGNORECASE)
@@ -148,7 +148,7 @@ def group_terms(materials: list[Material], known: set[str]) -> list[TermChoice]:
     for collection in collections:
         for kind, listed in (("그룹", collection.group), ("서비스", collection.service)):
             # A collection listed under several ("A, B"): a term for each of them.
-            for value in _LIST.split(listed):
+            for value in LISTED.split(listed):
                 key = normalized(value)
                 if not key or key in known:
                     continue

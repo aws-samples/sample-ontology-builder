@@ -13,8 +13,10 @@ from core.knowledge.model import (
 )
 from core.source_context.bind import normalized
 from core.source_context.code_table import merged, split
+from core.source_context.match import names_scope
 from core.source_context.model import BoundContext, Claim, Revision, TermChoice
-from core.source_context.terms import OTHER_DEFINITION
+from core.source_context.model import Collection as ContextCollection
+from core.source_context.terms import LISTED, OTHER_DEFINITION
 from core.sources.catalog import Catalog, SourceValueLabel
 from core.sources.comment_codes import comment_labels, with_comment_labels
 
@@ -417,6 +419,37 @@ def apply_context(snapshot: KnowledgeSnapshot, revision: Revision) -> KnowledgeS
     )
 
 
+def bound_twins(
+    collections: list[ContextCollection], bound: Collection[str]
+) -> dict[str, list[str]]:
+    """The bound collections an unbound one is the same as: one material names a
+    collection by its group alone (`devices` of group `Billing`), another the same name
+    by the service within it (`devices` of service `billing-api`, bound to a table). The
+    unbound one's every scope (its group, each service it lists) names the other's
+    service or group as whole words (match.names_scope); the twins found are of one
+    group and service, or none is taken: a name two services use is not guessed to be
+    either's. One that gives no scope is no one's twin."""
+    by_name: dict[str, list[ContextCollection]] = defaultdict(list)
+    for c in collections:
+        if c.id in bound:
+            by_name[normalized(c.name)].append(c)
+    found: dict[str, list[str]] = {}
+    for own in collections:
+        if own.id in bound:
+            continue
+        scopes = [p.strip() for v in (own.group, own.service) for p in LISTED.split(v) if p.strip()]
+        if not scopes:
+            continue
+        alike = [
+            c
+            for c in by_name.get(normalized(own.name), [])
+            if all(names_scope(scope, c) for scope in scopes)
+        ]
+        if len({(normalized(c.group), normalized(c.service)) for c in alike}) == 1:
+            found[own.id] = [c.id for c in alike]
+    return found
+
+
 def runtime_view(
     snapshot: KnowledgeSnapshot, revisions: list[Revision], *, whole: bool
 ) -> dict[str, object]:
@@ -438,6 +471,8 @@ def runtime_view(
         for dataset in context.datasets:
             if dataset.collection_id and dataset.root_table in visible:
                 by_collection[dataset.collection_id].append(dataset.root_table)
+        # A term naming a group's collections reads the bound ones of its services.
+        twins = bound_twins(context.collections, set(by_collection))
         for collection in context.collections:
             found = by_collection.get(collection.id, [])
             if found or whole:
@@ -467,7 +502,8 @@ def runtime_view(
                 continue
             if current.source == context_source(revision) and actual != expected:
                 continue
-            available = [name for c in choice.collections for name in by_collection.get(c, [])]
+            members = list(dict.fromkeys(m for c in choice.collections for m in twins.get(c, [c])))
+            available = [name for c in members for name in by_collection.get(c, [])]
             if choice.collections and not available and not whole:
                 continue
             terms.append(
@@ -478,7 +514,7 @@ def runtime_view(
                     "tables": available,
                     "collections": [
                         {"id": c, "name": by_id[c].name, "service": by_id[c].service}
-                        for c in choice.collections
+                        for c in members
                         if c in by_id and (whole or c in by_collection)
                     ],
                     "available": bool(available) if choice.collections else True,
