@@ -372,6 +372,8 @@ export default {
     retried_compile: '첫 해석을 쿼리로 만들 수 없어 다시 해석했습니다.',
     retried_run: '첫 쿼리가 실행되지 않아 다시 해석했습니다.',
     retried_picked_none: '첫 해석이 고른 기준 시점에 행이 없어 다시 해석했습니다.',
+    retried_unlinked:
+      '첫 해석의 수치와 나누는 기준이 데이터에서 이어지지 않는 테이블에 있어 다시 해석했습니다.',
     retried_empty: '첫 결과의 수치가 모두 비어 다시 해석했습니다.',
     retried_doubted: '첫 결과가 질문과 다른 계산으로 보여 다시 해석했습니다.',
     retried_constant_figure:

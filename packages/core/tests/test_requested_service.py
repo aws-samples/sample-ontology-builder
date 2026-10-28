@@ -682,3 +682,42 @@ def test_a_linked_catalog_stays_linked_narrowed_to_the_service():
     assert relinked.question == chosen.question and relinked.tokens == {}
     # Not linked before: not linked after.
     assert candidate_catalog(snapshot, "Alpha service 정책 성공률은?")._linked is None
+
+
+@pytest.mark.parametrize(
+    ("words", "named"),
+    [
+        ("AB 단말 수 상위 5개 모델", {"AB"}),
+        ("ab 단말 최근 30일 미접속", {"AB"}),
+        ("Top models of AB devices", {"AB"}),
+        ("AXB 단말 수", {"AXB"}),
+        ("ABC 단말 수", {"ABC"}),
+        ("A-B 단말", set()),
+        ("ABACUS 단말", set()),
+        ("단말 수 상위 5개 모델", set()),
+    ],
+)
+def test_a_two_letter_service_inside_another_s_name_scopes_to_itself(words, named):
+    """2026-10-28 eval: a two-letter service beside services whose names hold its letters
+    ("AXB": around them; "ABC": before them). Each names itself as a whole word only,
+    never the other."""
+    from core.query.service_choice import named_scopes
+
+    def service(name):
+        return TermKnowledge(
+            term=name, meaning=f"{name} service", refers=[TermRef(table=f"d.{name.lower()}")],
+            source="source-context:s:1", added_by="source",
+            added_at=datetime(2026, 1, 1, tzinfo=UTC),
+        )  # fmt: skip
+
+    names = ("AB", "AXB", "ABC")
+    snapshot = KnowledgeSnapshot(
+        project_id="p", version=1, created_at=datetime(2026, 1, 1, tzinfo=UTC),
+        analysis_runs=[], joins=[], code_domains=[], concepts=[], metrics=[],
+        tables=[table(n.lower()) for n in names], terms=[service(n) for n in names],
+    )  # fmt: skip
+    assert set(named_scopes(snapshot, words)) == named
+    scope = requested_service(snapshot, words)
+    assert (set(scope.names) if scope else set()) == named
+    if scope:
+        assert scope.tables == {f"d.{n.lower()}" for n in named}

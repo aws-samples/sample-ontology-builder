@@ -837,6 +837,13 @@ def _spec_path(
             if made.ready is None and not made.ended and spec.defaulted and not unmet:
                 plain = _compiled(snapshot, undefaulted, question, today, sense_read=reading.read)
                 refused_by_default = plain.ready is not None
+        if unmet and not attempt and _breakdown_apart(snapshot, spec):
+            # Its figure read on another table than its breakdown, the data linking them
+            # none: the writer's pick of the figure's table, not the data's answer (a
+            # namesake figure of another service's devices, broken down by the registry's
+            # model: 2026-10-28). Read once more, told so.
+            failed, why = (spec, _UNLINKED), "unlinked"
+            continue
         if unmet:
             # The data does not link what the spec counts, as measured (DATA_UNMET): no
             # reading again and no later path's SQL links it; said so, not tried again.
@@ -2094,6 +2101,23 @@ _EMPTY = (
 )
 
 
+_UNLINKED = (
+    "수치를 읽는 테이블과 나누는 기준(dimensions)의 테이블이 다르고, 데이터에서 이 범위의 두 "
+    "테이블 행이 하나도 이어지지 않는다고 측정됐습니다. 같은 뜻의 수치가 나누는 기준의 "
+    "테이블에 있으면 그것을 쓰고, 아니면 수치의 테이블에 있는 컬럼으로 나눠 다시 답하세요."
+)
+
+
+def _breakdown_apart(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> bool:
+    """Whether the spec breaks its figures down only by columns of tables none of its
+    figures is read on (a figure of one table, a breakdown of another)."""
+    if not spec.dimensions or not spec.measures:
+        return False
+    metrics = {m.id: m.table for m in snapshot.metrics}
+    figures = {metrics.get(m.metric or "", m.table or "") for m in spec.measures} - {""}
+    return bool(figures) and not figures & {d.table for d in spec.dimensions}
+
+
 # What the spec's refusal says when its reason has nothing for a reader (shown_reason).
 REFUSED_BY_SPEC = {
     "not_answerable": "지금의 지식과 데이터로는 이 질문에 답할 수 없다고 판단했습니다.",
@@ -2919,7 +2943,7 @@ def _cascade(
                 on_path(path.engine)
             got, refused, elapsed[path.engine] = begun.read(i)
             # Its SQL reads one row beyond those shown (row_cap): cut only when there were more.
-            cut = [note("answer.truncated", limit=ROWS_SHOWN)] if len(got.rows) > ROWS_SHOWN else []
+            cut = [note("answer.truncated", limit=ROWS_SHOWN)] if _cut(got) else []
             got = got.model_copy(update={"rows": got.rows[:ROWS_SHOWN]}) if cut else got
             tokens = {k: tokens.get(k, 0) + got.tokens.get(k, 0) for k in {*tokens, *got.tokens}}
             # Check before any route can keep this answer (including a period or
@@ -3085,14 +3109,25 @@ def _cascade(
 PERIOD_COLUMN = "period.column_differs"
 
 
+def _cut(got: PathAnswer) -> bool:
+    """Whether a later path's rows are cut at those shown: more than shown came back (the
+    runner reads one beyond), or as many as shown under a limit of its own of just that
+    many, the screen's cap the writer copied, not a top n the question asked (2026-10-28:
+    LIMIT 1000 came back 1,000 rows, said "at least 1,000", never counted)."""
+    shown = len(got.rows)
+    return shown > ROWS_SHOWN or (shown == ROWS_SHOWN and limit_of(got.sql) == ROWS_SHOWN)
+
+
 def _later_counter(
     run_sql: Callable[..., QueryResult], got: PathAnswer
 ) -> Callable[[], int | None] | None:
     """How a later path's rows cut at those shown are counted: its SQL as it wrote it
     (the runner capped it), counted (row_cap.counting) where a table it read lives,
-    through the same firewall. None: no table read known, or no count of it to write."""
+    through the same firewall; a limit of its own at the rows shown (_cut) taken off too.
+    None: no table read known, or no count of it to write."""
     tables = sorted(_tables_of(got.read)) if got.read is not None else []
-    sql = counting(got.sql, ROWS_SHOWN + 1) if tables else None
+    cap = ROWS_SHOWN if limit_of(got.sql) == ROWS_SHOWN else ROWS_SHOWN + 1
+    sql = counting(got.sql, cap) if tables else None
     return partial(_row_total, run_sql, tables[0], sql) if sql is not None else None
 
 

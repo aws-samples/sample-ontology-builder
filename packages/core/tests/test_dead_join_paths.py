@@ -209,3 +209,47 @@ def test_an_empty_later_answer_along_a_sound_join_still_goes_on():
     given, _, _ = _asked(knows, [LaterPath("ontop", ontop), LaterPath("direct", direct)], unsaid)
     assert (given.status, given.engine) == ("answered", "direct")
     assert (ontop.asked, direct.asked) == (1, 1)
+
+
+def test_a_figure_broken_down_by_another_table_along_an_unmet_chain_is_read_once_more():
+    """2026-10-28: a namesake figure of one table broken down by another table's column,
+    the data linking none of them in the asker's scope, was refused as the data's; the
+    writer's pick of the figure's table, read once more, told so. Its own table's
+    breakdown answers; a second miss is refused as before."""
+    from core.query.spec import Dimension
+
+    service = Dimension(table=DEVICES, column="service", label="서비스")
+    by_service = SVC_X_TICKETS.model_copy(update={"filters": [], "dimensions": [service]})
+    on_devices = QuerySpec(
+        answerable=True,
+        measures=[Measure(table=DEVICES, aggregation="count", label="n")],
+        dimensions=[service],
+    )
+
+    class Readings(FakeModel):
+        def __init__(self, *specs):
+            super().__init__({})
+            self.specs = [
+                s.model_dump(mode="json", exclude={"defaulted", "combined"}) for s in specs
+            ]
+
+        def converse(self, **request):
+            self.spec = self.specs[min(len(self.calls), len(self.specs) - 1)]
+            return super().converse(**request)
+
+    def asked(model):
+        return answer(
+            "서비스별 수", known(scope=ORPHANED), client=model, model_id="m",
+            run_sql=lambda *_: QueryResult(["service", "n"], [["svc-x", "2"]], 0),
+            today=date(2026, 9, 27), later=[],
+        )  # fmt: skip
+
+    model = Readings(by_service, on_devices)
+    given = asked(model)
+    assert len(model.calls) == 2 and given.status == "answered", given.message
+    assert "answer.retried_unlinked" in [n.code for n in given.notes]
+    told = str(model.calls[1]["messages"])
+    assert "나누는 기준" in told
+    again = Readings(by_service)
+    refused = asked(again)
+    assert len(again.calls) == 2 and refused.refusal.code == "data.join_unmet_scope"
