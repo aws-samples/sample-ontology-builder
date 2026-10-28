@@ -123,8 +123,30 @@ def outside_word(options: list[str]) -> str:
     """The asked word of a question back this module wrote, read from its options'
     meanings (the default's reading first, as `asked_back` lists them); "" when the
     question back is not one of this module's."""
+    return outside_asked(options)[0]
+
+
+def outside_asked(options: list[str]) -> tuple[str, list[str]]:
+    """The asked word and the default's values of a question back this module wrote
+    (`outside_word`); ("", []) when it is not one."""
     found = _OURS_MEANING.match(options[0].strip()) if len(options) == 2 else None
-    return found.group("word") if found else ""
+    if not found:
+        return "", []
+    return found.group("word"), [v.strip() for v in found.group("values").split(",")]
+
+
+def read_values(sql: str) -> set[str]:
+    """The text values SQL compares a column with (=, IN, LIKE without its %)."""
+    try:
+        tree = sqlglot.parse_one(sql, dialect="trino")
+    except sqlglot.errors.ParseError:
+        return set()
+    return {
+        literal.this.strip("%")
+        for predicate in tree.find_all(exp.EQ, exp.In, exp.Like, exp.ILike)
+        for literal in predicate.find_all(exp.Literal)
+        if literal.is_string and len(literal.this.strip("%")) >= _SHORTEST
+    }
 
 
 def picks(snapshot: KnowledgeSnapshot, question: str) -> dict[str, Reading]:
@@ -196,46 +218,68 @@ def said_value(value: str, question: str) -> str:
     return question[at : at + len(bare)] if at >= 0 else ""
 
 
-def _identifiers(snapshot: KnowledgeSnapshot, tables: set[str]) -> set[tuple[str, str]]:
-    """The identifier columns of `tables` that no default filter holds."""
+def _id_shaped(value: str) -> bool:
+    """Whether a value written alone names one thing whatever its column's role: one
+    word of six characters or more holding a digit beside letters or separators
+    ("license-name-0002", "SN-0042"), never a word, a number or a short code."""
+    return (
+        len(value) >= 6
+        and not any(ch.isspace() for ch in value)
+        and any(ch.isdigit() for ch in value)
+        and not value.replace(".", "").replace(",", "").isdigit()
+    )
+
+
+def _lookup_columns(snapshot: KnowledgeSnapshot, tables: set[str]) -> dict[tuple[str, str], bool]:
+    """The columns of `tables` no default filter holds, each with whether it is an
+    identifier (any value of it names one thing) or not (only an id-shaped one does)."""
     defaults = {(r.table, r.column) for _, r in default_filters(snapshot)}
     return {
-        (t.id, c.name)
+        (t.id, c.name): c.role == "identifier"
         for t in snapshot.tables
         if t.id in tables
         for c in t.columns
-        if c.role == "identifier" and (t.id, c.name) not in defaults
+        if (t.id, c.name) not in defaults
     }
+
+
+def _looked_up(value: str, question: str, identifier: bool) -> str:
+    said = said_value(value, question)
+    return said if said and (identifier or _id_shaped(said)) else ""
 
 
 def spec_lookup(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str) -> str:
     """The value a spec looks one entity up by, as the question writes it: a condition
-    holding an identifier column (not a default's) to it; "" when none does."""
-    tables = {c.table for c in _conditions(spec)}
-    ids = _identifiers(snapshot, tables)
+    holding a column (not a default's) to it, an identifier's or a value naming one
+    thing by its shape (license-name-0002 of a name column); "" when none does."""
+    columns = _lookup_columns(snapshot, {c.table for c in _conditions(spec)})
     for c in _conditions(spec):
-        if (c.table, c.column) not in ids or c.op not in ("=", "in", "like"):
+        if (c.table, c.column) not in columns or c.op not in ("=", "in", "like"):
             continue
         for value in c.value if isinstance(c.value, list) else [c.value]:
-            if said := said_value(str(value), question):
+            if said := _looked_up(str(value), question, columns[(c.table, c.column)]):
                 return said
     return ""
 
 
 def sql_lookup(snapshot: KnowledgeSnapshot, sql: str, tables: set[str], question: str) -> str:
     """The value SQL a path wrote looks one entity up by, as the question writes it: an
-    equality, IN or LIKE of an identifier column of a table it reads (not a default's)
-    with it; "" when none does."""
-    names = {column.lower() for _, column in _identifiers(snapshot, tables)}
+    equality, IN or LIKE of a column of a table it reads (not a default's) with it, as
+    spec_lookup reads one; "" when none does."""
+    columns: dict[str, bool] = {}
+    for (_, name), identifier in _lookup_columns(snapshot, tables).items():
+        columns[name.lower()] = columns.get(name.lower(), False) or identifier
     try:
         tree = sqlglot.parse_one(sql, dialect="trino")
     except sqlglot.errors.ParseError:
         return ""
     for predicate in tree.find_all(exp.EQ, exp.In, exp.Like, exp.ILike):
-        if not any(c.name.lower() in names for c in predicate.find_all(exp.Column)):
+        read = [c.name.lower() for c in predicate.find_all(exp.Column) if c.name.lower() in columns]
+        if not read:
             continue
+        identifier = any(columns[name] for name in read)
         for literal in predicate.find_all(exp.Literal):
-            if literal.is_string and (said := said_value(literal.this, question)):
+            if literal.is_string and (said := _looked_up(literal.this, question, identifier)):
                 return said
     return ""
 

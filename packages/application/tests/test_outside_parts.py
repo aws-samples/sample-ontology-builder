@@ -152,3 +152,106 @@ def test_an_earlier_data_question_of_the_turn_settles_a_later_ask(database):
     other = ToolCall(id="c0", name="list_metrics", arguments={}, result=eu)
 
     assert settled_by(us, earlier_results(SimpleNamespace(calls=[other, second]), second)) == us
+
+
+# The shape of 2026-10-29 eval AF: the QuerySpec path, the split's parts naming each
+# region's table, the license looked up by its name (a column of no identifier role),
+# each part's rows a document id, its expiry and the sum of what remains.
+NAMED_COLUMNS = [
+    column("doc_id", "string", "identifier", label="문서 ID"),
+    column("name", "string", "dimension", label="이름"),
+    column("customer_id", "string", "identifier", label="고객사"),
+    column("end_date", "string", "time", label="만료일"),
+    column("remaining", "bigint", "measure", label="잔여 수량"),
+]
+
+
+def named_known():
+    ours = known().terms[0]
+    refers = [
+        TermRef(table=f"dw.named_{r}", column="customer_id", values=["customer-a"]) for r in REGIONS
+    ]
+    return snapshot(
+        [table(f"dw.named_{r}", NAMED_COLUMNS, role="dimension") for r in REGIONS],
+        terms=[ours.model_copy(update={"refers": refers})],
+    )
+
+
+@pytest.fixture
+def named_database():
+    with duckdb.connect() as db:
+        db.execute("CREATE SCHEMA dw")
+        rows = {
+            "eu": [
+                ("doc-1", "license-name-0002", "customer-a", "2027-09-21", 236),
+                ("doc-2", "Acme Pro License", "customer-a", "2027-01-01", 3),
+            ],
+            "us": [
+                ("doc-3", "license-name-0002", "customer-b", "2028-01-01", 900),
+                ("doc-4", "Acme Pro License", "customer-b", "2028-02-01", 4),
+            ],
+        }
+        for region, kept in rows.items():
+            db.execute(
+                f"CREATE TABLE dw.named_{region}(doc_id VARCHAR, name VARCHAR, "
+                "customer_id VARCHAR, end_date VARCHAR, remaining BIGINT)"
+            )
+            db.executemany(f"INSERT INTO dw.named_{region} VALUES (?, ?, ?, ?, ?)", kept)
+        yield db
+
+
+def spec_part(database, region, name):
+    from test_query import FakeModel
+
+    from core.query.spec import Condition, Dimension, Measure, QuerySpec
+
+    t = f"dw.named_{region}"
+    spec = QuerySpec(
+        answerable=True,
+        dimensions=[
+            Dimension(table=t, column="doc_id", label="문서 ID"),
+            Dimension(table=t, column="end_date", label="만료일"),
+        ],
+        measures=[Measure(table=t, aggregation="sum", column="remaining", label="잔여 수량")],
+        filters=[Condition(table=t, column="name", op="=", value=name)],
+    )
+
+    def run_sql(_table, sql, *_checked, **_limits):
+        from trino_duckdb import to_duckdb
+
+        found = database.execute(to_duckdb(str(sql)))
+        return QueryResult(
+            [c[0] for c in found.description],
+            [[None if v is None else str(v) for v in row] for row in found.fetchall()],
+            0,
+        )
+
+    question = (
+        f"라이선스 {region.upper()}(named_{region})에서 이름이 {name}인 라이선스의 "
+        "잔여 수량과 만료일"
+    )
+    given = answer(
+        question,
+        named_known(),
+        client=FakeModel(spec.model_dump(mode="json")),
+        model_id="m",
+        run_sql=run_sql,
+        today=DAY,
+        part=True,
+    )
+    view = {"id": f"q-{region}", "status": given.status, "answer": given.model_dump()}
+    return given, answer_view("p", view)
+
+
+@pytest.mark.parametrize("name", ["license-name-0002", "Acme Pro License"])
+def test_a_split_by_region_copies_answers_what_one_region_found(named_database, name):
+    found, eu = spec_part(named_database, "eu", name)
+    asked, us = spec_part(named_database, "us", name)
+    assert found.status == "answered" and found.engine == "queryspec", found.message
+    assert asked.status == "needs_clarification", asked.message
+    # An id-shaped value is the asked word; a name of words leaves the question as it.
+    word = asked.clarification.term
+    assert (word == name) if name[0] == "l" else (name in word and word != name)
+    parts = settled([eu, us])
+    assert [p["status"] for p in parts] == ["answered", "answered"]
+    assert person_asked({"status": "split", "part_results": parts}) is None
