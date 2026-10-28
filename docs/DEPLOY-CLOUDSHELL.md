@@ -14,8 +14,9 @@ Knoria를 **비어 있는 새 AWS 계정**에 AWS CloudShell에서 배포하고 
 | `scripts/cloudshell/build-deploy.sh` | CodeBuild 안의 배포: 도구 설치, model smoke, 웹 빌드, bootstrap, worker 역할, `cdk deploy --all` |
 | `destroy.sh`, `destroy-codebuild.yml` | 삭제 CodeBuild(ARM, SMALL) 생성과 추적 |
 | `scripts/cloudshell/build-destroy.sh` | CodeBuild 안의 삭제: 스택과 스택이 남기는 리소스 |
-| `preflight.sh` | 읽기 전용 점검(리전의 서비스, 권한, Bedrock, 할당량, bootstrap, 남은 이름, 다른 리전의 설치) |
-| `scripts/cloudshell/region.sh` | 세 스크립트가 함께 쓰는 리전 고르기, 리전 메뉴, 리전에 필요한 서비스 목록, 설치 이름(`install_names`) |
+| `preflight.sh` | 읽기 전용 점검(리전의 서비스, 권한, Bedrock, 할당량, bootstrap, 설치 ID의 이름과 남은 이름, 같은 리전의 다른 설치) |
+| `scripts/cloudshell/region.sh` | 세 스크립트가 함께 쓰는 리전 고르기, 리전 메뉴, 리전에 필요한 서비스 목록, 설치 ID 묻기와 고르기 |
+| `scripts/cloudshell/install.sh` | 설치 ID 규칙, 기본 ID(리전 약칭), 설치의 이름(`install_names`), 리전의 설치 찾기. 빌드 둘도 쓴다 |
 | `docs/deployment/iam/` | 사람과 CodeBuild 역할의 IAM 정책, 그 근거 |
 
 ## 왜 CodeBuild인가
@@ -30,10 +31,10 @@ Knoria를 **비어 있는 새 AWS 계정**에 AWS CloudShell에서 배포하고 
 
 ## 사전 준비 (새 계정)
 
-1. **리전.** 앱은 고른 리전 하나에 간다(아래 "리전 고르기"). 리전과 상관없이
-   `us-east-1`에 가는 것은 둘이다: CloudFront용 WAF(`Knoria-Edge-<리전>`, CloudFront가
+1. **리전과 설치 ID.** 앱은 고른 리전 하나에 간다(아래 "리전 고르기"). 리전과 상관없이
+   `us-east-1`에 가는 것은 둘이다: CloudFront용 WAF(`Knoria-<ID>-Edge`, CloudFront가
    us-east-1의 web ACL만 받는다)와 문서 임베딩 모델 Nova(us-east-1에만 있다). preflight가 고른 리전에
-   스택이 쓰는 서비스가 다 있는지 확인한다.
+   스택이 쓰는 서비스가 다 있는지 확인한다. 설치 ID는 리전 다음에 묻는다(아래 "설치 ID").
 2. **CodeBuild 할당량.** "Concurrently running builds for ARM/Large environment"
    (`L-596BEAB4`)와 ARM/Small(`L-5ED1D25B`)이 1 이상이어야 한다. 새 계정은 콘솔에 1로
    보여도 첫 빌드가 `Cannot have more than 0 builds in queue`로 거절되는 일이 있다. 그때는
@@ -68,7 +69,7 @@ Knoria를 **비어 있는 새 AWS 계정**에 AWS CloudShell에서 배포하고 
    unzip -q knoria.zip -d knoria && cd knoria
    ```
 
-3. 점검한다(읽기 전용, 모델 호출 4번). 리전을 묻는다(아래 "리전 고르기").
+3. 점검한다(읽기 전용, 모델 호출 4번). 리전과 설치 ID를 묻는다(아래 "리전 고르기", "설치 ID").
 
    ```bash
    bash deploy.sh --preflight
@@ -77,15 +78,17 @@ Knoria를 **비어 있는 새 AWS 계정**에 AWS CloudShell에서 배포하고 
    `[FAIL]`이 있으면 고친 뒤 다시 돌린다. 시뮬레이션 권한(`iam:SimulatePrincipalPolicy`)이
    없으면 그 부분만 건너뛰고 나머지는 계속한다.
 
-4. 배포한다. 리전을 묻고, 리전·설정·스택 목록을 보여 주고 `y`를 받은 뒤 시작한다.
+4. 배포한다. 리전과 설치 ID를 묻고, 설치 ID·리전·설정·스택 목록·worker 역할을 보여 주고
+   `y`를 받은 뒤 시작한다.
 
    ```bash
    bash deploy.sh --source ../knoria.zip --admin-email you@example.com
    ```
 
-   끝나면 앱 URL과 첫 로그인(사용자 이름과 임시 비밀번호)을 출력한다. 임시 비밀번호는 이
-   셸에서 만들어 Cognito에 바로 넣으므로 빌드 로그에 남지 않는다. 첫 로그인에서 새
-   비밀번호를 정한다. 알람 메일(`KNORIA_ALARM_EMAIL`, 기본은 `--admin-email`)로 온 SNS 구독
+   끝나면 설치 ID, 리전, 스택 이름, 고객 역할이 신뢰할 worker 역할 ARN, 앱 URL, 첫
+   로그인(사용자 이름과 임시 비밀번호)을 출력한다. 임시 비밀번호는 이 셸에서 만들어 Cognito에
+   바로 넣고 이 요약에 한 번만 출력한다. 빌드 로그에도, `--info`에도 남지 않는다. 첫
+   로그인에서 새 비밀번호를 정한다. 알람 메일(`KNORIA_ALARM_EMAIL`, 기본은 `--admin-email`)로 온 SNS 구독
    확인을 누른다.
 
 소스는 zip 대신 S3(`--source s3://bucket/knoria.zip`)나 CloudShell이 닿는 Git URL
@@ -104,6 +107,7 @@ Knoria를 **비어 있는 새 AWS 계정**에 AWS CloudShell에서 배포하고 
 | `--skip-model-smoke 이유` | 돌린다 | model smoke를 건너뛴다(이유 필수) |
 | `--ci-skip-reason 이유` | 아래 | CI를 기다리지 않는 이유 |
 | `--region` | 묻는다 | 앱 리전. 주면 묻지 않는다(터미널 없이 돌릴 때) |
+| `--install-id` | 묻는다(기본: 리전 약칭) | 설치 ID. 주면 묻지 않는다(아래 "설치 ID") |
 | `--yes` | 묻는다 | 확인 없이 진행 |
 
 ### 기본 설정
@@ -150,11 +154,14 @@ KNORIA_MCP_ALLOWED_ORIGINS=
    `knoria-codebuild` 프로필로 읽는다(`scripts/model_account.py`가 프로필을 요구한다).
 4. `pnpm install --frozen-lockfile`, 웹 빌드.
 5. 이 리전과 us-east-1의 CDK bootstrap. 이미 있으면 그대로 둔다(다른 앱과 함께 쓸 수 있다).
-6. worker 역할 `text2sql-api-role-<리전>`이 없으면 만든다(Lambda 신뢰, 태그
-   `knoria:created-by=cloudshell-deploy`). App 스택은 이 역할을 이름으로 가져온다. 고객 계정이
-   이 이름을 신뢰하기 때문이다. 정책은 모두 스택이 붙인다. 이름은 아래 "한 계정, 여러 리전".
-7. `cdk deploy --all`: Knoria-Edge-<리전>(us-east-1), Knoria-Data, Knoria-Graph,
-   (Knoria-Ontop), Knoria-App을 의존 순서대로, 동시 3개.
+6. worker 역할 `Knoria-<ID>-Worker`가 없으면 만든다(Lambda 신뢰, 태그
+   `knoria:created-by=cloudshell-deploy`, `knoria:install=<ID>`, `knoria:region=<리전>`). App
+   스택은 이 역할을 이름으로 가져온다. 고객 계정이 이 이름을 신뢰하기 때문이다. 정책은 모두
+   스택이 붙인다. 이 역할이나 edge 스택이 다른 리전 설치의 것(태그)이면 아무것도 배포하지 않고
+   멈춘다.
+7. `cdk deploy --all`: Knoria-<ID>-Edge(us-east-1), Knoria-<ID>-Data, -Graph, (-Ontop),
+   -App을 의존 순서대로, 동시 3개. 스택마다 태그 `knoria:install=<ID>`,
+   `knoria:region=<리전>`이 붙고, 태그를 받는 리소스에 전파된다.
 
 다시 실행하면 같은 순서로 갱신한다.
 
@@ -188,35 +195,59 @@ ARN, 엔드포인트, 추론 프로파일 ARN은 모두 스택의 리전에서 �
 us-east-1과 Nova 임베딩의 us-east-1뿐이다. 노트북 경로(`mise run release:deploy`)는 mise.toml의
 `AWS_REGION = "ap-northeast-2"`로 전과 똑같이 합성한다.
 
-### 한 계정, 여러 리전
+### 설치 ID
 
-한 계정에 리전마다 Knoria를 하나씩 둘 수 있다. 스택 이름(`Knoria-App`, `Knoria-Data` 등)은
-리전마다 따로라 겹치지 않는다. 겹치는 것은 계정에 하나뿐인 이름이다. 그래서 `deploy.sh`가 새로
-만드는 설치는 그 이름 끝에 리전을 붙인다(설정 `KNORIA_REGIONAL_NAMES=1`,
-`packages/infra/stacks/install-names.ts`):
+한 계정에 Knoria를 여러 개 설치할 수 있다. 한 리전에 여럿이어도 된다. 설치마다 **설치 ID**가
+있고, 다른 설치와 겹칠 수 있는 이름은 모두 그 ID를 담는다(`packages/infra/stacks/install-names.ts`,
+스크립트 쪽은 `scripts/cloudshell/install.sh`).
 
-| 계정에 하나인 것 | 리전을 붙인 이름 | 붙이기 전 이름 |
-|---|---|---|
-| us-east-1의 edge 스택(CloudFront WAF) | `Knoria-Edge-<리전>` | `Knoria-Edge` |
-| worker 역할(IAM은 리전이 없다) | `text2sql-api-role-<리전>` | `text2sql-api-role` |
-| CloudFront 응답 헤더 정책 | `Knoria-App-SecurityHeaders-<리전>` | CDK가 경로로 지은 이름 |
-| CloudFront origin access control | `Knoria-App-Site-<리전>` | CDK가 경로로 지은 이름 |
-| CloudWatch 대시보드 | `Knoria-<리전>` | `Knoria` |
+- **규칙.** 소문자와 숫자, 첫 글자는 소문자, 2–12자. `app`, `data`, `graph`, `ontop`, `edge`,
+  `copy`, `worker`, `codebuild`, `deploy`, `login`은 쓰지 않는다(Knoria의 이름에 쓰는 말).
+  Cognito가 `aws`, `amazon`, `cognito`가 든 로그인 도메인을 거절하므로 그런 ID도 거절한다.
+- **기본값**은 리전 약칭이다: ap-northeast-2 `apne2`, us-west-2 `usw2`, eu-central-1 `euc1`,
+  us-east-1 `use1`. 리전에 설치를 하나만 두면 Enter로 충분하다. 둘째부터는 다른 ID를 친다.
+- **묻는 때.** `deploy.sh`와 `preflight.sh`는 리전 다음에 묻는다(`--install-id`를 주면 묻지
+  않는다, 터미널이 없으면 기본값). 고른 리전에 그 ID의 스택이 이미 있으면 그렇다고 말하고
+  "1) 이 설치를 갱신 2) 다른 ID 3) 그만"을 묻는다(`--yes`나 터미널 없음은 갱신). 그 ID의 worker
+  역할이나 edge 스택이 다른 리전 설치의 것이면(태그 `knoria:region`) 거절한다. 둘은 계정에
+  하나뿐인 이름이기 때문이다.
+- `destroy.sh`, `deploy.sh --info`, `--follow`는 고른 리전에서 찾은 설치 중에서 고른다
+  (하나면 그것, 여럿이면 메뉴, `--install-id`로 지정).
+- **ID 없는 설치**는 노트북 경로(`mise run release:deploy`)의 운영 설치 하나뿐이다. 그 이름은
+  전과 바이트 단위로 같다(`KNORIA_INSTALL_ID`가 없으면 합성한 템플릿이 같다). CloudShell
+  스크립트는 이 설치를 배포하지도, 지우지도, 이름으로 고르지도 않는다(같은 리전에 있으면
+  알려만 준다).
 
-- **나중에 다른 리전을 더해도 된다.** 처음 설치부터 리전이 붙으므로 두 번째 리전의
-  `deploy.sh`는 첫 설치의 이름에 닿지 않는다.
-- **리전 이름 전에 배포한 설치는 이름을 지킨다.** 고른 리전에 `Knoria-App`이 있고
-  `Knoria-Edge-<리전>`이 없으면(노트북 경로의 운영 설치, 또는 리전 이름 전의 CloudShell 설치)
-  `deploy.sh`는 그 설치를 붙이기 전 이름 그대로 갱신한다. 그 고객 역할들이
-  `text2sql-api-role`을 이름으로 신뢰하기 때문이다. 노트북 경로는 이 설정을 쓰지 않아 이름이
-  전과 같다(합성한 템플릿이 바이트 단위로 같다).
-- **고객 역할의 신뢰.** 리전을 붙인 설치에 연결하는 고객 계정의 역할은
-  `arn:aws:iam::<우리 계정>:role/text2sql-api-role-<리전>`을 신뢰한다. 다른 리전의 설치에
-  쓰던 신뢰를 그대로 쓰면 거절된다.
-- `destroy.sh`는 고른 리전의 설치만 지운다(아래 "삭제"). preflight는 다른 리전의 설치를
-  `[info]`로 알려 줄 뿐 실패로 보지 않는다.
-- CDK bootstrap(`CDKToolkit`)은 리전마다 하나이고 us-east-1의 것은 설치들이 함께 쓴다.
-  배포도 삭제도 bootstrap은 건드리지 않는다.
+설치 ID `<id>`가 정하는 이름(ID 없는 운영 설치의 이름과 함께):
+
+| 무엇 | 범위 | 설치 ID가 있을 때 | ID 없는 설치 |
+|---|---|---|---|
+| 스택 | 리전(Edge는 us-east-1) | `Knoria-<id>-Edge`, `-Data`, `-Graph`, `-Ontop`, `-App` | `Knoria-Edge`, `Knoria-Data`, … |
+| worker 역할(고객 역할이 신뢰) | 계정 | `Knoria-<id>-Worker` | `text2sql-api-role` |
+| CloudWatch 대시보드 | 계정 | `Knoria-<id>` | `Knoria` |
+| CloudFront 응답 헤더 정책, origin access control | 계정 | CDK가 스택 이름으로 짓는다(`Knoria<id>App…`) | 같은 방식(`KnoriaApp…`) |
+| Cognito 로그인 도메인 | 리전 전체(계정 너머) | `knoria-login-<id>-<계정>` | `knoria-login-<계정>` |
+| Athena 작업 그룹 | 리전 | `knoria-<id>`, `knoria-<id>-copy` | `knoria`, `knoria-copy` |
+| AgentCore 런타임 | 리전 | `knoria_<id>_steward`, `_evaluator`, `_answerer` | `knoria_steward`, … |
+| 런타임이 만드는 Glue DB | 리전 | `knoria<id>_*`(CSV·파일), `kcopy<id>_*`(창고 복사) | `knoria_*`, `kcopy_*` |
+| 앱 지표의 CloudWatch namespace(알람이 읽는다) | 리전 | `Knoria/<id>` | `Knoria` |
+| Ontop의 private DNS namespace | VPC | `knoria-<id>.internal` | `knoria.internal` |
+| 함수·역할·버킷·테이블·로그 그룹·state machine·SNS·알람·Neptune·S3 Vectors | | CloudFormation이 스택 이름으로 짓는다(`Knoria-<id>-App-…`, `knoria-<id>-data-…`) | 같은 방식 |
+| cross-region export(SSM) | 리전 | CDK가 스택 이름으로 짓는다(`/cdk/exports/Knoria-<id>-App/…`) | 같은 방식 |
+| CodeBuild 스택·프로젝트·로그 | 리전 | `knoria-<id>-codebuild-deploy`, `-destroy` | (없다: 노트북 경로) |
+| 배포 버킷 | 계정·리전 | `knoria-deploy-src-<계정>-<리전>`(설치들이 함께 쓰고, 키는 `<id>/deploy/…`, `<id>/destroy/…`) | (없다) |
+
+- Glue 접두사는 ID 없는 설치의 것(`knoria_`, `kcopy_`)으로 시작하지 않고, ID에 `_`가 없어 한
+  설치의 접두사가 다른 설치의 접두사로 시작하지도 않는다. 그래서 어느 설치의 IAM 허용(Glue
+  ARN)도, 삭제도 다른 설치의 DB에 닿지 않는다. 앱은 접두사와 namespace를 스택이 넣는 환경
+  (`KNORIA_CSV_DATABASE_PREFIX`, `KNORIA_COPY_DATABASE_PREFIX`, `KNORIA_METRIC_NAMESPACE`,
+  `application/install_names.py`)에서 읽는다. ID 없는 설치에는 이 셋이 없고 코드의 기본값이
+  그 설치의 이름이다.
+- **고객 역할의 신뢰.** 설치에 연결하는 고객 계정의 역할은 그 설치의 worker 역할
+  `arn:aws:iam::<계정>:role/Knoria-<id>-Worker`를 신뢰한다. 다른 설치에 쓰던 신뢰는 거절된다.
+  배포 요약과 `deploy.sh --info`가 이 ARN을 출력한다.
+- CDK bootstrap(`CDKToolkit`)은 리전마다 하나이고 설치들이 함께 쓴다. 배포도 삭제도
+  bootstrap은 건드리지 않는다.
 
 ## 정보 보기
 
@@ -224,7 +255,8 @@ us-east-1과 Nova 임베딩의 us-east-1뿐이다. 노트북 경로(`mise run re
 bash deploy.sh --info
 ```
 
-앱 URL, 사용자 풀, MCP URL과 client ID를 출력한다.
+설치를 고르고(리전의 설치가 하나면 그것, `--install-id`) 설치 ID, 앱 URL, worker 역할 ARN,
+사용자 풀, MCP URL과 client ID를 출력한다. 임시 비밀번호는 출력하지 않는다.
 
 ## 세션이 끊기면
 
@@ -234,49 +266,52 @@ bash deploy.sh --info
   이어 받는다. 끝나면 CodeBuild 스택을 지우고 첫 로그인을 만든다.
 
   ```bash
-  cd knoria && bash deploy.sh --follow --region <리전> --admin-email you@example.com
+  cd knoria && bash deploy.sh --follow --region <리전> --install-id <ID> --admin-email you@example.com
   ```
 
 - 빌드가 도는 동안 `deploy.sh`를 다시 실행하면 두 번 시작하지 않고 `--follow`를 안내한다.
-- 빌드 로그는 `/aws/codebuild/knoria-codebuild-deploy`에 30일 남는다.
+- 빌드 로그는 `/aws/codebuild/knoria-<ID>-codebuild-deploy`에 30일 남는다.
 
 ## 삭제
 
 ```bash
-bash destroy.sh            # 전부 (계정 ID를 입력해 확인)
-bash destroy.sh --keep-data  # 앱만. Data, Graph, 사용자 풀, Glue DB는 남는다
+bash destroy.sh                     # 설치 하나 전부 (설치 ID를 입력해 확인)
+bash destroy.sh --keep-data         # 앱만. Data, Graph, 사용자 풀, Glue DB, worker 역할은 남는다
+bash destroy.sh --install-id acme   # 고르지 않고 이 설치
 ```
 
-삭제 CodeBuild(`knoria-codebuild-destroy`)가 `scripts/cloudshell/build-destroy.sh`를 돌린다.
-소스는 필요 없다. 스택은 cdk destroy와 같은 역순으로 CloudFormation이 직접 지운다(합성하지
-않으니 웹 빌드나 배포 때 설정이 필요 없다).
+리전을 묻고(Knoria 설치가 있는 리전이 기본값), 그 리전의 설치를 고른다(하나면 그것, 여럿이면
+메뉴). 같은 리전의 다른 설치와 ID 없는 운영 설치는 "건드리지 않는다"고 알려 준다. 삭제
+CodeBuild(`knoria-<ID>-codebuild-destroy`)가 `scripts/cloudshell/build-destroy.sh`를 돌린다.
+소스는 필요 없다(`destroy.sh`가 그 파일과 `install.sh`를 배포 버킷의 `<ID>/destroy/…`에 올린다).
+스택은 cdk destroy와 같은 역순으로 CloudFormation이 직접 지운다(합성하지 않으니 웹 빌드나 배포
+때 설정이 필요 없다).
 
-고른 리전의 설치만 지운다. 먼저 그 리전의 edge 스택과 worker 역할을 정한다:
-`Knoria-Edge-<리전>`이나 `text2sql-api-role-<리전>`이 있으면 그 둘이다. 없으면 리전 이름 전의
-설치다. 그때 `Knoria-Edge`는 그 web ACL을 이 리전에 써 줄 때(CDK의 cross-region export
-writer가 이 리전을 가리킬 때)만 이 리전의 것으로 보고 지운다. `text2sql-api-role`은 다른
-리전에 붙이기 전 이름의 `Knoria-App`이 하나라도 있으면 남긴다.
+**고른 설치의 것만** 지운다. 스택은 이름(`Knoria-<ID>-…`)과 태그(`knoria:install=<ID>`,
+`knoria:region=<리전>`)가 둘 다 맞을 때만 지우고, 태그가 다르면 남기고 실패로 알린다.
 
-1. Knoria-App, Knoria-Ontop, 그 리전의 edge 스택(us-east-1).
-2. Neptune 클러스터(삭제 보호 해제, 최종 스냅샷 없음), Knoria-Graph. 클러스터는 Retain이고
-   그 서브넷·보안 그룹이 Graph 스택의 것이라 먼저 지운다.
-3. Knoria-Data, 그리고 스택이 남긴 것: DynamoDB 테이블(삭제 보호 해제), S3 버킷 4개(모든
-   버전과 삭제 마커), S3 Vectors 버킷과 인덱스.
-4. Cognito 사용자 풀(삭제 보호 해제, 도메인 먼저). 모든 로그인이 사라진다.
-5. 런타임이 만든 Glue DB `knoria_*`, `kcopy_*`.
-6. 로그 그룹(`Knoria-*`, `/aws/lambda/Knoria-*`, `/aws/bedrock-agentcore/runtimes/knoria_*`,
-   `/aws/codebuild/knoria-codebuild-*` 등, 고른 리전), us-east-1에서는 지운 edge 스택의 함수
-   로그(`/aws/lambda/<edge 스택>-*`)만. 다른 설치의 edge 로그는 고른 리전이 us-east-1이어도
-   남는다. 이름이 `knoria`로 시작하는 ECR 저장소(CDK는 만들지 않으니 보통 없다).
-7. 그 리전의 worker 역할: `deploy.sh`가 만든 것(태그)일 때만. 태그가 없으면 고객 역할이
-   신뢰하는 기존 역할일 수 있어 남긴다.
+1. Knoria-<ID>-App, -Ontop, 그리고 앱이 지워지면 -Edge(us-east-1).
+2. Neptune 클러스터(삭제 보호 해제, 최종 스냅샷 없음), -Graph. 클러스터는 Retain이고 그
+   서브넷·보안 그룹이 Graph 스택의 것이라 먼저 지운다.
+3. -Data, 그리고 스택이 남긴 것: DynamoDB 테이블(삭제 보호 해제), S3 버킷 4개(모든 버전과 삭제
+   마커), S3 Vectors 버킷과 인덱스(기록이 없으면 이름 `knoria-<id>-data-`로).
+4. Cognito 사용자 풀(삭제 보호 해제, 도메인 먼저). 그 설치의 모든 로그인이 사라진다.
+5. 런타임이 만든 Glue DB `knoria<ID>_*`, `kcopy<ID>_*`.
+6. 로그 그룹(`Knoria-<ID>-*`, `/aws/lambda/Knoria-<ID>-*`, `/aws/bedrock-agentcore/runtimes/knoria_<ID>_*`,
+   `/aws/codebuild/knoria-<ID>-codebuild-*` 등, 고른 리전), us-east-1에서는 지운 edge 스택의 함수
+   로그(`/aws/lambda/Knoria-<ID>-Edge-*`)만. 접두사가 ID 뒤에서 `-`나 `_`로 끝나 ID가 이 ID로
+   시작하는 다른 설치(`ab`와 `abc`)의 것에 닿지 않는다.
+7. worker 역할 `Knoria-<ID>-Worker`: `deploy.sh`가 이 설치에 만든 것(태그 셋)일 때만,
+   `--keep-data`가 아닐 때만. 고객 역할은 역할의 고유 ID를 신뢰하므로, 지웠다가 같은 이름으로
+   다시 만든 역할은 그들의 신뢰를 잃는다.
 
-Retain된 리소스는 Knoria 스택의 리소스 목록으로 찾고, 스택이 이미 지워졌으면 그
-`aws:cloudformation:stack-name` 태그로 찾는다. 이름은 Knoria 접두사로만 고른다. CDKToolkit,
-bootstrap 이미지 저장소, 다른 프로젝트는 건드리지 않는다. 실패한 것은 이름을 출력하고 종료
-코드 1로 끝난다. 다시 돌리면 이미 지워진 것은 건너뛴다.
+Retain된 리소스는 그 설치 스택의 리소스 목록으로 찾고, 스택이 이미 지워졌으면 그
+`aws:cloudformation:stack-name` 태그로 찾는다. CDKToolkit, bootstrap 이미지 저장소, 다른 설치,
+다른 프로젝트는 건드리지 않는다. 실패한 것은 이름을 출력하고 종료 코드 1로 끝난다. 다시
+돌리면 이미 지워진 것은 건너뛴다.
 
-배포 버킷은 남는다. 함께 지우려면 `--purge-deploy-bucket`.
+배포 버킷은 남는다(리전의 설치들이 함께 쓴다). `--purge-deploy-bucket`은 이 설치의 파일
+(`<ID>/`)을 지우고, 다른 설치의 파일이 없으면 버킷도 지운다.
 
 ## 처음 실행에서 알려진 문제
 
@@ -285,8 +320,11 @@ bootstrap 이미지 저장소, 다른 프로젝트는 건드리지 않는다. �
   smoke)**: Anthropic 처음 사용 양식. 제출 뒤 몇 분 기다린다.
 - **`Specified ReservedConcurrentExecutions … decreases account's UnreservedConcurrentExecution
   below its minimum value`**: Lambda 동시 실행 한도. 사전 준비 3.
-- **Athena 작업 그룹 `knoria` 또는 Cognito 도메인 `knoria-login-<계정>`이 이미 있다**: 스택 없이
-  남은 이전 설치. `destroy.sh`를 먼저 돌린다(preflight가 알려 준다).
+- **Athena 작업 그룹 `knoria-<ID>` 또는 Cognito 도메인 `knoria-login-<ID>-<계정>`이 이미 있다**:
+  스택 없이 남은 같은 ID의 이전 설치. `destroy.sh --install-id <ID>`를 먼저 돌린다(preflight가
+  알려 준다).
+- **`install ID <ID> is the install in <리전>'s`**: 그 ID의 worker 역할과 edge 스택은 다른 리전
+  설치의 것이다. 다른 ID를 고른다.
 - **`toomanyrequests` 이미지 pull**: Ontop 이미지(`eclipse-temurin`)는 Docker Hub에서 받는다.
   CodeBuild의 공유 IP가 익명 한도에 걸리면 잠시 뒤 다시 배포한다. 다른 이미지는 public ECR과
   ghcr.io다.

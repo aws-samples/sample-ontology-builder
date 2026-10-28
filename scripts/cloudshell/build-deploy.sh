@@ -12,21 +12,24 @@
 #   3. Says the GitLab-CI gate is not awaited (KNORIA_CI_SKIP, a reason required).
 #   4. Runs the model smoke check (scripts/model_smoke.py) unless KNORIA_SKIP_MODEL_SMOKE.
 #   5. Builds the web app, bootstraps CDK in this region and us-east-1 when absent.
-#   6. Creates the worker role the app imports by name when absent: text2sql-api-role-<region>
-#      when deploy.sh set KNORIA_REGIONAL_NAMES=1 (a new install), else text2sql-api-role.
-#   7. cdk deploy --all: the edge stack (Knoria-Edge-<region>, or Knoria-Edge), Knoria-Data,
-#      Knoria-Graph, [Knoria-Ontop], Knoria-App in their dependency order, approving every
-#      change (no terminal, no older release).
+#   6. Creates the worker role the app imports by name when absent (Knoria-<id>-Worker).
+#   7. cdk deploy --all: Knoria-<id>-Edge (us-east-1), -Data, -Graph, [-Ontop], -App in
+#      their dependency order, approving every change (no terminal, no older release).
+#
+# Every name comes from the install ID deploy.sh wrote (KNORIA_INSTALL_ID; install.sh,
+# packages/infra/stacks/install-names.ts). The worker role and the edge stack are the
+# account's once: when another region's install holds them, nothing is deployed.
 set -euo pipefail
 
 ZIP=${1:?usage: build-deploy.sh <source.zip> <settings.env>}
 SETTINGS=${2:?usage: build-deploy.sh <source.zip> <settings.env>}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$ROOT"
+# shellcheck source=scripts/cloudshell/install.sh
+source "$ROOT/scripts/cloudshell/install.sh"
 
 : "${AWS_REGION:?AWS_REGION is set by CodeBuild}"
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
-EDGE_REGION=us-east-1
 TOOLS=/opt/knoria-tools
 mkdir -p "$TOOLS/bin"
 export PATH="$TOOLS/bin:$PATH"
@@ -100,20 +103,20 @@ print(comment if re.fullmatch(r"[0-9a-f]{40}", comment) else "")
 export KNORIA_COMMIT
 echo "  commit: ${KNORIA_COMMIT:-unknown (the zip was not made by git archive)}"
 
-# The names one account holds once, as packages/infra/stacks/install-names.ts makes them.
-if [[ "${KNORIA_REGIONAL_NAMES:-}" == 1 ]]; then
-  EDGE_STACK="Knoria-Edge-$AWS_REGION" WORKER_ROLE="text2sql-api-role-$AWS_REGION"
-  # deploy.sh read the region: a Knoria-App here under the unsuffixed names would move to a
-  # new worker role, one its customers' roles do not trust.
-  if aws cloudformation describe-stacks --stack-name Knoria-App >/dev/null 2>&1 &&
-    ! aws cloudformation describe-stacks --stack-name "$EDGE_STACK" --region "$EDGE_REGION" >/dev/null 2>&1; then
-    echo "Knoria-App here was deployed without region names; run deploy.sh again (it keeps them)" >&2
-    exit 1
-  fi
-else
-  EDGE_STACK=Knoria-Edge WORKER_ROLE=text2sql-api-role
+# The install's names, as packages/infra/stacks/install-names.ts makes them. This path
+# never deploys the install without an ID (the laptop release path's).
+: "${KNORIA_INSTALL_ID:?KNORIA_INSTALL_ID is the install ID deploy.sh writes}"
+problem=$(install_id_problem "$KNORIA_INSTALL_ID")
+[[ -z "$problem" ]] || { echo "KNORIA_INSTALL_ID: $problem" >&2; exit 1; }
+install_names "$KNORIA_INSTALL_ID"
+# The worker role and the edge stack are the account's once: another region's install
+# with this ID would be taken over (its policies, its web ACL).
+home=$(install_home "$INSTALL_ID")
+if [[ -n "$home" && "$home" != "$AWS_REGION" ]]; then
+  echo "install $INSTALL_ID is the one in $home ($WORKER_ROLE, $EDGE_STACK): deploy another ID" >&2
+  exit 1
 fi
-echo "  names: $EDGE_STACK ($EDGE_REGION), worker role $WORKER_ROLE"
+echo "  install $INSTALL_ID: $APP_STACK, $EDGE_STACK ($EDGE_REGION), worker role $WORKER_ROLE"
 
 # --------------------------------------------------------------------------
 # 3. The GitLab-CI gate (scripts/release/deploy-release.sh) is not awaited here
@@ -176,7 +179,8 @@ done
 # 6. The worker role, imported by name (packages/infra/main.ts dbAccessRoleName)
 # --------------------------------------------------------------------------
 # Customer accounts trust it by name, so CDK imports it rather than naming one it owns;
-# the stacks add every policy it holds. Tagged so destroy.sh removes only the one made here.
+# the stacks add every policy it holds. Tagged as the install's (destroy.sh removes only
+# the one made here, for its install).
 say "worker role"
 if aws iam get-role --role-name "$WORKER_ROLE" >/dev/null 2>&1; then
   echo "$WORKER_ROLE exists; kept as it is"
@@ -184,7 +188,8 @@ else
   aws iam create-role --role-name "$WORKER_ROLE" \
     --description "Knoria analysis and question workers (Lambda); trusted by customer roles by name" \
     --assume-role-policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole"}]}' \
-    --tags Key=knoria:created-by,Value=cloudshell-deploy --query Role.Arn --output text
+    --tags Key=knoria:created-by,Value=cloudshell-deploy "Key=knoria:install,Value=$INSTALL_ID" \
+    "Key=knoria:region,Value=$AWS_REGION" --query Role.Arn --output text
   # IAM is eventually consistent: a Lambda created with a role seconds old can be refused.
   sleep 15
 fi
@@ -200,5 +205,5 @@ cd packages/infra
 "$CDK" deploy --all --require-approval never --concurrency 3 --progress events \
   --outputs-file cdk-outputs.json </dev/null
 
-url=$(python3 -c 'import json; print(json.load(open("cdk-outputs.json"))["Knoria-App"]["AppUrl"])')
+url=$(python3 -c 'import json, sys; print(json.load(open("cdk-outputs.json"))[sys.argv[1]]["AppUrl"])' "$APP_STACK")
 say "deployed ${KNORIA_COMMIT:0:8}: $url"

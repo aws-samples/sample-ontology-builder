@@ -11,6 +11,7 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from application.artifacts import ArtifactStore
+from application.install_names import install_names
 from core.sources.athena_glue import AthenaGlueConfig
 from core.sources.catalog import Catalog
 from core.sources.csv_files import CsvTableSpec
@@ -82,8 +83,9 @@ class WarehouseCopyConfig(BaseModel):
     @field_validator("glue_database")
     @classmethod
     def _ours(cls, value: str) -> str:
-        if not value.startswith("kcopy_"):
-            raise ValueError("a copied warehouse's database is one of ours (kcopy_*)")
+        prefix = install_names().copy_database_prefix
+        if not value.startswith(prefix):
+            raise ValueError(f"a copied warehouse's database is one of ours ({prefix}*)")
         return value
 
 

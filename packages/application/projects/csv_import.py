@@ -20,6 +20,7 @@ from application.analysis.analysis import Deferred, Starter, start_run
 from application.analysis.analysis_store import AnalysisRepository
 from application.analysis.deadlines import START_FAILED
 from application.artifacts import ArtifactStore
+from application.install_names import install_names
 from application.projects.csv_warehouse import CsvWarehouse, Upload
 from application.projects.json_links import annotated_catalog
 from application.projects.source_store import (
@@ -53,7 +54,8 @@ def prepared_gone(upload: Upload, now: datetime) -> bool:
 
 
 def glue_database_for(source_id: str) -> str:
-    return "knoria_" + source_id.replace("-", "_")
+    """A CSV or file source's Glue database, under this install's prefix."""
+    return install_names().csv_database_prefix + source_id.replace("-", "_")
 
 
 def _prefix(source: Source, area: str, table: str) -> str:

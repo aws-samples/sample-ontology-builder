@@ -4,15 +4,19 @@ It answers the calls build-destroy.sh and region.sh make from a JSON state file
 (FAKE_AWS_STATE) and appends each call that changes something to FAKE_AWS_LOG, one
 "<service> <operation> <name> <region>" line. Nothing reaches AWS.
 
-State: {"stacks": {"<region>/<name>": {"template": {...}}},
+State: {"stacks": {"<region>/<name>": {"template": {...}, "tags": {"k": "v"}}},
         "roles": {"<name>": {"tags": {"k": "v"}}},
         "log_groups": {"<region>": ["<name>", ...]},
+        "glue": {"<region>": ["<database>", ...]},
         "regions": ["<region>", ...],
         "unreadable": ["<region>/<name>", ...]}
+
+A --query naming one tag (Tags[?Key=='k']) is answered with that tag's value, or None.
 """
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -39,6 +43,12 @@ def _missing(message: str) -> int:
     return 254
 
 
+def _tag(query: str, tags: dict[str, str]) -> str:
+    """The value of the tag a --query names (Tags[?Key=='k']), or None."""
+    match = re.search(r"Key=='([^']+)'", query)
+    return tags.get(match.group(1), "None") if match else "None"
+
+
 def main(argv: list[str]) -> int:
     if argv[:1] == ["--version"]:
         print("aws-cli/2 fake")
@@ -61,10 +71,19 @@ def main(argv: list[str]) -> int:
         if key in state.get("unreadable", []):
             print("An error occurred (Throttling): Rate exceeded", file=sys.stderr)
             return 254
+        if operation == "describe-stacks" and "stack-name" not in opt:
+            # Every stack in the region: its name and the tag the query names.
+            for name, stack in stacks.items():
+                at, _, stack_name = name.partition("/")
+                if at == region:
+                    print(f"{stack_name}\t{_tag(opt.get('query', ''), stack.get('tags', {}))}")
+            return 0
         if operation in ("describe-stacks", "list-stack-resources", "get-template"):
             if key not in stacks:
                 return _missing(f"Stack with id {opt.get('stack-name')} does not exist")
-            if operation == "describe-stacks":
+            if operation == "describe-stacks" and "Tags[" in opt.get("query", ""):
+                print(_tag(opt["query"], stacks[key].get("tags", {})))
+            elif operation == "describe-stacks":
                 print("CREATE_COMPLETE")
             elif operation == "get-template":
                 print(json.dumps(stacks[key].get("template", {"Resources": {}})))
@@ -81,7 +100,9 @@ def main(argv: list[str]) -> int:
         if operation == "get-role":
             return 0 if name in roles else _missing(f"The role {name} cannot be found")
         if operation == "list-role-tags":
-            print(roles[name].get("tags", {}).get("knoria:created-by", "None"))
+            if name not in roles:
+                return _missing(f"The role {name} cannot be found")
+            print(_tag(opt.get("query", ""), roles[name].get("tags", {})))
             return 0
         if operation in ("list-role-policies", "list-attached-role-policies"):
             return 0
@@ -103,7 +124,18 @@ def main(argv: list[str]) -> int:
     if service == "ec2" and operation == "describe-regions":
         print("\t".join(state.get("regions", [])))
         return 0
-    if service in ("ecr", "resourcegroupstaggingapi", "s3vectors", "glue"):
+    if service == "glue":
+        databases: list[str] = state.setdefault("glue", {}).setdefault(region, [])
+        if operation == "get-databases":
+            prefixes = re.findall(r"starts_with\(Name, '([^']+)'\)", opt.get("query", ""))
+            print("\t".join(d for d in databases if d.startswith(tuple(prefixes))))
+            return 0
+        if operation == "delete-database":
+            _log("glue", "delete-database", opt["name"], region)
+            databases.remove(opt["name"])
+            save()
+            return 0
+    if service in ("resourcegroupstaggingapi", "s3vectors"):
         return 0
     print(f"fake aws: no answer for {' '.join(argv)}", file=sys.stderr)
     return 2

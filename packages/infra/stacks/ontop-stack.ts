@@ -33,6 +33,8 @@ export interface OntopStackProps extends StackProps {
   clientSecurityGroup: ISecurityGroup;
   table: ITableV2;
   artifacts: IBucket;
+  /** The private DNS namespace Ontop is found at (InstallNames.ontopDomain). */
+  domain: string;
 }
 
 /**
@@ -69,7 +71,7 @@ export class OntopStack extends Stack {
     }
 
     const namespace = new PrivateDnsNamespace(this, 'Namespace', {
-      name: 'knoria.internal',
+      name: props.domain,
       vpc: props.vpc,
     });
     const cluster = new Cluster(this, 'Cluster', { vpc: props.vpc });
@@ -139,7 +141,7 @@ export class OntopStack extends Stack {
       vpc: props.vpc,
       vpcSubnets: { subnetType: SubnetType.PRIVATE_ISOLATED },
       securityGroups: [props.clientSecurityGroup],
-      environment: { KNORIA_ONTOP_URL: 'http://ontop.knoria.internal:8080' },
+      environment: { KNORIA_ONTOP_URL: `http://ontop.${props.domain}:8080` },
     });
   }
 }

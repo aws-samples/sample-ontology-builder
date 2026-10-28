@@ -22,17 +22,25 @@ import { Construct } from 'constructs';
 // permission): application/questions/answer_metrics.py (how a question's run ended) and
 // cost_metrics.py (what the model cost). Their dimensions are a model id and a path, never
 // a project, a person or the customer's data.
-const NAMESPACE = 'Knoria';
+// Their namespace is the install's (stacks/install-names.ts metricNamespace): Knoria for
+// the legacy install, Knoria/<id> for another, so two installs in a region do not alarm on
+// each other's questions.
 const HOUR = Duration.hours(1);
 
 /** A Knoria metric in all (no dimension), summed (or `statistic`) over an hour. */
-function knoria(metricName: string, statistic = 'Sum'): Metric {
-  return new Metric({ namespace: NAMESPACE, metricName, statistic, period: HOUR });
+function knoria(namespace: string, metricName: string, statistic = 'Sum'): Metric {
+  return new Metric({ namespace, metricName, statistic, period: HOUR });
 }
 
 /** Each series of a Knoria metric by `dimensions` (a dashboard's search: alarms read none). */
-function each(metricName: string, dimensions: string[], statistic: string, label: string) {
-  const schema = [NAMESPACE, ...dimensions].join(',');
+function each(
+  namespace: string,
+  metricName: string,
+  dimensions: string[],
+  statistic: string,
+  label: string,
+) {
+  const schema = [namespace, ...dimensions].join(',');
   return new MathExpression({
     expression: `SEARCH('{${schema}} MetricName="${metricName}"', '${statistic}', 3600)`,
     label,
@@ -51,13 +59,19 @@ export class Monitoring extends Construct {
   private readonly action: SnsAction;
   /** Dashboards are one per name in the whole account, not per region. */
   private readonly dashboardName: string;
+  private readonly namespace: string;
 
-  constructor(scope: Construct, id: string, props: { email?: string; dashboardName: string }) {
+  constructor(
+    scope: Construct,
+    id: string,
+    props: { email?: string; dashboardName: string; metricNamespace: string },
+  ) {
     super(scope, id);
     this.topic = new Topic(this, 'Alarms', { displayName: 'Knoria alarms' });
     if (props.email) this.topic.addSubscription(new EmailSubscription(props.email));
     this.action = new SnsAction(this.topic);
     this.dashboardName = props.dashboardName;
+    this.namespace = props.metricNamespace;
   }
 
   private alarm(
@@ -86,8 +100,8 @@ export class Monitoring extends Construct {
    * dashboard of them, by model and path.
    */
   watchAnswers(): void {
-    const questions = knoria('Questions');
-    const failed = knoria('Failed');
+    const questions = knoria(this.namespace, 'Questions');
+    const failed = knoria(this.namespace, 'Failed');
     const failedShare = new MathExpression({
       expression: 'IF(questions >= 3, 100 * failed / questions, 0)',
       usingMetrics: { questions, failed },
@@ -102,7 +116,7 @@ export class Monitoring extends Construct {
       25,
       'A quarter or more of the questions in an hour failed (3 or more asked)',
     );
-    const p90 = knoria('AnswerMs', 'p90');
+    const p90 = knoria(this.namespace, 'AnswerMs', 'p90');
     this.alarm(
       'AnswerLatencyP90',
       p90,
@@ -110,7 +124,7 @@ export class Monitoring extends Construct {
       'The slowest tenth of the answers in an hour took 3 minutes or more',
       true,
     );
-    const usd = knoria('ModelUsd');
+    const usd = knoria(this.namespace, 'ModelUsd');
     this.alarm('ModelCostHour', usd, 20, 'The model cost $20 or more in an hour');
 
     new Dashboard(this, 'Dashboard', {
@@ -121,13 +135,16 @@ export class Monitoring extends Construct {
           new GraphWidget({
             width: 12,
             title: 'Questions and failures an hour',
-            left: [questions, failed, knoria('Crashed')],
+            left: [questions, failed, knoria(this.namespace, 'Crashed')],
             right: [failedShare],
           }),
           new GraphWidget({
             width: 12,
             title: 'Answer time p90 by model (ms)',
-            left: [p90.with({ label: 'all' }), each('AnswerMs', ['Model'], 'p90', 'p90')],
+            left: [
+              p90.with({ label: 'all' }),
+              each(this.namespace, 'AnswerMs', ['Model'], 'p90', 'p90'),
+            ],
             leftAnnotations: [{ value: 180_000, label: 'alarm' }],
           }),
         ],
@@ -135,13 +152,16 @@ export class Monitoring extends Construct {
           new GraphWidget({
             width: 12,
             title: 'Model cost an hour (USD) by path and model',
-            left: [usd.with({ label: 'all' }), each('ModelUsd', ['Engine', 'Model'], 'Sum', 'usd')],
+            left: [
+              usd.with({ label: 'all' }),
+              each(this.namespace, 'ModelUsd', ['Engine', 'Model'], 'Sum', 'usd'),
+            ],
             leftAnnotations: [{ value: 20, label: 'alarm' }],
           }),
           new GraphWidget({
             width: 12,
             title: 'Uses without a price, by path and model',
-            left: [each('UnpricedUses', ['Engine', 'Model'], 'Sum', 'unpriced')],
+            left: [each(this.namespace, 'UnpricedUses', ['Engine', 'Model'], 'Sum', 'unpriced')],
           }),
         ],
       ],

@@ -1,21 +1,25 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >
-  Knoria teardown: a CodeBuild project that deletes every Knoria stack and what the
-  stacks retain (scripts/cloudshell/build-destroy.sh). Created and deleted by destroy.sh
-  (run from AWS CloudShell).
+  Knoria teardown: a CodeBuild project that deletes one install of Knoria (its stacks and
+  what they retain; scripts/cloudshell/build-destroy.sh). Created and deleted by
+  destroy.sh (run from AWS CloudShell).
 
 Parameters:
   SourceBucket:
     Type: String
     Description: The deploy bucket in this account holding the uploaded teardown script.
-  ScriptKey:
+  ScriptPrefix:
     Type: String
-    Description: The teardown script's key.
+    Description: The key prefix of the teardown script and install.sh beside it.
+  InstallId:
+    Type: String
+    AllowedPattern: '^[a-z][a-z0-9]{1,11}$'
+    Description: The install deleted (scripts/cloudshell/install.sh); no other is touched.
   KeepData:
     Type: String
     AllowedValues: ['', '1']
     Default: ''
-    Description: 1 deletes the app only; Knoria-Data, Knoria-Graph and the user pool stay.
+    Description: 1 deletes the app only; the install's data, graph and user pool stay.
 
 Resources:
   CodeBuildServiceRole:
@@ -176,8 +180,6 @@ Resources:
                 Resource:
                   - 'arn:aws:iam::*:role/cdk-hnb659fds-*'
                   - 'arn:aws:iam::*:role/Knoria-*'
-                  - 'arn:aws:iam::*:role/text2sql-api-role'
-                  - 'arn:aws:iam::*:role/text2sql-api-role-*'
               - Sid: ServiceLinkedRoles
                 Effect: Allow
                 Action:
@@ -203,8 +205,10 @@ Resources:
         EnvironmentVariables:
           - Name: SOURCE_BUCKET
             Value: !Ref SourceBucket
-          - Name: SCRIPT_KEY
-            Value: !Ref ScriptKey
+          - Name: SCRIPT_PREFIX
+            Value: !Ref ScriptPrefix
+          - Name: KNORIA_INSTALL_ID
+            Value: !Ref InstallId
           - Name: KNORIA_KEEP_DATA
             Value: !Ref KeepData
       Source:
@@ -217,8 +221,10 @@ Resources:
             build:
               commands:
                 - set -euo pipefail
-                - aws s3 cp --quiet "s3://$SOURCE_BUCKET/$SCRIPT_KEY" /tmp/build-destroy.sh
-                - bash /tmp/build-destroy.sh
+                - mkdir -p /tmp/teardown
+                - aws s3 cp --quiet "s3://$SOURCE_BUCKET/$SCRIPT_PREFIX/build-destroy.sh" /tmp/teardown/
+                - aws s3 cp --quiet "s3://$SOURCE_BUCKET/$SCRIPT_PREFIX/install.sh" /tmp/teardown/
+                - bash /tmp/teardown/build-destroy.sh
 
 Outputs:
   ProjectName:

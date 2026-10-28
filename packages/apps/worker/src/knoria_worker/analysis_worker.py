@@ -73,6 +73,7 @@ from application.documents.document_queue import QueueJob, QueueTurns
 from application.documents.document_search import DocumentSearch
 from application.documents.document_vectors import VectorIndex
 from application.documents.web_sources import WebSources, tier_readings
+from application.install_names import install_names
 from application.knowledge.candidate_texts import CandidateTexts
 from application.knowledge.display_texts import TextPreparer
 from application.knowledge.expansion_intake import ExpansionIntake
@@ -1160,7 +1161,7 @@ def _copy_catalog(event: dict[str, Any]) -> dict[str, Any]:
         tables,
         get_settings().copies_bucket,
         event["import_id"],
-        f"kcopy_{event['import_id']}",
+        install_names().copy_database_prefix + event["import_id"],
     )
 
 
@@ -1221,7 +1222,8 @@ def _copy_connect(event: dict[str, Any]) -> dict[str, Any]:
     )
     projects.create(project, owners[0])
     config = WarehouseCopyConfig(
-        import_id=event["import_id"], glue_database=f"kcopy_{event['import_id']}"
+        import_id=event["import_id"],
+        glue_database=install_names().copy_database_prefix + event["import_id"],
     )
     catalog = glue_access.capture_catalog(boto3.Session(), [config.glue_database])
     source_id = f"source-{uuid.uuid4().hex[:12]}"
@@ -1251,8 +1253,13 @@ def _copy_delete(event: dict[str, Any]) -> dict[str, Any]:
 
     our_s3, our_glue = our_clients()
     import_id = event["import_id"]
+    settings = get_settings()
     return delete_copy(
-        our_s3, our_glue, get_settings().copies_bucket, import_id, f"kcopy_{import_id}"
+        our_s3,
+        our_glue,
+        settings.copies_bucket,
+        import_id,
+        install_names().copy_database_prefix + import_id,
     )
 
 
