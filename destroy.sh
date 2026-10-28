@@ -5,14 +5,16 @@
 #
 # A CodeBuild project (destroy-codebuild.yml) runs scripts/cloudshell/build-destroy.sh,
 # so the hour CloudFront, Neptune and the VPC functions take to go does not depend on
-# this shell. It deletes, in this order:
-#   Knoria-App, Knoria-Ontop, Knoria-Edge (us-east-1); the Neptune cluster, Knoria-Graph;
-#   Knoria-Data; then what they retained: the DynamoDB table, the S3 buckets (every
-#   version), the S3 Vectors bucket, the Cognito user pool, the Glue databases knoria_*
-#   and kcopy_*, log groups by Knoria's names, and the worker role text2sql-api-role when
-#   deploy.sh created it.
-# Only resources of a Knoria stack, or named by Knoria's prefixes, are touched. CDK's
-# bootstrap (CDKToolkit) and anything else in the account stay.
+# this shell. It deletes the install in one region, in this order:
+#   Knoria-App, Knoria-Ontop, the region's edge stack (Knoria-Edge-<region>, us-east-1);
+#   the Neptune cluster, Knoria-Graph; Knoria-Data; then what they retained: the DynamoDB
+#   table, the S3 buckets (every version), the S3 Vectors bucket, the Cognito user pool,
+#   the Glue databases knoria_* and kcopy_*, log groups by Knoria's names, and the
+#   region's worker role (text2sql-api-role-<region>) when deploy.sh created it.
+# An install in another region of the account is not touched. One deployed before region
+# names (Knoria-Edge, text2sql-api-role) has them deleted only when they are this region's
+# (scripts/cloudshell/build-destroy.sh, step 0). Only resources of a Knoria stack, or named
+# by Knoria's prefixes, are touched. CDK's bootstrap (CDKToolkit) and anything else stay.
 #
 set -euo pipefail
 
@@ -32,7 +34,7 @@ usage() {
   cat <<EOF
 Usage: ./destroy.sh [OPTIONS]
 
-  --keep-data            Delete the app only: Knoria-App, Knoria-Ontop, Knoria-Edge.
+  --keep-data            Delete the app only: Knoria-App, Knoria-Ontop, the edge stack.
                            Knoria-Data, Knoria-Graph, the user pool and the Glue
                            databases stay (a later deploy.sh uses them again).
   --purge-deploy-bucket  Also empty and delete the deploy bucket deploy.sh made.
@@ -59,20 +61,6 @@ done
 
 ACCOUNT_ID=$(aws sts get-caller-identity --region "$EDGE_REGION" --query Account --output text)
 
-knoria_regions() {  # the listed regions with a Knoria-App or Knoria-Data stack, one a line
-  local r
-  for r in "${KNORIA_REGIONS[@]}"; do
-    (
-      for stack in Knoria-App Knoria-Data; do
-        if aws cloudformation describe-stacks --stack-name "$stack" --region "$r" >/dev/null 2>&1; then
-          echo "$r"
-          break
-        fi
-      done
-    ) &
-  done
-  wait
-}
 FOUND=()
 if [[ -z "$REGION_FLAG" && -t 0 ]]; then
   echo "Looking for Knoria stacks in ${#KNORIA_REGIONS[@]} regions ..."
@@ -88,15 +76,21 @@ if [[ -n "$RUN_PREFLIGHT" ]]; then
 fi
 [[ -f "$TEARDOWN_SCRIPT" ]] || { echo "missing $TEARDOWN_SCRIPT" >&2; exit 1; }
 
+install_names
 echo ""
 echo "Knoria stacks here:"
-for pair in "Knoria-App $REGION" "Knoria-Ontop $REGION" "Knoria-Edge $EDGE_REGION" \
+for pair in "Knoria-App $REGION" "Knoria-Ontop $REGION" "$EDGE_STACK $EDGE_REGION" \
   "Knoria-Graph $REGION" "Knoria-Data $REGION"; do
   read -r stack region <<<"$pair"
-  status=$(aws cloudformation describe-stacks --stack-name "$stack" --region "$region" \
-    --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo "not there")
-  echo "  $stack ($region): $status"
+  status=$(stack_status "$stack" "$region" || echo unreadable)
+  echo "  $stack ($region): ${status/#NONE/not there}"
 done
+if [[ -n "$REGIONAL_NAMES" && "$(stack_status "$LEGACY_EDGE_STACK" "$EDGE_REGION" || true)" != NONE ]]; then
+  echo "  ($LEGACY_EDGE_STACK in $EDGE_REGION is an install's made before region names: deleted"
+  echo "   only if it serves $REGION)"
+fi
+others=$(printf '%s\n' "${FOUND[@]}" | grep -vx "$REGION" | tr '\n' ' ' || true)
+[[ -n "${others// /}" ]] && echo "Knoria in other regions, not touched: $others"
 echo ""
 if [[ -n "$KEEP_DATA" ]]; then
   echo "This deletes the Knoria app in $ACCOUNT_ID, region $REGION; its data (Knoria-Data,"

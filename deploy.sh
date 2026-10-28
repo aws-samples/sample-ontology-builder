@@ -12,6 +12,11 @@
 #   3. Create a CodeBuild project (CloudFormation, deploy-codebuild.yml) that runs
 #      scripts/cloudshell/build-deploy.sh: model smoke, web build, CDK bootstrap, the
 #      worker role, cdk deploy --all.
+#
+# One account may hold an install in each region: a new install names after its region
+# what the account holds once (KNORIA_REGIONAL_NAMES=1: Knoria-Edge-<region>,
+# text2sql-api-role-<region>; scripts/cloudshell/region.sh install_names). An install
+# deployed before those names is updated under the names it has.
 #   4. Follow the build, then delete the CodeBuild stack, whatever happened (EXIT trap).
 #   5. Create the first sign-in (--admin-email) and print the app's URL.
 #
@@ -141,6 +146,7 @@ echo "Resolving the AWS account ..."
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 echo "  Account: $ACCOUNT_ID"
 echo "  Region:  $REGION ($REGION_FROM)"
+install_names
 
 if [[ -n "$RUN_PREFLIGHT" ]]; then
   echo ""
@@ -285,6 +291,7 @@ if [[ -n "$ENV_FILE" ]]; then
     if [[ "$value" =~ ^\'(.*)\'$ || "$value" =~ ^\"(.*)\"$ ]]; then value="${BASH_REMATCH[1]}"; fi
     case "$name" in
       KNORIA_INITIAL_*) echo "  $name ignored: the first sign-in is --admin-email" >&2; continue ;;
+      KNORIA_REGIONAL_NAMES) echo "  $name ignored: deploy.sh decides it (what is in $REGION)" >&2; continue ;;
     esac
     set_value "$name" "$value"
   done <"$ENV_FILE"
@@ -296,13 +303,19 @@ fi
 ALARM_EMAIL="${ALARM_EMAIL:-$ADMIN_EMAIL}"
 [[ -n "$ALARM_EMAIL" && ! -v "VALUES[KNORIA_ALARM_EMAIL]" ]] && set_value KNORIA_ALARM_EMAIL "$ALARM_EMAIL"
 set_value KNORIA_CI_SKIP "$CI_SKIP"
+[[ -n "$REGIONAL_NAMES" ]] && set_value KNORIA_REGIONAL_NAMES 1
 [[ -n "$SKIP_MODEL_SMOKE" ]] && set_value KNORIA_SKIP_MODEL_SMOKE "$SKIP_MODEL_SMOKE"
 for name in "${ORDER[@]}"; do printf '%s=%s\n' "$name" "${VALUES[$name]}"; done >"$SETTINGS"
 
 echo ""
 echo "Deploying Knoria into account $ACCOUNT_ID:"
-echo "  region:   $REGION ($REGION_FROM); the CloudFront web ACL (Knoria-Edge) in $EDGE_REGION"
-echo "  stacks:   Knoria-Edge, Knoria-Data, Knoria-Graph,${WITH_ONTOP:+ Knoria-Ontop,} Knoria-App"
+echo "  region:   $REGION ($REGION_FROM); the CloudFront web ACL ($EDGE_STACK) in $EDGE_REGION"
+echo "  stacks:   $EDGE_STACK, Knoria-Data, Knoria-Graph,${WITH_ONTOP:+ Knoria-Ontop,} Knoria-App"
+if [[ -n "$REGIONAL_NAMES" ]]; then
+  echo "  worker:   $WORKER_ROLE (customer roles trust it by name; named after the region)"
+else
+  echo "  worker:   $WORKER_ROLE (the names this install was deployed with, kept)"
+fi
 echo "  settings:"
 sed 's/^/    /' "$SETTINGS"
 if [[ -n "$ADMIN_EMAIL" ]]; then

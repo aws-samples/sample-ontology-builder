@@ -6,6 +6,7 @@ import { AppStack } from './stacks/app-stack.js';
 import { DataStack } from './stacks/data-stack.js';
 import { EdgeStack } from './stacks/edge-stack.js';
 import { GraphStack } from './stacks/graph-stack.js';
+import { installNames } from './stacks/install-names.js';
 import { OntopStack } from './stacks/ontop-stack.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -19,9 +20,13 @@ const region = process.env.CDK_DEFAULT_REGION;
 if (!account || !region) throw new Error('No AWS account/region resolved from AWS_PROFILE.');
 const env = { account, region };
 
+// What one account holds once (stacks/install-names.ts): named after the region when
+// deploy.sh (CloudShell) sets KNORIA_REGIONAL_NAMES=1; unset on the laptop release path.
+const names = installNames(region, flag('KNORIA_REGIONAL_NAMES'));
+
 const app = new App();
 // CloudFront takes its web ACL from us-east-1; the app stack reads the ARN across regions.
-const edge = new EdgeStack(app, 'Knoria-Edge', {
+const edge = new EdgeStack(app, names.edgeStack, {
   env: { account, region: 'us-east-1' },
   crossRegionReferences: true,
 });
@@ -50,7 +55,8 @@ new AppStack(app, 'Knoria-App', {
   documents: data.documents,
   copies: data.copies,
   documentVectorIndexArn: data.documentVectors.attrIndexArn,
-  dbAccessRoleName: 'text2sql-api-role',
+  dbAccessRoleName: names.workerRole,
+  accountWideNameSuffix: names.accountWideNameSuffix,
   // Customer roles connected before the External ID check, each for its one project
   // (local.env: role-arn=project-id, comma-separated).
   trustedRoles: trustedRoles(process.env.KNORIA_TRUSTED_ROLES ?? ''),
@@ -93,6 +99,13 @@ new AppStack(app, 'Knoria-App', {
   mcpCallbackUrls: explicitList('KNORIA_MCP_CALLBACK_URLS'),
   mcpAllowedOrigins: explicitList('KNORIA_MCP_ALLOWED_ORIGINS'),
 });
+
+function flag(name: string): boolean {
+  const value = process.env[name];
+  if (!value || value === '0') return false;
+  if (value === '1') return true;
+  throw new Error(`${name} is 0 or 1, not ${value}`);
+}
 
 function explicitList(name: string): string[] {
   const value = process.env[name];

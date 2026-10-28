@@ -16,8 +16,10 @@
 #      model in us-east-1 (the one region it is offered in).
 #   4. Quotas: CodeBuild ARM builds (Large for deploy, Small for destroy) and Lambda
 #      concurrency above what the stacks reserve.
-#   5. CDK bootstrap in the app's region and us-east-1, and names a first deploy would
-#      collide with (left by an earlier install whose stacks are gone).
+#   5. CDK bootstrap in the app's region and us-east-1, names a first deploy would
+#      collide with (left by an earlier install whose stacks are gone), the names this
+#      install takes (region.sh install_names), and Knoria in other regions of the account
+#      (told, not a failure: each region's install has names of its own).
 #
 # Exit 0: all passed. Exit 2: something failed (listed). Exit 1: the check could not run.
 #
@@ -327,11 +329,33 @@ else
   fi
   [[ "$leftover" -eq 0 ]] && ok "no leftover Athena workgroup or Cognito domain"
 fi
-if aws iam get-role --role-name text2sql-api-role >/dev/null 2>&1; then
-  note "worker role text2sql-api-role exists: the deploy keeps it and adds its policies"
-else
-  note "worker role text2sql-api-role absent: the deploy build creates it"
+if install_names; then
+  if [[ -n "$REGIONAL_NAMES" ]]; then
+    note "names: $EDGE_STACK ($EDGE_REGION) and worker role $WORKER_ROLE (named after $REGION)"
+  else
+    note "names: $EDGE_STACK and $WORKER_ROLE, as the Knoria-App here was deployed with (kept)"
+  fi
+  if aws iam get-role --role-name "$WORKER_ROLE" >/dev/null 2>&1; then
+    note "worker role $WORKER_ROLE exists: the deploy keeps it and adds its policies"
+  else
+    note "worker role $WORKER_ROLE absent: the deploy build creates it"
+  fi
 fi
+# Another region's install shares nothing with this one but the account and CDK's
+# us-east-1 bootstrap; one deployed before region names keeps Knoria-Edge and
+# text2sql-api-role, which this install does not take.
+others=()
+while read -r r; do
+  [[ -n "$r" && "$r" != "$REGION" ]] && others+=("$r")
+done < <(knoria_regions | sort)
+for r in "${others[@]}"; do
+  if [[ "$(stack_status "Knoria-Edge-$r" "$EDGE_REGION" 2>/dev/null)" == NONE ]]; then
+    note "Knoria is also in $r (unsuffixed names: Knoria-Edge, text2sql-api-role); not touched"
+  else
+    note "Knoria is also in $r (Knoria-Edge-$r, text2sql-api-role-$r); not touched"
+  fi
+done
+[[ ${#others[@]} -eq 0 ]] && ok "no Knoria in the other listed regions"
 
 echo ""
 if [[ ${#FAILED[@]} -eq 0 ]]; then

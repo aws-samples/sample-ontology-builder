@@ -69,8 +69,11 @@ export function webSecurityHeaders(
   scope: Construct,
   id: string,
   origins: WebOrigins,
+  /** CloudFront holds one policy a name per account; unset, CDK names it by its path. */
+  name?: string,
 ): ResponseHeadersPolicy {
   return new ResponseHeadersPolicy(scope, id, {
+    responseHeadersPolicyName: name,
     comment: 'Knoria: HSTS, no sniffing, no framing, strict referrer, content security policy',
     securityHeadersBehavior: {
       strictTransportSecurity: {

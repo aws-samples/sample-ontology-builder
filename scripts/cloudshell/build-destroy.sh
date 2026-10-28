@@ -11,13 +11,25 @@
 # the stacks' own resources, or after a stack is gone by its aws:cloudformation:stack-name
 # tag, and deleted then. Nothing is matched by anything but a Knoria stack, a Knoria name
 # prefix, or the tag deploy put on the worker role. CDKToolkit is never touched.
+#
+# One account may hold an install in each region. Only this region's is deleted: its edge
+# stack in us-east-1 and its worker role are the ones named after the region
+# (Knoria-Edge-<region>, text2sql-api-role-<region>: packages/infra/stacks/install-names.ts).
+# An install deployed before those names keeps Knoria-Edge and text2sql-api-role; they are
+# deleted only when they are this region's (below), never another region's install's.
 set -euo pipefail
 
 : "${AWS_REGION:?AWS_REGION is set by CodeBuild}"
 REGION=$AWS_REGION
 EDGE_REGION=us-east-1
 KEEP_DATA=${KNORIA_KEEP_DATA:-}
-WORKER_ROLE=text2sql-api-role
+LEGACY_EDGE_STACK=Knoria-Edge
+LEGACY_WORKER_ROLE=text2sql-api-role
+REGIONAL_EDGE_STACK="Knoria-Edge-$REGION"
+REGIONAL_WORKER_ROLE="text2sql-api-role-$REGION"
+# A Lambda log group of a region-named edge stack (CloudFormation names its functions
+# <stack>-<id>-<random>), told apart from the unsuffixed stack's.
+REGIONAL_EDGE_LOGS='^/aws/lambda/Knoria-Edge-[a-z]{2}(-[a-z]+)+-[0-9]+-'
 # This build's own log group stays until destroy.sh deletes it after the build.
 OWN_LOG_GROUP="/aws/codebuild/${CODEBUILD_BUILD_ID%%:*}"
 FAILED=0
@@ -38,6 +50,15 @@ aws --version
 stack_status() {  # stack region -> status, or NONE
   aws cloudformation describe-stacks --stack-name "$1" --region "$2" \
     --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo NONE
+}
+
+stack_present() {  # stack region -> 0 there, 1 not; an error reads as there (nothing is deleted on it)
+  local out
+  out=$(aws cloudformation describe-stacks --stack-name "$1" --region "$2" \
+    --query 'Stacks[0].StackStatus' --output text 2>&1) && return 0
+  [[ "$out" == *"does not exist"* ]] && return 1
+  echo "  ! could not read $1 in $2 (${out:0:160}): taken as there" >&2
+  return 0
 }
 
 resources_of() {  # stack region type -> physical ids, one a line
@@ -182,6 +203,66 @@ delete_user_pool() {  # pool id
 
 name_of_arn() { echo "${1##*/}"; }  # table/X, userpool/X, bucket ARNs end in their name
 
+edge_owner() {  # edge stack -> the region whose app reads its web ACL, or empty if unreadable
+  # CDK's cross-region export writer names the app's region; an app in us-east-1 itself
+  # reads a plain export instead, and the template has no writer.
+  aws cloudformation get-template --stack-name "$1" --region "$EDGE_REGION" \
+    --query TemplateBody --output json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    body = json.load(sys.stdin)
+except ValueError:
+    sys.exit(0)
+if isinstance(body, str):
+    body = json.loads(body)
+regions = {r["Properties"]["WriterProps"]["region"] for r in body.get("Resources", {}).values()
+           if r.get("Type") == "Custom::CrossRegionExportWriter"}
+print(regions.pop() if len(regions) == 1 else sys.argv[1] if not regions else "")
+' "$EDGE_REGION"
+}
+
+unsuffixed_apps_elsewhere() {  # regions but this one whose Knoria-App uses the unsuffixed names
+  local regions r
+  regions=$(aws ec2 describe-regions --region "$EDGE_REGION" --query 'Regions[].RegionName' \
+    --output text 2>/dev/null) || { echo "unreadable"; return 0; }
+  for r in $regions; do
+    [[ "$r" == "$REGION" ]] && continue
+    (
+      if stack_present Knoria-App "$r" && ! stack_present "Knoria-Edge-$r" "$EDGE_REGION"; then
+        echo "$r"
+      fi
+    ) &
+  done
+  wait
+}
+
+# --------------------------------------------------------------------------
+# 0. Which edge stack and worker role are this region's
+# --------------------------------------------------------------------------
+say "install names in $REGION"
+EDGE_STACK=""
+if stack_present "$REGIONAL_EDGE_STACK" "$EDGE_REGION" ||
+  aws iam get-role --role-name "$REGIONAL_WORKER_ROLE" >/dev/null 2>&1; then
+  EDGE_STACK=$REGIONAL_EDGE_STACK
+  WORKER_ROLE=$REGIONAL_WORKER_ROLE
+  echo "named after the region: $EDGE_STACK ($EDGE_REGION), worker role $WORKER_ROLE"
+else
+  # Deployed before region names (or already gone): the unsuffixed edge stack is this
+  # region's only if it writes its web ACL here; the role is decided in step 3.
+  WORKER_ROLE=$LEGACY_WORKER_ROLE
+  if stack_present "$LEGACY_EDGE_STACK" "$EDGE_REGION"; then
+    owner=$(edge_owner "$LEGACY_EDGE_STACK")
+    if [[ "$owner" == "$REGION" ]]; then
+      EDGE_STACK=$LEGACY_EDGE_STACK
+      echo "unsuffixed names: $EDGE_STACK ($EDGE_REGION) serves $REGION"
+    else
+      echo "$LEGACY_EDGE_STACK ($EDGE_REGION) serves ${owner:-a region that could not be read}: kept"
+    fi
+  else
+    echo "no edge stack of $REGION's in $EDGE_REGION"
+  fi
+fi
+
 # --------------------------------------------------------------------------
 # 1. The app and what serves it
 # --------------------------------------------------------------------------
@@ -189,10 +270,13 @@ mapfile -t user_pools < <(resources_of Knoria-App "$REGION" AWS::Cognito::UserPo
 delete_stack Knoria-App "$REGION" || true
 delete_stack Knoria-Ontop "$REGION" || true
 # The web ACL is the app's; it is deleted once CloudFront no longer uses it.
-if [[ "$(stack_status Knoria-App "$REGION")" == NONE ]]; then
-  delete_stack Knoria-Edge "$EDGE_REGION" || true
-else
-  warn "Knoria-Edge kept: Knoria-App is still there and reads its web ACL"
+# No edge stack of this region's (step 0): the one in us-east-1, if any, is another's.
+if [[ -n "$EDGE_STACK" ]]; then
+  if [[ "$(stack_status Knoria-App "$REGION")" == NONE ]]; then
+    delete_stack "$EDGE_STACK" "$EDGE_REGION" || true
+  else
+    warn "$EDGE_STACK kept: Knoria-App is still there and reads its web ACL"
+  fi
 fi
 
 # --------------------------------------------------------------------------
@@ -258,13 +342,14 @@ fi
 # 3. Logs, repositories and the worker role, by Knoria's names
 # --------------------------------------------------------------------------
 say "log groups"
-sweep_logs() {  # region prefix...
-  local region=$1 prefix group
-  shift
+sweep_logs() {  # region skip-regex prefix...; a group the regex matches is left
+  local region=$1 skip=$2 prefix group
+  shift 2
   for prefix in "$@"; do
     for group in $(aws logs describe-log-groups --region "$region" --log-group-name-prefix "$prefix" \
       --query 'logGroups[].logGroupName' --output text); do
       [[ "$group" == None || "$group" == "$OWN_LOG_GROUP" ]] && continue
+      [[ "$group" =~ $skip ]] && continue
       if aws logs delete-log-group --log-group-name "$group" --region "$region"; then
         echo "deleted $group ($region)"
       else
@@ -273,10 +358,18 @@ sweep_logs() {  # region prefix...
     done
   done
 }
-sweep_logs "$REGION" Knoria- /aws/lambda/Knoria- /aws/vendedlogs/states/Knoria- \
+# Edge stacks' groups are left here (in us-east-1 they may be another install's), and
+# swept below for this region's edge stack once it is gone.
+sweep_logs "$REGION" Knoria-Edge Knoria- /aws/lambda/Knoria- /aws/vendedlogs/states/Knoria- \
   /aws/states/Knoria- /aws/bedrock-agentcore/runtimes/knoria_ /aws/codebuild/knoria-codebuild- \
   /aws/apigateway/Knoria- /ecs/Knoria-
-sweep_logs "$EDGE_REGION" Knoria- /aws/lambda/Knoria-
+if [[ -n "$EDGE_STACK" && "$(stack_status "$EDGE_STACK" "$EDGE_REGION")" == NONE ]]; then
+  if [[ "$EDGE_STACK" == "$LEGACY_EDGE_STACK" ]]; then
+    sweep_logs "$EDGE_REGION" "$REGIONAL_EDGE_LOGS" "/aws/lambda/$EDGE_STACK-"
+  else
+    sweep_logs "$EDGE_REGION" '^$' "/aws/lambda/$EDGE_STACK-"
+  fi
+fi
 
 say "ECR repositories knoria*"
 # CDK puts every image in the bootstrap repository (CDKToolkit's), which stays.
@@ -295,6 +388,10 @@ if ! aws iam get-role --role-name "$WORKER_ROLE" >/dev/null 2>&1; then
   echo "not there"
 elif [[ "$(stack_status Knoria-App "$REGION")" != NONE ]]; then
   warn "kept: Knoria-App still uses it"
+elif [[ "$WORKER_ROLE" == "$LEGACY_WORKER_ROLE" ]] &&
+  users=$(unsuffixed_apps_elsewhere | sort | tr '\n' ' ') && [[ -n "$users" ]]; then
+  # The unsuffixed role is shared by every install deployed before region names.
+  echo "kept: the Knoria-App in ${users% } uses it (customer roles trust it by name)"
 elif [[ "$(aws iam list-role-tags --role-name "$WORKER_ROLE" \
   --query "Tags[?Key=='knoria:created-by'].Value | [0]" --output text)" != cloudshell-deploy ]]; then
   echo "kept: not created by deploy.sh (no knoria:created-by tag); customer roles may trust it"
@@ -313,7 +410,7 @@ fi
 # 4. What is left
 # --------------------------------------------------------------------------
 say "Knoria stacks left"
-for pair in "Knoria-App $REGION" "Knoria-Ontop $REGION" "Knoria-Edge $EDGE_REGION" \
+for pair in "Knoria-App $REGION" "Knoria-Ontop $REGION" "${EDGE_STACK:-$REGIONAL_EDGE_STACK} $EDGE_REGION" \
   "Knoria-Graph $REGION" "Knoria-Data $REGION"; do
   read -r stack region <<<"$pair"
   echo "  $stack ($region): $(stack_status "$stack" "$region")"

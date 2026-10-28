@@ -10,9 +10,19 @@
 # terminal, this shell's region is used, and with none the script stops. Sets REGION and
 # REGION_FROM, and exports AWS_REGION / AWS_DEFAULT_REGION as REGION for every aws call.
 #
-# Only the CloudFront web ACL (Knoria-Edge) and the document embeddings model (Nova 2
+# Only the CloudFront web ACL (the edge stack) and the document embeddings model (Nova 2
 # multimodal embeddings, offered in us-east-1 only) are in us-east-1, whatever the app's
 # region is.
+#
+#   install_names
+#
+# After resolve_region: sets EDGE_STACK, WORKER_ROLE and REGIONAL_NAMES for REGION's
+# install. One account may hold an install in each region, so what the account holds once
+# is named after the region (packages/infra/stacks/install-names.ts, KNORIA_REGIONAL_NAMES):
+# the edge stack Knoria-Edge-<region> in us-east-1 and the worker role
+# text2sql-api-role-<region>. An install deployed before (a Knoria-App with no
+# Knoria-Edge-<region>; the laptop release path's) keeps Knoria-Edge and text2sql-api-role:
+# its customers' roles trust that worker role by name.
 
 EDGE_REGION=us-east-1
 
@@ -34,6 +44,9 @@ KNORIA_REGIONS=(
   us-east-1 us-east-2 us-west-2 ca-central-1 sa-east-1
   eu-central-1 eu-west-1 eu-west-2 eu-west-3 eu-north-1
 )
+
+LEGACY_EDGE_STACK=Knoria-Edge
+LEGACY_WORKER_ROLE=text2sql-api-role
 
 valid_region() { [[ "$1" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]]; }
 
@@ -118,4 +131,44 @@ require_region_enabled() {  # stops when REGION is not one, or not enabled for t
     *InvalidParameterValue*) echo "$REGION is not an AWS region" >&2; exit 1 ;;
   esac
   return 0  # enabled, or unreadable (no ec2:DescribeRegions): the calls after say more
+}
+
+stack_status() {  # stack region -> its status, or NONE; stops on any other error
+  local out
+  if out=$(aws cloudformation describe-stacks --stack-name "$1" --region "$2" \
+    --query 'Stacks[0].StackStatus' --output text 2>&1); then
+    echo "$out"
+  elif [[ "$out" == *"does not exist"* ]]; then
+    echo NONE
+  else
+    # A read that failed must not pass for "no install here": the names would change.
+    echo "could not read stack $1 in $2: ${out:0:200}" >&2
+    return 1
+  fi
+}
+
+install_names() {  # REGION -> EDGE_STACK, WORKER_ROLE, REGIONAL_NAMES (1, or empty)
+  local app edge
+  app=$(stack_status Knoria-App "$REGION") || return 1
+  edge=$(stack_status "Knoria-Edge-$REGION" "$EDGE_REGION") || return 1
+  if [[ "$app" != NONE && "$edge" == NONE ]]; then
+    EDGE_STACK=$LEGACY_EDGE_STACK WORKER_ROLE=$LEGACY_WORKER_ROLE REGIONAL_NAMES=""
+  else
+    EDGE_STACK="Knoria-Edge-$REGION" WORKER_ROLE="text2sql-api-role-$REGION" REGIONAL_NAMES=1
+  fi
+}
+
+knoria_regions() {  # the listed regions with a Knoria-App or Knoria-Data stack, one a line
+  local r
+  for r in "${KNORIA_REGIONS[@]}"; do
+    (
+      for stack in Knoria-App Knoria-Data; do
+        if aws cloudformation describe-stacks --stack-name "$stack" --region "$r" >/dev/null 2>&1; then
+          echo "$r"
+          break
+        fi
+      done
+    ) &
+  done
+  wait
 }

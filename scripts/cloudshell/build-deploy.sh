@@ -12,9 +12,11 @@
 #   3. Says the GitLab-CI gate is not awaited (KNORIA_CI_SKIP, a reason required).
 #   4. Runs the model smoke check (scripts/model_smoke.py) unless KNORIA_SKIP_MODEL_SMOKE.
 #   5. Builds the web app, bootstraps CDK in this region and us-east-1 when absent.
-#   6. Creates the worker role the app imports by name (text2sql-api-role) when absent.
-#   7. cdk deploy --all: Knoria-Edge, Knoria-Data, Knoria-Graph, [Knoria-Ontop], Knoria-App
-#      in their dependency order, approving every change (no terminal, no older release).
+#   6. Creates the worker role the app imports by name when absent: text2sql-api-role-<region>
+#      when deploy.sh set KNORIA_REGIONAL_NAMES=1 (a new install), else text2sql-api-role.
+#   7. cdk deploy --all: the edge stack (Knoria-Edge-<region>, or Knoria-Edge), Knoria-Data,
+#      Knoria-Graph, [Knoria-Ontop], Knoria-App in their dependency order, approving every
+#      change (no terminal, no older release).
 set -euo pipefail
 
 ZIP=${1:?usage: build-deploy.sh <source.zip> <settings.env>}
@@ -25,7 +27,6 @@ cd "$ROOT"
 : "${AWS_REGION:?AWS_REGION is set by CodeBuild}"
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 EDGE_REGION=us-east-1
-WORKER_ROLE=text2sql-api-role
 TOOLS=/opt/knoria-tools
 mkdir -p "$TOOLS/bin"
 export PATH="$TOOLS/bin:$PATH"
@@ -99,6 +100,21 @@ print(comment if re.fullmatch(r"[0-9a-f]{40}", comment) else "")
 export KNORIA_COMMIT
 echo "  commit: ${KNORIA_COMMIT:-unknown (the zip was not made by git archive)}"
 
+# The names one account holds once, as packages/infra/stacks/install-names.ts makes them.
+if [[ "${KNORIA_REGIONAL_NAMES:-}" == 1 ]]; then
+  EDGE_STACK="Knoria-Edge-$AWS_REGION" WORKER_ROLE="text2sql-api-role-$AWS_REGION"
+  # deploy.sh read the region: a Knoria-App here under the unsuffixed names would move to a
+  # new worker role, one its customers' roles do not trust.
+  if aws cloudformation describe-stacks --stack-name Knoria-App >/dev/null 2>&1 &&
+    ! aws cloudformation describe-stacks --stack-name "$EDGE_STACK" --region "$EDGE_REGION" >/dev/null 2>&1; then
+    echo "Knoria-App here was deployed without region names; run deploy.sh again (it keeps them)" >&2
+    exit 1
+  fi
+else
+  EDGE_STACK=Knoria-Edge WORKER_ROLE=text2sql-api-role
+fi
+echo "  names: $EDGE_STACK ($EDGE_REGION), worker role $WORKER_ROLE"
+
 # --------------------------------------------------------------------------
 # 3. The GitLab-CI gate (scripts/release/deploy-release.sh) is not awaited here
 # --------------------------------------------------------------------------
@@ -142,7 +158,7 @@ aws ecr-public get-login-password --region us-east-1 |
   echo "public ECR login failed; pulling anonymously"
 
 say "cdk bootstrap"
-# The app deploys here and puts the CloudFront web ACL in us-east-1 (Knoria-Edge). An
+# The app deploys here and puts the CloudFront web ACL in us-east-1 ($EDGE_STACK). An
 # environment already bootstrapped is left as it is (it may be shared with other apps);
 # cdk deploy says so if its version is too old for this CDK.
 for region in "$AWS_REGION" "$EDGE_REGION"; do
