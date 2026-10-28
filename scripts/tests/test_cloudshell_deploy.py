@@ -6,7 +6,9 @@ Read as files only; nothing here reaches AWS."""
 
 import fnmatch
 import json
+import os
 import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -116,3 +118,179 @@ def test_the_default_settings_are_names_the_infra_reads():
     infra = (ROOT / "packages/infra/main.ts").read_text()
     for name in names:
         assert f"process.env.{name}" in infra, name
+
+
+# --------------------------------------------------------------------------
+# The app's region: chosen, never fixed (scripts/cloudshell/region.sh)
+# --------------------------------------------------------------------------
+
+REGION_SH = ROOT / "scripts/cloudshell/region.sh"
+SCRIPTS = (
+    "deploy.sh",
+    "destroy.sh",
+    "preflight.sh",
+    "scripts/cloudshell/region.sh",
+    "scripts/cloudshell/build-deploy.sh",
+    "scripts/cloudshell/build-destroy.sh",
+    "deploy-codebuild.yml",
+    "destroy-codebuild.yml",
+)
+_REGION_NAME = re.compile(r"\b[a-z]{2}(?:-[a-z]+)+-\d\b")
+# us-east-1 where it is inherent, nowhere else: the CloudFront web ACL (Knoria-Edge), ECR
+# Public's login, and S3's refusal of a us-east-1 LocationConstraint.
+_INHERENT_US_EAST_1 = (
+    re.compile(r"^EDGE_REGION=us-east-1$"),
+    re.compile(r"aws ecr-public get-login-password --region us-east-1 \|"),
+    re.compile(r'if \[\[ "\$REGION" == us-east-1 \]\]; then'),
+)
+
+
+def _code_lines(name: str) -> list[str]:
+    """The script's lines without comments, help text or the region menu's list."""
+    text = (ROOT / name).read_text()
+    text = re.sub(r"\nKNORIA_REGIONS=\(.*?\n\)", "\n", text, flags=re.S)
+    text = re.sub(r"cat <<EOF\n.*?\nEOF", "", text, flags=re.S)
+    lines = []
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("#") or line.startswith("echo ") or line.startswith("read "):
+            continue
+        lines.append(line)
+    return lines
+
+
+def test_no_script_fixes_a_region_but_where_us_east_1_is_inherent():
+    for name in SCRIPTS:
+        for line in _code_lines(name):
+            for region in _REGION_NAME.findall(line):
+                assert region == "us-east-1", (name, line)
+                assert any(p.search(line) for p in _INHERENT_US_EAST_1), (name, line)
+
+
+def test_each_entry_point_resolves_the_region_before_it_uses_one():
+    for name in ("deploy.sh", "destroy.sh", "preflight.sh"):
+        text = (ROOT / name).read_text()
+        assert 'source "$SCRIPT_DIR/scripts/cloudshell/region.sh"' in text, name
+        assert 'REGION_FLAG="${2:?}"' in text, name
+        before = text[: text.index('resolve_region "$REGION_FLAG"')]
+        # destroy.sh looks for Knoria per listed region ($r) first, to preselect one.
+        assert not re.search(r"\$\{?REGION\b(?!_)", before), name
+
+
+def _resolve(*args: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    script = (
+        f'source "{REGION_SH}"; resolve_region "$@"; '
+        'echo "$REGION|$REGION_FROM|$AWS_REGION|$AWS_DEFAULT_REGION"'
+    )
+    return subprocess.run(
+        ["bash", "-c", script, "resolve", *args],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env={"PATH": os.environ["PATH"], **env},
+        check=False,
+    )
+
+
+def test_without_a_terminal_the_flag_then_aws_region_then_aws_default_region_decide():
+    both = {"AWS_REGION": "eu-west-1", "AWS_DEFAULT_REGION": "us-west-2"}
+    assert _resolve("ap-northeast-1", env=both).stdout.strip() == (
+        "ap-northeast-1|--region|ap-northeast-1|ap-northeast-1"
+    )
+    assert _resolve("", env=both).stdout.strip().startswith("eu-west-1|")
+    assert _resolve("", env={"AWS_DEFAULT_REGION": "us-west-2"}).stdout.strip() == (
+        "us-west-2|this shell's AWS_REGION|us-west-2|us-west-2"
+    )
+    none = _resolve("", env={})
+    assert none.returncode == 1 and "give --region" in none.stderr
+    bad = _resolve("seoul", env={})
+    assert bad.returncode == 1 and "not a region name" in bad.stderr
+
+
+def _menu(answers: str, default: str, *found: str, session: str = "") -> str:
+    script = (
+        f'source "{REGION_SH}"; SESSION_REGION="{session}"; '
+        'choose_region "$@" >/dev/null 2>&1; echo "$REGION"'
+    )
+    done = subprocess.run(
+        ["bash", "-c", script, "menu", default, *found],
+        input=answers,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return done.stdout.strip()
+
+
+def test_the_menu_takes_enter_a_number_or_a_name_and_asks_again_otherwise():
+    assert _menu("\n", "ap-northeast-2") == "ap-northeast-2"
+    assert _menu("3\n", "ap-northeast-2") == _region_list()[2]
+    assert _menu("me-central-1\n", "") == "me-central-1"
+    assert _menu("\n99\nnope\n2\n", "") == _region_list()[1]
+
+
+def _default(*found: str, session: str) -> str:
+    script = f'source "{REGION_SH}"; SESSION_REGION="{session}"; region_default "$@"'
+    done = subprocess.run(
+        ["bash", "-c", script, "default", *found], capture_output=True, text=True, check=True
+    )
+    return done.stdout.strip()
+
+
+def test_the_preselected_region_is_where_knoria_is_else_this_shells():
+    assert _default(session="eu-central-1") == "eu-central-1"
+    assert _default(session="") == ""
+    assert _default("us-west-2", session="eu-central-1") == "us-west-2"
+    assert _default("ap-northeast-1", "us-west-2", session="us-west-2") == "us-west-2"
+
+
+def _region_list() -> list[str]:
+    match = re.search(r"\nKNORIA_REGIONS=\(([^)]*)\)", REGION_SH.read_text())
+    assert match
+    return match.group(1).split()
+
+
+def test_the_menu_offers_at_least_the_regions_knoria_is_known_to_deploy_to():
+    regions = _region_list()
+    assert regions[0] == "ap-northeast-2"
+    assert {"ap-northeast-2", "us-east-1", "us-west-2", "ap-northeast-1", "eu-central-1"} <= set(
+        regions
+    )
+    assert len(regions) == len(set(regions))
+
+
+def test_preflight_checks_the_services_region_sh_names_and_neptunes_engine():
+    preflight = (ROOT / "preflight.sh").read_text()
+    assert '"${KNORIA_REGION_SERVICES[@]}"' in preflight
+    assert "/aws/service/global-infrastructure/regions/$REGION/services" in preflight
+    services = re.search(r"\nKNORIA_REGION_SERVICES=\(([^)]*)\)", REGION_SH.read_text())
+    assert services
+    named = set(services.group(1).split())
+    for needed in (
+        "bedrock-agentcore",
+        "s3vectors",
+        "neptune",
+        "bedrock-runtime",
+        "athena",
+        "glue",
+    ):
+        assert needed in named, needed
+    graph = (ROOT / "packages/infra/stacks/graph-stack.ts").read_text()
+    assert re.search(r"engineVersion: '[0-9.]+'", graph)  # what preflight reads
+
+
+def test_the_app_region_reaches_cdk_from_the_build_and_main_ts_fixes_only_the_edge():
+    build = (ROOT / "scripts/cloudshell/build-deploy.sh").read_text()
+    assert 'CDK_DEFAULT_REGION="$AWS_REGION"' in build
+    main = (ROOT / "packages/infra/main.ts").read_text()
+    assert "const region = process.env.CDK_DEFAULT_REGION;" in main
+    assert set(_REGION_NAME.findall(main)) == {"us-east-1"}  # Knoria-Edge's env
+
+
+def test_the_deploy_guide_lists_the_menus_regions():
+    guide = (ROOT / "docs/DEPLOY-CLOUDSHELL.md").read_text()
+    listed = guide[guide.index("### 리전 고르기") :]
+    listed = listed[: listed.index("\n## ")]
+    assert _REGION_NAME.findall(listed.split("(2026-10-28에 읽음):")[1].split("preflight")[0]) == (
+        _region_list()
+    )

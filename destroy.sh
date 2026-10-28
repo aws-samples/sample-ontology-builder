@@ -20,8 +20,9 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 STACK_NAME="knoria-codebuild-destroy"
 TEMPLATE_FILE="$SCRIPT_DIR/destroy-codebuild.yml"
 TEARDOWN_SCRIPT="$SCRIPT_DIR/scripts/cloudshell/build-destroy.sh"
-# Not CloudShell's own region (AWS_REGION): the app's region is chosen, not inherited.
-REGION="ap-northeast-2"
+REGION_FLAG=""
+# shellcheck source=scripts/cloudshell/region.sh
+source "$SCRIPT_DIR/scripts/cloudshell/region.sh"
 ASSUME_YES=""
 KEEP_DATA=""
 PURGE_BUCKET=""
@@ -35,7 +36,9 @@ Usage: ./destroy.sh [OPTIONS]
                            Knoria-Data, Knoria-Graph, the user pool and the Glue
                            databases stay (a later deploy.sh uses them again).
   --purge-deploy-bucket  Also empty and delete the deploy bucket deploy.sh made.
-  --region REGION        The app's region (default: ap-northeast-2).
+  --region REGION        The app's region, without asking. Without it, a terminal is
+                           asked (a menu, the region Knoria is found in preselected);
+                           with no terminal, this shell's region (AWS_REGION) is used.
   --yes                  Do not ask for confirmation.
   --preflight            Only run the read-only checks (preflight.sh), then exit.
   --help                 Show this help.
@@ -46,27 +49,48 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --keep-data) KEEP_DATA=1; shift ;;
     --purge-deploy-bucket) PURGE_BUCKET=1; shift ;;
-    --region) REGION="${2:?}"; shift 2 ;;
+    --region) REGION_FLAG="${2:?}"; shift 2 ;;
     --yes) ASSUME_YES=1; shift ;;
     --preflight) RUN_PREFLIGHT=1; shift ;;
     --help | -h) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
   esac
 done
-export AWS_DEFAULT_REGION="$REGION" AWS_REGION="$REGION"
 
-ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
-echo "Account: $ACCOUNT_ID  Region: $REGION"
+ACCOUNT_ID=$(aws sts get-caller-identity --region "$EDGE_REGION" --query Account --output text)
+
+knoria_regions() {  # the listed regions with a Knoria-App or Knoria-Data stack, one a line
+  local r
+  for r in "${KNORIA_REGIONS[@]}"; do
+    (
+      for stack in Knoria-App Knoria-Data; do
+        if aws cloudformation describe-stacks --stack-name "$stack" --region "$r" >/dev/null 2>&1; then
+          echo "$r"
+          break
+        fi
+      done
+    ) &
+  done
+  wait
+}
+FOUND=()
+if [[ -z "$REGION_FLAG" && -t 0 ]]; then
+  echo "Looking for Knoria stacks in ${#KNORIA_REGIONS[@]} regions ..."
+  mapfile -t FOUND < <(knoria_regions | sort)
+fi
+resolve_region "$REGION_FLAG" "${FOUND[@]}"
+require_region_enabled
+echo "Account: $ACCOUNT_ID  Region: $REGION ($REGION_FROM)"
 
 if [[ -n "$RUN_PREFLIGHT" ]]; then
   echo ""
-  exec bash "$SCRIPT_DIR/preflight.sh" "$REGION" --no-model-calls
+  exec bash "$SCRIPT_DIR/preflight.sh" --region "$REGION" --no-model-calls
 fi
 [[ -f "$TEARDOWN_SCRIPT" ]] || { echo "missing $TEARDOWN_SCRIPT" >&2; exit 1; }
 
 echo ""
 echo "Knoria stacks here:"
-for pair in "Knoria-App $REGION" "Knoria-Ontop $REGION" "Knoria-Edge us-east-1" \
+for pair in "Knoria-App $REGION" "Knoria-Ontop $REGION" "Knoria-Edge $EDGE_REGION" \
   "Knoria-Graph $REGION" "Knoria-Data $REGION"; do
   read -r stack region <<<"$pair"
   status=$(aws cloudformation describe-stacks --stack-name "$stack" --region "$region" \
@@ -75,15 +99,15 @@ for pair in "Knoria-App $REGION" "Knoria-Ontop $REGION" "Knoria-Edge us-east-1" 
 done
 echo ""
 if [[ -n "$KEEP_DATA" ]]; then
-  echo "This deletes the Knoria app in $ACCOUNT_ID; its data (Knoria-Data, Knoria-Graph,"
-  echo "the user pool, the Glue databases) stays."
+  echo "This deletes the Knoria app in $ACCOUNT_ID, region $REGION; its data (Knoria-Data,"
+  echo "Knoria-Graph, the user pool, the Glue databases) stays."
 else
-  echo "This DELETES Knoria in $ACCOUNT_ID with all its data: every project, document,"
-  echo "upload, copied warehouse, knowledge graph and sign-in. No backup is kept (the"
-  echo "table's point-in-time recovery and Neptune's backups go with them)."
+  echo "This DELETES Knoria in $ACCOUNT_ID, region $REGION, with all its data: every project,"
+  echo "document, upload, copied warehouse, knowledge graph and sign-in. No backup is kept"
+  echo "(the table's point-in-time recovery and Neptune's backups go with them)."
 fi
 if [[ -z "$ASSUME_YES" ]]; then
-  read -r -p "Type the account ID ($ACCOUNT_ID) to confirm: " confirm
+  read -r -p "Type the account ID ($ACCOUNT_ID) to delete Knoria in $REGION: " confirm
   [[ "$confirm" == "$ACCOUNT_ID" ]] || { echo "Cancelled."; exit 0; }
 fi
 
@@ -93,6 +117,7 @@ fi
 DEPLOY_BUCKET="knoria-deploy-src-${ACCOUNT_ID}-${REGION}"
 SCRIPT_KEY="destroy/$(date -u +%Y%m%d-%H%M%S)/build-destroy.sh"
 if ! aws s3api head-bucket --bucket "$DEPLOY_BUCKET" 2>/dev/null; then
+  # S3 refuses a LocationConstraint of us-east-1 (its default).
   if [[ "$REGION" == us-east-1 ]]; then
     aws s3api create-bucket --bucket "$DEPLOY_BUCKET" --region "$REGION" >/dev/null
   else
