@@ -41,7 +41,7 @@
 ```bash
 aws iam create-policy --policy-name knoria-cfn-exec \
   --policy-document file://docs/deployment/iam/codebuild-policy.json
-for region in ap-northeast-2 us-east-1; do
+for region in <APP_REGION> us-east-1; do
   npx cdk bootstrap "aws://<ACCOUNT_ID>/$region" \
     --cloudformation-execution-policies "arn:aws:iam::<ACCOUNT_ID>:policy/knoria-cfn-exec"
 done
@@ -77,6 +77,6 @@ done
 
 ## 리전
 
-- 앱: **ap-northeast-2**(기본, `--region`으로 바꿀 수 있지만 검증된 곳은 이곳뿐이다).
+- 앱: 고른 리전 하나(`deploy.sh`가 묻거나 `--region`; [DEPLOY-CLOUDSHELL.md](../../DEPLOY-CLOUDSHELL.md)의 "리전 고르기").
 - **us-east-1**: CloudFront용 WAF(`Knoria-Edge`)와 문서 임베딩 모델(Nova).
 - bootstrap은 두 리전 모두 필요하다. 빌드가 없을 때 만든다.

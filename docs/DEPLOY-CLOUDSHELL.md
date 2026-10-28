@@ -14,7 +14,8 @@ Knoria를 **비어 있는 새 AWS 계정**에 AWS CloudShell에서 배포하고 
 | `scripts/cloudshell/build-deploy.sh` | CodeBuild 안의 배포: 도구 설치, model smoke, 웹 빌드, bootstrap, worker 역할, `cdk deploy --all` |
 | `destroy.sh`, `destroy-codebuild.yml` | 삭제 CodeBuild(ARM, SMALL) 생성과 추적 |
 | `scripts/cloudshell/build-destroy.sh` | CodeBuild 안의 삭제: 스택과 스택이 남기는 리소스 |
-| `preflight.sh` | 읽기 전용 점검(권한, Bedrock, 할당량, bootstrap, 남은 이름) |
+| `preflight.sh` | 읽기 전용 점검(리전의 서비스, 권한, Bedrock, 할당량, bootstrap, 남은 이름) |
+| `scripts/cloudshell/region.sh` | 세 스크립트가 함께 쓰는 리전 고르기, 리전 메뉴, 리전에 필요한 서비스 목록 |
 | `docs/deployment/iam/` | 사람과 CodeBuild 역할의 IAM 정책, 그 근거 |
 
 ## 왜 CodeBuild인가
@@ -29,9 +30,10 @@ Knoria를 **비어 있는 새 AWS 계정**에 AWS CloudShell에서 배포하고 
 
 ## 사전 준비 (새 계정)
 
-1. **리전.** 앱은 `ap-northeast-2`(기본)에, CloudFront용 WAF는 `us-east-1`에 간다. 다른
-   리전은 `--region`으로 고를 수 있지만 검증하지 않았다. CloudShell을 어느 리전에서 열든
-   앱 리전은 `--region`(기본 ap-northeast-2)이 정한다.
+1. **리전.** 앱은 고른 리전 하나에 간다(아래 "리전 고르기"). 리전과 상관없이
+   `us-east-1`에 가는 것은 둘이다: CloudFront용 WAF(`Knoria-Edge`, CloudFront가 us-east-1의
+   web ACL만 받는다)와 문서 임베딩 모델 Nova(us-east-1에만 있다). preflight가 고른 리전에
+   스택이 쓰는 서비스가 다 있는지 확인한다.
 2. **CodeBuild 할당량.** "Concurrently running builds for ARM/Large environment"
    (`L-596BEAB4`)와 ARM/Small(`L-5ED1D25B`)이 1 이상이어야 한다. 새 계정은 콘솔에 1로
    보여도 첫 빌드가 `Cannot have more than 0 builds in queue`로 거절되는 일이 있다. 그때는
@@ -66,7 +68,7 @@ Knoria를 **비어 있는 새 AWS 계정**에 AWS CloudShell에서 배포하고 
    unzip -q knoria.zip -d knoria && cd knoria
    ```
 
-3. 점검한다(읽기 전용, 모델 호출 4번).
+3. 점검한다(읽기 전용, 모델 호출 4번). 리전을 묻는다(아래 "리전 고르기").
 
    ```bash
    bash deploy.sh --preflight
@@ -75,7 +77,7 @@ Knoria를 **비어 있는 새 AWS 계정**에 AWS CloudShell에서 배포하고 
    `[FAIL]`이 있으면 고친 뒤 다시 돌린다. 시뮬레이션 권한(`iam:SimulatePrincipalPolicy`)이
    없으면 그 부분만 건너뛰고 나머지는 계속한다.
 
-4. 배포한다. 설정과 스택 목록을 보여 주고 `y`를 받은 뒤 시작한다.
+4. 배포한다. 리전을 묻고, 리전·설정·스택 목록을 보여 주고 `y`를 받은 뒤 시작한다.
 
    ```bash
    bash deploy.sh --source ../knoria.zip --admin-email you@example.com
@@ -101,7 +103,7 @@ Knoria를 **비어 있는 새 AWS 계정**에 AWS CloudShell에서 배포하고 
 | `--with-ontop` | 끔 | `Knoria-Ontop`도 배포(`KNORIA_ONTOP=1`) |
 | `--skip-model-smoke 이유` | 돌린다 | model smoke를 건너뛴다(이유 필수) |
 | `--ci-skip-reason 이유` | 아래 | CI를 기다리지 않는 이유 |
-| `--region` | `ap-northeast-2` | 앱 리전 |
+| `--region` | 묻는다 | 앱 리전. 주면 묻지 않는다(터미널 없이 돌릴 때) |
 | `--yes` | 묻는다 | 확인 없이 진행 |
 
 ### 기본 설정
@@ -156,6 +158,39 @@ KNORIA_MCP_ALLOWED_ORIGINS=
 
 다시 실행하면 같은 순서로 갱신한다.
 
+### 리전 고르기
+
+`deploy.sh`, `destroy.sh`, `preflight.sh`는 같은 방식으로 리전을 정한다
+(`scripts/cloudshell/region.sh`):
+
+1. `--region REGION`을 주면 그 리전이다. 묻지 않는다.
+2. 아니고 터미널이면 번호 메뉴로 묻는다. 기본값(Enter)은 이 CloudShell 세션의 리전
+   (`AWS_REGION`, 없으면 `AWS_DEFAULT_REGION`; CloudShell은 콘솔의 리전으로 둘 다 둔다)이다.
+   `destroy.sh`는 메뉴의 리전에서 Knoria-App이나 Knoria-Data를 찾아 그 리전을 기본값으로 둔다.
+   메뉴에 없는 리전은 이름을 쳐서 고른다(preflight가 확인한다).
+3. 터미널이 없으면 세션의 리전이고, 그것도 없으면 `--region`을 달라며 멈춘다.
+
+고른 리전은 확인 화면과 끝의 요약에 나온다. `--info`, `--follow`도 같은 방식이라, 다른
+리전에 배포했으면 그 리전을 고르거나 `--region`으로 준다. 활성화하지 않은 opt-in 리전이면
+아무것도 만들기 전에 멈춘다.
+
+메뉴의 리전은 스택이 쓰는 서비스(`KNORIA_REGION_SERVICES`: AgentCore, S3 Vectors, Neptune,
+Bedrock, Athena, Glue, CodeBuild 등)가 모두 있고, 앱의 Claude 추론 프로파일이 활성이며,
+Neptune Serverless(`graph-stack.ts`의 엔진 버전)를 만들 수 있는 곳이다(2026-10-28에 읽음):
+ap-northeast-2, ap-northeast-1, ap-south-1, ap-southeast-1, ap-southeast-2, us-east-1,
+us-east-2, us-west-2, ca-central-1, sa-east-1, eu-central-1, eu-west-1, eu-west-2, eu-west-3,
+eu-north-1. preflight의 "0. The region"이 고른 리전에서 같은 것을 다시 확인하고, 빠진
+서비스를 이름으로 적어 실패한다.
+
+빌드는 CodeBuild 프로젝트가 있는 리전(고른 리전)의 `AWS_REGION`을 `CDK_DEFAULT_REGION`으로
+넘기고, `packages/infra/main.ts`는 그 값으로 Knoria-Data·Graph·Ontop·App을 만든다. 인프라의
+ARN, 엔드포인트, 추론 프로파일 ARN은 모두 스택의 리전에서 만든다. 고정된 리전은 Knoria-Edge의
+us-east-1과 Nova 임베딩의 us-east-1뿐이다. 노트북 경로(`mise run release:deploy`)는 mise.toml의
+`AWS_REGION = "ap-northeast-2"`로 전과 똑같이 합성한다.
+
+한 계정에는 Knoria를 하나만 둔다. `Knoria-Edge`(us-east-1), worker 역할 `text2sql-api-role`이
+계정에 하나라 두 리전에 배포하면 서로 겹친다.
+
 ## 정보 보기
 
 ```bash
@@ -172,7 +207,7 @@ bash deploy.sh --info
   이어 받는다. 끝나면 CodeBuild 스택을 지우고 첫 로그인을 만든다.
 
   ```bash
-  cd knoria && bash deploy.sh --follow --admin-email you@example.com
+  cd knoria && bash deploy.sh --follow --region <리전> --admin-email you@example.com
   ```
 
 - 빌드가 도는 동안 `deploy.sh`를 다시 실행하면 두 번 시작하지 않고 `--follow`를 안내한다.

@@ -124,6 +124,9 @@
         "lambda:GetAccountSettings",
         "bedrock:GetInferenceProfile",
         "ssm:GetParameter",
+        "ssm:GetParametersByPath",
+        "ec2:DescribeRegions",
+        "rds:DescribeOrderableDBInstanceOptions",
         "athena:GetWorkGroup",
         "cognito-idp:DescribeUserPoolDomain",
         "logs:DescribeLogGroups"

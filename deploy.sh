@@ -40,8 +40,9 @@ RUN_PREFLIGHT=""
 SHOW_INFO=""
 FOLLOW=""
 ASSUME_YES=""
-# Not CloudShell's own region (AWS_REGION): the app's region is chosen, not inherited.
-REGION="ap-northeast-2"
+REGION_FLAG=""
+# shellcheck source=scripts/cloudshell/region.sh
+source "$SCRIPT_DIR/scripts/cloudshell/region.sh"
 
 usage() {
   cat <<EOF
@@ -62,7 +63,9 @@ Usage: ./deploy.sh [OPTIONS]
   --skip-model-smoke WHY    Do not run scripts/model_smoke.py before deploying.
   --ci-skip-reason WHY      The reason written for not awaiting GitLab CI
                               (default: "$CI_SKIP").
-  --region REGION           The app's region (default: ap-northeast-2).
+  --region REGION           The app's region, without asking. Without it, a terminal is
+                              asked (a menu, this shell's region preselected); with no
+                              terminal, this shell's region (AWS_REGION) is used.
   --preflight               Only run the read-only checks (preflight.sh), then exit.
   --info                    Print the deployed app's URL and sign-in, then exit.
   --follow                  Follow the build an earlier deploy.sh started (its shell
@@ -103,7 +106,7 @@ while [[ $# -gt 0 ]]; do
     --with-ontop) WITH_ONTOP=1; shift ;;
     --skip-model-smoke) SKIP_MODEL_SMOKE="${2:?give the reason}"; shift 2 ;;
     --ci-skip-reason) CI_SKIP="${2:?give the reason}"; shift 2 ;;
-    --region) REGION="${2:?}"; shift 2 ;;
+    --region) REGION_FLAG="${2:?}"; shift 2 ;;
     --preflight) RUN_PREFLIGHT=1; shift ;;
     --info) SHOW_INFO=1; shift ;;
     --follow) FOLLOW=1; shift ;;
@@ -112,7 +115,8 @@ while [[ $# -gt 0 ]]; do
     *) echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
   esac
 done
-export AWS_DEFAULT_REGION="$REGION" AWS_REGION="$REGION"
+resolve_region "$REGION_FLAG"
+require_region_enabled
 
 app_output() {  # output key of Knoria-App, or empty
   local value
@@ -125,6 +129,7 @@ app_output() {  # output key of Knoria-App, or empty
 if [[ -n "$SHOW_INFO" ]]; then
   url=$(app_output AppUrl)
   if [[ -z "$url" ]]; then echo "Knoria-App is not deployed in $REGION."; exit 0; fi
+  echo "Region:        $REGION"
   echo "App URL:       $url"
   echo "User pool:     $(app_output UserPoolId)"
   echo "MCP URL:       $(app_output McpUrl)"
@@ -135,11 +140,11 @@ fi
 echo "Resolving the AWS account ..."
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 echo "  Account: $ACCOUNT_ID"
-echo "  Region:  $REGION"
+echo "  Region:  $REGION ($REGION_FROM)"
 
 if [[ -n "$RUN_PREFLIGHT" ]]; then
   echo ""
-  exec bash "$SCRIPT_DIR/preflight.sh" "$REGION"
+  exec bash "$SCRIPT_DIR/preflight.sh" --region "$REGION" ${WITH_ONTOP:+--with-ontop}
 fi
 
 if [[ -n "$ADMIN_EMAIL" ]]; then
@@ -169,11 +174,11 @@ aws cloudformation describe-stacks --stack-name "$STACK_NAME" --region "$REGION"
 if [[ -z "$FOLLOW" && -n "$STACK_EXISTS" ]]; then
   running=$(latest_build)
   if [[ -n "$running" && "$(build_status "$running")" == IN_PROGRESS ]]; then
-    die "build $running is still running (an earlier deploy.sh whose shell ended): ./deploy.sh --follow"
+    die "build $running is still running (an earlier deploy.sh whose shell ended): ./deploy.sh --follow --region $REGION"
   fi
 fi
 if [[ -n "$FOLLOW" ]]; then
-  [[ -n "$STACK_EXISTS" ]] || die "no $STACK_NAME stack: nothing to follow (./deploy.sh --info)"
+  [[ -n "$STACK_EXISTS" ]] || die "no $STACK_NAME stack in $REGION: nothing to follow (another region? --region)"
   [[ -n "$(latest_build)" ]] || die "$STACK_NAME has no build to follow"
 fi
 
@@ -190,7 +195,7 @@ cleanup() {
   [[ -n "$CODEBUILD_STACK_TO_CLEAN" ]] || return 0
   if [[ -n "$BUILD_ID" && "$(build_status "$BUILD_ID")" == IN_PROGRESS ]]; then
     if [[ -n "$HUNG_UP" ]]; then
-      echo "The shell ended; build $BUILD_ID keeps running. Finish with ./deploy.sh --follow" >&2
+      echo "The shell ended; build $BUILD_ID keeps running. Finish with ./deploy.sh --follow --region $REGION" >&2
       return 0
     fi
     echo "Stopping build $BUILD_ID (its role goes with the stack) ..." >&2
@@ -295,7 +300,8 @@ set_value KNORIA_CI_SKIP "$CI_SKIP"
 for name in "${ORDER[@]}"; do printf '%s=%s\n' "$name" "${VALUES[$name]}"; done >"$SETTINGS"
 
 echo ""
-echo "Deploying Knoria into $ACCOUNT_ID ($REGION), and its web ACL into us-east-1:"
+echo "Deploying Knoria into account $ACCOUNT_ID:"
+echo "  region:   $REGION ($REGION_FROM); the CloudFront web ACL (Knoria-Edge) in $EDGE_REGION"
 echo "  stacks:   Knoria-Edge, Knoria-Data, Knoria-Graph,${WITH_ONTOP:+ Knoria-Ontop,} Knoria-App"
 echo "  settings:"
 sed 's/^/    /' "$SETTINGS"
@@ -324,6 +330,7 @@ SETTINGS_KEY="deploy/$STAMP/settings.env"
 if ! aws s3api head-bucket --bucket "$DEPLOY_BUCKET" 2>/dev/null; then
   echo ""
   echo "Creating the deploy bucket $DEPLOY_BUCKET"
+  # S3 refuses a LocationConstraint of us-east-1 (its default).
   if [[ "$REGION" == us-east-1 ]]; then
     aws s3api create-bucket --bucket "$DEPLOY_BUCKET" --region "$REGION" >/dev/null
   else
@@ -364,7 +371,7 @@ else
   LOG_GROUP="/aws/codebuild/$PROJECT_NAME"
   BUILD_ID=$(latest_build)
   echo ""
-  echo "Following the build an earlier deploy.sh started"
+  echo "Following the build an earlier deploy.sh started in $REGION"
 fi
 echo "  Build:   $BUILD_ID"
 echo "  Console: https://$REGION.console.aws.amazon.com/codesuite/codebuild/projects/$PROJECT_NAME/build/$BUILD_ID"
@@ -372,7 +379,8 @@ echo "  Logs:    aws logs tail $LOG_GROUP --follow --region $REGION"
 echo ""
 echo "Waiting for the build (a first deploy takes about 60-90 minutes). Ctrl-C stops it and"
 echo "deletes the CodeBuild stack. If CloudShell ends the session (idle 20-30 minutes), the"
-echo "build goes on: open CloudShell again and run ./deploy.sh --follow (with --admin-email)."
+echo "build goes on: open CloudShell again and run ./deploy.sh --follow --region $REGION"
+echo "(with --admin-email)."
 
 LAST_PHASE=""
 STATUS=""
@@ -442,5 +450,6 @@ echo "==========================================================================
 [[ -n "$SIGN_IN" ]] && echo "  Sign in: $SIGN_IN"
 [[ -n "${VALUES[KNORIA_ALARM_EMAIL]:-}" ]] &&
   echo "  Alarms:  confirm the SNS subscription mailed to ${VALUES[KNORIA_ALARM_EMAIL]}"
-echo "  Again:   ./deploy.sh --info"
+echo "  Region:  $REGION"
+echo "  Again:   ./deploy.sh --info --region $REGION"
 echo "==========================================================================="

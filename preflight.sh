@@ -3,13 +3,17 @@
 # Knoria pre-deploy check, read-only (run from AWS CloudShell, or by `deploy.sh --preflight`).
 # Nothing is created or changed. It checks what a first deploy into this account needs:
 #
+#   0. The region is enabled for this account and offers every service the stacks use
+#      there (scripts/cloudshell/region.sh KNORIA_REGION_SERVICES, from AWS's public
+#      parameters), and Neptune Serverless at graph-stack.ts' engine version.
 #   1. The caller may run deploy.sh / destroy.sh: iam:SimulatePrincipalPolicy over the
 #      actions they take themselves (docs/deployment/iam/deploy-user-policy.json).
 #   2. No organization policy (SCP) denies what the CodeBuild role does
 #      (docs/deployment/iam/codebuild-policy.json): the same simulation, read for the
 #      Organizations decision only (the caller need not hold these itself).
-#   3. Bedrock answers this account: the Claude inference profiles the app uses, each
-#      asked one short synthetic message, and the Nova embeddings model in us-east-1.
+#   3. Bedrock answers this account: the Claude inference profiles the app uses, active
+#      in the region and each asked one short synthetic message, and the Nova embeddings
+#      model in us-east-1 (the one region it is offered in).
 #   4. Quotas: CodeBuild ARM builds (Large for deploy, Small for destroy) and Lambda
 #      concurrency above what the stacks reserve.
 #   5. CDK bootstrap in the app's region and us-east-1, and names a first deploy would
@@ -17,21 +21,27 @@
 #
 # Exit 0: all passed. Exit 2: something failed (listed). Exit 1: the check could not run.
 #
-# Usage: preflight.sh [REGION] [--no-model-calls]
+# Usage: preflight.sh [--region REGION] [--with-ontop] [--no-model-calls]
+#   The region as deploy.sh resolves it: --region, else asked on a terminal (this shell's
+#   region preselected), else this shell's AWS_REGION.
 #
 set -uo pipefail
 
-REGION="${AWS_REGION:-${AWS_DEFAULT_REGION:-ap-northeast-2}}"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=scripts/cloudshell/region.sh
+source "$SCRIPT_DIR/scripts/cloudshell/region.sh"
+REGION_FLAG=""
 MODEL_CALLS=yes
-for arg in "$@"; do
-  case "$arg" in
-    --no-model-calls) MODEL_CALLS="" ;;
-    -*) echo "preflight: unknown option $arg" >&2; exit 1 ;;
-    *) REGION="$arg" ;;
+WITH_ONTOP=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --region) REGION_FLAG="${2:?}"; shift 2 ;;
+    --with-ontop) WITH_ONTOP=1; shift ;;
+    --no-model-calls) MODEL_CALLS=""; shift ;;
+    *) echo "preflight: unknown option $1" >&2; exit 1 ;;
   esac
 done
-EDGE_REGION=us-east-1
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+resolve_region "$REGION_FLAG"
 # The models packages/infra/main.ts deploys (llmModelId, questionModels) and the document
 # embeddings model (app-stack.ts, us-east-1).
 CLAUDE_PROFILES=(
@@ -46,7 +56,8 @@ ok() { printf '  [ok]   %s\n' "$*"; }
 bad() { printf '  [FAIL] %s\n' "$*"; FAILED+=("$*"); }
 note() { printf '  [info] %s\n' "$*"; }
 
-CALLER_ARN=$(aws sts get-caller-identity --query Arn --output text 2>/dev/null) || {
+# Asked of us-east-1, so a region not enabled for this account is reported (0.), not this.
+CALLER_ARN=$(aws sts get-caller-identity --region "$EDGE_REGION" --query Arn --output text 2>/dev/null) || {
   echo "preflight: sts:GetCallerIdentity failed. Are credentials configured?" >&2
   exit 1
 }
@@ -62,7 +73,67 @@ fi
 echo "Knoria preflight"
 echo "  Caller:    $CALLER_ARN"
 echo "  Simulated: $PRINCIPAL_ARN"
-echo "  Region:    $REGION (and $EDGE_REGION for the CloudFront web ACL)"
+echo "  Region:    $REGION ($REGION_FROM; and $EDGE_REGION for the CloudFront web ACL)"
+
+# --------------------------------------------------------------------------
+# 0. The region
+# --------------------------------------------------------------------------
+echo ""
+echo "0. The region $REGION"
+optin=$(region_opt_in "$REGION")
+case "$optin" in
+  opt-in-not-required | opted-in) ok "$REGION is enabled for this account ($optin)" ;;
+  not-opted-in | *InvalidParameterValue*)
+    # Every check after asks the region itself, which would only time out.
+    if [[ "$optin" == not-opted-in ]]; then
+      bad "$REGION is not enabled for this account: enable it (Account settings, AWS Regions)"
+    else
+      bad "$REGION is not an AWS region"
+    fi
+    echo ""
+    echo "Preflight stopped: ${FAILED[0]}"
+    exit 2 ;;
+  *) note "could not read whether $REGION is enabled (${optin:0:160})" ;;
+esac
+# AWS's public parameters list each region's services; a region lacking one fails here
+# rather than an hour into the deploy.
+services=()
+for svc in "${KNORIA_REGION_SERVICES[@]}" ${WITH_ONTOP:+"${KNORIA_ONTOP_SERVICES[@]}"}; do
+  services+=("$svc")
+done
+if offered=$(aws ssm get-parameters-by-path --region "$EDGE_REGION" \
+  --path "/aws/service/global-infrastructure/regions/$REGION/services" \
+  --query 'Parameters[].Value' --output text 2>/tmp/knoria-preflight.err); then
+  offered=" $(echo "$offered" | tr '\t\n' '  ') "
+  missing=()
+  for svc in "${services[@]}"; do [[ "$offered" == *" $svc "* ]] || missing+=("$svc"); done
+  if [[ ${#missing[@]} -eq 0 ]]; then
+    ok "all ${#services[@]} services the stacks use are offered in $REGION"
+  else
+    bad "not offered in $REGION: ${missing[*]} (pick another region; KNORIA_REGIONS lists ones that have them)"
+  fi
+else
+  note "could not read the services offered in $REGION (needs ssm:GetParametersByPath):"
+  sed 's/^/         /' /tmp/knoria-preflight.err
+fi
+# Neptune Serverless at the engine version Knoria-Graph pins (not every region has each).
+engine=""
+if [[ -f "$SCRIPT_DIR/packages/infra/stacks/graph-stack.ts" ]]; then
+  engine=$(grep -oE "engineVersion: '[0-9.]+'" "$SCRIPT_DIR/packages/infra/stacks/graph-stack.ts" |
+    grep -oE '[0-9.]+' | head -n 1)
+fi
+if [[ -n "$engine" ]]; then
+  count=$(aws neptune describe-orderable-db-instance-options --engine neptune --engine-version "$engine" \
+    --db-instance-class db.serverless --region "$REGION" \
+    --query 'length(OrderableDBInstanceOptions)' --output text 2>&1)
+  if [[ "$count" =~ ^[0-9]+$ && "$count" -gt 0 ]]; then
+    ok "Neptune Serverless $engine orderable in $REGION"
+  elif [[ "$count" =~ ^[0-9]+$ ]]; then
+    bad "Neptune Serverless $engine is not offered in $REGION (Knoria-Graph pins it)"
+  else
+    note "could not read Neptune's instance options in $REGION (${count:0:160})"
+  fi
+fi
 
 # --------------------------------------------------------------------------
 # 1–2. Permissions
