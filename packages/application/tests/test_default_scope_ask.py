@@ -383,3 +383,13 @@ def test_a_figure_of_nothing_is_asked_back_with_the_figure_outside(database):
     assert ours.description.endswith(": 0") and every.description.endswith(": 1")
     # The query of one row run as it is without the default, not counted as rows.
     assert not ran[-1].startswith("SELECT COUNT(*) AS row_count") and "customer-a" not in ran[-1]
+
+
+def test_an_identifier_found_within_the_default_is_answered_though_rows_lie_outside(database):
+    """Found as the person may read it: the answer, never asked of the other customer's
+    row of the same value (2026-10-29)."""
+    database.execute("INSERT INTO dw.devices VALUES ('S-BRAVO-0002', 'customer-b', 'M-900', 'N')")
+    ran = []
+    given = direct(FOUND, known(), database, ran, HELD.format(serial="S-BRAVO-0002"))
+    assert given.status == "answered" and given.rows == [["S-BRAVO-0002", "M-200"]]
+    assert given.clarification is None and len(ran) == 1  # nothing counted outside

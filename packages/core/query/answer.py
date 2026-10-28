@@ -1738,9 +1738,11 @@ def _outside_asked(snapshot: KnowledgeSnapshot, question: str, given: Answer) ->
         return given
     rows = given.rows
     empty = not rows or (len(rows) == 1 and all(v is None or v == "" or _zero(v) for v in rows[0]))
-    # Who the person said they are (asker: "I am <user>") may be someone whose own rows
-    # are not the default's: asked as a lookup is, whatever the answer holds (No 16).
-    if not (empty or outside.lookup or asker()) or not asks(snapshot, outside, question):
+    # An entity looked up and found within the default is the answer, however many rows
+    # of it lie outside (2026-10-29: a license found in one region's table was asked back
+    # of another's). Who the person said they are (asker: "I am <user>") may be someone
+    # whose own rows are not the default's: asked whatever the answer holds (No 16).
+    if not (empty or asker()) or not asks(snapshot, outside, question):
         return given
     every = outside.count()
     if every is None:
