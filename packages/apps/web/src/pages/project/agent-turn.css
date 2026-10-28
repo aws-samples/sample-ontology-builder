@@ -21,7 +21,7 @@
 
 .agent-turn-history {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-2xs);
 }
 
 .agent-turn-history summary {
@@ -38,18 +38,19 @@
   display: none;
 }
 
-.agent-turn-history summary:hover {
+.agent-turn-history summary:hover,
+.agent-turn-history[open] summary {
   color: var(--ink);
 }
 
 .agent-turn-history summary:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 
 .agent-turn-history summary small {
-  font-size: 11px;
+  font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -57,8 +58,8 @@
   rotate: 180deg;
 }
 
-.agent-turn-history .question-progress-steps {
-  padding-top: 12px;
+.agent-turn-history .progress-step-list {
+  margin-top: 6px;
 }
 
 .agent-connection {
@@ -103,188 +104,9 @@
   vertical-align: -0.1em;
 }
 
-/* A running turn's steps: one row of chips, the current one at the right end. The row
-   keeps one height; it folds earlier chips rather than wrapping or scrolling. */
-.agent-live-progress {
-  position: relative;
-  min-width: 0;
-}
-
-.agent-chips {
-  display: flex;
-  align-items: center;
-  height: 28px;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-  list-style: none;
-  color: var(--muted);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.agent-step {
-  display: flex;
-  flex: none;
-  align-items: center;
-  min-width: 0;
-}
-
-.agent-step[data-current] {
-  flex: 0 1 auto;
-  animation: agent-chip-in 320ms ease both;
-}
-
-.agent-step + .agent-step::before {
-  content: '›';
-  padding-inline: 6px;
-  color: rgb(var(--glass-edge-rgb) / 40%);
-}
-
-.agent-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  height: 24px;
-  padding: 0 9px;
-  border: 1px solid rgb(var(--glass-edge-rgb) / 12%);
-  border-radius: 999px;
-  background: rgb(var(--surface-rgb) / 55%);
-  backdrop-filter: blur(8px);
-  color: inherit;
-  font: inherit;
-}
-
-.agent-chip[data-state='done'] svg {
-  color: var(--brand);
-}
-
-.agent-chip[data-state='now'] {
-  border-color: rgb(var(--teal-rgb) / 35%);
-  color: var(--ink);
-}
-
-button.agent-chip-fold {
-  cursor: pointer;
-  letter-spacing: 1px;
-}
-
-button.agent-chip-fold:hover,
-button.agent-chip-fold[aria-expanded='true'] {
-  color: var(--ink);
-}
-
-.agent-chip-name {
-  flex: none;
-}
-
-.agent-chip[data-state='now'] .agent-chip-name {
-  background: linear-gradient(
-      90deg,
-      var(--ink) 0%,
-      var(--ink) 40%,
-      rgb(var(--teal-rgb) / 90%) 50%,
-      var(--ink) 60%,
-      var(--ink) 100%
-    )
-    0 0 / 250% 100%;
-  background-clip: text;
-  color: transparent;
-  animation: agent-chip-shimmer 1.8s linear infinite;
-}
-
-.agent-chip-target {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.agent-chip-seconds {
-  flex: none;
-  color: var(--muted);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
-.agent-chip-dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--brand);
-  animation: agent-chip-pulse 1.3s ease-in-out infinite;
-}
-
-/* The earlier steps the fold holds, opened beneath the row without moving it. */
-.agent-chip-folded {
-  position: absolute;
-  z-index: 2;
-  top: 32px;
-  left: 0;
-  display: grid;
-  gap: 4px;
-  margin: 0;
-  padding: 8px 12px;
-  border: 1px solid rgb(var(--glass-edge-rgb) / 14%);
-  border-radius: 12px;
-  background: rgb(var(--surface-rgb) / 92%);
-  backdrop-filter: blur(12px);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
-  color: var(--muted);
-  font-size: 12px;
-  list-style: none;
-}
-
-.agent-chip-folded li {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-
-.agent-chip-folded svg {
-  color: var(--brand);
-}
-
-.agent-chip-folded small {
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
 .agent-results-more {
   margin: 0;
   color: var(--muted);
   font-size: 12px;
   line-height: 1.6;
-}
-
-@keyframes agent-chip-in {
-  from {
-    opacity: 0;
-    transform: translateX(12px);
-  }
-}
-
-@keyframes agent-chip-shimmer {
-  from {
-    background-position: 100% 0;
-  }
-  to {
-    background-position: -150% 0;
-  }
-}
-
-@keyframes agent-chip-pulse {
-  50% {
-    opacity: 0.35;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .agent-step[data-current],
-  .agent-chip-dot,
-  .agent-chip[data-state='now'] .agent-chip-name {
-    animation: none;
-  }
 }

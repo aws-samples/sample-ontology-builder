@@ -145,7 +145,7 @@ test('the same tool called again right after itself is one step, with how many t
     '관련 지표 찾기',
     '데이터 설명 자료 확인',
   ]);
-  expect(steps.map((li) => li.dataset.state)).toEqual(['done', 'done', 'passed', 'done']);
+  expect(steps.map((li) => li.dataset.state)).toEqual(['done', 'done', 'failed', 'done']);
 });
 
 const asked = (kind: 'term' | 'choice'): Question => {

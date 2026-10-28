@@ -1,0 +1,220 @@
+/* Work under way, a turn's or a question's: one row of chips, the current one at the
+   right end. The row keeps one height; it folds earlier chips rather than wrapping or
+   scrolling. The folded steps, and a finished turn's, are a list on the app's glass. */
+.progress-chips-box {
+  position: relative;
+  min-width: 0;
+}
+
+.progress-chips {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  white-space: nowrap;
+}
+
+.progress-chip-step {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-width: 0;
+}
+
+.progress-chip-step[data-current] {
+  flex: 0 1 auto;
+  animation: progress-chip-in var(--dur-base) var(--ease-out) both;
+}
+
+.progress-chip-step + .progress-chip-step::before {
+  content: '›';
+  padding-inline: 6px;
+  color: rgb(var(--glass-edge-rgb) / 40%);
+}
+
+/* The app's pill: the model picker's and the starter questions' shape and edge. */
+.progress-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid rgb(var(--shine-rgb) / 12%);
+  border-radius: var(--radius-pill);
+  background: rgb(var(--shine-rgb) / 5%);
+  color: inherit;
+  font: inherit;
+}
+
+.progress-chip > svg,
+.progress-step-list li > svg {
+  flex: none;
+  color: var(--brand);
+}
+
+.progress-chip[data-state='passed'] > svg,
+.progress-chip[data-state='failed'] > svg,
+.progress-step-list li:is([data-state='passed'], [data-state='failed']) > svg {
+  color: var(--muted);
+}
+
+.progress-chip[data-state='now'] {
+  border-color: rgb(var(--teal-rgb) / 45%);
+  color: var(--ink);
+}
+
+button.progress-chip-fold {
+  cursor: pointer;
+  letter-spacing: 1px;
+  transition:
+    color var(--dur-quick) ease,
+    border-color var(--dur-quick) ease;
+}
+
+button.progress-chip-fold:hover,
+button.progress-chip-fold[aria-expanded='true'] {
+  border-color: rgb(var(--teal-rgb) / 45%);
+  color: var(--ink);
+}
+
+button.progress-chip-fold:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.progress-chip-name {
+  flex: none;
+}
+
+.progress-chip[data-state='now'] .progress-chip-name {
+  background: linear-gradient(
+      90deg,
+      var(--ink) 0%,
+      var(--ink) 40%,
+      rgb(var(--teal-rgb) / 90%) 50%,
+      var(--ink) 60%,
+      var(--ink) 100%
+    )
+    0 0 / 250% 100%;
+  background-clip: text;
+  color: transparent;
+  animation: progress-chip-shimmer 1.8s linear infinite;
+}
+
+.progress-chip-target {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.progress-chip-seconds,
+.progress-step-seconds {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.progress-chip-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--brand);
+  animation: progress-chip-pulse 1.3s ease-in-out infinite;
+}
+
+/* Steps one per row on glass, spaced and set as the app's menus are (the model list). */
+.glass.progress-step-list {
+  display: grid;
+  gap: 2px;
+  width: max-content;
+  max-width: min(420px, 100%);
+  margin: 0;
+  padding: 6px;
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  list-style: none;
+}
+
+.progress-step-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: var(--radius-xs);
+}
+
+.progress-step-list li > span {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.progress-step-list li > small {
+  flex: none;
+  font-size: var(--text-2xs);
+}
+
+.progress-step-list .progress-step-seconds {
+  margin-inline-start: auto;
+  padding-inline-start: 12px;
+}
+
+/* The folded steps open beneath the row without moving it. */
+.glass.progress-step-popover {
+  position: absolute;
+  z-index: 40;
+  top: 32px;
+  left: 0;
+  min-width: 200px;
+  animation: progress-popover-in var(--dur-quick) var(--ease-out) both;
+}
+
+@keyframes progress-chip-in {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+}
+
+@keyframes progress-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes progress-chip-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -150% 0;
+  }
+}
+
+@keyframes progress-chip-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-chip-step[data-current],
+  .progress-chip-dot,
+  .glass.progress-step-popover,
+  .progress-chip[data-state='now'] .progress-chip-name {
+    animation: none;
+  }
+}

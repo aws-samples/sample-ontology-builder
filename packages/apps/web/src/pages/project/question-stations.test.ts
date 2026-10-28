@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { extendProgress, pathKnown, reached } from './PipelineRail';
+import { extendProgress, pathKnown, reached } from './question-stations';
 
 test('the path is known once a spec is read, or a later path runs; a greeting never shows one', () => {
   expect(pathKnown('', '')).toBe(false);
