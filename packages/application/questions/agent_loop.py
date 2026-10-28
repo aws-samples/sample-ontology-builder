@@ -40,6 +40,7 @@ from application.questions.agent_store import TurnChanged
 from application.questions.agent_words import leaks, names_read, untrusted
 from application.questions.answer_grounding import AnswerSection, references, rendered
 from application.questions.emf import say
+from application.questions.outside_parts import settled_by
 from application.questions.question_store import AnsweredScope
 from application.refusals import Refused
 from core.query.data_dates import checked
@@ -365,6 +366,17 @@ def tool_phase(name: str) -> Phase:
 class AgentTools(Protocol):
     async def schemas(self) -> list[dict[str, Any]]: ...
     async def execute(self, turn: AgentTurn, call: ToolCall) -> dict[str, Any]: ...
+
+
+def earlier_results(turn: AgentTurn, call: ToolCall) -> list[dict[str, Any]]:
+    """The data results this turn read before `call`, each split's parts with it."""
+    found: list[dict[str, Any]] = []
+    for other in turn.calls:
+        if other is call or other.name not in DATA_TOOLS or not isinstance(other.result, dict):
+            continue
+        found.append(other.result)
+        found += [p for p in other.result.get("part_results") or [] if isinstance(p, dict)]
+    return found
 
 
 def person_asked(result: dict[str, Any]) -> dict[str, Any] | None:
@@ -1235,6 +1247,9 @@ class AgentLoop:
                     # Before its card replaces it: a split's answered parts settled too.
                     note_ready(turn, call.id, result)
                     await self._narrate(turn, result)
+                    # Asked of rows outside the default for an entity an earlier data
+                    # question of this turn found within it: that one's nothing, said.
+                    result = settled_by(result, earlier_results(turn, call))
                 asked = person_asked(result)
                 if asked is not None:
                     # The engine's choice card is the person's to answer, as the engine

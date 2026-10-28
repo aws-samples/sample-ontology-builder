@@ -69,6 +69,17 @@ _SAID: dict[str, dict[str, str]] = {
             "どの範囲で見ますか? {options}"
         ),
     },
+    # A part that found nothing within the default, another part having found it there.
+    "outside_found_elsewhere": {
+        "ko": (
+            "이 부분에서는 기본 필터 범위 안에 '{word}'의 행이 없습니다(다른 부분에서 찾았습니다)."
+        ),
+        "en": "No row of '{word}' within the default filter here (another part found it).",
+        "ja": (
+            "この部分では既定のフィルターの範囲に「{word}」の行がありません"
+            "(別の部分で見つかりました)。"
+        ),
+    },
     "rows": {"ko": "{count}건", "en": "{count} rows", "ja": "{count}件"},
     "no_rows": {"ko": "결과 없음", "en": "no rows", "ja": "結果なし"},
     "prefix": {

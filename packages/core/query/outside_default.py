@@ -28,6 +28,7 @@ and the pick of them holds for the conversation's later questions (`picks`), the
 calculation leaving the words out or not.
 """
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
@@ -111,6 +112,19 @@ def meanings(word: str, term: TermKnowledge, kind: str) -> dict[Reading, str]:
             "행에서 찾음"
         ).replace("  ", " "),
     }
+
+
+_OURS_MEANING = re.compile(
+    r"^'(?P<word>.+)'은\(는\) 기본 필터 '(?P<term>.+)'\((?P<values>.*)\)의 행에서 찾음$"
+)
+
+
+def outside_word(options: list[str]) -> str:
+    """The asked word of a question back this module wrote, read from its options'
+    meanings (the default's reading first, as `asked_back` lists them); "" when the
+    question back is not one of this module's."""
+    found = _OURS_MEANING.match(options[0].strip()) if len(options) == 2 else None
+    return found.group("word") if found else ""
 
 
 def picks(snapshot: KnowledgeSnapshot, question: str) -> dict[str, Reading]:

@@ -14,6 +14,7 @@ from application.questions.agent_models import AgentTurn, ClarifyInput, ToolCall
 from application.questions.agent_service import renew_due
 from application.questions.agent_steps import narrate_plan, note_ready, split_done
 from application.questions.answer_grounding import GroundedAnswer, references, rendered, resolve
+from application.questions.outside_parts import settled
 from mcp_contract.client import McpCallError, ProjectClient
 
 ALLOWED = frozenset(
@@ -425,7 +426,9 @@ class ModelTools:
                             max(0, (turn.deadline - datetime.now(UTC)).total_seconds())
                         )
                         continue
-                    result["part_results"] = parts
+                    # A part asking of rows outside the default that another part found
+                    # within it answers nothing instead (outside_parts).
+                    result["part_results"] = settled(parts)
                     return result
                 if result["status"] != "running":
                     return result
