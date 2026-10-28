@@ -361,6 +361,8 @@ export default {
     retried_compile: '最初の解釈をクエリにできなかったため、解釈し直しました。',
     retried_run: '最初のクエリが実行できなかったため、解釈し直しました。',
     retried_picked_none: '最初の解釈が選んだ基準時点に行がなかったため、解釈し直しました。',
+    retried_unlinked:
+      '最初の解釈の数値と分け方の基準が、データでつながらないテーブルにあったため、解釈し直しました。',
     retried_empty: '最初の結果の数値がすべて空だったため、解釈し直しました。',
     retried_doubted: '最初の結果が質問と異なる計算に見えたため、解釈し直しました。',
     retried_constant_figure:

@@ -2732,6 +2732,43 @@ def test_a_later_paths_rows_past_those_shown_are_cut_before_they_are_read_or_kep
     assert len(whole.rows) == ROWS_SHOWN and whole.notes == []
 
 
+def test_a_later_path_s_own_limit_at_the_rows_shown_is_a_cut_and_counted():
+    """2026-10-28: a model's SQL wrote LIMIT 1000 (the rows shown), came back 1,000 rows,
+    and was read as whole: the answer said "at least 1,000", never counted. A limit of
+    its own at just the rows shown is the screen's cap: cut, counted without it."""
+    from core.query.read import Read, ReadTable
+    from core.query.spec import ROWS_SHOWN
+
+    shape = {"answerable": False, "reason": "못 함", "unsupported": "재집계"}
+    ran: list[str] = []
+    sql = f"SELECT id FROM dw.users ORDER BY id LIMIT {ROWS_SHOWN}"
+
+    def run_sql(_table, written, *_args, **_kwargs):
+        ran.append(written)
+        return QueryResult(["row_count"], [["7755"]], 0)
+
+    def ask_with(written, n):
+        rows = PathAnswer(
+            status="answered", sql=written, columns=["id"], rows=[[str(i)] for i in range(n)],
+            read=Read(knowledge_version=3, tables=[ReadTable(id="dw.users", label="유저")]),
+        )  # fmt: skip
+        return answer(
+            "모든 유저", SNAPSHOT, client=FakeModel(shape), model_id="m", run_sql=run_sql,
+            today=date(2026, 9, 24), later=[Path("direct", lambda *_: rows)],
+        )  # fmt: skip
+
+    cut = ask_with(sql, ROWS_SHOWN)
+    assert "answer.truncated" in [n.code for n in cut.notes], cut.notes
+    assert cut.total_rows == 7755
+    assert ran and "LIMIT" not in ran[-1].upper() and ran[-1].upper().startswith("SELECT COUNT")
+    # A top n of its own the question asked, or fewer rows than its limit: whole.
+    ran.clear()
+    top = ask_with("SELECT id FROM dw.users ORDER BY id LIMIT 5", 5)
+    assert "answer.truncated" not in [n.code for n in top.notes] and not ran
+    short = ask_with(sql, ROWS_SHOWN - 1)
+    assert "answer.truncated" not in [n.code for n in short.notes] and not ran
+
+
 def test_a_value_that_does_not_fit_its_column_is_sent_back_not_raised():
     from core.query.spec import Condition as Filter_
 

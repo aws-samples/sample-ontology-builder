@@ -374,6 +374,8 @@ export default {
     retried_run: 'The first query did not run, so the question was read again.',
     retried_picked_none:
       "The first reading's reference point had no rows, so the question was read again.",
+    retried_unlinked:
+      "The first reading's figure and breakdown were on tables the data does not link, so the question was read again.",
     retried_empty: "The first result's figures were all empty, so the question was read again.",
     retried_doubted:
       'The first result looked like a different calculation from the question, so the question was read again.',

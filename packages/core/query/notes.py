@@ -510,6 +510,9 @@ KO = {
     "answer.retried_run": "첫 쿼리가 실행되지 않아 다시 해석했습니다.",
     "answer.retried_picked_none": "첫 해석이 고른 기준 시점에 행이 없어 다시 해석했습니다.",
     "answer.retried_empty": "첫 결과의 수치가 모두 비어 다시 해석했습니다.",
+    "answer.retried_unlinked": (
+        "첫 해석의 수치와 나누는 기준이 데이터에서 이어지지 않는 테이블에 있어 다시 해석했습니다."
+    ),
     "answer.retried_doubted": "첫 결과가 질문과 다른 계산으로 보여 다시 해석했습니다.",
     "answer.retried_constant_figure": (
         "첫 결과의 한 수치가 모든 그룹에서 같아(다른 수치는 그룹마다 달라) 다시 해석했습니다."
