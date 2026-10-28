@@ -7,12 +7,14 @@ Read as files only; nothing here reaches AWS."""
 import fnmatch
 import json
 import os
+import pty
 import re
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).parents[2]
@@ -46,14 +48,10 @@ def _codebuild_policy(template: dict[str, Any]) -> list[dict[str, Any]]:
     return statements
 
 
-def _stack_ids() -> set[str]:
-    """main.ts's stacks; the edge stack's id is install-names.ts' (unsuffixed here)."""
+def _stack_parts() -> set[str]:
+    """main.ts's stacks, by the install name each takes (names.appStack -> APP)."""
     main = (ROOT / "packages/infra/main.ts").read_text()
-    stacks = set(re.findall(r"new \w+Stack\(app, '(Knoria-[A-Za-z]+)'", main))
-    assert "new EdgeStack(app, names.edgeStack," in main
-    names = (ROOT / "packages/infra/stacks/install-names.ts").read_text()
-    [edge] = re.findall(r"edgeStack: '(Knoria-[A-Za-z]+)'", names)
-    return stacks | {edge}
+    return {p.upper() for p in re.findall(r"new \w+Stack\(app, names\.([a-z]+)Stack,", main)}
 
 
 def test_both_codebuild_roles_hold_the_documented_policy_and_nothing_else():
@@ -73,24 +71,29 @@ def test_the_deploy_build_runs_on_large_arm_with_docker_for_three_hours():
 
 
 def test_every_stack_main_ts_makes_is_deployed_and_torn_down():
-    stacks = _stack_ids()
-    assert {"Knoria-App", "Knoria-Data", "Knoria-Edge", "Knoria-Graph", "Knoria-Ontop"} <= stacks
+    parts = _stack_parts()
+    assert parts == {"EDGE", "DATA", "GRAPH", "ONTOP", "APP"}
     deploy = (ROOT / "scripts/cloudshell/build-deploy.sh").read_text()
     assert "deploy --all" in deploy  # every stack the app makes, in dependency order
     destroy = (ROOT / "scripts/cloudshell/build-destroy.sh").read_text()
-    deleted = set(re.findall(r"delete_stack (Knoria-[A-Za-z]+) ", destroy))
-    # The edge stack by the name step 0 found for the region.
-    assert 'delete_stack "$EDGE_STACK" "$EDGE_REGION"' in destroy
-    assert deleted | {"Knoria-Edge"} == stacks
+    deleted = set(re.findall(r'delete_(?:owned_)?stack "\$([A-Z]+)_STACK"', destroy))
+    assert deleted == parts
 
 
-def test_destroy_names_only_knoria_resources():
+def test_destroy_names_only_the_installs_resources():
     destroy = (ROOT / "scripts/cloudshell/build-destroy.sh").read_text()
+    # Every prefix it lists by is one of the install's (install.sh install_names).
     for prefix in re.findall(r"starts_with\(\w+, '([^']+)'\)", destroy):
-        assert prefix.lower().startswith(("knoria", "kcopy_")), prefix
+        assert prefix in ("$CSV_DATABASE_PREFIX", "$COPY_DATABASE_PREFIX", "$vector_prefix"), prefix
     for value in re.findall(r"Key=aws:cloudformation:stack-name,Values=(\S+)\"", destroy):
-        assert value == "$1"  # a Knoria stack name, given by the caller
-    assert set(re.findall(r"tagged_with_stack (\S+) ", destroy)) <= _stack_ids()
+        assert value == "$1"  # a stack name of the install's, given by the caller
+    tagged = set(re.findall(r'tagged_with_stack "\$([A-Z]+)_STACK"', destroy))
+    assert tagged <= _stack_parts()
+    assert "Knoria-App" not in _code_text(destroy) and "text2sql" not in _code_text(destroy)
+
+
+def _code_text(text: str) -> str:
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
 
 
 def test_preflight_asks_the_models_the_app_is_deployed_with():
@@ -138,6 +141,7 @@ SCRIPTS = (
     "destroy.sh",
     "preflight.sh",
     "scripts/cloudshell/region.sh",
+    "scripts/cloudshell/install.sh",
     "scripts/cloudshell/build-deploy.sh",
     "scripts/cloudshell/build-destroy.sh",
     "deploy-codebuild.yml",
@@ -292,7 +296,7 @@ def test_the_app_region_reaches_cdk_from_the_build_and_main_ts_fixes_only_the_ed
     assert 'CDK_DEFAULT_REGION="$AWS_REGION"' in build
     main = (ROOT / "packages/infra/main.ts").read_text()
     assert "const region = process.env.CDK_DEFAULT_REGION;" in main
-    assert set(_REGION_NAME.findall(main)) == {"us-east-1"}  # Knoria-Edge's env
+    assert set(_REGION_NAME.findall(main)) == {"us-east-1"}  # the edge stack's env
 
 
 def test_the_deploy_guide_lists_the_menus_regions():
@@ -305,52 +309,177 @@ def test_the_deploy_guide_lists_the_menus_regions():
 
 
 # --------------------------------------------------------------------------
-# One install per region: what the account holds once is named after the region
-# (packages/infra/stacks/install-names.ts), and destroy deletes only its region's
+# Install IDs: several installs in one account, even one region; each name carries its ID
+# (scripts/cloudshell/install.sh, packages/infra/stacks/install-names.ts)
 # --------------------------------------------------------------------------
 
 FAKE_AWS = Path(__file__).with_name("fake_aws.py")
+INSTALL_SH = ROOT / "scripts/cloudshell/install.sh"
 BUILD_DESTROY = ROOT / "scripts/cloudshell/build-destroy.sh"
+INSTALL_NAMES_TS = ROOT / "packages/infra/stacks/install-names.ts"
 
 
-def test_the_scripts_name_the_install_as_install_names_ts_does():
-    names = (ROOT / "packages/infra/stacks/install-names.ts").read_text()
-    assert "edgeStack: 'Knoria-Edge', workerRole: 'text2sql-api-role'" in names
-    assert "edgeStack: `Knoria-Edge-${region}`" in names
-    assert "workerRole: `text2sql-api-role-${region}`" in names
-    region_sh = REGION_SH.read_text()
-    assert 'EDGE_STACK="Knoria-Edge-$REGION" WORKER_ROLE="text2sql-api-role-$REGION"' in region_sh
-    assert "LEGACY_EDGE_STACK=Knoria-Edge\nLEGACY_WORKER_ROLE=text2sql-api-role\n" in region_sh
-    build = (ROOT / "scripts/cloudshell/build-deploy.sh").read_text()
-    assert (
-        'EDGE_STACK="Knoria-Edge-$AWS_REGION" WORKER_ROLE="text2sql-api-role-$AWS_REGION"' in build
+def _bash(script: str, *args: str, env: dict[str, str] | None = None, stdin: str | None = None):
+    return subprocess.run(
+        ["bash", "-c", script, "test", *args],
+        input=stdin,
+        stdin=None if stdin is not None else subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=env or {"PATH": os.environ["PATH"]},
+        check=False,
     )
-    assert 'if [[ "${KNORIA_REGIONAL_NAMES:-}" == 1 ]]; then' in build
-    destroy = BUILD_DESTROY.read_text()
-    assert 'REGIONAL_EDGE_STACK="Knoria-Edge-$REGION"' in destroy
-    assert 'REGIONAL_WORKER_ROLE="text2sql-api-role-$REGION"' in destroy
-    main = (ROOT / "packages/infra/main.ts").read_text()
-    assert "installNames(region, flag('KNORIA_REGIONAL_NAMES'))" in main
-    deploy = (ROOT / "deploy.sh").read_text()
-    assert '[[ -n "$REGIONAL_NAMES" ]] && set_value KNORIA_REGIONAL_NAMES 1' in deploy
 
 
-def test_every_codebuild_role_may_manage_the_regions_worker_role():
-    documented = json.loads((IAM / "codebuild-policy.json").read_text())["Statement"]
-    [roles] = [s for s in documented if s["Sid"] == "KnoriaAndBootstrapRoles"]
-    for name in ("text2sql-api-role", "text2sql-api-role-ap-northeast-2"):
-        assert any(fnmatch.fnmatchcase(f"arn:aws:iam::1:role/{name}", r) for r in roles["Resource"])
+def _shell_names(install_id: str) -> dict[str, str]:
+    names = ["EDGE", "DATA", "GRAPH", "ONTOP", "APP"]
+    variables = [f"{n}_STACK" for n in names] + [
+        "WORKER_ROLE",
+        "CSV_WORKGROUP",
+        "COPY_WORKGROUP",
+        "COGNITO_DOMAIN_PREFIX",
+        "CSV_DATABASE_PREFIX",
+        "COPY_DATABASE_PREFIX",
+        "RUNTIME_PREFIX",
+        "DEPLOY_PROJECT",
+        "DESTROY_PROJECT",
+    ]
+    script = f'source "{INSTALL_SH}"; install_names "$1"; ' + "; ".join(
+        f'echo "{v}=${v}"' for v in variables
+    )
+    done = _bash(script, install_id)
+    assert done.returncode == 0, done.stderr
+    return dict(line.split("=", 1) for line in done.stdout.splitlines())
 
 
-def _edge(serves: str | None) -> dict[str, Any]:
-    """An edge stack's template: CDK's export writer names the app's region."""
-    if serves is None:
-        return {"Resources": {"WebAcl": {"Type": "AWS::WAFv2::WebACL"}}}
-    writer = {
-        "Type": "Custom::CrossRegionExportWriter",
-        "Properties": {"WriterProps": {"region": serves}},
+def test_the_scripts_name_an_install_as_install_names_ts_does():
+    ts = INSTALL_NAMES_TS.read_text()
+    branch = ts[ts.index("checkInstallId(id);") :]
+
+    def ts_name(key: str) -> str:
+        found = re.search(rf"\b{key}(?::| =) `([^`]*)`", branch)
+        assert found, key
+        return found.group(1).replace("${id}", "acme2")
+
+    shell = _shell_names("acme2")
+    pairs = {
+        "EDGE_STACK": "edgeStack",
+        "DATA_STACK": "dataStack",
+        "GRAPH_STACK": "graphStack",
+        "ONTOP_STACK": "ontopStack",
+        "APP_STACK": "appStack",
+        "WORKER_ROLE": "workerRole",
+        "CSV_WORKGROUP": "csvWorkgroup",
+        "COPY_WORKGROUP": "copyWorkgroup",
+        "COGNITO_DOMAIN_PREFIX": "cognitoDomainPrefix",
+        "CSV_DATABASE_PREFIX": "csvDatabasePrefix",
+        "COPY_DATABASE_PREFIX": "copyDatabasePrefix",
     }
-    return {"Resources": {"WebAcl": {"Type": "AWS::WAFv2::WebACL"}, "Writer": writer}}
+    for variable, key in pairs.items():
+        assert shell[variable] == ts_name(key), variable
+    assert ts_name("steward").startswith(shell["RUNTIME_PREFIX"])
+    assert shell["DEPLOY_PROJECT"] == "knoria-acme2-codebuild-deploy"
+    assert shell["DESTROY_PROJECT"] == "knoria-acme2-codebuild-destroy"
+    # The same ID rule and reserved words in both.
+    [ts_reserved] = re.findall(r"RESERVED_INSTALL_IDS = \[([^\]]*)\]", ts)
+    sh = INSTALL_SH.read_text()
+    [sh_reserved] = re.findall(r"\nRESERVED_INSTALL_IDS=\(([^)]*)\)", sh)
+    assert re.findall(r"'([a-z]+)'", ts_reserved) == sh_reserved.split()
+    assert "/^[a-z][a-z0-9]{1,11}$/" in ts
+    assert "INSTALL_ID_RE='^[a-z][a-z0-9]{1,11}$'" in sh
+
+
+def test_the_app_is_told_its_install_id_and_nothing_names_the_legacy_install():
+    main = (ROOT / "packages/infra/main.ts").read_text()
+    assert "installNames(process.env.KNORIA_INSTALL_ID || undefined, region)" in main
+    deploy = (ROOT / "deploy.sh").read_text()
+    assert 'set_value KNORIA_INSTALL_ID "$INSTALL_ID"' in deploy
+    build = (ROOT / "scripts/cloudshell/build-deploy.sh").read_text()
+    assert ': "${KNORIA_INSTALL_ID:?' in build
+    for name in SCRIPTS:
+        text = _code_text((ROOT / name).read_text())
+        assert "KNORIA_REGIONAL_NAMES" not in text, name
+        assert "text2sql-api-role" not in text, name
+
+
+@pytest.mark.parametrize(
+    ("install_id", "why"),
+    [
+        ("a", "2 to 12"),
+        ("1abc", "a letter first"),
+        ("Acme", "lowercase"),
+        ("ac-me", "lowercase"),
+        ("ac_me", "lowercase"),
+        ("abcdefghijklm", "2 to 12"),
+        ("copy", "reserved"),
+        ("edge", "reserved"),
+        ("myaws", "Cognito"),
+        ("amazon1", "Cognito"),
+    ],
+)
+def test_an_install_id_is_refused_with_its_reason(install_id: str, why: str):
+    done = _bash(f'source "{INSTALL_SH}"; install_id_problem "$1"', install_id)
+    assert why in done.stdout
+
+
+def test_a_well_formed_install_id_passes():
+    for install_id in ("apne2", "acme", "ab", "abcdefghijkl", "team7"):
+        done = _bash(f'source "{INSTALL_SH}"; install_id_problem "$1"', install_id)
+        assert done.stdout == "", install_id
+
+
+def test_the_default_install_id_is_the_regions_short_code():
+    codes = {
+        "ap-northeast-2": "apne2",
+        "ap-southeast-1": "apse1",
+        "us-west-2": "usw2",
+        "us-east-1": "use1",
+        "eu-central-1": "euc1",
+        "eu-north-1": "eun1",
+        "sa-east-1": "sae1",
+    }
+    for region in _region_list():
+        done = _bash(f'source "{INSTALL_SH}"; short_region "$1"', region)
+        code = done.stdout.strip()
+        assert code == codes.get(region, code)
+        assert _bash(f'source "{INSTALL_SH}"; install_id_problem "$1"', code).stdout == ""
+
+
+def test_without_a_terminal_the_install_id_is_the_flag_or_else_the_default():
+    script = f'source "{REGION_SH}"; REGION=eu-west-1; resolve_install_id "$1"; echo "=$APP_STACK"'
+    assert _bash(script, "").stdout.strip().endswith("=Knoria-euw1-App")
+    assert _bash(script, "acme").stdout.strip().endswith("=Knoria-acme-App")
+    refused = _bash(script, "Bad-Id")
+    assert refused.returncode == 1 and "--install-id Bad-Id" in refused.stderr
+
+
+def _on_terminal(script: str, answers: str, *args: str) -> subprocess.CompletedProcess[str]:
+    """`script` run with a terminal for its input, the answers typed ahead."""
+    parent, child = pty.openpty()
+    try:
+        os.write(parent, answers.encode())
+        return subprocess.run(
+            ["bash", "-c", script, "test", *args],
+            stdin=child,
+            capture_output=True,
+            text=True,
+            env={"PATH": os.environ["PATH"]},
+            timeout=30,
+            check=False,
+        )
+    finally:
+        os.close(parent)
+        os.close(child)
+
+
+def test_on_a_terminal_the_install_id_is_asked_until_one_passes():
+    script = (
+        f'source "{REGION_SH}"; REGION=ap-northeast-2; resolve_install_id ""; echo "=$INSTALL_ID"'
+    )
+    assert _on_terminal(script, "\n").stdout.strip().endswith("=apne2")
+    asked = _on_terminal(script, "Bad\napp\nacme\n")
+    assert asked.stdout.strip().endswith("=acme")
+    assert "reserved" in asked.stdout and "lowercase letters" in asked.stdout
 
 
 def _fake_aws(tmp_path: Path, state: dict[str, Any]) -> dict[str, str]:
@@ -368,40 +497,90 @@ def _fake_aws(tmp_path: Path, state: dict[str, Any]) -> dict[str, str]:
     }
 
 
-def _names(tmp_path: Path, region: str, state: dict[str, Any]) -> subprocess.CompletedProcess[str]:
-    env = _fake_aws(tmp_path, state)
-    script = (
-        f'set -e; source "{REGION_SH}"; REGION={region}; install_names; '
-        'echo "$EDGE_STACK|$WORKER_ROLE|$REGIONAL_NAMES"'
-    )
-    return subprocess.run(
-        ["bash", "-c", script], capture_output=True, text=True, env=env, check=False
-    )
+REGION = "ap-northeast-2"
+RUNTIME_LOGS = "/aws/bedrock-agentcore/runtimes"
 
 
-def test_a_new_install_is_named_after_its_region_and_an_older_one_keeps_its_names(
-    tmp_path: Path,
-):
-    prod = {"stacks": {"ap-northeast-2/Knoria-App": {}, "us-east-1/Knoria-Edge": {}}}
-    # A region with no Knoria, even beside an unsuffixed install elsewhere: named after it.
-    assert _names(tmp_path / "a", "eu-west-1", prod).stdout.strip() == (
-        "Knoria-Edge-eu-west-1|text2sql-api-role-eu-west-1|1"
-    )
-    # The install deployed before region names (the laptop path's): its names are kept.
-    assert _names(tmp_path / "b", "ap-northeast-2", prod).stdout.strip() == (
-        "Knoria-Edge|text2sql-api-role|"
-    )
-    regional = {"stacks": {"us-east-1/Knoria-App": {}, "us-east-1/Knoria-Edge-us-east-1": {}}}
-    assert _names(tmp_path / "c", "us-east-1", regional).stdout.strip() == (
-        "Knoria-Edge-us-east-1|text2sql-api-role-us-east-1|1"
-    )
-    # A read that fails is not taken for "no install": the names would change under it.
-    unreadable = {**prod, "unreadable": ["ap-northeast-2/Knoria-App"]}
-    failed = _names(tmp_path / "d", "ap-northeast-2", unreadable)
-    assert failed.returncode != 0 and "could not read stack Knoria-App" in failed.stderr
+def _install(install_id: str, region: str = REGION) -> dict[str, Any]:
+    """An install's stacks (tagged as install-names.ts tags them) and worker role."""
+    tags = {"knoria:install": install_id, "knoria:region": region}
+    stacks = {
+        f"{region}/Knoria-{install_id}-{part}": {"tags": tags} for part in ("App", "Data", "Graph")
+    }
+    stacks[f"us-east-1/Knoria-{install_id}-Edge"] = {"tags": tags}
+    role = {"tags": {**tags, "knoria:created-by": "cloudshell-deploy"}}
+    return {"stacks": stacks, "roles": {f"Knoria-{install_id}-Worker": role}}
 
 
-def _destroy(tmp_path: Path, region: str, state: dict[str, Any]) -> tuple[list[str], str]:
+def _account() -> dict[str, Any]:
+    """Installs ab and abc (one ID begins the other) and the legacy install, all in one
+    region, and an install eu in another region."""
+    state: dict[str, Any] = {"stacks": {}, "roles": {}}
+    for part in (_install("ab"), _install("abc"), _install("eu", "eu-west-1")):
+        state["stacks"].update(part["stacks"])
+        state["roles"].update(part["roles"])
+    # The legacy install: no ID, no tags; nothing here may touch it.
+    for name in ("Knoria-App", "Knoria-Data", "Knoria-Graph"):
+        state["stacks"][f"{REGION}/{name}"] = {}
+    state["stacks"]["us-east-1/Knoria-Edge"] = {}
+    state["roles"]["text2sql-api-role"] = {"tags": {}}
+    state["log_groups"] = {
+        REGION: [
+            "/aws/lambda/Knoria-ab-App-ApiFunction-AAAA",
+            "/aws/lambda/Knoria-abc-App-ApiFunction-BBBB",
+            "/aws/lambda/Knoria-App-ApiFunction-CCCC",
+            "/aws/bedrock-agentcore/runtimes/knoria_ab_answerer-x1-DEFAULT",
+            "/aws/bedrock-agentcore/runtimes/knoria_abc_answerer-x2-DEFAULT",
+            "/aws/bedrock-agentcore/runtimes/knoria_answerer-x3-DEFAULT",
+            "/aws/codebuild/knoria-ab-codebuild-deploy",
+            "/aws/codebuild/knoria-abc-codebuild-deploy",
+            "/aws/codebuild/knoria-codebuild-deploy",
+            "Knoria-ab-App-ApiLogs-DDDD",
+            "Knoria-App-ApiLogs-EEEE",
+        ],
+        "us-east-1": [
+            "/aws/lambda/Knoria-ab-Edge-CustomCrossRegionExportWr-FFFF",
+            "/aws/lambda/Knoria-abc-Edge-CustomCrossRegionExportWr-GGGG",
+            "/aws/lambda/Knoria-Edge-CustomCrossRegionExportWr-HHHH",
+        ],
+    }
+    state["glue"] = {
+        REGION: [
+            "knoriaab_source_1",
+            "kcopyab_imp1",
+            "knoriaabc_source_2",
+            "kcopyabc_imp2",
+            "knoria_source_3",
+            "kcopy_imp3",
+        ]
+    }
+    return state
+
+
+def test_the_installs_in_a_region_are_found_by_their_stacks_and_edge_tags(tmp_path: Path):
+    env = _fake_aws(tmp_path, _account())
+    found = _bash(f'source "{INSTALL_SH}"; installs_in "$1"', REGION, env=env)
+    assert found.stdout.split() == ["ab", "abc"]  # the legacy install has no ID
+    elsewhere = _bash(f'source "{INSTALL_SH}"; installs_in "$1"', "eu-west-1", env=env)
+    assert elsewhere.stdout.split() == ["eu"]
+    edge_only = _bash(f'source "{INSTALL_SH}"; installs_in "$1"', "us-east-1", env=env)
+    assert edge_only.stdout.split() == []  # their edge stacks serve other regions
+
+
+def _state_of(tmp_path: Path, install_id: str, region: str) -> str:
+    env = _fake_aws(tmp_path, _account())
+    script = f'source "{REGION_SH}"; REGION="$2"; install_names "$1"; install_state'
+    return _bash(script, install_id, region, env=env).stdout.strip()
+
+
+def test_an_id_is_new_an_update_or_another_regions(tmp_path: Path):
+    assert _state_of(tmp_path / "a", "ab", REGION) == "here"
+    assert _state_of(tmp_path / "b", "zz", REGION) == "new"
+    # eu's worker role and edge stack are the account's once: not to be taken in Seoul.
+    assert _state_of(tmp_path / "c", "eu", REGION) == "elsewhere:eu-west-1"
+
+
+def _destroy(tmp_path: Path, install_id: str, state: dict[str, Any], keep_data: str = ""):
     env = _fake_aws(tmp_path, state)
     done = subprocess.run(
         ["bash", str(BUILD_DESTROY)],
@@ -409,94 +588,111 @@ def _destroy(tmp_path: Path, region: str, state: dict[str, Any]) -> tuple[list[s
         text=True,
         env={
             **env,
-            "AWS_REGION": region,
-            "KNORIA_KEEP_DATA": "1",
-            "CODEBUILD_BUILD_ID": "knoria-codebuild-destroy:1",
+            "AWS_REGION": REGION,
+            "KNORIA_INSTALL_ID": install_id,
+            "KNORIA_KEEP_DATA": keep_data,
+            "CODEBUILD_BUILD_ID": f"knoria-{install_id}-codebuild-destroy:1",
         },
         check=False,
     )
+    return (tmp_path / "calls.log").read_text().splitlines(), done
+
+
+def test_destroy_deletes_one_install_and_nothing_of_another_or_the_legacy_one(tmp_path: Path):
+    calls, done = _destroy(tmp_path, "ab", _account())
     assert done.returncode == 0, done.stdout + done.stderr
-    return (tmp_path / "calls.log").read_text().splitlines(), done.stdout
-
-
-REGIONS = ["ap-northeast-2", "eu-west-1", "us-east-1"]
-LEGACY_EDGE_LOG = "/aws/lambda/Knoria-Edge-CustomCrossRegionExportWr-AAAA"
-REGIONAL_EDGE_LOG = "/aws/lambda/Knoria-Edge-eu-west-1-CustomCrossRegionExpo-BBBB"
-
-
-def _account(*, legacy_tag: str | None) -> dict[str, Any]:
-    """An unsuffixed install in ap-northeast-2 and region-named ones in eu-west-1 and us-east-1."""
-    legacy_tags = {"knoria:created-by": legacy_tag} if legacy_tag else {}
-    return {
-        "regions": REGIONS,
-        "stacks": {
-            "ap-northeast-2/Knoria-App": {},
-            "us-east-1/Knoria-Edge": {"template": _edge("ap-northeast-2")},
-            "eu-west-1/Knoria-App": {},
-            "us-east-1/Knoria-Edge-eu-west-1": {"template": _edge("eu-west-1")},
-            "us-east-1/Knoria-App": {},
-            "us-east-1/Knoria-Edge-us-east-1": {"template": _edge(None)},
-        },
-        "roles": {
-            "text2sql-api-role": {"tags": legacy_tags},
-            "text2sql-api-role-eu-west-1": {"tags": {"knoria:created-by": "cloudshell-deploy"}},
-            "text2sql-api-role-us-east-1": {"tags": {"knoria:created-by": "cloudshell-deploy"}},
-        },
-        "log_groups": {
-            "us-east-1": [
-                LEGACY_EDGE_LOG,
-                REGIONAL_EDGE_LOG,
-                "/aws/lambda/Knoria-App-ApiFunction-CCCC",
-            ],
-            "eu-west-1": ["/aws/lambda/Knoria-App-ApiFunction-DDDD"],
-            "ap-northeast-2": ["/aws/lambda/Knoria-App-ApiFunction-EEEE"],
-        },
-    }
-
-
-def test_destroy_deletes_the_regions_edge_stack_and_role_and_nothing_of_another_install(
-    tmp_path: Path,
-):
-    calls, _ = _destroy(tmp_path, "eu-west-1", _account(legacy_tag="cloudshell-deploy"))
     assert calls == [
-        "cloudformation delete-stack Knoria-App eu-west-1",
-        "cloudformation delete-stack Knoria-Edge-eu-west-1 us-east-1",
-        "logs delete-log-group /aws/lambda/Knoria-App-ApiFunction-DDDD eu-west-1",
-        f"logs delete-log-group {REGIONAL_EDGE_LOG} us-east-1",
-        "iam delete-role text2sql-api-role-eu-west-1 global",
+        f"cloudformation delete-stack Knoria-ab-App {REGION}",
+        "cloudformation delete-stack Knoria-ab-Edge us-east-1",
+        f"cloudformation delete-stack Knoria-ab-Graph {REGION}",
+        f"cloudformation delete-stack Knoria-ab-Data {REGION}",
+        f"glue delete-database knoriaab_source_1 {REGION}",
+        f"glue delete-database kcopyab_imp1 {REGION}",
+        f"logs delete-log-group Knoria-ab-App-ApiLogs-DDDD {REGION}",
+        f"logs delete-log-group /aws/lambda/Knoria-ab-App-ApiFunction-AAAA {REGION}",
+        f"logs delete-log-group {RUNTIME_LOGS}/knoria_ab_answerer-x1-DEFAULT {REGION}",
+        f"logs delete-log-group /aws/codebuild/knoria-ab-codebuild-deploy {REGION}",
+        "logs delete-log-group /aws/lambda/Knoria-ab-Edge-CustomCrossRegionExportWr-FFFF us-east-1",
+        "iam delete-role Knoria-ab-Worker global",
     ]
 
 
-def test_destroy_in_us_east_1_leaves_the_other_installs_edge_stacks_and_logs(tmp_path: Path):
-    calls, _ = _destroy(tmp_path, "us-east-1", _account(legacy_tag=None))
-    assert calls == [
-        "cloudformation delete-stack Knoria-App us-east-1",
-        "cloudformation delete-stack Knoria-Edge-us-east-1 us-east-1",
-        "logs delete-log-group /aws/lambda/Knoria-App-ApiFunction-CCCC us-east-1",
-        "iam delete-role text2sql-api-role-us-east-1 global",
+def test_destroy_with_keep_data_leaves_the_installs_data_and_its_worker_role(tmp_path: Path):
+    calls, done = _destroy(tmp_path, "abc", _account(), keep_data="1")
+    assert done.returncode == 0, done.stdout + done.stderr
+    deleted = [c for c in calls if "delete-stack" in c]
+    assert deleted == [
+        f"cloudformation delete-stack Knoria-abc-App {REGION}",
+        "cloudformation delete-stack Knoria-abc-Edge us-east-1",
     ]
+    assert not any("glue" in c for c in calls)
+    assert "iam delete-role Knoria-abc-Worker global" not in calls  # customer roles trust it
+    assert all("abc" in c for c in calls)
 
 
-def test_destroy_of_the_unsuffixed_install_takes_its_edge_and_its_role_only_when_unshared(
-    tmp_path: Path,
-):
-    calls, _ = _destroy(tmp_path / "a", "ap-northeast-2", _account(legacy_tag="cloudshell-deploy"))
-    assert calls == [
-        "cloudformation delete-stack Knoria-App ap-northeast-2",
-        "cloudformation delete-stack Knoria-Edge us-east-1",
-        "logs delete-log-group /aws/lambda/Knoria-App-ApiFunction-EEEE ap-northeast-2",
-        f"logs delete-log-group {LEGACY_EDGE_LOG} us-east-1",
-        "iam delete-role text2sql-api-role global",
-    ]
-    # The laptop path's role (no tag) is never deleted: customer roles trust it.
-    calls, out = _destroy(tmp_path / "b", "ap-northeast-2", _account(legacy_tag=None))
-    assert "iam delete-role text2sql-api-role global" not in calls
-    assert "not created by deploy.sh" in out
+def test_destroy_refuses_a_stack_not_tagged_as_the_installs(tmp_path: Path):
+    state = _account()
+    state["stacks"][f"{REGION}/Knoria-ab-App"]["tags"] = {"knoria:install": "other"}
+    calls, done = _destroy(tmp_path, "ab", state)
+    assert done.returncode == 1
+    assert f"cloudformation delete-stack Knoria-ab-App {REGION}" not in calls
+    assert "kept: tagged knoria:install=other" in done.stderr
+    # The rest of it waits for the app: no edge, data or role of it goes either.
+    assert not any("delete-stack" in c or "delete-role" in c for c in calls)
 
 
-def test_destroy_where_no_install_is_leaves_the_unsuffixed_ones_names(tmp_path: Path):
-    state = _account(legacy_tag="cloudshell-deploy")
-    calls, out = _destroy(tmp_path, "us-west-2", state)
-    assert calls == []
-    assert "Knoria-Edge (us-east-1) serves ap-northeast-2: kept" in out
-    assert "kept: the Knoria-App in ap-northeast-2 uses it" in out
+def test_destroy_keeps_a_worker_role_deploy_did_not_make_for_this_install(tmp_path: Path):
+    state = _account()
+    state["roles"]["Knoria-ab-Worker"]["tags"]["knoria:install"] = "abc"
+    calls, done = _destroy(tmp_path, "ab", state)
+    assert "iam delete-role Knoria-ab-Worker global" not in calls
+    assert "kept: not created by deploy.sh for ab" in done.stdout
+
+
+def test_destroy_takes_only_an_install_id():
+    for install_id in ("", "Knoria", "app"):
+        done = subprocess.run(
+            ["bash", str(BUILD_DESTROY)],
+            capture_output=True,
+            text=True,
+            env={
+                "PATH": os.environ["PATH"],
+                "AWS_REGION": REGION,
+                "KNORIA_INSTALL_ID": install_id,
+            },
+            check=False,
+        )
+        assert done.returncode != 0, install_id
+
+
+def test_every_codebuild_role_may_manage_an_installs_worker_role_and_nothing_legacy():
+    documented = json.loads((IAM / "codebuild-policy.json").read_text())["Statement"]
+    [roles] = [s for s in documented if s["Sid"] == "KnoriaAndBootstrapRoles"]
+    arn = "arn:aws:iam::1:role/Knoria-acme-Worker"
+    assert any(fnmatch.fnmatchcase(arn, r) for r in roles["Resource"])
+    assert not any(
+        fnmatch.fnmatchcase("arn:aws:iam::1:role/text2sql-api-role", r) for r in roles["Resource"]
+    )
+
+
+def test_the_caller_may_run_an_installs_codebuild_stacks():
+    policy = json.loads((IAM / "deploy-user-policy.json").read_text())["Statement"]
+    by_sid = {s["Sid"]: s["Resource"] for s in policy}
+    assert fnmatch.fnmatchcase(
+        "arn:aws:cloudformation:eu-west-1:<ACCOUNT_ID>:stack/knoria-acme-codebuild-deploy/x",
+        by_sid["CodeBuildStacks"],
+    )
+    assert fnmatch.fnmatchcase(
+        "arn:aws:codebuild:eu-west-1:<ACCOUNT_ID>:project/knoria-acme-codebuild-destroy",
+        by_sid["CodeBuildProjects"],
+    )
+
+
+def test_destroy_uploads_install_sh_beside_the_teardown_and_passes_the_id():
+    destroy = (ROOT / "destroy.sh").read_text()
+    assert '"s3://$DEPLOY_BUCKET/$SCRIPT_PREFIX/install.sh"' in destroy
+    assert '"InstallId=$INSTALL_ID"' in destroy
+    template = _template("destroy-codebuild.yml")
+    spec = template["Resources"]["CodeBuildProject"]["Properties"]["Source"]["BuildSpec"]
+    assert "$SCRIPT_PREFIX/install.sh" in spec
+    assert template["Parameters"]["InstallId"]["AllowedPattern"] == "^[a-z][a-z0-9]{1,11}$"

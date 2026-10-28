@@ -13,12 +13,15 @@
 #      scripts/cloudshell/build-deploy.sh: model smoke, web build, CDK bootstrap, the
 #      worker role, cdk deploy --all.
 #
-# One account may hold an install in each region: a new install names after its region
-# what the account holds once (KNORIA_REGIONAL_NAMES=1: Knoria-Edge-<region>,
-# text2sql-api-role-<region>; scripts/cloudshell/region.sh install_names). An install
-# deployed before those names is updated under the names it has.
 #   4. Follow the build, then delete the CodeBuild stack, whatever happened (EXIT trap).
 #   5. Create the first sign-in (--admin-email) and print the app's URL.
+#
+# One account may hold several installs, even in one region: each has an install ID
+# (asked after the region, --install-id; default the region's short code, apne2), and
+# every name it takes carries it (Knoria-<id>-App, Knoria-<id>-Worker, ...;
+# scripts/cloudshell/install.sh, packages/infra/stacks/install-names.ts). An ID already
+# deployed in the region is updated, after asking; one whose account-wide names (worker
+# role, edge stack) are another region's install is refused.
 #
 # The laptop path (`mise run release:deploy`, `mise run deploy-app`) is not this one: its
 # gates read GitLab CI, the deployed-app tag and the running release, none of which a new
@@ -27,9 +30,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-STACK_NAME="knoria-codebuild-deploy"
 TEMPLATE_FILE="$SCRIPT_DIR/deploy-codebuild.yml"
-APP_STACK="Knoria-App"
 
 SOURCE=""
 ADMIN_EMAIL=""
@@ -46,6 +47,7 @@ SHOW_INFO=""
 FOLLOW=""
 ASSUME_YES=""
 REGION_FLAG=""
+INSTALL_ID_FLAG=""
 # shellcheck source=scripts/cloudshell/region.sh
 source "$SCRIPT_DIR/scripts/cloudshell/region.sh"
 
@@ -71,6 +73,10 @@ Usage: ./deploy.sh [OPTIONS]
   --region REGION           The app's region, without asking. Without it, a terminal is
                               asked (a menu, this shell's region preselected); with no
                               terminal, this shell's region (AWS_REGION) is used.
+  --install-id ID           The install's ID, without asking: lowercase letters and
+                              digits, a letter first, 2 to 12 (default: the region's
+                              short code, e.g. apne2). Several installs may share an
+                              account or a region; each name the install takes carries it.
   --preflight               Only run the read-only checks (preflight.sh), then exit.
   --info                    Print the deployed app's URL and sign-in, then exit.
   --follow                  Follow the build an earlier deploy.sh started (its shell
@@ -112,6 +118,7 @@ while [[ $# -gt 0 ]]; do
     --skip-model-smoke) SKIP_MODEL_SMOKE="${2:?give the reason}"; shift 2 ;;
     --ci-skip-reason) CI_SKIP="${2:?give the reason}"; shift 2 ;;
     --region) REGION_FLAG="${2:?}"; shift 2 ;;
+    --install-id) INSTALL_ID_FLAG="${2:?}"; shift 2 ;;
     --preflight) RUN_PREFLIGHT=1; shift ;;
     --info) SHOW_INFO=1; shift ;;
     --follow) FOLLOW=1; shift ;;
@@ -123,7 +130,7 @@ done
 resolve_region "$REGION_FLAG"
 require_region_enabled
 
-app_output() {  # output key of Knoria-App, or empty
+app_output() {  # output key of the install's app stack, or empty
   local value
   value=$(aws cloudformation describe-stacks --stack-name "$APP_STACK" --region "$REGION" \
     --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue | [0]" --output text 2>/dev/null || true)
@@ -131,11 +138,18 @@ app_output() {  # output key of Knoria-App, or empty
   echo "$value"
 }
 
+worker_role_arn() {  # the install's worker role ARN, or empty
+  aws iam get-role --role-name "$WORKER_ROLE" --query Role.Arn --output text 2>/dev/null || true
+}
+
 if [[ -n "$SHOW_INFO" ]]; then
+  choose_install "$INSTALL_ID_FLAG"
   url=$(app_output AppUrl)
-  if [[ -z "$url" ]]; then echo "Knoria-App is not deployed in $REGION."; exit 0; fi
+  if [[ -z "$url" ]]; then echo "Install $INSTALL_ID ($APP_STACK) is not deployed in $REGION."; exit 0; fi
+  echo "Install ID:    $INSTALL_ID"
   echo "Region:        $REGION"
   echo "App URL:       $url"
+  echo "Worker role:   $(worker_role_arn) (customer roles trust it)"
   echo "User pool:     $(app_output UserPoolId)"
   echo "MCP URL:       $(app_output McpUrl)"
   echo "MCP client ID: $(app_output McpClientId)"
@@ -143,14 +157,46 @@ if [[ -n "$SHOW_INFO" ]]; then
 fi
 
 echo "Resolving the AWS account ..."
-ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text) ||
+  die "sts:GetCallerIdentity failed: are this shell's credentials set?"
 echo "  Account: $ACCOUNT_ID"
 echo "  Region:  $REGION ($REGION_FROM)"
-install_names
+
+if [[ -n "$FOLLOW" ]]; then
+  choose_install "$INSTALL_ID_FLAG"
+else
+  # The ID: asked (or --install-id), then what is there under it. An ID of this region's
+  # is updated; one whose account-wide names are another region's install is not taken.
+  while true; do
+    resolve_install_id "$INSTALL_ID_FLAG"
+    state=$(install_state) || die "could not read which installs are in $REGION (above)"
+    case "$state" in
+      new) echo "  Install: $INSTALL_ID (new)"; break ;;
+      elsewhere:*)
+        echo "  Install ID $INSTALL_ID is the install in ${state#elsewhere:}'s: its worker role" >&2
+        echo "  ($WORKER_ROLE) and edge stack ($EDGE_STACK) are the account's once." >&2
+        [[ -z "$INSTALL_ID_FLAG" && -t 0 ]] || die "choose another --install-id"
+        ;;
+      here)
+        echo "  Install $INSTALL_ID is already in $REGION: deploying it again updates it."
+        [[ -n "$ASSUME_YES" || ! -t 0 ]] && break
+        echo "    1) update this install   2) choose another ID   3) abort"
+        read -r -p "  [1/2/3]: " answer || exit 1
+        case "$answer" in
+          1) break ;;
+          2) INSTALL_ID_FLAG="" ;;
+          *) echo "Not deployed."; exit 0 ;;
+        esac
+        ;;
+    esac
+  done
+fi
+STACK_NAME=$DEPLOY_PROJECT
 
 if [[ -n "$RUN_PREFLIGHT" ]]; then
   echo ""
-  exec bash "$SCRIPT_DIR/preflight.sh" --region "$REGION" ${WITH_ONTOP:+--with-ontop}
+  exec bash "$SCRIPT_DIR/preflight.sh" --region "$REGION" --install-id "$INSTALL_ID" \
+    ${WITH_ONTOP:+--with-ontop}
 fi
 
 if [[ -n "$ADMIN_EMAIL" ]]; then
@@ -180,7 +226,7 @@ aws cloudformation describe-stacks --stack-name "$STACK_NAME" --region "$REGION"
 if [[ -z "$FOLLOW" && -n "$STACK_EXISTS" ]]; then
   running=$(latest_build)
   if [[ -n "$running" && "$(build_status "$running")" == IN_PROGRESS ]]; then
-    die "build $running is still running (an earlier deploy.sh whose shell ended): ./deploy.sh --follow --region $REGION"
+    die "build $running is still running (an earlier deploy.sh whose shell ended): ./deploy.sh --follow --region $REGION --install-id $INSTALL_ID"
   fi
 fi
 if [[ -n "$FOLLOW" ]]; then
@@ -201,7 +247,7 @@ cleanup() {
   [[ -n "$CODEBUILD_STACK_TO_CLEAN" ]] || return 0
   if [[ -n "$BUILD_ID" && "$(build_status "$BUILD_ID")" == IN_PROGRESS ]]; then
     if [[ -n "$HUNG_UP" ]]; then
-      echo "The shell ended; build $BUILD_ID keeps running. Finish with ./deploy.sh --follow --region $REGION" >&2
+      echo "The shell ended; build $BUILD_ID keeps running. Finish with ./deploy.sh --follow --region $REGION --install-id $INSTALL_ID" >&2
       return 0
     fi
     echo "Stopping build $BUILD_ID (its role goes with the stack) ..." >&2
@@ -291,7 +337,7 @@ if [[ -n "$ENV_FILE" ]]; then
     if [[ "$value" =~ ^\'(.*)\'$ || "$value" =~ ^\"(.*)\"$ ]]; then value="${BASH_REMATCH[1]}"; fi
     case "$name" in
       KNORIA_INITIAL_*) echo "  $name ignored: the first sign-in is --admin-email" >&2; continue ;;
-      KNORIA_REGIONAL_NAMES) echo "  $name ignored: deploy.sh decides it (what is in $REGION)" >&2; continue ;;
+      KNORIA_INSTALL_ID) echo "  $name ignored: the install ID is --install-id (or asked)" >&2; continue ;;
     esac
     set_value "$name" "$value"
   done <"$ENV_FILE"
@@ -303,19 +349,16 @@ fi
 ALARM_EMAIL="${ALARM_EMAIL:-$ADMIN_EMAIL}"
 [[ -n "$ALARM_EMAIL" && ! -v "VALUES[KNORIA_ALARM_EMAIL]" ]] && set_value KNORIA_ALARM_EMAIL "$ALARM_EMAIL"
 set_value KNORIA_CI_SKIP "$CI_SKIP"
-[[ -n "$REGIONAL_NAMES" ]] && set_value KNORIA_REGIONAL_NAMES 1
+set_value KNORIA_INSTALL_ID "$INSTALL_ID"
 [[ -n "$SKIP_MODEL_SMOKE" ]] && set_value KNORIA_SKIP_MODEL_SMOKE "$SKIP_MODEL_SMOKE"
 for name in "${ORDER[@]}"; do printf '%s=%s\n' "$name" "${VALUES[$name]}"; done >"$SETTINGS"
 
 echo ""
 echo "Deploying Knoria into account $ACCOUNT_ID:"
+echo "  install:  $INSTALL_ID"
 echo "  region:   $REGION ($REGION_FROM); the CloudFront web ACL ($EDGE_STACK) in $EDGE_REGION"
-echo "  stacks:   $EDGE_STACK, Knoria-Data, Knoria-Graph,${WITH_ONTOP:+ Knoria-Ontop,} Knoria-App"
-if [[ -n "$REGIONAL_NAMES" ]]; then
-  echo "  worker:   $WORKER_ROLE (customer roles trust it by name; named after the region)"
-else
-  echo "  worker:   $WORKER_ROLE (the names this install was deployed with, kept)"
-fi
+echo "  stacks:   $EDGE_STACK, $DATA_STACK, $GRAPH_STACK,${WITH_ONTOP:+ $ONTOP_STACK,} $APP_STACK"
+echo "  worker:   $WORKER_ROLE (customer roles trust it by name)"
 echo "  settings:"
 sed 's/^/    /' "$SETTINGS"
 if [[ -n "$ADMIN_EMAIL" ]]; then
@@ -336,10 +379,11 @@ fi
 # --------------------------------------------------------------------------
 # 3. Deploy bucket
 # --------------------------------------------------------------------------
+# One a region of the account, shared by its installs: each keeps its files under its ID.
 DEPLOY_BUCKET="knoria-deploy-src-${ACCOUNT_ID}-${REGION}"
 STAMP=$(date -u +%Y%m%d-%H%M%S)
-SOURCE_KEY="deploy/$STAMP/source.zip"
-SETTINGS_KEY="deploy/$STAMP/settings.env"
+SOURCE_KEY="$INSTALL_ID/deploy/$STAMP/source.zip"
+SETTINGS_KEY="$INSTALL_ID/deploy/$STAMP/settings.env"
 if ! aws s3api head-bucket --bucket "$DEPLOY_BUCKET" 2>/dev/null; then
   echo ""
   echo "Creating the deploy bucket $DEPLOY_BUCKET"
@@ -353,7 +397,7 @@ if ! aws s3api head-bucket --bucket "$DEPLOY_BUCKET" 2>/dev/null; then
   aws s3api put-public-access-block --bucket "$DEPLOY_BUCKET" --public-access-block-configuration \
     "BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true"
 fi
-echo "Uploading to s3://$DEPLOY_BUCKET/deploy/$STAMP/"
+echo "Uploading to s3://$DEPLOY_BUCKET/$INSTALL_ID/deploy/$STAMP/"
 aws s3 cp --quiet "$ZIP_PATH" "s3://$DEPLOY_BUCKET/$SOURCE_KEY"
 aws s3 cp --quiet "$SETTINGS" "s3://$DEPLOY_BUCKET/$SETTINGS_KEY"
 
@@ -392,8 +436,8 @@ echo "  Logs:    aws logs tail $LOG_GROUP --follow --region $REGION"
 echo ""
 echo "Waiting for the build (a first deploy takes about 60-90 minutes). Ctrl-C stops it and"
 echo "deletes the CodeBuild stack. If CloudShell ends the session (idle 20-30 minutes), the"
-echo "build goes on: open CloudShell again and run ./deploy.sh --follow --region $REGION"
-echo "(with --admin-email)."
+echo "build goes on: open CloudShell again and run"
+echo "  ./deploy.sh --follow --region $REGION --install-id $INSTALL_ID (with --admin-email)"
 
 LAST_PHASE=""
 STATUS=""
@@ -459,10 +503,15 @@ echo ""
 echo "==========================================================================="
 echo "  Knoria deployed${COMMIT:+ (${COMMIT:0:8})}"
 echo "==========================================================================="
+echo "  Install: $INSTALL_ID"
+echo "  Region:  $REGION (the CloudFront web ACL in $EDGE_REGION)"
+echo "  Stacks:  $EDGE_STACK ($EDGE_REGION), $DATA_STACK, $GRAPH_STACK, $APP_STACK"
+echo "  Worker:  $(worker_role_arn)"
+echo "           a customer account's role trusts this ARN, with the project's External ID"
 [[ -n "$URL" ]] && echo "  App:     $URL"
+# Printed here once, never logged: not kept anywhere, and --info does not show it.
 [[ -n "$SIGN_IN" ]] && echo "  Sign in: $SIGN_IN"
 [[ -n "${VALUES[KNORIA_ALARM_EMAIL]:-}" ]] &&
   echo "  Alarms:  confirm the SNS subscription mailed to ${VALUES[KNORIA_ALARM_EMAIL]}"
-echo "  Region:  $REGION"
-echo "  Again:   ./deploy.sh --info --region $REGION"
+echo "  Again:   ./deploy.sh --info --region $REGION --install-id $INSTALL_ID"
 echo "==========================================================================="

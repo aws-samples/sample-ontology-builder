@@ -29,6 +29,7 @@ from typing import Any, Literal, Protocol
 from application.analysis.analysis_store import AnalysisRepository
 from application.documents.collection_store import CollectionRepository
 from application.documents.document_store import DocumentRepository
+from application.install_names import install_names
 from application.projects.csv_import import glue_database_for
 from application.projects.repository import ProjectRepository
 from application.projects.source_store import SourceRepository
@@ -44,8 +45,6 @@ log = logging.getLogger(__name__)
 _PROJECT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\Z")
 # The id of an Athena query, which names the files of its result.
 EXECUTION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-# Our CSV databases, as a query names them (glue_database_for).
-_DATABASE = re.compile(r"\bknoria_[a-z0-9_]+\b", re.IGNORECASE)
 
 State = Literal["active", "deleting", "gone"]
 
@@ -224,8 +223,11 @@ def busy_with(
     return ""
 
 
-# A Glue database Knoria made: a CSV upload's (csv_import.glue_database_for).
-OURS = re.compile(r"^knoria_[a-z0-9_]+$")
+def ours(database: str) -> bool:
+    """Whether a Glue database is one this install made: a CSV or file source's
+    (csv_import.glue_database_for, under the install's prefix)."""
+    prefix = re.escape(install_names().csv_database_prefix)
+    return re.fullmatch(prefix + r"[a-z0-9_]+", database) is not None
 
 
 class SharedResults(Protocol):
@@ -293,11 +295,11 @@ class ProjectEraser:
         # is not the worker's), so what is dropped is what the project's sources made.
         named = {glue_database_for(s) for s in csv} | set(databases)
         # Only a database of Knoria's making is dropped, whatever named it.
-        for other in sorted(n for n in named if not OURS.match(n)):
+        for other in sorted(n for n in named if not ours(n)):
             log.error(
                 "erase.refused_database project_hash=%s database=%s", _hash(project_id), other
             )
-        databases = sorted(n for n in named if OURS.match(n))
+        databases = sorted(n for n in named if ours(n))
         note(f"project {project_id} ({state})")
         if self.drop_graphs:
             self.drop_graphs(project_id, documents)
@@ -377,7 +379,10 @@ class Execution:
 
 
 def databases_named(query: str) -> set[str]:
-    return {name.lower() for name in _DATABASE.findall(query)}
+    """This install's CSV databases a query names (glue_database_for)."""
+    prefix = re.escape(install_names().csv_database_prefix)
+    found = re.findall(r"\b" + prefix + r"[a-z0-9_]+\b", query, re.IGNORECASE)
+    return {name.lower() for name in found}
 
 
 def projects_of(

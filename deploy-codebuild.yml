@@ -28,10 +28,10 @@ Resources:
             Action: sts:AssumeRole
       # The build bootstraps CDK, creates the worker role and runs cdk deploy, which
       # assumes the bootstrap roles. Instead of the managed PowerUserAccess, the policy
-      # names the services the Knoria stacks hold, and IAM only for the bootstrap, Knoria
-      # and worker roles (text2sql-api-role, or text2sql-api-role-<region> for an install
-      # named after its region). It is docs/deployment/iam/codebuild-policy.json, statement
-      # for statement (scripts/tests/test_cloudshell_deploy.py keeps the three the same).
+      # names the services the Knoria stacks hold, and IAM only for the bootstrap roles and
+      # the install's (Knoria-<id>-Worker and the stacks' Knoria-<id>-*). It is
+      # docs/deployment/iam/codebuild-policy.json, statement for statement
+      # (scripts/tests/test_cloudshell_deploy.py keeps the three the same).
       Policies:
         - PolicyName: knoria-deploy
           PolicyDocument:
@@ -177,8 +177,6 @@ Resources:
                 Resource:
                   - 'arn:aws:iam::*:role/cdk-hnb659fds-*'
                   - 'arn:aws:iam::*:role/Knoria-*'
-                  - 'arn:aws:iam::*:role/text2sql-api-role'
-                  - 'arn:aws:iam::*:role/text2sql-api-role-*'
               - Sid: ServiceLinkedRoles
                 Effect: Allow
                 Action:

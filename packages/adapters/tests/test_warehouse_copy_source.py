@@ -9,6 +9,7 @@ import pytest
 from pydantic import ValidationError
 
 from adapters.warehouse import source_access as warehouse_access
+from application.install_names import install_names
 from application.projects import source_access
 from application.projects.source_store import CsvConfig, Source, WarehouseCopyConfig
 from application.settings import get_settings
@@ -33,6 +34,20 @@ def test_its_config_is_a_database_of_ours_and_never_taken_for_another_kind():
          "created_at": datetime.now(UTC), "updated_at": datetime.now(UTC)}
     )  # fmt: skip
     assert isinstance(csv.config, CsvConfig)
+
+
+def test_an_install_s_copy_is_a_database_under_its_own_prefix(monkeypatch):
+    monkeypatch.setenv("KNORIA_COPY_DATABASE_PREFIX", "kcopyacme_")
+    install_names.cache_clear()
+    try:
+        assert isinstance(
+            _source({"import_id": "imp1", "glue_database": "kcopyacme_imp1"}).config,
+            WarehouseCopyConfig,
+        )
+        with pytest.raises(ValidationError):  # the legacy install's
+            _source({"import_id": "imp1", "glue_database": "kcopy_imp1"})
+    finally:
+        install_names.cache_clear()
 
 
 def test_it_is_read_with_our_role_and_no_customer_role(monkeypatch):

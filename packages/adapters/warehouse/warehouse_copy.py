@@ -7,6 +7,7 @@ from typing import Any
 
 import boto3
 
+from application.install_names import install_names
 from core.sources.warehouse_copy import (
     PART,
     PARTITION_INPUT,
@@ -231,7 +232,11 @@ def delete_copy(
     """What a copy made, removed: its objects under the import's prefix (the manifest
     with them) and its Glue database. Ours alone: the customer's side is only ever read.
     The project its source is in goes as any project does (its owner deletes it)."""
-    if not database.startswith("kcopy_") or not import_id or "/" in import_id:
+    if (
+        not database.startswith(install_names().copy_database_prefix)
+        or not import_id
+        or "/" in import_id
+    ):
         raise ValueError("only a copy's own prefix and database are deleted")
     objects = _erase_objects(our_s3, bucket, f"{import_id}/")
     try:

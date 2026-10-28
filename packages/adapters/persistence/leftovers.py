@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from adapters.persistence.project_deletion import S3Prefixes, delete_keys
+from application.install_names import install_names
 from application.projects.csv_import import glue_database_for
 from application.projects.project_deletion import (
     ERASED,
@@ -163,7 +164,7 @@ def discover(
     for page in glue.get_paginator("get_databases").paginate():
         for database in page["DatabaseList"]:
             name = database["Name"]
-            if not name.startswith("knoria_"):
+            if not name.startswith(install_names().csv_database_prefix):
                 continue
             tables = [
                 t

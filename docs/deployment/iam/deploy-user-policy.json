@@ -16,7 +16,7 @@
         "cloudformation:DescribeStackEvents",
         "cloudformation:GetTemplateSummary"
       ],
-      "Resource": "arn:aws:cloudformation:*:<ACCOUNT_ID>:stack/knoria-codebuild-*/*"
+      "Resource": "arn:aws:cloudformation:*:<ACCOUNT_ID>:stack/knoria-*-codebuild-*/*"
     },
     {
       "Sid": "ReadKnoriaStacks",
@@ -40,7 +40,7 @@
         "codebuild:BatchGetBuilds",
         "codebuild:ListBuildsForProject"
       ],
-      "Resource": "arn:aws:codebuild:*:<ACCOUNT_ID>:project/knoria-codebuild-*"
+      "Resource": "arn:aws:codebuild:*:<ACCOUNT_ID>:project/knoria-*-codebuild-*"
     },
     {
       "Sid": "CodeBuildRoles",
@@ -56,13 +56,13 @@
         "iam:ListRolePolicies",
         "iam:ListAttachedRolePolicies"
       ],
-      "Resource": "arn:aws:iam::<ACCOUNT_ID>:role/knoria-codebuild-*"
+      "Resource": "arn:aws:iam::<ACCOUNT_ID>:role/knoria-*-codebuild-*"
     },
     {
       "Sid": "PassCodeBuildRoles",
       "Effect": "Allow",
       "Action": "iam:PassRole",
-      "Resource": "arn:aws:iam::<ACCOUNT_ID>:role/knoria-codebuild-*",
+      "Resource": "arn:aws:iam::<ACCOUNT_ID>:role/knoria-*-codebuild-*",
       "Condition": {
         "StringEquals": {
           "iam:PassedToService": "codebuild.amazonaws.com"
@@ -100,8 +100,8 @@
         "logs:DeleteLogGroup"
       ],
       "Resource": [
-        "arn:aws:logs:*:<ACCOUNT_ID>:log-group:/aws/codebuild/knoria-codebuild-*",
-        "arn:aws:logs:*:<ACCOUNT_ID>:log-group:/aws/codebuild/knoria-codebuild-*:*"
+        "arn:aws:logs:*:<ACCOUNT_ID>:log-group:/aws/codebuild/knoria-*-codebuild-*",
+        "arn:aws:logs:*:<ACCOUNT_ID>:log-group:/aws/codebuild/knoria-*-codebuild-*:*"
       ]
     },
     {

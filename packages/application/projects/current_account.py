@@ -5,6 +5,7 @@ owned by the destination project's owners are automatic grants. Other catalogs u
 explicit project settings. Existing Glue sources never make grants transitive.
 """
 
+from application.install_names import install_names
 from application.projects.access import Role
 from application.projects.csv_warehouse import project_output
 from application.projects.repository import ProjectRepository
@@ -95,7 +96,7 @@ def reader_role(config: AthenaGlueConfig, project_id: str, settings: Settings) -
     if (
         not config.catalog
         and not config.table_bucket
-        and all(d.startswith("kcopy_") for d in config.databases)
+        and all(d.startswith(install_names().copy_database_prefix) for d in config.databases)
         and config.workgroup == settings.copy_workgroup
         and settings.copies_bucket
         and config.output_location == output(settings, project_id)

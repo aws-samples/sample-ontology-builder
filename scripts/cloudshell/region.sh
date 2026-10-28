@@ -14,17 +14,13 @@
 # multimodal embeddings, offered in us-east-1 only) are in us-east-1, whatever the app's
 # region is.
 #
-#   install_names
+#   resolve_install_id "$INSTALL_ID_FLAG"   deploy.sh, preflight.sh: the install to make or update
+#   choose_install "$INSTALL_ID_FLAG"       destroy.sh, deploy.sh --info/--follow: one that is there
 #
-# After resolve_region: sets EDGE_STACK, WORKER_ROLE and REGIONAL_NAMES for REGION's
-# install. One account may hold an install in each region, so what the account holds once
-# is named after the region (packages/infra/stacks/install-names.ts, KNORIA_REGIONAL_NAMES):
-# the edge stack Knoria-Edge-<region> in us-east-1 and the worker role
-# text2sql-api-role-<region>. An install deployed before (a Knoria-App with no
-# Knoria-Edge-<region>; the laptop release path's) keeps Knoria-Edge and text2sql-api-role:
-# its customers' roles trust that worker role by name.
+# After resolve_region. Both set INSTALL_ID and the install's names (install.sh).
 
-EDGE_REGION=us-east-1
+# shellcheck source=scripts/cloudshell/install.sh
+source "$(dirname "${BASH_SOURCE[0]}")/install.sh"
 
 # The services the stacks and the deploy use in the app's region, as AWS's public
 # parameters name them (/aws/service/global-infrastructure/services/<name>/regions).
@@ -44,9 +40,6 @@ KNORIA_REGIONS=(
   us-east-1 us-east-2 us-west-2 ca-central-1 sa-east-1
   eu-central-1 eu-west-1 eu-west-2 eu-west-3 eu-north-1
 )
-
-LEGACY_EDGE_STACK=Knoria-Edge
-LEGACY_WORKER_ROLE=text2sql-api-role
 
 valid_region() { [[ "$1" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]]; }
 
@@ -147,27 +140,90 @@ stack_status() {  # stack region -> its status, or NONE; stops on any other erro
   fi
 }
 
-install_names() {  # REGION -> EDGE_STACK, WORKER_ROLE, REGIONAL_NAMES (1, or empty)
-  local app edge
-  app=$(stack_status Knoria-App "$REGION") || return 1
-  edge=$(stack_status "Knoria-Edge-$REGION" "$EDGE_REGION") || return 1
-  if [[ "$app" != NONE && "$edge" == NONE ]]; then
-    EDGE_STACK=$LEGACY_EDGE_STACK WORKER_ROLE=$LEGACY_WORKER_ROLE REGIONAL_NAMES=""
-  else
-    EDGE_STACK="Knoria-Edge-$REGION" WORKER_ROLE="text2sql-api-role-$REGION" REGIONAL_NAMES=1
+resolve_install_id() {  # flag-value -> INSTALL_ID: --install-id, else asked (a terminal), else the default
+  local flag=$1 default problem answer
+  default=$(short_region "$REGION")
+  if [[ -n "$flag" ]]; then
+    problem=$(install_id_problem "$flag")
+    [[ -z "$problem" ]] || { echo "--install-id $flag: $problem" >&2; exit 1; }
+    install_names "$flag"
+    return 0
+  fi
+  if [[ ! -t 0 ]]; then
+    echo "  Install ID: $default (the region's; --install-id names another)"
+    install_names "$default"
+    return 0
+  fi
+  echo ""
+  echo "Which install ID? It tells this install from others in the account (several may share"
+  echo "a region); every name the install takes carries it. Lowercase letters and digits, a"
+  echo "letter first, 2 to 12 characters."
+  while true; do
+    read -r -p "Install ID [Enter: $default]: " answer || exit 1
+    answer=${answer//[[:space:]]/}
+    answer=${answer:-$default}
+    problem=$(install_id_problem "$answer")
+    if [[ -z "$problem" ]]; then install_names "$answer"; return 0; fi
+    echo "  $problem"
+  done
+}
+
+install_state() {  # INSTALL_ID in REGION -> here, new, or elsewhere:<region>; 1 if unreadable
+  local found home
+  found=$(installs_in "$REGION") || return 1
+  if grep -qx "$INSTALL_ID" <<<"$found"; then echo here; return 0; fi
+  home=$(install_home "$INSTALL_ID")
+  if [[ -z "$home" ]]; then echo new
+  elif [[ "$home" == "$REGION" ]]; then echo here
+  else echo "elsewhere:$home"
   fi
 }
 
-knoria_regions() {  # the listed regions with a Knoria-App or Knoria-Data stack, one a line
+choose_install() {  # flag-value -> INSTALL_ID of an install in REGION: --install-id, else the one found, else asked
+  local flag=$1 answer i problem listed
+  local -a found
+  if [[ -n "$flag" ]]; then
+    problem=$(install_id_problem "$flag")
+    [[ -z "$problem" ]] || { echo "--install-id $flag: $problem" >&2; exit 1; }
+    install_names "$flag"
+    return 0
+  fi
+  listed=$(installs_in "$REGION") || exit 1
+  mapfile -t found <<<"$listed"
+  [[ ${#found[@]} -gt 0 && -n "${found[0]}" ]] || {
+    echo "no Knoria install in $REGION (another region? --region; or --install-id)" >&2; exit 1; }
+  if [[ ${#found[@]} -eq 1 ]]; then
+    echo "  Install: ${found[0]} (the one in $REGION)"
+    install_names "${found[0]}"
+    return 0
+  fi
+  if [[ ! -t 0 ]]; then
+    echo "several installs in $REGION (${found[*]}): give --install-id" >&2
+    exit 1
+  fi
+  echo ""
+  echo "Knoria installs in $REGION:"
+  for i in "${!found[@]}"; do printf '  %2d) %s\n' $((i + 1)) "${found[$i]}"; done
+  while true; do
+    read -r -p "Install (a number or its ID): " answer || exit 1
+    answer=${answer//[[:space:]]/}
+    if [[ "$answer" =~ ^[0-9]+$ ]] && ((answer >= 1 && answer <= ${#found[@]})); then
+      install_names "${found[$((answer - 1))]}"
+      return 0
+    fi
+    for i in "${found[@]}"; do [[ "$answer" == "$i" ]] && { install_names "$i"; return 0; }; done
+    echo "  Not one of them."
+  done
+}
+
+install_regions() {  # the listed regions holding an install (a stack of one with an ID), one a line
   local r
   for r in "${KNORIA_REGIONS[@]}"; do
     (
-      for stack in Knoria-App Knoria-Data; do
-        if aws cloudformation describe-stacks --stack-name "$stack" --region "$r" >/dev/null 2>&1; then
-          echo "$r"
-          break
-        fi
-      done
+      if knoria_stacks "$r" 2>/dev/null | cut -f1 |
+        grep -Eq '^Knoria-[a-z][a-z0-9]{1,11}-(App|Data|Graph|Ontop)$'; then
+        echo "$r"
+      fi
     ) &
   done
   wait

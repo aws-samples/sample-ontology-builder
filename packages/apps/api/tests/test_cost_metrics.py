@@ -33,6 +33,21 @@ def test_a_use_s_cost_is_one_metrics_line_by_path_and_model_and_in_all(capsys):
     assert (said["WrittenTokens"], said["ModelUsd"]) == (20_000, usd(TOKENS, SONNET))
 
 
+def test_an_install_s_metrics_are_said_in_its_own_namespace(capsys, monkeypatch):
+    # Two installs in one region alarm on their own questions alone (install-names.ts).
+    from application.install_names import install_names
+
+    monkeypatch.setenv("KNORIA_METRIC_NAMESPACE", "Knoria/acme")
+    install_names.cache_clear()
+    try:
+        cost_metrics.spent(TOKENS, SONNET, engine="queryspec")
+    finally:
+        install_names.cache_clear()
+
+    [directive] = said_line(capsys)["_aws"]["CloudWatchMetrics"]
+    assert directive["Namespace"] == "Knoria/acme"
+
+
 def test_each_model_is_priced_as_itself(capsys):
     dollars = []
     for model in QUESTION_MODELS:

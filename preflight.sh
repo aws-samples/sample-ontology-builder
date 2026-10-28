@@ -16,16 +16,19 @@
 #      model in us-east-1 (the one region it is offered in).
 #   4. Quotas: CodeBuild ARM builds (Large for deploy, Small for destroy) and Lambda
 #      concurrency above what the stacks reserve.
-#   5. CDK bootstrap in the app's region and us-east-1, names a first deploy would
-#      collide with (left by an earlier install whose stacks are gone), the names this
-#      install takes (region.sh install_names), and Knoria in other regions of the account
-#      (told, not a failure: each region's install has names of its own).
+#   5. CDK bootstrap in the app's region and us-east-1; the install ID: the names it
+#      takes (install.sh install_names), whether it is already deployed here (an update),
+#      the install of another region's (a failure: its worker role and edge stack are the
+#      account's once), or names a first deploy would collide with (left by an earlier
+#      install of this ID whose stacks are gone); and the other installs in the region
+#      (told, not a failure: each has names of its own).
 #
 # Exit 0: all passed. Exit 2: something failed (listed). Exit 1: the check could not run.
 #
-# Usage: preflight.sh [--region REGION] [--with-ontop] [--no-model-calls]
-#   The region as deploy.sh resolves it: --region, else asked on a terminal (this shell's
-#   region preselected), else this shell's AWS_REGION.
+# Usage: preflight.sh [--region REGION] [--install-id ID] [--with-ontop] [--no-model-calls]
+#   The region and install ID as deploy.sh resolves them: the flag, else asked on a
+#   terminal (this shell's region, and its short code as the ID, preselected), else
+#   this shell's AWS_REGION and its short code.
 #
 set -uo pipefail
 
@@ -33,17 +36,20 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=scripts/cloudshell/region.sh
 source "$SCRIPT_DIR/scripts/cloudshell/region.sh"
 REGION_FLAG=""
+INSTALL_ID_FLAG=""
 MODEL_CALLS=yes
 WITH_ONTOP=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --region) REGION_FLAG="${2:?}"; shift 2 ;;
+    --install-id) INSTALL_ID_FLAG="${2:?}"; shift 2 ;;
     --with-ontop) WITH_ONTOP=1; shift ;;
     --no-model-calls) MODEL_CALLS=""; shift ;;
     *) echo "preflight: unknown option $1" >&2; exit 1 ;;
   esac
 done
 resolve_region "$REGION_FLAG"
+resolve_install_id "$INSTALL_ID_FLAG"
 # The models packages/infra/main.ts deploys (llmModelId, questionModels) and the document
 # embeddings model (app-stack.ts, us-east-1).
 CLAUDE_PROFILES=(
@@ -76,6 +82,7 @@ echo "Knoria preflight"
 echo "  Caller:    $CALLER_ARN"
 echo "  Simulated: $PRINCIPAL_ARN"
 echo "  Region:    $REGION ($REGION_FROM; and $EDGE_REGION for the CloudFront web ACL)"
+echo "  Install:   $INSTALL_ID"
 
 # --------------------------------------------------------------------------
 # 0. The region
@@ -180,7 +187,7 @@ simulate_on() {  # resource action... ; each action on that resource, as the cal
   done <<<"$result"
 }
 # The names deploy.sh and destroy.sh use (and docs/deployment/iam/deploy-user-policy.json scopes).
-BUILD_STACK="knoria-codebuild-deploy"
+BUILD_STACK=$DEPLOY_PROJECT
 simulate_on "arn:aws:cloudformation:$REGION:$ACCOUNT_ID:stack/$BUILD_STACK/x" \
   cloudformation:CreateChangeSet cloudformation:ExecuteChangeSet cloudformation:DescribeStacks \
   cloudformation:DeleteStack
@@ -191,7 +198,7 @@ simulate_on "arn:aws:iam::$ACCOUNT_ID:role/$BUILD_STACK-CodeBuildServiceRole-x" 
 simulate_on "arn:aws:iam::$ACCOUNT_ID:role/$BUILD_STACK-CodeBuildServiceRole-x" iam:PassRole
 simulate_on "arn:aws:s3:::knoria-deploy-src-$ACCOUNT_ID-$REGION" \
   s3:CreateBucket s3:PutBucketPublicAccessBlock s3:ListBucket
-simulate_on "arn:aws:s3:::knoria-deploy-src-$ACCOUNT_ID-$REGION/source.zip" s3:PutObject
+simulate_on "arn:aws:s3:::knoria-deploy-src-$ACCOUNT_ID-$REGION/$INSTALL_ID/deploy/source.zip" s3:PutObject
 simulate_on "arn:aws:logs:$REGION:$ACCOUNT_ID:log-group:/aws/codebuild/$BUILD_STACK" \
   logs:FilterLogEvents logs:PutRetentionPolicy logs:DeleteLogGroup
 simulate_on "arn:aws:cognito-idp:$REGION:$ACCOUNT_ID:userpool/${REGION}_x" \
@@ -307,55 +314,48 @@ for r in "$REGION" "$EDGE_REGION"; do
   fi
 done
 
-app=$(aws cloudformation describe-stacks --stack-name Knoria-App --region "$REGION" \
-  --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo NONE)
-if [[ "$app" != NONE ]]; then
-  note "Knoria-App is already deployed ($app): deploy.sh updates it"
-else
-  # Fixed names in app-stack.ts: an earlier install left them if they exist with no stack.
-  leftover=0
-  for wg in knoria knoria-copy; do
-    if aws athena get-work-group --work-group "$wg" --region "$REGION" >/dev/null 2>&1; then
-      bad "Athena workgroup $wg exists without Knoria-App: delete it or run destroy.sh first"
+note "install $INSTALL_ID takes: $EDGE_STACK ($EDGE_REGION), $DATA_STACK, $GRAPH_STACK, $APP_STACK,"
+note "  worker role $WORKER_ROLE, Athena $CSV_WORKGROUP and $COPY_WORKGROUP, sign-in domain"
+note "  $COGNITO_DOMAIN_PREFIX-$ACCOUNT_ID, Glue ${CSV_DATABASE_PREFIX}* and ${COPY_DATABASE_PREFIX}*"
+if ! state=$(install_state); then
+  bad "could not read the installs in $REGION (cloudformation:DescribeStacks)"
+  state=unknown
+fi
+case "$state" in
+  here) note "install $INSTALL_ID is already deployed in $REGION: deploy.sh updates it" ;;
+  elsewhere:*)
+    bad "install ID $INSTALL_ID is the install in ${state#elsewhere:}'s ($WORKER_ROLE, $EDGE_STACK are the account's once): choose another ID" ;;
+  new)
+    # Fixed names of the install's: an earlier install of this ID left them if they exist
+    # with no stack.
+    leftover=0
+    for wg in "$CSV_WORKGROUP" "$COPY_WORKGROUP"; do
+      if aws athena get-work-group --work-group "$wg" --region "$REGION" >/dev/null 2>&1; then
+        bad "Athena workgroup $wg exists without $APP_STACK: delete it or run destroy.sh --install-id $INSTALL_ID"
+        leftover=1
+      fi
+    done
+    domain="$COGNITO_DOMAIN_PREFIX-$ACCOUNT_ID"
+    pool=$(aws cognito-idp describe-user-pool-domain --domain "$domain" --region "$REGION" \
+      --query DomainDescription.UserPoolId --output text 2>/dev/null || true)
+    if [[ -n "$pool" && "$pool" != None ]]; then
+      bad "Cognito domain $domain is held by $pool without $APP_STACK: run destroy.sh --install-id $INSTALL_ID"
       leftover=1
     fi
-  done
-  domain="knoria-login-$ACCOUNT_ID"
-  pool=$(aws cognito-idp describe-user-pool-domain --domain "$domain" --region "$REGION" \
-    --query DomainDescription.UserPoolId --output text 2>/dev/null || true)
-  if [[ -n "$pool" && "$pool" != None ]]; then
-    bad "Cognito domain $domain is held by $pool without Knoria-App: run destroy.sh first"
-    leftover=1
-  fi
-  [[ "$leftover" -eq 0 ]] && ok "no leftover Athena workgroup or Cognito domain"
+    [[ "$leftover" -eq 0 ]] && ok "install $INSTALL_ID is new here; no leftover workgroup or sign-in domain"
+    ;;
+esac
+if aws iam get-role --role-name "$WORKER_ROLE" >/dev/null 2>&1; then
+  note "worker role $WORKER_ROLE exists: the deploy keeps it and adds its policies"
+else
+  note "worker role $WORKER_ROLE absent: the deploy build creates it"
 fi
-if install_names; then
-  if [[ -n "$REGIONAL_NAMES" ]]; then
-    note "names: $EDGE_STACK ($EDGE_REGION) and worker role $WORKER_ROLE (named after $REGION)"
-  else
-    note "names: $EDGE_STACK and $WORKER_ROLE, as the Knoria-App here was deployed with (kept)"
-  fi
-  if aws iam get-role --role-name "$WORKER_ROLE" >/dev/null 2>&1; then
-    note "worker role $WORKER_ROLE exists: the deploy keeps it and adds its policies"
-  else
-    note "worker role $WORKER_ROLE absent: the deploy build creates it"
-  fi
-fi
-# Another region's install shares nothing with this one but the account and CDK's
-# us-east-1 bootstrap; one deployed before region names keeps Knoria-Edge and
-# text2sql-api-role, which this install does not take.
-others=()
-while read -r r; do
-  [[ -n "$r" && "$r" != "$REGION" ]] && others+=("$r")
-done < <(knoria_regions | sort)
-for r in "${others[@]}"; do
-  if [[ "$(stack_status "Knoria-Edge-$r" "$EDGE_REGION" 2>/dev/null)" == NONE ]]; then
-    note "Knoria is also in $r (unsuffixed names: Knoria-Edge, text2sql-api-role); not touched"
-  else
-    note "Knoria is also in $r (Knoria-Edge-$r, text2sql-api-role-$r); not touched"
-  fi
-done
-[[ ${#others[@]} -eq 0 ]] && ok "no Knoria in the other listed regions"
+# Other installs share nothing with this one but the account, the region's deploy bucket
+# and CDK's bootstrap.
+others=$(installs_in "$REGION" 2>/dev/null | grep -vx "$INSTALL_ID" | tr '\n' ' ' || true)
+[[ -n "${others// /}" ]] && note "other installs in $REGION, not touched: $others"
+[[ "$(stack_status Knoria-App "$REGION" 2>/dev/null || true)" != NONE ]] &&
+  note "the install without an ID (Knoria-App, the laptop release path's) is here: not touched"
 
 echo ""
 if [[ ${#FAILED[@]} -eq 0 ]]; then

@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from application.questions.emf import NAMESPACE, say
+from application.install_names import install_names
+from application.questions.emf import say
 from core.bedrock import usd
 
 _TOKENS = {
@@ -58,8 +59,9 @@ class Spent:
 def spend(days: int, cloudwatch: Any) -> list[Spent]:
     """What the model cost each day of the last `days`, by path and model, read back from
     the metrics `spent` said (CloudWatch ListMetrics and GetMetricData)."""
+    namespace = install_names().metric_namespace
     listed = cloudwatch.get_paginator("list_metrics").paginate(
-        Namespace=NAMESPACE, MetricName="Uses"
+        Namespace=namespace, MetricName="Uses"
     )
     pairs = sorted(
         {
@@ -78,7 +80,7 @@ def spend(days: int, cloudwatch: Any) -> list[Spent]:
             ("written", "WrittenTokens"),
         ):
             metric = {
-                "Namespace": NAMESPACE,
+                "Namespace": namespace,
                 "MetricName": name,
                 "Dimensions": [
                     {"Name": "Engine", "Value": engine},

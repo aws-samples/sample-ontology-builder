@@ -171,9 +171,7 @@
       ],
       "Resource": [
         "arn:aws:iam::*:role/cdk-hnb659fds-*",
-        "arn:aws:iam::*:role/Knoria-*",
-        "arn:aws:iam::*:role/text2sql-api-role",
-        "arn:aws:iam::*:role/text2sql-api-role-*"
+        "arn:aws:iam::*:role/Knoria-*"
       ]
     },
     {

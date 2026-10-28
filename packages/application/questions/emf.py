@@ -1,13 +1,14 @@
 """One line in CloudWatch's embedded metric format: printed on the log of the process that
 says it (the worker's Lambda, an AgentCore runtime), CloudWatch reads it as metrics in
-the Knoria namespace: no call, no permission. Its dimensions are few and fixed (a model
-id, a path): never a project, a person or anything of the customer's."""
+the install's namespace (Settings.metric_namespace): no call, no permission. Its
+dimensions are few and fixed (a model id, a path): never a project, a person or anything
+of the customer's."""
 
 import json
 import time
 from collections.abc import Sequence
 
-NAMESPACE = "Knoria"
+from application.install_names import install_names
 
 
 def say(
@@ -23,7 +24,7 @@ def say(
             "Timestamp": int(time.time() * 1000),
             "CloudWatchMetrics": [
                 {
-                    "Namespace": NAMESPACE,
+                    "Namespace": install_names().metric_namespace,
                     "Dimensions": [list(d) for d in dimensions],
                     "Metrics": [{"Name": n, "Unit": units.get(n, "Count")} for n in values],
                 }

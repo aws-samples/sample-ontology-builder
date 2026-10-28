@@ -16,7 +16,6 @@ import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations
 import {
   AllowedMethods,
   CachePolicy,
-  CfnOriginAccessControl,
   Distribution,
   Function as CloudFrontFunction,
   FunctionCode,
@@ -97,6 +96,7 @@ import { PythonFunction } from '../constructs/python-function.js';
 import { Realtime } from '../constructs/realtime.js';
 import { webSecurityHeaders } from '../constructs/web-security.js';
 import { loginBrandingSettings } from './login-branding.js';
+import type { InstallNames } from './install-names.js';
 
 export interface AppStackProps extends StackProps {
   repoRoot: string;
@@ -109,11 +109,12 @@ export interface AppStackProps extends StackProps {
   /** The documents' search vector index (DataStack.documentVectors). */
   documentVectorIndexArn: string;
   /**
-   * Existing IAM role the worker runs as: the one function that reaches customer accounts.
-   * Customer roles trust it by name, so it lives outside every stack; CDK only attaches
-   * policies to it. Everything else runs as a role of its own.
+   * The install's names (stacks/install-names.ts). Its worker role is the existing IAM role
+   * the worker runs as: the one function that reaches customer accounts. Customer roles
+   * trust it by name, so it lives outside every stack; CDK only attaches policies to it.
+   * Everything else runs as a role of its own.
    */
-  dbAccessRoleName: string;
+  names: InstallNames;
   /**
    * Customer roles admitted although their trust does not check the External ID, each
    * for the one project it serves (role ARN -> project id).
@@ -187,13 +188,6 @@ export interface AppStackProps extends StackProps {
   ontopTranslator?: IFunction;
   /** The web ACL (in us-east-1) in front of the distribution. */
   webAclArn: string;
-  /**
-   * Set for an install named after its region (main.ts, KNORIA_REGIONAL_NAMES): the names
-   * one account holds once, whatever the region (CloudFront's response headers policy and
-   * origin access control, the CloudWatch dashboard), end in it, so a second install in
-   * another region does not take the first one's. Unset, every name is as it always was.
-   */
-  accountWideNameSuffix?: string;
 
   /** Built web app (packages/apps/web/dist). */
   webAssetPath: string;
@@ -230,6 +224,7 @@ const SPA_REWRITE = `function handler(event) {
 export class AppStack extends Stack {
   constructor(scope: Construct, id: string, props: AppStackProps) {
     super(scope, id, props);
+    const names = props.names;
     // The models a question may be answered with: the default first (Settings.model_choices).
     const questionModels = [
       props.llmModelId,
@@ -255,7 +250,7 @@ export class AppStack extends Stack {
     });
     // The hosted sign-in on Managed Login (v2), so it can wear the app's look (below).
     const domain = userPool.addDomain('LoginDomain', {
-      cognitoDomain: { domainPrefix: `knoria-login-${this.account}` },
+      cognitoDomain: { domainPrefix: `${names.cognitoDomainPrefix}-${this.account}` },
       managedLoginVersion: ManagedLoginVersion.NEWER_MANAGED_LOGIN,
     });
 
@@ -289,7 +284,7 @@ export class AppStack extends Stack {
 
     // The role trusted by customer accounts is shared by the analysis worker and the
     // evaluation-only worker. The internet-facing API invokes those bounded entrypoints.
-    const workerRole = Role.fromRoleName(this, 'DbAccessRole', props.dbAccessRoleName, {
+    const workerRole = Role.fromRoleName(this, 'DbAccessRole', names.workerRole, {
       mutable: true,
     });
 
@@ -726,7 +721,7 @@ export class AppStack extends Stack {
     });
 
     // CSV sources: our own Glue databases and Athena workgroup over the data lake.
-    const csvWorkgroupName = 'knoria';
+    const csvWorkgroupName = names.csvWorkgroup;
     const csvQueryOutput = `s3://${props.datalake.bucketName}/athena-results/`;
     const csvWorkgroup = new CfnWorkGroup(this, 'CsvWorkgroup', {
       name: csvWorkgroupName,
@@ -775,8 +770,8 @@ export class AppStack extends Stack {
           ],
           resources: [
             `arn:aws:glue:${this.region}:${this.account}:catalog`,
-            `arn:aws:glue:${this.region}:${this.account}:database/knoria_*`,
-            `arn:aws:glue:${this.region}:${this.account}:table/knoria_*/*`,
+            `arn:aws:glue:${this.region}:${this.account}:database/${names.csvDatabasePrefix}*`,
+            `arn:aws:glue:${this.region}:${this.account}:table/${names.csvDatabasePrefix}*/*`,
           ],
         }),
       ],
@@ -813,8 +808,8 @@ export class AppStack extends Stack {
         ],
         resources: [
           `arn:aws:glue:${this.region}:${this.account}:catalog`,
-          `arn:aws:glue:${this.region}:${this.account}:database/knoria_*`,
-          `arn:aws:glue:${this.region}:${this.account}:table/knoria_*/*`,
+          `arn:aws:glue:${this.region}:${this.account}:database/${names.csvDatabasePrefix}*`,
+          `arn:aws:glue:${this.region}:${this.account}:table/${names.csvDatabasePrefix}*/*`,
         ],
       }),
     );
@@ -829,11 +824,11 @@ export class AppStack extends Stack {
     // no customer role. The worker writes the copy (reading the customer's objects with
     // its session) and erases it; a scoped member reads as the copy reader, held to their
     // session policy, as the CSV reader is, but reaching the copies alone.
-    const copyWorkgroupName = 'knoria-copy';
+    const copyWorkgroupName = names.copyWorkgroup;
     const copyGlue = [
       `arn:aws:glue:${this.region}:${this.account}:catalog`,
-      `arn:aws:glue:${this.region}:${this.account}:database/kcopy_*`,
-      `arn:aws:glue:${this.region}:${this.account}:table/kcopy_*/*`,
+      `arn:aws:glue:${this.region}:${this.account}:database/${names.copyDatabasePrefix}*`,
+      `arn:aws:glue:${this.region}:${this.account}:table/${names.copyDatabasePrefix}*/*`,
     ];
     const copyAthena = [
       `arn:aws:athena:${this.region}:${this.account}:workgroup/${copyWorkgroupName}`,
@@ -910,7 +905,7 @@ export class AppStack extends Stack {
           ],
           resources: [
             ...copyGlue,
-            `arn:aws:glue:${this.region}:${this.account}:userDefinedFunction/kcopy_*/*`,
+            `arn:aws:glue:${this.region}:${this.account}:userDefinedFunction/${names.copyDatabasePrefix}*/*`,
           ],
         }),
       ],
@@ -958,9 +953,9 @@ export class AppStack extends Stack {
           actions: ['glue:DeleteDatabase', 'glue:DeleteTable', 'glue:GetTables'],
           resources: [
             `arn:aws:glue:${this.region}:${this.account}:catalog`,
-            `arn:aws:glue:${this.region}:${this.account}:database/knoria_*`,
-            `arn:aws:glue:${this.region}:${this.account}:table/knoria_*/*`,
-            `arn:aws:glue:${this.region}:${this.account}:userDefinedFunction/knoria_*/*`,
+            `arn:aws:glue:${this.region}:${this.account}:database/${names.csvDatabasePrefix}*`,
+            `arn:aws:glue:${this.region}:${this.account}:table/${names.csvDatabasePrefix}*/*`,
+            `arn:aws:glue:${this.region}:${this.account}:userDefinedFunction/${names.csvDatabasePrefix}*/*`,
           ],
         }),
         // Results written before each project had a folder of its own are found by the
@@ -1783,19 +1778,15 @@ export class AppStack extends Stack {
     defaultStage.defaultRouteSettings = { throttlingRateLimit: 50, throttlingBurstLimit: 50 };
 
     // The same headers on the app, the API, the steward and the answerer.
-    const suffix = props.accountWideNameSuffix;
-    const responseHeadersPolicy = webSecurityHeaders(
-      this,
-      'SecurityHeaders',
-      {
-        region: this.region,
-        cognitoDomain: domain.baseUrl(),
-        csvUploadBucket: props.datalake.bucketName,
-        documentBucket: props.documents.bucketName,
-        realtimeUrl: realtime.url,
-      },
-      suffix && `Knoria-App-SecurityHeaders-${suffix}`,
-    );
+    // CDK names the policy (and the distribution's origin access control) by its path,
+    // which begins with the stack's name: the install's, so another install's differs.
+    const responseHeadersPolicy = webSecurityHeaders(this, 'SecurityHeaders', {
+      region: this.region,
+      cognitoDomain: domain.baseUrl(),
+      csvUploadBucket: props.datalake.bucketName,
+      documentBucket: props.documents.bucketName,
+      realtimeUrl: realtime.url,
+    });
     const apiOrigin = new HttpOrigin(`${httpApi.apiId}.execute-api.${this.region}.amazonaws.com`, {
       customHeaders: { 'x-knoria-origin': originValue },
     });
@@ -1864,15 +1855,6 @@ export class AppStack extends Stack {
         },
       },
     });
-    if (suffix) {
-      // The origin access control S3BucketOrigin makes is named by its construct path,
-      // the same in every region.
-      for (const child of distribution.node.findAll()) {
-        if (child instanceof CfnOriginAccessControl) {
-          child.addPropertyOverride('OriginAccessControlConfig.Name', `Knoria-App-Site-${suffix}`);
-        }
-      }
-    }
     const appUrl = `https://${distribution.distributionDomainName}`;
 
     // The client comes after the distribution so its domain can be a callback URL.
@@ -1933,6 +1915,8 @@ export class AppStack extends Stack {
       KNORIA_ERASE_REDRIVE: props.eraseRedrive ?? 'dry_run',
       KNORIA_SPLIT_QUESTIONS: props.splitQuestions ? '1' : '0',
       KNORIA_COMMIT: props.commit ?? '',
+      // The install's Glue prefixes and metric namespace (none: the legacy install's).
+      ...names.environment,
     };
     for (const fn of [apiFunction, worker, evaluationWorker, jsonPrepareWorker, graphLoader]) {
       for (const [name, value] of Object.entries(environment)) fn.addEnvironment(name, value);
@@ -2029,7 +2013,7 @@ export class AppStack extends Stack {
     // this pool's access tokens for the web client; the steward reads and records with a
     // role of its own and measures through the worker, which reaches customer data.
     const steward = new Runtime(this, 'Steward', {
-      runtimeName: 'knoria_steward',
+      runtimeName: names.runtimes.steward,
       description: 'Knoria knowledge steward',
       agentRuntimeArtifact: AgentRuntimeArtifact.fromAsset(props.repoRoot, {
         file: 'packages/apps/steward/Dockerfile',
@@ -2045,7 +2029,7 @@ export class AppStack extends Stack {
       },
     });
     const evaluator = new Runtime(this, 'Evaluator', {
-      runtimeName: 'knoria_evaluator',
+      runtimeName: names.runtimes.evaluator,
       description: 'Knoria evaluation registration from files and conversation',
       agentRuntimeArtifact: AgentRuntimeArtifact.fromAsset(props.repoRoot, {
         file: 'packages/apps/evaluator/Dockerfile',
@@ -2067,6 +2051,7 @@ export class AppStack extends Stack {
             'KNORIA_DOCUMENT_BUCKET',
             'KNORIA_LLM_MODEL_ID',
             'KNORIA_COMMIT',
+            ...Object.keys(names.environment),
           ].includes(name),
         ),
       ),
@@ -2201,7 +2186,7 @@ export class AppStack extends Stack {
     // Whether an evaluation answers through the agent is the API's setting (its fingerprint).
     evaluationWorker.addEnvironment('KNORIA_AGENT_CHAT', props.agentChat ? '1' : '0');
     const answerer = new Runtime(this, 'Answerer', {
-      runtimeName: 'knoria_answerer',
+      runtimeName: names.runtimes.answerer,
       description: 'Knoria MCP chatbot and answer stream',
       agentRuntimeArtifact: AgentRuntimeArtifact.fromAsset(props.repoRoot, {
         file: 'packages/apps/answerer/Dockerfile',
@@ -2298,6 +2283,7 @@ export class AppStack extends Stack {
         KNORIA_QUESTION_MODELS: environment.KNORIA_QUESTION_MODELS,
         KNORIA_STOP_QUESTIONS: environment.KNORIA_STOP_QUESTIONS,
         KNORIA_COMMIT: environment.KNORIA_COMMIT,
+        ...names.environment,
       },
     });
 
@@ -2402,7 +2388,8 @@ export class AppStack extends Stack {
 
     const monitoring = new Monitoring(this, 'Monitoring', {
       email: props.alarmEmail,
-      dashboardName: suffix ? `Knoria-${suffix}` : 'Knoria',
+      dashboardName: names.dashboard,
+      metricNamespace: names.metricNamespace,
     });
     monitoring.watchFunction('Api', apiFunction);
     monitoring.watchFunction('RealtimeRouter', realtime.router);

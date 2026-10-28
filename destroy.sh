@@ -1,28 +1,29 @@
 #!/usr/bin/env bash
 #
-# Knoria: delete every Knoria stack in this account, and what the stacks keep on purpose
-# (run from AWS CloudShell; docs/DEPLOY-CLOUDSHELL.md).
+# Knoria: delete one install of Knoria in this account, and what its stacks keep on
+# purpose (run from AWS CloudShell; docs/DEPLOY-CLOUDSHELL.md).
 #
-# A CodeBuild project (destroy-codebuild.yml) runs scripts/cloudshell/build-destroy.sh,
-# so the hour CloudFront, Neptune and the VPC functions take to go does not depend on
-# this shell. It deletes the install in one region, in this order:
-#   Knoria-App, Knoria-Ontop, the region's edge stack (Knoria-Edge-<region>, us-east-1);
-#   the Neptune cluster, Knoria-Graph; Knoria-Data; then what they retained: the DynamoDB
-#   table, the S3 buckets (every version), the S3 Vectors bucket, the Cognito user pool,
-#   the Glue databases knoria_* and kcopy_*, log groups by Knoria's names, and the
-#   region's worker role (text2sql-api-role-<region>) when deploy.sh created it.
-# An install in another region of the account is not touched. One deployed before region
-# names (Knoria-Edge, text2sql-api-role) has them deleted only when they are this region's
-# (scripts/cloudshell/build-destroy.sh, step 0). Only resources of a Knoria stack, or named
-# by Knoria's prefixes, are touched. CDK's bootstrap (CDKToolkit) and anything else stay.
+# The region is asked (the ones Knoria is in preselected), then the install: a menu of the
+# install IDs found there, or --install-id. A CodeBuild project (destroy-codebuild.yml)
+# runs scripts/cloudshell/build-destroy.sh, so the hour CloudFront, Neptune and the VPC
+# functions take to go does not depend on this shell. It deletes, in this order:
+#   Knoria-<id>-App, -Ontop, -Edge (us-east-1); the Neptune cluster, -Graph; -Data; then
+#   what they retained: the DynamoDB table, the S3 buckets (every version), the S3 Vectors
+#   bucket, the Cognito user pool, the Glue databases knoria<id>_* and kcopy<id>_*, log
+#   groups by the install's names, and its worker role (Knoria-<id>-Worker) when deploy.sh
+#   created it.
+# Only that install's stacks (tagged knoria:install=<id>) and names are touched: another
+# install in the account or region, the install without an ID (the laptop release path's
+# Knoria-App), CDK's bootstrap (CDKToolkit) and anything else stay.
 #
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-STACK_NAME="knoria-codebuild-destroy"
 TEMPLATE_FILE="$SCRIPT_DIR/destroy-codebuild.yml"
 TEARDOWN_SCRIPT="$SCRIPT_DIR/scripts/cloudshell/build-destroy.sh"
+INSTALL_SCRIPT="$SCRIPT_DIR/scripts/cloudshell/install.sh"
 REGION_FLAG=""
+INSTALL_ID_FLAG=""
 # shellcheck source=scripts/cloudshell/region.sh
 source "$SCRIPT_DIR/scripts/cloudshell/region.sh"
 ASSUME_YES=""
@@ -34,13 +35,17 @@ usage() {
   cat <<EOF
 Usage: ./destroy.sh [OPTIONS]
 
-  --keep-data            Delete the app only: Knoria-App, Knoria-Ontop, the edge stack.
-                           Knoria-Data, Knoria-Graph, the user pool and the Glue
-                           databases stay (a later deploy.sh uses them again).
-  --purge-deploy-bucket  Also empty and delete the deploy bucket deploy.sh made.
+  --keep-data            Delete the app only: Knoria-<id>-App, -Ontop, -Edge. The
+                           install's -Data, -Graph, user pool, Glue databases and
+                           worker role (customer roles trust it) stay: a later
+                           deploy.sh with the same ID uses them again.
+  --purge-deploy-bucket  Also delete the install's files in the region's deploy bucket,
+                           and the bucket when no other install's are left in it.
   --region REGION        The app's region, without asking. Without it, a terminal is
                            asked (a menu, the region Knoria is found in preselected);
                            with no terminal, this shell's region (AWS_REGION) is used.
+  --install-id ID        The install to delete, without asking. Without it: the one
+                           install in the region, else a menu of those found there.
   --yes                  Do not ask for confirmation.
   --preflight            Only run the read-only checks (preflight.sh), then exit.
   --help                 Show this help.
@@ -52,6 +57,7 @@ while [[ $# -gt 0 ]]; do
     --keep-data) KEEP_DATA=1; shift ;;
     --purge-deploy-bucket) PURGE_BUCKET=1; shift ;;
     --region) REGION_FLAG="${2:?}"; shift 2 ;;
+    --install-id) INSTALL_ID_FLAG="${2:?}"; shift 2 ;;
     --yes) ASSUME_YES=1; shift ;;
     --preflight) RUN_PREFLIGHT=1; shift ;;
     --help | -h) usage; exit 0 ;;
@@ -59,12 +65,13 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-ACCOUNT_ID=$(aws sts get-caller-identity --region "$EDGE_REGION" --query Account --output text)
+ACCOUNT_ID=$(aws sts get-caller-identity --region "$EDGE_REGION" --query Account --output text) || {
+  echo "sts:GetCallerIdentity failed: are this shell's credentials set?" >&2; exit 1; }
 
 FOUND=()
 if [[ -z "$REGION_FLAG" && -t 0 ]]; then
-  echo "Looking for Knoria stacks in ${#KNORIA_REGIONS[@]} regions ..."
-  mapfile -t FOUND < <(knoria_regions | sort)
+  echo "Looking for Knoria installs in ${#KNORIA_REGIONS[@]} regions ..."
+  mapfile -t FOUND < <(install_regions | sort)
 fi
 resolve_region "$REGION_FLAG" "${FOUND[@]}"
 require_region_enabled
@@ -72,44 +79,44 @@ echo "Account: $ACCOUNT_ID  Region: $REGION ($REGION_FROM)"
 
 if [[ -n "$RUN_PREFLIGHT" ]]; then
   echo ""
-  exec bash "$SCRIPT_DIR/preflight.sh" --region "$REGION" --no-model-calls
+  exec bash "$SCRIPT_DIR/preflight.sh" --region "$REGION" --no-model-calls \
+    ${INSTALL_ID_FLAG:+--install-id "$INSTALL_ID_FLAG"}
 fi
-[[ -f "$TEARDOWN_SCRIPT" ]] || { echo "missing $TEARDOWN_SCRIPT" >&2; exit 1; }
+for f in "$TEARDOWN_SCRIPT" "$INSTALL_SCRIPT"; do [[ -f "$f" ]] || { echo "missing $f" >&2; exit 1; }; done
 
-install_names
+choose_install "$INSTALL_ID_FLAG"
+STACK_NAME=$DESTROY_PROJECT
 echo ""
-echo "Knoria stacks here:"
-for pair in "Knoria-App $REGION" "Knoria-Ontop $REGION" "$EDGE_STACK $EDGE_REGION" \
-  "Knoria-Graph $REGION" "Knoria-Data $REGION"; do
+echo "Install $INSTALL_ID's stacks:"
+for pair in "$APP_STACK $REGION" "$ONTOP_STACK $REGION" "$EDGE_STACK $EDGE_REGION" \
+  "$GRAPH_STACK $REGION" "$DATA_STACK $REGION"; do
   read -r stack region <<<"$pair"
   status=$(stack_status "$stack" "$region" || echo unreadable)
   echo "  $stack ($region): ${status/#NONE/not there}"
 done
-if [[ -n "$REGIONAL_NAMES" && "$(stack_status "$LEGACY_EDGE_STACK" "$EDGE_REGION" || true)" != NONE ]]; then
-  echo "  ($LEGACY_EDGE_STACK in $EDGE_REGION is an install's made before region names: deleted"
-  echo "   only if it serves $REGION)"
-fi
-others=$(printf '%s\n' "${FOUND[@]}" | grep -vx "$REGION" | tr '\n' ' ' || true)
-[[ -n "${others// /}" ]] && echo "Knoria in other regions, not touched: $others"
+others=$(installs_in "$REGION" | grep -vx "$INSTALL_ID" | tr '\n' ' ' || true)
+[[ -n "${others// /}" ]] && echo "Other installs in $REGION, not touched: $others"
+[[ "$(stack_status Knoria-App "$REGION" 2>/dev/null || true)" != NONE ]] &&
+  echo "The install without an ID (Knoria-App, the laptop release path's) is here too: not touched."
 echo ""
 if [[ -n "$KEEP_DATA" ]]; then
-  echo "This deletes the Knoria app in $ACCOUNT_ID, region $REGION; its data (Knoria-Data,"
-  echo "Knoria-Graph, the user pool, the Glue databases) stays."
+  echo "This deletes install $INSTALL_ID's app in $ACCOUNT_ID, region $REGION; its data"
+  echo "($DATA_STACK, $GRAPH_STACK, the user pool, the Glue databases) stays."
 else
-  echo "This DELETES Knoria in $ACCOUNT_ID, region $REGION, with all its data: every project,"
-  echo "document, upload, copied warehouse, knowledge graph and sign-in. No backup is kept"
-  echo "(the table's point-in-time recovery and Neptune's backups go with them)."
+  echo "This DELETES install $INSTALL_ID in $ACCOUNT_ID, region $REGION, with all its data: every"
+  echo "project, document, upload, copied warehouse, knowledge graph and sign-in. No backup is"
+  echo "kept (the table's point-in-time recovery and Neptune's backups go with them)."
 fi
 if [[ -z "$ASSUME_YES" ]]; then
-  read -r -p "Type the account ID ($ACCOUNT_ID) to delete Knoria in $REGION: " confirm
-  [[ "$confirm" == "$ACCOUNT_ID" ]] || { echo "Cancelled."; exit 0; }
+  read -r -p "Type the install ID ($INSTALL_ID) to delete it: " confirm
+  [[ "$confirm" == "$INSTALL_ID" ]] || { echo "Cancelled."; exit 0; }
 fi
 
 # --------------------------------------------------------------------------
 # The teardown script, uploaded to the deploy bucket
 # --------------------------------------------------------------------------
 DEPLOY_BUCKET="knoria-deploy-src-${ACCOUNT_ID}-${REGION}"
-SCRIPT_KEY="destroy/$(date -u +%Y%m%d-%H%M%S)/build-destroy.sh"
+SCRIPT_PREFIX="$INSTALL_ID/destroy/$(date -u +%Y%m%d-%H%M%S)"
 if ! aws s3api head-bucket --bucket "$DEPLOY_BUCKET" 2>/dev/null; then
   # S3 refuses a LocationConstraint of us-east-1 (its default).
   if [[ "$REGION" == us-east-1 ]]; then
@@ -121,7 +128,8 @@ if ! aws s3api head-bucket --bucket "$DEPLOY_BUCKET" 2>/dev/null; then
   aws s3api put-public-access-block --bucket "$DEPLOY_BUCKET" --public-access-block-configuration \
     "BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true"
 fi
-aws s3 cp --quiet "$TEARDOWN_SCRIPT" "s3://$DEPLOY_BUCKET/$SCRIPT_KEY"
+aws s3 cp --quiet "$TEARDOWN_SCRIPT" "s3://$DEPLOY_BUCKET/$SCRIPT_PREFIX/build-destroy.sh"
+aws s3 cp --quiet "$INSTALL_SCRIPT" "s3://$DEPLOY_BUCKET/$SCRIPT_PREFIX/install.sh"
 
 # Set once the destroy stack exists: the EXIT trap deletes it however this ends. A build
 # still running is stopped first on Ctrl-C; when the shell itself ended (a hangup), it
@@ -169,7 +177,8 @@ echo "Creating the destroy stack $STACK_NAME ..."
 CODEBUILD_STACK_TO_CLEAN="$STACK_NAME"
 aws cloudformation deploy --stack-name "$STACK_NAME" --template-file "$TEMPLATE_FILE" \
   --capabilities CAPABILITY_IAM --region "$REGION" --no-fail-on-empty-changeset \
-  --parameter-overrides "SourceBucket=$DEPLOY_BUCKET" "ScriptKey=$SCRIPT_KEY" "KeepData=$KEEP_DATA"
+  --parameter-overrides "SourceBucket=$DEPLOY_BUCKET" "ScriptPrefix=$SCRIPT_PREFIX" \
+  "InstallId=$INSTALL_ID" "KeepData=$KEEP_DATA"
 PROJECT_NAME=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --region "$REGION" \
   --query "Stacks[0].Outputs[?OutputKey=='ProjectName'].OutputValue | [0]" --output text)
 LOG_GROUP="/aws/codebuild/$PROJECT_NAME"
@@ -219,10 +228,18 @@ CODEBUILD_STACK_TO_CLEAN=""
 aws logs delete-log-group --log-group-name "$LOG_GROUP" --region "$REGION" 2>/dev/null || true
 
 if [[ -n "$PURGE_BUCKET" ]]; then
-  echo "Emptying and deleting the deploy bucket $DEPLOY_BUCKET ..."
-  aws s3 rm --quiet --recursive "s3://$DEPLOY_BUCKET"
-  aws s3api delete-bucket --bucket "$DEPLOY_BUCKET" --region "$REGION"
+  # The bucket is the region's, shared by its installs: this one's files go; the bucket
+  # only when no other install's are left in it.
+  echo "Deleting install $INSTALL_ID's files in the deploy bucket $DEPLOY_BUCKET ..."
+  aws s3 rm --quiet --recursive "s3://$DEPLOY_BUCKET/$INSTALL_ID/"
+  if [[ "$(aws s3api list-objects-v2 --bucket "$DEPLOY_BUCKET" --max-keys 1 \
+    --query KeyCount --output text 2>/dev/null)" == 0 ]]; then
+    aws s3api delete-bucket --bucket "$DEPLOY_BUCKET" --region "$REGION"
+    echo "  the bucket held nothing else: deleted"
+  else
+    echo "  the bucket holds other installs' files: it stays"
+  fi
 else
-  echo "The deploy bucket $DEPLOY_BUCKET stays (--purge-deploy-bucket deletes it)."
+  echo "The deploy bucket $DEPLOY_BUCKET stays (--purge-deploy-bucket deletes this install's files)."
 fi
 echo "Done."

@@ -64,7 +64,7 @@ beforeAll(() => {
     documents: dataStack.documents,
     copies: dataStack.copies,
     documentVectorIndexArn: dataStack.documentVectors.attrIndexArn,
-    dbAccessRoleName: 'text2sql-api-role',
+    names: installNames(undefined, env.region),
     trustedRoles: { 'arn:aws:iam::210987654321:role/Legacy': 'project-legacy' },
     llmModelId: 'global.anthropic.claude-sonnet-5-5',
     questionModels: ['global.anthropic.claude-sonnet-5-5', 'global.anthropic.claude-opus-5-5'],
@@ -81,12 +81,10 @@ beforeAll(() => {
     webAclArn: edgeStack.webAclArn,
   };
   const appStack = new AppStack(cdk, 'App', props);
-  // Named after its region, as a CloudShell install is (KNORIA_REGIONAL_NAMES=1).
-  const regional = installNames(env.region, true);
+  // An install with an ID, as a CloudShell one is (KNORIA_INSTALL_ID).
   const configured = new AppStack(cdk, 'Configured', {
     ...props,
-    dbAccessRoleName: regional.workerRole,
-    accountWideNameSuffix: regional.accountWideNameSuffix,
+    names: installNames('apne2', env.region),
     commit: 'evaluation-smoke-commit',
     specEngine: 'plan',
     splitQuestions: true,
@@ -2206,55 +2204,156 @@ describe('the MCP contract is bundled only where it is served or consumed', () =
 });
 
 describe('install names', () => {
-  test('the laptop release path keeps the names its deployment has', () => {
-    expect(installNames('ap-northeast-2', false)).toEqual({
+  test("with no install ID, every name is the deployed production install's", () => {
+    const legacy = installNames(undefined, 'ap-northeast-2');
+    expect(legacy).toMatchObject({
       edgeStack: 'Knoria-Edge',
+      dataStack: 'Knoria-Data',
+      graphStack: 'Knoria-Graph',
+      ontopStack: 'Knoria-Ontop',
+      appStack: 'Knoria-App',
       workerRole: 'text2sql-api-role',
+      dashboard: 'Knoria',
+      cognitoDomainPrefix: 'knoria-login',
+      csvWorkgroup: 'knoria',
+      copyWorkgroup: 'knoria-copy',
+      csvDatabasePrefix: 'knoria_',
+      copyDatabasePrefix: 'kcopy_',
+      metricNamespace: 'Knoria',
+      ontopDomain: 'knoria.internal',
+      tags: {},
+      environment: {},
+    });
+    expect(legacy.id).toBeUndefined();
+  });
+
+  test('an install ID names everything an account or region holds once', () => {
+    expect(installNames('acme2', 'eu-west-1')).toEqual({
+      id: 'acme2',
+      edgeStack: 'Knoria-acme2-Edge',
+      dataStack: 'Knoria-acme2-Data',
+      graphStack: 'Knoria-acme2-Graph',
+      ontopStack: 'Knoria-acme2-Ontop',
+      appStack: 'Knoria-acme2-App',
+      workerRole: 'Knoria-acme2-Worker',
+      dashboard: 'Knoria-acme2',
+      cognitoDomainPrefix: 'knoria-login-acme2',
+      csvWorkgroup: 'knoria-acme2',
+      copyWorkgroup: 'knoria-acme2-copy',
+      runtimes: {
+        steward: 'knoria_acme2_steward',
+        evaluator: 'knoria_acme2_evaluator',
+        answerer: 'knoria_acme2_answerer',
+      },
+      csvDatabasePrefix: 'knoriaacme2_',
+      copyDatabasePrefix: 'kcopyacme2_',
+      metricNamespace: 'Knoria/acme2',
+      ontopDomain: 'knoria-acme2.internal',
+      tags: { 'knoria:install': 'acme2', 'knoria:region': 'eu-west-1' },
+      environment: {
+        KNORIA_CSV_DATABASE_PREFIX: 'knoriaacme2_',
+        KNORIA_COPY_DATABASE_PREFIX: 'kcopyacme2_',
+        KNORIA_METRIC_NAMESPACE: 'Knoria/acme2',
+      },
     });
   });
 
-  test('an install named after its region ends every account-wide name in it', () => {
-    expect(installNames('eu-west-1', true)).toEqual({
-      edgeStack: 'Knoria-Edge-eu-west-1',
-      workerRole: 'text2sql-api-role-eu-west-1',
-      accountWideNameSuffix: 'eu-west-1',
-    });
-    expect(() => installNames('${Token[AWS.Region]}', true)).toThrow('not a region name');
+  test('the longest ID fits every limit', () => {
+    const names = installNames('abcdefghijkl', 'ap-southeast-2');
+    expect(names.workerRole.length).toBeLessThanOrEqual(64);
+    // Cognito: 63 at most, with the account appended.
+    expect(`${names.cognitoDomainPrefix}-123456789012`.length).toBeLessThanOrEqual(63);
+    for (const runtime of Object.values(names.runtimes)) {
+      expect(runtime).toMatch(/^[a-zA-Z][a-zA-Z0-9_]{0,47}$/);
+    }
+    // Athena workgroups: 128; Glue databases: 255, lowercase, letters digits and _.
+    expect(names.copyWorkgroup.length).toBeLessThanOrEqual(128);
+    expect(names.copyDatabasePrefix).toMatch(/^[a-z0-9_]+$/);
   });
 
-  // CloudFront and CloudWatch hold these once a name per account, not per region: a second
-  // install in another region would collide with the first one's.
-  test('unnamed, the account-wide names are the ones the deployed app has', () => {
+  test.each([
+    ['a', 'lowercase letters and digits'],
+    ['1abc', 'lowercase letters and digits'],
+    ['Acme', 'lowercase letters and digits'],
+    ['ac-me', 'lowercase letters and digits'],
+    ['ac_me', 'lowercase letters and digits'],
+    ['abcdefghijklm', 'lowercase letters and digits'],
+    ['copy', 'reserved'],
+    ['app', 'reserved'],
+    ['myaws', 'Cognito refuses'],
+    ['amazonx', 'Cognito refuses'],
+  ])('install ID %s is refused (%s)', (id, why) => {
+    expect(() => installNames(id, 'us-east-1')).toThrow(why);
+  });
+
+  test("no install's Glue prefix begins another's, nor the legacy one's", () => {
+    const prefixes = [undefined, 'ab', 'abc', 'kcopy', 'knoria1']
+      .map((id) => installNames(id, 'us-east-1'))
+      .flatMap((n) => [n.csvDatabasePrefix, n.copyDatabasePrefix]);
+    for (const a of prefixes) {
+      for (const b of prefixes) if (a !== b) expect(b.startsWith(a)).toBe(false);
+    }
+  });
+
+  test('with no install ID, the template takes the legacy names and no install setting', () => {
     const [dashboard] = Object.values(app.findResources('AWS::CloudWatch::Dashboard'));
     expect(dashboard.Properties.DashboardName).toBe('Knoria');
-    const [headers] = Object.values(app.findResources('AWS::CloudFront::ResponseHeadersPolicy'));
-    expect(headers.Properties.ResponseHeadersPolicyConfig.Name).toMatch(
-      /^AppSecurityHeaders[0-9A-F]{8}$/,
-    );
-    const [oac] = Object.values(app.findResources('AWS::CloudFront::OriginAccessControl'));
-    expect(oac.Properties.OriginAccessControlConfig.Name).toMatch(/^AppDistributionOrigin1S3/);
-    expect(JSON.stringify(app.toJSON())).not.toContain('text2sql-api-role-');
+    app.hasResourceProperties('AWS::Cognito::UserPoolDomain', {
+      Domain: 'knoria-login-123456789012',
+    });
+    const text = JSON.stringify(app.toJSON());
+    expect(text).not.toContain('KNORIA_CSV_DATABASE_PREFIX');
+    expect(text).not.toContain('KNORIA_METRIC_NAMESPACE');
+    expect(text).not.toContain('knoria:install');
   });
 
-  test('named after the region, the account-wide names and the worker role end in it', () => {
+  test("an install's template takes its names, and its functions are told the runtime ones", () => {
     const [dashboard] = Object.values(configuredApp.findResources('AWS::CloudWatch::Dashboard'));
-    expect(dashboard.Properties.DashboardName).toBe('Knoria-ap-northeast-2');
-    configuredApp.hasResourceProperties('AWS::CloudFront::ResponseHeadersPolicy', {
-      ResponseHeadersPolicyConfig: Match.objectLike({
-        Name: 'Knoria-App-SecurityHeaders-ap-northeast-2',
-      }),
+    expect(dashboard.Properties.DashboardName).toBe('Knoria-apne2');
+    configuredApp.hasResourceProperties('AWS::Cognito::UserPoolDomain', {
+      Domain: 'knoria-login-apne2-123456789012',
     });
-    configuredApp.hasResourceProperties('AWS::CloudFront::OriginAccessControl', {
-      OriginAccessControlConfig: Match.objectLike({ Name: 'Knoria-App-Site-ap-northeast-2' }),
-    });
-    // Every policy the worker holds is on the region's role; none on the unsuffixed one.
+    for (const name of ['knoria-apne2', 'knoria-apne2-copy']) {
+      configuredApp.hasResourceProperties('AWS::Athena::WorkGroup', { Name: name });
+    }
+    const runtimes = Object.values(
+      configuredApp.findResources('AWS::BedrockAgentCore::Runtime'),
+    ).map((r) => r.Properties.AgentRuntimeName);
+    expect(runtimes.sort()).toEqual([
+      'knoria_apne2_answerer',
+      'knoria_apne2_evaluator',
+      'knoria_apne2_steward',
+    ]);
+    // The alarms read the install's own metrics.
+    const namespaces = new Set(
+      Object.values(configuredApp.findResources('AWS::CloudWatch::Alarm'))
+        .map((a) => a.Properties.Namespace)
+        .filter(Boolean),
+    );
+    expect([...namespaces].filter((n) => String(n).startsWith('Knoria'))).toEqual(['Knoria/apne2']);
+    // Every policy the worker holds is on the install's role, its Glue grants on its prefixes.
     const workerPolicies = Object.values(configuredApp.findResources('AWS::IAM::Policy')).filter(
-      (p) => JSON.stringify(p.Properties.Roles ?? []).includes('text2sql-api-role'),
+      (p) => JSON.stringify(p.Properties.Roles ?? []).includes('Knoria-apne2-Worker'),
     );
     expect(workerPolicies.length).toBeGreaterThan(5);
-    for (const policy of workerPolicies) {
-      expect(policy.Properties.Roles).toContain('text2sql-api-role-ap-northeast-2');
-      expect(policy.Properties.Roles).not.toContain('text2sql-api-role');
+    const text = JSON.stringify(configuredApp.toJSON());
+    expect(text).not.toContain('text2sql-api-role');
+    expect(text).not.toMatch(/:database\/(knoria|kcopy)_/);
+    expect(text).toContain(':database/knoriaapne2_*');
+    expect(text).toContain(':database/kcopyapne2_*');
+    // Each function that calls a model (and so says its cost metrics) is told the
+    // prefixes and namespace.
+    let told = 0;
+    for (const [id, fn] of Object.entries(configuredApp.findResources('AWS::Lambda::Function'))) {
+      const variables = fn.Properties.Environment?.Variables ?? {};
+      if (!('KNORIA_LLM_MODEL_ID' in variables)) continue;
+      told += 1;
+      expect([id, variables.KNORIA_METRIC_NAMESPACE]).toEqual([id, 'Knoria/apne2']);
+      expect([id, variables.KNORIA_COPY_DATABASE_PREFIX]).toEqual([id, 'kcopyapne2_']);
+    }
+    expect(told).toBeGreaterThan(5);
+    for (const r of Object.values(configuredApp.findResources('AWS::BedrockAgentCore::Runtime'))) {
+      expect(r.Properties.EnvironmentVariables.KNORIA_METRIC_NAMESPACE).toBe('Knoria/apne2');
     }
   });
 });
