@@ -57,6 +57,7 @@ from core.query.engines import Authored, ModelSpecEngine, SpecEngine, SpecReques
 from core.query.evaluate import NotReadOnly, read_only_tables
 from core.query.execution_policy import policy
 from core.query.execution_trace import span
+from core.query.grounding import MissingEvidence
 from core.query.grounding import check as grounding_check
 from core.query.intent import IntentError
 from core.query.key_names import named_keys
@@ -2256,6 +2257,7 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
     question in Korean, English or Japanese meets the same metric, column and term; one
     in the base language reads the knowledge as it is."""
     snapshot = asked_in(snapshot, question)
+    # early_missing's check, on the snapshot already read in the question's language.
     if missing := grounding_check(snapshot, question):
         return Answer(
             question=question,
@@ -2744,6 +2746,14 @@ def _options_agree(
         options=", ".join(o.label for o in asked.options),
     )
     return first.model_copy(update={"notes": [*first.notes, agreed]})
+
+
+def early_missing(snapshot: KnowledgeSnapshot, question: str) -> MissingEvidence | None:
+    """What a word of the question needs that the knowledge alone says is missing, before
+    any spec is written or table linked (no model call): a registered term whose source is
+    not bound, or whose definition is still to choose (grounding.check without tables).
+    `snapshot` read in the question's language (asked_in), as _answer reads it."""
+    return grounding_check(asked_in(snapshot, question), question)
 
 
 def early_choice(
