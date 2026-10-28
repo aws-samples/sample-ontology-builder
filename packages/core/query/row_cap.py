@@ -100,6 +100,25 @@ def counting(sql: str, cap: int) -> str | None:
         if count == cap:
             query.set("limit", None)
             query.set("order", None)
+    return _counted(query)
+
+
+def count_of(sql: str) -> str | None:
+    """The query counting every row `sql` returns, as written: its own limit and offset
+    kept (a top n returns no more than n), its order with them. None: not one query."""
+    try:
+        statements = [s for s in sqlglot.parse(sql, dialect="trino") if s is not None]
+    except SqlglotError:
+        return None
+    if len(statements) != 1 or not isinstance(statements[0], exp.Query):
+        return None
+    query = statements[0].copy()
+    if query.args.get("limit") is None and query.args.get("offset") is None:
+        query.set("order", None)  # a count reads no order
+    return _counted(query)
+
+
+def _counted(query: exp.Query) -> str:
     # The query's WITH goes on the count: a subquery holding its own is not read by
     # every engine alike.
     ctes = query.args.get("with_")

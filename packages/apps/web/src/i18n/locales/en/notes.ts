@@ -290,6 +290,8 @@ export default {
       "The default filter '{{term}}' ({{values}}) is not set on {{tables}}, so that table's rows were counted without it. Add its column to '{{term}}' to apply it there too.",
     default_filter_picked_all:
       "As picked for '{{asked_as}}', the default filter '{{term}}' ({{values}}) was not applied: every row was counted.",
+    default_filter_chosen_all:
+      "As picked, the default filter '{{term}}' ({{values}}) was not applied: every row you may read was counted, your data access and row rules as they are.",
     default_filter_lifted:
       "The question was read as asking for another {{column}}, all of them, or a breakdown by it, so the default filter '{{term}}' ({{values}}) was not applied.",
   },

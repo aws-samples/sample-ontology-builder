@@ -54,6 +54,23 @@ _SAID: dict[str, dict[str, str]] = {
             "「{word}」は文書の定義とデータの指標が異なります。どちらの定義で見ますか? {options}"
         ),
     },
+    # Rows a default filter left out (outside_default): each reading with what it counts.
+    "default_scope": {
+        "ko": (
+            "기본 필터 '{term}'({values}) 기준으로는 {ours}, 전체 {whose} 기준으로는 "
+            "{every}입니다. 어느 범위로 볼까요? {options}"
+        ),
+        "en": (
+            "Within the default filter '{term}' ({values}) there are {ours}; across every "
+            "{whose} there are {every}. Which scope do you mean? {options}"
+        ),
+        "ja": (
+            "既定のフィルター「{term}」({values})では{ours}、すべての{whose}では{every}です。"
+            "どの範囲で見ますか? {options}"
+        ),
+    },
+    "rows": {"ko": "{count}건", "en": "{count} rows", "ja": "{count}件"},
+    "no_rows": {"ko": "결과 없음", "en": "no rows", "ja": "結果なし"},
     "scope": {
         "ko": "'{word}' 기준으로 볼 범위를 골라 주세요. {options}",
         "en": "Choose the scope to read '{word}' over. {options}",
@@ -107,7 +124,12 @@ _SAID: dict[str, dict[str, str]] = {
 }
 
 
-def asked(kind: str, *, options: str, word: str = "", language: str | None = None) -> str:
-    """The question back of `kind`, in `language` (default: the reader's, READER)."""
+def asked(
+    kind: str, *, options: str, word: str = "", language: str | None = None, **parts: str
+) -> str:
+    """The question back of `kind`, in `language` (default: the reader's, READER); `parts`:
+    the other words its sentence is said with."""
     said = _SAID[kind]
-    return said.get(language or READER.get(), said["ko"]).format(word=word, options=options)
+    return said.get(language or READER.get(), said["ko"]).format(
+        word=word, options=options, **parts
+    )

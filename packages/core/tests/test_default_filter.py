@@ -1017,18 +1017,36 @@ def test_unfiltered_result_never_returns_when_scoped_result_is_empty(read_metada
     paths = [LaterPath("ontop", lambda *_: unfiltered)]
     if not last:
         paths.append(LaterPath("direct", lambda *_: scoped_empty))
+    counted: list[str] = []
+
+    def run_sql(_table, sql, *_):
+        # Only the scoped answer's own query, without the default, is counted.
+        counted.append(sql)
+        assert "c-001" not in sql and "svc-x" in sql
+        return QueryResult(["n"], [["4"]], 0)
+
     result = answer(
         "svc-x 디바이스 수",
         known,
         client=Writing(),
         model_id="test",
         today=T,
-        run_sql=lambda *_: pytest.fail("A replay must not execute SQL"),
+        run_sql=run_sql,
         later=paths,
     )
-    assert result.status == "not_answerable" and result.rows == []
-    assert result.refusal.code == "scope.default_filter_unapplied"
-    assert not result.sql and not result.columns
+    assert result.rows == [] and not result.sql and not result.columns
+    if last:
+        # No path held the default: refused, nothing counted.
+        assert result.status == "not_answerable" and counted == []
+        assert result.refusal.code == "scope.default_filter_unapplied"
+        return
+    # The direct path held it and found nothing, more outside it: asked back with each
+    # reading's figure, the unfiltered 1428 never shown (2026-10-28 serial case).
+    assert result.status == "needs_clarification", result.message
+    assert len(counted) == 1
+    ours_, every = result.clarification.options
+    assert "c-001" in ours_.label and every.label == "전체 고객사 기준"
+    assert every.description.endswith("4") and "1428" not in result.clarification.question
 
 
 # A default is held only where every row read passes it (review f8e882776 P1): a

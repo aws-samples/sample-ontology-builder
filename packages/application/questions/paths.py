@@ -83,8 +83,35 @@ def sparql_path(
                 status="not_answerable", message=f"[{missing.code}] {missing.message}"
             )
         fitted = fitted_vocabulary(snapshot)
+        first = written_and_run(question, snapshot, periods, fitted, None)
+        if first.failure_code != DEFAULT_UNAPPLIED or not first.source:
+            return first
+        # Its SQL missing the person's default filter: the SPARQL written again once,
+        # told the condition required (as the model's SQL is: direct.py); missed again,
+        # passed on, never run.
+        again = written_and_run(question, snapshot, periods, fitted, (first.source, first.message))
+        spent = {
+            k: first.tokens.get(k, 0) + again.tokens.get(k, 0)
+            for k in {*first.tokens, *again.tokens}
+        }
+        return again.model_copy(update={"tokens": spent})
+
+    def written_and_run(
+        question: str,
+        snapshot: KnowledgeSnapshot,
+        periods: tuple[StatedPeriod, ...],
+        fitted: Any,
+        repair: tuple[str, str] | None,
+    ) -> PathAnswer:
         written, tokens = to_sparql(
-            question, snapshot, client, model_id, today, fitted=fitted, periods=periods
+            question,
+            snapshot,
+            client,
+            model_id,
+            today,
+            fitted=fitted,
+            periods=periods,
+            repair=repair,
         )
         if not written.answerable:
             return PathAnswer(status="not_answerable", message=plain(written.reason), tokens=tokens)

@@ -197,5 +197,9 @@ def test_empty_customer_result_cannot_fall_back_to_another_customers_total(datab
         run_sql=run_sql,
         later=paths,
     )
-    assert result.status == "not_answerable" and result.rows == []
-    assert result.refusal.code == "scope.default_filter_unapplied"
+    # The direct path held the default and found nothing: never the other customer's
+    # 1428 as the answer, but asked back with what each reading counts (2026-10-28).
+    assert result.status == "needs_clarification" and result.rows == []
+    ours, every = result.clarification.options
+    assert "customer-a" in ours.label and every.description.endswith("1428")
+    assert [f.kind for f in result.fallthrough][-1] == "scope.default_filter_outside"
