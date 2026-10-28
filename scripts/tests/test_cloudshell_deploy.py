@@ -120,6 +120,16 @@ def test_every_action_preflight_simulates_for_the_caller_is_in_the_caller_policy
         assert any(fnmatch.fnmatchcase(action, g) for g in granted), action
 
 
+CLOUDSHELL_FILES = (
+    "deploy.sh",
+    "destroy.sh",
+    "preflight.sh",
+    "deploy-codebuild.yml",
+    "destroy-codebuild.yml",
+    *(f"scripts/cloudshell/{p.name}" for p in sorted((ROOT / "scripts/cloudshell").glob("*.sh"))),
+)
+
+
 def test_the_default_settings_are_names_the_infra_reads():
     deploy = (ROOT / "deploy.sh").read_text()
     defaults = deploy[deploy.index("default_settings() {") :]
@@ -129,6 +139,16 @@ def test_the_default_settings_are_names_the_infra_reads():
     infra = (ROOT / "packages/infra/main.ts").read_text()
     for name in names:
         assert f"process.env.{name}" in infra, name
+
+
+def test_an_install_names_no_development_host_and_no_git_host_of_ours():
+    """A CloudShell install fetches nothing from our GitLab (its sources: a zip, S3, a public
+    Git URL), and registers no localhost callback: its MCP has none by default."""
+    for name in (*CLOUDSHELL_FILES, "docs/DEPLOY-CLOUDSHELL.md"):
+        assert "gitlab" not in (ROOT / name).read_text().lower(), name
+    deploy = (ROOT / "deploy.sh").read_text()
+    assert 'MCP_CALLBACK_URLS=""' in deploy
+    assert "localhost" not in "\n".join(_code_lines("deploy.sh"))
 
 
 # --------------------------------------------------------------------------

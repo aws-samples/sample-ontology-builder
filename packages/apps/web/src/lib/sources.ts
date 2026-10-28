@@ -202,7 +202,9 @@ export const sourcesApi = {
       body: JSON.stringify(body),
     }),
   trust: (projectId: string) =>
-    request<{ external_id: string }>(`${base(projectId)}/athena-glue/trust`),
+    request<{ external_id: string; worker_role_arn: string | null }>(
+      `${base(projectId)}/athena-glue/trust`,
+    ),
   listDatabases: (projectId: string, access: AthenaGlueAccess) =>
     request<{
       databases: string[];

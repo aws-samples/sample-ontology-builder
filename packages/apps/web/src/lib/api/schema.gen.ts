@@ -113,7 +113,8 @@ export interface paths {
         };
         /**
          * Trust
-         * @description What the customer's role trust names so that only this project reaches it.
+         * @description What the customer's role trust names so that only this project reaches it: the
+         *     principal it admits and the External ID that principal's sessions carry.
          */
         get: operations["trust_projects__project_id__sources_athena_glue_trust_get"];
         put?: never;
@@ -12161,6 +12162,8 @@ export interface components {
         Trust: {
             /** External Id */
             external_id: string;
+            /** Worker Role Arn */
+            worker_role_arn: string | null;
         };
         /** TurnInput */
         TurnInput: {

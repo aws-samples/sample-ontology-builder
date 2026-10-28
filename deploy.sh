@@ -5,9 +5,8 @@
 # run again, it updates what is there.
 #
 # Flow:
-#   1. Take the source (a zip made by `git archive`, from S3, a Git URL or a local file)
-#      and upload it to a deploy bucket in this account (CloudShell cannot reach
-#      gitlab.aws.dev, and CodeBuild reads it from there).
+#   1. Take the source (a zip made by `git archive`, from S3, a public Git URL or a local
+#      file) and upload it to a deploy bucket in this account, where CodeBuild reads it.
 #   2. Write the deploy settings (KNORIA_* values; the defaults below) beside it.
 #   3. Create a CodeBuild project (CloudFormation, deploy-codebuild.yml) that runs
 #      scripts/cloudshell/build-deploy.sh: model smoke, web build, CDK bootstrap, the
@@ -24,8 +23,8 @@
 # role, edge stack) are another region's install is refused.
 #
 # The laptop path (`mise run release:deploy`, `mise run deploy-app`) is not this one: its
-# gates read GitLab CI, the deployed-app tag and the running release, none of which a new
-# account has. This path says what it skips instead (KNORIA_CI_SKIP, the approval).
+# gates read the CI pipeline, the deployed-app tag and the running release, none of which a
+# new account has. This path says what it skips instead (KNORIA_CI_SKIP, the approval).
 #
 set -euo pipefail
 
@@ -37,10 +36,12 @@ ADMIN_EMAIL=""
 ADMIN_USERNAME=""
 ENV_FILE=""
 ALARM_EMAIL=""
-MCP_CALLBACK_URLS="http://localhost:8765/callback"
+# None: the install has no remote MCP endpoint until its agents' callbacks are named
+# (docs/MCP.md); the web chat's MCP needs none.
+MCP_CALLBACK_URLS=""
 MCP_ALLOWED_ORIGINS=""
 WITH_ONTOP=""
-CI_SKIP="first deploy from CloudShell: CodeBuild cannot reach gitlab.aws.dev to read the pipeline"
+CI_SKIP="CloudShell install: no CI pipeline for this source"
 SKIP_MODEL_SMOKE=""
 RUN_PREFLIGHT=""
 SHOW_INFO=""
@@ -57,18 +58,18 @@ Usage: ./deploy.sh [OPTIONS]
 
   --source LOCATION         What to deploy, made by \`git archive --format=zip HEAD\`:
                               s3://bucket/key.zip         an S3 object
-                              https://host/repo.git#ref   a Git URL (not gitlab.aws.dev)
+                              https://host/repo.git#ref   a public Git URL
                               ./knoria.zip                a local zip
   --admin-email EMAIL       Create this first sign-in (skipped when it exists).
   --admin-username NAME     Its username (default: the email's local part).
   --env-file FILE           KNORIA_NAME=value lines over the defaults (see below).
   --alarm-email EMAIL       Where alarms are emailed (default: --admin-email).
-  --mcp-callback-urls LIST  MCP OAuth callbacks, comma-separated
-                              (default: http://localhost:8765/callback, the SDK example).
+  --mcp-callback-urls LIST  MCP OAuth callbacks, comma-separated (default: none, and
+                              so no remote MCP endpoint; the web chat works without).
   --mcp-allowed-origins L   MCP browser origins, comma-separated (default: none).
   --with-ontop              Deploy Knoria-Ontop too (about \$100 a month more).
   --skip-model-smoke WHY    Do not run scripts/model_smoke.py before deploying.
-  --ci-skip-reason WHY      The reason written for not awaiting GitLab CI
+  --ci-skip-reason WHY      The reason written for not awaiting a CI pipeline
                               (default: "$CI_SKIP").
   --region REGION           The app's region, without asking. Without it, a terminal is
                               asked (a menu, this shell's region preselected); with no
@@ -151,8 +152,13 @@ if [[ -n "$SHOW_INFO" ]]; then
   echo "App URL:       $url"
   echo "Worker role:   $(worker_role_arn) (customer roles trust it)"
   echo "User pool:     $(app_output UserPoolId)"
-  echo "MCP URL:       $(app_output McpUrl)"
-  echo "MCP client ID: $(app_output McpClientId)"
+  mcp=$(app_output McpUrl)
+  if [[ -n "$mcp" ]]; then
+    echo "MCP URL:       $mcp"
+    echo "MCP client ID: $(app_output McpClientId)"
+  else
+    echo "Remote MCP:    off (no OAuth callback; KNORIA_MCP_CALLBACK_URLS, docs/MCP.md)"
+  fi
   exit 0
 fi
 
@@ -291,8 +297,6 @@ case "$SOURCE" in
     aws s3 cp --quiet "$SOURCE" "$ZIP_PATH"
     ;;
   http://* | https://* | *.git)
-    [[ "$SOURCE" == *gitlab.aws.dev* ]] &&
-      die "CloudShell cannot reach gitlab.aws.dev: make the zip with git archive and upload it"
     command -v git >/dev/null || die "git is not available in this shell"
     REPO_URL="${SOURCE%%#*}"
     REF=""

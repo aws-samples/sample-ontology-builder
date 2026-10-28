@@ -341,7 +341,7 @@
      "sources"
     ],
     "summary": "Trust",
-    "description": "What the customer's role trust names so that only this project reaches it.",
+    "description": "What the customer's role trust names so that only this project reaches it: the\nprincipal it admits and the External ID that principal's sessions carry.",
     "operationId": "trust_projects__project_id__sources_athena_glue_trust_get",
     "parameters": [
      {
@@ -31708,11 +31708,23 @@
      "external_id": {
       "type": "string",
       "title": "External Id"
+     },
+     "worker_role_arn": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Worker Role Arn"
      }
     },
     "type": "object",
     "required": [
-     "external_id"
+     "external_id",
+     "worker_role_arn"
     ],
     "title": "Trust"
    },

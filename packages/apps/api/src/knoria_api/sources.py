@@ -154,13 +154,23 @@ def _capture(
 
 class Trust(BaseModel):
     external_id: str
+    # The role the customer's role must trust, this install's worker (the stack sets it);
+    # null where Knoria is not deployed.
+    worker_role_arn: str | None
 
 
 @router.get("/athena-glue/trust")
-def trust(project_id: str, principal: CurrentPrincipal, projects: ProjectRepo) -> Trust:
-    """What the customer's role trust names so that only this project reaches it."""
+def trust(
+    request: Request, project_id: str, principal: CurrentPrincipal, projects: ProjectRepo
+) -> Trust:
+    """What the customer's role trust names so that only this project reaches it: the
+    principal it admits and the External ID that principal's sessions carry."""
     require(projects, project_id, principal.sub, Role.EDITOR)
-    return Trust(external_id=athena_glue.external_id(project_id))
+    settings = request.app.state.connection_settings
+    return Trust(
+        external_id=athena_glue.external_id(project_id),
+        worker_role_arn=settings.worker_role_arn or None,
+    )
 
 
 @router.post("/athena-glue/databases", response_model_exclude_none=True)

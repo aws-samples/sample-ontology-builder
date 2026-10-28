@@ -110,7 +110,10 @@ KNORIA_MCP_ALLOWED_ORIGINS='https://browser.example'
 
 이는 **전체 callback 목록**이다. 기존 callback을 계속 쓰려면 함께 남긴다.
 HTTPS URL 또는 개발용 localhost HTTP를 받으며, 와일드카드는 쓰지 않는다.
-두 변수가 없으면 합성이 실패한다. callback 목록은 하나 이상이어야 한다.
+두 변수가 없으면 합성이 실패한다. 설치 ID가 없는 운영 설치의 callback 목록은 하나 이상이어야
+한다. 설치 ID가 있는 설치(CloudShell의 `deploy.sh`, 기본값은 빈 목록)는 빈 목록이면 원격 MCP
+엔드포인트와 OAuth client를 만들지 않는다. 웹 챗봇과 stdio는 그대로 동작한다. 켜려면 callback을
+`--env-file`에 적고 다시 배포한다([DEPLOY-CLOUDSHELL.md](DEPLOY-CLOUDSHELL.md) "원격 MCP").
 브라우저에서 직접 호출하지 않는다면 `KNORIA_MCP_ALLOWED_ORIGINS=''`로 명시해
 모든 브라우저 origin을 거절한다. callback의 origin, Knoria 자체 origin, localhost는
 CORS에 자동 추가하지 않는다.

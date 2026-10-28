@@ -3,6 +3,7 @@ import { ArrowLeft, ChevronDown } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
+import { CopyButton } from '../../components/CopyButton';
 import { AnalysisBudgetFields } from '../../components/AnalysisBudgetFields';
 import { Dialog } from '../../components/Dialog';
 import { sourcesApi, type AthenaGlueAccess } from '../../lib/sources';
@@ -356,12 +357,21 @@ export function ConnectDatabaseDialog({
                     />
                   </label>
                 )}
+                {!current && (trust.isPending || trust.data?.worker_role_arn) && (
+                  <TrustValue
+                    label={t('connect.workerRole')}
+                    value={trust.data?.worker_role_arn}
+                    copy={t('connect.copyRoleArn')}
+                    hint={t('connect.workerRoleHint')}
+                  />
+                )}
                 {!current && (
-                  <div className="field">
-                    {t('connect.externalId')}
-                    <code className="connect-external-id">{trust.data?.external_id ?? '…'}</code>
-                    <span className="field-hint">{t('connect.externalIdHint')}</span>
-                  </div>
+                  <TrustValue
+                    label={t('connect.externalId')}
+                    value={trust.data?.external_id}
+                    copy={t('connect.copyExternalId')}
+                    hint={t('connect.externalIdHint')}
+                  />
                 )}
                 <div className="connect-access-row">
                   <label className="field">
@@ -517,5 +527,35 @@ export function ConnectDatabaseDialog({
         </div>
       )}
     </Dialog>
+  );
+}
+
+/** One value the customer's role trust names, as Knoria made it: shown to copy, never typed. */
+function TrustValue({
+  label,
+  value,
+  copy,
+  hint,
+}: {
+  label: string;
+  value: string | null | undefined;
+  copy: string;
+  hint: string;
+}) {
+  const { t } = useTranslation('project');
+  return (
+    <div className="field">
+      {label}
+      <span className="connect-trust-value">
+        <code className="connect-external-id">{value ?? '…'}</code>
+        {value && (
+          <CopyButton
+            text={value}
+            said={{ copy, copied: t('desk.copied'), failed: t('desk.copyFailed') }}
+          />
+        )}
+      </span>
+      <span className="field-hint">{hint}</span>
+    </div>
   );
 }

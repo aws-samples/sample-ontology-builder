@@ -529,6 +529,11 @@ export default {
     externalId: 'External ID',
     externalIdHint:
       '고객 역할의 신뢰 정책 Condition에 "sts:ExternalId"로 이 값을 넣어 주세요. 그러면 이 프로젝트만 그 역할로 접속합니다.',
+    workerRole: '신뢰할 역할',
+    workerRoleHint:
+      '고객 역할의 신뢰 정책 Principal("AWS")에 이 ARN을 넣어 주세요. Knoria는 이 역할로 접속합니다.',
+    copyRoleArn: 'ARN 복사',
+    copyExternalId: 'ID 복사',
     testing: '목록 가져오는 중',
     retest: '목록 새로고침',
     test: '목록 가져오기',

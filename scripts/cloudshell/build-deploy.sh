@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deploys every Knoria stack from a source tree, inside the CodeBuild project that
 # deploy.sh creates (deploy-codebuild.yml). Not run on a laptop: the laptop path is
-# `mise run deploy-app` (mise.toml), whose gates read GitLab CI and the deployed release.
+# `mise run deploy-app` (mise.toml), whose gates read the CI pipeline and the deployed release.
 #
 #   bash scripts/cloudshell/build-deploy.sh <source.zip> <settings.env>
 #
@@ -9,7 +9,7 @@
 #   1. Installs the toolchain mise.toml names (node major, uv version) and the pnpm
 #      package.json pins, each download checked by its published SHA-256.
 #   2. Reads the settings deploy.sh uploaded (KNORIA_* names only) into the environment.
-#   3. Says the GitLab-CI gate is not awaited (KNORIA_CI_SKIP, a reason required).
+#   3. Says the CI gate is not awaited (KNORIA_CI_SKIP, a reason required).
 #   4. Runs the model smoke check (scripts/model_smoke.py) unless KNORIA_SKIP_MODEL_SMOKE.
 #   5. Builds the web app, bootstraps CDK in this region and us-east-1 when absent.
 #   6. Creates the worker role the app imports by name when absent (Knoria-<id>-Worker).
@@ -119,10 +119,10 @@ fi
 echo "  install $INSTALL_ID: $APP_STACK, $EDGE_STACK ($EDGE_REGION), worker role $WORKER_ROLE"
 
 # --------------------------------------------------------------------------
-# 3. The GitLab-CI gate (scripts/release/deploy-release.sh) is not awaited here
+# 3. The CI gate (scripts/release/deploy-release.sh) is not awaited here
 # --------------------------------------------------------------------------
-# CodeBuild in a new account cannot reach gitlab.aws.dev, and the commit may never have
-# been pushed. Like deploy-release.sh, the skip needs its reason written down.
+# A CloudShell install's source (a zip, a public Git URL) has no CI pipeline this build
+# could read. Like deploy-release.sh, the skip needs its reason written down.
 : "${KNORIA_CI_SKIP:?KNORIA_CI_SKIP must give the reason the CI gate is skipped}"
 echo "CI NOT AWAITED for ${KNORIA_COMMIT:0:8}: $KNORIA_CI_SKIP"
 
