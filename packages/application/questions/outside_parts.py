@@ -9,22 +9,29 @@ every customer's rows, though another part found that entity within the default
 other region's, "0건 / 1건"). The entity was found as the person may read it: that part's
 nothing is its answer, said so, and no question is asked. Asked only when no result found
 it within the default (or when the question back is of who the person said they are,
-which no lookup settles: its word is no value another result read).
+which no lookup settles: its word is no value another result read). Found is read by a
+value: one the other result's SQL compares a column with (not the default's own) that the
+asked word writes, the value looked up or, none told apart, the asked question naming it
+(2026-10-29 eval AF: a license looked up by its name, a column of no identifier role,
+was asked of by the whole part's question).
 """
 
 import re
 from typing import Any
 
 from core.query.asked_words import asked
-from core.query.outside_default import outside_word
+from core.query.outside_default import outside_asked, read_values
 
 
-def _found(result: dict[str, Any], word: str) -> bool:
-    """Whether a result answered rows read by the looked-up value (its SQL holds it)."""
-    return (
-        result.get("status") == "answered"
-        and bool(result.get("rows"))
-        and word.casefold() in str(result.get("sql", "")).casefold()
+def _found(result: dict[str, Any], word: str, defaults: list[str]) -> bool:
+    """Whether a result answered rows read by a value the asked word writes (the value
+    looked up, or one the asked question names): a text its SQL compares a column with,
+    not the default's own."""
+    if result.get("status") != "answered" or not result.get("rows"):
+        return False
+    asked = word.casefold()
+    return any(
+        v.casefold() in asked for v in read_values(str(result.get("sql", ""))) if v not in defaults
     )
 
 
@@ -36,21 +43,21 @@ def _language(text: str) -> str:
     return "en"
 
 
-def outside_asked(result: dict[str, Any]) -> str:
-    """The looked-up word of a result asking back rows outside its default, else ""."""
+def outside_ask(result: dict[str, Any]) -> tuple[str, list[str]]:
+    """The asked word and the default's values of a result asking back rows outside its
+    default (core outside_default.outside_asked), else ("", [])."""
     if result.get("status") != "needs_clarification":
-        return ""
+        return "", []
     clarification = result.get("clarification") or {}
-    meanings = [str(o.get("meaning", "")) for o in clarification.get("options") or []]
-    return outside_word(meanings)
+    return outside_asked([str(o.get("meaning", "")) for o in clarification.get("options") or []])
 
 
 def settled_by(result: dict[str, Any], others: list[dict[str, Any]]) -> dict[str, Any]:
     """`result`, its question back of rows outside the default answered instead when one
     of `others` found the looked-up entity within it: nothing here, said so; else as it
     is."""
-    word = outside_asked(result)
-    if not word or not any(_found(o, word) for o in others if o is not result):
+    word, defaults = outside_ask(result)
+    if not word or not any(_found(o, word, defaults) for o in others if o is not result):
         return result
     clarification = result.get("clarification") or {}
     said = asked(
