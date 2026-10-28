@@ -846,6 +846,83 @@ def unapplied_defaults(
     ]
 
 
+def held_defaults(
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    tables: set[str],
+    sql: str,
+    used_terms: list[str] | None = None,
+) -> list[tuple[TermKnowledge, TermRef]]:
+    """The default filters SQL a path wrote holds (sql_scope's), each with its refer."""
+    return [
+        (t, r)
+        for t, r, read in _judged(snapshot, question, tables, sql, used_terms)
+        if read == "held"
+    ]
+
+
+def without_default(spec: QuerySpec, term: TermKnowledge) -> QuerySpec:
+    """`spec` without the conditions holding a column of `term` to its values, wherever
+    with_default_filters placed them (the spec's, its figures', its inner query's, a
+    rows_in's or a during's): the spec as its question reads with that default lifted."""
+    refs = [r for r in term.refers if r.table and r.column and r.values]
+
+    def own(condition: dict[str, Any]) -> bool:
+        found = Condition.model_validate(condition)
+        return any(
+            (found.table, found.column) == (r.table, r.column) and _own(found, r) for r in refs
+        )
+
+    def strip(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {
+                k: [strip(c) for c in v if not own(c)]
+                if k == "filters" and isinstance(v, list)
+                else strip(v)
+                for k, v in value.items()
+            }
+        if isinstance(value, list):
+            return [strip(v) for v in value]
+        return value
+
+    written = strip(json.loads(spec.model_dump_json()))
+    written["defaulted"] = [t for t in spec.defaulted if t != term.term]
+    return QuerySpec.model_validate(written)
+
+
+def sql_without_defaults(sql: str, held: list[tuple[TermKnowledge, TermRef]]) -> str | None:
+    """`sql` with each condition holding a column of `held` to its values taken off where
+    it holds every row (a top-level AND of a WHERE or of an inner join's ON: what
+    _every_row reads as held), each replaced by TRUE; every other condition as written.
+    None: not one query, or no such condition found."""
+    try:
+        tree = sqlglot.parse_one(sql, dialect="trino")
+    except sqlglot.errors.ParseError:
+        return None
+    lifted = False
+    for select in list(tree.find_all(exp.Select)):
+        where = select.args.get("where")
+        held_by = [where.this] if where is not None else []
+        held_by += [
+            j.args.get("on") for j in select.args.get("joins") or [] if not j.args.get("side")
+        ]
+        for condition in held_by:
+            for part in _conjuncts(condition):
+                if not isinstance(part, exp.EQ | exp.In) or (values := _value_list(part)) is None:
+                    continue
+                sides = [part.this] if isinstance(part, exp.In) else [part.left, part.right]
+                if any(
+                    isinstance(side, exp.Column)
+                    and side.name == ref.column
+                    and values == sorted(ref.values)
+                    for side in sides
+                    for _, ref in held
+                ):
+                    part.replace(exp.true())
+                    lifted = True
+    return tree.sql(dialect="trino") if lifted else None
+
+
 def required_conditions(
     snapshot: KnowledgeSnapshot, missed: list[tuple[TermKnowledge, TermRef]]
 ) -> str:

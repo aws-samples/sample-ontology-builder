@@ -542,6 +542,7 @@ SAID_NOTES = frozenset(
         "scope.default_filter_unreached",
         "scope.default_filter_uncovered",
         "scope.default_filter_picked_all",
+        "scope.default_filter_chosen_all",
         "answer.literal_unlike_values",
         "scope.default_filter_lifted",
         "metric.read_as",  # the senses of namesake metrics it did not count

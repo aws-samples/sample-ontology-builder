@@ -36,6 +36,7 @@ from core.query.default_filter import (
     DEFAULT_UNAPPLIED,
     default_filter_notes,
     lifted_notes,
+    placed_refs,
     required_conditions,
     spec_scope,
     sql_scope,
@@ -68,6 +69,7 @@ from core.query.metric_choice import (
     threshold_choice,
 )
 from core.query.notes import TRUNCATED, Note, note, plain, texts
+from core.query.outside_default import Outside
 from core.query.part_unmet import unmet_note, without_figures
 from core.query.path import (
     Fallthrough,
@@ -101,7 +103,7 @@ from core.query.review import (
     rules_applied,
     same_column,
 )
-from core.query.row_cap import counting, limit_of
+from core.query.row_cap import at_most, count_of, counting, limit_of
 from core.query.scan_estimate import (
     QUESTION_SCAN_BUDGET_BYTES,
     Estimate,
@@ -253,6 +255,10 @@ class Answer(BaseModel):
     # Of rows cut at those shown: the count of all of them its SQL returns (_row_total),
     # run once on the answer kept (_rows_said), never on a reading set aside.
     _count_rows: Callable[[], int | None] | None = PrivateAttr(default=None)
+    # Of an answer held to a default filter that holds whose rows they are: the same
+    # query counted without it (outside_default), run only when the answer kept says
+    # nothing or looks one entity up (_outside_asked), never on a reading set aside.
+    _count_outside: Outside | None = PrivateAttr(default=None)
 
     @model_validator(mode="after")
     def _types_parallel(self) -> Self:
@@ -995,6 +1001,7 @@ def _spec_path(
             _log_retried(question, why, failed[1])
         found, rows = _found(result, spec, compiled, rows, said, snapshot, shown, sized, authored)
         found._count_rows = _spec_counter(snapshot, spec, compiled, run_sql, found)
+        found._count_outside = _spec_outside(snapshot, spec, question, today, reading.read, run_sql)
         # A name it filtered by that several rows hold (two playlists named "Music"): said.
         found.notes += shared_name_notes(snapshot, spec, run_sql)
         # The values a text's containment matched over the answer's own rows, said; a term
@@ -1596,6 +1603,178 @@ def _row_total(run_sql: Callable[..., QueryResult], table: str, *sql: str) -> in
         return int(str(value))
     except ValueError:
         return None
+
+
+def _spec_outside(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    question: str,
+    today: date,
+    sense_read: tuple[int, ...],
+    run_sql: Callable[..., QueryResult],
+) -> Outside | None:
+    """How a spec's answer held to a default holding whose rows they are is counted
+    without it (outside_default): the spec with that default's conditions taken off and
+    every other default kept (with_default_filters over the knowledge without it as a
+    default), compiled as the answer's, run with the rules it is certified with: its
+    rows counted (row_cap.counting), or a spec of one row its figure. None: no such
+    default held."""
+    from core.query.default_filter import without_default
+    from core.query.outside_default import scope_defaults, spec_lookup, without_term
+    from core.query.row_policy import certified_sql
+
+    if not spec.defaulted:
+        return None
+    scoped = scope_defaults(snapshot, placed_refs(snapshot, spec))
+    if not scoped:
+        return None
+    term, ref, kind = scoped[0]
+
+    def count() -> int | str | None:
+        lifted = without_term(snapshot, term)
+        every = with_default_filters(lifted, without_default(spec, term), question)
+        read = sense_read if every.time_sense != "unstated" else ()
+        ready = _compiled(lifted, every, question, today, sense_read=read).ready
+        if ready is None:
+            return None
+        table = ready.base_table
+        checked = [ready.checked_sql] if ready.checked_sql else []
+        if not every.dimensions:
+            found = run_sql(table, certified_sql(lifted, ready.sql, table), *checked)
+            own, _ = ready.rows(found.rows)
+            return (own[0][-1] or "") if own and own[0] else ""
+        cap = every.limit + 1
+        sql = counting(ready.sql, cap) if limit_of(ready.sql) == cap else None
+        counted = counting(ready.checked_sql, cap) if sql and ready.checked_sql else None
+        if sql is None or (ready.checked_sql and counted is None):
+            found = run_sql(table, certified_sql(lifted, ready.sql, table), *checked)
+            return len(ready.rows(found.rows)[0])
+        return _row_total(
+            run_sql, table, certified_sql(lifted, sql, table), *([counted] if counted else [])
+        )
+
+    return Outside(term, ref, kind, spec_lookup(snapshot, spec, question), _guarded(count))
+
+
+def _later_outside(
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    got: PathAnswer,
+    used: list[str],
+    run_sql: Callable[..., QueryResult],
+) -> Outside | None:
+    """How a later path's answer whose SQL held a default holding whose rows they are
+    is counted without it (outside_default): its SQL with that default's conditions
+    taken off (default_filter.sql_without_defaults), the rules the person's knowledge
+    holds applied (row_policy.protect_row_policies), run where a table it read lives,
+    through the same runner: its rows counted (row_cap.count_of), or a query of one row
+    its figure. None: no such default held."""
+    from core.query.default_filter import held_defaults, sql_without_defaults
+    from core.query.outside_default import one_figure, scope_defaults, sql_lookup
+    from core.query.row_policy import protect_row_policies
+
+    tables = _tables_of(got.read) if got.read is not None else _logical_reads(snapshot, got.sql)
+    held = held_defaults(snapshot, question, tables, got.sql, used)
+    scoped = scope_defaults(snapshot, held)
+    if not scoped or not tables:
+        return None
+    term, ref, kind = scoped[0]
+    where = sorted(tables)[0]
+
+    def count() -> int | str | None:
+        lifted = sql_without_defaults(got.sql, [(t, r) for t, r in held if t.term == term.term])
+        if lifted is None:
+            return None
+        lifted = protect_row_policies(snapshot, lifted)
+        if one_figure(lifted):
+            found = run_sql(where, at_most(lifted, 2))
+            return (found.rows[0][-1] or "") if found.rows and found.rows[0] else ""
+        counted = count_of(lifted)
+        return _row_total(run_sql, where, counted) if counted is not None else None
+
+    return Outside(
+        term, ref, kind, sql_lookup(snapshot, got.sql, tables, question), _guarded(count)
+    )
+
+
+def _same_figure(left: str, right: str | None) -> bool:
+    """Whether two figures say one number, whichever way each is written ("1,428", "1428")."""
+    if right is None:
+        return False
+    try:
+        return float(left.replace(",", "")) == float(right.replace(",", ""))
+    except ValueError:
+        return left == right
+
+
+def _guarded(count: Callable[[], int | str | None]) -> Callable[[], int | str | None]:
+    """`count`, a failure of it read as not counted (None): the answer then stands as it
+    is. A stopped question stops it (Cancelled is no Exception)."""
+
+    def counted() -> int | str | None:
+        try:
+            return count()
+        except Exception as error:
+            log.info("outside_default.uncounted %s", type(error).__name__)
+            return None
+
+    return counted
+
+
+def _outside_asked(snapshot: KnowledgeSnapshot, question: str, given: Answer) -> Answer:
+    """An answer held to a default holding whose rows they are, asked back when rows lie
+    outside it (outside_default): one that says nothing, or looks one entity up, has the
+    same query counted without the default once; more rows there than in the answer (or
+    another figure) is the person's to choose between, each with its count. The answer
+    as it is otherwise: nothing counted, nothing more there, the default named in the
+    question, or a reading picked."""
+    from core.query.outside_default import OUTSIDE, asked_back, asks
+
+    outside = given._count_outside
+    if outside is None or given.status != "answered":
+        return given
+    rows = given.rows
+    empty = not rows or (len(rows) == 1 and all(v is None or v == "" or _zero(v) for v in rows[0]))
+    if not (empty or outside.lookup) or not asks(snapshot, outside, question):
+        return given
+    every = outside.count()
+    if every is None:
+        return given
+    inside: int | str | None
+    if isinstance(every, int):
+        inside = 0 if empty else given.total_rows or len(rows)
+        more = every > inside
+    else:
+        inside = rows[0][-1] if rows and rows[0] else None
+        more = bool(every) and not _zero(every) and not _same_figure(every, inside)
+    if not more:
+        return given
+    asking = asked_back(outside, question, inside, every)
+    found = given.model_copy(
+        update={
+            "status": "needs_clarification",
+            "clarification": asking,
+            "message": asking.question,
+            "sql": "",
+            "sql_pretty": "",
+            "source": "",
+            "columns": [],
+            "column_types": [],
+            "column_readings": [],
+            "rows": [],
+            "total_rows": None,
+            "notes": [],
+            "read": None,
+            "fallthrough": [
+                *given.fallthrough,
+                Fallthrough(
+                    engine=given.engine, kind=OUTSIDE, reason=asking.question, sql=given.sql
+                ),
+            ],
+        }
+    )
+    found._count_outside = None
+    return found
 
 
 def _rows_said(given: Answer) -> Answer:
@@ -2646,6 +2825,12 @@ def _cascade(
     kept_doubt: Fallthrough | None = None
     data_refusal: Refusal | None = None
     scope_refused = False
+    # The first later answer whose SQL held the default and found nothing: the answer
+    # when none after it finds rows, never "no path held the default" (2026-10-28: the
+    # model's SQL held the asker's customer and came back empty; the person was told
+    # only that no path answered within the default).
+    held_empty: tuple[Path, PathAnswer, list[Note]] | None = None
+    held_at = 0
 
     def by(path: Path, got: PathAnswer, cut: list[Note]) -> Answer:
         """The answer a later path gave, with why each before it did not answer. Its
@@ -2692,6 +2877,7 @@ def _cascade(
             }
         )
         answered._count_rows = _later_counter(run_sql, got) if cut else None
+        answered._count_outside = _later_outside(seen, question, got, used, run_sql)
         return answered
 
     # A later path reads the newest data as measured (fresh), as the QuerySpec compiled.
@@ -2798,6 +2984,12 @@ def _cascade(
                 )
                 data_refusal = unmet
                 break
+            if (
+                held_empty is None
+                and got.status == "answered"
+                and sql_scope(seen, question, _logical_reads(seen, got.sql), got.sql, used)
+            ):
+                held_empty, held_at = (path, got, cut), len(passed)
             kind = {"not_answerable": "not_answerable", "answered": "empty"}.get(
                 got.status, "failed"
             )
@@ -2816,6 +3008,11 @@ def _cascade(
             # Doubted, yet the only answer: it stands, with every reason, its own doubt too,
             # unless its doubt refuses it.
             return begun.settled(_gated(by(*kept), kept_doubt))
+        if held_empty is not None and first.status != "answered":
+            # Held to the default and empty: that answer, said scoped (the default's note,
+            # _answer), and asked back when rows lie outside it (_outside_asked).
+            del passed[held_at]  # the answer itself, not a path before it
+            return begun.settled(by(*held_empty))
         if scope_refused and first.status != "answered":
             from core.query.asked_words import asked as asked_words
 
@@ -3148,10 +3345,18 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     from core.query.asked_words import READER
 
     reading = READER.set(question_language(question, snapshot.base_language))
+    # A default the person picked every one of its kind for, asked back of this question
+    # (outside_default): lifted on every path, only it.
+    from core.query.outside_default import lifted
+
+    snapshot, chosen_all = lifted(snapshot, question)
     try:
         given = _rows_said(_answer(question, snapshot, **options))
+        given = _outside_asked(snapshot, question, given)
     finally:
         READER.reset(reading)
+    if chosen_all and given.status == "answered":
+        given = given.model_copy(update={"notes": [*given.notes, *chosen_all]})
     # The data's ends are those of the tables the answer read (its period's own column's
     # table among them), not another table's: a model said a detail table's newest day as
     # the header's whose order date the period was on (2026-10-22).

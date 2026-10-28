@@ -66,6 +66,14 @@ COUNTED = """- A count of rows counts the table's rows. A count of something its
   order written as several lines counts orders by its order id) is COUNT(DISTINCT that
   id), as the metric counting it does: never the rows."""
 
+# The rule of a person's default filter: sent only to knowledge that marks one (a project
+# with none is sent the prompt as it was). prompt-ab 2026-10-28 on a synthetic default:
+# held in 20/22 SPARQL reading its table (base 0/22; the two others broke down by it).
+DEFAULTED = """- A term marked `default_filter` is the asker's own scope: a question naming no other
+  value of its property (nor all of them) reads only the rows its `refers` hold. Every
+  row of its class the query reads is held to those values in the main pattern
+  (FILTER(?v = "value") or IN), required: never left out, nor under OPTIONAL, UNION or ||.
+"""
 SYSTEM_ALL = f"""You translate a business question into one SPARQL 1.1 SELECT query over a
 virtual knowledge graph of a data warehouse. Answer only through the `record_sparql` tool.
 
@@ -76,7 +84,7 @@ and metric definitions (aggregation, column, filters) that say what business ter
 Rules:
 - `terms` are this project's own words, defined by its users: read the question with
   them first (a term's `refers` name the property and value it means).
-- Use the IRIs exactly as given, in full <...> form, and no PREFIX declarations (the
+{DEFAULTED}- Use the IRIs exactly as given, in full <...> form, and no PREFIX declarations (the
   IRIs contain "/", which prefixed names cannot). Every row of a table is an instance
   of its class; `?row <column property> ?value` reads a column.
 - Values are written as each column's `type` says: a `number` unquoted (?flag = 1, not
@@ -136,13 +144,16 @@ LIFECYCLE = (
 """
 )
 # The prompt of a project whose knowledge shows no `dynamics`: without the lifecycle rule.
-SYSTEM = SYSTEM_ALL.replace(LIFECYCLE, "", 1)
+SYSTEM = SYSTEM_ALL.replace(LIFECYCLE, "", 1).replace(DEFAULTED, "", 1)
 
 
 def system_for(snapshot: KnowledgeSnapshot) -> str:
     """The rules the writer is sent for this knowledge: the lifecycle rule only where a
-    column shows `dynamics`."""
-    return SYSTEM_ALL if shows_dynamics(snapshot) else SYSTEM
+    column shows `dynamics`, the default filter's only where a term is marked one."""
+    sent = SYSTEM_ALL if shows_dynamics(snapshot) else SYSTEM_ALL.replace(LIFECYCLE, "", 1)
+    if not any(t.default_filter for t in snapshot.terms):
+        sent = sent.replace(DEFAULTED, "", 1)
+    return sent
 
 
 class SparqlAnswer(BaseModel):
@@ -277,6 +288,8 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         {
             "term": t.term,
             "meaning": t.meaning,
+            # The asker's scope, required where the question names no other (SYSTEM).
+            **({"default_filter": True} if t.default_filter else {}),
             "refers": [
                 {
                     **({"class": str(table_class(snapshot, r.table))} if r.table else {}),
@@ -382,6 +395,7 @@ def to_sparql(
     *,
     fitted: Fitted | None = None,
     periods: tuple[StatedPeriod, ...] = (),
+    repair: tuple[str, str] | None = None,
 ) -> tuple[SparqlAnswer, dict[str, int]]:
     """One model call; what it writes goes back once with what is wrong: SPARQL that
     does not parse, values not written as their columns hold them, no SPARQL for an
@@ -389,7 +403,9 @@ def to_sparql(
     is refused by its code; so is an answer cut off at the output limit, never asked
     again.
     `fitted`: the vocabulary, fitted already (fitted_vocabulary). `periods`: the
-    question's relative periods with the days code found (path.StatedPeriod)."""
+    question's relative periods with the days code found (path.StatedPeriod). `repair`:
+    SPARQL written before and what its SQL was found to miss (the default filter the
+    path requires: application/questions/paths.py), told as the turn it answers."""
     from core.query.alike_tables import selection_payload
     from core.query.partitioned_scope import payload as partitioned_payload
 
@@ -413,6 +429,12 @@ def to_sparql(
             ],
         }
     ]
+    if repair is not None:
+        before, missed = repair
+        messages += [
+            {"role": "assistant", "content": [{"text": before.strip() or "(빈 SPARQL)"}]},
+            {"role": "user", "content": [{"text": f"{missed}\n고쳐서 다시 답하세요."}]},
+        ]
     tokens: dict[str, int] = {}
     said = ""
     for _ in range(2):

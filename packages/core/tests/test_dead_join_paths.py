@@ -174,7 +174,9 @@ def test_the_queryspec_path_ends_on_an_unmet_chain_without_retry_or_later_path()
 def test_a_chain_another_reaches_is_still_answered_by_the_queryspec():
     given, _, ran = _asked(known(scope={TICKETS_SCOPE: 0.5}), [])
     assert given.status == "answered", given.message
-    assert len(ran) == 1
+    # Its figure of 0 under the default, counted once without it (outside_default):
+    # 0 there too, the answer as it is.
+    assert len(ran) == 2 and "c-001" in ran[0] and "c-001" not in ran[1]
 
 
 def test_an_empty_later_answer_along_an_unmet_join_stops_the_paths_after_it():
