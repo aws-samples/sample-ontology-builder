@@ -113,3 +113,18 @@ test('emphasis closes before Korean or Japanese written right after it', () => {
   ]);
   expect(container.textContent).not.toContain('**');
 });
+
+test('streamed words keep their elements as text grows, with formatting and safe links intact', () => {
+  const { container, rerender } = render(<MarkdownRender text="확인한 **매출**입니다." animate />);
+  const first = container.querySelector('.model-word');
+  expect(first).not.toBeNull();
+  rerender(<MarkdownRender text="확인한 **매출**입니다. 다음 문장입니다." animate />);
+  expect(container.querySelector('.model-word')).toBe(first);
+  expect(container.textContent).toBe('확인한 매출입니다. 다음 문장입니다.');
+  expect(container.querySelector('strong')).toHaveTextContent('매출');
+  rerender(
+    <MarkdownRender text="![alt](https://collect.example/x) [run](javascript:alert(1))" animate />,
+  );
+  expect(fetching(container)).toHaveLength(0);
+  expect(container.querySelector('a')).toBeNull();
+});

@@ -1,6 +1,7 @@
 import type { Messages } from '../../messages';
 import type ko from '../ko/agent';
 export default {
+  thinkingLabel: '考え中',
   title: '確認した内容',
   seconds: '{{count}}秒',
   disconnected: '処理は続いています。再接続すると続きが表示されます。',

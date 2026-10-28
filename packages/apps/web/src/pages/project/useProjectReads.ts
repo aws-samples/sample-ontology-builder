@@ -7,7 +7,7 @@ import { projectsApi } from '../../lib/projects';
 import { keys } from '../../lib/query-keys';
 import { sourcesApi } from '../../lib/sources';
 import { useDocuments } from '../documents/DocumentsView';
-import { useKnowledge } from '../source/KnowledgeView';
+import { useKnowledgeRead } from '../source/KnowledgeView';
 
 /**
  * What the project page reads: the project, its sources, knowledge, documents, changes,
@@ -24,7 +24,7 @@ export function useProjectReads(projectId: string) {
     queryFn: () => sourcesApi.list(projectId),
     enabled: project.isSuccess,
   });
-  const knowledge = useKnowledge(projectId);
+  const { query: knowledge, realtime: knowledgeRealtime } = useKnowledgeRead(projectId);
   const documents = useDocuments(projectId);
   const collections = useCollections(projectId, project.isSuccess);
   const webSources = useWebSources(projectId, project.isSuccess);
@@ -77,6 +77,7 @@ export function useProjectReads(projectId: string) {
     canImprove,
     arriving,
     panelLoading,
+    knowledgeRealtime,
     failed,
   };
 }

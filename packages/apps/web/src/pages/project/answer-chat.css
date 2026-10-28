@@ -62,7 +62,7 @@
   text-align: left;
 }
 
-.qa-answer[data-arrived] .answer-chat-text {
+.qa-answer[data-arrived]:not([data-streamed]):not([data-agent-prose]) .answer-chat-text {
   animation: reply-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
@@ -102,8 +102,6 @@
 @keyframes reveal-word-in {
   from {
     opacity: 0;
-    filter: blur(6px);
-    transform: translateY(0.35em);
   }
 }
 
@@ -145,7 +143,6 @@
 @keyframes reply-in {
   from {
     opacity: 0;
-    transform: translateY(6px);
   }
 }
 
@@ -162,7 +159,7 @@
       .answer-discuss
     ),
   .qa-answer[data-arrived] :is(.clarify-question, .answer-problem) > svg,
-  .qa-answer[data-arrived] .answer-chat-text,
+  .qa-answer[data-arrived]:not([data-streamed]):not([data-agent-prose]) .answer-chat-text,
   .qa-card[data-arrived] > * {
     animation: none;
   }

@@ -1,6 +1,7 @@
 import type { Messages } from '../../messages';
 import type ko from '../ko/agent';
 export default {
+  thinkingLabel: 'Thinking',
   title: 'What was checked',
   seconds: '{{count}}s',
   disconnected: 'The work continues. Reconnect to follow the answer.',

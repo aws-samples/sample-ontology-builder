@@ -70,8 +70,7 @@ const EMPTY: LiveTurn = { receivedAt: 0, ready: [] };
 /**
  * The turn after one event. A narration line is added (accumulated, never replaced by the
  * next). A step replaces the one before it (an older sequence, as a
- * reconnect may replay, is ignored); a part is kept once, by `part_id`. Parts of one call
- * sit together in `index` order, calls in the order their first part came.
+ * reconnect may replay, is ignored); a part is kept once, by `part_id`, in arrival order.
  */
 export function advanceLive(held: LiveTurn | undefined, event: LiveEvent, now: number): LiveTurn {
   const live = held ?? EMPTY;
@@ -87,12 +86,8 @@ export function advanceLive(held: LiveTurn | undefined, event: LiveEvent, now: n
     return { ...live, narration };
   }
   if (live.ready.some((part) => part.part_id === event.part_id)) return live;
-  const calls = [...new Set(live.ready.map((part) => part.call_id))];
-  if (!calls.includes(event.call_id)) calls.push(event.call_id);
-  const ready = [...live.ready, event].sort(
-    (a, b) => calls.indexOf(a.call_id) - calls.indexOf(b.call_id) || a.index - b.index,
-  );
-  return { ...live, ready };
+  // Keep arrival order: a later part must not push a visible result down the page.
+  return { ...live, ready: [...live.ready, event] };
 }
 
 /** How long a step took, or has taken so far (counted on from when it was received). */

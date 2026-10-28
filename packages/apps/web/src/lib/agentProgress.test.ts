@@ -89,14 +89,14 @@ test('a finished turn stays finished', () => {
   expect(live.progress?.finished).toBe(true);
 });
 
-test('parts are kept once and sit in call, then index, order', () => {
+test('parts are kept once in arrival order without moving earlier results', () => {
   const live = fold([
     readyEvent('a2', 1, 2),
     readyEvent('b1', 0, 1, 'call-b'),
     readyEvent('a1', 0, 2),
     readyEvent('a2', 1, 2),
   ]);
-  expect(live.ready.map((part) => part.part_id)).toEqual(['a1', 'a2', 'b1']);
+  expect(live.ready.map((part) => part.part_id)).toEqual(['a2', 'b1', 'a1']);
 });
 
 test('a reconnect replaying the current step and every settled part changes nothing shown', () => {

@@ -1,61 +1,73 @@
-/* Work under way, a turn's or a question's: one row of chips, the current one at the
-   right end. The row keeps one height; it folds earlier chips rather than wrapping or
-   scrolling. The folded steps, and a finished turn's, are a list on the app's glass. */
+/* A single horizontal trace, retaining the quiet line and light of the timeline. */
 .progress-chips-box {
   position: relative;
+  width: 100%;
   min-width: 0;
 }
 
 .progress-chips {
   display: flex;
   align-items: center;
-  height: 28px;
+  height: 40px;
   margin: 0;
   padding: 0;
   overflow: hidden;
+  white-space: nowrap;
   list-style: none;
   color: var(--muted);
   font-size: var(--text-2xs);
-  white-space: nowrap;
 }
 
 .progress-chip-step {
+  position: relative;
   display: flex;
   flex: none;
   align-items: center;
   min-width: 0;
 }
 
+.progress-chip-step + .progress-chip-step::before {
+  flex: none;
+  width: 18px;
+  height: 1px;
+  margin-inline: 9px;
+  background: linear-gradient(90deg, rgb(var(--teal-rgb) / 25%), rgb(var(--teal-rgb) / 10%));
+  content: '';
+}
+
 .progress-chip-step[data-current] {
   flex: 0 1 auto;
-  animation: progress-chip-in var(--dur-base) var(--ease-out) both;
+  animation: progress-chip-in 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.progress-chip-step + .progress-chip-step::before {
-  content: '›';
-  padding-inline: 6px;
-  color: rgb(var(--glass-edge-rgb) / 40%);
-}
-
-/* The app's pill: the model picker's and the starter questions' shape and edge. */
 .progress-chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 8px;
   min-width: 0;
-  height: 24px;
-  padding: 0 9px;
-  border: 1px solid rgb(var(--shine-rgb) / 12%);
-  border-radius: var(--radius-pill);
-  background: rgb(var(--shine-rgb) / 5%);
+  height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: inherit;
   font: inherit;
 }
 
-.progress-chip > svg,
+.progress-chip > svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: rgb(var(--teal-rgb) / 75%);
+}
+
 .progress-step-list li > svg {
   flex: none;
   color: var(--brand);
+}
+
+.progress-chip[data-state='done'] {
+  color: color-mix(in srgb, var(--muted) 78%, transparent);
 }
 
 .progress-chip[data-state='passed'] > svg,
@@ -65,69 +77,122 @@
 }
 
 .progress-chip[data-state='now'] {
-  border-color: rgb(var(--teal-rgb) / 45%);
+  padding-block: 6px;
+  overflow: hidden;
   color: var(--ink);
 }
 
+/* A soft passing highlight, with no implied percentage or completion estimate. */
+.progress-chip[data-state='now']::before,
+.progress-chip[data-state='now']::after {
+  position: absolute;
+  bottom: 2px;
+  left: 28px;
+  height: 1px;
+  content: '';
+  pointer-events: none;
+}
+
+.progress-chip[data-state='now']::before {
+  right: 0;
+  background: linear-gradient(90deg, rgb(var(--teal-rgb) / 22%), transparent);
+}
+
+.progress-chip[data-state='now']::after {
+  width: 28%;
+  background: linear-gradient(90deg, transparent, rgb(var(--pearl-rgb) / 55%), transparent);
+  animation: progress-chip-signal 3.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
 button.progress-chip-fold {
+  justify-content: center;
+  height: 28px;
   cursor: pointer;
-  letter-spacing: 1px;
-  transition:
-    color var(--dur-quick) ease,
-    border-color var(--dur-quick) ease;
+  text-align: start;
+  transition: color 180ms;
+}
+
+.progress-fold-mark {
+  width: 20px;
+  text-align: center;
+  font-size: 16px;
+  line-height: 1;
 }
 
 button.progress-chip-fold:hover,
 button.progress-chip-fold[aria-expanded='true'] {
-  border-color: rgb(var(--teal-rgb) / 45%);
   color: var(--ink);
 }
 
 button.progress-chip-fold:focus-visible {
-  outline: 2px solid var(--brand);
+  border-radius: 6px;
+  outline: 1px solid var(--brand);
   outline-offset: 2px;
 }
 
 .progress-chip-name {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  line-height: 1.6;
+  text-overflow: ellipsis;
 }
 
 .progress-chip[data-state='now'] .progress-chip-name {
-  background: linear-gradient(
-      90deg,
-      var(--ink) 0%,
-      var(--ink) 40%,
-      rgb(var(--teal-rgb) / 90%) 50%,
-      var(--ink) 60%,
-      var(--ink) 100%
-    )
-    0 0 / 250% 100%;
-  background-clip: text;
-  color: transparent;
-  animation: progress-chip-shimmer 1.8s linear infinite;
+  font-size: var(--text-xs);
+  font-weight: 550;
 }
 
 .progress-chip-target {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
+  color: var(--muted);
+  line-height: 1.6;
   text-overflow: ellipsis;
 }
 
 .progress-chip-seconds,
 .progress-step-seconds {
-  flex: none;
   color: var(--muted);
   font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
 }
 
-.progress-chip-dot {
+.progress-chip-seconds {
   flex: none;
-  width: 7px;
-  height: 7px;
+  min-width: 4.8ch;
+  margin-inline-start: 4px;
+  color: color-mix(in srgb, var(--brand) 80%, var(--muted));
+  text-align: end;
+}
+
+.progress-chip-dot {
+  position: relative;
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.progress-chip-dot::before {
+  position: absolute;
+  inset: 1px;
+  border: 1px solid rgb(var(--teal-rgb) / 18%);
+  border-top-color: var(--brand);
+  border-right-color: rgb(var(--teal-rgb) / 55%);
   border-radius: 50%;
+  content: '';
+  animation: progress-chip-orbit 2.8s linear infinite;
+}
+
+.progress-chip-dot::after {
+  position: absolute;
+  inset: 8px;
+  border-radius: 1px;
   background: var(--brand);
-  animation: progress-chip-pulse 1.3s ease-in-out infinite;
+  box-shadow: 0 0 9px rgb(var(--teal-rgb) / 60%);
+  rotate: 45deg;
+  content: '';
 }
 
 /* Steps one per row on glass, spaced and set as the app's menus are (the model list). */
@@ -175,7 +240,7 @@ button.progress-chip-fold:focus-visible {
 .glass.progress-step-popover {
   position: absolute;
   z-index: 40;
-  top: 32px;
+  top: calc(100% + 6px);
   left: 0;
   min-width: 200px;
   animation: progress-popover-in var(--dur-quick) var(--ease-out) both;
@@ -184,37 +249,46 @@ button.progress-chip-fold:focus-visible {
 @keyframes progress-chip-in {
   from {
     opacity: 0;
-    transform: translateX(12px);
+    translate: -6px 0;
   }
 }
 
 @keyframes progress-popover-in {
   from {
     opacity: 0;
-    transform: translateY(-4px);
+    translate: 0 -4px;
   }
 }
 
-@keyframes progress-chip-shimmer {
-  from {
-    background-position: 100% 0;
+@keyframes progress-chip-signal {
+  0% {
+    opacity: 0;
+    translate: -100% 0;
   }
+  25%,
+  65% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    translate: 320% 0;
+  }
+}
+
+@keyframes progress-chip-orbit {
   to {
-    background-position: -150% 0;
-  }
-}
-
-@keyframes progress-chip-pulse {
-  50% {
-    opacity: 0.35;
+    rotate: 360deg;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .progress-chip-step[data-current],
-  .progress-chip-dot,
-  .glass.progress-step-popover,
-  .progress-chip[data-state='now'] .progress-chip-name {
+  .progress-chip-dot::before,
+  .progress-chip[data-state='now']::after,
+  .glass.progress-step-popover {
     animation: none;
+  }
+  .progress-chip[data-state='now']::after {
+    display: none;
   }
 }

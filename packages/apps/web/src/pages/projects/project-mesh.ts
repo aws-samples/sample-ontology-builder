@@ -1,12 +1,12 @@
 import type { Lane } from '../../lib/knowledge-map';
 
 /**
- * A project's own small knowledge graph, the same every time for the same project: a
- * concept at its hub, tables around it in their lanes' hues, joined as the graph joins them.
+ * A decorative constellation seeded by project identity, not a count of its knowledge.
+ * Projected depth gives each cover a stable, distinct arrangement.
  */
 export type ProjectMesh = {
-  /** `lane` null: the hub, a concept; else a table `w` wide. */
-  nodes: { x: number; y: number; w: number; lane: Lane | null; order: number }[];
+  /** `lane` supplies a color; the central light has no lane. */
+  nodes: { x: number; y: number; r: number; depth: number; lane: Lane | null; order: number }[];
   /** Ordered from the hub outward, so the graph draws in as knowledge joins up. */
   links: { x1: number; y1: number; x2: number; y2: number; d: string; order: number }[];
 };
@@ -14,7 +14,7 @@ export type ProjectMesh = {
 const LANES: Lane[] = ['event', 'snapshot', 'reference'];
 
 export const MESH_WIDTH = 320;
-export const MESH_HEIGHT = 96;
+export const MESH_HEIGHT = 112;
 
 // FNV-1a, then mulberry32: a few stable numbers from a project's id.
 function seeded(id: string) {
@@ -31,20 +31,28 @@ function seeded(id: string) {
 }
 
 /**
- * Nodes scattered one to a cell of a 6×2 grid (so they never bunch), each joined to its
- * two nearest. Which node is the hub, and where each sits in its cell, is the project's.
+ * A tilted volume of lights, connected to their nearest neighbours. A central hub
+ * anchors the constellation; the existing shortest bridges keep it connected.
  */
 export function projectMesh(id: string): ProjectMesh {
   const next = seeded(id);
-  const cols = 6;
-  const rows = 2;
-  const cw = MESH_WIDTH / cols;
-  const ch = MESH_HEIGHT / rows;
-  const points = Array.from({ length: cols * rows }, (_, i) => ({
-    x: (i % cols) * cw + cw * (0.2 + next() * 0.6),
-    y: Math.floor(i / cols) * ch + ch * (0.22 + next() * 0.56),
-  }));
-  const hub = Math.floor(next() * points.length);
+  const phase = next() * Math.PI * 2;
+  const points = [
+    { x: 172 + next() * 12, y: 46 + next() * 8, depth: 1 },
+    ...Array.from({ length: 18 }, (_, i) => {
+      const latitude = 1 - (2 * (i + 0.5)) / 18;
+      const ring = Math.sqrt(1 - latitude * latitude);
+      const angle = i * 2.399963 + phase;
+      const x = Math.cos(angle) * ring;
+      const z = Math.sin(angle) * ring;
+      return {
+        x: 172 + x * 112 + z * 22,
+        y: 52 + latitude * 35 + z * 13,
+        depth: (z + 1) / 2,
+      };
+    }),
+  ];
+  const hub = 0;
   const far = points.map((p) => Math.hypot(p.x - points[hub].x, p.y - points[hub].y));
   const pairs = new Map<string, [number, number]>();
   points.forEach((p, i) => {
@@ -92,7 +100,7 @@ export function projectMesh(id: string): ProjectMesh {
   const rank = [...far.keys()].sort((i, j) => far[i] - far[j]);
   const nodes = points.map((p, i) => ({
     ...p,
-    w: 12 + Math.round(next() * 10),
+    r: 1.5 + p.depth * 1.2,
     lane: i === hub ? null : LANES[Math.floor(next() * LANES.length)],
     order: rank.indexOf(i),
   }));

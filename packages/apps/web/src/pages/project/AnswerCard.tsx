@@ -6,6 +6,7 @@ import {
   ChevronDown,
   CircleStop,
   ListTree,
+  Info,
   Loader2,
   LockKeyhole,
   MessageSquareReply,
@@ -21,6 +22,10 @@ import { Trans, useTranslation } from 'react-i18next';
 import { Dialog } from '../../components/Dialog';
 import { pickText, textForms } from '../../lib/display-text';
 import { ModelMarkdown } from '../../components/ModelMarkdown';
+import { AgentResponse } from './AgentResponse';
+import { locale } from '../../i18n';
+import type { AgentTurn } from '../../lib/agentChat';
+import type { LiveTurn } from '../../lib/agentProgress';
 import { SqlView } from '../../components/SqlView';
 import { formatBytes } from '../../lib/analyses';
 import { answerTrend } from '../../lib/answer-trend';
@@ -65,6 +70,8 @@ const SMALL_TABLE_ROWS = 12;
 function Figures({ answer, formats }: { answer: Answer; formats: ColumnFormat[] }) {
   const { t } = useTranslation('project');
   const values = answer.rows[0].map((value, i) => figure(value, formats[i]));
+  const short = answer.rows[0].map((value, i) => cellText(value, formats[i]));
+  const full = answer.rows[0].map((value, i) => cellText(value, formats[i], true));
   const alike = formats.every((f) => f.reading === formats[0].reading);
   const most = Math.max(0, ...values.map((v) => v ?? 0));
   const scaled = alike && most > 0 && values.every((v) => v !== null && v >= 0);
@@ -81,8 +88,8 @@ function Figures({ answer, formats }: { answer: Answer; formats: ColumnFormat[] 
         {answer.columns.map((column, i) => (
           <div key={column} className="answer-figure" style={{ ['--i' as string]: i }}>
             <span className="answer-figure-label">{column}</span>
-            <strong>{cellText(answer.rows[0][i], formats[i])}</strong>
-            {values[i] !== null && <small>{cellText(answer.rows[0][i], formats[i], true)}</small>}
+            <strong>{short[i]}</strong>
+            {values[i] !== null && full[i] !== short[i] && <small>{full[i]}</small>}
             {scaled && (
               <span className="answer-figure-scale" aria-hidden="true">
                 <span style={{ width: `${((values[i] ?? 0) / most) * 100}%` }} />
@@ -128,14 +135,16 @@ function Result({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSnap
     return null;
   if (!answer.rows.length) return <p className="answer-empty">{t('answer.empty')}</p>;
 
-  // One value: say it plainly, and every digit of a figure beneath it.
+  // Add the exact value only when the large figure abbreviates or rounds it.
   if (answer.rows.length === 1 && answer.columns.length === 1) {
     const [value] = answer.rows[0];
+    const short = cellText(value, formats[0]);
+    const full = cellText(value, formats[0], true);
     return (
       <div className="answer-figure">
         <span className="answer-figure-label">{answer.columns[0]}</span>
-        <strong>{cellText(value, formats[0])}</strong>
-        {figure(value, formats[0]) !== null && <small>{cellText(value, formats[0], true)}</small>}
+        <strong>{short}</strong>
+        {figure(value, formats[0]) !== null && full !== short && <small>{full}</small>}
       </div>
     );
   }
@@ -685,9 +694,11 @@ function AnswerCardContent({
   onAsk,
   snapshot,
   progress,
+  agent,
   markdown = false,
   embedded = false,
   draft = '',
+  finishing = false,
 }: {
   question: Question;
   canReply?: boolean;
@@ -711,14 +722,21 @@ function AnswerCardContent({
   /** The knowledge: what a ratio's parts count (metrics, concepts), for how it reads. */
   snapshot?: KnowledgeSnapshot;
   progress?: ReactNode;
+  /** One model response surface shared by its streamed drafts and final answer. */
+  agent?: { turn: AgentTurn; live?: LiveTurn; mode?: 'all' | 'preface' | 'answer' };
   /** Its words in words alone are a model's markdown (an agent turn's), drawn as such. */
   markdown?: boolean;
   /** Internal calculations have results, not another bubble from the person. */
   embedded?: boolean;
   /** Public response text currently arriving from the model. */
   draft?: string;
+  /** Keep already-public text during the handoff from the completed turn to its answer. */
+  finishing?: boolean;
 }) {
   const { t } = useTranslation('project');
+  const [lastDraft, setLastDraft] = useState(draft);
+  if (draft && draft !== lastDraft) setLastDraft(draft);
+  const shownDraft = draft || (finishing ? lastDraft : '');
   const assumed = question.answer?.spec?.assumed_terms ?? [];
   const answer = question.answer;
   // Each note said in the reader's language.
@@ -734,6 +752,10 @@ function AnswerCardContent({
   // The plan's own mistake (core/query/answer.py _PLAN_CRASHED) is said as what it is, in
   // the reader's language: an internal error, kept with the question.
   const crashed = PLAN_MISTAKES.has(answer?.refusal?.code ?? '');
+  const unavailableData =
+    question.status === 'not_answerable' &&
+    !answer?.refusal &&
+    answer?.notes.some((note) => ['period.no_data', 'period.no_data_before'].includes(note.code));
   const problem = crashed
     ? t('answer.internalError')
     : question.status === 'not_answerable'
@@ -785,15 +807,32 @@ function AnswerCardContent({
         className={card ? 'qa-answer qa-card' : 'qa-answer'}
         data-status={question.status}
         data-arrived={arrived || undefined}
+        data-agent-prose={Boolean(agent) || undefined}
+        data-streamed={
+          (agent?.mode !== 'preface' && Boolean(lastDraft && words.startsWith(lastDraft))) ||
+          undefined
+        }
         style={
           arrived && !card && !markdown
             ? ({ '--revealed-after': `${revealedAfterMs(words)}ms` } as CSSProperties)
             : undefined
         }
       >
+        {agent &&
+          !question.withheld &&
+          (question.status === 'running' || question.status === 'chat') && (
+            <AgentResponse
+              key={`${question.id}:${locale()}`}
+              question={question}
+              turn={agent.turn}
+              live={agent.live}
+              mode={agent.mode}
+            />
+          )}
+        {!question.withheld && progress}
         {question.status === 'running' ? (
           <>
-            {progress ?? (
+            {!progress && !agent && (
               <QuestionProgress
                 since={question.asked_at}
                 label={repeated ? t('answer.relearning') : undefined}
@@ -802,9 +841,9 @@ function AnswerCardContent({
                 tried={question.tried}
               />
             )}
-            {draft && !question.withheld && (
+            {!agent && shownDraft && !question.withheld && !question.cancel_requested && (
               <div className="answer-chat-text agent-response" aria-busy="true">
-                <ModelMarkdown text={draft} />
+                <ModelMarkdown text={shownDraft} animate />
               </div>
             )}
           </>
@@ -930,12 +969,15 @@ function AnswerCardContent({
               </button>
             )}
           </div>
-        ) : question.status === 'chat' ? (
+        ) : question.status === 'chat' && (!agent || (suggestions.length > 0 && onAsk)) ? (
           // Not a question about the data: a reply, and what it could ask instead.
           <div className="answer-chat">
-            {markdown ? (
+            {agent ? null : markdown ? (
               <div className="answer-chat-text">
-                <ModelMarkdown text={words} />
+                <ModelMarkdown
+                  text={words}
+                  animate={arrived && !(lastDraft && words.startsWith(lastDraft))}
+                />
               </div>
             ) : (
               <p>
@@ -952,10 +994,14 @@ function AnswerCardContent({
               </div>
             )}
           </div>
-        ) : (
+        ) : question.status === 'chat' ? null : (
           <>
-            <p className="answer-problem">
-              <AlertTriangle size={15} aria-hidden="true" />
+            <p className={unavailableData ? 'answer-availability' : 'answer-problem'}>
+              {unavailableData ? (
+                <Info size={16} aria-hidden="true" />
+              ) : (
+                <AlertTriangle size={15} aria-hidden="true" />
+              )}
               <span>
                 <RevealWords text={problem} live={arrived} />
               </span>
@@ -1000,7 +1046,7 @@ function ContentReady({ ready, onReady }: { ready: boolean; onReady?: (ready: bo
 
 export function AnswerCard({ onContentReady, ...props }: PresentedAnswerProps) {
   const projectId = useContext(AnswerWordingProject);
-  return projectId ? (
+  return projectId && props.agent?.mode !== 'preface' ? (
     <TranslatedAnswerCard {...props} projectId={projectId} onContentReady={onContentReady} />
   ) : (
     <>

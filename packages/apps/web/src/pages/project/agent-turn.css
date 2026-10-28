@@ -16,7 +16,8 @@
 
 .agent-turn {
   min-width: 0;
-  padding-block: 8px;
+  min-height: 32px;
+  padding-block: 0;
 }
 
 .agent-turn-history {
@@ -92,21 +93,13 @@
   overflow-wrap: anywhere;
 }
 
-.agent-response[aria-busy='true'] > :last-child::after {
-  content: '';
-  display: inline-block;
-  width: 5px;
-  height: 1em;
-  margin-inline-start: 5px;
-  border-radius: 2px;
-  background: var(--brand);
-  opacity: 0.6;
-  vertical-align: -0.1em;
+.agent-prose {
+  min-width: 0;
+  min-height: 1.7em;
+  margin: 0;
 }
 
-.agent-results-more {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.6;
+/* The final explanation follows the result cards; an empty tail occupies no space. */
+.agent-answer-tail:not(:has(.agent-prose, .answer-wording-status)) {
+  display: none;
 }

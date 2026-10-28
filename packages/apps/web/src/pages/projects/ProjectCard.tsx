@@ -1,6 +1,6 @@
 import { ArrowRight, Clock, Pencil, Trash2 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useMemo, useState, type PointerEvent } from 'react';
+import { useId, useMemo, useState, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { locale } from '../../i18n';
@@ -26,41 +26,78 @@ function trackGlow(event: PointerEvent<HTMLElement>) {
   card.style.setProperty('--lean-y', (y / rect.height - 0.5).toFixed(3));
 }
 
-/** The project's own mesh, drawn in from its hub the first time it is shown in this tab. */
+/** An identity-seeded constellation: fine connections, soft depth and a luminous hub. */
 function ProjectCover({ id }: { id: string }) {
   const mesh = useMemo(() => projectMesh(id), [id]);
   const drawn = useGrownOnce(`project-cover:${id}`);
+  const paintId = useId();
+  const linksId = `${paintId}-links`;
+  const glowId = `${paintId}-glow`;
   return (
     <div className="project-card-cover" data-drawn={drawn || undefined} aria-hidden="true">
       <svg viewBox={`0 0 ${MESH_WIDTH} ${MESH_HEIGHT}`} preserveAspectRatio="xMidYMid meet">
-        <g className="project-card-links">
-          {mesh.links.map((l) => (
-            <path key={l.order} d={l.d} pathLength={1} style={{ ['--i' as string]: l.order }} />
+        <defs>
+          <linearGradient id={linksId} x1="0" y1="1" x2="1" y2="0">
+            <stop offset="0" stopColor="#7ea6b5" stopOpacity="0.1" />
+            <stop offset="0.5" stopColor="#92d8dd" stopOpacity="0.7" />
+            <stop offset="1" stopColor="#a4b6ce" stopOpacity="0.25" />
+          </linearGradient>
+          <radialGradient id={glowId}>
+            <stop stopColor="#bbf2ef" stopOpacity="0.5" />
+            <stop offset="0.3" stopColor="#7bcdd3" stopOpacity="0.15" />
+            <stop offset="1" stopColor="#7bcdd3" stopOpacity="0" />
+          </radialGradient>
+        </defs>
+        <g className="project-card-orbits">
+          <ellipse cx="174" cy="52" rx="125" ry="33" transform="rotate(-14 174 52)" />
+          <ellipse cx="174" cy="52" rx="94" ry="43" transform="rotate(16 174 52)" />
+        </g>
+        <g className="project-card-links" stroke={`url(#${linksId})`}>
+          {mesh.links.map((link) => (
+            <path
+              key={link.order}
+              d={link.d}
+              pathLength={1}
+              style={{ ['--i' as string]: link.order }}
+            />
           ))}
         </g>
-        {mesh.nodes.map((n) =>
-          n.lane === null ? (
-            <circle
-              key={n.order}
-              className="hub"
-              cx={n.x}
-              cy={n.y}
-              r={5}
-              style={{ ['--i' as string]: n.order }}
-            />
-          ) : (
-            <rect
-              key={n.order}
-              data-lane={n.lane}
-              x={n.x - n.w / 2}
-              y={n.y - 3.5}
-              width={n.w}
-              height={7}
-              rx={2.5}
-              style={{ ['--i' as string]: n.order }}
-            />
-          ),
-        )}
+        {mesh.nodes.map((node) => (
+          <g
+            key={node.order}
+            className={
+              node.lane === null ? 'project-cover-node project-cover-hub' : 'project-cover-node'
+            }
+            data-lane={node.lane ?? undefined}
+            style={{
+              ['--i' as string]: node.order,
+              ['--node-opacity' as string]: 0.45 + node.depth * 0.55,
+            }}
+          >
+            {node.lane === null ? (
+              <>
+                <circle cx={node.x} cy={node.y} r="25" fill={`url(#${glowId})`} />
+                <circle className="project-hub-orbit" cx={node.x} cy={node.y} r="12" />
+                <circle className="project-node-ring" cx={node.x} cy={node.y} r="6" />
+                <circle className="project-node-core" cx={node.x} cy={node.y} r="2.8" />
+              </>
+            ) : (
+              <>
+                <circle
+                  className="project-node-halo"
+                  fill={`url(#${glowId})`}
+                  cx={node.x}
+                  cy={node.y}
+                  r={node.r * 3.5}
+                />
+                {node.depth > 0.65 && (
+                  <circle className="project-node-ring" cx={node.x} cy={node.y} r={node.r + 2.2} />
+                )}
+                <circle className="project-node-core" cx={node.x} cy={node.y} r={node.r} />
+              </>
+            )}
+          </g>
+        ))}
       </svg>
     </div>
   );
@@ -127,13 +164,9 @@ export function ProjectCard({
             {mark}
           </div>
           <h3>{project.name}</h3>
-          <p
-            className={
-              project.description ? 'project-card-description' : 'project-card-description empty'
-            }
-          >
-            {project.description || t('card.noDescription')}
-          </p>
+          {project.description?.trim() && (
+            <p className="project-card-description">{project.description}</p>
+          )}
           <footer>
             <span className="project-card-date">
               <Clock size={13} aria-hidden="true" />

@@ -71,10 +71,6 @@ export function ProjectsPage() {
           <h1>{t('heading')}</h1>
           <p>{t('lede')}</p>
         </div>
-        <Button className="projects-create" onClick={() => setCreating(true)}>
-          <Plus size={17} aria-hidden="true" />
-          {t('new')}
-        </Button>
       </div>
 
       <div className="projects-toolbar">
@@ -115,6 +111,10 @@ export function ProjectsPage() {
             </select>
           </label>
         </div>
+        <Button className="projects-create" onClick={() => setCreating(true)}>
+          <Plus size={17} aria-hidden="true" />
+          {t('new')}
+        </Button>
       </div>
 
       {projects.isError ? (

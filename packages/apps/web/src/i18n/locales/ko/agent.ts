@@ -1,4 +1,5 @@
 export default {
+  thinkingLabel: '생각 중',
   title: '확인한 과정',
   seconds: '{{count}}초',
   disconnected: '실행은 계속됩니다. 연결을 복구하면 이어서 볼 수 있습니다.',

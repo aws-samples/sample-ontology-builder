@@ -3,10 +3,10 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNow } from '../../components/useNow';
 import type { AgentConnection, AgentTurn } from '../../lib/agentChat';
-import { turnActive } from '../../lib/agentChat';
 import type { LiveTurn } from '../../lib/agentProgress';
 import { toldSteps } from './AgentLiveProgress';
-import { ProgressChips, StepList, type ChipStep } from './ProgressChips';
+import { StepList, type ChipStep } from './ProgressChips';
+import { ThinkingIndicator } from '../../components/ThinkingIndicator';
 import './agent-turn.css';
 
 const toolNames = new Set([
@@ -77,27 +77,25 @@ function stations(turn: AgentTurn): Station[] {
   return found;
 }
 
-/**
- * A turn's work. While it runs: one row of chips, from what its stream tells or, before
- * the stream has told a step (or when the turn is read from the API instead), from the
- * work the host observed; never a second, vertical display. Once it ends: "확인한 과정",
- * folded, the same steps as a list.
- */
+/** A static thinking indicator while running; the checked process unfolds on request after completion. */
 export function AgentTurnPanel({
   turn,
   onResume,
   connection,
   live,
+  forceActive = false,
 }: {
   turn: AgentTurn;
   onResume: () => void;
   connection?: AgentConnection;
   /** What the turn's stream says it is doing: its steps, with their names and times. */
   live?: LiveTurn;
+  forceActive?: boolean;
 }) {
   const { t } = useTranslation('agent');
   const [expanded, setExpanded] = useState(false);
-  const active = turnActive(turn) && !turn.cancel_requested;
+  const active =
+    (forceActive || ['queued', 'running'].includes(turn.status)) && !turn.cancel_requested;
   const now = useNow(active);
   if (turn.withheld) return null;
   const seconds = Math.max(
@@ -123,7 +121,7 @@ export function AgentTurnPanel({
     return found.map((step, index) => {
       const last = index === found.length - 1;
       const current = active && last;
-      const interrupted = !active && last && turn.status !== 'completed';
+      const interrupted = !active && last && ['failed', 'cancelled'].includes(turn.status);
       return {
         key: step.sequence,
         name: title(step),
@@ -135,31 +133,43 @@ export function AgentTurnPanel({
     });
   };
   const told = live?.progress;
-  const steps = told ? toldSteps(t, told, live.receivedAt, now) : observed();
+  const steps = (told ? toldSteps(t, told, live.receivedAt, now) : observed()).map((step) =>
+    !active && step.state === 'now'
+      ? {
+          ...step,
+          state:
+            turn.status === 'completed' || turn.status === 'waiting'
+              ? ('done' as const)
+              : ('failed' as const),
+        }
+      : step,
+  );
   return (
-    <div className="agent-turn" data-active={active || undefined}>
+    <div
+      className="agent-turn"
+      data-active={active || undefined}
+      data-history={!active || undefined}
+    >
       {active ? (
-        <ProgressChips steps={steps} label={t('title')} />
+        <ThinkingIndicator />
       ) : (
-        turn.calls.length > 0 && (
-          <details
-            className="agent-turn-history"
-            open={expanded || undefined}
-            onToggle={(event) => setExpanded(event.currentTarget.open)}
-          >
-            <summary>
-              {turn.status === 'failed' || turn.status === 'cancelled' ? (
-                <X size={14} aria-hidden="true" />
-              ) : (
-                <Check size={14} aria-hidden="true" />
-              )}
-              <span>{t('title')}</span>
-              <small>{t('seconds', { count: seconds })}</small>
-              <ChevronDown size={14} className="agent-turn-chevron" aria-hidden="true" />
-            </summary>
-            <StepList steps={steps} label={t('title')} />
-          </details>
-        )
+        <details
+          className="agent-turn-history"
+          open={expanded || undefined}
+          onToggle={(event) => setExpanded(event.currentTarget.open)}
+        >
+          <summary>
+            {turn.status === 'failed' || turn.status === 'cancelled' ? (
+              <X size={14} aria-hidden="true" />
+            ) : (
+              <Check size={14} aria-hidden="true" />
+            )}
+            <span>{t('title')}</span>
+            <small>{t('seconds', { count: seconds })}</small>
+            <ChevronDown size={14} className="agent-turn-chevron" aria-hidden="true" />
+          </summary>
+          <StepList steps={steps} label={t('title')} />
+        </details>
       )}
       {reconnect && (
         <div className="agent-connection" role="status">

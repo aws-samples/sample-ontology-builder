@@ -20,19 +20,10 @@
   justify-content: space-between;
   height: var(--header-height);
   padding: 0 28px;
-  border-bottom: 1px solid rgb(var(--shine-rgb) / 6%);
-  background:
-    radial-gradient(ellipse 42% 180% at 12% 0%, rgb(var(--teal-rgb) / 10%), transparent 80%),
-    radial-gradient(ellipse 42% 180% at 88% 0%, rgb(var(--blue-rgb) / 11%), transparent 80%),
-    linear-gradient(
-      110deg,
-      rgb(var(--pearl-rgb) / 5%),
-      rgb(var(--shine-rgb) / 2%) 55%,
-      rgb(var(--pearl-rgb) / 6%)
-    ),
-    rgb(var(--surface-rgb) / 18%);
-  box-shadow: inset 0 1px 0 rgb(var(--shine-rgb) / 4%);
-  backdrop-filter: blur(28px) saturate(135%);
+  border-bottom: 1px solid rgb(var(--shine-rgb) / 4%);
+  background: rgb(var(--surface-rgb) / 32%);
+  box-shadow: none;
+  backdrop-filter: blur(12px);
 }
 
 .global-header-left,
@@ -40,6 +31,63 @@
   display: flex;
   align-items: center;
   gap: 16px;
+}
+
+/* Portal order and readiness are explicit: slow review settings cannot move an
+   already visible conversation control. Language and account stay anchored. */
+.header-slot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 480ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.header-slot:has([data-header-control='conversation'][data-ready]):has(
+    [data-header-control='review'][data-ready]
+  ) {
+  opacity: 1;
+  visibility: visible;
+}
+
+.header-control {
+  display: flex;
+  align-items: center;
+}
+
+.header-control:empty {
+  display: none;
+}
+
+.header-control[data-header-control='conversation'] {
+  order: 0;
+}
+
+.header-control[data-header-control='review'] {
+  order: 1;
+}
+
+.global-header-right > .language-menu,
+.global-header-right > .account-menu {
+  animation: header-controls-in 480ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@keyframes header-controls-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .header-slot {
+    transition: none;
+  }
+  .global-header-right > .language-menu,
+  .global-header-right > .account-menu {
+    animation: none;
+  }
 }
 
 .brand {
@@ -80,6 +128,12 @@
   font-size: 14px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Reserve a quiet title slot while the first authorized name is being read. */
+.header-project strong:empty {
+  min-width: 12ch;
+  min-height: 1em;
 }
 
 .avatar {
@@ -248,10 +302,4 @@
   width: 100%;
   height: 100%;
   pointer-events: none;
-}
-
-/* Keep the sticky project header stable above the animated panels while scrolling. */
-.app-shell:has(.project-canvas) .global-header {
-  background-color: var(--bg);
-  backdrop-filter: none;
 }

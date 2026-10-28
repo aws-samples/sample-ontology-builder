@@ -49,6 +49,8 @@ export const AnswerSlot = memo(function AnswerSlot({
   live,
   embedded = false,
   onContentReady,
+  responseMode = 'all',
+  showHistory = true,
 }: {
   question: Question;
   picked: boolean;
@@ -63,11 +65,13 @@ export const AnswerSlot = memo(function AnswerSlot({
   live?: LiveTurn;
   embedded?: boolean;
   onContentReady?: (ready: boolean) => void;
+  responseMode?: 'all' | 'preface' | 'answer';
+  showHistory?: boolean;
 }) {
   const answered = question.status === 'answered' && Boolean(question.answer);
   return (
     <div
-      className="answer-slot"
+      className={`answer-slot${responseMode === 'answer' ? ' agent-answer-tail' : ''}`}
       data-picked={picked || undefined}
       // Pointed at or focused, an answer lights what it was counted from in the
       // knowledge beside it.
@@ -80,14 +84,22 @@ export const AnswerSlot = memo(function AnswerSlot({
         question={question}
         onContentReady={onContentReady}
         embedded={embedded}
-        draft={turn?.withheld ? '' : turn?.draft}
+        finishing={turn?.status === 'completed' && !turn.withheld && !turn.cancel_requested}
+        draft={turn?.withheld || turn?.cancel_requested ? '' : turn?.draft}
+        agent={turn ? { turn, live, mode: responseMode } : undefined}
         progress={
-          turn && (
+          turn &&
+          question.status === 'running' &&
+          !turn.cancel_requested &&
+          !question.cancel_requested &&
+          !['waiting', 'failed', 'cancelled'].includes(turn.status) &&
+          responseMode !== 'answer' && (
             <AgentTurnPanel
               turn={turn}
               onResume={() => act.resume(question.id)}
               connection={connection}
               live={live}
+              forceActive={turn.status === 'completed'}
             />
           )
         }
@@ -106,12 +118,12 @@ export const AnswerSlot = memo(function AnswerSlot({
         snapshot={snapshot}
         onDiscuss={(seed) => act.discuss(question, seed)}
       />
-      {turn && question.status !== 'running' && (
+      {showHistory && turn && (question.status !== 'running' || turn.status === 'waiting') && (
         <AgentTurnPanel
           turn={turn}
-          onResume={() => act.resume(question.id)}
-          connection={connection}
           live={live}
+          connection={connection}
+          onResume={() => act.resume(question.id)}
         />
       )}
     </div>
