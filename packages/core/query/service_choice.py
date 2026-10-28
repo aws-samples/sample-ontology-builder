@@ -131,7 +131,7 @@ def named_scopes(snapshot: KnowledgeSnapshot, text: str) -> dict[str, set[str]]:
     return {
         t.term: {r.table for r in t.refers if r.table}
         for t in _scope_terms(snapshot)
-        if any(w.strip() and _word_said(w.lower(), words, text) for w in [t.term, *t.synonyms])
+        if any(w.strip() and _word_said(w, words, text) for w in [t.term, *t.synonyms])
     }
 
 
@@ -234,8 +234,8 @@ def _services(
         words += [
             w
             for t in tables
-            for w in name_words(snapshot.table(t).label)
-            if len(w) > 1 and re.search(r"[a-z]", w) and w not in others
+            for w in _label_words(snapshot.table(t).label)
+            if len(w) > 1 and re.search(r"[a-zA-Z]", w) and w.lower() not in others
         ]
         found.append(Service(name, tuple(dict.fromkeys(words)), frozenset(tables)))
     return found
@@ -244,17 +244,68 @@ def _services(
 def _named(service: Service, words: str, original: str) -> bool:
     """Whether the words name the service: a term grouping it, a synonym, a table's name or
     a label's word of its own, as a whole word ("KE의" names KE, "KEY" does not)."""
-    return any(_word_said(w.lower(), words, original) for w in service.words)
+    return any(_word_said(w, words, original) for w in service.words)
+
+
+def _label_words(label: str) -> list[str]:
+    """The words of a label as it is written (name_words lowers them): whether one is a
+    name or a word of prose is told by its case (_word_said)."""
+    return [t for t in re.split(r"[^0-9a-zA-Z가-힣]+", label) if t]
+
+
+# A service word right after a name says it is one ("Shared service", "Shared 서비스").
+_SERVICE_AFTER = r"\s*(?:services?\b|서비스|サービス)"
+# Text in Hangul or Japanese: a Latin word in it is a name, not a word of the sentence.
+_CJK = r"[가-힣ぁ-んァ-ン一-龥]"
 
 
 def _word_said(word: str, words: str, original: str) -> bool:
+    """Whether the text (`words` lowered, `original` as written) says the service word
+    `word`, as the knowledge writes it, as a whole word. A two-letter Latin word is an
+    abbreviation or an English word (alike_tables._mentioned). A longer one that is a
+    word of prose too ("Shared", "Fleet": one Latin word written with a capital first and
+    no other) names the service only where the text writes it as a name: in its own case,
+    not where a sentence starts; followed by "service"; or in a sentence in Hangul or
+    Japanese. "the shared device ledger" names no service "Shared". Abbreviations
+    ("ABC", "X-OTA"), names in lower case (a table's) and other words: in any case."""
+    lowered = word.lower()
     if len(word) == 2 and word.isascii():
-        return _mentioned(word, words, original)  # an abbreviation or an English word
-    return re.search(rf"(?<![a-z0-9_]){re.escape(word)}(?![a-z0-9_])", words) is not None
+        return _mentioned(lowered, words, original)  # an abbreviation or an English word
+    bounded = rf"(?<![a-z0-9_]){re.escape(lowered)}(?![a-z0-9_])"
+    if not re.search(bounded, words):
+        return False
+    if not _prose_word(word):
+        return True
+    for match in re.finditer(bounded, original, re.IGNORECASE):
+        if re.match(_SERVICE_AFTER, original[match.end() :], re.IGNORECASE):
+            return True
+        # The line it is in (a conversation's words are a line a turn).
+        start = original.rfind("\n", 0, match.start()) + 1
+        end = original.find("\n", match.end())
+        line = original[start : end if end >= 0 else len(original)]
+        if re.search(_CJK, line):
+            return True
+        if line.upper() == line:
+            continue  # a line all in capitals says nothing by its case
+        if match.group() == word and not _sentence_start(original[: match.start()]):
+            return True
+    return False
+
+
+def _prose_word(word: str) -> bool:
+    """A service word that is also a word of prose: one word of three or more Latin
+    letters, a capital first and no other ("Shared"; not "ABC", "FleetGuard", "devices")."""
+    return len(word) > 2 and word.isascii() and word.isalpha() and word.istitle()
+
+
+def _sentence_start(before: str) -> bool:
+    """Whether a word after `before` starts a sentence (its capital says nothing)."""
+    rest = before.rstrip(" \t\"'([\u201c\u2018")
+    return not rest or rest[-1] in ".!?:\n"
 
 
 def _said(service: Service, words: str, original: str) -> list[str]:
-    return [w.lower() for w in service.words if _word_said(w.lower(), words, original)]
+    return [w.lower() for w in service.words if _word_said(w, words, original)]
 
 
 def _named_services(services: list[Service], words: str, original: str) -> list[Service]:
@@ -491,6 +542,49 @@ def _copies(snapshot: KnowledgeSnapshot, table_id: str) -> list[TableKnowledge]:
         if any(t.id == table_id for t in family):
             return family
     return [snapshot.table(table_id)]
+
+
+def region_copies(snapshot: KnowledgeSnapshot, tables: set[str]) -> set[str]:
+    """The tables' copies of their own service (one per region: their family's members
+    the same service holds, labels.table_families), and of a child of such a table (a
+    list flattened out of its rows, too few columns to be a family of its own) each
+    copy's child of the same columns named as it is after its parent ("x_us_tags" of
+    "x_us": "x_eu_tags" of "x_eu"). A question over a service reads all its
+    copies, so linking sends them together (2026-10-28: a device's records looked for in
+    every service, its EU copies left out of the prompt and never read)."""
+    known = {t.id for t in snapshot.tables}
+    columns = {t.id: frozenset(c.name for c in t.columns) for t in snapshot.tables}
+    names = {t.id: t.name for t in snapshot.tables}
+    children: dict[str, set[str]] = {}
+    parents: dict[str, set[str]] = {}
+    for join in snapshot.joins:
+        children.setdefault(join.parent_table, set()).add(join.child_table)
+        parents.setdefault(join.child_table, set()).add(join.parent_table)
+    families = {t.id: f for f in table_families(snapshot.tables) for t in f}
+
+    def copies(table: str) -> set[str]:
+        family = families.get(table)
+        if family is None:
+            return set()
+        service = table_service(snapshot, table)
+        if service is None:
+            return set()
+        return {t.id for t in family if t.id != table and table_service(snapshot, t.id) == service}
+
+    found: set[str] = set()
+    for table in tables & known:
+        found |= copies(table)
+        for parent in parents.get(table, set()):
+            if not names[table].startswith(names.get(parent, "\0")):
+                continue
+            rest = names[table][len(names[parent]) :]
+            for other in copies(parent):
+                found |= {
+                    c
+                    for c in children.get(other, set())
+                    if names.get(c) == names[other] + rest and columns.get(c) == columns[table]
+                }
+    return found - tables
 
 
 def _carries(snapshot: KnowledgeSnapshot, source: str, column: str, target: str) -> bool:

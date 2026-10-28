@@ -624,3 +624,61 @@ def test_a_documents_definition_of_a_word_is_no_service_scope():
     asked = snapshot.model_copy(update={"terms": read})
     assert requested_service(asked, question) is None
     assert candidate_catalog(asked, question) is asked
+
+
+def test_a_service_word_that_is_a_word_of_prose_too_names_it_only_as_a_name():
+    """2026-10-28: "the shared device ledger" sent a question to every table of a
+    service called "Shared". A service word of prose ("Alpha" here) names the service in
+    its own case away from a sentence's start, before "service", or in Korean; never
+    lowered inside an English sentence. Abbreviations keep matching in any case."""
+    from core.query.service_choice import named_scopes
+
+    snapshot = known()
+    assert named_scopes(snapshot, "which records are in the alpha device ledger?") == {}
+    assert named_scopes(snapshot, "Alpha devices are listed where?") == {}
+    assert named_scopes(snapshot, "I am user-1. Alpha devices?") == {}
+    assert set(named_scopes(snapshot, "which records are in Alpha?")) == {"Alpha"}
+    assert set(named_scopes(snapshot, "records of the alpha service")) == {"Alpha"}
+    assert set(named_scopes(snapshot, "alpha 단말의 정책 성공률")) == {"Alpha"}
+    # One line of a conversation in Korean says nothing of another in English.
+    assert named_scopes(snapshot, "the alpha ledger\n정책 성공률은?") == {}
+    abbreviated = snapshot.model_copy(
+        update={
+            "terms": [
+                t.model_copy(update={"term": "ALP", "synonyms": ["A-LP"]})
+                if t.term == "Alpha"
+                else t
+                for t in snapshot.terms
+            ]
+        }
+    )
+    assert set(named_scopes(abbreviated, "which alp devices failed?")) == {"ALP"}
+    assert set(named_scopes(abbreviated, "a-lp licenses in use")) == {"ALP"}
+
+
+def test_a_linked_catalog_stays_linked_narrowed_to_the_service():
+    """2026-10-28: a requested service unlinked the catalog (`_linked = None`), so the
+    prompt was every table of the service in full, past the limit, where the linked one
+    fitted. The service's catalog is linked as the whole one was: its tables a line
+    each, in full those linked or the question's best within the service; no other
+    service's table comes back through the line list."""
+    from core.query.linking import Linked, linked, tier0
+
+    snapshot = known()
+    chosen = Linked(
+        frozenset({"d.bravo", "d.shared"}),
+        tier0(snapshot),
+        8,
+        {"input": 5},
+        "Alpha service 정책 성공률은?",
+        ranked=("d.bravo",),
+    )
+    selected = candidate_catalog(linked(snapshot, chosen), "Alpha service 정책 성공률은?")
+    relinked = selected._linked
+    assert relinked is not None
+    assert {t.id for t in selected.tables} == {"d.alpha"}
+    assert relinked.tables == {"d.alpha"}
+    assert [row[0] for row in relinked.tier0] == ["d.alpha"]
+    assert relinked.question == chosen.question and relinked.tokens == {}
+    # Not linked before: not linked after.
+    assert candidate_catalog(snapshot, "Alpha service 정책 성공률은?")._linked is None
