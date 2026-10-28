@@ -6,7 +6,7 @@ import threading
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from adapters.models.agent_chat import ClaudeAgentModel
+from adapters.models.agent_chat import ClaudeAgentModel, cached
 from application.questions.agent_loop import SYSTEM, ModelReply
 from application.questions.cost_metrics import spent
 from core.bedrock import tokens_of, usd
@@ -105,13 +105,15 @@ class StreamingClaudeAgentModel(ClaudeAgentModel):
         def receive() -> None:
             try:
                 response = self._open(
-                    {
-                        "modelId": model_id,
-                        "system": SYSTEM,
-                        "messages": messages,
-                        "toolConfig": {"tools": tools, "toolChoice": {"auto": {}}},
-                        "inferenceConfig": {"maxTokens": output_tokens},
-                    }
+                    cached(
+                        {
+                            "modelId": model_id,
+                            "system": SYSTEM,
+                            "messages": messages,
+                            "toolConfig": {"tools": tools, "toolChoice": {"auto": {}}},
+                            "inferenceConfig": {"maxTokens": output_tokens},
+                        }
+                    )
                 )
                 source = response["stream"]
                 opened.append(source)

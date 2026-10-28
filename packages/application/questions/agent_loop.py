@@ -558,6 +558,9 @@ class AgentLoop:
         else:
             thinking(turn)
         await self.checkpoint(turn)
+        if turn.cancel_requested:
+            # Its save read the cancel: no model call is started after it.
+            raise StopTurn()
         flushed = 0.0
 
         async def text(delta: str) -> None:
@@ -686,6 +689,10 @@ class AgentLoop:
             # that response's pending tools before asking the model again.
             while True:
                 await self.check(turn)
+                # Checked again only past work since (a reply applied, tools run): a check
+                # is some reads of the turn, its question, scope and knowledge, and the
+                # first response waited on four with nothing between them (2026-10-28).
+                checked = True
                 if turn.completion_ready:
                     # The final answer and its review were checkpointed together.
                     # Authority/source checks above still run, but no model call is needed.
@@ -697,6 +704,7 @@ class AgentLoop:
                         break
                     continue
                 if turn.continuation_of and not turn.reply_applied and turn.reply is not None:
+                    checked = False
                     parent = await asyncio.to_thread(
                         self.service.get, turn.project_id, turn.continuation_of, turn.user
                     )
@@ -735,6 +743,7 @@ class AgentLoop:
                     turn.reply_applied = True
                     await self.checkpoint(turn)
                 if turn.reply_to and not turn.reply_applied:
+                    checked = False
                     # This call is from an actual UI reply, never invented by the model.
                     call = next(
                         (c for c in turn.calls if c.id == "user-reply"),
@@ -799,10 +808,12 @@ class AgentLoop:
                     turn.reply_applied = True
                     call.result = None
                     await self.checkpoint(turn)
-                await self.check(turn)
-                if turn.messages[-1]["role"] == "assistant" and not await self._tools(turn):
-                    break
-                await self.check(turn)
+                if not checked:
+                    await self.check(turn)
+                if turn.messages[-1]["role"] == "assistant":
+                    if not await self._tools(turn):
+                        break
+                    await self.check(turn)
                 if turn.model_calls >= turn.limits.model_calls:
                     await self._answer_gathered(turn, "calls", "모델 호출 한도에 도달했습니다.")
                     break
@@ -815,9 +826,8 @@ class AgentLoop:
                 forced = "compose_answer" if turn.final_compose == "due" else None
                 if forced:
                     turn.final_compose = "sent"
-                turn.model_calls += 1  # survives a lost model response
-                await self.checkpoint(turn)
-                await self.check(turn)
+                # Survives a lost model response: response() checkpoints it before its call.
+                turn.model_calls += 1
                 reply = await self.response(turn, schemas, forced)
                 await self.check(turn)
                 turn.input_tokens += reply.input_tokens
