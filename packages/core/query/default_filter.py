@@ -279,6 +279,13 @@ def _said(term: TermKnowledge, words: str, question: str) -> bool:
     )
 
 
+def own_value_said(term: TermKnowledge, question: str) -> bool:
+    """Whether the question writes a value of the default itself ("Acme(c-001)" of a
+    default holding c-001): the person named whose rows they are, the default's own."""
+    words = question.lower()
+    return any(_value_said(v, words, question) for r in term.refers for v in r.values)
+
+
 def _value_said(value: str, words: str, question: str) -> bool:
     """A value of the column written in the question: one long enough to be told from a
     word (three characters or more; a number of five digits or more)."""

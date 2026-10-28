@@ -13,7 +13,8 @@ The pick is the conversation's: answering makes the asked words a term of the
 conversation (query/terms.term_from_option), whose meaning is one of the two this module
 writes, so a later question asked as the same view reads as picked, asked no more. A
 question naming its customer, or all of them, lifts the default before (no ask then);
-one saying nothing of who asks keeps the default, as before.
+one saying nothing of who asks keeps the default, as before; one naming the default's
+own value (its customer's id) asks nothing either: the person said whose rows.
 """
 
 from collections.abc import Callable
@@ -22,7 +23,7 @@ from typing import Literal
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.knowledge.semantics import _norm
 from core.query.asked_words import asked as asked_sentence
-from core.query.default_filter import _kinds, placed_refs, with_default_filters
+from core.query.default_filter import _kinds, own_value_said, placed_refs, with_default_filters
 from core.query.notes import Note, note
 from core.query.spec import Clarification, Option, QuerySpec
 
@@ -118,6 +119,10 @@ def scope_choice(
         return None
     defaults = _defaults(snapshot, spec)
     if not defaults:
+        return None
+    if any(own_value_said(defaults[0][0], w) for w in words if w):
+        # The question names the default's own customer: whose rows is said, not asked
+        # (2026-10-28: "(관리자 계정 기준)" beside the customer's own id asked ours or all).
         return None
     figures: dict[Reading, str] = {}
     if rows is not None and not spec.dimensions and len(spec.measures) == 1:
