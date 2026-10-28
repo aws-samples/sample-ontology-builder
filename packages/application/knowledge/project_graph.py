@@ -22,10 +22,15 @@ from core.knowledge.model import STORED, KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from core.project_graph.connections import connections
 from core.project_graph.index import (
+    SEARCH_INDEX,
     decode_overview,
     encode_overview,
+    finds_any,
+    found_in,
     may_contain,
     membership,
+    query_words,
+    search_index,
     searchable,
 )
 from core.project_graph.model import CLASSIFICATION, FORMAT, LINKING, GraphBasis, GraphFragment
@@ -65,6 +70,9 @@ class ProjectGraph:
         self._snapshots = OrderedDict()
         self._projections = OrderedDict()
         self._snapshot_models = OrderedDict()
+        # Parsed search indexes by search artifact: small (a node's kind and words), and
+        # every query read needs all of them, so they are kept apart from the artifacts'.
+        self._search_indexes = OrderedDict()
         self._lock = threading.RLock()
 
     def _load(self, key):
@@ -166,6 +174,47 @@ class ProjectGraph:
         if fingerprint(body) != ref.rsplit("/", 1)[-1].removesuffix(".json"):
             raise ValueError("Graph artifact fingerprint differs")
         return body
+
+    @staticmethod
+    def _search_index_key(project, search_ref):
+        prefix = f"projects/{project}/project-graph/search/"
+        if not search_ref.startswith(prefix):
+            raise ValueError("Search artifact belongs to another project")
+        name = search_ref.removeprefix(prefix)
+        return f"projects/{project}/project-graph/{SEARCH_INDEX}/{name}"
+
+    def _put_search_index(self, project, search_ref, body):
+        """The index of a search artifact (index.search_index), written beside it: named by
+        the artifact it indexes, which names its bytes, so writing it again writes the same."""
+        index = {"source": search_ref, "units": search_index(body)}
+        self.artifacts.put_json(
+            self._search_index_key(project, search_ref),
+            json.dumps(index, ensure_ascii=False, separators=(",", ":")),
+        )
+        return index["units"]
+
+    def _search_index(self, project, search_ref):
+        with self._lock:
+            if search_ref in self._search_indexes:
+                self._search_indexes.move_to_end(search_ref)
+                return self._search_indexes[search_ref]
+        try:
+            saved = json.loads(self.artifacts.get_json(self._search_index_key(project, search_ref)))
+            if saved.get("source") != search_ref:
+                raise ValueError("Search index belongs to another artifact")
+            units = saved["units"]
+        except Exception as error:
+            if not missing(error):
+                raise
+            # Published before indexes were written: indexed once, from the artifact.
+            units = self._put_search_index(
+                project, search_ref, json.loads(self._checked_artifact(search_ref))
+            )
+        with self._lock:
+            self._search_indexes[search_ref] = units
+            while len(self._search_indexes) > 4096:
+                self._search_indexes.popitem(last=False)
+        return units
 
     def _current_mappings(self, project):
         after, result, changes = "", {}, {}
@@ -419,6 +468,9 @@ class ProjectGraph:
             )
             search_ref = f"projects/{project}/project-graph/search/{fingerprint(search_body)}.json"
             self.artifacts.put_json(search_ref, search_body)
+            self._put_search_index(
+                project, search_ref, {item["ticket"].unit: item["search"] for item in compiled}
+            )
             for item in compiled:
                 self.repository.publish(
                     item["ticket"],
@@ -829,10 +881,35 @@ class ProjectGraph:
                     )
                 ]
             search_cache = {}
+            # A query reads in full only the units whose index finds a node of it; of the
+            # others, their documents alone (index.search_index): what it finds and its
+            # context are the same, without opening every unit's search text.
+            skeletons = {}
             if (query or kind) and not node:
                 refs = sorted(
                     {e.get("search_ref") for e in selected_entries if e.get("search_ref")}
                 )
+                if refs:
+                    with ThreadPoolExecutor(max_workers=min(8, len(refs))) as pool:
+                        indexes = dict(
+                            zip(
+                                refs,
+                                pool.map(lambda ref: self._search_index(project, ref), refs),
+                                strict=True,
+                            )
+                        )
+                    words = query_words(query)
+                    for e in selected_entries:
+                        unit = indexes.get(e.get("search_ref", ""), {}).get(e["unit"])
+                        if unit is not None and not finds_any(unit, words, kind):
+                            skeletons[e["search_ref"], e["unit"]] = unit["skeleton"]
+                    refs = sorted(
+                        {
+                            e["search_ref"]
+                            for e in selected_entries
+                            if e.get("search_ref") and (e["search_ref"], e["unit"]) not in skeletons
+                        }
+                    )
                 if refs:
                     with ThreadPoolExecutor(max_workers=min(8, len(refs))) as pool:
                         search_cache = dict(
@@ -847,6 +924,9 @@ class ProjectGraph:
                 if node:
                     return json.loads(self._load(entry["artifact"]))
                 if query or kind:
+                    skeleton = skeletons.get((entry.get("search_ref", ""), entry["unit"]))
+                    if skeleton is not None:
+                        return skeleton
                     indexed = search_cache.get(entry.get("search_ref", ""), {}).get(entry["unit"])
                     if indexed:
                         return indexed
@@ -872,58 +952,40 @@ class ProjectGraph:
                     value for value in output["fragments"] if not value["unit"].startswith("links:")
                 ]
                 if snapshot is None and query and not node:
-                    # All permissions are checked before matching source text. Avoid
-                    # constructing every entity/attribute merely to return a page of matches.
-                    words = query.casefold().split()
-                    narrowed = []
-                    for value in source_values:
-                        eligible = [
-                            item
-                            for item in value["nodes"]
-                            if all(
-                                p["kind"] == "source"
-                                and p["document_id"] in allowed_documents
-                                and p["analysis_version"]
-                                <= (current[p["document_id"]].analysis_version or 0)
-                                and p["source_unit"] == units[p["document_id"]]
-                                for p in item["provenance"]
-                            )
-                            and (
-                                scope == EVERYTHING
-                                or (
-                                    not item["properties"].get("requires_whole_data")
-                                    and (
-                                        item["kind"] == "document"
-                                        or item["classification_version"] == CLASSIFICATION
+                    # All permissions are checked before matching source text.
+                    source_values = [
+                        {
+                            **value,
+                            "nodes": [
+                                item
+                                for item in value["nodes"]
+                                if all(
+                                    p["kind"] == "source"
+                                    and p["document_id"] in allowed_documents
+                                    and p["analysis_version"]
+                                    <= (current[p["document_id"]].analysis_version or 0)
+                                    and p["source_unit"] == units[p["document_id"]]
+                                    for p in item["provenance"]
+                                )
+                                and (
+                                    scope == EVERYTHING
+                                    or (
+                                        not item["properties"].get("requires_whole_data")
+                                        and (
+                                            item["kind"] == "document"
+                                            or item["classification_version"] == CLASSIFICATION
+                                        )
                                     )
                                 )
-                            )
-                        ]
-                        matching = [
-                            item
-                            for item in eligible
-                            if item["kind"] == "document"
-                            or (
-                                (not kind or kind == "all" or item["kind"] == kind)
-                                and all(
-                                    word in f"{item['label']} {item['description']}".casefold()
-                                    for word in words
-                                )
-                            )
-                        ]
-                        ids = {item["id"] for item in matching}
-                        narrowed.append(
-                            {
-                                **value,
-                                "nodes": matching,
-                                "links": [
-                                    e
-                                    for e in value["links"]
-                                    if e["subject"] in ids and e["object"] in ids
-                                ],
-                            }
-                        )
-                    source_values = narrowed
+                            ],
+                        }
+                        for value in source_values
+                    ]
+                if query and not node:
+                    # Avoid constructing every entity/attribute merely to return a page of
+                    # matches: the authorization below sees fewer nodes, never more.
+                    words = query_words(query)
+                    source_values = [found_in(value, words, kind) for value in source_values]
                 source_fragments = [GraphFragment.model_validate(value) for value in source_values]
                 fragments.extend(source_fragments)
                 if entry.get("links_ref"):

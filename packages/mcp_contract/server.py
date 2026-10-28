@@ -90,9 +90,13 @@ def limited[**P](
                 return bounded(await fn(*args, **kwargs), budget=budget)
         except TimeoutError as error:
             log.warning("mcp.tool_timeout tool=%s", fn.__name__)
+            # Said with its status (client.refused), so a first-party agent is told what
+            # happened, not that the service failed.
             raise ToolError(
-                "The tool reached its time limit. Use a narrower scope. "
-                "A submitted question may still be running: read its ID instead of resubmitting."
+                f"Knoria 504: The tool took longer than its {TOOL_SECONDS} s limit and was "
+                "stopped: the search took too long. Say so; then try fewer or more specific "
+                "words or a narrower scope. A submitted question may still be running: read "
+                "its ID instead of resubmitting."
             ) from error
 
     return call
