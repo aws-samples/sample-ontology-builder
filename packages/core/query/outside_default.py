@@ -40,7 +40,7 @@ from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, TermRef
 from core.knowledge.semantics import _norm
 from core.query.asked_words import asked as asked_sentence
 from core.query.asker import asker
-from core.query.default_filter import _conditions, _kinds, _said, default_filters
+from core.query.default_filter import _conditions, _kinds, _said, default_filters, own_value_said
 from core.query.notes import Note, note
 from core.query.spec import Clarification, Option, QuerySpec
 
@@ -257,8 +257,9 @@ def one_figure(sql: str) -> bool:
 
 def asks(snapshot: KnowledgeSnapshot, outside: Outside, question: str) -> bool:
     """Whether the answer may be asked back of rows outside its default at all: not when
-    the question says the default's own word, nor once the person picked a reading."""
-    if _said(outside.term, question.lower(), question):
+    the question says the default's own word or value (its customer's id: whose rows
+    they are is said), nor once the person picked a reading."""
+    if _said(outside.term, question.lower(), question) or own_value_said(outside.term, question):
         return False
     return outside.term.term not in picks(snapshot, question)
 

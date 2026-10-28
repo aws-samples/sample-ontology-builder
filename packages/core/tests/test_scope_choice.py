@@ -135,3 +135,26 @@ def test_picking_every_customer_keeps_another_identifier_s_default():
     answered = _asked(_picked(known, asked, 1), QUESTION, rows=rows)
     assert answered.status == "answered" and answered.rows == [["2"]]
     assert "branch_id" in answered.sql
+
+
+def test_a_question_naming_the_default_s_own_customer_is_not_asked_whose_rows():
+    """2026-10-28: "(관리자 계정 기준)" beside the default customer's own id asked ours or
+    every customer; the question said whose rows. Answered within the default."""
+    known = knowing()
+    for question in (
+        "(관리자 계정 기준) c-001 고객의 서비스 svc-x 디바이스 수",
+        "c-001의 서비스 svc-x 디바이스 수 (관리자 계정으로)",
+    ):
+        said = _asked(known, question, asked_as="(관리자 계정 기준)" if "기준" in question else AS)
+        assert said.status == "answered", (question, said.message)
+        assert said.rows == [["2"]]
+
+
+def test_rows_outside_the_default_are_not_asked_of_when_the_question_names_its_value():
+    from core.query.outside_default import Outside, asks
+
+    known = knowing()
+    term = next(t for t in known.terms if t.default_filter)
+    outside = Outside(term, term.refers[0], "고객사", "", lambda: 5)
+    assert asks(known, outside, "서비스 svc-x의 디바이스 수")
+    assert not asks(known, outside, "c-001 고객의 서비스 svc-x 디바이스 수 (관리자 계정 기준)")

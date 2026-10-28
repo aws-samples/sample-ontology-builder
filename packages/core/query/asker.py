@@ -11,9 +11,11 @@ is the person's to say: asked back, never read silently either way (user ruling
 drops the words from the calculation it writes ("the host fixes identity"); the
 conversation keeps them (agent_intake), so they reach the scope question all the same.
 
-Only words that name someone are taken: an identifier (a letter and a digit in one
-word: "user-0042", "admin01", an e-mail) or a role word ("admin", "관리자"); "I am
-looking for" and "저는 궁금한데" name no one.
+Only a first-person statement naming someone by an identifier is taken (a letter and a
+digit in one word: "user-0042", "admin01"; an e-mail). A role or a view ("I'm an admin",
+"저는 관리자인데", "(관리자 계정 기준)", "as an admin") is no identity: the intent writes it
+as the spec's asked_as and scope_choice reads it as before (2026-10-28: a role phrase
+read as an asker asked every answer of its scope). "I am looking for" names no one.
 """
 
 import re
@@ -22,25 +24,6 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 _asker: ContextVar[str] = ContextVar("asker", default="")
-
-# Words naming a role an asker may say they are.
-ROLES = (
-    "admin",
-    "administrator",
-    "super admin",
-    "superadmin",
-    "operator",
-    "manager",
-    "owner",
-    "관리자",
-    "슈퍼 관리자",
-    "운영자",
-    "담당자",
-    "매니저",
-    "管理者",
-    "運用者",
-    "担当者",
-)
 
 _WORD = r"[^\s,;:!?()\[\]\"'\u201c\u201d\u2018\u2019。、]+"
 _SAYING = (
@@ -64,8 +47,6 @@ def _names_someone(who: str) -> bool:
     plain = who.strip().lower()
     if not plain:
         return False
-    if any(plain == r or plain.replace(" ", "") == r.replace(" ", "") for r in ROLES):
-        return True
     # An identifier: a letter and a digit in one word, or an e-mail.
     return ("@" in plain and "." in plain) or (
         re.search(r"[^\W\d_]", plain) is not None and re.search(r"\d", plain) is not None
