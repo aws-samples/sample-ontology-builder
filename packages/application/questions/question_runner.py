@@ -78,6 +78,7 @@ from core.knowledge.steward import Check, MeasureInput, measure
 from core.query import linking
 from core.query.alike_tables import selected_scope
 from core.query.answer import Answer, answer, early_choice
+from core.query.asker import asked_as_person
 from core.query.choices import decision_key
 from core.query.direct import answer_directly
 from core.query.engines import DEFAULT_ENGINE, SpecEngine, spec_engine
@@ -716,6 +717,7 @@ class QuestionRunner(TermLearning, NewestData):
             reusing(reuse),
             selected_scope(question.question, chosen),
             asked_by_person(question.person_words),
+            asked_as_person(question.asked_as),
             ontop_turn(question.project_id, logical_task),
             hearing_specs(early.begin if early is not None else None),
             hearing_plans(planned),

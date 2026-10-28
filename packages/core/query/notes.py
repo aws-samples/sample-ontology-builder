@@ -527,6 +527,15 @@ KO = {
     "answer.truncated": (
         "결과가 {limit}행에서 잘렸습니다. 모두 보려면 전부 보여 달라고 물어 주세요."
     ),
+    # An identifier the person cut short ("…"), read as the values it begins
+    # (query/partial_ids.py).
+    "answer.prefix_read": (
+        "'{prefix}…'은(는) 끝이 잘린 값으로 보고 '{prefix}'(으)로 시작하는 값으로 찾았습니다."
+    ),
+    "answer.prefix_read_one": (
+        "'{prefix}…'은(는) 끝이 잘린 값으로 보고 '{prefix}'(으)로 시작하는 값으로 찾았습니다: "
+        "맞은 값은 '{value}' 하나입니다."
+    ),
     "answer.truncated_newest": (
         "결과가 {limit}행에서 잘려 가장 최근 {limit}행만 보였습니다. "
         "그 전은 기간을 정해 물어 주세요."

@@ -278,6 +278,7 @@ COMPUTED_QUESTION = frozenset(
         "parent_id",
         "agent_turn_id",
         "person_words",  # the asker's own words, as `question`
+        "asked_as",  # who the asker said they are, their own words, as `question`
         "source_access_guard",  # access marker, not source text or a database fact
         "reference_day",
         "model_id",
@@ -522,6 +523,9 @@ SAID_NOTES = frozenset(
         "metric.caveat",
         "answer.retried",  # the model's reason, as it was stored before kinds
         "source.unreachable",  # the error's words
+        # The person's cut identifier, and the value of the rows it matched.
+        "answer.prefix_read",
+        "answer.prefix_read_one",
         # Knowledge beside what was read.
         "figure.document_definition",
         "figure.document_definition_used",

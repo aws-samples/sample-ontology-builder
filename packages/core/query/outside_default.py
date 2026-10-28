@@ -19,6 +19,13 @@ as picked (`picks`). "All" lifts that one default for the question, on every pat
 (`lifted`); what the person may read is never widened by it: the knowledge they read
 with (their data access), the rows their rules leave out, and every other default stay.
 Never asked when the question says the default's own word: the person named the scope.
+
+Who the person said they are in the conversation ("I am <user>", "저는 <user>":
+query/asker.py) is asked of the same way, whatever the answer holds: the user named may
+not be the default's (ruling No 16: asked, never widened silently; a self-declared
+identity grants nothing). Their words are the asked word when no value is looked up,
+and the pick of them holds for the conversation's later questions (`picks`), the agent's
+calculation leaving the words out or not.
 """
 
 from collections.abc import Callable
@@ -31,6 +38,7 @@ from sqlglot import exp
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, TermRef
 from core.knowledge.semantics import _norm
 from core.query.asked_words import asked as asked_sentence
+from core.query.asker import asker
 from core.query.default_filter import _conditions, _kinds, _said, default_filters
 from core.query.notes import Note, note
 from core.query.spec import Clarification, Option, QuerySpec
@@ -107,8 +115,10 @@ def meanings(word: str, term: TermKnowledge, kind: str) -> dict[Reading, str]:
 
 def picks(snapshot: KnowledgeSnapshot, question: str) -> dict[str, Reading]:
     """Each default the conversation picked a reading of for this question: a term of the
-    conversation whose word the question says, meaning one of this module's readings."""
+    conversation whose word the question says (or who the person said they are: asker),
+    meaning one of this module's readings."""
     asked = _norm(question)
+    who = _norm(asker())
     found: dict[str, Reading] = {}
     defaults = [
         (term, kind)
@@ -117,7 +127,9 @@ def picks(snapshot: KnowledgeSnapshot, question: str) -> dict[str, Reading]:
     ]
     for t in snapshot.terms:
         word = _norm(t.term)
-        if not t.source.startswith("conversation:") or not word or word not in asked:
+        if not t.source.startswith("conversation:") or not word:
+            continue
+        if word not in asked and word != who:
             continue
         for term, kind in defaults:
             for reading, meaning in meanings(t.term, term, kind).items():
@@ -252,7 +264,7 @@ def asked_back(
     what it counts (scope_choice's labels), meaning one of `meanings`."""
     from core.query.asked_words import READER
 
-    word = outside.lookup or " ".join(question.split())[:_WORD]
+    word = outside.lookup or asker() or " ".join(question.split())[:_WORD]
     language = READER.get()
     values = _values(outside.term)
     labels: dict[Reading, str] = {

@@ -14,7 +14,9 @@ from application.questions.agent_service import AgentService
 from application.questions.question_intake import ClarificationReply, QuestionInput, asked, replied
 from application.questions.question_store import Question, update
 from application.refusals import Refused
+from core.query.asker import stated_asker
 from core.query.firewall import DataScope
+from core.query.follow_up import refers_back
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.knowledge import Knowledge
 from knoria_api.projects import Repository as Projects
@@ -99,22 +101,36 @@ def _dispatch(
 EARLIER_TURNS = 4
 
 
-def person_words(service: AgentService, turn: AgentTurn) -> str:
-    """What the person said in this conversation up to this turn: the last few turns'
-    questions and replies, then this one's, oldest first. A service they named earlier
-    is theirs; one only the agent wrote never is."""
-    earlier = [
+def _earlier(service: AgentService, turn: AgentTurn) -> list[AgentTurn]:
+    return [
         t
         for t in service.turns.list(turn.project_id, turn.conversation_id, turn.user)
         if t.id != turn.id and t.created_at < turn.created_at
     ][-EARLIER_TURNS:]
-    said = [
-        words
-        for t in [*earlier, turn]
-        for words in [t.question, t.reply.text if t.reply else ""]
-        if words
+
+
+def _said(turns: list[AgentTurn]) -> list[str]:
+    return [
+        words for t in turns for words in [t.question, t.reply.text if t.reply else ""] if words
     ]
-    return "\n".join(said).strip()[-4000:]
+
+
+def person_words(service: AgentService, turn: AgentTurn) -> str:
+    """What the person said in this conversation up to this turn: the last few turns'
+    questions and replies, then this one's, oldest first, when this turn reads on from
+    them (follow_up.refers_back, or a reply to a question asked back); else this turn's
+    alone. A service they named earlier is theirs in a follow-up; an unrelated later
+    question is read by its own words (2026-10-28). One only the agent wrote never is."""
+    earlier = _earlier(service, turn)
+    if not (turn.reply or refers_back(turn.question)):
+        earlier = []
+    return "\n".join(_said([*earlier, turn])).strip()[-4000:]
+
+
+def asked_as(service: AgentService, turn: AgentTurn) -> str:
+    """Who the person said they are in this conversation, the latest said
+    (asker.stated_asker), whether or not this turn reads on: words, never a grant."""
+    return stated_asker("\n".join(_said([*_earlier(service, turn), turn])))
 
 
 @router.post("/questions", status_code=202)
@@ -150,6 +166,7 @@ def ask(
         agent_turn_id=agent.turn.id,
         reference_day=agent.turn.reference_day,
         person_words=person_words(agent.service, agent.turn),
+        asked_as=asked_as(agent.service, agent.turn),
     )
     return _dispatch(q, agent, principal, projects, questions, starter)
 
