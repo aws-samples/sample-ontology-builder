@@ -108,3 +108,55 @@ def test_a_forced_compose_reaches_a_55_model_as_it_takes_one_and_reads_as_the_ca
     assert "tool" not in choice and "any" not in choice
     (call,) = [b["toolUse"] for b in reply.content if "toolUse" in b]
     assert call["name"] == "compose_answer" and call["input"] == answer
+
+
+def test_the_turns_prefix_is_cached_with_its_words_and_transcript_unchanged():
+    """Tools, system prompt and the last message each end at a cache point (Bedrock reads
+    tools, system, messages in that order), so a turn's next response reads all it sent
+    before; the words are the same, and the turn's own transcript gains no marker."""
+    from adapters.models.agent_chat import CACHE_POINT, cached
+
+    class Client:
+        def __init__(self):
+            self.requests = []
+
+        def converse(self, **request):
+            self.requests.append(request)
+            return {"output": {"message": {"content": [{"text": "reply"}]}}, "usage": {}}
+
+    client = Client()
+    model = ClaudeAgentModel(("global.anthropic.claude-sonnet-5-5",), client)
+    tool = {"toolSpec": {"name": "t", "description": "d", "inputSchema": {"json": {}}}}
+    transcript = [
+        {"role": "user", "content": [{"text": "q"}]},
+        {"role": "assistant", "content": [{"text": "a"}]},
+        {"role": "user", "content": [{"text": "r"}]},
+    ]
+    before = [dict(m, content=list(m["content"])) for m in transcript]
+    asyncio.run(model.with_language("en").complete(model.allowed[0], transcript, [tool], 128))
+    [sent] = client.requests
+    assert transcript == before
+    assert sent["toolConfig"]["tools"] == [tool, CACHE_POINT]
+    # The language's instruction follows the system's point: one prompt cached for all.
+    assert sent["system"][-2] == CACHE_POINT and "English" in sent["system"][-1]["text"]
+    assert sent["messages"][-1]["content"] == [{"text": "r"}, CACHE_POINT]
+    assert all(CACHE_POINT not in m["content"] for m in sent["messages"][:-1])
+
+    def words(request):
+        return [
+            b
+            for b in [
+                *request["toolConfig"]["tools"],
+                *request["system"],
+                *(c for m in request["messages"] for c in m["content"]),
+            ]
+            if "cachePoint" not in b
+        ]
+
+    plain = {
+        "system": [{"text": "s"}],
+        "messages": transcript,
+        "toolConfig": {"tools": [tool], "toolChoice": {"auto": {}}},
+    }
+    assert words(cached(plain)) == words(plain)
+    assert cached({**plain, "messages": []})["messages"] == []

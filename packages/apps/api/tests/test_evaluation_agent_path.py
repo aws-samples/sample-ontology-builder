@@ -43,7 +43,11 @@ class Routed:
         self.coverage_requests = []
 
     def converse(self, **request):
-        names = {t["toolSpec"]["name"] for t in request.get("toolConfig", {}).get("tools", [])}
+        names = {
+            t["toolSpec"]["name"]
+            for t in request.get("toolConfig", {}).get("tools", [])
+            if "toolSpec" in t  # a cache point is no tool
+        }
         if "record_answer_coverage" in names and self.coverage is not None:
             self.coverage_requests.append(request)
             return {
@@ -518,7 +522,11 @@ def test_a_runs_cases_share_one_graph_one_knowledge_read_and_bounded_question_th
         lock = threading.Lock()
 
         def converse(self, **request):
-            names = {t["toolSpec"]["name"] for t in request.get("toolConfig", {}).get("tools", [])}
+            names = {
+                t["toolSpec"]["name"]
+                for t in request.get("toolConfig", {}).get("tools", [])
+                if "toolSpec" in t  # a cache point is no tool
+            }
             if "compose_answer" not in names:
                 return super().converse(**request)
             with self.lock:

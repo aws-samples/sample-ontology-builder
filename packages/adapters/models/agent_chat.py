@@ -15,6 +15,33 @@ from core.response_language import ResponseLanguage, ResponseLanguageClient
 # The worker: a registered evaluation's agent-path answers (knoria_api.evaluation_agent).
 RUNS_AS = {"ClaudeAgentModel": ("answerer", "worker")}
 
+CACHE_POINT = {"cachePoint": {"type": "default"}}
+
+
+def cached(request: dict[str, Any]) -> dict[str, Any]:
+    """`request` with its prefix cached (Bedrock prompt caching, checked 2026-10-28: the
+    Claude 5.5 models take up to 4 points, from 512 tokens of prefix, in tools, system and
+    messages, read in that order): a point after the tools, one after the system prompt
+    (a response language's instruction a client adds after it is cached with the
+    messages), and one after the last message, which the turn's next response reads as
+    its prefix. The words sent are the same; the turn's transcript is not changed (the
+    last message is copied). A miss is a request as it was, its usage says which."""
+    messages = request["messages"]
+    if messages:
+        messages = [
+            *messages[:-1],
+            {**messages[-1], "content": [*messages[-1]["content"], CACHE_POINT]},
+        ]
+    return {
+        **request,
+        "system": [*request["system"], CACHE_POINT],
+        "toolConfig": {
+            **request["toolConfig"],
+            "tools": [*request["toolConfig"]["tools"], CACHE_POINT],
+        },
+        "messages": messages,
+    }
+
 
 class ClaudeAgentModel:
     def __init__(
@@ -55,13 +82,15 @@ class ClaudeAgentModel:
         choice = {"tool": {"name": forced}} if forced else {"auto": {}}
         response = await asyncio.to_thread(
             self._invoke,
-            {
-                "modelId": model_id,
-                "system": SYSTEM,
-                "messages": messages,
-                "toolConfig": {"tools": tools, "toolChoice": choice},
-                "inferenceConfig": {"maxTokens": output_tokens},
-            },
+            cached(
+                {
+                    "modelId": model_id,
+                    "system": SYSTEM,
+                    "messages": messages,
+                    "toolConfig": {"tools": tools, "toolChoice": choice},
+                    "inferenceConfig": {"maxTokens": output_tokens},
+                }
+            ),
         )
         tokens = tokens_of(response.get("usage", {}))
         if self.engine is not None:
