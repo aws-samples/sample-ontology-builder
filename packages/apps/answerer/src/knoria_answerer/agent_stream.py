@@ -44,9 +44,32 @@ async def changed(turn: AgentTurn) -> None:
     """
     shown = view(turn)
     for queue in _OBSERVERS.get((turn.project_id, turn.id), ()):
-        if queue.full():
-            queue.get_nowait()
-        queue.put_nowait(shown)
+        queued = []
+        while not queue.empty():
+            queued.append(queue.get_nowait())
+        # Drafts are cumulative. Keep the newest text in one model response instead
+        # of making a slow observer replay every old fragment through its read checks.
+        # Preserve transitions, narration, and completion as separate observations.
+        if queued and same_draft(queued[-1], shown):
+            queued[-1] = shown
+        else:
+            queued.append(shown)
+        for update in queued[-queue.maxsize :]:
+            queue.put_nowait(update)
+
+
+def same_draft(before: TurnView, after: TurnView) -> bool:
+    return (
+        before.status == after.status == "running"
+        and bool(before.draft)
+        and after.draft.startswith(before.draft)
+        and before.model_calls == after.model_calls
+        and before.calls == after.calls
+        and before.progress == after.progress
+        and before.narration == after.narration
+        and before.withheld == after.withheld
+        and before.cancel_requested == after.cancel_requested
+    )
 
 
 @dataclass

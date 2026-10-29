@@ -81,12 +81,13 @@ for (const first of ['history', 'review'] as const) {
       (first === 'history' ? review : history).release();
       await expect(slot).toHaveCSS('opacity', '1');
       await expect(slot).toHaveCSS('visibility', 'visible');
-      await expect(page.locator('.header-slot .history-title')).toHaveText(
-        '처음부터 표시할 대화 제목',
+      await expect(page.getByRole('button', { name: '대화 이력', exact: true })).toHaveAttribute(
+        'title',
+        '대화 이력: 처음부터 표시할 대화 제목',
       );
       const boxes = await Promise.all(
         [
-          '.header-slot .history-picker',
+          '.header-slot .conversation-header-actions',
           '.header-review-button',
           '.language-menu',
           '.account-menu',
@@ -95,8 +96,8 @@ for (const first of ['history', 'review'] as const) {
       expect(boxes.every((box, index) => index === 0 || box!.x > boxes[index - 1]!.x)).toBe(true);
       expect(await graph!.evaluate((node) => node.isConnected)).toBe(true);
       // The revealed controls remain usable, including the history popover.
-      await page.getByRole('button', { name: '대화 이력: 처음부터 표시할 대화 제목' }).click();
-      await expect(page.getByRole('region', { name: '대화 이력' })).toBeVisible();
+      await page.getByRole('button', { name: '대화 이력', exact: true }).click();
+      await expect(page.getByRole('dialog', { name: '대화 이력' })).toBeVisible();
       await page.keyboard.press('Escape');
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(page.getByRole('button', { name: '지식 검토함', exact: true })).toBeInViewport();

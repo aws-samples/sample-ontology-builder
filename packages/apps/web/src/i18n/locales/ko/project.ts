@@ -82,6 +82,17 @@ export default {
     },
   },
   evidence: {
+    stages: '답변 처리 단계',
+    returnedRows: '반환된 행',
+    readableIntent: '질문 해석',
+    readableIntentNote: '무엇을, 어떤 기간과 조건으로 계산하는지 확인하세요.',
+    interpretedPeriod: '해석한 기간',
+    readableSpec: '조회 기준',
+    readableSpecNote: '질문 해석을 계산에 사용할 조회 명세로 정리했습니다.',
+    readableSql: '조회 SQL',
+    readableSqlNote: '생성된 SQL 원문을 확인할 수 있습니다.',
+    readableRun: '실행 결과',
+
     button: '근거',
     version: '지식 v{{version}}',
     path: '처리 경로',
@@ -365,6 +376,7 @@ export default {
     working: '답을 찾는 중',
   },
   conversations: {
+    active: '현재 대화',
     history: '대화 이력',
     current: '대화 이력: {{title}}',
     new: '새 대화',

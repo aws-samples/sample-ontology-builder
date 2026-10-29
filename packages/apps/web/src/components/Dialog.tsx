@@ -6,6 +6,7 @@ import './ui.css';
 /** Native modal dialog: focus trapping, Escape and backdrop come from the platform. */
 export function Dialog({
   open,
+  id,
   title,
   onClose,
   children,
@@ -14,6 +15,7 @@ export function Dialog({
   style,
 }: {
   open: boolean;
+  id?: string;
   title: string;
   onClose: () => void;
   children: ReactNode;
@@ -50,6 +52,7 @@ export function Dialog({
   return (
     <dialog
       ref={ref}
+      id={id}
       className={['dialog', wide && 'dialog-wide', className].filter(Boolean).join(' ')}
       style={style}
       aria-label={title}

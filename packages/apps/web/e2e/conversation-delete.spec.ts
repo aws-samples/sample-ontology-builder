@@ -68,7 +68,7 @@ async function askToDelete(page: Page, list: string, title: string | RegExp) {
     .getByRole('button', { name: new RegExp(list) })
     .first()
     .click();
-  const panel = page.getByRole('region', { name: list });
+  const panel = page.getByRole('dialog', { name: list });
   const row = panel.getByRole('listitem').filter({ hasText: title });
   await row.hover();
   return { panel, row };
@@ -83,7 +83,7 @@ test('the open conversation deleted, a new empty one takes its place and the lis
   const { panel, row } = await askToDelete(page, '대화 이력', showcaseQuestions[0].question);
   if (shots) await page.screenshot({ path: `${shots}/after-picker-ko.png` });
   await row.getByRole('button', { name: `${showcaseQuestions[0].question} 삭제` }).click();
-  await expect(panel).toBeHidden();
+  await expect(panel).toBeVisible();
   const dialog = page.getByRole('dialog', { name: '대화 삭제' });
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('질문·답변이 지워집니다');
@@ -99,7 +99,7 @@ test('the open conversation deleted, a new empty one takes its place and the lis
     .getByRole('button', { name: /대화 이력/ })
     .first()
     .click();
-  const list = page.getByRole('region', { name: '대화 이력' });
+  const list = page.getByRole('dialog', { name: '대화 이력' });
   await expect(list.getByRole('listitem')).toHaveCount(1);
   await expect(list.getByRole('listitem')).toContainText(second.title);
 });

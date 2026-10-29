@@ -55,6 +55,8 @@ test('no event or elapsed time fabricates model text', () => {
 test('draft, preface, next draft and final answer share the same surface and keep earlier text', async () => {
   const { container, rerender } = render(renderTurn({ draft: text }));
   await waitFor(() => expect(container).toHaveTextContent(text));
+  // Text is visible even before the lazy renderer arrives. Track stable word nodes once it does.
+  await waitFor(() => expect(container.querySelector('.model-word')).not.toBeNull());
   const surface = container.querySelector('.agent-prose');
   const paragraph = container.querySelector('p');
   const first = container.querySelector('.model-word');

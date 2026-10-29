@@ -23,7 +23,7 @@ export const ModelMarkdown = memo(function ModelMarkdown({
   animate?: boolean;
 }) {
   return (
-    <Suspense fallback={fallback ?? (animate ? null : <p className="model-md-waiting">{text}</p>)}>
+    <Suspense fallback={fallback ?? <p className="model-md-waiting">{text}</p>}>
       <MarkdownRender text={text} animate={animate} />
     </Suspense>
   );

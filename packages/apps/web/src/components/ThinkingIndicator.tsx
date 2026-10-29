@@ -4,7 +4,17 @@ import { LINES } from './brand-mesh';
 import './thinking-indicator.css';
 
 /** A fixed footprint while work continues; model prose explains the changing context. */
-export function ThinkingIndicator({ label }: { label?: string }) {
+export function ThinkingIndicator({
+  label,
+  activity,
+  detail,
+  elapsed,
+}: {
+  label?: string;
+  activity?: string;
+  detail?: string;
+  elapsed?: string;
+}) {
   const { t } = useTranslation('agent');
   return (
     <div className="thinking-indicator" role="status" aria-label={label ?? t('thinkingLabel')}>
@@ -26,8 +36,18 @@ export function ThinkingIndicator({ label }: { label?: string }) {
           </g>
         </svg>
       </span>
-      <span className="thinking-label" aria-hidden="true">
-        {t('thinkingLabel')}…
+      <span className="thinking-copy">
+        <span className="thinking-label" key={activity ?? label ?? 'thinking'}>
+          {activity ?? label ?? t('thinkingLabel')}…
+        </span>
+        {detail && (
+          <span className="thinking-detail" title={detail}>
+            {detail}
+          </span>
+        )}
+      </span>
+      <span className="thinking-elapsed" aria-hidden="true">
+        {elapsed}
       </span>
     </div>
   );

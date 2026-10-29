@@ -77,7 +77,7 @@ function stations(turn: AgentTurn): Station[] {
   return found;
 }
 
-/** A static thinking indicator while running; the checked process unfolds on request after completion. */
+/** One stable status line follows real work; the full process stays folded after completion. */
 export function AgentTurnPanel({
   turn,
   onResume,
@@ -151,7 +151,11 @@ export function AgentTurnPanel({
       data-history={!active || undefined}
     >
       {active ? (
-        <ThinkingIndicator />
+        <ThinkingIndicator
+          activity={steps.at(-1)?.name}
+          detail={steps.at(-1)?.target}
+          elapsed={seconds >= 8 ? t('seconds', { count: seconds }) : undefined}
+        />
       ) : (
         <details
           className="agent-turn-history"

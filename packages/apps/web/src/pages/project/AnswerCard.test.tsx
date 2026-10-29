@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { answerColumns } from '../../lib/answer-columns';
 import { answerTrend } from '../../lib/answer-trend';
@@ -952,4 +952,50 @@ test("an earlier attempt a later path's SQL contradicts is shown by its neutral 
     screen.getByText('구조화 질의로는 이 계산을 표현하지 못해 다른 경로로 계산했습니다.'),
   ).toBeInTheDocument();
   expect(screen.queryByText(contradicted)).toBeNull();
+});
+
+test('the process opens with readable interpretation and result while exact SQL and identifiers stay expandable', async () => {
+  const sql = "SELECT count(*) FROM events WHERE happened_at >= DATE '2026-09-01'";
+  render(
+    <AnswerCard
+      question={question({
+        answer: {
+          ...answer,
+          engine: 'queryspec',
+          fallthrough: [],
+          sql,
+          elapsed_ms: { intent: 7400, query: 1300 },
+          scanned_bytes: 299,
+          spec: {
+            measures: [
+              {
+                metric: 'metric_internal_long_id',
+                label: '마케팅 수신 동의 기록 수',
+                divide_by: null,
+              },
+            ],
+            dimensions: [],
+            period: { start: '2026-09-01', end: '2026-09-30' },
+            reason: '요청한 기간의 기록을 셉니다.',
+          },
+        },
+      })}
+    />,
+  );
+  await userEvent.click(screen.getByRole('button', { name: '근거' }));
+  const dialog = screen.getByRole('dialog', { name: '이 답을 만든 과정' });
+  const stages = dialog.querySelectorAll('.process-step');
+  expect(stages[0]).toHaveAttribute('open');
+  expect(stages[1]).not.toHaveAttribute('open');
+  expect(stages[2]).not.toHaveAttribute('open');
+  expect(stages[3]).toHaveAttribute('open');
+  expect(within(dialog).getByText('해석한 기간')).toBeVisible();
+  expect(within(dialog).getByText('2026-09-01 ~ 2026-09-30')).toBeVisible();
+  await userEvent.click(within(dialog).getByText('조회 SQL', { exact: true }));
+  await waitFor(() => expect(stages[2]).toHaveAttribute('open'));
+  expect(stages[2]).toHaveTextContent('2026-09-01');
+  await userEvent.click(within(dialog).getByText('조회 기준', { exact: true }));
+  expect(within(dialog).getByLabelText('QuerySpec JSON')).toHaveTextContent(
+    'metric_internal_long_id',
+  );
 });

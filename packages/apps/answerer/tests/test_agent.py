@@ -1799,3 +1799,42 @@ def test_a_runner_within_the_lease_grace_keeps_its_slot(client, as_user, connect
         json={"request_id": "agent-request-00002", "question": "지표 설명"},
     )
     assert response.status_code == 429
+
+
+def test_slow_observers_receive_latest_cumulative_draft_without_losing_transitions(
+    app, client, as_user, connected, enabled
+):
+    from application.questions.agent_models import view
+    from knoria_answerer.agent_stream import _OBSERVERS, changed, same_draft
+
+    receipt = create(client, as_user, connected)
+    turn = enabled.get(connected, receipt["turn"]["id"], "alice")
+    turn.status = "running"
+    turn.model_calls = 1
+    queue = asyncio.Queue(maxsize=32)
+    key = (connected, turn.id)
+
+    async def scenario():
+        _OBSERVERS.setdefault(key, set()).add(queue)
+        try:
+            for text in ["확인", "확인한 매출", "확인한 매출은 120원입니다."]:
+                turn.draft = text
+                turn.revision += 1
+                await changed(turn)
+            assert queue.qsize() == 1
+            latest = queue.get_nowait()
+            assert latest.draft == "확인한 매출은 120원입니다."
+            assert not same_draft(latest, latest.model_copy(update={"draft": "다른 응답"}))
+            assert not same_draft(latest, latest.model_copy(update={"model_calls": 2}))
+            assert not same_draft(latest, latest.model_copy(update={"cancel_requested": True}))
+            queue.put_nowait(latest)
+            turn.status = "completed"
+            await changed(turn)
+            assert queue.qsize() == 2
+            assert queue.get_nowait().draft == latest.draft
+            assert queue.get_nowait().status == "completed"
+            assert view(turn).draft == ""
+        finally:
+            _OBSERVERS.pop(key, None)
+
+    asyncio.run(scenario())
