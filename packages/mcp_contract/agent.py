@@ -10,6 +10,7 @@ from typing import Any
 from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 
 from application.questions.agent_choices import asked_back
+from application.questions.agent_evidence import kept_from
 from application.questions.agent_models import AgentTurn, ClarifyInput, ToolCall
 from application.questions.agent_service import renew_due
 from application.questions.agent_steps import narrate_plan, note_ready, split_done
@@ -378,6 +379,7 @@ class ModelTools:
                     ):
                         pin["analysis_revision"] = prior["analysis_revision"]
                 turn.source_revisions.update(found)
+                kept_from(turn, call.name, result)
             if turn.source_revisions or turn.graph_manifest:
                 result["host_answer_references"] = list(references(turn).values())
             return result

@@ -671,6 +671,7 @@ def _write() -> dict[str, Any]:
         ChoiceGround,
         ChoiceInput,
         ClarifyInput,
+        DocumentPassage,
     )
     from application.questions.agent_steps import close, note_ready
     from application.questions.question_store import (
@@ -811,6 +812,19 @@ def _write() -> dict[str, Any]:
         finished_at=AT + timedelta(minutes=4),
         text="확인한 정의에 따른 결과입니다.",
         question_ids=[QUESTION],
+        # The passages its answer cites, for its result card (agent_evidence, 2026-10-29).
+        document_evidence=[
+            DocumentPassage(
+                document_id=DOCUMENT,
+                document_name="매출 정의.md",
+                section="정의",
+                segment=0,
+                last_modified="2026-09-20",
+                text="매출은 결제 완료 금액의 합입니다.",
+                source_url="https://docs.example.com/revenue",
+                via="get_document_evidence",
+            )
+        ],
     )
     agent.advance("understand")
     agent.advance("query", "rollback-query", stage="queryspec", step="query")

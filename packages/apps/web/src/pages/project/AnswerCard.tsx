@@ -59,6 +59,7 @@ import { useGrownOnce } from '../../lib/grown-once';
 import { jobError } from '../../lib/jobs';
 import { withheldReason } from '../../lib/questions';
 import { SaveReference } from '../evaluation/SaveReference';
+import { DocumentAnswerCard } from './DocumentAnswerCard';
 import { sayNote } from '../../lib/notes';
 
 /** Rows few enough that the table is the answer even under a chart. */
@@ -766,6 +767,16 @@ function AnswerCardContent({
   if (question.status === 'running' && !seenRunning) setSeenRunning(true);
   const arrived = seenRunning && question.status !== 'running';
   const card = inCard(question);
+  // An agent's answer drawn from documents alone: the passages it cites, as a card.
+  const passages =
+    agent &&
+    agent.mode !== 'preface' &&
+    question.status === 'chat' &&
+    !question.withheld &&
+    !question.parts?.length &&
+    !agent.turn.question_ids.length
+      ? (agent.turn.document_evidence ?? [])
+      : [];
   // The plan's own mistake (core/query/answer.py _PLAN_CRASHED) is said as what it is, in
   // the reader's language: an internal error, kept with the question.
   const crashed = PLAN_MISTAKES.has(answer?.refusal?.code ?? '');
@@ -1037,6 +1048,14 @@ function AnswerCardContent({
               <Fallthroughs passed={answer!.fallthrough!} />
             )}
           </>
+        )}
+        {passages.length > 0 && (
+          <DocumentAnswerCard
+            question={question}
+            passages={passages}
+            projectId={snapshot?.project_id}
+            canSave={Boolean(onVerify)}
+          />
         )}
         {onDiscuss &&
           !question.withheld &&

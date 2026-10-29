@@ -22,6 +22,7 @@ from application.questions.agent_context import (
     sources_read,
 )
 from application.questions.agent_counts import row_cuts, sections_held, text_held
+from application.questions.agent_evidence import cited
 from application.questions.agent_models import AgentTurn, Phase, ToolCall
 from application.questions.agent_service import AgentService, renew_due
 from application.questions.agent_steps import (
@@ -946,6 +947,10 @@ class AgentLoop:
                     turn.source_scope = turn.scope.model_copy(deep=True)
                     turn.scope = AnsweredScope.of(EVERYTHING)
                 turn.draft = ""
+                # Its result card's passages: those its answer cites, kept only by an answer.
+                turn.document_evidence = (
+                    cited(turn) if turn.status == "completed" and turn.clarification is None else []
+                )
                 for call in turn.calls:
                     call.result = None  # results are in the transcript or their scoped resources
                 turn.finished_at = datetime.now(UTC)

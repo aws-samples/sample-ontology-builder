@@ -18789,6 +18789,91 @@
     "type": "object",
     "title": "DocumentOverview"
    },
+   "DocumentPassage": {
+    "properties": {
+     "document_id": {
+      "type": "string",
+      "title": "Document Id"
+     },
+     "document_name": {
+      "type": "string",
+      "title": "Document Name",
+      "default": ""
+     },
+     "collection_id": {
+      "type": "string",
+      "title": "Collection Id",
+      "default": ""
+     },
+     "path": {
+      "type": "string",
+      "title": "Path",
+      "default": ""
+     },
+     "section": {
+      "type": "string",
+      "title": "Section",
+      "default": ""
+     },
+     "page": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Page"
+     },
+     "segment": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Segment"
+     },
+     "last_modified": {
+      "type": "string",
+      "title": "Last Modified",
+      "default": ""
+     },
+     "text": {
+      "type": "string",
+      "title": "Text",
+      "default": ""
+     },
+     "source_url": {
+      "type": "string",
+      "title": "Source Url",
+      "default": ""
+     },
+     "uri": {
+      "type": "string",
+      "title": "Uri",
+      "default": ""
+     },
+     "via": {
+      "type": "string",
+      "enum": [
+       "search_documents",
+       "get_document_evidence"
+      ],
+      "title": "Via"
+     }
+    },
+    "type": "object",
+    "required": [
+     "document_id",
+     "via"
+    ],
+    "title": "DocumentPassage",
+    "description": "A passage a document tool returned the turn (agent_evidence.kept_from): where it\nis in which document, and its words, as the tool gave them. The turn keeps the ones\nits final answer cites (agent_evidence.cited); a reader is shown those of documents\nthey may see now (view)."
+   },
    "DocumentPublication": {
     "properties": {
      "analysis_version": {
@@ -32021,6 +32106,14 @@
       },
       "type": "array",
       "title": "Narration",
+      "default": []
+     },
+     "document_evidence": {
+      "items": {
+       "$ref": "#/components/schemas/DocumentPassage"
+      },
+      "type": "array",
+      "title": "Document Evidence",
       "default": []
      }
     },

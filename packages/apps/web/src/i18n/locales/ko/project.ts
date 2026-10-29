@@ -81,6 +81,23 @@ export default {
       other: '이 답은 지금 보여 드릴 수 없습니다.',
     },
   },
+  documentAnswer: {
+    label: '자료에서 찾은 답',
+    title: '자료 {{count}}건에서 찾은 내용',
+    status: '자료 기준, 미승인',
+    count: '인용 {{count}}곳',
+    unnamed: '이름 없는 자료',
+    page: '{{page}}쪽',
+    segment: '{{segment}}번째 조각',
+    openPage: '원본 페이지 열기',
+    openOriginal: '원문 열기',
+    basisTitle: '이 답이 근거로 삼은 자료',
+    fullTitle: '인용한 구절 전체',
+    via: {
+      get_document_evidence: '원문을 읽어 확인',
+      search_documents: '검색 결과의 구절',
+    },
+  },
   evidence: {
     stages: '답변 처리 단계',
     returnedRows: '반환된 행',
