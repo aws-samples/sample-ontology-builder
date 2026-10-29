@@ -97,6 +97,7 @@ from core.knowledge.row_identity import measure_row_identities
 from core.knowledge.scan_floor import answered, propose_floors
 from core.knowledge.scope_coverage import measure_scope_coverage
 from core.knowledge.semantics import measure_semantics, propose_labels
+from core.knowledge.service_namesakes import told_apart
 from core.knowledge.thresholds import with_parallel_readings, with_threshold_readings
 from core.knowledge.time_partitions import (
     confirm_time_partitions,
@@ -879,6 +880,9 @@ class Pipeline:
             # Published metrics of the tables analysed computing alike made one too, but for
             # those a person named (namesakes.fold_published).
             snapshot = fold_published(snapshot, (t.id for t in effective.tables))
+            # Their metrics named apart from other services', the words several services'
+            # share given to the registry's count or to none (service_namesakes.py).
+            snapshot = told_apart(snapshot, (t.id for t in effective.tables))
             context = self.context_for_run(run) if self.context_for_run else None
             if context:
                 required = {
