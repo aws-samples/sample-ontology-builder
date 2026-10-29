@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { routeDecisions, showcase } from './showcase';
 
 for (const count of [1, 6]) {
-  test(`priority summary opens all ${count} decisions in a content-sized popup`, async ({
+  test(`priority summary opens all ${count} decisions in a popup of one size that fits the window`, async ({
     page,
     request,
   }) => {
@@ -36,7 +36,12 @@ for (const count of [1, 6]) {
       await expect(dialog.getByRole('article').getByRole('heading')).toHaveText(
         `Decision ${count}`,
       );
-      expect((await dialog.boundingBox())!.height).toBeLessThan(count === 1 ? 550 : 800);
+      // One size whatever the count (decision-inbox.css: 820px, less in a shorter window):
+      // the list and the open decision scroll inside it, the dialog never grows or jumps.
+      expect((await dialog.boundingBox())!.height).toBe(820);
+      await page.setViewportSize({ width: 1440, height: 700 });
+      expect((await dialog.boundingBox())!.height).toBe(700 - 48);
+      await page.setViewportSize({ width: 1440, height: 1000 });
       await page.screenshot({ path: `/tmp/knoria-decisions-${count}.png` });
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(dialog.getByRole('button', { name: '변경 내용과 영향 검토' })).toBeVisible();

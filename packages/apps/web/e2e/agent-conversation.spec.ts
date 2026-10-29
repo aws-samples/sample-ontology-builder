@@ -660,6 +660,11 @@ test('thinking uses the Knoria mark without changing layout and keeps all steps 
   const c = await conversation(page);
   try {
     const indicator = page.locator('.thinking-indicator');
+    // The turn's own indicator: until the question has its turn, the question's stands in
+    // for it (QuestionProgress), and the steps below are the turn's. On CI's slower
+    // runner the turn came after the mark was taken, and the hand-over read as the mark
+    // changing (2026-10-28).
+    await expect(page.locator('.agent-turn[data-active] .thinking-indicator')).toBeVisible();
     await expect(indicator).toHaveAttribute('aria-label', '생각 중');
     const mark = await indicator.locator('img').elementHandle();
     const before = await indicator.boundingBox();

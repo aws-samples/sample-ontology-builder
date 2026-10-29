@@ -598,6 +598,10 @@ test('a month with no value is drawn as no light at all, in the browser', async 
   );
   const plot = page.getByRole('group', { name: 'amount 추이' });
   await expect(plot).toBeVisible();
+  // The thread keeps its newest lines in view, the table under the chart among them, and
+  // a canvas off screen is not drawn (useAmbient): the chart is brought into view to be
+  // drawn, then given its reveal.
+  await plot.scrollIntoViewIfNeeded();
   await page.waitForTimeout(1400);
   // How much light the canvas holds in a column: at a month with a value, and at the gap.
   const light = await plot.evaluate((el) => {
