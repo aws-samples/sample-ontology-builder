@@ -10,15 +10,13 @@ Synthetic region copies of one licenses table, by hand (customer-a the default):
 import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
-from types import SimpleNamespace
 
 import duckdb
 import pytest
 from mcp_contract.views import answer_view
 
-from application.questions.agent_loop import earlier_results, person_asked
-from application.questions.agent_models import ToolCall
-from application.questions.outside_parts import settled, settled_by
+from application.questions.agent_loop import person_asked
+from application.questions.outside_parts import found_values, settled, settled_against
 from core.analysis.athena import QueryResult
 from core.knowledge.model import TermKnowledge, TermRef
 from core.query.answer import answer
@@ -138,20 +136,20 @@ def test_asked_when_no_part_found_it_within_the_default(database):
     assert asked is not None and asked["term"] == "LIC-NAME-0007"
 
 
-def test_an_earlier_data_question_of_the_turn_settles_a_later_ask(database):
-    """Not split: the agent asked each region apart, in one turn."""
+def test_what_a_turn_found_settles_a_later_ask(database):
+    """Not split: the agent asked each region apart in one turn; the turn keeps the
+    values its results found rows by (AgentTurn.found_values), its results gone from
+    the calls once in the transcript."""
     _, eu = part(database, "eu", "LIC-NAME-0002")
     _, us = part(database, "us", "LIC-NAME-0002")
-    first = ToolCall(id="c1", name="ask", arguments={}, question_id="q-eu", result=eu)
-    second = ToolCall(id="c2", name="ask", arguments={}, question_id="q-us")
-
-    turn = SimpleNamespace(calls=[first, second])
-    settled_us = settled_by(us, earlier_results(turn, second))
+    found = found_values([eu])
+    assert "LIC-NAME-0002" in found and "customer-a" in found
+    settled_us = settled_against(us, found)
     assert settled_us["status"] == "answered" and person_asked(settled_us) is None
-    # Another tool's result (not a data question) settles nothing.
-    other = ToolCall(id="c0", name="list_metrics", arguments={}, result=eu)
-
-    assert settled_by(us, earlier_results(SimpleNamespace(calls=[other, second]), second)) == us
+    # The default's own value is no value the entity was found by.
+    assert settled_against(us, {"customer-a"}) == us
+    # A split's answered parts count, as the split's result holds them.
+    assert found_values([{"status": "split", "part_results": [eu, us]}]) == found
 
 
 # The shape of 2026-10-29 eval AF: the QuerySpec path, the split's parts naming each
@@ -394,17 +392,42 @@ def test_found_in_no_copy_within_the_default_is_asked_as_before(named_database):
     assert ours.description.endswith("0건") and every.description.endswith("1건")
 
 
-def test_a_part_read_again_by_its_id_is_settled_too(database):
-    """Eval AH: the agent read the asking part again with get_question after the split."""
-    _, eu = part(database, "eu", "LIC-NAME-0002")
-    _, us = part(database, "us", "LIC-NAME-0002")
-    split = ToolCall(
-        id="c1",
-        name="ask",
-        arguments={},
-        question_id="q",
-        result={"status": "split", "part_results": settled([eu, us])},
+def test_a_copy_whose_metric_of_the_figure_is_named_otherwise_is_read_too(named_database):
+    """Eval AI: the US copy's sum of what remains was remaining_quantity_total, the EU
+    copy's remaining_quantity; the figure read as its metric computes it in the copy."""
+    from test_query import FakeModel
+    from trino_duckdb import to_duckdb
+
+    from core.knowledge.model import MetricKnowledge
+    from core.query.spec import Condition, Dimension, Measure, QuerySpec
+
+    def summed(region, name):
+        return MetricKnowledge(
+            id=f"m-{region}", name=name, label="잔여 수량", table=f"dw.named_{region}",
+            aggregation="sum", target_column="remaining", filters=[], time_column=None,
+        )  # fmt: skip
+
+    known = named_known().model_copy(
+        update={"metrics": [summed("us", "remaining_total"), summed("eu", "remaining")]}
     )
-    again = ToolCall(id="c2", name="get_question", arguments={}, question_id="q-us")
-    turn = SimpleNamespace(calls=[split, again])
-    assert person_asked(settled_by(us, earlier_results(turn, again))) is None
+    us = "dw.named_us"
+    spec = QuerySpec(
+        answerable=True,
+        dimensions=[Dimension(table=us, column="doc_id", label="문서 ID")],
+        measures=[Measure(metric="m-us", label="잔여 수량")],
+        filters=[Condition(table=us, column="name", op="=", value="license-name-0002")],
+    )
+
+    def run_sql(_table, sql_, *_checked, **_limits):
+        found = named_database.execute(to_duckdb(str(sql_)))
+        return QueryResult(
+            [c[0] for c in found.description],
+            [[None if v is None else str(v) for v in row] for row in found.fetchall()],
+            0,
+        )
+
+    model = FakeModel(spec.model_dump(mode="json"))
+    question = "라이선스 US(named_us)의 license-name-0002 잔여 수량"
+    given = answer(question, known, client=model, model_id="m", run_sql=run_sql, today=DAY)
+    assert given.status == "answered", (given.message, given.fallthrough)
+    assert given.rows == [["doc-1", "236"]] and "named_eu" in given.sql

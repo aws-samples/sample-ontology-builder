@@ -29,6 +29,7 @@ from application.knowledge.evaluation_models import EvaluationRun
 from application.knowledge.evaluation_runner import CASE_LANES, AgentAnswered, CaseRunner
 from application.knowledge.knowledge_store import KnowledgeRepository, KnowledgeVersion
 from application.knowledge.project_graph import ProjectGraph
+from application.questions.agent_loop import ended_asking
 from application.questions.agent_models import AgentTurn, TurnInput
 from application.questions.agent_service import AgentService
 from application.questions.agent_steps import first_result_ms
@@ -347,6 +348,11 @@ def _asked_back(runner: CaseRunner, turn: AgentTurn) -> str | None:
         return None
     if turn.clarification is not None:
         return turn.id
+    if not ended_asking(turn):
+        # The turn answered past every card a data question showed (one settled by the
+        # turn's other results, outside_parts): nothing is asked back (2026-10-29 eval
+        # AI graded an answered turn as asking, a part's stored card beside its text).
+        return None
     waiting = [q for q in _questions(runner, turn) if q.status == "needs_clarification"]
     return waiting[-1].id if waiting else None
 

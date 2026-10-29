@@ -23,16 +23,17 @@ from core.query.asked_words import asked
 from core.query.outside_default import outside_asked, read_values
 
 
-def _found(result: dict[str, Any], word: str, defaults: list[str]) -> bool:
-    """Whether a result answered rows read by a value the asked word writes (the value
-    looked up, or one the asked question names): a text its SQL compares a column with,
-    not the default's own."""
-    if result.get("status") != "answered" or not result.get("rows"):
-        return False
-    asked = word.casefold()
-    return any(
-        v.casefold() in asked for v in read_values(str(result.get("sql", ""))) if v not in defaults
-    )
+def found_values(results: list[dict[str, Any]]) -> set[str]:
+    """The texts the answered results (and their parts) that came back with rows compare
+    a column with in their SQL: what each found was read by."""
+    found: set[str] = set()
+    for result in results:
+        if not isinstance(result, dict):
+            continue
+        if result.get("status") == "answered" and result.get("rows"):
+            found |= read_values(str(result.get("sql", "")))
+        found |= found_values(result.get("part_results") or [])
+    return found
 
 
 def _language(text: str) -> str:
@@ -52,12 +53,13 @@ def outside_ask(result: dict[str, Any]) -> tuple[str, list[str]]:
     return outside_asked([str(o.get("meaning", "")) for o in clarification.get("options") or []])
 
 
-def settled_by(result: dict[str, Any], others: list[dict[str, Any]]) -> dict[str, Any]:
+def settled_against(result: dict[str, Any], found: set[str]) -> dict[str, Any]:
     """`result`, its question back of rows outside the default answered instead when one
-    of `others` found the looked-up entity within it: nothing here, said so; else as it
-    is."""
+    of the values another result `found` rows by (found_values: not the default's own) is
+    one the asked word writes: nothing here, said so; else as it is."""
     word, defaults = outside_ask(result)
-    if not word or not any(_found(o, word, defaults) for o in others if o is not result):
+    asked_word = word.casefold()
+    if not word or not any(v.casefold() in asked_word for v in found if v not in defaults):
         return result
     clarification = result.get("clarification") or {}
     said = asked(
@@ -68,6 +70,11 @@ def settled_by(result: dict[str, Any], others: list[dict[str, Any]]) -> dict[str
     )
     kept = {k: v for k, v in result.items() if k not in {"clarification", "next_action"}}
     return kept | {"status": "answered", "message": said, "rows": [], "columns": []}
+
+
+def settled_by(result: dict[str, Any], others: list[dict[str, Any]]) -> dict[str, Any]:
+    """`result` settled by the values `others` found rows by (settled_against)."""
+    return settled_against(result, found_values([o for o in others if o is not result]))
 
 
 def settled(results: list[dict[str, Any]]) -> list[dict[str, Any]]:

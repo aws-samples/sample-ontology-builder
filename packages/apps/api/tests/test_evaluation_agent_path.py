@@ -2,6 +2,7 @@
 through the first-screen agent: the same loop, prompts and MCP tools, privately."""
 
 import json
+import re
 import threading
 from datetime import UTC, datetime
 
@@ -67,6 +68,8 @@ class Routed:
             return self.engine.converse(**request)
         self.agent_requests.append(json.loads(json.dumps(request, default=str)))
         content = self.script.pop(0)
+        # A step of the script written from what the agent was sent (an id it was given).
+        content = content(request) if callable(content) else content
         return {
             "output": {"message": {"role": "assistant", "content": content}},
             "usage": {"inputTokens": 10, "outputTokens": 5},
@@ -726,3 +729,61 @@ def test_on_the_engine_path_the_first_result_is_the_answer(client, as_user, app,
     )
     before = run["results"][0]["before"]
     assert before["first_result_ms"] == before["elapsed_ms"]
+
+
+def test_a_turn_answering_past_a_part_s_settled_card_is_graded_answered(
+    client, as_user, app, project, agent_chat, monkeypatch
+):
+    """Eval AI's shape: the question split by region copy; the EU part found the license
+    within the default, the US part asked whose rows (0 / every customer's 1); the agent
+    read the US part again by its id and answered from the EU part. The settled card
+    rides on no result: the case is answered, no clarification (2026-10-29)."""
+    from core.knowledge.model import TermKnowledge
+    from core.query.outside_default import Outside, asked_back, meanings
+
+    value = "license-name-0002"
+    eu, us = f"EU 라이선스 {value} 잔여", f"US 라이선스 {value} 잔여"
+    ours = TermKnowledge(
+        term="우리 회사", meaning="", refers=[], default_filter=True, source="t", added_by="t",
+        added_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )  # fmt: skip
+    outside = Outside(ours, None, "고객", value, lambda: 1)  # type: ignore[arg-type]
+    card = asked_back(outside, us, 0, 1)
+    assert card.options[0].meaning == meanings(value, ours, "고객")["ours"]
+
+    def ask(self, project_id, text, snapshot, *args, **kwargs):
+        common = {"question": text, "knowledge_version": snapshot.version}
+        if text == eu:
+            return Answer(
+                **common, status="answered", engine="queryspec", columns=["remaining"],
+                rows=[["236"]], sql=f"SELECT remaining FROM d.eu WHERE name = '{value}' "
+                "AND customer_id = 'c-001'",
+            )  # fmt: skip
+        if text == us:
+            return Answer(
+                **common, status="needs_clarification", clarification=card,
+                message=card.question,
+            )  # fmt: skip
+        return Answer(**common, status="split", parts=[eu, us])
+
+    monkeypatch.setattr(QuestionRunner, "ask", ask)
+
+    def reread(request):
+        # The US part's id, as the split's result gave it: read again by its id.
+        seen = json.dumps(request["messages"], ensure_ascii=False)
+        ids = re.findall(r"question-[0-9a-f-]+", seen)
+        return tool("get_question", {"question_id": ids[-1]}, id="call-2")
+
+    routed = Routed(
+        app.state.evaluation_model_client(),
+        tool("ask", {"question": f"라이선스 {value}의 잔여 수량"}),
+        reread,
+        text("EU에서 확인: 잔여 236. US에는 기본 필터 범위 안에 없습니다."),
+    )
+    app.state.evaluation_model_client = lambda: routed
+    checks = [{"kind": "number", "minimum": 236, "maximum": 236}]
+    run = start(client, as_user, project, [case(f"라이선스 {value}의 잔여 수량", checks)])
+    assert run["status"] == "completed", run
+    before = run["results"][0]["before"]
+    assert before["status"] == "answered", before
+    assert "236" in before["message"] and "어느 범위" not in before["message"]
