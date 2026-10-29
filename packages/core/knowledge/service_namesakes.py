@@ -1,5 +1,5 @@
-"""Metrics of several services under one name: told apart by their tables, the words they
-share given to the registry's count, or to none.
+"""Metrics of several services under one name: told apart by their tables' business words,
+the words they share given to the registry's count where one is their home.
 
 An analysis names each table's metrics on its own, and the tables of every service count
 the same things: each service's device table is "단말 수", its synonyms "기기 수", "단말
@@ -15,17 +15,17 @@ their rows found there (registry_of, the rule service_choice reads a registry by
 Here, after an analysis is merged over the knowledge (before people's edits are
 replayed, so their words win), on the metrics of the tables analysed:
 
-- a word naming valid metrics on tables of two services or more is no name of a single
-  service's metric: it is the registry's count of a concept when it names counts of that
-  concept on tables of two services or more and the concept has a registry (its count:
-  valid, no condition, no ratio, the instances counted), and nobody's otherwise (the
-  question is then asked which service, or read from the registry: service_choice);
+- a word naming valid metrics on tables of two services or more is the registry's count
+  of a concept when it names counts of that concept on tables of two services or more and
+  the concept has a registry (its count: valid, no condition, no ratio, the instances
+  counted): no other metric's then, and the registry's count's if it was not; a word
+  with no such home stays where it is, asked back when a question says it
+  (name_collisions, service_choice);
 - a metric whose label names valid metrics on tables of two services or more, or on two
-  copies of one table (labels.table_families: a region's copy), has its table's name
-  after its label ("단말 수 · alpha_devices_us"; its table's label where the name would
-  make it too long for a name), as tables sharing a label are shown
-  (labels.table_labels); its label is no name of it then, but for the registry's count,
-  which keeps every word it had.
+  copies of one table (labels.table_families: a region's copy), has the shortest business
+  words telling its table from theirs after its label (_marks: "단말 수 · Alpha", "단말
+  수 · Alpha US"), never a physical name, within a name's length (labels.a_name); its
+  label stays one of its names, but where the registry's count took the word.
 
 Words are compared as semantics._norm reads them; metrics a person's edit or term names
 are left as they are (time_partitions.named_metrics). The forms in other languages of
@@ -33,6 +33,7 @@ the metrics changed no longer fit their words (forms.basis) and are written agai
 the version is published (application/knowledge/translation.py).
 """
 
+import re
 from collections import defaultdict
 from collections.abc import Iterable
 
@@ -156,15 +157,40 @@ def registry_counts(snapshot: KnowledgeSnapshot) -> dict[str, MetricKnowledge]:
     return found
 
 
-def _marked(snapshot: KnowledgeSnapshot, m: MetricKnowledge) -> str | None:
-    """`m`'s label with its table's name after it, or its table's label where the name
-    makes it no name (labels.a_name: past NAME_LENGTH); None when neither fits."""
-    table = snapshot.table(m.table)
-    for mark in (table.name, table.label):
-        label = f"{m.label.strip()}{MARK}{mark.strip()}"
-        if mark.strip() and a_name(label):
-            return label
-    return None
+def _words(label: str) -> list[str]:
+    """A label's words as written (letters and digits; its parentheses dropped)."""
+    return re.findall(r"[0-9A-Za-z가-힣]+", label)
+
+
+def _marks(
+    snapshot: KnowledgeSnapshot,
+    group: list[str],
+    services: dict[str, str],
+    family: dict[str, set[str]],
+) -> dict[str, str]:
+    """Table id -> the shortest business words telling it from the other tables of
+    `group` (tables of metrics named alike): its service where no other is of it; where
+    the others of its service are copies of it (labels.table_families), its service and
+    the words of its label theirs lack (a region: "JME EU"); else its label, else its
+    service. Never its physical name, never parentheses (semantics._heads reads a final
+    "(x)" as another name). A table no mark tells apart is left out."""
+    found: dict[str, str] = {}
+    for table_id in group:
+        service = services.get(table_id, "")
+        own_service = [t for t in group if t != table_id and services.get(t) == service]
+        label = " ".join(_words(snapshot.table(table_id).label))
+        if service and not own_service:
+            found[table_id] = service
+        elif service and all(t in family.get(table_id, ()) for t in own_service):
+            theirs = {w.lower() for t in own_service for w in _words(snapshot.table(t).label)}
+            own = [w for w in _words(snapshot.table(table_id).label) if w.lower() not in theirs]
+            found[table_id] = " ".join(dict.fromkeys([service, *own])) if own else label
+        else:
+            found[table_id] = label or service
+    seen: dict[str, int] = defaultdict(int)
+    for mark in found.values():
+        seen[_norm(mark)] += 1
+    return {t: m for t, m in found.items() if m and seen[_norm(m)] == 1}
 
 
 def told_apart(snapshot: KnowledgeSnapshot, analysed: Iterable[str]) -> KnowledgeSnapshot:
@@ -191,7 +217,8 @@ def told_apart(snapshot: KnowledgeSnapshot, analysed: Iterable[str]) -> Knowledg
     def spread(named: list[MetricKnowledge]) -> int:
         return len({services[m.table] for m in named if m.table in services})
 
-    # Each word of two services or more -> the registry's count it is a name of (None: none).
+    # Each word of two services or more -> the registry's count it goes to, None where no
+    # registry's count is its home (it stays where it is: the ask-back reads it).
     shared: dict[str, str | None] = {}
     for word, named in by_word.items():
         if spread(named) < 2:
@@ -203,11 +230,11 @@ def told_apart(snapshot: KnowledgeSnapshot, analysed: Iterable[str]) -> Knowledg
                 home = count.id
         shared[word] = home
     keep = named_metrics(snapshot)
-    registered = {count.id for count in homes.values()}
     gained: dict[str, list[str]] = defaultdict(list)
     for word, home in shared.items():
         if home is not None:
             gained[home].append(word)
+    marks: dict[str, dict[str, str]] = {}
 
     out = []
     for m in snapshot.metrics:
@@ -216,16 +243,21 @@ def told_apart(snapshot: KnowledgeSnapshot, analysed: Iterable[str]) -> Knowledg
             continue
         label = _norm(m.label)
         holders = by_word.get(label, [])
+        group = sorted({h.table for h in holders})
         apart = label in shared or any(h.table in family.get(m.table, ()) for h in holders)
         update: dict[str, object] = {}
-        # A registry's count keeps its own words: it is no single service's.
-        home = m.id in registered
-        words = [s for s in m.synonyms if home or shared.get(_norm(s), m.id) == m.id]
-        marked = _marked(snapshot, m) if apart and len({h.table for h in holders}) > 1 else None
-        if marked is not None:
-            update["label"] = marked
-            if home and label not in {_norm(w) for w in words}:
-                words.append(m.label.strip())
+        # A word gone to the registry's count is no other's.
+        words = [s for s in m.synonyms if shared.get(_norm(s)) in (None, m.id)]
+        if apart and len(group) > 1:
+            if label not in marks:
+                marks[label] = _marks(snapshot, group, services, family)
+            mark = marks[label].get(m.table)
+            marked = f"{m.label.strip()}{MARK}{mark}" if mark else ""
+            if marked and a_name(marked):
+                update["label"] = marked
+                # Its label stays a name of it unless the registry's count took the word.
+                if shared.get(label) in (None, m.id) and label not in {_norm(w) for w in words}:
+                    words.append(m.label.strip())
         said = {_norm(w) for w in [str(update.get("label", m.label)), *words]}
         for word in gained.get(m.id, []):
             if word not in said:

@@ -22,18 +22,18 @@ from core.knowledge.service_namesakes import registry_counts, table_services, to
 SHAPE = ["id", "model", "customer", "os", "patched", "enrolled"]
 
 
-def devices(name: str, columns=SHAPE) -> TableKnowledge:
+def devices(name: str, label: str, columns=SHAPE) -> TableKnowledge:
     return TableKnowledge(
         id=f"dw.{name}", source_id="s", database="dw", name=name, role="dimension",
-        label=f"{name} 단말", key_columns=["id"], key_verified=True,
+        label=label, key_columns=["id"], key_verified=True,
         columns=[ColumnKnowledge(name=c, type="string", role="identifier" if c == "id"
                                  else "attribute") for c in columns],
     )  # fmt: skip
 
 
-def plain(name: str, *columns: str, role="event") -> TableKnowledge:
+def plain(name: str, label: str, *columns: str, role="event") -> TableKnowledge:
     return TableKnowledge(
-        id=f"dw.{name}", source_id="s", database="dw", name=name, role=role, label=name,
+        id=f"dw.{name}", source_id="s", database="dw", name=name, role=role, label=label,
         columns=[ColumnKnowledge(name=c, type="string", role="other") for c in columns],
     )  # fmt: skip
 
@@ -73,6 +73,9 @@ METRICS = [
     # Two services' error logs: a word of both, counting no instances.
     count("alpha_errors", "errors", "오류 수", "에러 건수", target="code"),
     count("bravo_errors", "errors", "에러 건수", target="code"),
+    # A label of the region copies alone: told apart by the region.
+    count("alpha_devices_us", "systems", "OS 종류 수", target="os"),
+    count("alpha_devices_eu", "systems", "OS 종류 수", target="os"),
     # A word of one service alone stays where it is.
     count("bravo_devices", "patched", "패치 단말 수", "패치 기기", target="patched"),
 ]
@@ -80,13 +83,13 @@ METRICS = [
 
 def knowing(*, joins=True, metrics=METRICS, **extra) -> KnowledgeSnapshot:
     tables = [
-        devices("hub_devices"),
-        devices("alpha_devices_us"),
-        devices("alpha_devices_eu"),
-        devices("bravo_devices", ["id", "serial", "owner"]),
-        plain("alpha_devices_us_groups", "_parent_id", "value", role="other"),
-        plain("alpha_errors", "code", "at"),
-        plain("bravo_errors", "code", "at"),
+        devices("hub_devices", "기기 등록 현황"),
+        devices("alpha_devices_us", "Alpha 단말(US)"),
+        devices("alpha_devices_eu", "Alpha 단말(EU)"),
+        devices("bravo_devices", "Bravo 단말", ["id", "serial", "owner"]),
+        plain("alpha_devices_us_groups", "단말 그룹", "_parent_id", "value", role="other"),
+        plain("alpha_errors", "Alpha 오류 로그", "code", "at"),
+        plain("bravo_errors", "Bravo 오류 로그", "code", "at"),
     ]
     links = [
         joined("alpha_devices_us", "hub_devices"),
@@ -136,35 +139,42 @@ def test_words_of_several_services_go_to_the_registry_s_count_and_namesakes_are_
     known = knowing()
     out = by_table(told_apart(known, (t.id for t in known.tables)))
     hub = out[("hub_devices", "devices")]
-    # Its own words kept, its label one of them; the device counts' shared words its own.
-    assert hub.label == "기기 수 · hub_devices"
+    # Its service tells it apart; its own words kept, the device counts' shared words its own.
+    assert hub.label == "기기 수 · common"
     assert hub.synonyms == ["기기 대수", "기기 수", "단말 수", "단말 대수"]
     us = out[("alpha_devices_us", "devices")]
-    assert us.label == "단말 수 · alpha_devices_us"
+    # Two tables of its service, one no copy of it: its label's words, never its name.
+    assert us.label == "단말 수 · Alpha 단말 US"
     # A word its region's copy alone shares stays: which copy is asked (family_choice).
     assert us.synonyms == ["알파 단말"]
-    assert out[("alpha_devices_eu", "devices")].label == "단말 수 · alpha_devices_eu"
+    assert out[("alpha_devices_eu", "devices")].label == "단말 수 · Alpha 단말 EU"
+    # Region copies alone: the service and the region.
+    systems = out[("alpha_devices_us", "systems")]
+    assert (systems.label, systems.synonyms) == ("OS 종류 수 · alpha US", ["OS 종류 수"])
+    assert out[("alpha_devices_eu", "systems")].label == "OS 종류 수 · alpha EU"
     bravo = out[("bravo_devices", "devices")]
-    assert (bravo.label, bravo.synonyms) == ("단말 수 · bravo_devices", ["디바이스 수"])
+    assert (bravo.label, bravo.synonyms) == ("단말 수 · bravo", ["디바이스 수"])
     child = out[("alpha_devices_us_groups", "devices")]
-    assert (child.label, child.synonyms) == ("단말 수 · alpha_devices_us_groups", [])
-    # A word of two services counting no instances is nobody's: the service is asked.
-    errors = out[("alpha_errors", "errors")]
-    assert (errors.label, errors.synonyms) == ("오류 수", [])
-    assert out[("bravo_errors", "errors")].label == "에러 건수 · bravo_errors"
+    assert (child.label, child.synonyms) == ("단말 수 · 단말 그룹", [])
+    # A word of two services with no registry's count stays where it is: it is asked back.
+    assert out[("alpha_errors", "errors")] == known.metrics[5]
+    errors = out[("bravo_errors", "errors")]
+    assert (errors.label, errors.synonyms) == ("에러 건수 · bravo", ["에러 건수"])
     # One service's own word is left as it is.
     assert out[("bravo_devices", "patched")] == known.metrics[-1]
-    # Each word names one metric now, the registry's for the shared device words.
+    # The shared device words name the registry's count alone; no label holds a table name.
     named = [m for m in out.values() if "단말 수" in names_of(m) or "기기 수" in names_of(m)]
     assert [m.id for m in named] == [hub.id]
+    assert not [m for m in out.values() if m.table.removeprefix("dw.") in m.label]
 
 
-def test_with_no_registry_the_shared_words_are_nobody_s():
+def test_with_no_registry_the_shared_words_stay_where_they_are():
     known = knowing(joins=False)
     out = by_table(told_apart(known, (t.id for t in known.tables)))
     hub = out[("hub_devices", "devices")]
-    assert (hub.label, hub.synonyms) == ("기기 수 · hub_devices", ["기기 대수"])
-    assert not [m for m in out.values() if "단말 수" in names_of(m)]
+    assert (hub.label, hub.synonyms) == ("기기 수 · common", ["기기 대수", "기기 수"])
+    bravo = out[("bravo_devices", "devices")]
+    assert bravo.synonyms == ["디바이스 수", "기기 수", "단말 대수", "단말 수"]
 
 
 def test_once_told_apart_nothing_changes_again():
