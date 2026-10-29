@@ -166,7 +166,7 @@ async function greetedLive(page: Page) {
   const onItsWay = page.locator(".qa-answer[data-status='running']");
   await expect(onItsWay).toBeVisible();
   await expect(onItsWay).not.toHaveClass(/\bqa-card\b/);
-  await expect(onItsWay.locator('svg.loader-mark')).toBeVisible();
+  await expect(onItsWay.locator('.thinking-indicator')).toBeVisible();
   const reply = page.locator('.qa-answer[data-arrived]');
   await expect(reply).toHaveCount(1, { timeout: 10_000 });
   return reply;
