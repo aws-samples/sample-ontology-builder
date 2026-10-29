@@ -18,11 +18,11 @@ test('the same Knoria thinking indicator remains while query stages change', () 
   expect(container.querySelector('.progress-chips')).toBeNull();
 });
 
-test('accessible status remains available alongside the simple loading label', () => {
+test('a given label is both the accessible status and the visible activity', () => {
   render(
     <QuestionProgress since={new Date().toISOString()} label="선택한 기준으로 다시 확인합니다" />,
   );
   expect(screen.getByRole('status', { name: '선택한 기준으로 다시 확인합니다' }).textContent).toBe(
-    '생각 중…',
+    '선택한 기준으로 다시 확인합니다…',
   );
 });
