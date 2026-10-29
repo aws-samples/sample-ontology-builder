@@ -70,7 +70,7 @@ from core.query.metric_choice import (
     threshold_choice,
 )
 from core.query.notes import TRUNCATED, Note, note, plain, texts
-from core.query.outside_default import Outside
+from core.query.outside_default import Copy, Outside
 from core.query.part_unmet import unmet_note, without_figures
 from core.query.partial_ids import prefix_reading
 from core.query.path import (
@@ -80,6 +80,7 @@ from core.query.path import (
     StatedPeriod,
     parallel_types,
     stated_periods,
+    types_for,
 )
 from core.query.period_calendar import calendar_asked, calendar_guessed
 from core.query.plan.crash import digest, unplanned_field
@@ -1628,9 +1629,14 @@ def _spec_outside(
     default), compiled as the answer's, run with the rules it is certified with: its
     rows counted (row_cap.counting), or a spec of one row its figure. None: no such
     default held."""
+    from core.query.alike_tables import _retarget
     from core.query.default_filter import without_default
-    from core.query.outside_default import scope_defaults, spec_lookup, without_term
-    from core.query.row_policy import certified_sql
+    from core.query.outside_default import (
+        copies_of,
+        scope_defaults,
+        spec_lookup_at,
+        without_term,
+    )
 
     if not spec.defaulted:
         return None
@@ -1639,30 +1645,85 @@ def _spec_outside(
         return None
     term, ref, kind = scoped[0]
 
+    def compiled(known: KnowledgeSnapshot, read_as: QuerySpec) -> _Ready | None:
+        read = sense_read if read_as.time_sense != "unstated" else ()
+        return _compiled(known, read_as, question, today, sense_read=read).ready
+
     def count() -> int | str | None:
         lifted = without_term(snapshot, term)
         every = with_default_filters(lifted, without_default(spec, term), question)
-        read = sense_read if every.time_sense != "unstated" else ()
-        ready = _compiled(lifted, every, question, today, sense_read=read).ready
-        if ready is None:
-            return None
-        table = ready.base_table
-        checked = [ready.checked_sql] if ready.checked_sql else []
-        if not every.dimensions:
-            found = run_sql(table, certified_sql(lifted, ready.sql, table), *checked)
-            own, _ = ready.rows(found.rows)
-            return (own[0][-1] or "") if own and own[0] else ""
-        cap = every.limit + 1
-        sql = counting(ready.sql, cap) if limit_of(ready.sql) == cap else None
-        counted = counting(ready.checked_sql, cap) if sql and ready.checked_sql else None
-        if sql is None or (ready.checked_sql and counted is None):
-            found = run_sql(table, certified_sql(lifted, ready.sql, table), *checked)
-            return len(ready.rows(found.rows)[0])
-        return _row_total(
-            run_sql, table, certified_sql(lifted, sql, table), *([counted] if counted else [])
-        )
+        ready = compiled(lifted, every)
+        return _ready_counted(lifted, every, ready, run_sql) if ready is not None else None
 
-    return Outside(term, ref, kind, spec_lookup(snapshot, spec, question), _guarded(count))
+    value, looked_in = spec_lookup_at(snapshot, spec, question)
+
+    def copies() -> list[Copy]:
+        """The lookup in each other copy of its table, within the default: the spec
+        read there (alike_tables._retarget), compiled and counted as the answer's."""
+        found = []
+        for member in copies_of(snapshot, looked_in, term) if value else []:
+            moved = _retarget(snapshot, spec, looked_in, member)
+            ready = compiled(snapshot, moved) if moved is not None else None
+            if moved is None or ready is None:
+                continue
+            held = _ready_counted(snapshot, moved, ready, run_sql)
+            rows = held if isinstance(held, int) else int(bool(held) and not _zero(held))
+            if rows:
+                found.append(
+                    Copy(member, rows, partial(_spec_read, snapshot, moved, ready, run_sql))
+                )
+        return found
+
+    return Outside(term, ref, kind, value, _guarded(count), _guarded_copies(copies))
+
+
+def _ready_counted(
+    known: KnowledgeSnapshot, spec: QuerySpec, ready: _Ready, run_sql: Callable[..., QueryResult]
+) -> int | str | None:
+    """The rows a compiled spec returns, counted (row_cap.counting) with the rules it is
+    certified with; of a spec of one row, its figure."""
+    from core.query.row_policy import certified_sql
+
+    table = ready.base_table
+    checked = [ready.checked_sql] if ready.checked_sql else []
+    if not spec.dimensions:
+        found = run_sql(table, certified_sql(known, ready.sql, table), *checked)
+        own, _ = ready.rows(found.rows)
+        return (own[0][-1] or "") if own and own[0] else ""
+    cap = spec.limit + 1
+    sql = counting(ready.sql, cap) if limit_of(ready.sql) == cap else None
+    counted = counting(ready.checked_sql, cap) if sql and ready.checked_sql else None
+    if sql is None or (ready.checked_sql and counted is None):
+        found = run_sql(table, certified_sql(known, ready.sql, table), *checked)
+        return len(ready.rows(found.rows)[0])
+    return _row_total(
+        run_sql, table, certified_sql(known, sql, table), *([counted] if counted else [])
+    )
+
+
+def _spec_read(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, ready: _Ready, run_sql: Callable[..., QueryResult]
+) -> dict[str, Any] | None:
+    """A compiled spec's rows as the answer shows them (_render), with its SQL and spec."""
+    from core.query.row_policy import certified_sql
+
+    table = ready.base_table
+    checked = [ready.checked_sql] if ready.checked_sql else []
+    found = run_sql(table, certified_sql(snapshot, ready.sql, table), *checked)
+    own, _ = ready.rows(found.rows)
+    typed = len(found.types) - ready.carried
+    rows = replace(found, rows=own[: spec.limit], types=found.types[:typed] if typed > 0 else ())
+    columns, types, rendered = _render(spec, ready, rows, snapshot)
+    return {
+        "sql": ready.sql,
+        "sql_pretty": _pretty(ready.sql),
+        "columns": columns,
+        "column_types": types,
+        "rows": rendered,
+        "spec": spec,
+        "read": answer_read(snapshot, ready.sql, None, source_id=snapshot.table(table).source_id),
+        "notes": default_filter_notes(snapshot, spec),
+    }
 
 
 def _later_outside(
@@ -1679,7 +1740,13 @@ def _later_outside(
     through the same runner: its rows counted (row_cap.count_of), or a query of one row
     its figure. None: no such default held."""
     from core.query.default_filter import held_defaults, sql_without_defaults
-    from core.query.outside_default import one_figure, scope_defaults, sql_lookup
+    from core.query.outside_default import (
+        copies_of,
+        moved_sql,
+        one_figure,
+        scope_defaults,
+        sql_lookup,
+    )
     from core.query.row_policy import protect_row_policies
 
     tables = _tables_of(got.read) if got.read is not None else _logical_reads(snapshot, got.sql)
@@ -1701,9 +1768,97 @@ def _later_outside(
         counted = count_of(lifted)
         return _row_total(run_sql, where, counted) if counted is not None else None
 
-    return Outside(
-        term, ref, kind, sql_lookup(snapshot, got.sql, tables, question), _guarded(count)
-    )
+    value = sql_lookup(snapshot, got.sql, tables, question)
+    physical = {logical: name for name, logical in physical_ids(snapshot).items()}
+
+    def copies() -> list[Copy]:
+        """The lookup in each other copy of a table it read, within the default: its SQL
+        reading the copy for the table (outside_default.moved_sql), the default still
+        held there, the person's rules applied, counted through the same runner."""
+        found = []
+        for base in sorted(tables) if value else []:
+            for member in copies_of(snapshot, base, term):
+                moved = moved_sql(got.sql, physical.get(base, ""), physical.get(member, ""))
+                if moved is None or not held_defaults(snapshot, question, {member}, moved, used):
+                    continue
+                moved = protect_row_policies(snapshot, moved)
+                if one_figure(moved):
+                    figure = run_sql(member, at_most(moved, 2)).rows
+                    rows = int(bool(figure and figure[0]) and not _zero(figure[0][-1]))
+                else:
+                    counted = count_of(moved)
+                    rows = (_row_total(run_sql, member, counted) or 0) if counted else 0
+                if rows:
+                    found.append(
+                        Copy(member, rows, partial(_sql_read, snapshot, member, moved, run_sql))
+                    )
+        return found
+
+    return Outside(term, ref, kind, value, _guarded(count), _guarded_copies(copies))
+
+
+def _sql_read(
+    snapshot: KnowledgeSnapshot, table: str, sql: str, run_sql: Callable[..., QueryResult]
+) -> dict[str, Any] | None:
+    """SQL a path wrote, read again in another copy of its table: its rows as shown."""
+    found = run_sql(table, at_most(sql, ROWS_SHOWN + 1))
+    return {
+        "sql": sql,
+        "sql_pretty": _pretty(sql),
+        "columns": found.columns,
+        "column_types": types_for(found.columns, found.types),
+        "rows": found.rows[:ROWS_SHOWN],
+        "read": answer_read(snapshot, sql, None, source_id=snapshot.table(table).source_id),
+        "notes": unapplied_notes(snapshot, "", {table}, sql),
+    }
+
+
+def _guarded_copies(copies: Callable[[], list[Copy]]) -> Callable[[], list[Copy]]:
+    """`copies`, a failure of it read as none found: asked as before."""
+
+    def found() -> list[Copy]:
+        try:
+            return copies()
+        except Exception as error:
+            log.info("outside_default.copies_unread %s", type(error).__name__)
+            return []
+
+    return found
+
+
+def _in_copies(
+    snapshot: KnowledgeSnapshot, given: Answer, outside: Outside, part: bool
+) -> Answer | None:
+    """An empty lookup found within the default in another copy of its table (a region's
+    table of the same columns: outside_default.copies_of), never asked whose rows
+    (2026-10-29 eval AH: a license held in the EU copy was asked "0건 / 전체 1건" of the
+    US copy): one copy holding it answers from there, said so; several are asked which
+    (alike_tables' question back of a family's members). A part of a split question (its
+    siblings read the other copies) says where it was found, its own nothing kept. None:
+    found in no copy."""
+    from core.query.alike_tables import _ask
+
+    held = [c for c in outside.copies() if c.found]
+    if not held:
+        return None
+    shown = note_names(snapshot)
+    where = ", ".join(shown.get(c.table, c.table) for c in held)
+    if part:
+        said = note("scope.lookup_found_in_copy", value=outside.lookup, tables=where)
+        return given.model_copy(update={"notes": [*given.notes, said]})
+    if len(held) > 1:
+        asking = grounded_options(_ask(outside.lookup, [c.table for c in held], shown), snapshot)
+        return _asked_after(given, asking)
+    read = held[0].read()
+    if read is None:
+        return None
+    said = note("scope.lookup_in_copy", value=outside.lookup, table=where)
+    # The scope it was read in is the copy's: the first table's default said no more.
+    kept = [n for n in given.notes if not n.code.startswith("scope.default_filter")]
+    notes = [*kept, *read.pop("notes", []), said]
+    found = given.model_copy(update={**read, "notes": notes, "total_rows": None})
+    found._count_outside = None
+    return found
 
 
 def _same_figure(left: str, right: str | None) -> bool:
@@ -1730,7 +1885,9 @@ def _guarded(count: Callable[[], int | str | None]) -> Callable[[], int | str | 
     return counted
 
 
-def _outside_asked(snapshot: KnowledgeSnapshot, question: str, given: Answer) -> Answer:
+def _outside_asked(
+    snapshot: KnowledgeSnapshot, question: str, given: Answer, part: bool = False
+) -> Answer:
     """An answer held to a default holding whose rows they are, asked back when rows lie
     outside it (outside_default): one that says nothing, or looks one entity up, has the
     same query counted without the default once; more rows there than in the answer (or
@@ -1751,6 +1908,8 @@ def _outside_asked(snapshot: KnowledgeSnapshot, question: str, given: Answer) ->
     # whose own rows are not the default's: asked whatever the answer holds (No 16).
     if not (empty or asker()) or not asks(snapshot, outside, question):
         return given
+    if empty and outside.lookup and (elsewhere := _in_copies(snapshot, given, outside, part)):
+        return elsewhere
     every = outside.count()
     if every is None:
         return given
@@ -3428,7 +3587,7 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     snapshot, chosen_all = lifted(snapshot, question)
     try:
         given = _rows_said(_answer(question, snapshot, **options))
-        given = _outside_asked(snapshot, question, given)
+        given = _outside_asked(snapshot, question, given, bool(options.get("part")))
     finally:
         READER.reset(reading)
     if chosen_all and given.status == "answered":

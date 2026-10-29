@@ -368,11 +368,15 @@ class AgentTools(Protocol):
     async def execute(self, turn: AgentTurn, call: ToolCall) -> dict[str, Any]: ...
 
 
+# The tools whose result is a data question's: asked, replied to, or read again by its id.
+SETTLED_TOOLS = DATA_TOOLS | {"get_question"}
+
+
 def earlier_results(turn: AgentTurn, call: ToolCall) -> list[dict[str, Any]]:
     """The data results this turn read before `call`, each split's parts with it."""
     found: list[dict[str, Any]] = []
     for other in turn.calls:
-        if other is call or other.name not in DATA_TOOLS or not isinstance(other.result, dict):
+        if other is call or other.name not in SETTLED_TOOLS or not isinstance(other.result, dict):
             continue
         found.append(other.result)
         found += [p for p in other.result.get("part_results") or [] if isinstance(p, dict)]
@@ -1247,8 +1251,11 @@ class AgentLoop:
                     # Before its card replaces it: a split's answered parts settled too.
                     note_ready(turn, call.id, result)
                     await self._narrate(turn, result)
+                if call.name in SETTLED_TOOLS:
                     # Asked of rows outside the default for an entity an earlier data
-                    # question of this turn found within it: that one's nothing, said.
+                    # question of this turn found within it: that one's nothing, said; a
+                    # part read again by its id too (2026-10-29 eval AH: get_question of
+                    # the split's asking part brought its card back).
                     result = settled_by(result, earlier_results(turn, call))
                 asked = person_asked(result)
                 if asked is not None:
