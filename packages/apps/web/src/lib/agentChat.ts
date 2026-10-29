@@ -3,7 +3,11 @@ import { request } from './api';
 import { invocationsOf, invokeRuntime, runtimeSession } from './agentcore';
 import type { AnswerEvent, Following } from './answerStream';
 import type { LiveEvent } from './agentProgress';
+import type { components } from './api/schema.gen';
 import type { ClarifyReply, Question } from './questions';
+
+/** A passage a document answer cites, as its reader may see it (agent_models.DocumentPassage). */
+export type DocumentPassage = components['schemas']['DocumentPassage'];
 
 export type AgentTurn = {
   id: string;
@@ -31,6 +35,8 @@ export type AgentTurn = {
   withheld: string;
   /** What the turn told the person as it worked, kept after it ends (narration lines). */
   narration?: { sequence: number; source: 'agent' | 'host'; kind: string; text: string }[];
+  /** The document passages its ended answer cites, of documents its reader may see now. */
+  document_evidence?: DocumentPassage[];
 };
 
 export type AgentConnection = 'connecting' | 'live' | 'disconnected' | 'closed';

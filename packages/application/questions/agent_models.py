@@ -90,6 +90,27 @@ class NarrationLine(BaseModel):
     at: datetime
 
 
+class DocumentPassage(BaseModel):
+    """A passage a document tool returned the turn (agent_evidence.kept_from): where it
+    is in which document, and its words, as the tool gave them. The turn keeps the ones
+    its final answer cites (agent_evidence.cited); a reader is shown those of documents
+    they may see now (view)."""
+
+    document_id: str
+    document_name: str = ""
+    collection_id: str = ""
+    path: str = ""
+    section: str = ""
+    page: int | None = None
+    segment: int | None = None
+    last_modified: str = ""
+    text: str = ""
+    # The page it was read from, for a document a web source wrote (http(s) only).
+    source_url: str = ""
+    uri: str = ""
+    via: Literal["search_documents", "get_document_evidence"]
+
+
 class ChoiceInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     label: str = Field(
@@ -258,6 +279,11 @@ class AgentTurn(BaseModel):
     ready: list[ReadyPart] = Field(default_factory=list, exclude_if=lambda v: not v)
     # The sentences the person is told as the turn works, accumulated (agent_steps).
     narration: list[NarrationLine] = Field(default_factory=list, exclude_if=lambda v: not v)
+    # The document passages the tools returned (agent_evidence.kept_from), bounded; once
+    # the turn ends, those its answer cites (agent_evidence.cited), else none.
+    document_evidence: list[DocumentPassage] = Field(
+        default_factory=list, exclude_if=lambda v: not v
+    )
     # When the person had a first useful result: the first ready part, else the answer.
     first_result_at: datetime | None = Field(default=None, exclude_if=lambda v: v is None)
     error: str = ""
@@ -416,9 +442,15 @@ class TurnView(BaseModel):
     withheld: str = ""
     # What the turn told the person as it worked, kept after it ends (agent_steps).
     narration: list[NarrationView] = []
+    # The document passages its answer cites, of documents its reader may see now.
+    document_evidence: list[DocumentPassage] = []
 
 
-def view(turn: AgentTurn, *, withheld: str = "") -> TurnView:
+def view(
+    turn: AgentTurn, *, withheld: str = "", readable_documents: set[str] | None = None
+) -> TurnView:
+    """`readable_documents`: the documents its reader may see now (AgentService
+    .documents_readable); None shows no document passage."""
     return TurnView(
         **turn.model_dump(
             include={
@@ -447,7 +479,15 @@ def view(turn: AgentTurn, *, withheld: str = "") -> TurnView:
         progress=[] if withheld else turn.progress,
         withheld=withheld,
         narration=[] if withheld else narration_views(turn),
+        document_evidence=passages_shown(turn, readable_documents) if not withheld else [],
     )
+
+
+def passages_shown(turn: AgentTurn, readable: set[str] | None) -> list[DocumentPassage]:
+    """The passages its ended answer cites whose document `readable` holds."""
+    if turn.status != "completed" or turn.clarification is not None or not readable:
+        return []
+    return [p for p in turn.document_evidence if p.document_id in readable]
 
 
 def narration_views(turn: AgentTurn) -> list[NarrationView]:

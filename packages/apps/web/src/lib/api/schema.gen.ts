@@ -6236,6 +6236,66 @@ export interface components {
             prompt_version: string;
         };
         /**
+         * DocumentPassage
+         * @description A passage a document tool returned the turn (agent_evidence.kept_from): where it
+         *     is in which document, and its words, as the tool gave them. The turn keeps the ones
+         *     its final answer cites (agent_evidence.cited); a reader is shown those of documents
+         *     they may see now (view).
+         */
+        DocumentPassage: {
+            /** Document Id */
+            document_id: string;
+            /**
+             * Document Name
+             * @default
+             */
+            document_name: string;
+            /**
+             * Collection Id
+             * @default
+             */
+            collection_id: string;
+            /**
+             * Path
+             * @default
+             */
+            path: string;
+            /**
+             * Section
+             * @default
+             */
+            section: string;
+            /** Page */
+            page?: number | null;
+            /** Segment */
+            segment?: number | null;
+            /**
+             * Last Modified
+             * @default
+             */
+            last_modified: string;
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+            /**
+             * Source Url
+             * @default
+             */
+            source_url: string;
+            /**
+             * Uri
+             * @default
+             */
+            uri: string;
+            /**
+             * Via
+             * @enum {string}
+             */
+            via: "search_documents" | "get_document_evidence";
+        };
+        /**
          * DocumentPublication
          * @description Published metadata retained while a new attempt is in progress.
          */
@@ -12275,6 +12335,11 @@ export interface components {
              * @default []
              */
             narration: components["schemas"]["NarrationView"][];
+            /**
+             * Document Evidence
+             * @default []
+             */
+            document_evidence: components["schemas"]["DocumentPassage"][];
         };
         /** TurnsResponse */
         TurnsResponse: {

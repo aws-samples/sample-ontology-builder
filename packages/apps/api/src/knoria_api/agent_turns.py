@@ -49,7 +49,10 @@ def get_turn(
         project_id, turn_id, principal, projects, questions, runner, agent.presented
     )
     withheld = question.withheld or ("" if agent.readable(turn) else "access.narrowed")
-    return TurnResponse(turn=view(turn, withheld=withheld), question=question)
+    return TurnResponse(
+        turn=view(turn, withheld=withheld, readable_documents=agent.passages_readable(turn)),
+        question=question,
+    )
 
 
 @router.post("/turns", status_code=202)
@@ -83,7 +86,11 @@ def list_turns(
     conversation_or_404(agent.conversations, project_id, conversation_id, principal.sub)
     return TurnsResponse(
         turns=[
-            view(t, withheld="" if agent.readable(t) else "access.narrowed")
+            view(
+                t,
+                withheld="" if agent.readable(t) else "access.narrowed",
+                readable_documents=agent.passages_readable(t),
+            )
             for t in agent.turns.list(project_id, conversation_id, principal.sub)
         ]
     )

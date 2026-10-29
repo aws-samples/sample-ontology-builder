@@ -11,7 +11,16 @@ import { LoadError } from '../../components/LoadError';
 import { answerTables } from '../../lib/answer-basis';
 import { newCheck, ReferenceEditor } from './ReferenceEditor';
 
-export function SaveReference({ projectId, question }: { projectId: string; question: Question }) {
+export function SaveReference({
+  projectId,
+  question,
+  seed: given,
+}: {
+  projectId: string;
+  question: Question;
+  /** What this answer seeds beyond its question (a document answer's source and checks). */
+  seed?: Partial<ReferenceInput>;
+}) {
   const { t } = useTranslation('evaluation');
   const [open, setOpen] = useState(false);
   const context = useQuery({
@@ -43,6 +52,7 @@ export function SaveReference({ projectId, question }: { projectId: string; ques
     tables: answer ? answerTables(answer) : [],
     observed_sql: answer?.sql && answer.sql.length <= 16000 ? answer.sql : '',
     checks: [{ ...newCheck('status'), value: status }],
+    ...given,
   };
   return (
     <>

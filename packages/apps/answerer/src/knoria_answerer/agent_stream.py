@@ -12,7 +12,14 @@ from fastapi import FastAPI, HTTPException
 
 from application.observing import polling_watch
 from application.questions.agent_loop import AgentModel
-from application.questions.agent_models import ENDED, AgentTurn, ReadyPart, TurnView, view
+from application.questions.agent_models import (
+    ENDED,
+    AgentTurn,
+    ReadyPart,
+    TurnView,
+    passages_shown,
+    view,
+)
 from application.questions.agent_service import AgentService
 from application.questions.agent_steps import (
     narration_event,
@@ -229,6 +236,13 @@ async def stream(
                 current = view(turn, withheld=withheld)
                 while not updates.empty():
                     updates.get_nowait()
+            elif current.status == "completed":
+                # Its answer's passages, of documents this reader may see now: never
+                # in the queued shape, which no reader's access was checked for.
+                readable_documents = await asyncio.to_thread(services.agent.passages_readable, turn)
+                current = current.model_copy(
+                    update={"document_evidence": passages_shown(turn, readable_documents)}
+                )
             if seen != (current.revision, withheld) and (
                 seen is None or current.revision >= seen[0] or withheld
             ):

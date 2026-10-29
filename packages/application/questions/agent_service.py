@@ -103,6 +103,11 @@ class AgentService:
             turn.source_scope is None or self.source_readable(turn)
         )
 
+    def passages_readable(self, turn: AgentTurn) -> set[str]:
+        """The documents of the turn's kept passages its reader may see now."""
+        ids = {passage.document_id for passage in turn.document_evidence}
+        return self.documents_readable(turn, ids) if ids else set()
+
     def presented(self, question: Question, user: str) -> Question:
         if not question.source_access_guard:
             return question

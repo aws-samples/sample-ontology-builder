@@ -84,6 +84,23 @@ export default {
       other: 'この回答は現在表示できません。',
     },
   },
+  documentAnswer: {
+    label: '資料から見つけた回答',
+    title: '資料{{count}}件から見つけた内容',
+    status: '資料基準、未承認',
+    count: '引用{{count}}か所',
+    unnamed: '名前のない資料',
+    page: '{{page}}ページ',
+    segment: '{{segment}}番目の断片',
+    openPage: '元のページを開く',
+    openOriginal: '原文を開く',
+    basisTitle: 'この回答の根拠資料',
+    fullTitle: '引用した箇所の全文',
+    via: {
+      get_document_evidence: '原文を読んで確認',
+      search_documents: '検索結果の箇所',
+    },
+  },
   evidence: {
     stages: '回答の処理手順',
     returnedRows: '返された行',

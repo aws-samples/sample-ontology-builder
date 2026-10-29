@@ -161,6 +161,8 @@ def test_old_events_are_unchanged_by_the_new_ones(app, client, as_user, connecte
         "withheld",
         # Added: the turn's narration kept after it ends, ignored by an old reader.
         "narration",
+        # Added: the passages a document answer cites, for its card (agent_evidence).
+        "document_evidence",
     }
     for event in old:
         if event["type"] == "agent_turn":
