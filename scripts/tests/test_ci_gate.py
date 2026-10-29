@@ -33,8 +33,10 @@ def leaves(name: str) -> set[str]:
 
 
 def ci_jobs_run() -> set[str]:
+    """The tasks the jobs run: a task given a shard (`--shard=$E2E_SHARD`) is still run,
+    its shards checked whole below."""
     text = (ROOT / ".gitlab-ci.yml").read_text()
-    return set(re.findall(r"^\s*- mise run (\S+)\s*$", text, re.M))
+    return set(re.findall(r"^\s*- mise run (\S+)(?: --shard=\$\w+)?\s*$", text, re.M))
 
 
 def test_ci_jobs_run_every_task_the_local_gate_runs():
@@ -153,6 +155,26 @@ def test_the_nightly_runs_in_a_scheduled_pipeline_only_and_the_gate_never_there(
             # The gate first refuses a schedule, before any rule could take it.
             assert rules[0] == {"if": SCHEDULE, "when": "never"}, name
             assert all("schedule" not in r["if"] for r in rules[1:]), name
+
+
+def test_the_browser_shards_run_every_spec_once():
+    """e2e runs in jobs that each take a shard of it (Playwright's --shard=i/n): between
+    them every shard from 1 to n, once, all of the same n."""
+    config = ci_config()
+    sharded = [
+        n for n in jobs(config) if "mise run e2e --shard=$E2E_SHARD" in job(config, n)["script"]
+    ]
+    shards = sorted(
+        (job(config, n)["variables"]["E2E_SHARD"] for n in sharded),
+        key=lambda s: int(s.split("/")[0]),
+    )
+    assert shards, "no job runs e2e"
+    total = {s.split("/")[1] for s in shards}
+    assert len(total) == 1, shards
+    [n] = total
+    assert shards == [f"{i}/{n}" for i in range(1, int(n) + 1)]
+    # No job runs it whole besides: a spec would run twice.
+    assert not re.search(r"^\s*- mise run e2e\s*$", (ROOT / ".gitlab-ci.yml").read_text(), re.M)
 
 
 def test_the_mutation_shards_hold_every_plan_module_once():

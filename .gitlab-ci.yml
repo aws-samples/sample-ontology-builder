@@ -24,7 +24,7 @@ stages: [gate]
 
 # What a job downloads, kept by the runner between pipelines (the runner keeps only what is
 # under the project folder): uv's cache, pnpm's store and Playwright's browsers, each keyed
-# by the files that fix what is in it. Only e2e, which installs all three, writes them; the
+# by the files that fix what is in it. Only e2e-a, which installs all three, writes them; the
 # other jobs read them (policy pull). A key that misses only costs the download it saves.
 .caches:
   uv: &uv-cache
@@ -154,9 +154,12 @@ test-core-b:
 test-others:
   extends: .gate
   cache: [*pnpm-cache, *uv-cache]
-  # Its tests take about 51 minutes on CI's runner (5 locally), past the hour a job is
-  # given; the slowest are listed (--durations) to be made quicker, and any one past ten
-  # minutes has every thread's stack written (faulthandler).
+  # Its tests took 70 minutes on CI's runner and 20 more at the end (2026-10-28), until
+  # the full collections each analysis makes stopped walking every app the suite had made
+  # and everything it had imported (conftest.py): about 8 minutes locally since. The
+  # longer limit stays until CI's own time is read again; the slowest are listed
+  # (--durations), and any one past ten minutes has every thread's stack written
+  # (faulthandler).
   timeout: 100 minutes
   variables:
     PYTEST_ADDOPTS: "--durations=40 -o faulthandler_timeout=600"
@@ -174,24 +177,38 @@ test-js:
     - mise run ci-setup-node
     - mise run test-js
 
-e2e:
+# The browser tests, in two halves of the spec files (Playwright's --shard), each with
+# its own API and web server: the whole ran 55 minutes on CI's runner (2026-10-28), at
+# the edge of the hour a job is given.
+.e2e:
   extends: .gate
+  script:
+    # The smoke tests drive the web app over an API of their own (uvicorn).
+    - mise run ci-setup-node
+    - mise run ci-setup-python
+    - mise run ci-setup-browser
+    - mise run e2e --shard=$E2E_SHARD
+  after_script:
+    # uv's advice for CI caches: keep the wheels built here, drop the ones the index serves
+    # (fetched again faster than a larger cache moves).
+    - mise exec -- uv cache prune --ci
+
+e2e-a:
+  extends: .e2e
+  variables:
+    E2E_SHARD: 1/2
   # The one job that installs all three writes them, whatever its tests say: what was
   # downloaded is as good either way.
   cache:
     - { <<: *uv-cache, policy: pull-push, when: always }
     - { <<: *pnpm-cache, policy: pull-push, when: always }
     - { <<: *playwright-cache, policy: pull-push, when: always }
-  script:
-    # The smoke tests drive the web app over an API of their own (uvicorn).
-    - mise run ci-setup-node
-    - mise run ci-setup-python
-    - mise run ci-setup-browser
-    - mise run e2e
-  after_script:
-    # uv's advice for CI caches: keep the wheels built here, drop the ones the index serves
-    # (fetched again faster than a larger cache moves).
-    - mise exec -- uv cache prune --ci
+
+e2e-b:
+  extends: .e2e
+  variables:
+    E2E_SHARD: 2/2
+  cache: [*uv-cache, *pnpm-cache, *playwright-cache]
 
 # The nightly (a pipeline schedule of main, 03:00 KST: docs/RUNBOOK.md "밤마다 도는 CI"): the
 # two gates too long for a push to wait on. Scheduled pipelines only, never a push's or a
