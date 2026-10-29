@@ -249,3 +249,143 @@ test("a document's definition reads its prepared words in the screen language, n
     await act(() => i18n.changeLanguage('ko'));
   }
 });
+
+test('expands groups in place, keeps the selected detail when collapsed, and loads more items', async () => {
+  const items = Array.from({ length: 25 }, (_, i) => decision(`item-${i + 1}`));
+  const group = { ...items[0], group: { id: 'related:a', count: 25, members: ['a', 'b', 'c'] } };
+  const calls: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      calls.push(url);
+      const params = new URL(url, 'http://localhost').searchParams;
+      const counts = { all: 26, open: 25, deferred: 1, blocked: 0 };
+      if (params.get('review_state') === 'blocked')
+        return Response.json({
+          items: [],
+          total: 0,
+          next: null,
+          grouped: true,
+          decision_total: 0,
+          counts,
+        });
+      if (params.get('group')) {
+        const offset = Number(params.get('offset') ?? 0);
+        return Response.json({
+          items: items.slice(offset, offset + 20),
+          total: 25,
+          next: offset === 0 ? 20 : null,
+          counts,
+        });
+      }
+      return Response.json({
+        items: [group],
+        total: 1,
+        next: null,
+        decision_total: 25,
+        grouped: true,
+        counts,
+      });
+    }),
+  );
+  const open = vi.fn();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DecisionInbox projectId="p" onClose={() => {}} onOpen={open} />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText('1개 묶음 · 결정 25건')).toBeVisible();
+  expect(screen.queryByRole('button', { name: '묶음 열어보기' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '묶음 목록' })).not.toBeInTheDocument();
+  const list = screen.getByRole('navigation', { name: '결정 목록' });
+  await userEvent.click(await within(list).findByRole('button', { name: /^Decision item-2 ·/ }));
+  expect(within(screen.getByRole('article')).getByRole('heading')).toHaveTextContent(
+    'Decision item-2',
+  );
+  const toggle = within(list).getByRole('button', { expanded: true });
+  await userEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(
+    within(list).queryByRole('button', { name: /^Decision item-2 ·/ }),
+  ).not.toBeInTheDocument();
+  expect(within(screen.getByRole('article')).getByRole('heading')).toHaveTextContent(
+    'Decision item-2',
+  );
+  const reads = calls.length;
+  await userEvent.click(toggle);
+  expect(calls).toHaveLength(reads);
+  await userEvent.click(await screen.findByRole('button', { name: '나머지 5건 더 보기' }));
+  await userEvent.click(await within(list).findByRole('button', { name: /^Decision item-25 ·/ }));
+  expect(within(screen.getByRole('article')).getByRole('heading')).toHaveTextContent(
+    'Decision item-25',
+  );
+  expect(open).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole('button', { name: '변경 내용과 영향 검토' }));
+  expect(open).toHaveBeenCalledWith('proposals', 'item-25');
+  await userEvent.click(screen.getByRole('button', { name: '질문 관련 0' }));
+  await waitFor(() => expect(screen.queryByRole('article')).not.toBeInTheDocument());
+  expect(calls.at(-1)).toContain('review_state=blocked');
+});
+
+test('expands prefetched groups instantly and keeps the selected content while a filter loads', async () => {
+  const members = [decision('ready-one'), decision('ready-two')];
+  const group = {
+    ...members[0],
+    group: {
+      id: 'table:ready',
+      count: 2,
+      members: ['table'],
+      preview: { items: members, total: 2, next: null },
+    },
+  };
+  let finish: ((value: Response) => void) | undefined;
+  const fetcher = vi.fn(async (url: string) => {
+    const params = new URL(url, 'http://localhost').searchParams;
+    if (params.get('review_state') === 'blocked')
+      return new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+    return Response.json({
+      items: [group],
+      total: 1,
+      next: null,
+      grouped: true,
+      decision_total: 2,
+      counts: { all: 2, open: 2, deferred: 0, blocked: 0 },
+    });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DecisionInbox projectId="instant" onClose={() => {}} onOpen={() => {}} />
+    </QueryClientProvider>,
+  );
+  const member = await screen.findByRole('button', { name: /^Decision ready-two ·/ });
+  await userEvent.click(member);
+  const detail = screen.getByRole('article');
+  expect(within(detail).getByRole('heading')).toHaveTextContent('Decision ready-two');
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  const toggle = screen.getByRole('button', { expanded: true });
+  await userEvent.click(toggle);
+  await userEvent.click(toggle);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await userEvent.click(screen.getByRole('button', { name: '질문 관련 0' }));
+  await waitFor(() => expect(finish).toBeDefined());
+  expect(screen.getByRole('article')).toBe(detail);
+  expect(within(detail).getByRole('heading')).toHaveTextContent('Decision ready-two');
+  expect(member).toBeVisible();
+  expect(screen.getByText('목록 업데이트 중')).toBeVisible();
+  expect(screen.queryByText('검토 목록을 준비하고 있습니다.')).not.toBeInTheDocument();
+  await act(async () =>
+    finish?.(
+      Response.json({
+        items: [],
+        total: 0,
+        next: null,
+        grouped: true,
+        counts: { all: 2, open: 2, deferred: 0, blocked: 0 },
+      }),
+    ),
+  );
+  await waitFor(() => expect(screen.queryByRole('article')).not.toBeInTheDocument());
+});

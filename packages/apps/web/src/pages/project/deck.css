@@ -515,3 +515,34 @@
 .deck-check-loading {
   padding: 0 6px;
 }
+
+.deck-check-loading {
+  justify-content: space-between;
+  min-height: 28px;
+}
+.deck-check-pending {
+  width: 28px;
+  height: 10px;
+  border-radius: 5px;
+  background: linear-gradient(
+    100deg,
+    rgb(var(--teal-rgb) / 8%),
+    rgb(var(--teal-rgb) / 26%),
+    rgb(var(--teal-rgb) / 8%)
+  );
+  background-size: 250% 100%;
+  animation: deck-pending-shimmer 1.8s ease-in-out infinite;
+}
+@keyframes deck-pending-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .deck-check-pending {
+    animation: none;
+  }
+}

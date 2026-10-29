@@ -85,6 +85,17 @@ export default {
     },
   },
   evidence: {
+    stages: '回答の処理手順',
+    returnedRows: '返された行',
+    readableIntent: '質問の解釈',
+    readableIntentNote: '計算対象、期間、条件を確認できます。',
+    interpretedPeriod: '解釈した期間',
+    readableSpec: '照会の基準',
+    readableSpecNote: '質問の解釈を照会仕様に整理しました。',
+    readableSql: '照会SQL',
+    readableSqlNote: '生成されたSQLを確認できます。',
+    readableRun: '実行結果',
+
     button: '根拠',
     version: 'ナレッジ v{{version}}',
     path: '処理経路',
@@ -367,6 +378,7 @@ export default {
     working: '回答を探しています',
   },
   conversations: {
+    active: '現在の会話',
     history: '会話履歴',
     current: '会話履歴: {{title}}',
     new: '新しい会話',

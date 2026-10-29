@@ -5634,6 +5634,54 @@
        "default": "",
        "title": "Target"
       }
+     },
+     {
+      "name": "search",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 200,
+       "default": "",
+       "title": "Search"
+      }
+     },
+     {
+      "name": "grouped",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Grouped"
+      }
+     },
+     {
+      "name": "group",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 500,
+       "default": "",
+       "title": "Group"
+      }
+     },
+     {
+      "name": "review_state",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "all",
+        "open",
+        "deferred",
+        "blocked"
+       ],
+       "type": "string",
+       "default": "all",
+       "title": "Review State"
+      }
      }
     ],
     "responses": {

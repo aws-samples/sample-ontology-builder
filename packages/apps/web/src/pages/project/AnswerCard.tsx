@@ -53,6 +53,8 @@ import { ResultTable } from './ResultTable';
 import { TrendChart } from './TrendChart';
 import './trend.css';
 import './answer-chat.css';
+import './answer-process.css';
+import '../../components/popup-scroll.css';
 import { useGrownOnce } from '../../lib/grown-once';
 import { jobError } from '../../lib/jobs';
 import { withheldReason } from '../../lib/questions';
@@ -212,24 +214,29 @@ function Step({
   title,
   note,
   children,
+  defaultOpen = false,
 }: {
   n: number;
   title: string;
   note?: string;
   children: ReactNode;
+  defaultOpen?: boolean;
 }) {
   return (
     <li className="pipeline-step">
-      <span className="pipeline-n" aria-hidden="true">
-        {n}
-      </span>
-      <div>
-        <h5>
-          {title}
-          {note && <small>{note}</small>}
-        </h5>
-        {children}
-      </div>
+      <details className="process-step" open={defaultOpen || undefined}>
+        <summary>
+          <span className="pipeline-n" aria-hidden="true">
+            {String(n).padStart(2, '0')}
+          </span>
+          <span className="process-step-label">
+            <strong>{title}</strong>
+            {note && <small>{note}</small>}
+          </span>
+          <ChevronDown size={16} className="process-step-chevron" aria-hidden="true" />
+        </summary>
+        <div className="process-step-body">{children}</div>
+      </details>
     </li>
   );
 }
@@ -244,34 +251,39 @@ function EvidenceFacts({ answer }: { answer: Answer }) {
   const engine =
     answer.engine === 'direct' ? 'direct' : answer.engine === 'ontop' ? 'ontop' : 'queryspec';
   return (
-    <dl className="evidence-facts">
-      <div>
-        <dt>{t('evidence.path')}</dt>
-        <dd>{engine === 'queryspec' ? 'QuerySpec → SQL(AST)' : t(`paths.engine.${engine}`)}</dd>
+    <>
+      <div className="process-context">
+        <span>
+          <Route size={13} aria-hidden="true" />
+          {engine === 'queryspec' ? 'QuerySpec → SQL' : t(`paths.engine.${engine}`)}
+        </span>
+        <span>{t('evidence.version', { version: answer.knowledge_version })}</span>
       </div>
-      <div>
-        <dt>{t('evidence.knowledge')}</dt>
-        <dd>{t('evidence.version', { version: answer.knowledge_version })}</dd>
-      </div>
-      {answer.elapsed_ms.intent != null && (
+      <dl className="evidence-facts">
+        {answer.elapsed_ms.intent != null && (
+          <div>
+            <dt>{t('evidence.interpretTime')}</dt>
+            <dd>{seconds(answer.elapsed_ms.intent)}</dd>
+          </div>
+        )}
+        {answer.elapsed_ms.query != null && (
+          <div>
+            <dt>{t('evidence.queryTime')}</dt>
+            <dd>{seconds(answer.elapsed_ms.query)}</dd>
+          </div>
+        )}
         <div>
-          <dt>{t('evidence.interpretTime')}</dt>
-          <dd>{seconds(answer.elapsed_ms.intent)}</dd>
+          <dt>{t('evidence.returnedRows')}</dt>
+          <dd>{t('evidence.rows', { count: answer.rows.length })}</dd>
         </div>
-      )}
-      {answer.elapsed_ms.query != null && (
-        <div>
-          <dt>{t('evidence.queryTime')}</dt>
-          <dd>{seconds(answer.elapsed_ms.query)}</dd>
-        </div>
-      )}
-      {answer.scanned_bytes != null && (
-        <div>
-          <dt>{t('evidence.scanned')}</dt>
-          <dd>{formatBytes(answer.scanned_bytes)}</dd>
-        </div>
-      )}
-    </dl>
+        {answer.scanned_bytes != null && (
+          <div>
+            <dt>{t('evidence.scanned')}</dt>
+            <dd>{formatBytes(answer.scanned_bytes)}</dd>
+          </div>
+        )}
+      </dl>
+    </>
   );
 }
 
@@ -281,7 +293,7 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
   const answer = question.answer!;
   const [open, setOpen] = useState(false);
   const seconds = (ms: number | undefined) =>
-    ms ? t('answer.seconds', { value: (ms / 1000).toFixed(1) }) : '';
+    ms != null ? t('answer.seconds', { value: (ms / 1000).toFixed(1) }) : '';
   const spec = answer.spec;
   // Answered by a path after the QuerySpec: its own evidence, not the spec that failed.
   const byOther = Boolean(answer.engine && answer.engine !== 'queryspec');
@@ -299,10 +311,14 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
       >
         {byOther ? (
           <div className="evidence-body">
-            <p className="evidence-question">{question.question}</p>
-            <EvidenceFacts answer={answer} />
-            <ol className="pipeline">
-              <Step n={1} title={t('paths.before')} note={t('paths.beforeNote')}>
+            <div className="evidence-overview">
+              <p className="evidence-question" title={question.question}>
+                {question.question}
+              </p>
+              <EvidenceFacts answer={answer} />
+            </div>
+            <ol className="pipeline" tabIndex={0} aria-label={t('evidence.stages')}>
+              <Step n={1} title={t('paths.before')} note={t('paths.beforeNote')} defaultOpen>
                 <Fallthroughs passed={answer.fallthrough ?? []} />
               </Step>
               {answer.source && (
@@ -319,12 +335,13 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
               </Step>
               <Step
                 n={answer.source ? 4 : 3}
-                title={t('evidence.run')}
+                title={t('evidence.readableRun')}
                 note={t('evidence.runNote')}
+                defaultOpen
               >
                 <p className="pipeline-run">
-                  {t('evidence.rows', { count: answer.rows.length })}
-                  {answer.scanned_bytes
+                  <strong>{t('evidence.rows', { count: answer.rows.length })}</strong>
+                  {answer.scanned_bytes != null
                     ? t('evidence.read', { bytes: formatBytes(answer.scanned_bytes) })
                     : ''}
                 </p>
@@ -334,22 +351,25 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
         ) : (
           spec && (
             <div className="evidence-body">
-              <p className="evidence-question">{question.question}</p>
-              <EvidenceFacts answer={answer} />
-              <ol className="pipeline">
+              <div className="evidence-overview">
+                <p className="evidence-question" title={question.question}>
+                  {question.question}
+                </p>
+                <EvidenceFacts answer={answer} />
+              </div>
+              <ol className="pipeline" tabIndex={0} aria-label={t('evidence.stages')}>
                 <Step
                   n={1}
-                  title={t('evidence.intent')}
-                  note={t('evidence.intentNote', { engine: answer.spec_engine || 'llm' })}
+                  title={t('evidence.readableIntent')}
+                  note={t('evidence.readableIntentNote')}
+                  defaultOpen
                 >
                   <dl className="intent">
                     <dt>{t('evidence.measures')}</dt>
                     <dd>
                       {spec.measures.map((m) => (
-                        <span key={m.label} className="intent-chip">
+                        <span key={m.label} className="intent-chip" title={m.metric ?? undefined}>
                           {m.label}
-                          {m.metric && <code>{m.metric.split('.').slice(-1)[0]}</code>}
-                          {m.divide_by && <code>÷ {m.divide_by.split('.').slice(-1)[0]}</code>}
                         </span>
                       ))}
                     </dd>
@@ -385,7 +405,7 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
                     )}
                     {spec.period && (
                       <>
-                        <dt>{t('evidence.period')}</dt>
+                        <dt>{t('evidence.interpretedPeriod')}</dt>
                         <dd>
                           {spec.period.start} ~ {spec.period.end}
                         </dd>
@@ -411,20 +431,26 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
                     )}
                   </dl>
                 </Step>
-                <Step n={2} title="QuerySpec" note={t('evidence.specNote')}>
-                  <details className="pipeline-json">
-                    <summary>{t('evidence.json')}</summary>
-                    <pre>{JSON.stringify(spec, null, 2)}</pre>
-                  </details>
+                <Step
+                  n={2}
+                  title={t('evidence.readableSpec')}
+                  note={t('evidence.readableSpecNote')}
+                >
+                  <pre aria-label="QuerySpec JSON">{JSON.stringify(spec, null, 2)}</pre>
                 </Step>
-                <Step n={3} title={t('evidence.compile')} note={t('evidence.compileNote')}>
+                <Step n={3} title={t('evidence.readableSql')} note={t('evidence.readableSqlNote')}>
                   <SqlView sql={answer.sql} />
                 </Step>
-                <Step n={4} title={t('evidence.run')} note={t('evidence.runNote')}>
+                <Step
+                  n={4}
+                  title={t('evidence.readableRun')}
+                  note={t('evidence.runNote')}
+                  defaultOpen
+                >
                   <p className="pipeline-run">
-                    {t('evidence.rows', { count: answer.rows.length })} ·{' '}
+                    <strong>{t('evidence.rows', { count: answer.rows.length })}</strong> ·{' '}
                     {seconds(answer.elapsed_ms.query)}
-                    {answer.scanned_bytes
+                    {answer.scanned_bytes != null
                       ? t('evidence.read', { bytes: formatBytes(answer.scanned_bytes) })
                       : ''}
                   </p>
@@ -444,64 +470,55 @@ export function OntopStep({ question, onCompare }: { question: Question; onCompa
   const { t } = useTranslation('project');
   const run = question.ontop;
   return (
-    <li className="pipeline-step pipeline-ontop">
-      <span className="pipeline-n" aria-hidden="true">
-        ⇄
-      </span>
-      <div>
-        <h5>
-          {t('ontop.title')}
-          <small>{t('ontop.note')}</small>
-        </h5>
-        {!run ? (
-          <button type="button" className="button button-secondary" onClick={onCompare}>
-            {t('ontop.try')}
-          </button>
-        ) : run.status === 'running' ? (
-          <p className="answer-waiting">
-            <Loader2 size={14} className="spin" aria-hidden="true" />
-            {t('ontop.running')}
+    <Step n={5} title={t('ontop.title')} note={t('ontop.note')} defaultOpen={Boolean(run)}>
+      {!run ? (
+        <button type="button" className="button button-secondary" onClick={onCompare}>
+          {t('ontop.try')}
+        </button>
+      ) : run.status === 'running' ? (
+        <p className="answer-waiting">
+          <Loader2 size={14} className="spin" aria-hidden="true" />
+          {t('ontop.running')}
+        </p>
+      ) : (
+        <div className="ontop-result">
+          <p className="ontop-verdict" data-same={String(run.same_as_answer)}>
+            {run.status !== 'answered'
+              ? t('ontop.failed', { message: jobError(run.message) })
+              : run.same_as_answer
+                ? t('ontop.same', {
+                    count: run.rows.length,
+                    seconds: (run.elapsed_ms / 1000).toFixed(1),
+                  })
+                : run.same_as_answer === null
+                  ? t('ontop.notCompared', { count: run.rows.length })
+                  : t('ontop.different', { count: run.rows.length })}
           </p>
-        ) : (
-          <div className="ontop-result">
-            <p className="ontop-verdict" data-same={String(run.same_as_answer)}>
-              {run.status !== 'answered'
-                ? t('ontop.failed', { message: jobError(run.message) })
-                : run.same_as_answer
-                  ? t('ontop.same', {
-                      count: run.rows.length,
-                      seconds: (run.elapsed_ms / 1000).toFixed(1),
-                    })
-                  : run.same_as_answer === null
-                    ? t('ontop.notCompared', { count: run.rows.length })
-                    : t('ontop.different', { count: run.rows.length })}
-            </p>
-            {run.sparql && (
-              <details className="pipeline-json">
-                <summary>SPARQL</summary>
-                <pre>{run.sparql}</pre>
-              </details>
-            )}
-            {run.sql && (
-              <details className="pipeline-json">
-                <summary>{t('ontop.sql')}</summary>
-                <pre>{run.sql}</pre>
-              </details>
-            )}
-            {run.status === 'answered' && !run.same_as_answer && run.rows.length > 0 && (
-              <details className="pipeline-json" open>
-                <summary>{t('ontop.result')}</summary>
-                <pre>
-                  {[run.columns.join('\t'), ...run.rows.slice(0, 10).map((r) => r.join('\t'))].join(
-                    '\n',
-                  )}
-                </pre>
-              </details>
-            )}
-          </div>
-        )}
-      </div>
-    </li>
+          {run.sparql && (
+            <details className="pipeline-json">
+              <summary>SPARQL</summary>
+              <pre>{run.sparql}</pre>
+            </details>
+          )}
+          {run.sql && (
+            <details className="pipeline-json">
+              <summary>{t('ontop.sql')}</summary>
+              <pre>{run.sql}</pre>
+            </details>
+          )}
+          {run.status === 'answered' && !run.same_as_answer && run.rows.length > 0 && (
+            <details className="pipeline-json" open>
+              <summary>{t('ontop.result')}</summary>
+              <pre>
+                {[run.columns.join('\t'), ...run.rows.slice(0, 10).map((r) => r.join('\t'))].join(
+                  '\n',
+                )}
+              </pre>
+            </details>
+          )}
+        </div>
+      )}
+    </Step>
   );
 }
 

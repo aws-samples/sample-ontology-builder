@@ -88,6 +88,17 @@ export default {
     },
   },
   evidence: {
+    stages: 'Answer processing steps',
+    returnedRows: 'Rows returned',
+    readableIntent: 'Question interpretation',
+    readableIntentNote: 'Review what was calculated, for which period and under which conditions.',
+    interpretedPeriod: 'Interpreted period',
+    readableSpec: 'Query criteria',
+    readableSpecNote: 'The interpretation expressed as a query specification.',
+    readableSql: 'Query SQL',
+    readableSqlNote: 'Inspect the generated SQL for this query.',
+    readableRun: 'Execution result',
+
     button: 'Evidence',
     version: 'Knowledge v{{version}}',
     path: 'Processing path',
@@ -384,6 +395,7 @@ export default {
     working: 'Finding the answer',
   },
   conversations: {
+    active: 'Current',
     history: 'Conversations',
     current: 'Conversations: {{title}}',
     new: 'New conversation',

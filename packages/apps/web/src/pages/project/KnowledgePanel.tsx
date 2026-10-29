@@ -7,7 +7,6 @@ import {
   Database,
   FileText,
   GitBranch,
-  LoaderCircle,
   TrendingUp,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -446,8 +445,9 @@ export function KnowledgePanel({
             </h2>
             {holdDecisions && (
               <span className="deck-loading deck-check-loading" role="status">
-                <LoaderCircle className="spin" size={14} aria-hidden="true" />
-                {t('panel.decisionsLoading')}
+                <span>{t('panel.priorityDecisions')}</span>
+                <span className="deck-check-pending" aria-hidden="true" />
+                <span className="visually-hidden">{t('panel.decisionsLoading')}</span>
               </span>
             )}
             <ul className="deck-check-list">

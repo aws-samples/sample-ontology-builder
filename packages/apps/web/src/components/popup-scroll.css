@@ -1,0 +1,71 @@
+/* The history list, process steps, and source blocks share one scrollbar treatment. */
+:is(
+  .conversation-history-dialog .conversation-history-list,
+  .evidence-dialog .pipeline,
+  .evidence-dialog .pipeline pre
+) {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+:is(
+  .conversation-history-dialog .conversation-history-list,
+  .evidence-dialog .pipeline,
+  .evidence-dialog .pipeline pre
+)::-webkit-scrollbar {
+  display: block;
+  width: 10px;
+  height: 10px;
+  background: transparent;
+}
+:is(
+  .conversation-history-dialog .conversation-history-list,
+  .evidence-dialog .pipeline,
+  .evidence-dialog .pipeline pre
+)::-webkit-scrollbar-track {
+  margin: 8px 4px;
+  border-radius: 999px;
+  background: rgb(var(--teal-rgb) / 3%);
+}
+:is(
+  .conversation-history-dialog .conversation-history-list,
+  .evidence-dialog .pipeline,
+  .evidence-dialog .pipeline pre
+)::-webkit-scrollbar-thumb {
+  min-height: 32px;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: rgb(var(--teal-rgb) / 30%) padding-box;
+}
+:is(
+    .conversation-history-dialog .conversation-history-list,
+    .evidence-dialog .pipeline,
+    .evidence-dialog .pipeline pre
+  )::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(var(--teal-rgb) / 52%);
+}
+:is(
+    .conversation-history-dialog .conversation-history-list,
+    .evidence-dialog .pipeline,
+    .evidence-dialog .pipeline pre
+  )::-webkit-scrollbar-thumb:active {
+  background-color: rgb(var(--teal-rgb) / 68%);
+}
+:is(
+  .conversation-history-dialog .conversation-history-list,
+  .evidence-dialog .pipeline,
+  .evidence-dialog .pipeline pre
+)::-webkit-scrollbar-corner {
+  background: transparent;
+}
+@supports not selector(::-webkit-scrollbar) {
+  :is(
+    .conversation-history-dialog .conversation-history-list,
+    .evidence-dialog .pipeline,
+    .evidence-dialog .pipeline pre
+  ) {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--teal-rgb) / 35%) rgb(var(--teal-rgb) / 3%);
+  }
+}

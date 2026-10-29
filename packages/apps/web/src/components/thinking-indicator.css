@@ -69,3 +69,49 @@
     opacity: 0.9;
   }
 }
+
+.thinking-indicator {
+  min-width: 0;
+  overflow: hidden;
+}
+.thinking-copy {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.thinking-label {
+  flex: none;
+  animation: thinking-label-in 180ms ease-out both;
+}
+.thinking-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 26ch;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  opacity: 0.75;
+}
+.thinking-elapsed {
+  flex: none;
+  min-width: 4ch;
+  color: var(--muted);
+  opacity: 0.55;
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+@keyframes thinking-label-in {
+  from {
+    opacity: 0.25;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thinking-label {
+    animation: none;
+  }
+}

@@ -16412,6 +16412,10 @@ export interface operations {
                 limit?: number;
                 include_deferred?: boolean;
                 target?: string;
+                search?: string;
+                grouped?: boolean;
+                group?: string;
+                review_state?: "all" | "open" | "deferred" | "blocked";
             };
             header?: never;
             path: {

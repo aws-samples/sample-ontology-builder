@@ -15,6 +15,7 @@ from application.knowledge.document_definitions import (
     usable_documents,
 )
 from application.knowledge.expansion_basis import canonical_snapshot
+from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import Row
 from application.knowledge.knowledge_store import KnowledgeVersion, load_snapshot
 from application.knowledge.registration_review import case_view
@@ -25,6 +26,8 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from core.knowledge.registration import snapshot_decisions
 from knoria_api.auth import CurrentPrincipal
+from knoria_api.decision_groups import related_groups
+from knoria_api.decision_reads import DecisionRecords, decision_artifacts
 from knoria_api.expansion import ReviewRoute
 from knoria_api.projects import Repository as ProjectRepo
 
@@ -36,29 +39,37 @@ router = APIRouter(
 def all_decisions(
     state: Any, project_id: str
 ) -> tuple[list[dict[str, Any]], KnowledgeVersion | None]:
-    active: KnowledgeVersion | None = state.knowledge.active(project_id)
-    snapshot = load_snapshot(state.artifacts, active) if active else None
-    items = snapshot_decisions(snapshot) if snapshot else []
-    normalized = (
-        canonical_snapshot(snapshot, getattr(state, "identifiers", None)) if snapshot else None
-    )
-    represented = {item["id"] for item in items}
-    # The project's languages, its base first: those a card's documents' words are read in.
-    languages = knowledge_languages(state.projects, project_id)
-    if normalized:
-        represented.update(item["id"] for item in snapshot_decisions(normalized))
+    artifacts = decision_artifacts(state)
+    # Overlap the immutable snapshot read with the registry partition reads.
+    with ThreadPoolExecutor(max_workers=1) as reads:
+        records_read = reads.submit(DecisionRecords, state.expansion_records, project_id)
+        active: KnowledgeVersion | None = state.knowledge.active(project_id)
+        snapshot = (
+            load_snapshot(artifacts.for_snapshot(state.artifacts, active), active)
+            if active
+            else None
+        )
+        items = snapshot_decisions(snapshot) if snapshot else []
+        normalized = (
+            canonical_snapshot(snapshot, getattr(state, "identifiers", None)) if snapshot else None
+        )
+        represented = {item["id"] for item in items}
+        # The project's languages, its base first: those a card's documents' words are read in.
+        languages = knowledge_languages(state.projects, project_id)
+        if normalized:
+            represented.update(item["id"] for item in snapshot_decisions(normalized))
+        records = records_read.result()
+    registry = ExpansionRegistry(records, artifacts)
     after = ""
     while True:
-        contexts, after_next = state.expansion_records.page(
-            project_id, "DECISION_CONTEXT#", 100, after
-        )
+        contexts, after_next = records.page(project_id, "DECISION_CONTEXT#", 100, after)
 
         def resolve(row: Row) -> dict[str, Any] | None:
             case_id = row.key.removeprefix("DECISION_CONTEXT#")
             case = case_view(
-                state.expansion_registry,
+                registry,
                 project_id,
-                state.expansion_registry.review(project_id, case_id),
+                registry.review(project_id, case_id),
                 normalized,
             )
             need = row.data.get("need") or {}
@@ -117,18 +128,17 @@ def all_decisions(
     items.sort(key=_order)
 
     def with_state(item: dict[str, Any]) -> dict[str, Any]:
-        stored = state.expansion_records.get(project_id, "DECISION_STATE#" + item["id"])
-        same = stored and stored.data["basis"] == item["basis"]
+        stored = records.get(project_id, "DECISION_STATE#" + item["id"])
+        same = stored if stored and stored.data["basis"] == item["basis"] else None
         return {
             **item,
-            "state": stored.data["state"] if same else item.get("state", "open"),
+            "state": same.data["state"] if same else item.get("state", "open"),
             "assignee": stored.data.get("assignee", "") if stored else "",
             "state_revision": stored.revision if stored else 0,
-            "defer_reason": stored.data.get("reason", "") if same else "",
+            "defer_reason": same.data.get("reason", "") if same else "",
         }
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        return list(pool.map(with_state, items)), active
+    return [with_state(item) for item in items], active
 
 
 # The newest questions read for the cards they were asked back on, and how recent.
@@ -174,6 +184,10 @@ def decisions(
     limit: int = Query(3, ge=1, le=100),
     include_deferred: bool = False,
     target: str = Query("", max_length=250),
+    search: str = Query("", max_length=200),
+    grouped: bool = False,
+    group: str = Query("", max_length=500),
+    review_state: Literal["all", "open", "deferred", "blocked"] = "all",
 ) -> dict[str, Any]:
     require_whole_data(projects, project_id, principal.sub)
     all_items, active = all_decisions(request.app.state, project_id)
@@ -186,13 +200,92 @@ def decisions(
         items = [
             item for item in items if target == item["id"] or target in item.get("aliases", [])
         ]
+    counts = {
+        "all": len(all_items),
+        "open": sum(item["state"] != "deferred" for item in all_items),
+        "deferred": sum(item["state"] == "deferred" for item in all_items),
+        "blocked": sum(
+            bool(item.get("blocked")) and item["state"] != "deferred" for item in all_items
+        ),
+    }
+    # Form stable navigation groups before filtering; never merge their state or basis.
+    groups = related_groups(items) if grouped or group else []
+    if group:
+        items = next((entry["items"] for entry in groups if entry["id"] == group), [])
+    if review_state != "all":
+        items = [
+            item
+            for item in items
+            if (
+                item["state"] == "deferred"
+                if review_state == "deferred"
+                else item["state"] != "deferred"
+                and (review_state != "blocked" or item.get("blocked"))
+            )
+        ]
+    if search.strip():
+        terms = search.casefold().split()
+        items = [
+            item
+            for item in items
+            if all(
+                term
+                in " ".join([item["title"], item.get("reason", ""), *item["members"]]).casefold()
+                for term in terms
+            )
+        ]
+    decision_total = len(items)
+    if grouped:
+        visible = {item["id"] for item in items}
+        rows = []
+        for entry in groups:
+            members = [item for item in entry["items"] if item["id"] in visible]
+            if members:
+                rows.append(
+                    {
+                        **members[0],
+                        "group": {
+                            "id": entry["id"],
+                            "kind": entry["kind"],
+                            "titles": [item["title"] for item in members],
+                            "subjects": [
+                                item["id"].removeprefix("metric:")
+                                for item in members
+                                if item["id"].startswith("metric:")
+                            ]
+                            if entry["kind"] == "calculations"
+                            else [],
+                            "count": len(members),
+                            **(
+                                {
+                                    "preview": {
+                                        "items": members[:20],
+                                        "total": len(members),
+                                        "next": 20 if len(members) > 20 else None,
+                                    }
+                                }
+                                if len(members) > 1
+                                else {}
+                            ),
+                            "members": sorted(
+                                {member for item in members for member in item["members"]}
+                            )
+                            if entry["kind"] in {"comparisons", "calculations"}
+                            else [],
+                        },
+                    }
+                )
+        items = rows
     return {
         "items": items[offset : offset + limit],
+        "counts": counts,
+        "grouped": grouped,
+        "decision_total": decision_total,
         "total": len(items),
         "all_total": len(all_items),
         "deferred": sum(item["state"] == "deferred" for item in all_items),
         "next": offset + limit if offset + limit < len(items) else None,
-        "budget_exceeded": len(items) > 5,
+        "budget_exceeded": decision_total > 5,
         "canonical_version": active.version if active else None,
     }
 

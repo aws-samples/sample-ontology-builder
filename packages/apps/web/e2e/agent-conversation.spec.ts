@@ -682,6 +682,8 @@ test('thinking uses the Knoria mark without changing layout and keeps all steps 
       expect(await indicator.boundingBox()).toEqual(before);
       expect(await mark!.evaluate((node) => node.isConnected)).toBe(true);
     }
+    await expect(indicator).toContainText('문서 확인');
+    await page.screenshot({ path: '/tmp/knoria-chat-live-activity.png' });
     await expect(page.locator('.progress-chips')).toHaveCount(0);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect(indicator.locator('.thinking-light')).toBeHidden();

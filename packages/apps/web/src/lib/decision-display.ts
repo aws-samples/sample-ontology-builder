@@ -4,6 +4,16 @@ import ko from '../i18n/locales/ko/review';
 import { shownLabel, tableTitle, type Change, type KnowledgeSnapshot } from './knowledge';
 
 export type Decision = {
+  blocked?: boolean;
+  group?: {
+    id: string;
+    count: number;
+    members: string[];
+    kind?: 'comparisons' | 'calculations' | 'single';
+    subjects?: string[];
+    preview?: { items: Decision[]; total: number; next: number | null };
+    titles?: string[];
+  };
   id: string;
   title: string;
   reason: string;

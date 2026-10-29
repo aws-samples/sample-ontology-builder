@@ -75,11 +75,12 @@ const done = (sequence: number, step: string, words = {}): ProgressStep => ({
   words,
 });
 
-test('one fixed Knoria indicator replaces all live steps', () => {
+test('one fixed Knoria indicator updates its actual activity without rebuilding the mark', () => {
   const { container, rerender } = render(
     <AgentTurnPanel turn={turn} onResume={vi.fn()} live={told(2, '조회', [earlier, reading])} />,
   );
   const status = screen.getByRole('status', { name: '생각 중' });
+  expect(status).toHaveTextContent('데이터 조회');
   const mark = status.querySelector('img');
   expect(mark).toHaveAttribute('src', '/brand-mark.svg');
   rerender(
@@ -91,6 +92,7 @@ test('one fixed Knoria indicator replaces all live steps', () => {
   );
   expect(screen.getByRole('status', { name: '생각 중' })).toBe(status);
   expect(status.querySelector('img')).toBe(mark);
+  expect(status).toHaveTextContent('결과 검토');
   expect(container.querySelector('.progress-chips')).toBeNull();
   expect(container.querySelector('details')).toBeNull();
 });
@@ -136,4 +138,21 @@ test('thinking label follows the selected language and withheld work stays hidde
   } finally {
     await act(() => i18n.changeLanguage('ko'));
   }
+});
+
+test('shows only the current real target beside the status and keeps elapsed time out of announcements', () => {
+  const { container } = render(
+    <AgentTurnPanel
+      turn={{ ...turn, created_at: new Date(Date.now() - 12000).toISOString() }}
+      onResume={vi.fn()}
+      live={told(2, '지표 확인', [], {
+        step: 'checking_definition',
+        words: { metric: '총 통화 수' },
+      })}
+    />,
+  );
+  expect(screen.getByRole('status')).toHaveTextContent('지표 확인');
+  expect(screen.getByRole('status')).toHaveTextContent('총 통화 수');
+  expect(container.querySelector('.thinking-elapsed')).toHaveAttribute('aria-hidden', 'true');
+  expect(container.querySelector('.thinking-elapsed')).toHaveTextContent(/12초/);
 });
