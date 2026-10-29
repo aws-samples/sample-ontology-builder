@@ -16,9 +16,12 @@ several sessions shared pytest's one per-user root, and one run's cleanup remove
 another's numbered directory under it (2026-09-30): a run given --basetemp keeps it.
 """
 
+import functools
+import gc
 import os
 import shutil
 import socket
+import sys
 import tempfile
 from collections import Counter
 
@@ -39,6 +42,16 @@ def pytest_configure(config):
     # Before pytest's own tmp_path factory reads the option.
     config._knoria_basetemp = own_basetemp(config)
     config.addinivalue_line("markers", "network: the test calls out; the network guard is off")
+
+
+def pytest_collection_finish(session):
+    """What collection imported (the packages, their models' schemas: some 600 000 objects)
+    lives to the end of the run: a full collection need not walk it again. An analysis
+    collects fully once a round (process_memory.release), as a warm Lambda should, and in
+    a test process each walked it all: half of the API tests' time here, more on CI's
+    runner. Frozen, it is left out of every collection that follows (gc.freeze)."""
+    gc.collect()
+    gc.freeze()
 
 
 # What names the machine's own AWS. Taken out as the suite starts, before any module is
@@ -145,6 +158,22 @@ def _no_network(request, monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", guarded)
     monkeypatch.setattr(socket.socket, "connect_ex", guarded_ex)
     monkeypatch.setattr(socket, "getaddrinfo", resolved)
+
+
+@pytest.fixture(autouse=True)
+def _no_app_kept_by_fastapi():
+    """FastAPI keeps what each dependency callable is (sync, generator, coroutine) in
+    module-level caches of 4096 entries, keyed by the callable. An app's dependencies are
+    bound to its own objects (AgentBinding.projects), so every test's app stayed reachable
+    from them, and with it its stores and runner: the suite kept hundreds of apps, and
+    each full collection (process_memory.release in every analysis) walked them all. The
+    test-others job grew past its 1 h 40 m on CI (2026-10-28), pytest's own collections at
+    its end taking 20 minutes of it. A deployed process makes one app."""
+    yield
+    models = sys.modules.get("fastapi.dependencies.models")
+    for value in vars(models).values() if models else ():
+        if isinstance(value, functools._lru_cache_wrapper):
+            value.cache_clear()
 
 
 def pytest_unconfigure(config):
