@@ -97,9 +97,15 @@ beforeAll(() => {
     realtime: true,
     ontopTranslator: Lambda.fromFunctionName(graphStack, 'SmokeTranslator', 'smoke-translator'),
   });
-  // Refused while constructing, so it never reaches the synthesis below.
+  // Refused while constructing, so it never reaches the synthesis below. Its App skips
+  // bundling as the others do: the refusal comes after the functions are made, and an App
+  // that bundles them built the API's whole asset first (minutes on CI, past the hook's
+  // time).
   try {
-    new AppStack(new App(), 'NoCallback', { ...props, mcpCallbackUrls: [] });
+    new AppStack(new App({ context: { 'aws:cdk:bundling-stacks': [] } }), 'NoCallback', {
+      ...props,
+      mcpCallbackUrls: [],
+    });
   } catch (error) {
     legacyWithoutCallback = (error as Error).message;
   }
