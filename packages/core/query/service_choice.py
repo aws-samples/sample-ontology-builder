@@ -57,6 +57,7 @@ from core.knowledge.model import (
     TermKnowledge,
     TermRef,
 )
+from core.knowledge.service_namesakes import registry_of
 from core.query.alike_tables import EACH, _each_spec, _mentioned, _read
 from core.query.asked_words import asked
 from core.query.notes import Note, note
@@ -748,29 +749,12 @@ def _able(
     return Service(service.name, service.words, tables) if tables else None
 
 
-# A registry holds the rows of another service's twin when this share of them or more
-# finds its row there (the join's measured coverage).
-REGISTRY_COVERAGE = 0.95
-
-
 def _hub(snapshot: KnowledgeSnapshot, service: Service, services: list[Service]) -> bool:
     """Whether `service`'s twin is a registry of every service's rows: every other service
-    has a twin whose rows all find theirs in it (a 1:1 join from that twin, measured to
-    cover it)."""
-    others = [s for s in services if s is not service]
-    if not others:
-        return False
-    own = service.tables
-    covered = {
-        j.child_table
-        for j in snapshot.joins
-        if j.cardinality == "1:1"
-        and j.parent_table in own
-        and (j.coverage or 0) >= REGISTRY_COVERAGE
-    }
+    has a twin whose rows all find theirs in it (service_namesakes.registry_of)."""
     # A column naming services is no sign alone: an uploader's service or a device's
     # registrations name them in one service's own table too.
-    return all(s.tables & covered for s in others)
+    return registry_of(snapshot, service.tables, [s.tables for s in services if s is not service])
 
 
 def _decide(
