@@ -1019,3 +1019,105 @@ def test_a_service_the_id_could_not_be_checked_in_is_said_or_asked():
     assert asked is None and said is not None and said.code == "service.each_unchecked"
     assert said.params["services"] == "Alpha, Bravo" and said.params["unchecked"] == "Charlie"
     assert [m.table for m in moved.measures] == ["dw.alpha_devices", "dw.bravo_devices"]
+
+
+def _regional(name: str, region: str) -> TableKnowledge:
+    """One service's device list kept in one region (an EU and a US copy of one schema)."""
+    return TableKnowledge(
+        id=f"dw.{name}_devices_{region.lower()}", source_id="s", database="dw",
+        name=f"{name}_devices_{region.lower()}", role="dimension",
+        label=f"{name.title()} 단말({region})",
+        columns=[
+            ColumnKnowledge(name="id", type="string", role="identifier"),
+            ColumnKnowledge(name="patch_date", type="date", role="attribute"),
+            ColumnKnowledge(name="os_version", type="string", role="attribute"),
+            ColumnKnowledge(name=f"{name}_x", type="string", role="other"),
+        ],
+    )  # fmt: skip
+
+
+def _with_regions() -> KnowledgeSnapshot:
+    """The three services, and two more whose device lists are each an EU and a US copy:
+    twin services both of whose labels say the regions."""
+    known = knowing()
+    [device] = known.concepts
+    more = [_regional(s, r) for s in ("delta", "echo") for r in ("EU", "US")]
+    bound = [ConceptBinding(table=t.id, columns=["id"], identity=True) for t in more]
+    return known.model_copy(
+        update={
+            "tables": [*known.tables, *more],
+            "concepts": [device.model_copy(update={"bindings": [*device.bindings, *bound]})],
+            "terms": [
+                *known.terms,
+                service("delta", "dw.delta_devices_eu", "dw.delta_devices_us"),
+                service("echo", "dw.echo_devices_eu", "dw.echo_devices_us"),
+            ],
+        }
+    )
+
+
+REGIONAL_PARTS = [
+    "Alpha 단말 중 OS 버전별 단말 수를 알려주세요.",
+    "Delta 단말(EU와 US 모두) 중 OS 버전별 단말 수를 알려주세요.",
+    "Echo 단말(EU와 US 모두) 중 OS 버전별 단말 수를 알려주세요.",
+]
+
+
+def test_a_part_scoped_to_one_service_is_never_asked_between_it_and_its_twin():
+    """2026-10-29: a split's part over one service's EU and US copies asked between it and
+    the twin service whose labels say "EU" too: a region word names no service."""
+    known = _with_regions()
+    delta = {"dw.delta_devices_eu", "dw.delta_devices_us"}
+    echo = {"dw.echo_devices_eu", "dw.echo_devices_us"}
+    for part, tables in ((REGIONAL_PARTS[1], delta), (REGIONAL_PARTS[2], echo)):
+        assert service_gate(known, part, tables) == (None, None)
+        assert service_gate(known, part, {sorted(tables)[1]}) == (None, None)
+        # The person's own words named none: said for the turn, never asked.
+        person = "OS 버전별 단말 수를 알려주세요."
+        with asked_by_person(person):
+            asked, said = service_gate(known, part, tables, person=person)
+        assert asked is None and said is not None and said.code == "service.assumed"
+    # A question naming no service, reading one copy, is still asked: every service.
+    asked, _ = service_gate(known, "EU와 US 단말 수", {"dw.delta_devices_us"})
+    assert asked is not None
+    assert {o.label for o in asked.options} >= {"Delta", "Echo", "Alpha"}
+
+
+def test_a_question_naming_no_service_split_by_service_asks_once_with_every_service():
+    """2026-10-29: split in one part a service, the model's split left one service holding
+    the breakdown out; asked which service instead, each holding the devices an option."""
+    from core.query.service_choice import service_split
+
+    known = _with_regions()
+    question = "OS 버전별 단말 수를 알려주세요."
+    asked = service_split(known, question, REGIONAL_PARTS)
+    assert asked is not None and asked.kind == "choice"
+    labels = [o.label for o in asked.options]
+    assert sorted(labels) == ["Alpha", "Bravo", "Charlie", "Delta", "Echo"]
+    refers = {o.label: {r.table for r in o.refers} for o in asked.options}
+    assert refers["Delta"] == {"dw.delta_devices_eu", "dw.delta_devices_us"}
+    assert refers["Echo"] == {"dw.echo_devices_eu", "dw.echo_devices_us"}
+    # The person's words are the question's when an agent wrote it.
+    with asked_by_person(question):
+        assert service_split(known, "단말 OS 분포", REGIONAL_PARTS) is not None
+    # A question naming services, asking for each, an earlier pick, or parts that are no
+    # split by service: split as the spec splits it.
+    assert service_split(known, "Alpha, Delta, Echo 단말 OS 버전별 수", REGIONAL_PARTS) is None
+    assert service_split(known, "서비스별 OS 버전별 단말 수", REGIONAL_PARTS) is None
+    assert service_split(known, question, REGIONAL_PARTS, ["dw.bravo_devices"]) is None
+    assert service_split(known, question, ["단말 수", "OS 버전별 단말 수"]) is None
+    assert service_split(known, question, [REGIONAL_PARTS[1], REGIONAL_PARTS[1]]) is None
+
+    split = {"answerable": False, "reason": "서비스마다 따로 셉니다", "parts": REGIONAL_PARTS}
+    result = answer(
+        question, known, client=FakeModel(split), model_id="m",
+        run_sql=lambda *a: QueryResult(["n"], [["1"]], 0), today=date(2026, 7, 30),
+    )  # fmt: skip
+    assert result.status == "needs_clarification" and result.parts == []
+    assert sorted(o.label for o in result.clarification.options) == sorted(labels)
+    named = answer(
+        "Alpha, Delta, Echo 각각 OS 버전별 단말 수", known, client=FakeModel(split),
+        model_id="m", run_sql=lambda *a: QueryResult(["n"], [["1"]], 0),
+        today=date(2026, 7, 30), split=True,
+    )  # fmt: skip
+    assert named.status == "split" and named.parts == REGIONAL_PARTS
