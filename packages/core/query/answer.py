@@ -1166,6 +1166,22 @@ def _what_it_asks(
             None,
         )
     if not spec.answerable and len(spec.parts) >= 2:
+        from core.query.service_choice import service_split
+
+        # A question naming no service split in one part a service: which service is
+        # asked back once, every service holding it an option (service_split).
+        if (by_service := service_split(snapshot, question, spec.parts, chosen)) is not None:
+            asking = grounded_options(by_service, snapshot, SERVICE_OPTIONS)
+            return spec, (
+                result.model_copy(
+                    update={
+                        "status": "needs_clarification",
+                        "clarification": asking,
+                        "message": asking.question,
+                    }
+                ),
+                None,
+            )
         return spec, (_split(result, spec.parts, split, part), None)
     if not spec.answerable and spec.clarify and _asks_through_self_join(snapshot, spec):
         # A question back about a row of a table a column of the same table names (a

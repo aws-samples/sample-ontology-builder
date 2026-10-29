@@ -44,7 +44,7 @@ import re
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from core.knowledge.concept_roles import role_of, scope_terms, service_groups
@@ -105,11 +105,14 @@ ALL_SERVICES = (
 
 @dataclass(frozen=True)
 class Service:
-    """Tables of one service, named by the term (or terms) grouping them."""
+    """Tables of one service, named by the term (or terms) grouping them. `termed`: the
+    words of `words` that are its own service terms and their synonyms (not a table's name
+    or a label's word): what names it surest (_picked)."""
 
     name: str
     words: tuple[str, ...]
     tables: frozenset[str]
+    termed: tuple[str, ...] = ()
 
 
 def _scope_terms(snapshot: KnowledgeSnapshot) -> list[TermKnowledge]:
@@ -220,7 +223,7 @@ def _services(
     every = {t for tables in twins.values() for t in tables}
     found = []
     for name, tables in twins.items():
-        words = [
+        termed = [
             w
             for term in terms
             if (refs := {r.table for r in term.refers}) & set(tables)
@@ -228,17 +231,39 @@ def _services(
             for w in [term.term, *term.synonyms]
             if w.strip()
         ]
-        words += [snapshot.table(t).name for t in tables]
-        # A Latin word of its tables' labels no other service's twin label has ("KAI" of
-        # "KAI 단말 현황").
-        others = {w for o in every - set(tables) for w in name_words(snapshot.table(o).label)}
+        words = [*termed, *(snapshot.table(t).name for t in tables)]
+        # A Latin word of its tables' labels no other service's table label has ("KAI" of
+        # "KAI 단말 현황"): its twins', and every table of a service holding none of its
+        # own (the read table's region copy is no twin of it, but "EU" in its label names
+        # no other service: 2026-10-29, a part over one service's EU and US copies asked
+        # between it and the twin service whose labels say "EU" too).
+        outside = {
+            r.table
+            for term in terms
+            if not {r.table for r in term.refers} & set(tables)
+            for r in term.refers
+            if r.table
+        }
+        known = {t.id for t in snapshot.tables}
+        others = {
+            w
+            for o in ((every | outside) - set(tables)) & known
+            for w in name_words(snapshot.table(o).label)
+        }
         words += [
             w
             for t in tables
             for w in _label_words(snapshot.table(t).label)
             if len(w) > 1 and re.search(r"[a-zA-Z]", w) and w.lower() not in others
         ]
-        found.append(Service(name, tuple(dict.fromkeys(words)), frozenset(tables)))
+        found.append(
+            Service(
+                name,
+                tuple(dict.fromkeys(words)),
+                frozenset(tables),
+                tuple(dict.fromkeys(termed)),
+            )
+        )
     return found
 
 
@@ -338,7 +363,14 @@ def _picked(
     ones the terms it says or used refer to, every one of them (two: a conflict, asked);
     else the one read, when a default term refers to it; else the latest earlier pick;
     else the one read, when a table read beside it (`beside`) belongs to it alone and no
-    other service has a table of that role."""
+    other service has a table of that role. A service its own term names outranks one a
+    word of a table's label names: a part scoped to one service (a split's, "Delta 단말(EU와
+    US 모두)") is that service's, whatever region word another's labels share."""
+    by_term = _named_services(
+        [replace(s, words=s.termed) for s in services if s.termed], words, original
+    )
+    if by_term:
+        return [s for s in services if s.name in {b.name for b in by_term}]
     named = _named_services(services, words, original)
     if named:
         return named
@@ -746,7 +778,7 @@ def _able(
     tables = frozenset(
         t for t in service.tables if all(_carries(snapshot, source, c, t) for c in columns)
     )
-    return Service(service.name, service.words, tables) if tables else None
+    return replace(service, tables=tables) if tables else None
 
 
 def _hub(snapshot: KnowledgeSnapshot, service: Service, services: list[Service]) -> bool:
@@ -1114,6 +1146,91 @@ def service_gate(
         return None, decided
     shown = note_names(snapshot)
     return _ask(shown[decided.table], decided.options, shown), None
+
+
+def service_split(
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    parts: Sequence[str],
+    chosen: Sequence[str] = (),
+) -> Clarification | None:
+    """For a question naming no service (nor the person, nor an earlier pick) that its
+    spec splits in one part a service, each part naming one service of twins of one
+    concept: the service asked back once, every service holding the concept an option
+    (a registry of every service's rows aside, as _decide leaves it), never the parts
+    answered. A split is the model's own pick of services: one it left out is a figure
+    the question asked for and the answer would not have (2026-10-29: a breakdown four
+    services' device lists hold answered for three, their twin parts each asking between
+    two). Asked as service_choice asks a spec reading one service's twin (the 10-20
+    ruling: which service is asked back). None: the question names a service or asks for
+    each, or the parts are no split by service."""
+    from core.query.requested_service import requested_service
+
+    person = person_words()
+    if len(parts) < 2 or requested_service(snapshot, question, chosen) is not None:
+        return None
+    if _all_asked(question.lower()) or (person is not None and _all_asked(person.lower())):
+        return None  # every service asked for: each part as it asks
+    terms = _scope_terms(snapshot)
+    if not terms:
+        return None
+    scoped: list[set[str]] = []
+    for part in parts:
+        named = {n: ts for n, ts in named_scopes(snapshot, part).items() if not _excluded(n, part)}
+        if not named:
+            return None  # a part over no one service: no split by service
+        scoped.append(set().union(*named.values()))
+    identity = _identity(snapshot)
+    found: list[tuple[int, str, list[Service]]] = []
+    for table_id in sorted(set().union(*scoped)):
+        twins = _twins(snapshot, table_id, terms, identity)
+        if twins is None:
+            continue
+        services = _services(snapshot, twins, terms)
+        hits = [[s for s in services if s.tables & scope] for scope in scoped]
+        if any(len(hit) != 1 for hit in hits) or len({h[0].name for h in hits}) != len(parts):
+            continue  # a part over two services, or two parts over one
+        named = {h[0].name for h in hits}
+        hubs = {s.name for s in services if _hub(snapshot, s, services)}
+        options = [
+            replace(s, tables=_with_own(snapshot, s.tables, terms, identity))
+            for s in services
+            if s.name not in hubs or s.name in named
+        ]
+        found.append((sum(len(s.tables) for s in options), table_id, options))
+    if not found:
+        return None
+    # The concept's tables the fewest (a service's own device list, not every table of it
+    # alike to another's).
+    _, table_id, options = min(found, key=lambda f: (f[0], f[1]))
+    shown = note_names(snapshot)
+    return _ask(shown[table_id], options, shown)
+
+
+def _with_own(
+    snapshot: KnowledgeSnapshot,
+    tables: frozenset[str],
+    terms: list[TermKnowledge],
+    identity: dict[str, set[str]],
+) -> frozenset[str]:
+    """A service's tables of a concept and the rest its terms hold of it (the read
+    table's other region copy, no twin of it): the service's figure reads them all."""
+    roles = {snapshot.table(t).role for t in tables}
+    concepts = set().union(*(identity.get(t, set()) for t in tables))
+    held = {
+        r.table
+        for term in terms
+        if {r.table for r in term.refers} & tables
+        for r in term.refers
+        if r.table
+    }
+    known = {t.id for t in snapshot.tables}
+    same = {
+        t
+        for t in (held & known) - tables
+        if snapshot.table(t).role in roles and identity.get(t, set()) & concepts
+    }
+    return tables | same | region_copies(snapshot, set(tables))
 
 
 def held_apart(
