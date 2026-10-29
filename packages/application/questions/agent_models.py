@@ -204,6 +204,10 @@ class AgentTurn(BaseModel):
         default_factory=dict, exclude_if=lambda v: not v
     )
     answer_sections: list[dict[str, Any]] = Field(default_factory=list, exclude_if=lambda v: not v)
+    # The texts the turn's data results that came back with rows compared a column with
+    # (outside_parts.found_values): a later card asking of rows outside the default for
+    # one of them is settled (its results leave the calls once in the transcript).
+    found_values: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     answer_coverage: dict[str, Any] = Field(default_factory=dict, exclude_if=lambda v: not v)
     coverage_checks: int = Field(default=0, exclude_if=lambda v: not v)
     coverage_repair_attempted: bool = Field(default=False, exclude_if=lambda v: not v)

@@ -40,7 +40,7 @@ from application.questions.agent_store import TurnChanged
 from application.questions.agent_words import leaks, names_read, untrusted
 from application.questions.answer_grounding import AnswerSection, references, rendered
 from application.questions.emf import say
-from application.questions.outside_parts import settled_by
+from application.questions.outside_parts import found_values, settled_against
 from application.questions.question_store import AnsweredScope
 from application.refusals import Refused
 from core.query.data_dates import checked
@@ -372,15 +372,15 @@ class AgentTools(Protocol):
 SETTLED_TOOLS = DATA_TOOLS | {"get_question"}
 
 
-def earlier_results(turn: AgentTurn, call: ToolCall) -> list[dict[str, Any]]:
-    """The data results this turn read before `call`, each split's parts with it."""
-    found: list[dict[str, Any]] = []
-    for other in turn.calls:
-        if other is call or other.name not in SETTLED_TOOLS or not isinstance(other.result, dict):
+def ended_asking(turn: AgentTurn) -> bool:
+    """Whether `turn` ended on a data question's card (person_asked: the person is to
+    answer it), not on an answer composed after it: a part's card a later result settled
+    (outside_parts) or the agent answered past is no question the turn asks."""
+    for call in reversed(turn.calls):
+        if call.result is None:
             continue
-        found.append(other.result)
-        found += [p for p in other.result.get("part_results") or [] if isinstance(p, dict)]
-    return found
+        return call.name in SETTLED_TOOLS and call.result.get("status") == "needs_clarification"
+    return False
 
 
 def person_asked(result: dict[str, Any]) -> dict[str, Any] | None:
@@ -1256,7 +1256,10 @@ class AgentLoop:
                     # question of this turn found within it: that one's nothing, said; a
                     # part read again by its id too (2026-10-29 eval AH: get_question of
                     # the split's asking part brought its card back).
-                    result = settled_by(result, earlier_results(turn, call))
+                    # Read by what the turn found before it (its results leave the calls
+                    # once in the transcript, compacted there: found_values is kept).
+                    result = settled_against(result, set(turn.found_values))
+                    turn.found_values = sorted({*turn.found_values, *found_values([result])})
                 asked = person_asked(result)
                 if asked is not None:
                     # The engine's choice card is the person's to answer, as the engine

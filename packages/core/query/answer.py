@@ -135,7 +135,7 @@ from core.query.shown_values import (
     no_value_notes,
 )
 from core.query.sparql import CONSTRUCT_MISSING, construct_refusal
-from core.query.spec import ROWS_SHOWN, Clarification, Condition, Option, QuerySpec
+from core.query.spec import ROWS_SHOWN, Clarification, Condition, Measure, Option, QuerySpec
 from core.query.spec_running import plans, spec_runs
 from core.query.terms import grounded_options
 from core.query.value_probe import (
@@ -1662,7 +1662,9 @@ def _spec_outside(
         read there (alike_tables._retarget), compiled and counted as the answer's."""
         found = []
         for member in copies_of(snapshot, looked_in, term) if value else []:
-            moved = _retarget(snapshot, spec, looked_in, member)
+            moved = _retarget(snapshot, spec, looked_in, member) or _retarget(
+                snapshot, _inlined(snapshot, spec, looked_in), looked_in, member
+            )
             ready = compiled(snapshot, moved) if moved is not None else None
             if moved is None or ready is None:
                 continue
@@ -1675,6 +1677,34 @@ def _spec_outside(
         return found
 
     return Outside(term, ref, kind, value, _guarded(count), _guarded_copies(copies))
+
+
+def _inlined(snapshot: KnowledgeSnapshot, spec: QuerySpec, table: str) -> QuerySpec:
+    """`spec` with each figure of a metric of `table` written as the metric computes it
+    (its aggregation, column and conditions), so the same figure reads another copy of
+    the table whose metric of it is named otherwise (2026-10-29 eval AI: a sum of the
+    remaining count was remaining_quantity_total in one region's copy, remaining_quantity
+    in the other). A metric dividing by another, or of its own time, is kept."""
+    metrics = {m.id: m for m in snapshot.metrics}
+
+    def inline(measure: Measure) -> Measure:
+        metric = metrics.get(measure.metric or "")
+        if metric is None or metric.table != table or metric.divide_by or metric.time_column:
+            return measure
+        conditions = [
+            Condition(table=table, column=f.column, op=f.op, value=f.value) for f in metric.filters
+        ]
+        return measure.model_copy(
+            update={
+                "metric": None,
+                "table": table,
+                "aggregation": metric.aggregation,
+                "column": metric.target_column,
+                "filters": [*measure.filters, *conditions],
+            }
+        )
+
+    return spec.model_copy(update={"measures": [inline(m) for m in spec.measures]})
 
 
 def _ready_counted(
