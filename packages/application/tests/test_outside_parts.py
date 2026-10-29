@@ -246,12 +246,165 @@ def spec_part(database, region, name):
 @pytest.mark.parametrize("name", ["license-name-0002", "Acme Pro License"])
 def test_a_split_by_region_copies_answers_what_one_region_found(named_database, name):
     found, eu = spec_part(named_database, "eu", name)
-    asked, us = spec_part(named_database, "us", name)
+    alone, us = spec_part(named_database, "us", name)
     assert found.status == "answered" and found.engine == "queryspec", found.message
-    assert asked.status == "needs_clarification", asked.message
-    # An id-shaped value is the asked word; a name of words leaves the question as it.
-    word = asked.clarification.term
-    assert (word == name) if name[0] == "l" else (name in word and word != name)
+    if name == "license-name-0002":
+        # A lookup: the US part reads the EU copy within the default and says it holds
+        # it, its own nothing kept, nothing asked (2026-10-29 eval AH).
+        assert alone.status == "answered" and alone.rows == [], alone.message
+        said = next(n for n in alone.notes if n.code == "scope.lookup_found_in_copy")
+        assert name in said.text and "named_eu" in said.text
+    else:
+        # A name of words is no lookup: the part asks, the whole question its word.
+        assert alone.status == "needs_clarification", alone.message
+        word = alone.clarification.term
+        assert name in word and word != name
     parts = settled([eu, us])
     assert [p["status"] for p in parts] == ["answered", "answered"]
     assert person_asked({"status": "split", "part_results": parts}) is None
+
+
+def lookup(database, region, name, *, part=False, sql=False):
+    """One question looking `name` up in one region's copy, not split (eval AH: the US
+    copy read alone), by the QuerySpec path or (`sql`) a later path's SQL."""
+    from test_query import FakeModel
+    from trino_duckdb import to_duckdb
+
+    from core.query.spec import Condition, Dimension, Measure, QuerySpec
+
+    t = f"dw.named_{region}"
+    spec = QuerySpec(
+        answerable=True,
+        dimensions=[
+            Dimension(table=t, column="doc_id", label="문서 ID"),
+            Dimension(table=t, column="end_date", label="만료일"),
+        ],
+        measures=[Measure(table=t, aggregation="sum", column="remaining", label="잔여 수량")],
+        filters=[Condition(table=t, column="name", op="=", value=name)],
+    )
+    ran = []
+
+    def run_sql(_table, sql_, *_checked, **_limits):
+        ran.append(str(sql_))
+        found = database.execute(to_duckdb(str(sql_)))
+        return QueryResult(
+            [c[0] for c in found.description],
+            [[None if v is None else str(v) for v in row] for row in found.fetchall()],
+            0,
+        )
+
+    question = f"라이선스 {region.upper()}(named_{region})의 {name} 잔여 수량과 만료일"
+    if sql:
+        written = (
+            f"SELECT doc_id, end_date, remaining FROM dw.named_{region} "
+            f"WHERE name = '{name}' AND customer_id = 'customer-a'"
+        )
+        model = Writing(written)
+
+        def direct(q, seen, periods):
+            return answer_directly(q, seen, client=model, model_id="m", run_sql=run_sql, today=DAY)
+
+        given = answer(
+            question, named_known(), client=model, model_id="m", run_sql=run_sql, today=DAY,
+            later=[AnswerPath("direct", direct)], part=part,
+        )  # fmt: skip
+    else:
+        given = answer(
+            question, named_known(), client=FakeModel(spec.model_dump(mode="json")),
+            model_id="m", run_sql=run_sql, today=DAY, part=part,
+        )  # fmt: skip
+    return given, ran
+
+
+@pytest.mark.parametrize("sql", [False, True], ids=["queryspec", "direct"])
+def test_a_lookup_of_one_copy_answers_from_the_copy_holding_it_within_the_default(
+    named_database, sql
+):
+    given, ran = lookup(named_database, "us", "license-name-0002", sql=sql)
+    assert given.status == "answered", (given.message, given.fallthrough)
+    assert given.clarification is None
+    # The EU copy's row, read with the same conditions and the default held there.
+    assert given.rows[0][0] == "doc-1" and given.rows[0][-1] == "236"
+    assert "named_eu" in given.sql and "customer-a" in given.sql
+    said = next(n for n in given.notes if n.code == "scope.lookup_in_copy")
+    assert "license-name-0002" in said.text
+    # Never counted without the default: no question of every customer's rows.
+    assert all("customer-a" in q for q in ran)
+
+
+def test_several_copies_holding_it_are_asked_which(named_database):
+    named_database.execute(
+        "INSERT INTO dw.named_us VALUES ('doc-5', 'license-name-0002', 'customer-a', "
+        "'2029-01-01', 10)"
+    )
+    named_database.execute("CREATE TABLE dw.named_kr AS SELECT * FROM dw.named_eu WHERE false")
+    # Two copies of three: the question read neither holding it (its own is empty).
+    named_database.execute("DELETE FROM dw.named_us WHERE customer_id = 'customer-a'")
+    named_database.execute(
+        "INSERT INTO dw.named_kr VALUES ('doc-6', 'license-name-0002', 'customer-a', "
+        "'2029-02-01', 11)"
+    )
+    from core.query.answer import answer as answered
+
+    known = named_known()
+    kr = known.tables[0].model_copy(update={"id": "dw.named_kr", "name": "named_kr"})
+    ours = known.terms[0]
+    refers = [
+        *ours.refers,
+        TermRef(table="dw.named_kr", column="customer_id", values=["customer-a"]),
+    ]
+    known = known.model_copy(
+        update={
+            "tables": [*known.tables, kr],
+            "terms": [ours.model_copy(update={"refers": refers})],
+        }
+    )
+    from test_query import FakeModel
+    from trino_duckdb import to_duckdb
+
+    from core.query.spec import Condition, Dimension, QuerySpec
+
+    spec = QuerySpec(
+        answerable=True,
+        dimensions=[Dimension(table="dw.named_us", column="doc_id", label="문서 ID")],
+        filters=[Condition(table="dw.named_us", column="name", op="=", value="license-name-0002")],
+    )
+
+    def run_sql(_table, sql_, *_checked, **_limits):
+        found = named_database.execute(to_duckdb(str(sql_)))
+        return QueryResult(
+            [c[0] for c in found.description],
+            [[None if v is None else str(v) for v in row] for row in found.fetchall()],
+            0,
+        )
+
+    model = FakeModel(spec.model_dump(mode="json"))
+    question = "라이선스 US(named_us)의 license-name-0002 문서"
+    given = answered(question, known, client=model, model_id="m", run_sql=run_sql, today=DAY)
+    assert given.status == "needs_clarification", given.message
+    tables = {r.table for o in given.clarification.options for r in o.refers}
+    assert tables == {"dw.named_eu", "dw.named_kr"}
+
+
+def test_found_in_no_copy_within_the_default_is_asked_as_before(named_database):
+    named_database.execute("UPDATE dw.named_eu SET customer_id = 'customer-b'")
+    given, _ = lookup(named_database, "us", "license-name-0002")
+    assert given.status == "needs_clarification"
+    ours, every = given.clarification.options
+    assert ours.description.endswith("0건") and every.description.endswith("1건")
+
+
+def test_a_part_read_again_by_its_id_is_settled_too(database):
+    """Eval AH: the agent read the asking part again with get_question after the split."""
+    _, eu = part(database, "eu", "LIC-NAME-0002")
+    _, us = part(database, "us", "LIC-NAME-0002")
+    split = ToolCall(
+        id="c1",
+        name="ask",
+        arguments={},
+        question_id="q",
+        result={"status": "split", "part_results": settled([eu, us])},
+    )
+    again = ToolCall(id="c2", name="get_question", arguments={}, question_id="q-us")
+    turn = SimpleNamespace(calls=[split, again])
+    assert person_asked(settled_by(us, earlier_results(turn, again))) is None

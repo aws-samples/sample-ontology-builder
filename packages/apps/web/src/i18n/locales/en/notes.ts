@@ -292,6 +292,10 @@ export default {
       "As picked for '{{asked_as}}', the default filter '{{term}}' ({{values}}) was not applied: every row was counted.",
     default_filter_chosen_all:
       "As picked, the default filter '{{term}}' ({{values}}) was not applied: every row you may read was counted, your data access and row rules as they are.",
+    lookup_in_copy:
+      "The table read within the default filter holds no row of '{{value}}': answered from {{table}}, a table of the same columns, with the same conditions.",
+    lookup_found_in_copy:
+      "No row of '{{value}}' in this table within the default filter; {{tables}}, of the same columns, holds it.",
     default_filter_lifted:
       "The question was read as asking for another {{column}}, all of them, or a breakdown by it, so the default filter '{{term}}' ({{values}}) was not applied.",
   },

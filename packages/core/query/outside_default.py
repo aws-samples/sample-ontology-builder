@@ -31,7 +31,7 @@ calculation leaving the words out or not.
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 import sqlglot
 from sqlglot import exp
@@ -65,6 +65,35 @@ class Outside:
     kind: str
     lookup: str
     count: Callable[[], int | str | None]
+    # The same lookup in each other copy of the looked-up table (copies_of), within the
+    # default: where it finds the value (`Copy`); none: no copy, or not a lookup.
+    copies: Callable[[], list[Copy]] = lambda: []
+
+
+@dataclass(frozen=True)
+class Copy:
+    """Another copy of a looked-up table (a family member: one region's table of the
+    same columns) and how many rows of the value the lookup finds there within the
+    default; `read`: the lookup's rows there, as an answer is updated with them (its
+    sql, columns, column_types, rows), None when they cannot be read."""
+
+    table: str
+    found: int
+    read: Callable[[], dict[str, Any] | None]
+
+
+def copies_of(snapshot: KnowledgeSnapshot, table: str, term: TermKnowledge) -> list[str]:
+    """The other copies of `table` the lookup reads within the default too: the members
+    of its family (labels.table_families: tables alike in their columns) that `term`
+    refers to (its default holds on each)."""
+    from core.knowledge.labels import table_families
+
+    held = {r.table for r in term.refers if r.table and r.column and r.values}
+    for family in table_families(snapshot.tables):
+        ids = [t.id for t in family]
+        if table in ids:
+            return [i for i in ids if i != table and i in held]
+    return []
 
 
 def scope_kind(snapshot: KnowledgeSnapshot, ref: TermRef) -> str | None:
@@ -252,14 +281,20 @@ def spec_lookup(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str) -> 
     """The value a spec looks one entity up by, as the question writes it: a condition
     holding a column (not a default's) to it, an identifier's or a value naming one
     thing by its shape (license-name-0002 of a name column); "" when none does."""
+    return spec_lookup_at(snapshot, spec, question)[0]
+
+
+def spec_lookup_at(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str) -> tuple[str, str]:
+    """The value a spec looks one entity up by (spec_lookup) and the table it reads it
+    in; ("", "") when none."""
     columns = _lookup_columns(snapshot, {c.table for c in _conditions(spec)})
     for c in _conditions(spec):
         if (c.table, c.column) not in columns or c.op not in ("=", "in", "like"):
             continue
         for value in c.value if isinstance(c.value, list) else [c.value]:
             if said := _looked_up(str(value), question, columns[(c.table, c.column)]):
-                return said
-    return ""
+                return said, c.table
+    return "", ""
 
 
 def sql_lookup(snapshot: KnowledgeSnapshot, sql: str, tables: set[str], question: str) -> str:
@@ -282,6 +317,25 @@ def sql_lookup(snapshot: KnowledgeSnapshot, sql: str, tables: set[str], question
             if literal.is_string and (said := _looked_up(literal.this, question, identifier)):
                 return said
     return ""
+
+
+def moved_sql(sql: str, old: str, new: str) -> str | None:
+    """`sql` reading table `new` ("database.name") wherever it read `old`, every other
+    part as written; None when it reads no `old`, or is not one query."""
+    if not old or not new or "." not in new:
+        return None
+    try:
+        tree = sqlglot.parse_one(sql, dialect="trino")
+    except sqlglot.errors.ParseError:
+        return None
+    database, name = new.split(".", 1)
+    moved = False
+    for table in tree.find_all(exp.Table):
+        if f"{table.db}.{table.name}".lower() == old.lower():
+            table.set("db", exp.to_identifier(database))
+            table.set("this", exp.to_identifier(name))
+            moved = True
+    return tree.sql(dialect="trino") if moved else None
 
 
 def one_figure(sql: str) -> bool:
