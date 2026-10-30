@@ -105,6 +105,43 @@ def shown(path: Path) -> str:
 MODEL = "global.anthropic.claude-sonnet-5-5"
 
 PATHS = ("intent", "direct", "sparql", "review", "interpret")
+# These sources affect the agent's requests or streaming protocol, which the five
+# measured paths below do not exercise. This is change detection, not an agent verdict.
+AGENT_SOURCES = frozenset(
+    {
+        "packages/application/questions/agent_loop.py",
+        "packages/application/questions/agent_models.py",
+        "packages/application/questions/answer_grounding.py",
+        "packages/application/settings.py",
+        "packages/adapters/models/agent_chat.py",
+        "packages/adapters/models/agent_streaming.py",
+        "packages/adapters/models/forced_tool.py",
+        "packages/adapters/models/observed.py",
+        "packages/apps/answerer/src/knoria_answerer/main.py",
+        "packages/core/response_language.py",
+        "packages/mcp_contract/agent.py",
+        "packages/mcp_contract/documents.py",
+        "packages/mcp_contract/server.py",
+    }
+)
+
+
+def agent_sources(paths: list[str]) -> list[str]:
+    return sorted(AGENT_SOURCES.intersection(paths))
+
+
+def agent_coverage_advisory(paths: list[str]) -> str:
+    changed = agent_sources(paths)
+    if not changed:
+        return ""
+    return (
+        "ADVISORY: agent chat sources changed outside the measured prompt-ab paths: "
+        + ", ".join(changed)
+        + ". Agent SYSTEM/settings/tools and begin_answer/stream_compose are not evaluated "
+        "by this comparison; agent quality and streaming need separate measurement."
+    )
+
+
 # Per path: the counts a rise in is worse, then the ones only shown.
 BAD = {
     # split: a question read as independent computations; on a set of single questions
@@ -1469,6 +1506,19 @@ def git(*args: str, root: Path = ROOT) -> str:
     ).stdout.strip()
 
 
+def agent_source_changes(base: str, candidate: str | None = None, root: Path = ROOT) -> list[str]:
+    """Changed agent-related source paths, not request or quality fingerprints."""
+    paths = sorted(AGENT_SOURCES)
+    compared = [base, candidate] if candidate is not None else [base]
+    changed = git("diff", "--name-only", "--no-renames", *compared, "--", *paths, root=root)
+    found = changed.splitlines()
+    if candidate is None:
+        found += git(
+            "ls-files", "--others", "--exclude-standard", "--", *paths, root=root
+        ).splitlines()
+    return agent_sources(found)
+
+
 def core_of(tree: str, into: Path, root: Path = ROOT) -> Path:
     """The core sources of a commit or tree, from git, in `into`: the folder to put on the
     path for `import core` (packages/), or for a tree of the older layout its
@@ -1694,8 +1744,11 @@ def main() -> int:
         print(f"verdict: {'WORSE' if bad else 'OK'}" + (f" ({'; '.join(reasons)})" if bad else ""))
         return 1 if bad else 0
     if args.detect_only and not args.snapshot:
-        detected = detect(git("merge-base", args.base, "HEAD"))
-        print(f"requests changed: {', '.join(detected) or 'none'}")
+        base = git("merge-base", args.base, "HEAD")
+        detected = detect(base)
+        print(f"requests changed: {', '.join(detected) or 'none'} (measured paths only)")
+        if advisory := agent_coverage_advisory(agent_source_changes(base)):
+            print(advisory)
         return 0
     if bool(args.snapshot) != bool(args.cases or args.reviews):
         parser.error("--snapshot goes with --cases or --reviews")
@@ -1726,7 +1779,10 @@ def main() -> int:
             **({"source_context": args.source_context} if args.source_context else {}),
         },
         "compared": list(PATHS),
+        "unmeasured_changes": {"agent_chat": agent_source_changes(base)},
     }
+    if advisory := agent_coverage_advisory(report["unmeasured_changes"]["agent_chat"]):
+        print(advisory)
     with tempfile.TemporaryDirectory(prefix="prompt-ab-") as temp:
         folder = Path(temp)
         sides = [
@@ -1743,7 +1799,7 @@ def main() -> int:
         )
         chosen = [p for p in args.paths.split(",") if p] or changed
         if args.detect_only:
-            print(f"requests changed: {', '.join(changed) or 'none'}")
+            print(f"requests changed: {', '.join(changed) or 'none'} (measured paths only)")
             return 0
         report |= {
             "changed": changed,
@@ -1752,7 +1808,7 @@ def main() -> int:
         }
         print(f"prompt-ab: {head[:12]} against {args.base} ({base[:12]}), model {args.model}")
         if not chosen:
-            print(f"no prompt changed ({', '.join(PATHS)} compared)")
+            print(f"no measured prompt changed ({', '.join(PATHS)} compared)")
             write(report | {"verdict": "no prompt changed", "calls": 0})
             return 0
         print(f"changed: {', '.join(changed) or 'none'}; asking: {', '.join(chosen)}")

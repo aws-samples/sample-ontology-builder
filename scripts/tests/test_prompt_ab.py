@@ -899,3 +899,47 @@ def test_a_report_outside_this_tree_is_named_whole_not_refused(tmp_path):
     outside it. Naming one from the tree raised and lost the run's last lines."""
     assert prompt_ab.shown(prompt_ab.ROOT / "a" / "b.json") == "a/b.json"
     assert prompt_ab.shown(tmp_path / "r.json") == str(tmp_path / "r.json")
+
+
+def test_detect_only_reports_unmeasured_agent_changes_without_claiming_coverage(
+    monkeypatch, capsys
+):
+    changed = ["packages/adapters/models/agent_streaming.py"]
+    monkeypatch.setattr(sys, "argv", ["prompt_ab.py", "--detect-only"])
+    monkeypatch.setattr(prompt_ab, "git", lambda *_args, **_kwargs: "base")
+    monkeypatch.setattr(prompt_ab, "detect", lambda _base: {})
+    monkeypatch.setattr(prompt_ab, "agent_source_changes", lambda _base: changed)
+    monkeypatch.setattr(prompt_ab, "_client", lambda *_: pytest.fail("no model call allowed"))
+    assert prompt_ab.main() == 0
+    output = capsys.readouterr().out
+    assert "requests changed: none (measured paths only)" in output
+    assert "ADVISORY" in output and changed[0] in output
+    assert "begin_answer/stream_compose" in output
+    assert "not evaluated" in output
+
+
+def test_report_keeps_agent_source_changes_separate_from_measured_paths(
+    monkeypatch, capsys, tmp_path
+):
+    changed = ["packages/application/questions/agent_loop.py"]
+    captured = []
+    monkeypatch.setattr(sys, "argv", ["prompt_ab.py"])
+    monkeypatch.setattr(prompt_ab, "git", lambda *_args, **_kwargs: "base")
+    monkeypatch.setattr(prompt_ab, "agent_source_changes", lambda _base: changed)
+    monkeypatch.setattr(prompt_ab, "core_of", lambda *_args: tmp_path)
+
+    def requests_only(sides, mode, *_args):
+        assert mode == "requests", "agent changes must not trigger unrelated paid A/B calls"
+        return {
+            side.name: {"requests": {path: [] for path in prompt_ab.PATHS}, "core": "core"}
+            for side in sides
+        }
+
+    monkeypatch.setattr(prompt_ab, "run_sides", requests_only)
+    monkeypatch.setattr(prompt_ab, "write", lambda report: captured.append(report))
+    assert prompt_ab.main() == 0
+    [report] = captured
+    assert report["compared"] == list(prompt_ab.PATHS)
+    assert report["unmeasured_changes"] == {"agent_chat": changed}
+    assert report["calls"] == 0 and report["paths"] == []
+    assert "no measured prompt changed" in capsys.readouterr().out

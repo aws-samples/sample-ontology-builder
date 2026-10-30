@@ -206,7 +206,9 @@ test('complete sections arrive before done, append once, and keep their DOM on c
   rerender(
     renderTurn(
       { status: 'completed', narration: [preface], published_sections: [one, two] },
-      completedQuestion(`**자료 기준**\n${one.text}\n\n**자료 기준**\n${two.text}`),
+      completedQuestion(
+        `**자료 기준 · 미승인**\n${one.text}\n\n**자료 기준 · 미승인**\n${two.text}`,
+      ),
     ),
   );
   expect(container.querySelector('[data-answer-section]')).toBe(firstSection);
@@ -215,6 +217,7 @@ test('complete sections arrive before done, append once, and keep their DOM on c
   expect(container.querySelectorAll('p')).toHaveLength(3);
   expect(container.querySelector('.agent-prose')).not.toHaveAttribute('aria-busy');
   expect(container.querySelectorAll('.agent-answer-basis')).toHaveLength(1);
+  expect(container.textContent?.match(/미승인/g)).toHaveLength(1);
 });
 
 test('basis metadata labels each contiguous group once without rewriting model prose', async () => {

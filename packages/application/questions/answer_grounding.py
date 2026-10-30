@@ -91,17 +91,25 @@ def resolve(turn, body: dict) -> list[AnswerSection]:
 
 def rendered(sections: list[AnswerSection], language="ko") -> str:
     labels = {
-        "ko": {"source": "자료 기준", "project": "프로젝트 기준", "calculation": "계산 결과"},
+        "ko": {
+            "source": "자료 기준 · 미승인",
+            "project": "프로젝트 기준",
+            "calculation": "계산 결과",
+        },
         "en": {
-            "source": "Source-based",
+            "source": "Source-based · not approved",
             "project": "Project definition",
             "calculation": "Calculated result",
         },
-        "ja": {"source": "資料に基づく", "project": "プロジェクト基準", "calculation": "計算結果"},
+        "ja": {
+            "source": "資料に基づく · 未承認",
+            "project": "プロジェクト基準",
+            "calculation": "計算結果",
+        },
     }.get(language or "ko")
     if not labels:
         labels = {
-            "source": "Source-based",
+            "source": "Source-based · not approved",
             "project": "Project definition",
             "calculation": "Calculated result",
         }

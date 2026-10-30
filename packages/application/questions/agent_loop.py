@@ -45,6 +45,8 @@ from application.questions.emf import say
 from application.questions.outside_parts import found_values, settled_against
 from application.questions.question_store import AnsweredScope
 from application.refusals import Refused
+from core.bedrock import MAX_OUTPUT_TOKENS
+from core.bedrock import model as model_name
 from core.query.data_dates import checked
 from core.query.firewall import EVERYTHING
 from core.response_language import ResponseLanguage, response_instruction
@@ -229,9 +231,32 @@ READ_NOTES = {
     "ja": "回答をまとめられませんでした。この質問で確認した資料は次のとおりです。",
 }
 FINAL_TOOLS = frozenset({"compose_answer", "begin_answer", "clarify"})
-# The output cap of the forced last compose: the whole answer is its one tool input, and
-# a response cut at the turn's cap is what forced it (N review fix 5).
+# Research responses choose tools or the small begin_answer transition. Raising their
+# cap would reserve the final answer's quota on every lookup without helping delivery.
+SOURCE_RESPONSE_TOKENS = 4096
+# Preserve the known working cap for other configured Claude models. The currently
+# offered 5.5 models support MAX_OUTPUT_TOKENS (core.bedrock); only their final writer
+# gets more room for Korean prose plus the structured references and any reasoning.
 FORCED_COMPOSE_TOKENS = 4096
+FINAL_COMPOSE_TOKENS = 12_288
+LONG_COMPOSE_MODELS = frozenset(
+    {
+        "anthropic.claude-sonnet-5-5",
+        "anthropic.claude-opus-5-5",
+        "anthropic.claude-haiku-5-5",
+    }
+)
+
+
+def composition_tokens(turn: AgentTurn) -> int:
+    ceiling = (
+        min(FINAL_COMPOSE_TOKENS, MAX_OUTPUT_TOKENS)
+        if model_name(turn.model_id) in LONG_COMPOSE_MODELS
+        else FORCED_COMPOSE_TOKENS
+    )
+    return max(turn.limits.output_tokens, ceiling)
+
+
 # Model calls kept back from the agent's own choices for the host's final compose.
 RESERVED = 1
 
@@ -644,7 +669,9 @@ class AgentLoop:
                     s for s in schemas if s.get("toolSpec", {}).get("name") != "compose_answer"
                 ]
             budget = (
-                max(turn.limits.output_tokens, FORCED_COMPOSE_TOKENS)
+                composition_tokens(turn)
+                if forced == "compose_answer"
+                else max(turn.limits.output_tokens, SOURCE_RESPONSE_TOKENS)
                 if turn.source_revisions
                 else turn.limits.output_tokens
             )
@@ -654,7 +681,7 @@ class AgentLoop:
                     turn.model_id,
                     turn.messages,
                     schemas,
-                    max(turn.limits.output_tokens, FORCED_COMPOSE_TOKENS),
+                    budget,
                     forced=forced,
                 )
             if isinstance(model, StreamingAgentModel):
@@ -732,7 +759,7 @@ class AgentLoop:
             turn.model_id,
             messages,
             schemas,
-            max(turn.limits.output_tokens, FORCED_COMPOSE_TOKENS),
+            composition_tokens(turn),
             section,
             low_latency=eligible,
         )
@@ -982,7 +1009,7 @@ class AgentLoop:
                     if self._can_compose(turn, schemas):
                         # Cut at the output cap (a long draft): one last response, made to
                         # compose from what the turn read, with a larger cap
-                        # (FORCED_COMPOSE_TOKENS). The cut response is dropped; only a
+                        # (composition_tokens). The cut response is dropped; only a
                         # compose cut again fails the turn.
                         turn.final_compose = "due"
                         await self.checkpoint(turn)
@@ -1435,7 +1462,19 @@ class AgentLoop:
             if call.result and call.result.get("status") == "begin_answer":
                 begin_answer = True
             if call.result and call.result.get("status") == "grounded_answer":
-                grounded = call.id, call.result
+                answer = call.result
+                if call.name == "compose_answer" and answer.get("host_truncated"):
+                    # The model-context preview may cut a long successful answer. Its
+                    # original tool input remains bounded and was validated by execute;
+                    # validate it again after the current-access check, including on
+                    # resume, instead of using that preview as the person's final text.
+                    sections = resolve(turn, call.arguments)
+                    answer = {
+                        "status": "grounded_answer",
+                        "sections": [section.model_dump(mode="json") for section in sections],
+                        "message": rendered(sections, turn.response_language or "ko"),
+                    }
+                grounded = call.id, answer
             results.append(
                 {
                     "toolResult": {
