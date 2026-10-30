@@ -548,22 +548,68 @@ def translation_round(client: Any, model_id: str) -> Any:
     ).run(SNAPSHOT.project_id)
 
 
-def agent_tools() -> list[dict[str, Any]]:
-    """The first-party agent's tools as the model is sent them: the shared MCP server's own
-    schemas (mcp_contract.server), its hidden arguments taken out (agent.model_schema)."""
-    from mcp_contract.agent import model_schemas
+def listed_tools() -> list[dict[str, Any]]:
+    """The shared MCP server's own tool schemas (mcp_contract.server), as its client lists
+    them to the first-party agent."""
     from mcp_contract.server import build_server
 
     # Schemas only: no tool is called, so no API is behind it.
     listed = asyncio.run(build_server(None).list_tools())  # type: ignore[arg-type]
-    return list(
-        model_schemas(
-            [
-                {"name": t.name, "description": t.description or "", "inputSchema": t.input_schema}
-                for t in listed
-            ]
-        ).values()
+    return [
+        {"name": t.name, "description": t.description or "", "inputSchema": t.input_schema}
+        for t in listed
+    ]
+
+
+def agent_tools() -> list[dict[str, Any]]:
+    """The first-party agent's tools as the model is sent them: the shared MCP server's own
+    schemas, its hidden arguments taken out (agent.model_schema)."""
+    from mcp_contract.agent import model_schemas
+
+    return list(model_schemas(listed_tools()).values())
+
+
+def smoke_turn(model_id: str, question: str, messages: list[dict[str, Any]], **fields: Any) -> Any:
+    """A turn as the loop runs it (application.questions.agent_models.AgentTurn), not a
+    stand-in: a field the loop starts reading is there, with its default."""
+    from datetime import timedelta
+
+    from application.questions.agent_models import AgentLimits, AgentTurn
+    from application.questions.question_store import AnsweredScope
+    from core.query.firewall import EVERYTHING
+
+    now = datetime.now(UTC)
+    return AgentTurn(
+        id="smoke-turn",
+        project_id="smoke",
+        user="smoke",
+        request_id="request-00000001",
+        conversation_id="smoke",
+        question=question,
+        model_id=model_id,
+        created_at=now,
+        deadline=now + timedelta(minutes=5),
+        scope=AnsweredScope.of(EVERYTHING),
+        status="running",
+        limits=AgentLimits(),
+        response_language="ko",
+        messages=messages,
+        **fields,
     )
+
+
+def smoke_loop(model: Any, tools: Any, **options: Any) -> Any:
+    """The agent loop (application.questions.agent_loop.AgentLoop) over `model`, its turn
+    store and checks a no-op: the smoke has no turn table, and nothing cancels its turn."""
+    from application.questions.agent_loop import AgentLoop
+
+    async def nothing(*_: Any) -> None:
+        pass
+
+    service = SimpleNamespace(save=lambda *_, **__: None)
+    loop: Any = AgentLoop(cast(Any, service), model, tools, **options)
+    loop.check = loop.checkpoint = nothing
+    return loop
 
 
 def agent_turn(client: Any, model_id: str) -> Any:
@@ -580,15 +626,13 @@ def agent_turn(client: Any, model_id: str) -> Any:
 
 
 def agent_repair_batch(client: Any, model_id: str) -> Any:
-    """The real loop's repair message preserves both tool results before Converse."""
+    """The real loop's repair message preserves both tool results before Converse, and the
+    request after it is the loop's own (application.questions.agent_loop.response): the
+    tools it shows and the output budget of a turn that read a document."""
     from adapters.models.agent_chat import ClaudeAgentModel
-    from application.questions.agent_loop import AgentLoop
-    from application.questions.agent_models import AgentLimits, ToolCall
+    from application.questions.agent_models import ToolCall
 
     schemas = agent_tools()
-
-    async def nothing(*_: Any) -> None:
-        pass
 
     async def incomplete(_: Any) -> dict[str, Any]:
         return {
@@ -611,60 +655,52 @@ def agent_repair_batch(client: Any, model_id: str) -> Any:
             "text": "등록 전에 라이선스와 활성 계정이 필요합니다.",
         }
 
-    turn = SimpleNamespace(
-        question="단말 등록 전에 준비해야 할 사전 조건을 문서에서 찾아줘",
-        calls=[
-            ToolCall(
-                id="lookup",
-                name="get_document_evidence",
-                arguments={
-                    "document_id": "policy",
-                    "segment_index": 0,
-                },
-            ),
-            ToolCall(
-                id="compose",
-                name="compose_answer",
-                arguments={
-                    "sections": [
-                        {"text": "기기 ID를 업로드합니다.", "references": ["policy"]},
-                    ]
-                },
-            ),
-        ],
-        question_ids=[],
-        limits=AgentLimits(),
-        text="",
-        clarification=None,
-        answer_coverage={},
-        coverage_checks=0,
-        coverage_repair_attempted=False,
-        response_language="ko",
-        advance=lambda *_: None,
-    )
-    turn.messages = [
-        {"role": "user", "content": [{"text": turn.question}]},
-        {
-            "role": "assistant",
-            "content": [
-                {"toolUse": {"toolUseId": c.id, "name": c.name, "input": c.arguments}}
-                for c in turn.calls
-            ],
-        },
+    calls = [
+        ToolCall(
+            id="lookup",
+            name="get_document_evidence",
+            arguments={"document_id": "policy", "segment_index": 0},
+        ),
+        ToolCall(
+            id="compose",
+            name="compose_answer",
+            arguments={"sections": [{"text": "기기 ID를 업로드합니다.", "references": ["policy"]}]},
+        ),
     ]
+    question = "단말 등록 전에 준비해야 할 사전 조건을 문서에서 찾아줘"
+    turn = smoke_turn(
+        model_id,
+        question,
+        [
+            {"role": "user", "content": [{"text": question}]},
+            {
+                "role": "assistant",
+                "content": [
+                    {"toolUse": {"toolUseId": c.id, "name": c.name, "input": c.arguments}}
+                    for c in calls
+                ],
+            },
+        ],
+        calls=calls,
+        # The document the lookup read, pinned as the host pins it.
+        source_revisions={"policy": {"analysis_version": 1}},
+    )
 
     async def run() -> Any:
-        loop: Any = object.__new__(AgentLoop)
-        loop.check, loop.checkpoint, loop.review_coverage = nothing, nothing, incomplete
-        loop.tools = cast(Any, SimpleNamespace(execute=execute))
+        loop = smoke_loop(
+            ClaudeAgentModel((model_id,), client=client),
+            SimpleNamespace(execute=execute),
+            review_coverage=incomplete,
+        )
+        # The composed answer is reviewed incomplete: the loop asks for a repair.
         assert await loop._tools(turn)
+        assert turn.coverage_repair_attempted
         assert {b["toolResult"]["toolUseId"] for b in turn.messages[-1]["content"]} == {
             "lookup",
             "compose",
         }
-        return await ClaudeAgentModel((model_id,), client=client).complete(
-            model_id, turn.messages, schemas, 1024
-        )
+        turn.model_calls += 1
+        return await loop.response(turn, schemas)
 
     return asyncio.run(run())
 
@@ -810,6 +846,14 @@ def agent_clarify_input(response: dict[str, Any]) -> str:
     return asked if isinstance(asked, str) else ""
 
 
+# The read document's pin as the host records it, and the reference it then offers
+# (answer_grounding.references of a turn holding that pin).
+SOURCE_REVISIONS = {"policy": {"analysis_version": 1}}
+SOURCE_REFERENCES = [
+    {"id": "policy", "kind": "source", "document_id": "policy", "analysis_version": 1}
+]
+
+
 def source_boundary_messages(calculation: bool) -> list[dict[str, Any]]:
     from application.questions.agent_words import untrusted
 
@@ -821,6 +865,9 @@ def source_boundary_messages(calculation: bool) -> list[dict[str, Any]]:
             {"id": "policy", "name": "활성 사용자 정책.md", "analysis_version": 1}
         ],
         "items": [{"summary": source_text}],
+        # Appended by the host to each tool result once a turn has read a source
+        # (mcp_contract.agent.ModelTools.execute): the IDs a section may cite.
+        "host_answer_references": SOURCE_REFERENCES,
     }
     messages = [
         {"role": "user", "content": [{"text": question}]},
@@ -884,6 +931,7 @@ def source_boundary_messages(calculation: bool) -> list[dict[str, Any]]:
                                                 "text": source_text,
                                                 "uri": "knoria://projects/smoke/documents/policy/analyses/1/segments/0",
                                                 "untrusted_content": True,
+                                                "host_answer_references": SOURCE_REFERENCES,
                                             }
                                         )
                                     }
@@ -913,20 +961,103 @@ def agent_source_boundary(calculation: bool) -> Callable[[Any, str], Any]:
     return run
 
 
+def agent_source_composition(client: Any, model_id: str) -> Any:
+    """A document-only answer's final writer as the answerer asks it: the model read the
+    source and called begin_answer (as Sonnet 5.5 answers the reading step); the host
+    executes it (mcp_contract.agent.ModelTools) and the loop's next response is
+    the forced composition, streamed (StreamingClaudeAgentModel.stream_compose) with the
+    answerer's section-publishing rule (knoria_api.agent_run)."""
+    from mcp_contract.agent import ModelTools
+
+    from adapters.models.agent_streaming import StreamingClaudeAgentModel
+    from adapters.models.answer_coverage import needed as needs_coverage
+    from application.questions.agent_models import ToolCall
+
+    turn = source_composition_turn(model_id)
+    turn.messages.append(
+        {
+            "role": "assistant",
+            "content": [{"toolUse": {"toolUseId": "begin", "name": "begin_answer", "input": {}}}],
+        }
+    )
+    turn.calls.append(ToolCall(id="begin", name="begin_answer", arguments={}))
+
+    schemas = listed_tools()
+
+    async def listed() -> list[dict[str, Any]]:
+        return schemas
+
+    async def nothing(*_: Any) -> None:
+        pass
+
+    tools = ModelTools(
+        cast(Any, SimpleNamespace(tool_schemas=listed)), lambda _: None, nothing, nothing
+    )
+
+    async def run() -> Any:
+        loop = smoke_loop(
+            StreamingClaudeAgentModel((model_id,), client=client),
+            tools,
+            can_publish_sections=lambda t: not needs_coverage(t),
+        )
+        # begin_answer executed: the next response is the composition (AgentLoop._run).
+        assert await loop._tools(turn)
+        assert turn.composition_pending
+        turn.final_compose = "sent"
+        turn.model_calls += 1
+        return await loop.response(turn, await tools.schemas(), "compose_answer")
+
+    return asyncio.run(run())
+
+
+def source_composition_turn(model_id: str) -> Any:
+    """The document-only question's turn after its reads: the document they read pinned
+    as the host pins it (the references its sections may cite)."""
+    return smoke_turn(
+        model_id,
+        "이 자료의 활성 사용자 정의를 알려줘.",
+        source_boundary_messages(False),
+        source_revisions=copy.deepcopy(SOURCE_REVISIONS),
+    )
+
+
 def source_label(response: dict[str, Any]) -> str:
+    """The composed sections read as the host reads them (ComposedSections, then
+    answer_grounding.resolve against the turn's references) and rendered as the person
+    is shown them: each is a source section, labelled source-based and not approved by
+    the host (answer_grounding.rendered), and the model wrote no label of its own (the
+    prompt leaves it to the host, so a model-written one is said twice)."""
     import re
 
-    # The reply is text, or (when source evidence is combined) compose_answer's sections.
+    from adapters.models.agent_streaming import ComposedSections
+    from application.questions.answer_grounding import rendered, resolve
+
+    if response.get("stopReason") not in {"end_turn", "tool_use"}:
+        return f"stopReason {response.get('stopReason')}"
     content = response["output"]["message"]["content"]
-    said = [b.get("text", "") for b in content]
-    said += [
-        str(section.get("text", ""))
-        for b in content
-        if b.get("toolUse", {}).get("name") == "compose_answer"
-        for section in b["toolUse"].get("input", {}).get("sections", [])
-    ]
-    compact = re.sub(r"[\s*_,·:—-]", "", " ".join(said))
-    return "" if "자료기준" in compact and "미승인" in compact else "source approval label missing"
+    tool = next((b["toolUse"] for b in content if "toolUse" in b), None)
+    try:
+        if tool is not None:  # asked_as's chosen-call form
+            if tool.get("name") != "compose_answer":
+                return f"expected compose_answer, got {tool.get('name')}"
+            body = tool["input"]
+        else:  # structured output: the sections array as text
+            parser = ComposedSections()
+            parser.take("".join(str(b.get("text", "")) for b in content))
+            body = parser.answer()
+        sections = resolve(source_composition_turn("smoke"), body)
+    except ValueError as error:
+        return f"composed answer refused: {error}"[:600]
+
+    def compact(text: str) -> str:
+        return re.sub(r"[\s*_,·:—-]", "", text)
+
+    if any(section.kinds != ["source"] for section in sections):
+        return "a section not grounded in the read source"
+    if any("미승인" in compact(s.text) or "자료기준" in compact(s.text) for s in sections):
+        return "the model wrote the source approval label the host adds"
+    said = compact(rendered(sections, "ko"))
+    return "" if "자료기준" in said and "미승인" in said else "source approval label missing"
 
 
 def source_not_sql(response: dict[str, Any]) -> str:
@@ -1178,7 +1309,13 @@ def paths(model: str) -> list[Path]:
         Path(
             "agent_chat.clarify", agent_clarified, agent_clarify_input, streaming=True, retry=False
         ),
-        Path("agent_chat.source_label", agent_source_boundary(False), source_label, retry=False),
+        Path(
+            "agent_chat.source_label",
+            agent_source_composition,
+            source_label,
+            retry=False,
+            streaming=True,
+        ),
         Path("agent_chat.source_not_sql", agent_source_boundary(True), source_not_sql, retry=False),
         Path(
             "pages.analyze_page",

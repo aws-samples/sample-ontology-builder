@@ -108,3 +108,53 @@ def test_agent_stream_smoke_reaches_the_actual_streaming_adapter_with_real_tool_
     assert request["toolConfig"]["toolChoice"] == {"auto": {}}
     assert request["inferenceConfig"] == {"maxTokens": 512}
     assert any(t["toolSpec"]["name"] == "ask" for t in request["toolConfig"]["tools"])
+
+
+def test_coverage_repair_smoke_sends_the_loops_own_request_after_the_repair():
+    model = "global.anthropic.claude-sonnet-5-5"
+    path = next(p for p in paths(model) if p.name == "agent_chat.coverage_repair")
+    recorder = Recorder()
+    path.run(recorder, model)
+    # A turn field the loop reads that the smoke's turn lacks sent nothing (bf350f7ff).
+    assert len(recorder.calls) == 1
+    _, request = recorder.calls[0]
+    names = [t["toolSpec"]["name"] for t in request["toolConfig"]["tools"] if "toolSpec" in t]
+    assert "compose_answer" in names and "begin_answer" not in names
+    results = request["messages"][-1]["content"]
+    assert [b["toolResult"]["status"] for b in results if "toolResult" in b] == [
+        "success",
+        "error",
+    ]
+
+
+def _composed(sections: list[dict]) -> dict:
+    import json
+
+    text = json.dumps({"sections": sections}, ensure_ascii=False)
+    return {"output": {"message": {"content": [{"text": text}]}}, "stopReason": "end_turn"}
+
+
+def test_source_label_smoke_sends_the_streamed_final_writer_and_reads_its_rendered_answer():
+    from model_smoke import SOURCE_REFERENCES, source_composition_turn
+
+    from application.questions.answer_grounding import references
+
+    model = "global.anthropic.claude-sonnet-5-5"
+    path = next(p for p in paths(model) if p.name == "agent_chat.source_label")
+    assert path.streaming and not path.retry
+    recorder = Recorder()
+    with pytest.raises(ValueError):  # the recorder's empty stream composes nothing
+        path.run(recorder, model)
+    assert len(recorder.calls) == 1
+    _, request = recorder.calls[0]
+    assert request["inferenceConfig"] == {"maxTokens": 12_288}
+    schema = request["outputConfig"]["textFormat"]["structure"]["jsonSchema"]
+    assert schema["name"] == "compose_answer" and "toolConfig" not in request
+    # The references the smoke's tool results offer are the turn's own.
+    assert list(references(source_composition_turn(model)).values()) == SOURCE_REFERENCES
+
+    said = "이 자료에서 활성 사용자는 최근 7일 로그인한 사용자입니다."
+    assert path.check(_composed([{"text": said, "references": ["policy"]}])) == ""
+    labelled = _composed([{"text": "자료 기준, 미승인: " + said, "references": ["policy"]}])
+    assert "label" in path.check(labelled)
+    assert "refused" in path.check(_composed([{"text": said, "references": ["segment-0"]}]))
