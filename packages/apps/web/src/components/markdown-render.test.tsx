@@ -128,3 +128,38 @@ test('streamed words keep their elements as text grows, with formatting and safe
   expect(fetching(container)).toHaveLength(0);
   expect(container.querySelector('a')).toBeNull();
 });
+
+test('a received passage reveals across paragraphs and lists with bounded delays and intact text', () => {
+  const text =
+    '첫 문단의 **강조 내용**입니다.\n\n- 두 번째 항목을 확인합니다.\n- 세 번째 항목입니다.';
+  const { container, rerender } = render(<MarkdownRender text={text} animate stagger />);
+  const spans = [...container.querySelectorAll<HTMLElement>('.model-word-passage')];
+  expect(spans.length).toBeGreaterThan(4);
+  const delay = (node: HTMLElement) => parseFloat(node.style.getPropertyValue('--word-delay'));
+  expect(delay(spans[0])).toBe(0);
+  const last = spans.at(-1)!;
+  expect(delay(last)).toBeGreaterThan(delay(spans[1]));
+  const items = [...container.querySelectorAll('li')];
+  expect(delay(items[1].querySelector<HTMLElement>('.model-word-passage')!)).toBeGreaterThan(
+    delay(items[0].querySelector<HTMLElement>('.model-word-passage')!),
+  );
+  expect(Math.max(...spans.map(delay))).toBeLessThanOrEqual(900);
+  expect(container.querySelector('strong')).toHaveTextContent('강조 내용');
+  expect(container).toHaveTextContent('첫 문단의 강조 내용입니다.');
+  const first = spans[0];
+  rerender(<MarkdownRender text={text} animate stagger />);
+  expect(container.querySelector('.model-word-passage')).toBe(first);
+});
+
+test('long received passages keep graphemes and bound animation elements without hiding text', () => {
+  const text = '문서에 기재된 내용을 확인합니다. 👩‍💻 '.repeat(240).trimEnd();
+  const { container } = render(<MarkdownRender text={text} animate stagger />);
+  const spans = [...container.querySelectorAll<HTMLElement>('.model-word-passage')];
+  expect(spans.length).toBeLessThanOrEqual(241);
+  expect(container.textContent).toBe(text);
+  expect(spans.some((span) => span.textContent?.includes('👩‍💻'))).toBe(true);
+  expect(spans.every((span) => !span.textContent?.endsWith('\u200d'))).toBe(true);
+  expect(
+    Math.max(...spans.map((span) => parseFloat(span.style.getPropertyValue('--word-delay')))),
+  ).toBeLessThanOrEqual(900);
+});

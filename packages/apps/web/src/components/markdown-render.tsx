@@ -4,6 +4,7 @@ import {
   createContext,
   isValidElement,
   useContext,
+  useMemo,
   type CSSProperties,
   type ReactNode,
 } from 'react';
@@ -33,13 +34,18 @@ export function followable(url: string): string {
  * the host it goes to. HTML written into it is left out; the words between its tags stay.
  */
 const AnimateWords = createContext(false);
+type PassageTiming = { length: number; window: number; group: number };
+const PassageReveal = createContext<PassageTiming | null>(null);
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 /** Stable keyed spans reveal only newly appended words. Formatting and links remain intact. */
-function Prose({ children }: { children: ReactNode }) {
-  const animate = useContext(AnimateWords);
-  if (!animate) return children;
+function revealedChildren(
+  children: ReactNode,
+  passage: PassageTiming | null,
+  offset: number,
+): ReactNode {
   let count = 0;
+  let consumed = 0;
   const words = (nodes: ReactNode, path = ''): ReactNode =>
     Children.map(nodes, (child, index) => {
       const key = `${path}:${index}`;
@@ -47,17 +53,24 @@ function Prose({ children }: { children: ReactNode }) {
         // Small stable grapheme groups preserve emoji and natural inline wrapping.
         const chars = [...graphemes.segment(child)].map((part) => part.segment);
         const groups: ReactNode[] = [];
-        for (let start = 0; start < chars.length; start += 4) {
-          const text = chars.slice(start, start + 4).join('');
+        const group = passage?.group ?? 4;
+        for (let start = 0; start < chars.length; start += group) {
+          const text = chars.slice(start, start + group).join('');
+          const delay = passage
+            ? Math.round(Math.min(1, (offset + consumed) / passage.length) * passage.window)
+            : undefined;
+          const style: CSSProperties & { '--word-delay'?: string; '--word-group'?: number } =
+            passage ? { '--word-delay': `${delay}ms` } : { '--word-group': Math.min(8, count++) };
           groups.push(
             <span
               key={`${key}:${start}`}
-              className="model-word"
-              style={{ '--word-group': Math.min(8, count++) } as CSSProperties}
+              className={`model-word${passage ? ' model-word-passage' : ''}`}
+              style={style}
             >
               {text}
             </span>,
           );
+          consumed += text.length;
         }
         return groups;
       }
@@ -72,15 +85,21 @@ function Prose({ children }: { children: ReactNode }) {
   return words(children);
 }
 
+function Prose({ children, offset = 0 }: { children: ReactNode; offset?: number }) {
+  const animate = useContext(AnimateWords);
+  const passage = useContext(PassageReveal);
+  return animate ? revealedChildren(children, passage, offset) : children;
+}
+
 const components: Components = {
-  p: ({ children }) => (
+  p: ({ children, node }) => (
     <p>
-      <Prose>{children}</Prose>
+      <Prose offset={node?.position?.start.offset}>{children}</Prose>
     </p>
   ),
-  li: ({ children, className }) => (
+  li: ({ children, className, node }) => (
     <li className={className}>
-      <Prose>{children}</Prose>
+      <Prose offset={node?.position?.start.offset}>{children}</Prose>
     </li>
   ),
   img: ({ alt }) => (alt ? <span className="model-md-image">{alt}</span> : null),
@@ -107,20 +126,37 @@ const components: Components = {
 export default function MarkdownRender({
   text,
   animate = false,
+  stagger = false,
 }: {
   text: string;
   animate?: boolean;
+  stagger?: boolean;
 }) {
+  // A short, bounded visual reveal adds no wait to receiving or storing the answer.
+  // Large passages use larger groups so animation does not create thousands of nodes.
+  const passage = useMemo(
+    () =>
+      animate && stagger
+        ? {
+            length: Math.max(1, text.length),
+            window: Math.min(900, Math.max(180, text.length * 1.8)),
+            group: Math.max(4, Math.ceil(text.length / 240)),
+          }
+        : null,
+    [animate, stagger, text.length],
+  );
   return (
     <AnimateWords.Provider value={animate}>
-      <Markdown
-        remarkPlugins={[remarkGfm, remarkCjkFriendly]}
-        skipHtml
-        urlTransform={followable}
-        components={components}
-      >
-        {text}
-      </Markdown>
+      <PassageReveal.Provider value={passage}>
+        <Markdown
+          remarkPlugins={[remarkGfm, remarkCjkFriendly]}
+          skipHtml
+          urlTransform={followable}
+          components={components}
+        >
+          {text}
+        </Markdown>
+      </PassageReveal.Provider>
     </AnimateWords.Provider>
   );
 }

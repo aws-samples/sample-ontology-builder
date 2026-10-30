@@ -1,7 +1,12 @@
 .model-word {
   display: inline;
   animation: model-word-arrive 240ms ease-out backwards;
-  animation-delay: calc(var(--word-group, 0) * 12ms);
+  animation-delay: var(--word-delay, calc(var(--word-group, 0) * 12ms));
+}
+
+.model-word-passage {
+  animation-duration: 320ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes model-word-arrive {

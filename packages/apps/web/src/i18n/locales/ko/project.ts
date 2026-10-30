@@ -82,6 +82,13 @@ export default {
     },
   },
   documentAnswer: {
+    citedTitle: '인용한 구절',
+    openReference: '[{{number}}] {{name}} 인용한 구절 보기',
+    passageNumber: '인용 {{number}}',
+    modified: '수정 {{date}}',
+    excerptsOnly: '이 답변에 인용된 구절입니다. 전체 내용은 원문에서 확인하세요.',
+    opening: '원문 여는 중…',
+    openFailed: '원문을 열지 못했습니다. 다시 시도해 주세요.',
     label: '자료에서 찾은 답',
     title: '자료 {{count}}건에서 찾은 내용',
     status: '자료 기준, 미승인',

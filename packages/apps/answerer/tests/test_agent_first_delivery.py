@@ -11,6 +11,7 @@ from application.questions.agent_models import (
     AgentTurn,
     CallView,
     NarrationView,
+    PublishedSection,
     TurnProgress,
     view,
 )
@@ -218,3 +219,70 @@ def test_terminal_projection_is_read_after_concurrent_settlement(monkeypatch, mi
     assert reads == [old, settled]
     assert shown is settled
     assert shown.status == "cancelled"
+
+
+def test_pending_cumulative_draft_advances_without_crossing_the_next_transition():
+    pending = view(initial_turn()).model_copy(update={"draft": "확인", "revision": 1})
+    partial = pending.model_copy(update={"draft": "확인할 내용을", "revision": 2})
+    latest = pending.model_copy(update={"draft": "확인할 내용을 찾아보겠습니다.", "revision": 3})
+    transition = latest.model_copy(update={"draft": "", "revision": 4, "model_calls": 2})
+    following = transition.model_copy(update={"draft": "찾은 결과입니다.", "revision": 5})
+    queue = asyncio.Queue(maxsize=32)
+    for item in (partial, latest, transition, following):
+        queue.put_nowait(item)
+
+    assert agent_stream.take_update(queue, pending, following) is latest
+    assert queue.get_nowait() is transition
+    assert queue.get_nowait() is following
+    assert queue.empty()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"id": "other-turn"},
+        {"conversation_id": "other-conversation"},
+        {"revision": 0},
+        {"model_id": "other-model"},
+        {"model_calls": 2},
+        {"question_ids": ["child"]},
+        {"status": "completed"},
+        {"status": "failed"},
+        {"status": "cancelled"},
+        {"status": "waiting"},
+        {"cancel_requested": True},
+        {"withheld": "access.narrowed"},
+        {"draft": "Different response"},
+        {"progress": [TurnProgress(sequence=1, phase="query")]},
+        {"calls": [CallView(id="call", name="ask", status="running", elapsed_ms=0)]},
+        {"narration": [NarrationView(sequence=1, source="agent", text="Another action")]},
+        {
+            "published_sections": [
+                PublishedSection(
+                    id="section",
+                    index=0,
+                    text="A verified section",
+                    kinds=["source"],
+                    references=[],
+                )
+            ]
+        },
+    ],
+)
+def test_pending_draft_cannot_coalesce_across_a_read_or_publication_boundary(change):
+    pending = view(initial_turn()).model_copy(update={"draft": "A", "revision": 1})
+    next_state = pending.model_copy(update={"draft": "A longer sentence", "revision": 2, **change})
+    queue = asyncio.Queue(maxsize=32)
+    queue.put_nowait(next_state)
+    assert not agent_stream.same_draft(pending, next_state)
+    assert agent_stream.take_update(queue, pending, next_state) is pending
+    assert queue.get_nowait() is next_state
+
+
+@pytest.mark.parametrize(
+    "protection", [{"cancel_requested": True}, {"withheld": "access.narrowed"}]
+)
+def test_protected_snapshots_are_never_coalesced_even_with_matching_flags(protection):
+    pending = view(initial_turn()).model_copy(update={"draft": "A", "revision": 1, **protection})
+    following = pending.model_copy(update={"draft": "A longer sentence", "revision": 2})
+    assert not agent_stream.same_draft(pending, following)

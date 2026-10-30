@@ -85,6 +85,13 @@ export default {
     },
   },
   documentAnswer: {
+    citedTitle: '引用した箇所',
+    openReference: '[{{number}}] {{name}}の引用箇所を表示',
+    passageNumber: '引用 {{number}}',
+    modified: '更新 {{date}}',
+    excerptsOnly: 'この回答で引用した箇所です。全文は原文で確認できます。',
+    opening: '原文を開いています…',
+    openFailed: '原文を開けませんでした。もう一度お試しください。',
     label: '資料から見つけた回答',
     title: '資料{{count}}件から見つけた内容',
     status: '資料基準、未承認',

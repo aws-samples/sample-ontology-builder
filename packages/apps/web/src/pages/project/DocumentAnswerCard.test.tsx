@@ -1,11 +1,15 @@
 import { render, screen, within } from '@testing-library/react';
+import { afterEach, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { AgentTurn, DocumentPassage } from '../../lib/agentChat';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Question } from '../../lib/questions';
 import { AnswerCard } from './AnswerCard';
-import { excerpt } from './DocumentAnswerCard';
+import { DocumentAnswerCard } from './DocumentAnswerCard';
+import { documentsApi } from '../../lib/documents';
+
+afterEach(() => vi.restoreAllMocks());
 
 const passage = (over: Partial<DocumentPassage>): DocumentPassage => ({
   document_id: 'guide',
@@ -80,32 +84,58 @@ const turn = (over: Partial<AgentTurn>): AgentTurn => ({
   ...over,
 });
 
-test('a document answer gets a card of the passages it cites, with their status and sources', async () => {
+test('document references stay compact and open only the selected document excerpts', async () => {
   const user = userEvent.setup();
   render(<AnswerCard question={question} agent={{ turn: turn({}) }} markdown />);
   const card = screen.getByRole('region', { name: '자료에서 찾은 답' });
   expect(within(card).getByText('자료 기준, 미승인')).toBeInTheDocument();
   expect(within(card).getByText('자료 2건에서 찾은 내용')).toBeInTheDocument();
-  expect(within(card).getByText('Setup guide.pdf')).toBeInTheDocument();
-  expect(within(card).getByText('Enrollment')).toBeInTheDocument();
-  expect(within(card).getByText(passage({}).text)).toBeInTheDocument();
-  // A web source opens its page; the long passage is cut to an excerpt in the card.
-  const link = within(card).getByRole('link', { name: '원본 페이지 열기' });
-  expect(link).toHaveAttribute('href', 'https://docs.example.com/enroll');
-  expect(link).toHaveAttribute('rel', 'noopener noreferrer');
-  expect(within(card).getByText(/…$/)).toBeInTheDocument();
-  // No data question: no example to keep (verify needs SQL), no save without an editor.
+  expect(within(card).getByText('[1]')).toBeInTheDocument();
+  expect(within(card).getByText('[2]')).toBeInTheDocument();
+  expect(within(card).queryByText(passage({}).text)).not.toBeInTheDocument();
+  expect(within(card).queryByRole('link')).not.toBeInTheDocument();
   expect(screen.queryByText('이 답이 맞아요 · 예시로 남기기')).not.toBeInTheDocument();
   expect(screen.queryByText('기준으로 저장')).not.toBeInTheDocument();
-  // 자세히 보기: the passages in full.
-  await user.click(within(card).getByRole('button', { name: '자세히 보기' }));
-  const dialog = await screen.findByRole('dialog', { name: '인용한 구절 전체' });
+  await user.click(
+    within(card).getByRole('button', { name: '[2] Enrollment page 인용한 구절 보기' }),
+  );
+  const dialog = await screen.findByRole('dialog', { name: '인용한 구절' });
   expect(within(dialog).getByText(/Enrollment needs an active license\./).textContent).toBe(
     'Enrollment needs an active license. '.repeat(20),
   );
+  expect(within(dialog).queryByText(passage({}).text)).not.toBeInTheDocument();
+  const link = within(dialog).getByRole('link', { name: '원본 페이지 열기' });
+  expect(link).toHaveAttribute('href', 'https://docs.example.com/enroll');
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  expect(within(dialog).getByText(/전체 내용은 원문/)).toBeInTheDocument();
+  await user.click(within(dialog).getByRole('button', { name: '닫기' }));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
 
-test('the card is the basis of documents alone: none with a data question, withheld or empty', () => {
+test('one reference groups passages by document ID and keeps equally named documents separate', async () => {
+  const user = userEvent.setup();
+  const passages = [
+    passage({ page: 3 }),
+    passage({ segment: 5, section: 'Networks', text: 'Wi-Fi is allowed.' }),
+    passage({ document_id: 'other-guide', text: 'This is a separate document.' }),
+  ];
+  render(<DocumentAnswerCard question={question} passages={passages} />);
+  const first = screen.getByRole('button', { name: '[1] Setup guide.pdf 인용한 구절 보기' });
+  expect(
+    screen.getByRole('button', { name: '[2] Setup guide.pdf 인용한 구절 보기' }),
+  ).toBeInTheDocument();
+  first.focus();
+  await user.keyboard('{Enter}');
+  const dialog = await screen.findByRole('dialog', { name: '인용한 구절' });
+  expect(within(dialog).getByText('인용 2곳')).toBeInTheDocument();
+  expect(within(dialog).getByText(passage({}).text)).toBeInTheDocument();
+  expect(within(dialog).getByText('Wi-Fi is allowed.')).toBeInTheDocument();
+  expect(within(dialog).getByText('3쪽')).toBeInTheDocument();
+  expect(within(dialog).getByText(/수정/)).toBeInTheDocument();
+  expect(within(dialog).queryByText('This is a separate document.')).not.toBeInTheDocument();
+});
+
+test('the card remains documents-only and absent for withheld or empty answers', () => {
   const { rerender } = render(
     <AnswerCard question={question} agent={{ turn: turn({ question_ids: ['q-1'] }) }} />,
   );
@@ -121,12 +151,66 @@ test('the card is the basis of documents alone: none with a data question, withh
   expect(screen.queryByText('자료 기준, 미승인')).not.toBeInTheDocument();
 });
 
-test('an excerpt is cut at a word', () => {
-  expect(excerpt('short words')).toBe('short words');
-  expect(excerpt('alpha beta gamma delta', 12)).toBe('alpha beta…');
+test.each([
+  { withheld: 'source.access' },
+  { cancel_requested: true },
+  { status: 'cancelled' as const },
+  { status: 'failed' as const },
+])('an open excerpt disappears when the answer becomes unavailable: %j', async (change) => {
+  const user = userEvent.setup();
+  const { rerender } = render(<DocumentAnswerCard question={question} passages={[passage({})]} />);
+  await user.click(screen.getByRole('button', { name: '[1] Setup guide.pdf 인용한 구절 보기' }));
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+  rerender(<DocumentAnswerCard question={{ ...question, ...change }} passages={[passage({})]} />);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.queryByText(passage({}).text)).not.toBeInTheDocument();
 });
 
-test('an editor may keep a document answer as an evaluation reference', () => {
+test('a removed selected document never leaves its excerpts open', async () => {
+  const user = userEvent.setup();
+  const { rerender } = render(<DocumentAnswerCard question={question} passages={[passage({})]} />);
+  await user.click(screen.getByRole('button', { name: '[1] Setup guide.pdf 인용한 구절 보기' }));
+  rerender(
+    <DocumentAnswerCard
+      question={question}
+      passages={[passage({ document_id: 'other', text: 'Other source.' })]}
+    />,
+  );
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.queryByText(passage({}).text)).not.toBeInTheDocument();
+});
+
+test('opening the original uses the authorized endpoint and reports errors without unsafe links', async () => {
+  const user = userEvent.setup();
+  const file = vi.spyOn(documentsApi, 'file').mockRejectedValueOnce(new Error('unavailable'));
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  render(
+    <DocumentAnswerCard
+      question={question}
+      passages={[passage({ source_url: 'javascript:alert(1)' })]}
+      projectId="p"
+    />,
+  );
+  await user.click(screen.getByRole('button', { name: '[1] Setup guide.pdf 인용한 구절 보기' }));
+  const dialog = screen.getByRole('dialog');
+  expect(within(dialog).queryByRole('link')).not.toBeInTheDocument();
+  await user.click(within(dialog).getByRole('button', { name: '원문 열기' }));
+  expect(file).toHaveBeenCalledWith('p', 'guide');
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('원문을 열지 못했습니다');
+  expect(open).not.toHaveBeenCalled();
+  file.mockResolvedValueOnce({
+    url: 'https://files.example.com/guide.pdf',
+    media_type: 'application/pdf',
+  });
+  await user.click(within(dialog).getByRole('button', { name: '원문 열기' }));
+  expect(open).toHaveBeenCalledWith(
+    'https://files.example.com/guide.pdf',
+    '_blank',
+    'noopener,noreferrer',
+  );
+});
+
+test('an editor may still keep the document answer as an evaluation reference', () => {
   const snapshot = { project_id: 'p' } as unknown as KnowledgeSnapshot;
   render(
     <QueryClientProvider client={new QueryClient()}>

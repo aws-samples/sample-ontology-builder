@@ -193,6 +193,8 @@ test('complete sections arrive before done, append once, and keep their DOM on c
   );
   const firstSection = container.querySelector('[data-answer-section]');
   const firstParagraph = firstSection?.querySelector('p');
+  const firstWord = firstSection?.querySelector('.model-word-passage');
+  expect(firstWord).not.toBeNull();
   expect(container.querySelector('.agent-prose')).toHaveAttribute('aria-busy', 'true');
   expect(container.querySelector('p')).toBe(prefaceNode);
   expect(container.querySelectorAll('.agent-answer-basis')).toHaveLength(1);
@@ -201,6 +203,7 @@ test('complete sections arrive before done, append once, and keep their DOM on c
   expect(container.querySelectorAll('[data-answer-section]')).toHaveLength(2);
   expect(container.querySelector('[data-answer-section]')).toBe(firstSection);
   expect(firstSection?.querySelector('p')).toBe(firstParagraph);
+  expect(firstSection?.querySelector('.model-word-passage')).toBe(firstWord);
   expect(container.querySelectorAll('.agent-answer-basis')).toHaveLength(1);
   expect(container).not.toHaveTextContent('reference-0');
   rerender(
@@ -213,6 +216,7 @@ test('complete sections arrive before done, append once, and keep their DOM on c
   );
   expect(container.querySelector('[data-answer-section]')).toBe(firstSection);
   expect(firstSection?.querySelector('p')).toBe(firstParagraph);
+  expect(firstSection?.querySelector('.model-word-passage')).toBe(firstWord);
   expect(container.querySelector('p')).toBe(prefaceNode);
   expect(container.querySelectorAll('p')).toHaveLength(3);
   expect(container.querySelector('.agent-prose')).not.toHaveAttribute('aria-busy');
@@ -280,4 +284,5 @@ test('completed historical sections render in place without replaying an arrival
   await waitFor(() => expect(container).toHaveTextContent(one.text));
   expect(container.querySelectorAll('[data-answer-section]')).toHaveLength(1);
   expect(container.querySelector('.agent-answer-section-arrived')).toBeNull();
+  expect(container.querySelector('.model-word-passage')).toBeNull();
 });

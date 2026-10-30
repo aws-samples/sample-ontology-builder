@@ -17,14 +17,17 @@ export const ModelMarkdown = memo(function ModelMarkdown({
   text,
   fallback,
   animate = false,
+  stagger = false,
 }: {
   text: string;
   fallback?: ReactNode;
   animate?: boolean;
+  /** Reveal a newly verified passage progressively; text is already received in full. */
+  stagger?: boolean;
 }) {
   return (
     <Suspense fallback={fallback ?? <p className="model-md-waiting">{text}</p>}>
-      <MarkdownRender text={text} animate={animate} />
+      <MarkdownRender text={text} animate={animate} stagger={stagger} />
     </Suspense>
   );
 });

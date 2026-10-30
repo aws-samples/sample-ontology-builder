@@ -773,6 +773,10 @@ function AnswerCardContent({
     agent.mode !== 'preface' &&
     question.status === 'chat' &&
     !question.withheld &&
+    !question.cancel_requested &&
+    !agent.turn.withheld &&
+    !agent.turn.cancel_requested &&
+    !['failed', 'cancelled'].includes(agent.turn.status) &&
     !question.parts?.length &&
     !agent.turn.question_ids.length
       ? (agent.turn.document_evidence ?? [])
