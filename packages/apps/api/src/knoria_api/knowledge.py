@@ -185,13 +185,20 @@ def knowledge_pages(
         shown, snapshot = _seen(artifacts, selected, scope)
         return encoded(ActiveKnowledge(version=shown, snapshot=snapshot).model_dump(mode="json"))
 
-    content = cache.get(identity, build)
-    decoded_bytes = len(content)
     compressed = accept == "application/vnd.knoria.knowledge.gzip+json"
     if compressed:
-        content = cache.get(
-            identity + ":gzip", lambda: gzip.compress(content, compresslevel=1, mtime=0)
-        )
+
+        def build_compressed() -> bytes:
+            raw = cache.get(identity, build)
+            # Keep the decoded length with the compressed bytes. A raw snapshot may
+            # exceed the cache budget even when its compressed representation fits.
+            return len(raw).to_bytes(8, "big") + gzip.compress(raw, compresslevel=1, mtime=0)
+
+        cached = cache.get(identity + ":gzip-with-size", build_compressed)
+        decoded_bytes, content = int.from_bytes(cached[:8], "big"), cached[8:]
+    else:
+        content = cache.get(identity, build)
+        decoded_bytes = len(content)
     require(projects, project_id, principal.sub, Role.VIEWER)
     if projects.scope_of(project_id, principal.sub) != scope:
         raise HTTPException(409, _PAGE_REFUSED[409])

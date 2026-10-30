@@ -71,12 +71,19 @@ def same_draft(before: TurnView, after: TurnView) -> bool:
         before.status == after.status == "running"
         and bool(before.draft)
         and after.draft.startswith(before.draft)
+        and before.id == after.id
+        and before.conversation_id == after.conversation_id
+        and before.revision <= after.revision
+        and before.model_id == after.model_id
         and before.model_calls == after.model_calls
         and before.calls == after.calls
+        and before.question_ids == after.question_ids
         and before.progress == after.progress
         and before.narration == after.narration
-        and before.withheld == after.withheld
-        and before.cancel_requested == after.cancel_requested
+        and before.published_sections == after.published_sections
+        and before.document_evidence == after.document_evidence
+        and not (before.withheld or after.withheld)
+        and not (before.cancel_requested or after.cancel_requested)
     )
 
 
@@ -110,15 +117,15 @@ def initial_update(before: TurnView, after: TurnView) -> bool:
 def take_update(
     updates: asyncio.Queue[TurnView], pending: TurnView | None, fallback: TurnView
 ) -> TurnView:
-    # A blank state may already be held outside the queue while fresh reads run.
-    # Coalesce that prefix too, without stepping past a text/tool/state transition.
+    # A blank state or an older cumulative draft may be held outside the queue
+    # while fresh reads run. Advance to its latest text without crossing a transition.
     queued = [pending] if pending is not None else []
     while not updates.empty():
         queued.append(updates.get_nowait())
     if not queued:
         return fallback
     current = queued.pop(0)
-    while queued and initial_update(current, queued[0]):
+    while queued and (initial_update(current, queued[0]) or same_draft(current, queued[0])):
         current = queued.pop(0)
     for update in queued:
         updates.put_nowait(update)

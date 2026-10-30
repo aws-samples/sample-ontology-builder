@@ -104,8 +104,8 @@
   display: none;
 }
 
-/* Sections arrive complete from the model. Opacity adds no height animation, and
-   previous sections never replay when a later one is appended. */
+/* Verified sections reserve their final layout immediately, then reveal short text
+   groups. Only the small basis label fades as a whole; prior paragraphs stay put. */
 .agent-answer-section {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -119,8 +119,8 @@
   margin-bottom: 0;
 }
 
-.agent-answer-section-arrived {
-  animation: agent-answer-section-in 260ms ease-out both;
+.agent-answer-section-arrived .agent-answer-basis {
+  animation: agent-answer-section-in 200ms ease-out both;
 }
 
 .agent-answer-basis {
@@ -150,7 +150,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agent-answer-section-arrived {
+  .agent-answer-section-arrived .agent-answer-basis {
     animation: none;
   }
 }

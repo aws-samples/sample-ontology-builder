@@ -88,6 +88,13 @@ export default {
     },
   },
   documentAnswer: {
+    citedTitle: 'Cited excerpts',
+    openReference: '[{{number}}] {{name}} — view cited excerpts',
+    passageNumber: 'Excerpt {{number}}',
+    modified: 'Modified {{date}}',
+    excerptsOnly: 'Excerpts cited in this answer. Open the original for the full document.',
+    opening: 'Opening original…',
+    openFailed: 'Could not open the original. Please try again.',
     label: 'Answer from documents',
     title: 'Found in {{count}} documents',
     title_one: 'Found in {{count}} document',

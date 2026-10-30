@@ -1032,6 +1032,17 @@ test('document sections stream into stable paragraphs before completion', async 
     await c.progress({ published_sections: [one] });
     await expect(sections).toHaveCount(1);
     await expect(sections.first().locator('strong')).toHaveText('다운로드 네트워크');
+    const revealedWords = sections.first().locator('.model-word-passage');
+    await expect(revealedWords.first()).toBeAttached();
+    const delays = await revealedWords.evaluateAll((nodes) =>
+      nodes.map((node) => parseFloat(getComputedStyle(node).animationDelay)),
+    );
+    expect(Math.max(...delays)).toBeGreaterThan(Math.min(...delays));
+    expect(Math.max(...delays)).toBeLessThanOrEqual(0.9);
+    expect(await sections.first().evaluate((node) => getComputedStyle(node).animationName)).toBe(
+      'none',
+    );
+    await revealedWords.first().evaluate((node) => node.setAttribute('data-retained-word', 'yes'));
     await expect(thread.locator('.agent-prose')).toHaveAttribute('aria-busy', 'true');
     await expect(thread.locator('.thinking-indicator')).toContainText('답변 작성');
     await sections.first().evaluate((node) => {
@@ -1047,6 +1058,7 @@ test('document sections stream into stable paragraphs before completion', async 
     await expect(sections).toHaveCount(2);
     await expect(sections.first()).toHaveAttribute('data-retained-section', 'yes');
     await expect(sections.first().locator('p')).toHaveAttribute('data-retained-paragraph', 'yes');
+    await expect(revealedWords.first()).toHaveAttribute('data-retained-word', 'yes');
     expect((await sections.first().boundingBox())?.height).toBe(firstBefore?.height);
     await expect(thread.locator('.agent-answer-basis')).toHaveCount(1);
     const status = await thread.locator('.thinking-indicator').boundingBox();
@@ -1057,6 +1069,7 @@ test('document sections stream into stable paragraphs before completion', async 
     await expect(sections).toHaveCount(2);
     await expect(sections.first()).toHaveAttribute('data-retained-section', 'yes');
     await expect(sections.first().locator('p')).toHaveAttribute('data-retained-paragraph', 'yes');
+    await expect(revealedWords.first()).toHaveAttribute('data-retained-word', 'yes');
     await expect(thread.getByText(preface, { exact: true })).toHaveCount(1);
     await expect(thread.getByText('다운로드 네트워크', { exact: true })).toHaveCount(1);
     await expect(thread.locator('.agent-answer-basis')).toHaveCount(1);
@@ -1064,6 +1077,10 @@ test('document sections stream into stable paragraphs before completion', async 
       path: info.outputPath('document-complete.png'),
       animations: 'disabled',
     });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    expect(
+      await revealedWords.first().evaluate((node) => getComputedStyle(node).animationName),
+    ).toBe('none');
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(sections.first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);

@@ -1,5 +1,5 @@
-import { ExternalLink, FileText, ListTree, PanelRightOpen } from 'lucide-react';
-import { useState } from 'react';
+import { ChevronRight, ExternalLink, FileText } from 'lucide-react';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router';
 import { Dialog } from '../../components/Dialog';
@@ -9,19 +9,9 @@ import { documentsApi } from '../../lib/documents';
 import type { Question } from '../../lib/questions';
 import { SaveReference } from '../evaluation/SaveReference';
 import { newCheck } from '../evaluation/reference-form';
+import './document-references.css';
 
-/** Words enough to recognise a passage by, cut at a word. */
-const EXCERPT = 220;
-
-export function excerpt(text: string, limit = EXCERPT): string {
-  const flat = text.replace(/\s+/g, ' ').trim();
-  if (flat.length <= limit) return flat;
-  const cut = flat.slice(0, limit);
-  const space = cut.lastIndexOf(' ');
-  return `${space > limit * 0.6 ? cut.slice(0, space) : cut}…`;
-}
-
-/** A date the document says it was last changed (or was uploaded), in the reader's words. */
+/** A date the document says it was last changed (or was uploaded). */
 function modified(value: string): string {
   if (!value) return '';
   const at = new Date(value);
@@ -29,96 +19,59 @@ function modified(value: string): string {
   return new Intl.DateTimeFormat(locale(), { dateStyle: 'medium' }).format(at);
 }
 
-/** Where a passage sits: its document, section and when the document last changed. */
-function Where({ passage }: { passage: DocumentPassage }) {
-  const { t } = useTranslation('project');
-  const date = modified(passage.last_modified);
-  return (
-    <p className="document-answer-where">
-      <strong>{passage.document_name || t('documentAnswer.unnamed')}</strong>
-      {passage.section && <span>{passage.section}</span>}
-      {passage.page != null && <span>{t('documentAnswer.page', { page: passage.page })}</span>}
-      {date && <time dateTime={passage.last_modified}>{date}</time>}
-    </p>
-  );
+function sourceUrl(value: string): string | undefined {
+  try {
+    const url = new URL(value);
+    return ['http:', 'https:'].includes(url.protocol) ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
-/** Opens what the passage was read from: the web page it came from, else the original file. */
+/** Original links are read only on request, through the same authorized file endpoint. */
 function OpenSource({ passage, projectId }: { passage: DocumentPassage; projectId?: string }) {
   const { t } = useTranslation('project');
-  if (passage.source_url)
+  const [opening, setOpening] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const url = sourceUrl(passage.source_url);
+  if (url)
     return (
-      <a
-        className="document-answer-open"
-        href={passage.source_url}
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        <ExternalLink size={12} aria-hidden="true" />
+      <a className="document-answer-open" href={url} target="_blank" rel="noopener noreferrer">
+        <ExternalLink size={14} aria-hidden="true" />
         {t('documentAnswer.openPage')}
       </a>
     );
   if (!projectId) return null;
   return (
-    <button
-      type="button"
-      className="document-answer-open"
-      onClick={() =>
-        void documentsApi
-          .file(projectId, passage.document_id)
-          .then((file) => window.open(file.url, '_blank', 'noopener'))
-      }
-    >
-      <ExternalLink size={12} aria-hidden="true" />
-      {t('documentAnswer.openOriginal')}
-    </button>
-  );
-}
-
-/** How each passage was read: which document, where in it, and by which read. */
-function Basis({ passages }: { passages: DocumentPassage[] }) {
-  const { t } = useTranslation('project');
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="answer-evidence">
-      <button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-        <ListTree size={14} aria-hidden="true" />
-        <strong className="answer-evidence-label">{t('evidence.button')}</strong>
-      </button>
-      <Dialog
-        open={open}
-        title={t('documentAnswer.basisTitle')}
-        onClose={() => setOpen(false)}
-        className="evidence-dialog"
+    <div className="document-reference-original">
+      <button
+        type="button"
+        className="document-answer-open"
+        disabled={opening}
+        onClick={async () => {
+          setOpening(true);
+          setFailed(false);
+          try {
+            const file = await documentsApi.file(projectId, passage.document_id);
+            const target = sourceUrl(file.url);
+            if (!target) throw new Error('Source URL unavailable');
+            window.open(target, '_blank', 'noopener,noreferrer');
+          } catch {
+            setFailed(true);
+          } finally {
+            setOpening(false);
+          }
+        }}
       >
-        <dl className="document-answer-basis">
-          {passages.map((p, i) => (
-            <div key={`${p.document_id}:${p.segment ?? i}`}>
-              <dt>{p.document_name || t('documentAnswer.unnamed')}</dt>
-              <dd>
-                {[
-                  p.path,
-                  p.section,
-                  p.segment != null && t('documentAnswer.segment', { segment: p.segment + 1 }),
-                  t(`documentAnswer.via.${p.via}`),
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </Dialog>
+        <ExternalLink size={14} aria-hidden="true" />
+        {opening ? t('documentAnswer.opening') : t('documentAnswer.openOriginal')}
+      </button>
+      {failed && <span role="alert">{t('documentAnswer.openFailed')}</span>}
     </div>
   );
 }
 
-/**
- * The card under an agent's answer drawn from documents: the passages it cites, each
- * where it is and a few of its words, its status said (document-based, not approved),
- * and the passages in full on demand. Like a data answer's card, its basis is shown
- * beside it; it carries no SQL, so it is no example to answer with (verify needs SQL).
- */
+/** Compact references to documents, with only the selected document's saved excerpts open. */
 export function DocumentAnswerCard({
   question,
   passages,
@@ -134,71 +87,138 @@ export function DocumentAnswerCard({
   const { t } = useTranslation('project');
   const routed = useParams<{ projectId: string }>().projectId;
   const projectId = given ?? routed;
-  const [full, setFull] = useState(false);
-  const documents = new Set(passages.map((p) => p.document_id)).size;
+  const dialogId = useId();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const grouped = new Map<string, DocumentPassage[]>();
+  for (const passage of passages) {
+    const group = grouped.get(passage.document_id) ?? [];
+    group.push(passage);
+    grouped.set(passage.document_id, group);
+  }
+  const documents = [...grouped].map(([id, quotes], index) => ({
+    id,
+    number: index + 1,
+    name: quotes.find((quote) => quote.document_name)?.document_name || t('documentAnswer.unnamed'),
+    quotes,
+  }));
+  const selected = documents.find((document) => document.id === selectedId);
+  const original =
+    selected?.quotes.find((quote) => sourceUrl(quote.source_url)) ?? selected?.quotes[0];
+  const date = modified(selected?.quotes.find((quote) => quote.last_modified)?.last_modified ?? '');
   const first = passages[0];
   const message = (question.answer?.message ?? '').slice(0, 16000);
+  if (
+    !first ||
+    question.withheld ||
+    question.cancel_requested ||
+    ['failed', 'cancelled'].includes(question.status)
+  )
+    return null;
   return (
     <section
-      className="qa-answer qa-card document-answer-card"
+      className="qa-answer qa-card document-answer-card document-answer-compact"
       aria-label={t('documentAnswer.label')}
     >
       <header className="document-answer-head">
         <FileText size={15} aria-hidden="true" />
-        <strong>{t('documentAnswer.title', { count: documents })}</strong>
+        <strong>{t('documentAnswer.title', { count: documents.length })}</strong>
         <span className="document-answer-chip">{t('documentAnswer.status')}</span>
       </header>
-      <ul className="document-answer-passages">
-        {passages.map((p, i) => (
-          <li key={`${p.document_id}:${p.segment ?? i}`} style={{ ['--i' as string]: i }}>
-            <Where passage={p} />
-            <blockquote>{excerpt(p.text)}</blockquote>
-            <OpenSource passage={p} projectId={projectId} />
+      <ol className="document-reference-list">
+        {documents.map((document) => (
+          <li key={document.id}>
+            <button
+              type="button"
+              className="document-reference-button"
+              aria-label={t('documentAnswer.openReference', {
+                number: document.number,
+                name: document.name,
+              })}
+              aria-haspopup="dialog"
+              aria-controls={dialogId}
+              aria-expanded={selected?.id === document.id}
+              title={document.name}
+              onClick={() => setSelectedId(document.id)}
+            >
+              <span className="document-reference-number">[{document.number}]</span>
+              <span className="document-reference-name">{document.name}</span>
+              <ChevronRight size={13} aria-hidden="true" />
+            </button>
           </li>
         ))}
-      </ul>
-      <footer className="answer-footer">
-        <div className="answer-context" role="group" aria-label={t('answer.information')}>
-          <div className="answer-context-links">
-            <Basis passages={passages} />
-          </div>
-          <span className="answer-context-version">
-            {t('documentAnswer.count', { count: passages.length })}
-          </span>
+      </ol>
+      {canSave && projectId && message && (
+        <div className="document-reference-actions" role="group" aria-label={t('answer.actions')}>
+          <SaveReference
+            projectId={projectId}
+            question={question}
+            seed={{
+              origin_document: first.document_id,
+              source_location: [first.path, first.section].filter(Boolean).join(' · '),
+              checks: [newCheck('status'), { ...newCheck('semantic'), value: message }],
+            }}
+          />
         </div>
-        <div className="answer-actions" role="group" aria-label={t('answer.actions')}>
-          <button type="button" className="answer-open-desk" onClick={() => setFull(true)}>
-            <PanelRightOpen size={14} aria-hidden="true" />
-            {t('desk.open')}
-          </button>
-          {canSave && projectId && message && (
-            <SaveReference
-              projectId={projectId}
-              question={question}
-              seed={{
-                origin_document: first.document_id,
-                source_location: [first.path, first.section].filter(Boolean).join(' · '),
-                checks: [newCheck('status'), { ...newCheck('semantic'), value: message }],
-              }}
-            />
-          )}
-        </div>
-      </footer>
+      )}
       <Dialog
-        open={full}
-        title={t('documentAnswer.fullTitle')}
-        onClose={() => setFull(false)}
-        className="evidence-dialog"
+        id={dialogId}
+        open={Boolean(selected)}
+        title={t('documentAnswer.citedTitle')}
+        onClose={() => setSelectedId(null)}
+        className="document-reference-dialog"
       >
-        <ol className="document-answer-full">
-          {passages.map((p, i) => (
-            <li key={`${p.document_id}:${p.segment ?? i}`}>
-              <Where passage={p} />
-              <blockquote>{p.text}</blockquote>
-              <OpenSource passage={p} projectId={projectId} />
-            </li>
-          ))}
-        </ol>
+        {selected && (
+          <>
+            <div className="document-reference-overview">
+              <span className="document-reference-badge">[{selected.number}]</span>
+              <div>
+                <h3>{selected.name}</h3>
+                <div className="document-reference-meta">
+                  <span>{t('documentAnswer.status')}</span>
+                  <span>{t('documentAnswer.count', { count: selected.quotes.length })}</span>
+                  {date && <span>{t('documentAnswer.modified', { date })}</span>}
+                </div>
+              </div>
+            </div>
+            <div
+              key={selected.id}
+              className="document-reference-scroll"
+              tabIndex={0}
+              aria-label={t('documentAnswer.citedTitle')}
+            >
+              <ol className="document-reference-quotes">
+                {selected.quotes.map((quote, index) => (
+                  <li key={`${quote.segment ?? ''}:${index}`}>
+                    <div className="document-reference-location">
+                      <strong>{t('documentAnswer.passageNumber', { number: index + 1 })}</strong>
+                      {quote.section && <span>{quote.section}</span>}
+                      {quote.page != null && (
+                        <span>{t('documentAnswer.page', { page: quote.page })}</span>
+                      )}
+                    </div>
+                    <blockquote>{quote.text}</blockquote>
+                    <p className="document-reference-provenance">
+                      {[
+                        quote.path,
+                        quote.segment != null &&
+                          t('documentAnswer.segment', { segment: quote.segment + 1 }),
+                        t(`documentAnswer.via.${quote.via}`),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  </li>
+                ))}
+              </ol>
+            </div>
+            <footer className="document-reference-footer">
+              <p>{t('documentAnswer.excerptsOnly')}</p>
+              {original && (
+                <OpenSource key={selected.id} passage={original} projectId={projectId} />
+              )}
+            </footer>
+          </>
+        )}
       </Dialog>
     </section>
   );

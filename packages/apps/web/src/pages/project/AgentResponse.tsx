@@ -169,7 +169,7 @@ function PublishedSection({
           <span>{label}</span>
         </div>
       )}
-      <ModelMarkdown text={section.text} />
+      <ModelMarkdown text={section.text} animate={animate} stagger />
     </div>
   );
 }
