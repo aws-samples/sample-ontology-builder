@@ -46,6 +46,20 @@ def attach(app: FastAPI, settings: Settings, turns: TurnRepository | None = None
         policy = app.state.document_access.policy(turn.project_id, turn.user)
         return {document.id for document in documents if policy.allows(document)}
 
+    def sections_readable(turn: AgentTurn) -> bool:
+        from application.refusals import Refused
+        from knoria_api.agent_run import validate_sources
+
+        if not source_readable(turn):
+            return False
+        if turn.status in {"queued", "running", "waiting"}:
+            try:
+                validate_sources(app.state, turn)
+            except Refused:
+                return False
+        return True
+
+    app.state.agent_service.sections_readable = sections_readable
     app.state.agent_service.source_readable = source_readable
     app.state.agent_service.documents_readable = documents_readable
 

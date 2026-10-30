@@ -26192,6 +26192,52 @@
     ],
     "title": "Propose"
    },
+   "PublishedSection": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "index": {
+      "type": "integer",
+      "title": "Index"
+     },
+     "text": {
+      "type": "string",
+      "title": "Text"
+     },
+     "kinds": {
+      "items": {
+       "type": "string",
+       "enum": [
+        "source",
+        "project",
+        "calculation"
+       ]
+      },
+      "type": "array",
+      "title": "Kinds"
+     },
+     "references": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "type": "array",
+      "title": "References"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "index",
+     "text",
+     "kinds",
+     "references"
+    ],
+    "title": "PublishedSection",
+    "description": "Complete source paragraph whose references and live access were checked."
+   },
    "QuerySpec": {
     "properties": {
      "answerable": {
@@ -32114,6 +32160,14 @@
       },
       "type": "array",
       "title": "Document Evidence",
+      "default": []
+     },
+     "published_sections": {
+      "items": {
+       "$ref": "#/components/schemas/PublishedSection"
+      },
+      "type": "array",
+      "title": "Published Sections",
       "default": []
      }
     },

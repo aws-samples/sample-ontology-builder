@@ -163,6 +163,8 @@ def test_old_events_are_unchanged_by_the_new_ones(app, client, as_user, connecte
         "narration",
         # Added: the passages a document answer cites, for its card (agent_evidence).
         "document_evidence",
+        # Additive, cumulative paragraphs available before final completion.
+        "published_sections",
     }
     for event in old:
         if event["type"] == "agent_turn":

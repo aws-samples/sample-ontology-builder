@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { agentChatOn, showcase } from './showcase';
+import type { PublishedAnswerSection } from '../src/lib/agentChat';
 
 type Channel = {
   agentEvent: (event: unknown) => void;
@@ -19,6 +20,7 @@ async function conversation(page: Page) {
     conversation_id: 'agent-conversation',
     question: '어제 표준 AU / 사업 AU 알려줘',
     status: 'running',
+    response_language: 'ko',
     asked_at: new Date().toISOString(),
     finished_at: null,
     answer: null,
@@ -44,6 +46,7 @@ async function conversation(page: Page) {
     withheld: '',
     revision: 0,
     draft: '',
+    published_sections: [] as PublishedAnswerSection[],
     narration: [] as { sequence: number; source: 'agent' | 'host'; kind: string; text: string }[],
     progress: [{ sequence: 1, phase: 'understand', call_id: '', stage: '', step: '' }],
   };
@@ -120,14 +123,17 @@ async function conversation(page: Page) {
     if (withResult) questions = [root, child];
     await emit({ type: 'agent_turn', turn });
   };
-  const finish = async (results: unknown[] = [child]) => {
+  const finish = async (
+    results: unknown[] = [child],
+    message = '확인한 **사업 AU는 12명**입니다.',
+  ) => {
     const final = {
       ...root,
       status: 'chat',
       answer: {
         ...answer,
         status: 'chat',
-        message: '확인한 **사업 AU는 12명**입니다.',
+        message,
         rows: [],
         columns: [],
         sql: '',
@@ -992,6 +998,76 @@ test('stopping or losing access removes ongoing narration', async ({ page }) => 
     await c.progress({ cancel_requested: false, withheld: 'access.narrowed' });
     await expect(page.locator('.agent-prose')).toHaveCount(0);
     await expect(page.locator('.agent-response')).toHaveCount(0);
+  } finally {
+    await c.clean();
+  }
+});
+
+test('document sections stream into stable paragraphs before completion', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const c = await conversation(page);
+  try {
+    const thread = page.locator('.question-thread');
+    const sections = thread.locator('[data-answer-section]');
+    const preface = '허용된 네트워크를 기다리는 이유를 제공된 문서에서 확인하겠습니다.';
+    await c.progress({
+      narration: [{ sequence: 1, source: 'agent', kind: 'preface', text: preface }],
+      progress: [{ sequence: 2, phase: 'compose', call_id: '', stage: '', step: '' }],
+    });
+    const one: PublishedAnswerSection = {
+      id: 'network:0',
+      index: 0,
+      text: '**다운로드 네트워크**를 확인하세요. 캠페인이 Wi-Fi 또는 이더넷만 허용하면 기기도 해당 네트워크에 연결되어 있어야 합니다.',
+      kinds: ['source'],
+      references: [{ id: 'campaign-guide', kind: 'source', document_id: 'campaign-guide' }],
+    };
+    const two: PublishedAnswerSection = {
+      ...one,
+      id: 'network:1',
+      index: 1,
+      text: '다운로드 시간대와 기기의 남은 **저장 공간**도 함께 확인하세요. 설치 배터리 조건과 다운로드 조건은 구분해야 합니다.',
+    };
+    await c.progress({ published_sections: [one] });
+    await expect(sections).toHaveCount(1);
+    await expect(sections.first().locator('strong')).toHaveText('다운로드 네트워크');
+    await expect(thread.locator('.agent-prose')).toHaveAttribute('aria-busy', 'true');
+    await expect(thread.locator('.thinking-indicator')).toContainText('답변 작성');
+    await sections.first().evaluate((node) => {
+      node.setAttribute('data-retained-section', 'yes');
+      node.querySelector('p')?.setAttribute('data-retained-paragraph', 'yes');
+    });
+    const firstBefore = await sections.first().boundingBox();
+    await page.screenshot({
+      path: info.outputPath('document-first-section.png'),
+      animations: 'disabled',
+    });
+    await c.progress({ published_sections: [{ ...one }, two] });
+    await expect(sections).toHaveCount(2);
+    await expect(sections.first()).toHaveAttribute('data-retained-section', 'yes');
+    await expect(sections.first().locator('p')).toHaveAttribute('data-retained-paragraph', 'yes');
+    expect((await sections.first().boundingBox())?.height).toBe(firstBefore?.height);
+    await expect(thread.locator('.agent-answer-basis')).toHaveCount(1);
+    const status = await thread.locator('.thinking-indicator').boundingBox();
+    const second = await sections.nth(1).boundingBox();
+    expect(status!.y).toBeGreaterThanOrEqual(second!.y + second!.height);
+    await c.finish([], `**자료 기준**\n${one.text}\n\n**자료 기준**\n${two.text}`);
+    await expect(thread.locator('.agent-prose')).not.toHaveAttribute('aria-busy');
+    await expect(sections).toHaveCount(2);
+    await expect(sections.first()).toHaveAttribute('data-retained-section', 'yes');
+    await expect(sections.first().locator('p')).toHaveAttribute('data-retained-paragraph', 'yes');
+    await expect(thread.getByText(preface, { exact: true })).toHaveCount(1);
+    await expect(thread.getByText('다운로드 네트워크', { exact: true })).toHaveCount(1);
+    await expect(thread.locator('.agent-answer-basis')).toHaveCount(1);
+    await page.screenshot({
+      path: info.outputPath('document-complete.png'),
+      animations: 'disabled',
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(sections.first()).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await page.screenshot({ path: info.outputPath('document-mobile.png'), animations: 'disabled' });
   } finally {
     await c.clean();
   }

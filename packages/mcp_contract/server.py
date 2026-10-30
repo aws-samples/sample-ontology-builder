@@ -44,8 +44,14 @@ ASK = ToolAnnotations(
 )
 log = logging.getLogger(__name__)
 
-INSTRUCTIONS = """Knoria is a shared business knowledge service. Use list_projects for projects the
-current person may access. describe_knowledge, list_metrics and get_metric read the active ontology,
+INSTRUCTIONS = """Knoria is a shared business knowledge service.
+Before the first lookup for a new question, briefly tell the person what you will check, in one
+short sentence specific to their question and in the conversation's language. Then call the needed
+tools. This is a plan, not a finding: do not claim to have read evidence before receiving it, and
+do not invent progress or timing. No separate narration tool call is needed. Base later progress
+updates on returned results; a running question can include planned, stage and step.
+Use list_projects for projects the current person may access.
+describe_knowledge, list_metrics and get_metric read the active ontology,
 or an explicit knowledge version. An explicit version may be a candidate: check knowledge_status
 and selection, and never claim a candidate is the active definition.
 Definitions, scope and calculated answers come from Knoria;
@@ -57,11 +63,15 @@ When it asks back, show the clarification and use reply.
 Only set remember when the person asks to propose learning.
 If a response is withheld, current permissions no longer allow that answer; do not use cached
 rows, SQL or evidence from an earlier read.
-For documents use list_documents to find names, summaries and concepts, search_documents for
-literal source-text matches, get_document_knowledge for extracted entities/relations/statements,
-and get_document_evidence to read the original segment. Pass the source_revision returned with a
-citation; a changed source must be searched again. Document assertions are source claims, not
-necessarily approved definitions. Cite document name, page/sheet/time and the returned source URI.
+For documents, use search_documents with mode=semantic for meaning, paraphrases or cross-language
+questions, and mode=literal for exact words or identifiers. Search hits already include document
+IDs and source excerpts; reuse them. Use list_documents when discovery by name, summary or concept
+is needed, not to recover IDs already returned by search. Use get_document_knowledge for extracted
+entities/relations/statements, and get_document_evidence when an excerpt is incomplete or lacks
+necessary context. Pass the returned source_revision and, for semantic hits, analysis_version when
+reading evidence; a changed source must be searched again. Document assertions are source claims,
+not necessarily approved definitions.
+Cite document name, page/sheet/time and the returned source URI.
 Search is bounded: follow next_cursor; missing or unread sources are not evidence of absence.
 Read next_offset/next_start for long results. A truncated data result is not its complete dataset.
 Answer from get_question: it is sized for a model, with the message, SQL, evidence and a page of
@@ -353,7 +363,9 @@ def build_server(api: Api, *, wait_s: float = ANSWER_WAIT_S, **options: Any) -> 
         project_id: Id, query: Words = "", offset: Offset = 0, limit: Limit = 20
     ) -> dict[str, Any]:
         """Find documents by name, summary or concept, including those still being prepared.
-        Use search_documents for literal text within their source segments."""
+        Use when document-name discovery is needed. If search_documents already returned relevant
+        document IDs and source excerpts, read those directly instead of listing the library again.
+        Use search_documents for semantic or literal matches within source segments."""
         return await documents.listed(api, project_id, query, offset, limit)
 
     @server.tool(annotations=READ)
@@ -368,9 +380,12 @@ def build_server(api: Api, *, wait_s: float = ANSWER_WAIT_S, **options: Any) -> 
         collection_id: Id | None = None,
     ) -> dict[str, Any]:
         """Search documents with exact source evidence. Use semantic for meanings, paraphrases
-        or cross-language questions; literal for an exact keyword or identifier. Follow
-        next_cursor when incomplete. Unindexed documents can still be searched literally.
-        Semantic hits include analysis_version; pass it when reading their evidence."""
+        or cross-language questions; literal for an exact keyword or identifier. Results include
+        document IDs and source excerpts that can be cited. Read the original segment when an
+        excerpt is incomplete or lacks necessary context; do not repeat a search merely to recover
+        a document ID already returned. Follow next_cursor when incomplete. Unindexed documents
+        can still be searched literally. Semantic hits include analysis_version; pass it along with
+        source_revision when reading their evidence."""
         if collection_id and mode != "semantic":
             raise ToolError(
                 "Collection search uses mode=semantic; use a document_id for literal search."

@@ -1,6 +1,11 @@
 import type { Messages } from '../../messages';
 import type ko from '../ko/agent';
 export default {
+  basis: {
+    source: '資料基準 · 未承認',
+    project: 'プロジェクト基準',
+    calculation: '計算結果',
+  },
   thinkingLabel: '考え中',
   title: '確認した内容',
   seconds: '{{count}}秒',

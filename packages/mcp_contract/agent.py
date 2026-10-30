@@ -11,7 +11,7 @@ from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 
 from application.questions.agent_choices import asked_back
 from application.questions.agent_evidence import kept_from
-from application.questions.agent_models import AgentTurn, ClarifyInput, ToolCall
+from application.questions.agent_models import AgentTurn, BeginAnswerInput, ClarifyInput, ToolCall
 from application.questions.agent_service import renew_due
 from application.questions.agent_steps import narrate_plan, note_ready, split_done
 from application.questions.answer_grounding import GroundedAnswer, references, rendered, resolve
@@ -101,6 +101,18 @@ def model_schemas(listed: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     their hidden arguments taken out, and the host's own clarify."""
     found = {s["name"]: model_schema(s) for s in listed if s["name"] in ALLOWED}
     found["clarify"] = clarification_schema()
+    found["begin_answer"] = {
+        "toolSpec": {
+            "name": "begin_answer",
+            "description": (
+                "Finish evidence gathering and start the final source-based answer. "
+                "Call this alone with empty input after reading enough evidence. "
+                "Do not write the answer or a draft before this call. The next dedicated "
+                "response writes the complete cited answer. Do not skip requested calculations."
+            ),
+            "inputSchema": {"json": BeginAnswerInput.model_json_schema()},
+        }
+    }
     found["compose_answer"] = {
         "toolSpec": {
             "name": "compose_answer",
@@ -154,6 +166,12 @@ class ModelTools:
             if call.name == "get_question" and args.get("question_id") not in turn.question_ids:
                 return {"tool_error": True, "message": "이 턴의 데이터 질문만 조회할 수 있습니다."}
         await self.check(turn)
+        if call.name == "begin_answer":
+            if sum("toolUse" in block for block in turn.messages[-1]["content"]) != 1:
+                return {"tool_error": True, "message": "begin_answer must be the only final call"}
+            if not turn.source_revisions:
+                return {"tool_error": True, "message": "Read the requested source evidence first"}
+            return {"status": "begin_answer", "message": "Write the final cited answer now."}
         if call.name == "compose_answer":
             if sum("toolUse" in block for block in turn.messages[-1]["content"]) != 1:
                 return {"tool_error": True, "message": "compose_answer must be the only final call"}

@@ -1,4 +1,9 @@
 export default {
+  basis: {
+    source: '자료 기준 · 미승인',
+    project: '프로젝트 기준',
+    calculation: '계산 결과',
+  },
   thinkingLabel: '생각 중',
   title: '확인한 과정',
   seconds: '{{count}}초',

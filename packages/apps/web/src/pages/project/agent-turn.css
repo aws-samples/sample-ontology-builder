@@ -103,3 +103,54 @@
 .agent-answer-tail:not(:has(.agent-prose, .answer-wording-status)) {
   display: none;
 }
+
+/* Sections arrive complete from the model. Opacity adds no height animation, and
+   previous sections never replay when a later one is appended. */
+.agent-answer-section {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-answer-section + .agent-answer-section {
+  margin-top: 1em;
+}
+
+.agent-answer-section > :last-child {
+  margin-bottom: 0;
+}
+
+.agent-answer-section-arrived {
+  animation: agent-answer-section-in 260ms ease-out both;
+}
+
+.agent-answer-basis {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 24px;
+  margin-block: 8px 10px;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.agent-answer-basis svg {
+  flex-shrink: 0;
+  color: var(--brand);
+}
+
+@keyframes agent-answer-section-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-answer-section-arrived {
+    animation: none;
+  }
+}

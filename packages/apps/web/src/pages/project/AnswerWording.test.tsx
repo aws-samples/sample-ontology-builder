@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
 import i18n from '../../i18n';
 import type { Question } from '../../lib/questions';
+import type { AgentTurn } from '../../lib/agentChat';
 import { AnswerWordingProject, answerTexts, applyWording } from './AnswerWording';
 import { AnswerCard } from './AnswerCard';
 
@@ -111,4 +112,78 @@ test('translation failure is explicit and retry never resubmits the original que
   await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
   expect(await screen.findByText(translated['evidence.0.text'])).toBeVisible();
   expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+test('a wording pass for the requested language also hides original published sections', async () => {
+  const original = 'Check the download network in the campaign.';
+  const translated = '캠페인의 다운로드 네트워크를 확인하세요.';
+  const sourceQuestion: Question = {
+    ...question,
+    status: 'chat',
+    response_language: 'ko',
+    answer: {
+      ...question.answer!,
+      status: 'chat',
+      message: original,
+      reason_shown: '',
+      evidence: [],
+    },
+  };
+  const turn: AgentTurn = {
+    id: sourceQuestion.id,
+    conversation_id: sourceQuestion.conversation_id,
+    status: 'completed',
+    cancel_requested: false,
+    created_at: '',
+    finished_at: '',
+    model_id: 'model',
+    calls: [],
+    question_ids: [],
+    model_calls: 2,
+    input_tokens: 0,
+    output_tokens: 0,
+    model_usd: 0,
+    withheld: '',
+    published_sections: [
+      {
+        id: 'answer:0',
+        index: 0,
+        text: original,
+        kinds: ['source'],
+        references: [{ id: 'guide', kind: 'source', document_id: 'guide' }],
+      },
+    ],
+  };
+  let finish: (r: Response) => void = () => {};
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+    ),
+  );
+  const { container } = render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AnswerWordingProject.Provider value="p">
+        <AnswerCard question={sourceQuestion} agent={{ turn }} markdown />
+      </AnswerWordingProject.Provider>
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole('status')).toBeInTheDocument();
+  expect(container).not.toHaveTextContent(original);
+  expect(container.querySelector('[data-answer-section]')).toBeNull();
+  await act(async () =>
+    finish(
+      Response.json({
+        language: 'ko',
+        original: answerTexts(sourceQuestion),
+        translated: { message: translated },
+      }),
+    ),
+  );
+  await waitFor(() => expect(container).toHaveTextContent(translated));
+  expect(container).not.toHaveTextContent(original);
+  expect(container.querySelector('[data-answer-section]')).toBeNull();
 });

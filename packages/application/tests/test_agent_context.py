@@ -545,7 +545,9 @@ def test_a_response_cut_at_the_output_cap_is_composed_once_with_a_larger_cap():
     assert turn.status == "completed", turn.error
     assert turn.text == "자료로 정리한 답." and turn.final_compose == "sent"
     assert model.forced == [None, None, "compose_answer"]
-    assert model.caps == [READER.output_tokens, READER.output_tokens, FORCED_COMPOSE_TOKENS]
+    # Source responses already receive the composition budget; even a provider cut
+    # still gets only one final retry.
+    assert model.caps == [READER.output_tokens, FORCED_COMPOSE_TOKENS, FORCED_COMPOSE_TOKENS]
     # The cut response never entered the transcript.
     assert not any("긴 답" in str(b.get("text", "")) for m in turn.messages for b in m["content"])
 

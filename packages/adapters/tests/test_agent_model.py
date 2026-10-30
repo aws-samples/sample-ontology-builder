@@ -1,8 +1,9 @@
 import asyncio
+from copy import deepcopy
 
 import pytest
 
-from adapters.models.agent_chat import ClaudeAgentModel
+from adapters.models.agent_chat import ClaudeAgentModel, tool_effort
 
 
 def test_only_allowed_claude_models_can_receive_data_and_converse_uses_no_temperature():
@@ -106,6 +107,7 @@ def test_a_forced_compose_reaches_a_55_model_as_it_takes_one_and_reads_as_the_ca
     (sent,) = provider.requests
     choice = (sent.get("toolConfig") or {}).get("toolChoice", {})
     assert "tool" not in choice and "any" not in choice
+    assert "additionalModelRequestFields" not in sent
     (call,) = [b["toolUse"] for b in reply.content if "toolUse" in b]
     assert call["name"] == "compose_answer" and call["input"] == answer
 
@@ -160,3 +162,65 @@ def test_the_turns_prefix_is_cached_with_its_words_and_transcript_unchanged():
     }
     assert words(cached(plain)) == words(plain)
     assert cached({**plain, "messages": []})["messages"] == []
+
+
+@pytest.mark.parametrize("effort", [None, "low", "medium", "high", "xhigh", "max"])
+def test_tool_effort_preserves_explicit_settings(effort):
+    request = {
+        "modelId": "global.anthropic.claude-sonnet-5-5",
+        "toolConfig": {
+            "tools": [{"toolSpec": {"name": "search_documents"}}],
+            "toolChoice": {"auto": {}},
+        },
+        "additionalModelRequestFields": {
+            "output_config": {"effort": effort, "other_output": {"value": 1}},
+            "thinking": {"type": "adaptive"},
+            "other_setting": ["retained"],
+        },
+    }
+    before = deepcopy(request)
+    assert tool_effort(request) is request
+    assert request == before
+
+
+def test_tool_effort_adds_only_missing_effort_without_mutating_the_request():
+    request = {
+        "modelId": "anthropic.claude-sonnet-5-5",
+        "toolConfig": {
+            "tools": [{"toolSpec": {"name": "search_documents"}}],
+            "toolChoice": {"auto": {}},
+        },
+        "additionalModelRequestFields": {
+            "output_config": {"other_output": {"value": 1}},
+            "thinking": {"type": "adaptive"},
+            "other_setting": ["retained"],
+        },
+    }
+    before = deepcopy(request)
+    changed = tool_effort(request)
+    assert request == before
+    assert changed == {
+        **before,
+        "additionalModelRequestFields": {
+            **before["additionalModelRequestFields"],
+            "output_config": {"other_output": {"value": 1}, "effort": "medium"},
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {},
+        {"tools": [], "toolChoice": {"auto": {}}},
+        {"tools": [{"cachePoint": {"type": "default"}}], "toolChoice": {"auto": {}}},
+        {"tools": [{"toolSpec": {"name": "compose_answer"}}], "toolChoice": {"any": {}}},
+        {
+            "tools": [{"toolSpec": {"name": "compose_answer"}}],
+            "toolChoice": {"tool": {"name": "compose_answer"}},
+        },
+    ],
+)
+def test_tool_effort_leaves_requests_without_automatic_tools_unchanged(config):
+    request = {"modelId": "global.anthropic.claude-sonnet-5-5", "toolConfig": config}
+    assert tool_effort(request) is request

@@ -230,7 +230,9 @@ def test_a_turn_pinned_on_an_analysis_goes_on_after_its_words_are_prepared():
     state = SimpleNamespace(
         documents=documents,
         document_files=files,
-        source_knowledge=SimpleNamespace(blocked=lambda _: None),
+        source_knowledge=SimpleNamespace(
+            blocking=lambda _: SimpleNamespace(blocked=lambda _: False)
+        ),
     )
     validate_sources(state, turn)
     pipeline.prepare_texts(PROJECT, doc.id)
@@ -297,7 +299,9 @@ def test_a_pin_a_release_before_made_by_the_whole_analysis_reads_the_same_analys
     state = SimpleNamespace(
         documents=documents,
         document_files=files,
-        source_knowledge=SimpleNamespace(blocked=lambda _: None),
+        source_knowledge=SimpleNamespace(
+            blocking=lambda _: SimpleNamespace(blocked=lambda _: False)
+        ),
     )
     validate_sources(state, turn)
     changed = translated.model_copy(

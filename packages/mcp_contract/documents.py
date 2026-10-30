@@ -1,5 +1,6 @@
 """Document discovery, bounded source search and revision-bound evidence."""
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -15,6 +16,7 @@ SCAN_SEGMENTS = 40
 SCAN_BATCHES = 12
 SEARCH_SECONDS = 12.0
 SEGMENT_BATCH = 5
+DOCUMENT_READ_CONCURRENCY = 6
 
 
 def doc_path(project_id: str, document_id: str) -> str:
@@ -254,11 +256,25 @@ async def semantic_search(
             **({"collection_id": collection_id} if collection_id else {}),
         },
     )
+    document_ids = list(dict.fromkeys(hit["document_id"] for hit in result.get("matches", [])))
+    reads = asyncio.Semaphore(DOCUMENT_READ_CONCURRENCY)
+
+    async def read_document(document_id: str) -> dict[str, Any]:
+        async with reads:
+            return await readable(api, doc_path(project_id, document_id))
+
+    # Each read still checks current access. Join every started read before propagating
+    # a refusal, keeping the API's original error instead of an ExceptionGroup.
+    metadata = await asyncio.gather(
+        *(read_document(document_id) for document_id in document_ids), return_exceptions=True
+    )
     documents = {}
+    for document_id, document in zip(document_ids, metadata, strict=True):
+        if isinstance(document, BaseException):
+            raise document
+        documents[document_id] = document
     for hit in result.get("matches", []):
         id = hit["document_id"]
-        if id not in documents:
-            documents[id] = await readable(api, doc_path(project_id, id))
         doc = documents[id]
         version = hit["analysis_version"]
         if doc.get("analysis_version") != version or doc.get("status") != "analyzed":

@@ -9591,6 +9591,24 @@ export interface components {
             /** Review Token */
             review_token?: string | null;
         };
+        /**
+         * PublishedSection
+         * @description Complete source paragraph whose references and live access were checked.
+         */
+        PublishedSection: {
+            /** Id */
+            id: string;
+            /** Index */
+            index: number;
+            /** Text */
+            text: string;
+            /** Kinds */
+            kinds: ("source" | "project" | "calculation")[];
+            /** References */
+            references: {
+                [key: string]: unknown;
+            }[];
+        };
         /** QuerySpec */
         QuerySpec: {
             /**
@@ -12340,6 +12358,11 @@ export interface components {
              * @default []
              */
             document_evidence: components["schemas"]["DocumentPassage"][];
+            /**
+             * Published Sections
+             * @default []
+             */
+            published_sections: components["schemas"]["PublishedSection"][];
         };
         /** TurnsResponse */
         TurnsResponse: {

@@ -62,8 +62,20 @@ class ObservedStreamingClient(ObservedClient):
             def __iter__(self) -> Any:
                 try:
                     for event in source:
-                        if "contentBlockDelta" in event and "first_token_ms" not in record:
-                            record["first_token_ms"] = round((time.monotonic() - started) * 1000, 3)
+                        if "contentBlockDelta" in event:
+                            if "first_token_ms" not in record:
+                                record["first_token_ms"] = round(
+                                    (time.monotonic() - started) * 1000, 3
+                                )
+                            # Measure the text channel separately from reasoning/tool deltas.
+                            # Validation and UI delivery happen later; never record content.
+                            text = event["contentBlockDelta"].get("delta", {}).get("text")
+                            if isinstance(text, str) and text and "first_text_ms" not in record:
+                                record["first_text_ms"] = round(
+                                    (time.monotonic() - started) * 1000, 3
+                                )
+                        if "messageStop" in event:
+                            record["stop"] = event["messageStop"].get("stopReason")
                         if "metadata" in event:
                             record["usage"] = event["metadata"].get("usage")
                         if any(k.endswith("Exception") for k in event):

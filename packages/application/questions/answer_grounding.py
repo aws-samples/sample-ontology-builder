@@ -9,7 +9,11 @@ from application.questions.question_store import Question
 
 class AnswerPiece(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    text: str = Field(min_length=1, max_length=6000)
+    text: str = Field(
+        min_length=1,
+        max_length=6000,
+        description="The paragraph itself; the host adds basis and approval labels.",
+    )
     references: list[str] = Field(min_length=1, max_length=20)
 
 
