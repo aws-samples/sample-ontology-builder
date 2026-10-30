@@ -89,9 +89,15 @@ def list_analyses(
     # A run names, counts and describes every table of the source: raw source information.
     require_whole_data(projects, project_id, principal.sub)
     source_or_404(sources, project_id, source_id)
-    ordered = sorted(
-        runs.list(project_id, source_id), key=lambda r: (r.started_at, r.id), reverse=True
+    # A latest-only poll loads one complete run plus its pagination lookahead.
+    # Ordinary history reads retain all-run deadline settlement; latest-only reads
+    # settle the selected runs through the same repository wrapper as GET by ID.
+    found = (
+        runs.list(project_id, source_id, limit=2)
+        if limit == 1 and before is None
+        else runs.list(project_id, source_id)
     )
+    ordered = sorted(found, key=lambda r: (r.started_at, r.id), reverse=True)
     if before is not None:
         at = next((i for i, r in enumerate(ordered) if r.id == before), None)
         if at is None:

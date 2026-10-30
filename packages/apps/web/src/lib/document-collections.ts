@@ -123,7 +123,8 @@ const imported = (p: string, id: string) => `${root(p)}/imports/${encodeURICompo
 const post = <T>(path: string, body: unknown) =>
   request<T>(path, { method: 'POST', body: JSON.stringify(body) });
 export const collectionApi = {
-  list: (p: string) => request<{ collections: DocumentCollection[] }>(root(p)),
+  list: (p: string, signal?: AbortSignal) =>
+    request<{ collections: DocumentCollection[] }>(root(p), { signal }),
   create: (p: string, name: string, files: PickedFile[], collection_id = '') =>
     post<{
       collection: DocumentCollection;

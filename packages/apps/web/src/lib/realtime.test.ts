@@ -297,3 +297,101 @@ test('an observed loop waits for its change, a change before the wait is kept, a
   aborted.abort();
   await expect(pending).rejects.toThrow('Aborted');
 });
+
+test('adding or removing panels only snapshots new watchers, while an explicit refresh rereads all', async () => {
+  const { connection, sockets } = client();
+  const knowledge = vi.fn();
+  connection.watch('p', { kind: 'knowledge' }, knowledge, vi.fn());
+  await vi.advanceTimersByTimeAsync(0);
+  sockets[0].open();
+  await vi.advanceTimersByTimeAsync(0);
+  sockets[0].ack();
+  expect(knowledge).toHaveBeenCalledTimes(1);
+
+  const firstAnalysis = vi.fn();
+  const stop = connection.watch(
+    'p',
+    { kind: 'analysis', related_id: 's1' },
+    firstAnalysis,
+    vi.fn(),
+  );
+  await vi.advanceTimersByTimeAsync(0);
+  sockets[0].ack();
+  expect(firstAnalysis).toHaveBeenCalledTimes(1);
+  expect(knowledge).toHaveBeenCalledTimes(1);
+
+  const anotherAnalysis = vi.fn();
+  connection.watch('p', { kind: 'analysis', related_id: 's2' }, anotherAnalysis, vi.fn());
+  await vi.advanceTimersByTimeAsync(0);
+  sockets[0].ack();
+  expect(anotherAnalysis).toHaveBeenCalledTimes(1);
+  expect(firstAnalysis).toHaveBeenCalledTimes(1);
+  expect(knowledge).toHaveBeenCalledTimes(1);
+
+  stop();
+  await vi.advanceTimersByTimeAsync(0);
+  sockets[0].ack();
+  expect(knowledge).toHaveBeenCalledTimes(1);
+  expect(anotherAnalysis).toHaveBeenCalledTimes(1);
+  sockets[0].receive({
+    type: 'changed',
+    id: 'after-reselection',
+    project_id: 'p',
+    kind: 'knowledge',
+  });
+  expect(knowledge).toHaveBeenCalledTimes(2);
+
+  connection.refresh();
+  await vi.advanceTimersByTimeAsync(0);
+  sockets[0].ack();
+  expect(knowledge).toHaveBeenCalledTimes(3);
+  expect(anotherAnalysis).toHaveBeenCalledTimes(2);
+  connection.close();
+});
+
+test('a watcher added after a selection was sent waits for its own acknowledgement', async () => {
+  const { connection, sockets, access } = client();
+  const knowledge = vi.fn();
+  connection.watch('p', { kind: 'knowledge' }, knowledge, vi.fn());
+  await vi.advanceTimersByTimeAsync(0);
+  sockets[0].open();
+  await vi.advanceTimersByTimeAsync(0);
+  const other = vi.fn();
+  const state = vi.fn();
+  connection.watch('other', { kind: 'document' }, other, state);
+  sockets[0].ack();
+  expect(knowledge).toHaveBeenCalledTimes(1);
+  expect(other).not.toHaveBeenCalled();
+  expect(state).toHaveBeenLastCalledWith('connecting');
+  expect(access).not.toHaveBeenCalledWith('other');
+  await vi.advanceTimersByTimeAsync(0);
+  sockets[0].ack([], { p: 'scope', other: 'other-scope' });
+  expect(other).toHaveBeenCalledTimes(1);
+  expect(state).toHaveBeenLastCalledWith('live');
+  expect(knowledge).toHaveBeenCalledTimes(1);
+  connection.close();
+});
+
+test('authority changes still reset the project and a restored topic takes a fresh snapshot', async () => {
+  const { connection, sockets, access } = client();
+  const changed = vi.fn();
+  const state = vi.fn();
+  connection.watch('p', { kind: 'document' }, changed, state);
+  await vi.advanceTimersByTimeAsync(0);
+  sockets[0].open();
+  await vi.advanceTimersByTimeAsync(0);
+  sockets[0].ack([{ project_id: 'p', topics: [{ kind: 'document', resource_id: '' }] }]);
+  expect(changed).not.toHaveBeenCalled();
+  connection.watch('p', { kind: 'question' }, vi.fn(), vi.fn());
+  await vi.advanceTimersByTimeAsync(0);
+  sockets[0].ack();
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(state).toHaveBeenLastCalledWith('live');
+  access.mockReturnValue(true);
+  connection.refresh();
+  await vi.advanceTimersByTimeAsync(0);
+  sockets[0].ack([], { p: 'new-authority' });
+  expect(access).toHaveBeenLastCalledWith('p');
+  expect(changed).toHaveBeenCalledTimes(1);
+  connection.close();
+});

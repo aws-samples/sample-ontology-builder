@@ -37,6 +37,7 @@ test("a project's reads sit under it, apart from the list of projects", async ()
     keys.sources('p1'),
     keys.catalog('p1', 's1', 'at'),
     keys.analyses('p1', 's1'),
+    keys.latestAnalysis('p1', 's1'),
     keys.document('p1', 'd1'),
     keys.documentPart('p1', 'd1', 'page', 2),
     keys.conversation('p1', 'c1'),
@@ -48,4 +49,20 @@ test("a project's reads sit under it, apart from the list of projects", async ()
   await client.invalidateQueries({ queryKey: keys.project('p1') });
   expect(under.every((key) => client.getQueryState(key)?.isInvalidated)).toBe(true);
   expect(client.getQueryState(keys.projects)?.isInvalidated).toBe(false);
+});
+
+test('analysis invalidation reaches latest and history without sharing their cached records', async () => {
+  const client = new QueryClient();
+  const history = keys.analyses('p1', 's1');
+  const latest = keys.latestAnalysis('p1', 's1');
+  const other = keys.latestAnalysis('p1', 's2');
+  client.setQueryData(history, { analyses: [{ id: 'new' }, { id: 'old' }] });
+  client.setQueryData(latest, { analyses: [{ id: 'new' }] });
+  client.setQueryData(other, { analyses: [] });
+  expect(client.getQueryData(history)).toEqual({ analyses: [{ id: 'new' }, { id: 'old' }] });
+  expect(client.getQueryData(latest)).toEqual({ analyses: [{ id: 'new' }] });
+  await client.invalidateQueries({ queryKey: history });
+  expect(client.getQueryState(history)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(latest)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(other)?.isInvalidated).toBe(false);
 });

@@ -143,7 +143,11 @@ def record_key(run: AnalysisRun, body: str) -> str:
 class AnalysisRepository(Protocol):
     def put(self, run: AnalysisRun) -> None: ...
     def get(self, project_id: str, run_id: str) -> AnalysisRun | None: ...
-    def list(self, project_id: str, source_id: str) -> builtins.list[AnalysisRun]: ...
+    def list(
+        self, project_id: str, source_id: str, *, limit: int | None = None
+    ) -> builtins.list[AnalysisRun]:
+        """All source runs, or at most `limit` newest by (started_at, id), kept whole."""
+
     def add_scanned(self, project_id: str, run_id: str, scanned: int, stage: str = "") -> int:
         """Atomically add to the run's scanned bytes (and its stage's, one of
         SCAN_STAGES); returns the new total."""
@@ -317,10 +321,19 @@ class InMemoryAnalysisRepository:
     def get(self, project_id: str, run_id: str) -> AnalysisRun | None:
         return self._runs.get((project_id, run_id))
 
-    def list(self, project_id: str, source_id: str) -> builtins.list[AnalysisRun]:
-        return [
+    def list(
+        self, project_id: str, source_id: str, *, limit: int | None = None
+    ) -> builtins.list[AnalysisRun]:
+        if limit is not None and limit < 1:
+            raise ValueError("Analysis list limit must be positive")
+        found = [
             r for (p, _), r in self._runs.items() if p == project_id and r.source_id == source_id
         ]
+        return (
+            found
+            if limit is None
+            else sorted(found, key=lambda run: (run.started_at, run.id), reverse=True)[:limit]
+        )
 
     def add_scanned(self, project_id: str, run_id: str, scanned: int, stage: str = "") -> int:
         run = self._runs[(project_id, run_id)]

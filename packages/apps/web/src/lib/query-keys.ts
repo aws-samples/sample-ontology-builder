@@ -26,6 +26,9 @@ export const keys = {
     [...source(projectId, sourceId), 'catalog', at] as const,
   analyses: (projectId: string, sourceId: string) =>
     [...source(projectId, sourceId), 'analyses'] as const,
+  /** One latest run; never populate the full analysis history with this response. */
+  latestAnalysis: (projectId: string, sourceId: string) =>
+    [...source(projectId, sourceId), 'analyses', 'latest'] as const,
   analysisProgress: (projectId: string, sourceId: string, runId: string) =>
     [...source(projectId, sourceId), 'analysis-progress', runId] as const,
   sourceContextOptions: (projectId: string) => [...project(projectId), 'context-options'] as const,

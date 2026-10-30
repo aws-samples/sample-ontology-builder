@@ -724,28 +724,35 @@ export const knowledgeApi = {
       body: JSON.stringify({ reason }),
     }),
   /** What the knowledge gained in the last `days`. */
-  recent: (projectId: string, days = 7) =>
+  recent: (projectId: string, days = 7, signal?: AbortSignal) =>
     request<{ since: number | null; reached: Reached[] }>(
       `${project(projectId)}/knowledge/recent?days=${days}`,
+      { signal },
     ),
   /** The active knowledge, a page at a time: a large project's is more than one response. */
-  active: (projectId: string) =>
+  active: (projectId: string, signal?: AbortSignal) =>
     requestPaged<{ version: KnowledgeVersion; snapshot: KnowledgeSnapshot }>(
       `${project(projectId)}/knowledge/pages`,
       true,
+      signal,
     ),
-  versions: (projectId: string) =>
-    request<{ versions: KnowledgeVersion[] }>(`${project(projectId)}/knowledge/versions`),
+  versions: (projectId: string, signal?: AbortSignal) =>
+    request<{ versions: KnowledgeVersion[] }>(`${project(projectId)}/knowledge/versions`, {
+      signal,
+    }),
   /** An earlier version as it was published, a page at a time as the active one. */
-  version: (projectId: string, version: number) =>
+  version: (projectId: string, version: number, signal?: AbortSignal) =>
     requestPaged<{ version: KnowledgeVersion; snapshot: KnowledgeSnapshot }>(
       `${project(projectId)}/knowledge/pages?version=${version}`,
       true,
+      signal,
     ),
   /** The change sets waiting for review, all of them: the history is paged (`next`) and
    * read by no screen yet. */
-  changes: (projectId: string) =>
-    request<{ changes: ChangeSet[] }>(`${project(projectId)}/knowledge/changes?status=pending`),
+  changes: (projectId: string, signal?: AbortSignal) =>
+    request<{ changes: ChangeSet[] }>(`${project(projectId)}/knowledge/changes?status=pending`, {
+      signal,
+    }),
   propose: (
     projectId: string,
     body: {

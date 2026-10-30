@@ -55,8 +55,8 @@ export function useDocuments(projectId: string, enabled = true) {
   return useQuery({
     queryKey: keys.documents(projectId),
     enabled,
-    queryFn: async () => {
-      const { documents } = await documentsApi.list(projectId);
+    queryFn: async ({ signal }) => {
+      const { documents } = await documentsApi.list(projectId, signal);
       return { documents: documents.map(asRead) };
     },
     select: (data) => data.documents,

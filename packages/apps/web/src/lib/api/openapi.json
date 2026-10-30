@@ -9081,6 +9081,16 @@
        "default": "inspect",
        "title": "Purpose"
       }
+     },
+     {
+      "name": "include_connections",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": true,
+       "title": "Include Connections"
+      }
      }
     ],
     "responses": {

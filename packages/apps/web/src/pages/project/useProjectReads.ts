@@ -7,7 +7,7 @@ import { projectsApi } from '../../lib/projects';
 import { keys } from '../../lib/query-keys';
 import { sourcesApi } from '../../lib/sources';
 import { useDocuments } from '../documents/DocumentsView';
-import { useKnowledgeRead } from '../source/KnowledgeView';
+import { useKnowledgeRead } from '../../lib/useKnowledge';
 
 /**
  * What the project page reads: the project, its sources, knowledge, documents, changes,
@@ -17,11 +17,11 @@ import { useKnowledgeRead } from '../source/KnowledgeView';
 export function useProjectReads(projectId: string) {
   const project = useQuery({
     queryKey: keys.projectDetail(projectId),
-    queryFn: () => projectsApi.get(projectId),
+    queryFn: ({ signal }) => projectsApi.get(projectId, signal),
   });
   const sources = useQuery({
     queryKey: keys.sources(projectId),
-    queryFn: () => sourcesApi.list(projectId),
+    queryFn: ({ signal }) => sourcesApi.list(projectId, signal),
     enabled: project.isSuccess,
   });
   const { query: knowledge, realtime: knowledgeRealtime } = useKnowledgeRead(projectId);
@@ -32,22 +32,22 @@ export function useProjectReads(projectId: string) {
   // Questions the QuerySpec passed on: editors see what it should learn next.
   const passedOn = useQuery({
     queryKey: keys.fallthroughs(projectId),
-    queryFn: () => fallthroughsApi.report(projectId),
+    queryFn: ({ signal }) => fallthroughsApi.report(projectId, false, signal),
     enabled: canImprove,
   });
   const changes = useQuery({
     queryKey: keys.knowledge.changes(projectId),
-    queryFn: () => knowledgeApi.changes(projectId),
+    queryFn: ({ signal }) => knowledgeApi.changes(projectId, signal),
     enabled: project.isSuccess,
   });
   const recent = useQuery({
     queryKey: keys.knowledge.recent(projectId),
-    queryFn: () => knowledgeApi.recent(projectId),
+    queryFn: ({ signal }) => knowledgeApi.recent(projectId, 7, signal),
     enabled: project.isSuccess,
   });
   const versions = useQuery({
     queryKey: keys.knowledge.versions(projectId),
-    queryFn: () => knowledgeApi.versions(projectId),
+    queryFn: ({ signal }) => knowledgeApi.versions(projectId, signal),
     enabled: project.isSuccess,
   });
 

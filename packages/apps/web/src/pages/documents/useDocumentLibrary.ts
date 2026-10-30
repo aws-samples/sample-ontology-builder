@@ -15,7 +15,7 @@ export function useCollections(projectId: string, enabled = true) {
   );
   return useQuery({
     queryKey: collectionKeys.all(projectId),
-    queryFn: () => collectionApi.list(projectId),
+    queryFn: ({ signal }) => collectionApi.list(projectId, signal),
     enabled,
     refetchInterval: (query) => {
       const running =
@@ -30,7 +30,7 @@ export function useCollections(projectId: string, enabled = true) {
 export function useWebSources(projectId: string, enabled = true) {
   return useQuery({
     queryKey: webKeys.all(projectId),
-    queryFn: () => webApi.list(projectId),
+    queryFn: ({ signal }) => webApi.list(projectId, signal),
     enabled,
     refetchInterval: (query) => (query.state.data?.sources?.some(webWorking) ? 3000 : false),
   });

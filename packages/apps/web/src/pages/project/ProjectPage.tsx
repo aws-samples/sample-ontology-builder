@@ -56,9 +56,10 @@ export function ProjectPage() {
   const [proposalTarget, setProposalTarget] = useState<string>();
   const registrySettings = useQuery({
     queryKey: ['knowledge-review-settings', projectId],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       request<{ enabled: boolean; mode: string; manual_review?: boolean }>(
         `/projects/${projectId}/knowledge/review/settings`,
+        { signal },
       ),
     retry: false,
   });
@@ -102,7 +103,7 @@ export function ProjectPage() {
   );
   const decisions = useQuery({
     queryKey: ['knowledge-decisions', projectId],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       request<{
         items: {
           id: string;
@@ -114,7 +115,7 @@ export function ProjectPage() {
         }[];
         total: number;
         budget_exceeded: boolean;
-      }>(`/projects/${projectId}/knowledge/decisions`),
+      }>(`/projects/${projectId}/knowledge/decisions`, { signal }),
     enabled: project.isSuccess,
     retry: false,
     refetchInterval: 15000,

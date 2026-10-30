@@ -23,8 +23,9 @@ export type ProjectInput = {
 };
 
 export const projectsApi = {
-  list: () => request<{ projects: Project[] }>('/projects'),
-  get: (id: string) => request<Project>(`/projects/${encodeURIComponent(id)}`),
+  list: (signal?: AbortSignal) => request<{ projects: Project[] }>('/projects', { signal }),
+  get: (id: string, signal?: AbortSignal) =>
+    request<Project>(`/projects/${encodeURIComponent(id)}`, { signal }),
   create: (input: ProjectInput) =>
     request<Project>('/projects', { method: 'POST', body: JSON.stringify(input) }),
   rename: (id: string, input: ProjectInput) =>

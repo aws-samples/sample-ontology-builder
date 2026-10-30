@@ -181,7 +181,8 @@ export type TableSample = {
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/sources`;
 
 export const sourcesApi = {
-  list: (projectId: string) => request<{ sources: SourceView[] }>(base(projectId)),
+  list: (projectId: string, signal?: AbortSignal) =>
+    request<{ sources: SourceView[] }>(base(projectId), { signal }),
   get: (projectId: string, sourceId: string) =>
     request<SourceView>(`${base(projectId)}/${encodeURIComponent(sourceId)}`),
   /** Owners only. */

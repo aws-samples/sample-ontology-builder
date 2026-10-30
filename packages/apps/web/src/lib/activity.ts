@@ -15,16 +15,20 @@ export const refetchWhile = (running: boolean) => (running ? 3000 : 20000);
  */
 export function useProjectActivity(projectId: string, sourceIds: string[]) {
   const queryClient = useQueryClient();
-  // A run's record names its source: each source's history is read again on its own runs.
+  // A run's record names its source: reread its latest run on that source's changes.
   const live = useRealtimeQueries(
     projectId,
     'analysis',
-    sourceIds.map((sourceId) => ({ relatedId: sourceId, key: keys.analyses(projectId, sourceId) })),
+    sourceIds.map((sourceId) => ({
+      relatedId: sourceId,
+      key: keys.latestAnalysis(projectId, sourceId),
+    })),
   );
   const runs = useQueries({
     queries: sourceIds.map((sourceId) => ({
-      queryKey: keys.analyses(projectId, sourceId),
-      queryFn: () => analysesApi.list(projectId, sourceId),
+      queryKey: keys.latestAnalysis(projectId, sourceId),
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        analysesApi.latest(projectId, sourceId, signal),
       refetchInterval: (query: { state: { data?: { analyses: AnalysisRun[] } } }) => {
         const running = query.state.data?.analyses[0]?.status === 'running';
         return liveInterval(live, running, refetchWhile(running));

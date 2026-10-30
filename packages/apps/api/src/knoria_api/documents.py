@@ -326,25 +326,11 @@ def list_documents(
     documents: Documents,
     standalone: bool = False,
     purpose: Literal["inspect", "answer"] = "inspect",
+    include_connections: bool = True,
 ) -> DocumentList:
     require(projects, project_id, principal.sub, Role.VIEWER)
     scope = projects.scope_of(project_id, principal.sub)
     whole = scope == EVERYTHING
-    context: ContextService | None = (
-        getattr(request.app.state, "source_context", None) if whole else None
-    )
-    # One pass per project, without exposing draft bodies, authors or review decisions.
-    names = {s.id: s.name for s in context.sources.list(project_id)} if context else {}
-    uses: dict[str, dict[str, DocumentConnection]] = {}
-    for draft in context.records.list(project_id) if context else []:
-        if not draft.confirmed_revision and draft.phase in {"failed", "stale", "cancelled"}:
-            continue
-        for material in draft.materials:
-            linked = uses.setdefault(material.document_id, {})
-            if draft.source_id in names:
-                linked[draft.source_id] = DocumentConnection(
-                    source_id=draft.source_id, source_name=names[draft.source_id]
-                )
     shown = (
         documents.list(project_id, standalone=True)
         if standalone and purpose == "inspect"
@@ -362,6 +348,26 @@ def list_documents(
         # The block records listed once, not read twice a document (eval S review: 5-14 s).
         blocked = request.app.state.source_knowledge.blocking(project_id)
         shown = [answer_metadata(document, blocked) for document in shown]
+    # Clients using only source evidence can skip connection display metadata. An
+    # empty authorized list also needs no context scan. Access and publication checks
+    # above are always performed, and existing callers keep the complete badges.
+    uses: dict[str, dict[str, DocumentConnection]] = {}
+    context: ContextService | None = (
+        getattr(request.app.state, "source_context", None)
+        if shown and whole and include_connections
+        else None
+    )
+    if context is not None:
+        names = {source.id: source.name for source in context.sources.list(project_id)}
+        shown_ids = {document.id for document in shown}
+        for draft in context.records.list(project_id):
+            if not draft.confirmed_revision and draft.phase in {"failed", "stale", "cancelled"}:
+                continue
+            for material in draft.materials:
+                if material.document_id in shown_ids and draft.source_id in names:
+                    uses.setdefault(material.document_id, {})[draft.source_id] = DocumentConnection(
+                        source_id=draft.source_id, source_name=names[draft.source_id]
+                    )
     places = queue_positions(request, shown)
     return DocumentList(
         documents=[

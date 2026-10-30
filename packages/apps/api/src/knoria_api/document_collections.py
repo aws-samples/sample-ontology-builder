@@ -1,18 +1,21 @@
 """Whole-project collection reads, folder uploads with their preparation, reviewed analysis."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from application.documents.collection_store import CollectionChanged
+from application.documents.collection_store import Collection, CollectionChanged
 from application.documents.collections import UPLOAD_LINKS, prefix
 from application.projects.access import Role, require_whole_data
 from core.documents.bundle import MAX_FILES
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.documents import queue_positions
 from knoria_api.projects import Repository as ProjectRepo
+
+COLLECTION_READ_CONCURRENCY = 6
 
 router = APIRouter(
     prefix="/projects/{project_id}/document-collections", tags=["document-collections"]
@@ -86,21 +89,27 @@ def list_collections(
 ) -> dict[str, Any]:
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
     svc = service(request)
-    return {
-        "collections": [
-            {
-                **head.model_dump(
-                    exclude={"document_ids", "pending_document_ids", "retained_document_ids"}
-                ),
-                "documents": len(head.document_ids),
-                "import": svc.imported(
-                    project_id, head.pending_import or head.active_import
-                ).model_dump(exclude={"finished_ids"}),
-            }
-            for head in svc.records.list(project_id)
-            if head.pending_import or head.active_import
-        ]
-    }
+    heads = [
+        head for head in svc.records.list(project_id) if head.pending_import or head.active_import
+    ]
+
+    def describe(head: Collection) -> dict[str, Any]:
+        return {
+            **head.model_dump(
+                exclude={"document_ids", "pending_document_ids", "retained_document_ids"}
+            ),
+            "documents": len(head.document_ids),
+            "import": svc.imported(
+                project_id, head.pending_import or head.active_import
+            ).model_dump(exclude={"finished_ids"}),
+        }
+
+    if len(heads) <= 1:
+        return {"collections": [describe(head) for head in heads]}
+    # Independent imports share no mutable selection. Keep the collection order and
+    # the service's stale-import handling, with a bounded number of storage reads.
+    with ThreadPoolExecutor(max_workers=min(COLLECTION_READ_CONCURRENCY, len(heads))) as pool:
+        return {"collections": list(pool.map(describe, heads))}
 
 
 @router.post("", status_code=201)

@@ -22,8 +22,9 @@ export type PassedOnReport = { asked: number; passed_on: number; groups: PassedO
 
 export const fallthroughsApi = {
   /** `merge`: shape names that mean one shape gathered by the model (one model call). */
-  report: (projectId: string, merge = false) =>
+  report: (projectId: string, merge = false, signal?: AbortSignal) =>
     request<PassedOnReport>(
       `/projects/${encodeURIComponent(projectId)}/fallthroughs${merge ? '?merge=true' : ''}`,
+      { signal },
     ),
 };
