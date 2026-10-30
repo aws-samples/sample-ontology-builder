@@ -737,3 +737,82 @@ def test_a_metric_kept_over_a_scoped_reanalysis_keeps_its_time_column_verdict(
     after = load_snapshot(state.artifacts, state.knowledge.latest(project_id))
     [metric] = [m for m in after.metrics if m.id == paid.id]
     assert not [p for p in metric.problems if p.startswith(TIME_COLUMN_PROBLEM)], metric.problems
+
+
+def test_latest_analysis_loads_only_two_complete_runs_and_keeps_full_history(
+    app, client, source, as_user, monkeypatch
+):
+    from datetime import timedelta
+
+    from application.projects.access import Role
+    from core.query.firewall import DataScope
+
+    project, source_id = source["project_id"], source["id"]
+    repository = app.state.analyses._repository
+    [base] = repository.list(project, source_id)
+    same_time = base.started_at + timedelta(seconds=1)
+    for id, started in (
+        ("latest-a", same_time),
+        ("latest-z", same_time),
+        ("old-z", base.started_at - timedelta(hours=1)),
+    ):
+        repository.put(base.model_copy(update={"id": id, "started_at": started}))
+    calls = []
+    original = repository.list
+
+    def listed(project_id, selected_source, *, limit=None):
+        calls.append(limit)
+        return original(project_id, selected_source, limit=limit)
+
+    monkeypatch.setattr(repository, "list", listed)
+    root = f"/projects/{project}/sources/{source_id}/analyses"
+    first = client.get(root + "?limit=1", headers=as_user("alice"))
+    assert first.status_code == 200
+    assert calls == [2]
+    assert [item["id"] for item in first.json()["analyses"]] == ["latest-z"]
+    assert first.json()["analyses"][0]["tables"] == [item.model_dump() for item in base.tables]
+    assert first.json()["next"] == "latest-z"
+    second = client.get(root + "?limit=1&before=latest-z", headers=as_user("alice"))
+    assert second.status_code == 200
+    assert [item["id"] for item in second.json()["analyses"]] == ["latest-a"]
+    assert calls[-1] is None
+    history = client.get(root, headers=as_user("alice"))
+    assert history.status_code == 200
+    assert [item["id"] for item in history.json()["analyses"]] == [
+        "latest-z",
+        "latest-a",
+        base.id,
+        "old-z",
+    ]
+    assert history.json()["next"] is None
+    assert calls[-1] is None
+    app.state.projects.add_member(project, "limited", Role.VIEWER)
+    app.state.projects.set_scope(project, "limited", DataScope(tables=["game_dw.user_mst"]))
+    before = len(calls)
+    assert client.get(root + "?limit=1", headers=as_user("limited")).status_code == 403
+    assert client.get(root + "?limit=1", headers=as_user("outsider")).status_code == 404
+    assert len(calls) == before
+
+
+def test_latest_analysis_preserves_deadline_settlement_and_full_record(
+    app, client, source, as_user
+):
+    from datetime import UTC, datetime, timedelta
+
+    from application.analysis.deadlines import DEADLINE_PASSED, PIPELINE_DEADLINE
+
+    project, source_id = source["project_id"], source["id"]
+    repository = app.state.analyses._repository
+    [base] = repository.list(project, source_id)
+    old = datetime.now(UTC) - PIPELINE_DEADLINE - timedelta(hours=1)
+    repository.put(base.model_copy(update={"status": "running", "started_at": old}))
+    root = f"/projects/{project}/sources/{source_id}/analyses"
+    result = client.get(root + "?limit=1", headers=as_user("alice"))
+    assert result.status_code == 200
+    [shown] = result.json()["analyses"]
+    assert shown["status"] == "failed" and shown["error"] == DEADLINE_PASSED
+    stored = repository.get(project, base.id)
+    assert stored.status == "failed" and stored.error == DEADLINE_PASSED
+    assert shown["tables"] == [item.model_dump() for item in base.tables]
+    assert stored.tables == base.tables
+    assert result.json()["next"] is None

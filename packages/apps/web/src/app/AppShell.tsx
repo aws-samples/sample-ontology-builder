@@ -18,7 +18,7 @@ function HeaderProject({ projectId }: { projectId: string }) {
   const { t } = useTranslation();
   const project = useQuery({
     queryKey: keys.projectDetail(projectId),
-    queryFn: () => projectsApi.get(projectId),
+    queryFn: ({ signal }) => projectsApi.get(projectId, signal),
   });
   const realtime = useRealtimeQuery(projectId, 'access', keys.projectDetail(projectId));
   // The initial subscription clears pre-authority reads. Show the actual name only

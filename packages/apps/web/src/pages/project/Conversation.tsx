@@ -13,7 +13,7 @@ import { useModelChoice } from '../../lib/model-choice';
 import { keys } from '../../lib/query-keys';
 import { questionsApi, type ClarifyReply, type Question } from '../../lib/questions';
 import type { AnswerTrace } from '../source/knowledge-search';
-import { useKnowledge } from '../source/KnowledgeView';
+import { useKnowledge } from '../../lib/useKnowledge';
 import { AnswerDesk } from './AnswerDesk';
 import type { SlotActions } from './AnswerSlot';
 import { AgentExchange } from './AgentExchange';
@@ -86,7 +86,7 @@ export function Conversation({
       documentReady,
       knowledge.data?.snapshot.tables.length === 0,
     ],
-    queryFn: () => questionsApi.options(projectId),
+    queryFn: ({ signal }) => questionsApi.options(projectId, signal),
     enabled,
     staleTime: Infinity,
     retry: false,

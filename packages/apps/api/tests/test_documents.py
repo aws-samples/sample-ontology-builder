@@ -1040,7 +1040,7 @@ def test_a_markdown_file_without_pictures_has_no_note(documents_app, client, pro
 
 
 def test_document_list_exposes_only_connection_names_and_preserves_document_records(
-    documents_app, client, project_id, as_user
+    documents_app, client, project_id, as_user, monkeypatch
 ):
     from datetime import UTC, datetime
 
@@ -1076,6 +1076,23 @@ def test_document_list_exposes_only_connection_names_and_preserves_document_reco
     assert listed["connections"] == [{"source_id": source.id, "source_name": source.name}]
     assert "private-draft-id" not in response.text and "private review detail" not in response.text
     assert app.state.documents.get(project_id, doc["id"]).model_dump_json() == before
+    # Existing answer callers retain the connection badges unless they opt out.
+    answer = client.get(root + "/documents?purpose=answer", headers=as_user("vera"))
+    assert answer.status_code == 200
+    assert answer.json()["documents"][0]["connections"] == listed["connections"]
+
+    def unexpected_scan(*_args, **_kwargs):
+        raise AssertionError("Connection metadata was explicitly omitted")
+
+    monkeypatch.setattr(app.state.source_context.sources, "list", unexpected_scan)
+    monkeypatch.setattr(app.state.source_context.records, "list", unexpected_scan)
+    skipped = client.get(
+        root + "/documents?purpose=answer&include_connections=false", headers=as_user("vera")
+    )
+    assert skipped.status_code == 200
+    assert skipped.json()["documents"] == [
+        {**listed, "connection_material": False, "connections": []}
+    ]
     app.state.projects.add_member(project_id, "limited", Role.VIEWER)
     app.state.projects.set_scope(project_id, "limited", DataScope(tables=["game_dw.user_mst"]))
     limited = client.get(root + "/documents", headers=as_user("limited"))
@@ -1144,3 +1161,16 @@ def test_a_document_of_one_segment_is_read_in_one_call_and_its_overview_with_it(
     several = analyzed(long)
     assert several["status"] == "analyzed" and len(calls) == several["segments"] > 1
     assert len(overviews) >= 1
+
+
+def test_empty_document_list_does_not_scan_source_connections(
+    documents_app, client, project_id, as_user, monkeypatch
+):
+    def unexpected_scan(*_args, **_kwargs):
+        raise AssertionError("An empty document list needs no connection metadata")
+
+    monkeypatch.setattr(documents_app.state.source_context.sources, "list", unexpected_scan)
+    monkeypatch.setattr(documents_app.state.source_context.records, "list", unexpected_scan)
+    result = client.get(f"/projects/{project_id}/documents", headers=as_user("alice"))
+    assert result.status_code == 200
+    assert result.json() == {"documents": []}

@@ -131,12 +131,16 @@ type Page<T> = {
 
 const incomplete = () => new ApiError(502, i18n.t('common:refused.incomplete'));
 
-async function readPages<T>(path: string, compressed: boolean): Promise<T> {
-  const init =
-    compressed && typeof DecompressionStream !== 'undefined'
+async function readPages<T>(path: string, compressed: boolean, signal?: AbortSignal): Promise<T> {
+  signal?.throwIfAborted();
+  const init: RequestInit = {
+    signal,
+    ...(compressed && typeof DecompressionStream !== 'undefined'
       ? { headers: { accept: 'application/vnd.knoria.knowledge.gzip+json' } }
-      : undefined;
+      : {}),
+  };
   const first = await request<Page<T>>(path, init);
+  signal?.throwIfAborted();
   if (first.encoding === 'json') return first.data as T;
   // Every page but the last is as long as the first: the rest are asked for at once.
   const size = first.next_offset ?? first.total_bytes;
@@ -149,6 +153,7 @@ async function readPages<T>(path: string, compressed: boolean): Promise<T> {
     first,
     ...(await Promise.all(offsets.map((at) => request<Page<T>>(pinned(at), init)))),
   ];
+  signal?.throwIfAborted();
   const bytes = new Uint8Array(first.total_bytes);
   let filled = 0;
   for (const [i, page] of pages.entries()) {
@@ -176,15 +181,24 @@ async function readPages<T>(path: string, compressed: boolean): Promise<T> {
     const reader = stream.getReader();
     const chunks: Uint8Array[] = [];
     let length = 0;
-    for (;;) {
-      const next = await reader.read();
-      if (next.done) break;
-      length += next.value.byteLength;
-      if (length > first.decoded_bytes!) {
-        await reader.cancel();
-        throw incomplete();
+    const abort = () => void reader.cancel(signal?.reason).catch(() => {});
+    signal?.addEventListener('abort', abort, { once: true });
+    try {
+      signal?.throwIfAborted();
+      for (;;) {
+        const next = await reader.read();
+        signal?.throwIfAborted();
+        if (next.done) break;
+        length += next.value.byteLength;
+        if (length > first.decoded_bytes!) {
+          await reader.cancel();
+          throw incomplete();
+        }
+        chunks.push(next.value);
       }
-      chunks.push(next.value);
+    } finally {
+      signal?.removeEventListener('abort', abort);
+      reader.releaseLock();
     }
     if (length !== first.decoded_bytes) throw incomplete();
     const decoded = new Uint8Array(length);
@@ -203,11 +217,16 @@ async function readPages<T>(path: string, compressed: boolean): Promise<T> {
  * value changed since the first (a new version, a scope changed) is refused (409): it is
  * read again from the start, as the MCP client does (mcp_contract.client).
  */
-export async function requestPaged<T>(path: string, compressed = false): Promise<T> {
+export async function requestPaged<T>(
+  path: string,
+  compressed = false,
+  signal?: AbortSignal,
+): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await readPages<T>(path, compressed);
+      return await readPages<T>(path, compressed, signal);
     } catch (error) {
+      signal?.throwIfAborted();
       if (!(error instanceof ApiError && error.status === 409) || attempt === 3) throw error;
     }
   }

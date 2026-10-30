@@ -3,7 +3,7 @@ summary and where the record is (2026-10-26: a 69-table source's run, 1,495 defi
 pairs, ended failed on "Item size has exceeded the maximum allowed size" though its
 knowledge was published; then one path for every record, the user's decision)."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import boto3
 import pytest
@@ -313,3 +313,48 @@ def test_an_ended_run_whose_record_is_gone_is_not_ended_again(table):
     after = table.get_item(Key={"PK": "PROJECT#p", "SK": "ANALYSIS#analysis-1"})["Item"]
     assert after["run"] == item["run"] and after["body_key"] == item["body_key"]
     assert AnalysisRun.model_validate_json(after["run"]).status == "succeeded"
+
+
+def test_latest_runs_select_by_time_before_loading_complete_bodies(table, monkeypatch):
+    bodies = InMemoryArtifactStore()
+    runs = DynamoAnalysisRepository(TABLE, bodies)
+    now = datetime.now(UTC)
+    for id, started, source in (
+        ("z-old", now - timedelta(days=1), "s"),
+        ("a-new", now, "s"),
+        ("z-new", now, "s"),
+        ("other", now + timedelta(days=1), "other-source"),
+    ):
+        runs.put(run(pairs=3, tables=2, id=id, started_at=started, source_id=source))
+    runs.add_scanned("p", "z-new", 37, "semantics")
+    runs.add_progress("p", "z-new", "profiled", "pagila.t0")
+    fetched = []
+    original_read = bodies.get_json
+
+    def read_body(key):
+        fetched.append(key)
+        return original_read(key)
+
+    monkeypatch.setattr(bodies, "get_json", read_body)
+    # Exercise multiple Dynamo pages, including a filtered-out other-source page.
+    query = runs._table.query
+    monkeypatch.setattr(runs._table, "query", lambda **args: query(**{**args, "Limit": 1}))
+    latest = runs.list("p", "s", limit=2)
+    assert [item.id for item in latest] == ["z-new", "a-new"]
+    assert len(fetched) == 2
+    assert all(len(item.definition_pairs) == 3 and len(item.tables) == 2 for item in latest)
+    assert latest[0].scanned_bytes == 37
+    assert latest[0].scanned_by_stage == {"profile": 0, "link": 0, "publish": 0, "semantics": 37}
+    assert latest[0].profiled_done == 1 and latest[0].profiled_tables == ["pagila.t0"]
+    fetched.clear()
+    assert len(runs.list("p", "s")) == len(fetched) == 3
+
+
+def test_latest_read_keeps_missing_body_failure_for_selected_record(table):
+    bodies = InMemoryArtifactStore()
+    runs = DynamoAnalysisRepository(TABLE, bodies)
+    runs.put(run(tables=2))
+    item = table.get_item(Key={"PK": "PROJECT#p", "SK": "ANALYSIS#analysis-1"})["Item"]
+    bodies.delete(item["body_key"])
+    with pytest.raises(UnreadableRun):
+        runs.list("p", "s", limit=1)

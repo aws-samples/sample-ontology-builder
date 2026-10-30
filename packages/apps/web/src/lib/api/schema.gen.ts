@@ -18442,6 +18442,7 @@ export interface operations {
             query?: {
                 standalone?: boolean;
                 purpose?: "inspect" | "answer";
+                include_connections?: boolean;
             };
             header?: never;
             path: {

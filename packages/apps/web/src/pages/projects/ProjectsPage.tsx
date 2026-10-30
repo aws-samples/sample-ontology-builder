@@ -34,7 +34,10 @@ export function ProjectsPage() {
   const [filter, setFilter] = useState('');
   const [sort, setSort] = useState<Sort>('recent');
   const [creating, setCreating] = useState(false);
-  const projects = useQuery({ queryKey: keys.projects, queryFn: projectsApi.list });
+  const projects = useQuery({
+    queryKey: keys.projects,
+    queryFn: ({ signal }) => projectsApi.list(signal),
+  });
   // The cards rise in the first time the list is shown in this tab, not on every return.
   // With less motion asked for, they are simply there.
   const grown = useGrownOnce('projects-list');

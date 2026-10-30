@@ -208,20 +208,33 @@ class DynamoAnalysisRepository:
         )
         return self._load(item) if item else None
 
-    def list(self, project_id: str, source_id: str) -> builtins.list[AnalysisRun]:
+    def list(
+        self, project_id: str, source_id: str, *, limit: int | None = None
+    ) -> builtins.list[AnalysisRun]:
+        if limit is not None and limit < 1:
+            raise ValueError("Analysis list limit must be positive")
         query: dict[str, Any] = {
             "ConsistentRead": True,
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
             & Key("SK").begins_with("ANALYSIS#"),
             "FilterExpression": Attr("source_id").eq(source_id),
         }
-        runs: builtins.list[AnalysisRun] = []
+        items: builtins.list[dict[str, Any]] = []
         while True:
             page = self._table.query(**query)
-            runs += [self._load(i) for i in page["Items"]]
+            items.extend(page["Items"])
             if "LastEvaluatedKey" not in page:
-                return runs
+                break
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+        if limit is not None:
+            # Run IDs may be caller supplied, so their key order is not a clock.
+            # Sort the small stored summaries before loading any complete S3 body.
+            def newest(item: dict[str, Any]) -> tuple[datetime, str]:
+                summary = AnalysisRun.model_validate_json(item["run"])
+                return summary.started_at, summary.id
+
+            items = sorted(items, key=newest, reverse=True)[:limit]
+        return [self._load(item) for item in items]
 
     def move_inline(self, item: dict[str, Any]) -> bool:
         """The item's whole record moved to `bodies`, the item left its summary and the

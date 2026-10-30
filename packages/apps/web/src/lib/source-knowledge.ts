@@ -88,9 +88,11 @@ export const sourceKnowledgeApi = {
         `${root(project)}/neighbors?document_id=${encodeURIComponent(node.source.document_id)}&version=${node.source.analysis_version}&node=${encodeURIComponent(node.id)}`,
       ),
     ),
-  page: async (project: string, cursor = '') =>
+  page: async (project: string, cursor = '', signal?: AbortSignal) =>
     attachSources(
-      await request<SourceGraphPage>(`${root(project)}?cursor=${encodeURIComponent(cursor)}`),
+      await request<SourceGraphPage>(`${root(project)}?cursor=${encodeURIComponent(cursor)}`, {
+        signal,
+      }),
     ),
   evidence: (project: string, node: SourceNode) =>
     request<{
@@ -107,7 +109,7 @@ export function useSourceKnowledge(project: string, enabled = true, cursor = '')
   useRealtimeQuery(project, 'document', sourceKnowledgeKey(project), '', enabled, false);
   return useQuery({
     queryKey: [...sourceKnowledgeKey(project), cursor],
-    queryFn: () => sourceKnowledgeApi.page(project, cursor),
+    queryFn: ({ signal }) => sourceKnowledgeApi.page(project, cursor, signal),
     enabled,
     retry: false,
     staleTime: 2000,

@@ -1,5 +1,6 @@
 """Durable user turns, exposed through existing filtered Question records."""
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -97,16 +98,20 @@ def list_turns(
 ) -> TurnsResponse:
     require(agent.projects, project_id, principal.sub, Role.VIEWER)
     conversation_or_404(agent.conversations, project_id, conversation_id, principal.sub)
-    return TurnsResponse(
-        turns=[
-            view(
-                t,
-                withheld="" if agent.readable(t) else "access.narrowed",
-                readable_documents=agent.passages_readable(t),
-            )
-            for t in agent.turns.list(project_id, conversation_id, principal.sub)
-        ]
-    )
+    held = agent.turns.list(project_id, conversation_id, principal.sub)
+
+    def presented(turn: AgentTurn) -> TurnView:
+        return view(
+            turn,
+            withheld="" if agent.readable(turn) else "access.narrowed",
+            readable_documents=agent.passages_readable(turn),
+        )
+
+    if len(held) < 2:
+        return TurnsResponse(turns=[presented(turn) for turn in held])
+    # Source and passage authorization stays per turn, with no reused grant snapshot.
+    with ThreadPoolExecutor(max_workers=min(4, len(held))) as pool:
+        return TurnsResponse(turns=list(pool.map(presented, held)))
 
 
 @router.post("/turns/{turn_id}/cancel")

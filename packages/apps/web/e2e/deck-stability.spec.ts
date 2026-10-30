@@ -19,6 +19,8 @@ test('an empty knowledge card stays settled through resize and returning to the 
     const card = page.getByRole('button', { name: '지식 그래프 보기', exact: true });
     await expect(card).toContainText('분석이 끝나면 지식 그래프가 여기에 나타납니다.');
     await expect(card).not.toHaveAttribute('aria-busy', 'true');
+    // StrictMode may abort its first mount. Resize/focus must add no reads after loading settles.
+    const settledReads = reads;
     await page.evaluate(() => {
       const card = document.querySelector('.knowledge-deck .drill-card')!;
       document.documentElement.dataset.loadingFlashes = '0';
@@ -45,7 +47,7 @@ test('an empty knowledge card stays settled through resize and returning to the 
       await expect(card).not.toHaveAttribute('aria-busy', 'true');
     }
     expect(await page.evaluate(() => document.documentElement.dataset.loadingFlashes)).toBe('0');
-    expect(reads).toBe(1);
+    expect(reads).toBe(settledReads);
   } finally {
     await request.delete(`/api/projects/${id}`, { data: { confirm: name } });
   }

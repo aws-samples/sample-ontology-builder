@@ -64,7 +64,7 @@ async function connect(live: ReturnType<typeof liveRealtime>) {
 test('project activity: each source is read on its own runs, and idle sources are not polled', async () => {
   const live = liveRealtime();
   const list = vi
-    .spyOn(analysesApi, 'list')
+    .spyOn(analysesApi, 'latest')
     .mockImplementation(async (_p, source) => ({ analyses: [run({ source_id: source })] }));
   renderHook(() => useProjectActivity('p', ['s1', 's2']), { wrapper: realtimeWrapper(client()) });
   await connect(live);
@@ -78,7 +78,7 @@ test('project activity: each source is read on its own runs, and idle sources ar
 });
 
 test('project activity off: idle every 20 s, a running source every 3 s', async () => {
-  const list = vi.spyOn(analysesApi, 'list').mockImplementation(async (_p, source) => ({
+  const list = vi.spyOn(analysesApi, 'latest').mockImplementation(async (_p, source) => ({
     analyses: [run({ source_id: source, status: source === 's1' ? 'running' : 'succeeded' })],
   }));
   renderHook(() => useProjectActivity('p', ['s1', 's2']), { wrapper: realtimeWrapper(client()) });
@@ -92,7 +92,7 @@ test('project activity off: idle every 20 s, a running source every 3 s', async 
 
 test("a source's latest analysis is read on that source's runs only", async () => {
   const live = liveRealtime();
-  const list = vi.spyOn(analysesApi, 'list').mockResolvedValue({ analyses: [run()] });
+  const list = vi.spyOn(analysesApi, 'latest').mockResolvedValue({ analyses: [run()] });
   renderHook(() => useLatestAnalysis('p', 's1'), { wrapper: realtimeWrapper(client()) });
   await connect(live);
   const before = list.mock.calls.length;

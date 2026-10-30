@@ -289,8 +289,8 @@ export const documentsApi = {
   tickets,
   send,
   complete,
-  list: (projectId: string) =>
-    request<{ documents: DocumentRecord[] }>(`${base(projectId)}?standalone=true`),
+  list: (projectId: string, signal?: AbortSignal) =>
+    request<{ documents: DocumentRecord[] }>(`${base(projectId)}?standalone=true`, { signal }),
   get: (projectId: string, id: string) => request<DocumentRecord>(one(projectId, id)),
   /** Uploads each file to its presigned URL, then starts its analysis. */
   async upload(

@@ -11,6 +11,7 @@ version by an editor.
 
 import logging
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -222,17 +223,21 @@ def conversation_questions(
     require(projects, project_id, principal.sub, Role.VIEWER)
     conversation_or_404(conversations, project_id, conversation_id, principal.sub)
     held = questions.in_conversation(project_id, conversation_id)
-    return QuestionList(
-        questions=[
-            _seen(
-                projects,
-                runner.relations,
-                principal.sub,
-                presentation(q, principal.sub) if presentation else q,
-            )
-            for q in held
-        ]
-    )
+
+    def presented(question: Question) -> Question:
+        return _seen(
+            projects,
+            runner.relations,
+            principal.sub,
+            presentation(question, principal.sub) if presentation else question,
+        )
+
+    if len(held) < 2:
+        return QuestionList(questions=[presented(question) for question in held])
+    # Every item keeps its fresh scope/source checks. Independent reads overlap;
+    # map preserves conversation order even when later checks finish first.
+    with ThreadPoolExecutor(max_workers=min(4, len(held))) as pool:
+        return QuestionList(questions=list(pool.map(presented, held)))
 
 
 @router.post("/questions", status_code=202)

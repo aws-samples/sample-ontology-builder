@@ -1,5 +1,6 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from threading import Barrier, Lock
 from types import SimpleNamespace
 
 from application.documents.collection_store import Collection, CollectionImport
@@ -184,3 +185,114 @@ def test_collection_pages_read_only_the_visible_documents(app, client, as_user, 
     )
     assert metadata.status_code == 200 and metadata.json()["items"] == []
     assert len(read) == 1
+
+
+def test_collection_list_reads_independent_imports_concurrently_in_order(
+    app, client, as_user, monkeypatch
+):
+    project = client.post(
+        "/projects", json={"name": "Collections"}, headers=as_user("alice")
+    ).json()["id"]
+    svc = app.state.document_collections
+    now = datetime.now(UTC)
+    for number in range(9):
+        svc.records.put(
+            Collection(
+                id=f"collection-{number}",
+                project_id=project,
+                name=str(number),
+                created_at=now,
+                created_by="alice",
+                active_import=f"import-{number}",
+                document_ids=[f"document-{number}"],
+            ),
+            None,
+        )
+        svc.records.put_import(
+            CollectionImport(
+                id=f"import-{number}",
+                collection_id=f"collection-{number}",
+                project_id=project,
+                created_at=now,
+                created_by="alice",
+                phase="review",
+                total=1,
+                completed=1,
+                finished_ids=[f"document-{number}"],
+            ),
+            None,
+        )
+    imported = svc.imported
+    gate, lock = Barrier(6), Lock()
+    calls, active, peak = [], 0, 0
+
+    def observed(project_id, import_id):
+        nonlocal active, peak
+        with lock:
+            calls.append(import_id)
+            initial = len(calls) <= 6
+            active += 1
+            peak = max(peak, active)
+        try:
+            # The first batch must overlap; no assertion relies on wall-clock speed.
+            if initial:
+                gate.wait(timeout=5)
+            return imported(project_id, import_id)
+        finally:
+            with lock:
+                active -= 1
+
+    monkeypatch.setattr(svc, "imported", observed)
+    root = f"/projects/{project}/document-collections"
+    result = client.get(root, headers=as_user("alice"))
+    assert result.status_code == 200
+    collections = result.json()["collections"]
+    assert [entry["id"] for entry in collections] == [f"collection-{n}" for n in range(9)]
+    assert [entry["import"]["id"] for entry in collections] == [f"import-{n}" for n in range(9)]
+    assert all(entry["documents"] == 1 for entry in collections)
+    assert all(
+        "document_ids" not in entry and "finished_ids" not in entry["import"]
+        for entry in collections
+    )
+    assert len(calls) == 9 and 1 < peak <= 6 and active == 0
+    app.state.projects.add_member(project, "limited", Role.VIEWER)
+    app.state.projects.set_scope(project, "limited", DataScope(tables=["dw.only"]))
+    assert client.get(root, headers=as_user("limited")).status_code == 403
+    assert client.get(root, headers=as_user("outsider")).status_code == 404
+    assert len(calls) == 9
+
+
+def test_parallel_collection_list_keeps_expired_import_settlement(app, client, as_user):
+    project = client.post(
+        "/projects", json={"name": "Collections"}, headers=as_user("alice")
+    ).json()["id"]
+    svc = app.state.document_collections
+    old = datetime.now(UTC) - timedelta(days=365)
+    for number in range(2):
+        svc.records.put(
+            Collection(
+                id=f"collection-{number}",
+                project_id=project,
+                name=str(number),
+                created_at=old,
+                created_by="alice",
+                pending_import=f"import-{number}",
+            ),
+            None,
+        )
+        svc.records.put_import(
+            CollectionImport(
+                id=f"import-{number}",
+                collection_id=f"collection-{number}",
+                project_id=project,
+                created_at=old,
+                created_by="alice",
+                phase="preparing",
+                started_at=old,
+            ),
+            None,
+        )
+    result = client.get(f"/projects/{project}/document-collections", headers=as_user("alice"))
+    assert result.status_code == 200
+    assert [entry["import"]["phase"] for entry in result.json()["collections"]] == ["failed"] * 2
+    assert all(svc.records.get_import(project, f"import-{n}").phase == "failed" for n in range(2))

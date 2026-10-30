@@ -66,7 +66,7 @@ const post = <T>(path: string, body: unknown) =>
   request<T>(path, { method: 'POST', body: JSON.stringify(body) });
 
 export const webApi = {
-  list: (p: string) => request<{ sources: WebSource[] }>(root(p)),
+  list: (p: string, signal?: AbortSignal) => request<{ sources: WebSource[] }>(root(p), { signal }),
   create: (p: string, start_url: string) => post<{ source: WebSource }>(root(p), { start_url }),
   read: (p: string, id: string, signal?: AbortSignal) =>
     request<WebView>(`${root(p)}/${encodeURIComponent(id)}?details=false`, { signal }),

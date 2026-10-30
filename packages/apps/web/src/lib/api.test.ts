@@ -195,3 +195,130 @@ test('a value small enough for one response comes inline, in one request', async
   await expect(requestPaged('/x')).resolves.toEqual({ a: 1 });
   expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+test('an already cancelled paged read starts no request', async () => {
+  const controller = new AbortController();
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  controller.abort();
+  await expect(requestPaged('/knowledge/pages', true, controller.signal)).rejects.toBe(
+    controller.signal.reason,
+  );
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test('cancelling the first knowledge page aborts its fetch without retrying', async () => {
+  const controller = new AbortController();
+  const fetch = vi.fn(
+    (_url: string, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
+      }),
+  );
+  vi.stubGlobal('fetch', fetch);
+  const reason = new DOMException('Knowledge read superseded', 'AbortError');
+  const reading = requestPaged('/knowledge/pages', true, controller.signal);
+  const rejected = expect(reading).rejects.toBe(reason);
+  controller.abort(reason);
+  await rejected;
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(fetch.mock.calls[0][1]?.signal).toBe(controller.signal);
+});
+
+test('cancelling a paged fanout aborts every pending page and keeps the abort reason', async () => {
+  const controller = new AbortController();
+  const signals: AbortSignal[] = [];
+  let fanoutStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    fanoutStarted = resolve;
+  });
+  const fetch = vi.fn((url: string, init?: RequestInit) => {
+    if (!url.includes('offset='))
+      return Promise.resolve(
+        Response.json({
+          revision: 'r1',
+          total_bytes: 6,
+          offset: 0,
+          next_offset: 2,
+          encoding: 'base64-json',
+          chunk: btoa('{"'),
+        }),
+      );
+    return new Promise<Response>((_resolve, reject) => {
+      const signal = init!.signal!;
+      signals.push(signal);
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      if (signals.length === 2) fanoutStarted();
+    });
+  });
+  vi.stubGlobal('fetch', fetch);
+  const reason = new DOMException('Knowledge read superseded', 'AbortError');
+  const reading = requestPaged('/knowledge/pages', false, controller.signal);
+  const rejected = expect(reading).rejects.toBe(reason);
+  await started;
+  controller.abort(reason);
+  await rejected;
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(signals.every((signal) => signal === controller.signal && signal.aborted)).toBe(true);
+});
+
+test('cancellation wins over a concurrent revision conflict without starting another read', async () => {
+  const controller = new AbortController();
+  const fetch = vi.fn(async () => {
+    controller.abort();
+    return Response.json({ detail: 'changed' }, { status: 409 });
+  });
+  vi.stubGlobal('fetch', fetch);
+  const reading = requestPaged('/knowledge/pages', true, controller.signal);
+  await expect(reading).rejects.toBe(controller.signal.reason);
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+test('cancelling decompression cancels the reader without reporting incomplete data', async () => {
+  const controller = new AbortController();
+  let finishRead!: (value: ReadableStreamReadResult<Uint8Array>) => void;
+  let readStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    readStarted = resolve;
+  });
+  const reader = {
+    read: () =>
+      new Promise<ReadableStreamReadResult<Uint8Array>>((resolve) => {
+        finishRead = resolve;
+        readStarted();
+      }),
+    cancel: vi.fn(async () => finishRead({ done: true, value: undefined })),
+    releaseLock: vi.fn(),
+  };
+  vi.stubGlobal(
+    'Blob',
+    class {
+      stream() {
+        return { pipeThrough: () => ({ getReader: () => reader }) };
+      }
+    },
+  );
+  vi.stubGlobal('DecompressionStream', class {});
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({
+        revision: 'r1',
+        total_bytes: 2,
+        decoded_bytes: 9,
+        offset: 0,
+        next_offset: null,
+        encoding: 'base64-gzip-json',
+        chunk: btoa('xx'),
+      }),
+    ),
+  );
+  const reason = new DOMException('Knowledge read superseded', 'AbortError');
+  const reading = requestPaged('/knowledge/pages', true, controller.signal);
+  const rejected = expect(reading).rejects.toBe(reason);
+  await started;
+  controller.abort(reason);
+  await rejected;
+  expect(reader.cancel).toHaveBeenCalledWith(reason);
+  expect(reader.releaseLock).toHaveBeenCalledOnce();
+});

@@ -58,6 +58,11 @@ export class RealtimeClient {
   private seen = new Set<string>();
   private denied = new Set<string>();
   private grants = new Map<string, string>();
+  // Existing topics stay subscribed while the server atomically replaces a selection.
+  // Only newly durable watchers need a snapshot when another panel mounts.
+  private subscribedWatchers = new Set<Watcher>();
+  private selectionWatchers = new Set<Watcher>();
+  private refreshOnAck = false;
 
   constructor(
     private accessChanged: (project: string) => boolean | void,
@@ -77,6 +82,7 @@ export class RealtimeClient {
     }
     return () => {
       this.watchers.delete(watcher);
+      this.subscribedWatchers.delete(watcher);
       if (!this.watchers.size) this.disconnect();
       else this.scheduleSelection();
     };
@@ -106,6 +112,7 @@ export class RealtimeClient {
     this.update = setTimeout(() => {
       this.update = undefined;
       if (this.socket?.readyState !== WebSocket.OPEN) return;
+      this.selectionWatchers = new Set(this.watchers);
       const body = JSON.stringify({
         action: 'subscribe',
         revision: ++this.revision,
@@ -212,6 +219,10 @@ export class RealtimeClient {
     }
     if (message.type === 'subscribed') {
       if (message.revision !== this.revision || !this.revision) return;
+      const acknowledged = [...this.selectionWatchers].filter((w) => this.watchers.has(w));
+      const previouslyDenied = new Set(acknowledged.filter((w) => this.refused(w)));
+      const refresh = this.refreshOnAck;
+      this.refreshOnAck = false;
       this.acknowledged = this.revision;
       this.attempts = 0;
       clearTimeout(this.retry);
@@ -228,7 +239,7 @@ export class RealtimeClient {
           ? (message.grants as Record<string, unknown>)
           : {};
       const reset = new Set<string>();
-      for (const project of new Set([...this.watchers].map((w) => w.project))) {
+      for (const project of new Set(acknowledged.map((w) => w.project))) {
         const grant =
           typeof grants[project] === 'string'
             ? (grants[project] as string)
@@ -240,11 +251,18 @@ export class RealtimeClient {
           if (this.accessChanged(project) === true) reset.add(project);
         }
       }
-      for (const watcher of this.watchers) {
+      for (const watcher of acknowledged) {
         const refused = this.refused(watcher);
         watcher.state(refused ? 'denied' : 'live');
-        // Even the initial query may have started before the subscription was durable.
-        if (!refused && !reset.has(watcher.project)) watcher.changed();
+        // Reconnect, explicit refresh, new authority, and newly durable watchers
+        // still reread. An unrelated panel leaves existing reads in flight.
+        if (
+          !refused &&
+          !reset.has(watcher.project) &&
+          (refresh || !this.subscribedWatchers.has(watcher) || previouslyDenied.has(watcher))
+        )
+          watcher.changed();
+        this.subscribedWatchers.add(watcher);
       }
       return;
     }
@@ -297,8 +315,10 @@ export class RealtimeClient {
 
   refresh() {
     if (!this.active || this.stopped || !this.watchers.size) return;
-    if (this.socket?.readyState === WebSocket.OPEN) this.scheduleSelection();
-    else if (!this.socket) {
+    if (this.socket?.readyState === WebSocket.OPEN) {
+      this.refreshOnAck = true;
+      this.scheduleSelection();
+    } else if (!this.socket) {
       clearTimeout(this.retry);
       this.retry = undefined;
       void this.connect();
@@ -325,6 +345,9 @@ export class RealtimeClient {
     this.heartbeat = this.renew = this.retry = this.update = undefined;
     this.socket = null;
     this.acknowledged = 0;
+    this.subscribedWatchers.clear();
+    this.selectionWatchers.clear();
+    this.refreshOnAck = false;
   }
 
   private disconnect() {

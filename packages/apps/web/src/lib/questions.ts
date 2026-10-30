@@ -354,7 +354,8 @@ export const questionsApi = {
         { method: 'POST' },
       ),
     ),
-  options: (projectId: string) => request<QuestionOptions>(`${chat(projectId)}/question-options`),
+  options: (projectId: string, signal?: AbortSignal) =>
+    request<QuestionOptions>(`${chat(projectId)}/question-options`, { signal }),
   compare: (projectId: string, questionId: string) =>
     request<Question>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}/compare`, {
       method: 'POST',

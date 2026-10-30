@@ -66,6 +66,7 @@ import { EvidenceReview } from './EvidenceReview';
 import { RejectionMemory } from './RejectionMemory';
 import type { AnalysisRun } from '../../lib/analyses';
 import { useRealtimeQuery } from '../../lib/useRealtime';
+import { useKnowledge } from '../../lib/useKnowledge';
 import './knowledge-toolbar.css';
 
 // three.js comes only with the model, when it is asked for.
@@ -73,41 +74,9 @@ const KnowledgeDiorama = lazy(() => import('./KnowledgeDiorama'));
 // One empty list, so a snapshot of no concepts does not rebuild the model each render.
 const NO_CONCEPTS: ConceptKnowledge[] = [];
 
-export function useKnowledge(projectId: string) {
-  return useKnowledgeRead(projectId).query;
-}
-
-/** The initial realtime authority can reset reads made before its acknowledgement. */
-export function useKnowledgeRead(projectId: string) {
-  // Translation and graph completion can update knowledge after analysis has finished.
-  const realtime = useRealtimeQuery(
-    projectId,
-    'knowledge',
-    keys.knowledge.all(projectId),
-    '',
-    true,
-    false,
-  );
-  const query = useQuery({
-    queryKey: keys.knowledge.active(projectId),
-    queryFn: async () => {
-      try {
-        return await knowledgeApi.active(projectId);
-      } catch (error) {
-        // No publication yet is a loaded empty state, not a failed request that
-        // switches back to first-load placeholders whenever it is invalidated.
-        if (isAbsent(error)) return null;
-        throw error;
-      }
-    },
-    retry: false,
-    // The whole snapshot, and what is drawn from it (the concept graph, its layout): read
-    // again when a change or a finished run invalidates it, not each time the tab is
-    // looked at again after a short while.
-    staleTime: (query) => (query.state.data === null ? 15_000 : 5 * 60_000),
-  });
-  return { query, realtime };
-}
+// Existing callers may keep importing the hooks here; lightweight screens use the
+// hook module directly instead of importing the knowledge workspace.
+export { useKnowledge, useKnowledgeRead } from '../../lib/useKnowledge';
 
 export type KnowledgeMode = 'graph' | 'tables';
 
@@ -207,7 +176,7 @@ export function CanonicalKnowledgeView({
   });
   const earlier = useQuery({
     queryKey: keys.knowledge.at(projectId, at),
-    queryFn: () => knowledgeApi.version(projectId, at!),
+    queryFn: ({ signal }) => knowledgeApi.version(projectId, at!, signal),
     enabled: at !== null,
     staleTime: Infinity,
     // An earlier version looked at is let go soon after: each is a whole snapshot.

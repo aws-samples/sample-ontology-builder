@@ -109,9 +109,12 @@ def location(part: dict[str, Any]) -> dict[str, Any]:
 
 
 async def listed(api: Api, project_id: str, query: str, offset: int, limit: int) -> dict[str, Any]:
-    documents = (await api.get(project_path(project_id) + "/documents", {"purpose": "answer"}))[
-        "documents"
-    ]
+    documents = (
+        await api.get(
+            project_path(project_id) + "/documents",
+            {"purpose": "answer", "include_connections": False},
+        )
+    )["documents"]
     words = query.strip().casefold()
     matching = [
         doc
@@ -363,9 +366,12 @@ async def search(
     if document_id:
         documents = [await readable(api, doc_path(project_id, document_id))]
     else:
-        documents = (await api.get(project_path(project_id) + "/documents", {"purpose": "answer"}))[
-            "documents"
-        ]
+        documents = (
+            await api.get(
+                project_path(project_id) + "/documents",
+                {"purpose": "answer", "include_connections": False},
+            )
+        )["documents"]
     documents = sorted(documents, key=lambda doc: doc["id"])
     identity = hashlib.sha256(
         json.dumps(

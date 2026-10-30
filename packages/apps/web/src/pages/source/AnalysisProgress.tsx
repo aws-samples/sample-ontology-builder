@@ -169,19 +169,19 @@ function explain(status: TableStatus, error: string): string {
 }
 
 export function useLatestAnalysis(projectId: string, sourceId: string) {
-  // A run's record names its source: this history is read again on the source's runs.
+  // The latest record updates on this source's runs, independently of full history.
   const live = useRealtimeQuery(
     projectId,
     'analysis',
-    keys.analyses(projectId, sourceId),
+    keys.latestAnalysis(projectId, sourceId),
     '',
     true,
     true,
     sourceId,
   );
   return useQuery({
-    queryKey: keys.analyses(projectId, sourceId),
-    queryFn: () => analysesApi.list(projectId, sourceId),
+    queryKey: keys.latestAnalysis(projectId, sourceId),
+    queryFn: ({ signal }) => analysesApi.latest(projectId, sourceId, signal),
     select: (data) => data.analyses[0],
     refetchInterval: (query) => {
       const running = query.state.data?.analyses[0]?.status === 'running';
