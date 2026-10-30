@@ -18,16 +18,22 @@ RUNS_AS = {"ClaudeAgentModel": ("answerer", "worker")}
 CACHE_POINT = {"cachePoint": {"type": "default"}}
 
 
-def cached(request: dict[str, Any]) -> dict[str, Any]:
+def cached(request: dict[str, Any], *, read_next: bool = True) -> dict[str, Any]:
     """`request` with its prefix cached (Bedrock prompt caching, checked 2026-10-28: the
     Claude 5.5 models take up to 4 points, from 512 tokens of prefix, in tools, system and
     messages, read in that order): a point after the tools, one after the system prompt
     (a response language's instruction a client adds after it is cached with the
     messages), and one after the last message, which the turn's next response reads as
     its prefix. The words sent are the same; the turn's transcript is not changed (the
-    last message is copied). A miss is a request as it was, its usage says which."""
+    last message is copied). A miss is a request as it was, its usage says which.
+
+    `read_next` False: no point after the last message, for the turn's final compose,
+    whose transcript no later request sends as its prefix. Its write (1.25x the input)
+    would be read by nothing: the compose request itself never reads the tool loop's
+    (2026-10-31, Sonnet 5.5 on Bedrock: a structured-output format leaves only the tools
+    read, a thinking change none, and the loop's tools are not the compose's)."""
     messages = request["messages"]
-    if messages:
+    if messages and read_next:
         messages = [
             *messages[:-1],
             {**messages[-1], "content": [*messages[-1]["content"], CACHE_POINT]},
@@ -113,7 +119,8 @@ class ClaudeAgentModel:
                 "messages": messages,
                 "toolConfig": {"tools": tools, "toolChoice": choice},
                 "inferenceConfig": {"maxTokens": output_tokens},
-            }
+            },
+            read_next=forced is None,
         )
         if forced is None:
             request = tool_effort(request)

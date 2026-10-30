@@ -37,6 +37,7 @@ from application.questions.agent_steps import (
     thinking,
     total_ms,
     unsay_compose,
+    writing_answer,
 )
 from application.questions.agent_store import TurnChanged
 from application.questions.agent_words import leaks, names_read, untrusted
@@ -647,7 +648,8 @@ class AgentLoop:
             if time.monotonic() - flushed < 0.35:
                 return
             await self.check(turn)
-            turn.advance("compose")
+            if writing_answer(turn.draft):
+                turn.advance("compose")
             await asyncio.to_thread(self.service.save, turn, project=False)
             flushed = time.monotonic()
             if self.changed:
@@ -693,10 +695,16 @@ class AgentLoop:
     ) -> ModelReply:
         pieces: list[dict[str, Any]] = []
         known = references(turn)
+        # A section is shown as written: nothing after the composition may change it. Of
+        # what may still change a composed section, a calculation's (sections_held: the
+        # rows a cut result shows, never said as its count) depends on the calculations
+        # the turn read, and the coverage review's repair on the turn as a whole
+        # (can_publish_sections). A source or project section is never rewritten, so a
+        # project definition read beside the sources (a list_metrics call) keeps
+        # streaming; a turn that read a calculation does not.
         eligible = bool(
             turn.source_revisions
-            and known
-            and all(ref["kind"] == "source" for ref in known.values())
+            and all(ref["kind"] != "calculation" for ref in known.values())
             and self.can_publish_sections
             and self.can_publish_sections(turn)
         )
@@ -766,24 +774,49 @@ class AgentLoop:
         return reply
 
     async def check(self, turn: AgentTurn) -> None:
-        latest = await asyncio.to_thread(self.service.get, turn.project_id, turn.id, turn.user)
+        """Whether the turn may go on: its lease, cancellation, deadline, reader's scope,
+        knowledge and sources. Its reads are independent, so they are read at once; their
+        outcomes are judged in this order all the same (a lost lease before a cancel,
+        before a narrowed scope ...). It runs at each step and each published section,
+        and read one after another its five reads, the sources' several among them, were
+        a section's 1-7 s delay on a slow link (2026-10-31 live)."""
+
+        async def sources() -> None:
+            if self.validate_sources:
+                await self.validate_sources(turn)
+
+        latest, shown, rescoped, same, sourced = await asyncio.gather(
+            asyncio.to_thread(self.service.get, turn.project_id, turn.id, turn.user),
+            asyncio.to_thread(self.service.questions.get, turn.project_id, turn.id),
+            asyncio.to_thread(self.service.rescoped, turn),
+            # A translation of the turn's knowledge is the same knowledge (same_knowledge).
+            asyncio.to_thread(
+                same_knowledge, self.service.knowledge, turn.project_id, turn.knowledge_version
+            ),
+            sources(),
+            return_exceptions=True,
+        )
+        if isinstance(latest, BaseException):
+            raise latest
         if latest.lease != turn.lease:
             raise TurnChanged()
-        shown = await asyncio.to_thread(self.service.questions.get, turn.project_id, turn.id)
+        if isinstance(shown, BaseException):
+            raise shown
         if latest.cancel_requested or (shown and shown.cancel_requested):
             turn.cancel_requested = True
             raise StopTurn()
         if datetime.now(UTC) >= turn.deadline:
             raise TurnLimit("실행 시간 한도에 도달했습니다.")
-        if not await asyncio.to_thread(self.service.rescoped, turn):
+        if isinstance(rescoped, BaseException):
+            raise rescoped
+        if not rescoped:
             raise Refused(403, "데이터 접근 범위가 바뀌어 답변을 중단했습니다.")
-        # A translation of the turn's knowledge is the same knowledge (same_knowledge).
-        if not await asyncio.to_thread(
-            same_knowledge, self.service.knowledge, turn.project_id, turn.knowledge_version
-        ):
+        if isinstance(same, BaseException):
+            raise same
+        if not same:
             raise Refused(409, "지식 버전이 바뀌었습니다. 새 질문에서 다시 확인해 주세요.")
-        if self.validate_sources:
-            await self.validate_sources(turn)
+        if isinstance(sourced, BaseException):
+            raise sourced
 
     async def run(self, turn: AgentTurn) -> None:
         from core.query.execution_trace import Trace, annotate, span, tracing

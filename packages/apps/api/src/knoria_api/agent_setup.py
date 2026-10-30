@@ -50,13 +50,14 @@ def attach(app: FastAPI, settings: Settings, turns: TurnRepository | None = None
         from application.refusals import Refused
         from knoria_api.agent_run import validate_sources
 
-        if not source_readable(turn):
+        if turn.status not in {"queued", "running", "waiting"}:
+            return source_readable(turn)
+        # Its checks include source_readable's (each pinned document read, its reader
+        # allowed): read once, not twice in a row, at every check of a running turn.
+        try:
+            validate_sources(app.state, turn)
+        except Refused:
             return False
-        if turn.status in {"queued", "running", "waiting"}:
-            try:
-                validate_sources(app.state, turn)
-            except Refused:
-                return False
         return True
 
     app.state.agent_service.sections_readable = sections_readable
