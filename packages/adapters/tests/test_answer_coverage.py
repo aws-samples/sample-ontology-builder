@@ -79,6 +79,45 @@ def test_prerequisites_and_preparation_are_checked(question):
     assert needed(turn(question))
 
 
+@pytest.mark.parametrize(
+    "question",
+    [
+        "단말 등록 절차를 알려줘",
+        "리셀러를 등록하는 방법은?",
+        "펌웨어 배포는 어떻게 설정하나요?",
+        "구매 요청을 단계별로 설명해 줘",
+        "승인 요청의 2단계에서는 무엇을 하나요?",
+        "다음 단계는 무엇인가요?",
+        "How do I register a reseller?",
+        "What are the steps to enable the policy?",
+        "Walk me through it step by step",
+        "What is the next step after approval?",
+        "端末を登録する手順は?",
+        "ポリシーを有効にするには?",
+        "どうやって設定しますか",
+    ],
+)
+def test_a_procedure_asked_in_procedure_words_is_checked(question):
+    assert needed(turn(question))
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        # Levels, not a procedure: the approval tiers by amount.
+        "구매 승인 정책에서 금액별 승인 단계는 어떻게 되나요?",
+        "승인은 몇 단계로 나뉘나요?",
+        "결제 방법별 매출은?",
+        "What are the approval steps by amount?",
+        "Which approval tier applies above the limit?",
+        "金額別の承認段階は?",
+        "支払方法別の売上は?",
+    ],
+)
+def test_a_word_for_steps_or_a_breakdown_alone_is_no_procedure(question):
+    assert not needed(turn(question))
+
+
 def test_a_failed_second_request_is_still_unfinished_without_a_created_question_id():
     asked = turn("Give me the active and inactive device counts")
     asked.calls = [

@@ -29,40 +29,64 @@ from knoria_api.mcp_bridge import project_client
 
 
 def validate_sources(state: Any, turn: AgentTurn) -> None:
-    """The host rechecks evidence at model, stream and final publication boundaries."""
-    store = state.source_knowledge
-    for collection_id, import_id in turn.collection_revisions.items():
-        head = store.collections.get(turn.project_id, collection_id)
-        imported = store.collections.get_import(turn.project_id, import_id)
-        if (
-            head is None
-            or imported is None
-            or imported.phase == "cancelled"
-            or import_id not in {head.active_import, head.pending_import}
-        ):
-            raise Refused(409, "답변에 사용한 자료 묶음이 삭제되거나 철회되었습니다.")
-    if not turn.source_revisions:
-        return
-    documents = {
-        document.id: document
-        for document in state.documents.get_many(turn.project_id, list(turn.source_revisions))
-    }
-    heads = {
-        collection: store.collections.get(turn.project_id, collection)
-        for collection in {doc.source.collection_id for doc in documents.values() if doc.source}
-    }
-    imports = {
-        import_id: store.collections.get_import(turn.project_id, import_id)
-        for import_id in {
-            head.pending_import for head in heads.values() if head and head.pending_import
-        }
-    }
+    """The host rechecks evidence at model, stream and final publication boundaries.
 
+    Its reads are in two rounds, each read at once: the collections the turn read, the
+    documents, the reader's access and the block listing; then the documents' collection
+    heads and their pending imports. It runs at every check of a turn (each published
+    section's among them), and read one after another its eight or so round trips were
+    most of a section's delay (2026-10-31 live: 1-6 s a check at 50-1,500 ms a read)."""
+    store = state.source_knowledge
+    project = turn.project_id
     access = getattr(state, "document_access", None)
-    policy = access.policy(turn.project_id, turn.user) if access else None
-    # One fresh, strongly consistent listing per validation boundary replaces two
-    # record reads for every document. Nothing is cached across a model/tool boundary.
-    blocking = store.blocking(turn.project_id)
+    with ThreadPoolExecutor(max_workers=8) as reads:
+        read = {
+            collection_id: (
+                reads.submit(store.collections.get, project, collection_id),
+                reads.submit(store.collections.get_import, project, import_id),
+            )
+            for collection_id, import_id in turn.collection_revisions.items()
+        }
+        if turn.source_revisions:
+            found = reads.submit(state.documents.get_many, project, list(turn.source_revisions))
+            permitted = reads.submit(access.policy, project, turn.user) if access else None
+            # One fresh, strongly consistent listing per validation boundary replaces two
+            # record reads for every document. Nothing is cached across a model/tool boundary.
+            listed = reads.submit(store.blocking, project)
+        for collection_id, import_id in turn.collection_revisions.items():
+            head, imported = (future.result() for future in read[collection_id])
+            if (
+                head is None
+                or imported is None
+                or imported.phase == "cancelled"
+                or import_id not in {head.active_import, head.pending_import}
+            ):
+                raise Refused(409, "답변에 사용한 자료 묶음이 삭제되거나 철회되었습니다.")
+        if not turn.source_revisions:
+            return
+        documents = {document.id: document for document in found.result()}
+        collections = sorted({d.source.collection_id for d in documents.values() if d.source})
+        heads = dict(
+            zip(
+                collections,
+                reads.map(
+                    lambda collection: store.collections.get(project, collection), collections
+                ),
+                strict=True,
+            )
+        )
+        pending = sorted({h.pending_import for h in heads.values() if h and h.pending_import})
+        imports = dict(
+            zip(
+                pending,
+                reads.map(
+                    lambda import_id: store.collections.get_import(project, import_id), pending
+                ),
+                strict=True,
+            )
+        )
+        policy = permitted.result() if permitted else None
+        blocking = listed.result()
 
     def validate(document_id: str) -> None:
         pin = turn.source_revisions[document_id]

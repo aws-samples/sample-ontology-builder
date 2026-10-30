@@ -403,6 +403,20 @@ def thinking(turn: AgentTurn) -> None:
     step_to(turn, "reviewing_results")
 
 
+# A sentence ended and more written after it, or a line broken: past one brief sentence.
+_PAST_ONE_SENTENCE = re.compile(
+    r"[.!?][\"'\u201d\u2019)\]]*\s+\S|[\u3002\uff01\uff1f]\s*\S|\n\s*\S"
+)
+
+
+def writing_answer(draft: str) -> bool:
+    """Whether a response's streamed text is the answer being written, not the one brief
+    sentence the prompt asks for before tools (agent_loop.SYSTEM): a response's first
+    sentence may be either, so it is said as the step it is in until text goes past it
+    (2026-10-30 live: each turn's first preface showed "composing" before any tool ran)."""
+    return bool(_PAST_ONE_SENTENCE.search(draft.strip()))
+
+
 def unsay_compose(turn: AgentTurn) -> None:
     """A response streamed as an answer turned out to call a tool: its text was a preface,
     not the answer being written (as agent_loop drops its compose progress)."""

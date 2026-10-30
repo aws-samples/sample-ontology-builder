@@ -224,3 +224,18 @@ def test_tool_effort_adds_only_missing_effort_without_mutating_the_request():
 def test_tool_effort_leaves_requests_without_automatic_tools_unchanged(config):
     request = {"modelId": "global.anthropic.claude-sonnet-5-5", "toolConfig": config}
     assert tool_effort(request) is request
+
+
+def test_only_a_response_the_next_one_continues_caches_its_last_message():
+    from adapters.models.agent_chat import cached
+
+    request = {
+        "system": [{"text": "s"}],
+        "messages": [{"role": "user", "content": [{"text": "q"}]}],
+        "toolConfig": {"tools": [], "toolChoice": {"auto": {}}},
+    }
+    point = {"cachePoint": {"type": "default"}}
+    assert cached(request)["messages"][-1]["content"][-1] == point
+    final = cached(request, read_next=False)
+    assert final["messages"] == request["messages"]
+    assert final["system"][-1] == point and final["toolConfig"]["tools"][-1] == point

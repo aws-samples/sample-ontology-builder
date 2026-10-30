@@ -83,15 +83,26 @@ def planned_work(result: Any) -> dict[str, list[str]]:
     return found
 
 
+# A procedure is asked in procedure words: "절차", "하는 방법", "어떻게 … 하나요",
+# "단계별로", an ordinal step, prerequisites. A word for steps alone names levels as
+# often ("금액별 승인 단계": the approval tiers; "approval steps by amount"), and
+# "방법별" / "方法別" is a breakdown by a column, so neither is one.
+PROCEDURE = re.compile(
+    r"절차|방법(?!\s*별)|어떻게\s*(?:\S+\s*)?(?:하|해|합)|"
+    r"단계\s*별|\d+\s*단계|(?:첫|두|세|네|다음|이전|마지막)\s*(?:번째\s*)?단계|"
+    r"단계를\s*(?:밟|거)|"
+    r"사전\s*조건|준비\s*(?:해야|할|사항|요건|조건|물)|필수\s*(?:조건|요건)|선행\s*조건|"
+    r"prerequisite|precondition|prepar(?:e|ation)|requirements?\s+(?:before|for)|"
+    r"procedure|step[\s-]+by[\s-]+step|steps?\s+to\s+\w+|steps?\s+for\s+\w+ing\b|"
+    r"(?:what|which)\s+steps\b|(?:first|next|last|final)\s+step\b|step\s+\d|"
+    r"how\s+(?:do|does|can|should|to)\b|"
+    r"手順|方法(?!別)|どうやって|(?:する|れる)には|前提条件|事前に|準備"
+)
+
+
 def needed(turn: Any) -> bool:
     question = turn.question.casefold()
-    procedure = re.search(
-        r"절차|방법|단계|사전\s*조건|준비(?:\s*해야|\s*사항|\s*요건|\s*조건)?|"
-        r"필수\s*(?:조건|요건)|선행\s*조건|prerequisite|precondition|"
-        r"prepar(?:e|ation)|requirements?\s+(?:before|for)|"
-        r"procedure|steps|how (?:do|does|can|to)|手順|方法|前提条件|事前|準備",
-        question,
-    )
+    procedure = PROCEDURE.search(question)
     explanation = re.search(r"의미|설명|뜻|explain|meaning|definition|意味|説明", question)
     calculations = [
         call

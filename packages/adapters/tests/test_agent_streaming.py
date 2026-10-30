@@ -804,3 +804,69 @@ def test_automatic_tool_requests_share_effort_in_streaming_and_complete_calls(mo
     assert first["inferenceConfig"] == {"maxTokens": 2048}
     assert emitted == ["확인하겠습니다."]
     assert history == [{"role": "user", "content": [{"text": "문서에서 조건을 찾아줘"}]}]
+
+
+@pytest.mark.parametrize(
+    ("settings", "kept"),
+    [
+        ({"output_config": {"effort": "xhigh"}}, True),
+        ({"output_config": {"effort": "max"}}, True),
+        ({"thinking": {"type": "adaptive"}}, True),
+        ({"output_config": {"effort": "high"}}, False),
+    ],
+)
+def test_low_latency_is_not_sent_with_an_effort_or_thinking_it_cannot_take(
+    monkeypatch, settings, kept
+):
+    """between_tools is refused above effort high and takes no other thinking field."""
+    from adapters.models import agent_streaming
+
+    prepare = agent_streaming.asked_as
+
+    def prepared_with_settings(request, spec):
+        return prepare(request, spec) | {"additionalModelRequestFields": dict(settings)}
+
+    monkeypatch.setattr(agent_streaming, "asked_as", prepared_with_settings)
+    model_id = "global.anthropic.claude-sonnet-5-5"
+    client = ComposeClient(
+        [
+            delta(0, text=compose_json(section())),
+            {"messageStop": {"stopReason": "end_turn"}},
+        ]
+    )
+
+    async def ignore(_):
+        pass
+
+    asyncio.run(
+        StreamingClaudeAgentModel((model_id,), client).stream_compose(
+            model_id, [], [compose_tool()], 4096, ignore, low_latency=True
+        )
+    )
+    sent = client.requests[0]["additionalModelRequestFields"]
+    assert sent == (settings if kept else settings | {"thinking": {"type": "between_tools"}})
+
+
+def test_the_final_compose_writes_no_cache_point_after_its_last_message():
+    """Nothing reads the compose transcript as a prefix: its write would be paid for
+    nothing. The system prompt's point stays (other turns' composes read it)."""
+    model_id = "global.anthropic.claude-sonnet-5-5"
+    client = ComposeClient(
+        [
+            delta(0, text=compose_json(section())),
+            {"messageStop": {"stopReason": "end_turn"}},
+        ]
+    )
+
+    async def ignore(_):
+        pass
+
+    messages = [{"role": "user", "content": [{"text": "q"}]}]
+    asyncio.run(
+        StreamingClaudeAgentModel((model_id,), client).stream_compose(
+            model_id, messages, [compose_tool()], 4096, ignore
+        )
+    )
+    request = client.requests[0]
+    assert all("cachePoint" not in b for m in request["messages"] for b in m["content"])
+    assert request["system"][-1] == {"cachePoint": {"type": "default"}}

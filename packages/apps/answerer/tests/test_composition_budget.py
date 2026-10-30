@@ -302,3 +302,60 @@ def test_resumed_successful_compose_uses_validated_arguments_not_the_clipped_pre
         assert "host_truncated" in str(turn.messages[-1])
         assert turn.calls[0].result is None
     assert checks == [turn.id]
+
+
+@pytest.mark.parametrize(
+    ("read", "published"),
+    [
+        ("sources", True),
+        # A project definition read beside the sources (list_metrics) is never rewritten.
+        ("project", True),
+        # A calculation's sections may still be held to its rows shown (sections_held).
+        ("calculation", False),
+    ],
+)
+def test_sections_publish_unless_the_turn_read_what_a_later_check_may_rewrite(read, published):
+    now = datetime.now(UTC)
+    turn = AgentTurn(
+        id="turn-eligible",
+        project_id="project",
+        user="reader",
+        request_id="eligible-request-001",
+        conversation_id="conversation",
+        question="공급업체 평가 기준은 무엇인가요?",
+        model_id="global.anthropic.claude-sonnet-5-5",
+        created_at=now,
+        deadline=now + timedelta(minutes=5),
+        scope=AnsweredScope(),
+        source_revisions={"price": {"analysis_version": 1}},
+    )
+    if read == "project":
+        turn.graph_references = {"metric-1": {"kind": "project", "knowledge_version": 1}}
+    if read == "calculation":
+        turn.calls = [
+            ToolCall(id="c", name="ask", arguments={}, question_id="q-1", status="completed")
+        ]
+    asked = []
+
+    class Writer(CompletingRecorder):
+        async def stream_compose(
+            self, model_id, messages, tools, output_tokens, on_section, *, low_latency=False
+        ):
+            asked.append(low_latency)
+            await on_section({"text": "The criteria are listed.", "references": ["price"]})
+            return ModelReply(content=[])
+
+    loop = AgentLoop(
+        SimpleNamespace(save=lambda *_args, **_kwargs: None),
+        Writer(),
+        SimpleNamespace(),
+        can_publish_sections=lambda _turn: True,
+    )
+
+    async def check(_turn):
+        pass
+
+    loop.check = check
+    asyncio.run(loop.response(turn, [], forced="compose_answer"))
+    assert asked == [published]
+    assert len(turn.published_sections) == (1 if published else 0)

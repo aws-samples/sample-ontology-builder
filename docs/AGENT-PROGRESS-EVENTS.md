@@ -55,7 +55,7 @@ answerer runtime의 `agent_run` 스트림(`knoria_answerer.agent_stream.stream`)
 | `reading_data` | 데이터 질문(`ask`, 사람의 되묻기 답) 실행·검토 | 분할이면 `done`, `total` | 데이터를 조회하고 있습니다 ({total}개 중 {done}개 완료) |
 | `waiting_for_data` | 사용자당 데이터 질문 상한(429)으로 대기 | – | 앞선 데이터 질문이 끝나기를 기다리고 있습니다 |
 | `reviewing_results` | 도구를 쓴 뒤의 모델 응답 | – | 확인한 내용을 살펴보고 있습니다 |
-| `composing` | 답 본문 스트리밍, `compose_answer`, 마지막 강제 정리 | – | 답변을 작성하고 있습니다 |
+| `composing` | 답 본문 스트리밍(한 문장을 넘은 뒤: 도구 앞의 짧은 안내 한 문장은 그 응답의 단계로 둔다), `compose_answer`, 마지막 강제 정리 | – | 답변을 작성하고 있습니다 |
 | `checking_answer` | 답의 요청 충족 검토(모델 호출이 실제로 있을 때만) | – | 답변이 질문의 모든 부분을 다루는지 확인하고 있습니다 |
 | `coverage_repair` | 검토가 빠진 부분을 찾아 보완하는 응답 | – | 빠진 부분을 보완하고 있습니다 |
 

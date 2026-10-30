@@ -290,9 +290,10 @@ def test_a_preface_taken_back_never_sends_a_lower_step_number(
                 await asyncio.wait_for(seen_compose.wait(), 2)
             return reply
 
+    # Past one sentence: written as an answer, then ended with a tool call.
     preface = ModelReply(
         [
-            {"text": "자료를 확인하겠습니다."},
+            {"text": "자료를 확인하겠습니다. 등록된 지표부터 봅니다."},
             {"toolUse": {"toolUseId": "call-1", "name": "list_metrics", "input": {}}},
         ]
     )
@@ -326,6 +327,54 @@ def test_a_preface_taken_back_never_sends_a_lower_step_number(
     turn = enabled.get(connected, receipt["turn"]["id"], "alice")
     assert [s.sequence for s in turn.steps] == sorted({s.sequence for s in turn.steps})
     assert "composing" not in [s.step for s in turn.steps[:-1]]
+
+
+def test_a_one_sentence_preface_before_the_tools_is_never_said_as_composing(
+    app, client, as_user, connected, enabled
+):
+    """The prompt's one brief sentence before the tools streams as the step the turn is
+    in; the final answer's text, past one sentence, is the composing step."""
+    import asyncio
+
+    from knoria_answerer.agent_stream import AgentServices, stream
+    from knoria_answerer.stream import Services
+
+    receipt = create(client, as_user, connected)
+
+    class Prefacing(Model):
+        async def stream(self, model_id, messages, tools, output_tokens, on_text):
+            reply = self.responses.pop(0)
+            for block in reply.content:
+                if "text" in block:
+                    for piece in block["text"].split("|"):
+                        await on_text(piece)
+                        await asyncio.sleep(0.4)  # past the draft's flush interval
+            return reply
+
+    preface = ModelReply(
+        [
+            {"text": "등록된 지표를 확인하겠습니다."},
+            {"toolUse": {"toolUseId": "call-1", "name": "list_metrics", "input": {}}},
+        ]
+    )
+    answer = ModelReply([{"text": "등록된 지표는 두 개입니다.| 첫째는 결제 건수입니다."}])
+    routing = Prefacing(preface, answer)
+
+    async def scenario():
+        events = []
+        async for event in stream(
+            AgentServices(Services(api=app, poll_seconds=0.01), routing),
+            "alice",
+            connected,
+            receipt["turn"]["id"],
+        ):
+            events.append(event)
+        return events
+
+    events = asyncio.run(asyncio.wait_for(scenario(), 10))
+    steps = [e["step"] for e in events if e["type"] == "progress"]
+    assert "composing" in steps
+    assert "checking_definition" in steps[: steps.index("composing")]
 
 
 def test_a_document_the_reader_can_no_longer_see_is_not_named_again(

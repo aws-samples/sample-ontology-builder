@@ -343,14 +343,24 @@ class StreamingClaudeAgentModel(ClaudeAgentModel):
                     "toolChoice": {"tool": {"name": "compose_answer"}},
                 },
                 "inferenceConfig": {"maxTokens": output_tokens},
-            }
+            },
+            read_next=False,
         )
         prepared = asked_as(request, specs[0])
         structured = "toolConfig" not in prepared
-        if low_latency and structured and model(model_id) == "anthropic.claude-sonnet-5-5":
+        settings = prepared.get("additionalModelRequestFields", {})
+        effort = (settings.get("output_config") or {}).get("effort")
+        if (
+            low_latency
+            and structured
+            and model(model_id) == "anthropic.claude-sonnet-5-5"
+            and "thinking" not in settings
+            and effort not in {"xhigh", "max"}
+        ):
             # Opt in only after the host decides this is evidence-based composition,
             # not a new reasoning task. Sonnet 5.5 can skip up-front thinking:
             # https://platform.claude.com/docs/en/models/sonnet-5-5/whats-new-sonnet-5-5
+            # It takes no other thinking field and is refused above effort high.
             prepared["additionalModelRequestFields"] = {
                 **prepared.get("additionalModelRequestFields", {}),
                 "thinking": {"type": "between_tools"},
