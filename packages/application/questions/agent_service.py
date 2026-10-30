@@ -71,6 +71,7 @@ class AgentService:
         # review (question_terms.proposed): the same pending changes the engine's go to.
         self.changes = changes
         self.source_readable: Callable[[AgentTurn], bool] = lambda _turn: True
+        self.sections_readable: Callable[[AgentTurn], bool] = lambda _turn: False
         # Which of these documents the turn's reader may see now (agent_setup: their
         # document access); progress words name no other (agent_steps.progress_event).
         self.documents_readable: Callable[[AgentTurn, set[str]], set[str]] = lambda _turn, _ids: (
@@ -99,8 +100,10 @@ class AgentService:
             }
         )
         now = self.projects.scope_of(turn.project_id, turn.user) if scope is None else scope
-        return not within_scope(probe, now, self.relations(turn.project_id)).withheld and (
-            turn.source_scope is None or self.source_readable(turn)
+        return (
+            not within_scope(probe, now, self.relations(turn.project_id)).withheld
+            and (turn.source_scope is None or self.source_readable(turn))
+            and (not turn.published_sections or self.sections_readable(turn))
         )
 
     def passages_readable(self, turn: AgentTurn) -> set[str]:
@@ -341,18 +344,27 @@ class AgentService:
         if old is None:
             self.questions.put(projection)
             return
-        update(
-            self.questions,
-            turn.project_id,
-            turn.id,
-            lambda current: projection.model_copy(
+
+        def merged(current: Question) -> Question:
+            return projection.model_copy(
                 update={
                     "cancel_requested": current.cancel_requested or turn.cancel_requested,
                     "status": "clarified"
                     if current.status == "clarified" and projection.status == "needs_clarification"
                     else projection.status,
                 }
-            ).at_rev(current.rev),
+            ).at_rev(current.rev)
+
+        # A private progress/call checkpoint usually leaves this projection unchanged.
+        # Question equality ignores its write revision but includes protected fields
+        # such as answered_within, which a public model_dump would leave out.
+        if merged(old) == old:
+            return
+        update(
+            self.questions,
+            turn.project_id,
+            turn.id,
+            lambda current: None if (candidate := merged(current)) == current else candidate,
         )
 
     def claim(self, turn: AgentTurn) -> AgentTurn | None:
@@ -376,6 +388,8 @@ class AgentService:
         turn.cancel_requested |= latest.cancel_requested
         if turn.cancel_requested:
             turn.status, turn.text, turn.draft, turn.error = "cancelled", "", "", ""
+            turn.published_sections = []
+            turn.composition_pending = False
             turn.cleanup_pending = True
             turn.finished_at = turn.finished_at or datetime.now(UTC)
         turn.revision = latest.revision

@@ -29,6 +29,7 @@ from application.questions.agent_steps import (
 )
 from application.questions.agent_store import TurnChanged
 from application.questions.execution_trace import keep as keep_trace
+from application.questions.question_store import Question
 from application.refusals import Refused
 from knoria_answerer.stream import Services
 from knoria_api.agent_run import earlier_context, run_turn, validate_sources
@@ -57,7 +58,7 @@ async def changed(turn: AgentTurn) -> None:
         # Drafts are cumulative. Keep the newest text in one model response instead
         # of making a slow observer replay every old fragment through its read checks.
         # Preserve transitions, narration, and completion as separate observations.
-        if queued and same_draft(queued[-1], shown):
+        if queued and (same_draft(queued[-1], shown) or initial_update(queued[-1], shown)):
             queued[-1] = shown
         else:
             queued.append(shown)
@@ -79,6 +80,51 @@ def same_draft(before: TurnView, after: TurnView) -> bool:
     )
 
 
+def initial_update(before: TurnView, after: TurnView) -> bool:
+    """An empty initial state can yield to its newer progress or first text only."""
+    return (
+        not before.draft
+        and before.id == after.id
+        and before.conversation_id == after.conversation_id
+        and before.revision <= after.revision
+        and before.model_calls <= after.model_calls
+        and not (before.status == "running" and after.status == "queued")
+        and after.progress[: len(before.progress)] == before.progress
+        and all(
+            turn.status in {"queued", "running"}
+            and turn.model_calls <= 1
+            and not (
+                turn.calls
+                or turn.question_ids
+                or turn.narration
+                or turn.published_sections
+                or turn.document_evidence
+                or turn.withheld
+                or turn.cancel_requested
+            )
+            for turn in (before, after)
+        )
+    )
+
+
+def take_update(
+    updates: asyncio.Queue[TurnView], pending: TurnView | None, fallback: TurnView
+) -> TurnView:
+    # A blank state may already be held outside the queue while fresh reads run.
+    # Coalesce that prefix too, without stepping past a text/tool/state transition.
+    queued = [pending] if pending is not None else []
+    while not updates.empty():
+        queued.append(updates.get_nowait())
+    if not queued:
+        return fallback
+    current = queued.pop(0)
+    while queued and initial_update(current, queued[0]):
+        current = queued.pop(0)
+    for update in queued:
+        updates.put_nowait(update)
+    return current
+
+
 @dataclass
 class AgentServices:
     base: Services
@@ -88,6 +134,39 @@ class AgentServices:
     def agent(self) -> AgentService:
         result: AgentService = self.base.api.state.agent_service
         return result
+
+
+async def read_current(
+    services: AgentServices, principal: Principal, project: str, turn_id: str
+) -> tuple[AgentTurn, Question]:
+    """Independent guarded reads; the caller still checks current scope and pins."""
+    api = services.base.api
+
+    def projection() -> Question:
+        return get_question(
+            project,
+            turn_id,
+            principal,
+            api.state.projects,
+            api.state.questions,
+            api.state.question_runner,
+            services.agent.presented,
+        )
+
+    turn, question = await asyncio.gather(
+        asyncio.to_thread(services.agent.get, project, turn_id, principal.sub),
+        asyncio.to_thread(projection),
+        return_exceptions=True,
+    )
+    if isinstance(turn, BaseException):
+        raise turn
+    if turn.status in ENDED:
+        # get() may have settled terminal cleanup and written its projection while
+        # the parallel read still saw the old (or missing) Question. Read after it.
+        return turn, await asyncio.to_thread(projection)
+    if isinstance(question, BaseException):
+        raise question
+    return turn, question
 
 
 def ready_event(
@@ -186,12 +265,15 @@ async def stream(
         principal = Principal(user, user)
         realtime = cast(Runtime | None, getattr(api.state, "realtime", None))
         watch = realtime.watch(principal, project) if realtime else polling_watch
+        claimed = await asyncio.to_thread(services.agent.claim, turn)
+        if claimed is not None:
+            # Local updates are already queued. A notification subscription can
+            # take seconds to connect; it must not delay this authorized work.
+            launch(services, claimed)
+        # Subscribe before the initial snapshot so remote updates are covered too.
         changes = await observers.enter_async_context(
             watch("agent_turn", turn_id, services.base.poll_seconds)
         )
-        claimed = await asyncio.to_thread(services.agent.claim, turn)
-        if claimed is not None:
-            launch(services, claimed)
         shown = await asyncio.to_thread(
             get_question,
             project,
@@ -217,21 +299,17 @@ async def stream(
         narrated = 0
         offered: set[str] = set()
         while True:
-            turn = await asyncio.to_thread(services.agent.get, project, turn_id, user)
-            shown = await asyncio.to_thread(
-                get_question,
-                project,
-                turn_id,
-                principal,
-                api.state.projects,
-                api.state.questions,
-                api.state.question_runner,
-                services.agent.presented,
-            )
+            turn, shown = await read_current(services, principal, project, turn_id)
+            current = take_update(updates, pending, view(turn))
+            pending = None
+            # A first section may have arrived while the durable turn was being read.
+            # Validate the newer private pins before publishing that newer snapshot.
+            if current.published_sections and current.revision > turn.revision:
+                turn, shown = await read_current(services, principal, project, turn_id)
+                if current.revision > turn.revision:
+                    current = view(turn)
             readable = await asyncio.to_thread(services.agent.readable, turn)
             withheld = shown.withheld or ("" if readable else "access.narrowed")
-            current = pending or (updates.get_nowait() if not updates.empty() else view(turn))
-            pending = None
             if withheld or turn.cancel_requested or turn.status in {"failed", "cancelled"}:
                 current = view(turn, withheld=withheld)
                 while not updates.empty():

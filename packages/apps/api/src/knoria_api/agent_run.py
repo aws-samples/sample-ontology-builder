@@ -60,6 +60,9 @@ def validate_sources(state: Any, turn: AgentTurn) -> None:
 
     access = getattr(state, "document_access", None)
     policy = access.policy(turn.project_id, turn.user) if access else None
+    # One fresh, strongly consistent listing per validation boundary replaces two
+    # record reads for every document. Nothing is cached across a model/tool boundary.
+    blocking = store.blocking(turn.project_id)
 
     def validate(document_id: str) -> None:
         pin = turn.source_revisions[document_id]
@@ -97,7 +100,7 @@ def validate_sources(state: Any, turn: AgentTurn) -> None:
             # (core.documents.texts.meaning_revision), as is one a release before
             # pinned by its whole digest, unchanged; anything else it says is not.
             if not pins(analysis.model_dump(mode="json"), pin.get("analysis_revision")) or (
-                not pin.get("claims_withheld") and store.blocked(document)
+                not pin.get("claims_withheld") and blocking.blocked(document)
             ):
                 raise Refused(409, "선택한 과거 자료의 내용이나 판단이 바뀌었습니다.")
             return
@@ -110,7 +113,7 @@ def validate_sources(state: Any, turn: AgentTurn) -> None:
         if (
             (version is not None and document.analysis_version != version)
             or ((publication or pin.get("source_revision")) not in (None, stamp))
-            or (not pin.get("claims_withheld") and store.blocked(document))
+            or (not pin.get("claims_withheld") and blocking.blocked(document))
         ):
             raise Refused(
                 409, "답변에 사용한 자료의 버전이나 판단이 바뀌었습니다. 다시 질문해 주세요."
@@ -235,6 +238,8 @@ async def run_turn(
         async def sources(t: AgentTurn) -> None:
             await asyncio.to_thread(validate_sources, api.state, t)
 
+        from adapters.models.answer_coverage import needed as needs_coverage
+
         loop = AgentLoop(
             agent,
             model,
@@ -243,9 +248,22 @@ async def run_turn(
             validate_sources=sources,
             record_trace=record_trace,
             review_coverage=coverage,
+            can_publish_sections=lambda t: not needs_coverage(t),
         )
         if not turn.messages:
-            history = await client.data("conversation", turn.conversation_id)
+            # Discovery is independent of the conversation. Overlap these required
+            # reads; ModelTools keeps the schemas for the loop's later access.
+            # Collect both outcomes so a failed read leaves no sibling running after
+            # this private MCP session closes. Neither result starts a model call.
+            history, schemas = await asyncio.gather(
+                client.data("conversation", turn.conversation_id),
+                tools.schemas(),
+                return_exceptions=True,
+            )
+            if isinstance(history, BaseException):
+                raise history
+            if isinstance(schemas, BaseException):
+                raise schemas
             internal = {
                 part
                 for q in history["questions"]

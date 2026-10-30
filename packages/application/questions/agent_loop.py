@@ -1,6 +1,7 @@
 """Bounded Claude/tool loop. Ports make the exact loop usable by comparison evaluations."""
 
 import asyncio
+import copy
 import json
 import logging
 import time
@@ -23,7 +24,7 @@ from application.questions.agent_context import (
 )
 from application.questions.agent_counts import row_cuts, sections_held, text_held
 from application.questions.agent_evidence import cited
-from application.questions.agent_models import AgentTurn, Phase, ToolCall
+from application.questions.agent_models import AgentTurn, Phase, PublishedSection, ToolCall
 from application.questions.agent_service import AgentService, renew_due
 from application.questions.agent_steps import (
     answered_parts,
@@ -39,7 +40,7 @@ from application.questions.agent_steps import (
 )
 from application.questions.agent_store import TurnChanged
 from application.questions.agent_words import leaks, names_read, untrusted
-from application.questions.answer_grounding import AnswerSection, references, rendered
+from application.questions.answer_grounding import AnswerSection, references, rendered, resolve
 from application.questions.emf import say
 from application.questions.outside_parts import found_values, settled_against
 from application.questions.question_store import AnsweredScope
@@ -61,8 +62,12 @@ SYSTEM = [
             "database structures. Follow its typed links and evidence, not equal labels. "
             "A declared table is not proof that a database table exists; a source assertion "
             "is not an execution rule. "
-            "When source evidence and project criteria or calculation results are combined, "
-            "finish with compose_answer. Cite exact host-provided reference IDs per section; "
+            "For any answer based on read documents or source evidence, "
+            "finish with the offered final-answer tool. If begin_answer is offered, call it "
+            "alone with empty input once evidence gathering is complete, without drafting "
+            "the answer first; a dedicated next response writes it. Otherwise use compose_answer. "
+            "This applies to every source-based answer, including one using only documents. "
+            "Cite exact host-provided reference IDs per section; "
             "the host determines and labels each section's basis. "
             "Keep source claims, project definitions and computed results in separate sections; "
             "never combine different basis kinds in one section. "
@@ -84,8 +89,8 @@ SYSTEM = [
             "project definition. Do not ask people to approve concepts or empty a review queue "
             "before answering a source question. "
             "When answering from documents, websites, collection summaries or earlier "
-            "source-based answers, mark that content as 'source-based, not approved' "
-            "(in Korean: '자료 기준, 미승인'); cite the source and keep its context. "
+            "source-based answers, cite the source and keep its context. The host adds "
+            "the source-basis and approval labels; never repeat these labels in section text. "
             "Never pass definitions, criteria, thresholds or filters learned from those sources "
             "to ask, even if they appeared in an earlier answer. Pass only the person's own "
             "database question and explicit constraints; ask must resolve business definitions "
@@ -176,7 +181,7 @@ log = logging.getLogger(__name__)
 WRAP_UP = (
     "This turn is at its limit: its context is nearly full or this is its last response. "
     "Answer now from the results already gathered, saying what remains unchecked; call no "
-    "further tool except compose_answer."
+    "further tool except the offered final-answer tool (begin_answer or compose_answer)."
 )
 # The wrap-up of a turn that has asked no data question: its one ask is still admitted
 # (_admitted), so the model is told it may still ask the data part (eval P case 0: told
@@ -185,7 +190,8 @@ WRAP_UP_UNASKED = (
     "This turn is at its limit: its context is nearly full or this is its last response. "
     "If the question asks for figures or records from the database and no ask has run, "
     "call ask once now for that part. Otherwise answer now from the results already "
-    "gathered, saying what remains unchecked; call no further tool except compose_answer."
+    "gathered, saying what remains unchecked; use the offered final-answer tool "
+    "(begin_answer or compose_answer)."
 )
 # Said once the documents' share of a turn is spent while no data question has run
 # (eval P case 0: ten document calls used up the turn, the wrap-up dropped the data
@@ -222,7 +228,7 @@ READ_NOTES = {
     "en": "The answer could not be composed. The documents this question read are:",
     "ja": "回答をまとめられませんでした。この質問で確認した資料は次のとおりです。",
 }
-FINAL_TOOLS = frozenset({"compose_answer", "clarify"})
+FINAL_TOOLS = frozenset({"compose_answer", "begin_answer", "clarify"})
 # The output cap of the forced last compose: the whole answer is its one tool input, and
 # a response cut at the turn's cap is what forced it (N review fix 5).
 FORCED_COMPOSE_TOKENS = 4096
@@ -344,7 +350,23 @@ class StreamingAgentModel(Protocol):
     ) -> ModelReply: ...
 
 
+@runtime_checkable
+class StreamingComposingAgentModel(Protocol):
+    async def stream_compose(
+        self,
+        model_id: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        output_tokens: int,
+        on_section: Callable[[dict[str, Any]], Awaitable[None]],
+        *,
+        low_latency: bool = False,
+    ) -> ModelReply: ...
+
+
 def tool_phase(name: str) -> Phase:
+    if name in {"begin_answer", "compose_answer"}:
+        return "compose"
     if name == "clarify":
         return "understand"
     if name in {"ask", "reply"}:
@@ -428,11 +450,13 @@ class AgentLoop:
         validate_sources: Callable[[AgentTurn], Awaitable[None]] | None = None,
         record_trace: Callable[[Any], None] | None = None,
         review_coverage: Callable[[AgentTurn], Awaitable[dict[str, Any]]] | None = None,
+        can_publish_sections: Callable[[AgentTurn], bool] | None = None,
     ) -> None:
         self.service, self.model, self.tools, self.changed = service, model, tools, changed
         self.validate_sources = validate_sources
         self.record_trace = record_trace
         self.review_coverage = review_coverage
+        self.can_publish_sections = can_publish_sections
 
     async def _coverage_ready(self, turn: AgentTurn, call_id: str = "") -> bool:
         if self.review_coverage is None or turn.clarification:
@@ -571,6 +595,9 @@ class AgentLoop:
         elif turn.progress and turn.progress[-1].phase in {"query", "review", "wait"}:
             turn.advance("review")
         if forced is not None:
+            if not turn.published_sections:
+                turn.composition_id = f"{turn.id}:compose:{turn.model_calls}"
+            turn.composition_pending = True
             step_to(turn, "composing")
         else:
             thinking(turn)
@@ -607,6 +634,20 @@ class AgentLoop:
         from core.query.execution_trace import span
 
         with span("agent.model", call=turn.model_calls, forced=forced or None):
+            if forced == "compose_answer" and isinstance(model, StreamingComposingAgentModel):
+                return await self._stream_composition(turn, model, schemas)
+            # Keep the full schema set for budget accounting and execution, but source
+            # gathering sees only the small transition tool, not a long answer argument.
+            shown = [s for s in schemas if s.get("toolSpec", {}).get("name") != "begin_answer"]
+            if turn.source_revisions and isinstance(model, StreamingComposingAgentModel):
+                shown = [
+                    s for s in schemas if s.get("toolSpec", {}).get("name") != "compose_answer"
+                ]
+            budget = (
+                max(turn.limits.output_tokens, FORCED_COMPOSE_TOKENS)
+                if turn.source_revisions
+                else turn.limits.output_tokens
+            )
             if forced is not None and isinstance(model, ComposingAgentModel):
                 # Not streamed: the forced call's text is its JSON input, never shown.
                 return await model.complete(
@@ -617,12 +658,85 @@ class AgentLoop:
                     forced=forced,
                 )
             if isinstance(model, StreamingAgentModel):
-                return await model.stream(
-                    turn.model_id, turn.messages, schemas, turn.limits.output_tokens, text
-                )
-            return await model.complete(
-                turn.model_id, turn.messages, schemas, turn.limits.output_tokens
+                return await model.stream(turn.model_id, turn.messages, shown, budget, text)
+            return await model.complete(turn.model_id, turn.messages, shown, budget)
+
+    async def _stream_composition(
+        self, turn: AgentTurn, model: StreamingComposingAgentModel, schemas: list[dict[str, Any]]
+    ) -> ModelReply:
+        pieces: list[dict[str, Any]] = []
+        known = references(turn)
+        eligible = bool(
+            turn.source_revisions
+            and known
+            and all(ref["kind"] == "source" for ref in known.values())
+            and self.can_publish_sections
+            and self.can_publish_sections(turn)
+        )
+        # A reconnect attaches to this durable prefix. A reclaimed writer reproduces
+        # it exactly before appending; a different prefix is refused, never replaced.
+        prior = [part.model_dump(mode="json") for part in turn.published_sections]
+        messages = turn.messages
+        if prior:
+            messages = copy.deepcopy(messages)
+            kept = [
+                {"text": p["text"], "references": [r["id"] for r in p["references"]]} for p in prior
+            ]
+            instruction = {
+                "text": "The following source sections were already delivered. "
+                "Return them verbatim as the first sections, in this exact order, then append "
+                "any remaining sections. Never rewrite or omit this prefix.\n" + untrusted(kept)
+            }
+            if messages and messages[-1]["role"] == "user":
+                messages[-1]["content"].append(instruction)
+            else:
+                messages.append({"role": "user", "content": [instruction]})
+
+        async def section(piece: dict[str, Any]) -> None:
+            pieces.append(piece)
+            if not eligible:
+                if renew_due(turn, datetime.now(UTC)):
+                    await self.check(turn)
+                    await asyncio.to_thread(self.service.save, turn, project=False)
+                return
+            verified = resolve(turn, {"sections": pieces})
+            await self.check(turn)
+            index = len(pieces) - 1
+            part = verified[-1]
+            public = PublishedSection(
+                id=f"{turn.composition_id}:{index}",
+                index=index,
+                text=part.text,
+                kinds=part.kinds,
+                references=[
+                    {
+                        key: value
+                        for key, value in ref.items()
+                        if key in {"id", "kind", "document_id"}
+                    }
+                    for ref in part.references
+                ],
             )
+            if index < len(prior):
+                if public.model_dump(mode="json") != prior[index]:
+                    raise ValueError("The final writer changed an already published section")
+                return
+            turn.published_sections.append(public)
+            if turn.first_result_at is None:
+                turn.first_result_at = datetime.now(UTC)
+            await asyncio.to_thread(self.service.save, turn, project=False)
+            if self.changed:
+                await self.changed(turn)
+
+        reply = await model.stream_compose(
+            turn.model_id,
+            messages,
+            schemas,
+            max(turn.limits.output_tokens, FORCED_COMPOSE_TOKENS),
+            section,
+            low_latency=eligible,
+        )
+        return reply
 
     async def check(self, turn: AgentTurn) -> None:
         latest = await asyncio.to_thread(self.service.get, turn.project_id, turn.id, turn.user)
@@ -685,7 +799,9 @@ class AgentLoop:
     async def _run(self, turn: AgentTurn) -> None:
         # A checkpoint reserved this call but did not record its outcome. Preserve
         # possible billing even when cancellation/authority checks stop the resume.
-        interrupted_review = turn.answer_check_pending
+        interrupted_review = turn.answer_check_pending or (
+            turn.composition_pending and turn.final_compose == "sent"
+        )
         if interrupted_review:
             turn.model_usd = None
         try:
@@ -840,7 +956,11 @@ class AgentLoop:
                 self._keep_data_room(turn, schemas)
                 if not await self._within_context(turn, schemas):
                     break
-                forced = "compose_answer" if turn.final_compose == "due" else None
+                forced = (
+                    "compose_answer"
+                    if turn.final_compose == "due" or turn.composition_pending
+                    else None
+                )
                 if forced:
                     turn.final_compose = "sent"
                 # Survives a lost model response: response() checkpoints it before its call.
@@ -855,6 +975,10 @@ class AgentLoop:
                     else None
                 )
                 if reply.stop == "max_tokens":
+                    if turn.published_sections:
+                        raise TurnLimit(
+                            "답변 생성이 길이 한도에서 중단되었습니다. 다시 질문해 주세요."
+                        )
                     if self._can_compose(turn, schemas):
                         # Cut at the output cap (a long draft): one last response, made to
                         # compose from what the turn read, with a larger cap
@@ -867,6 +991,7 @@ class AgentLoop:
                         await self._answer_gathered(turn, "calls")
                         break
                     raise TurnLimit("모델의 응답 길이 한도에 도달했습니다.")
+                turn.composition_pending = False
                 if not reply.content:
                     raise ValueError("모델이 응답을 반환하지 않았습니다.")
                 # Preserve provider continuity blocks in the private transcript. Only text
@@ -937,6 +1062,8 @@ class AgentLoop:
         finally:
             if turn.status in {"failed", "cancelled"}:
                 turn.text = ""
+                turn.published_sections = []
+                turn.composition_pending = False
             if turn.status in {"completed", "failed", "cancelled"}:
                 if (
                     turn.status == "completed"
@@ -1164,6 +1291,10 @@ class AgentLoop:
         gathered, said as such; with none, the limit it reached fails the turn. An answer
         composed before a coverage repair that did not land is that answer, its missing
         parts said (_coverage_ready)."""
+        # A displayed prefix cannot be silently completed by unrelated fallback
+        # prose. A resumed writer without enough budget must end explicitly.
+        if turn.published_sections:
+            raise TurnLimit("답변을 이어 쓸 수 있는 작업 한도에 도달했습니다. 다시 질문해 주세요.")
         fallback = turn.composed_fallback
         if fallback.get("text"):
             turn.text = str(fallback["text"])
@@ -1239,9 +1370,11 @@ class AgentLoop:
             return False
         results: list[dict[str, Any]] = []
         grounded: tuple[str, dict[str, Any]] | None = None
+        begin_answer = False
         for use in uses:
-            await self.check(turn)
             call = next(c for c in turn.calls if c.id == use["toolUseId"])
+            if call.result is not None:
+                await self.check(turn)
             if call.result is None:
                 call.status, call.started_at = "running", call.started_at or datetime.now(UTC)
                 turn.advance(tool_phase(call.name), call.id)
@@ -1299,6 +1432,8 @@ class AgentLoop:
                 return False
             if call.result and call.result.get("status") == "cancelled":
                 raise StopTurn()
+            if call.result and call.result.get("status") == "begin_answer":
+                begin_answer = True
             if call.result and call.result.get("status") == "grounded_answer":
                 grounded = call.id, call.result
             results.append(
@@ -1313,10 +1448,25 @@ class AgentLoop:
         turn.messages.append({"role": "user", "content": results})
         for use in uses:
             next(c for c in turn.calls if c.id == use["toolUseId"]).result = None
+        if begin_answer:
+            turn.final_compose = "due"
+            turn.composition_pending = True
+            await self.checkpoint(turn)
+            return True
         if grounded:
             call_id, result = grounded
             turn.answer_sections = result["sections"]
             turn.text = result["message"]
+            if turn.published_sections:
+                final = result["sections"]
+                if len(final) != len(turn.published_sections) or any(
+                    part.text != section["text"]
+                    or part.kinds != section["kinds"]
+                    or [ref["id"] for ref in part.references]
+                    != [ref["id"] for ref in section["references"]]
+                    for part, section in zip(turn.published_sections, final, strict=True)
+                ):
+                    raise ValueError("The completed answer differs from its published sections")
             if cuts := row_cuts(turn.messages):
                 # Each section citing a result cut at its rows shown never says them as
                 # its count (agent_counts).

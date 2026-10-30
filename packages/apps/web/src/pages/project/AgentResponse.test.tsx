@@ -1,6 +1,7 @@
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import type { AgentTurn } from '../../lib/agentChat';
+import i18n from '../../i18n';
+import type { AgentTurn, PublishedAnswerSection } from '../../lib/agentChat';
 import type { Question } from '../../lib/questions';
 import { AgentResponse } from './AgentResponse';
 
@@ -40,9 +41,10 @@ const preface = { sequence: 1, source: 'agent' as const, kind: 'preface', text }
 const renderTurn = (next: Partial<AgentTurn>, q = question) => (
   <AgentResponse question={q} turn={{ ...turn, ...next }} />
 );
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   vi.useRealTimers();
+  await act(() => i18n.changeLanguage('ko'));
 });
 
 test('no event or elapsed time fabricates model text', () => {
@@ -147,3 +149,132 @@ test.each(['before-clear', 'after-clear'])(
     expect(container.querySelectorAll('p')[1]).toHaveTextContent(partial);
   },
 );
+
+const section = (
+  index: number,
+  text: string,
+  kind: PublishedAnswerSection['kinds'][number] = 'source',
+): PublishedAnswerSection => ({
+  id: `q1:section:${index}`,
+  index,
+  text,
+  kinds: [kind],
+  references: [{ id: `reference-${index}`, kind, document_id: 'admin-guide' }],
+});
+
+const completedQuestion = (message: string): Question => ({
+  ...question,
+  status: 'chat',
+  answer: {
+    question: question.question,
+    status: 'chat',
+    message,
+    spec: null,
+    sql: '',
+    columns: [],
+    rows: [],
+    notes: [],
+    clarification: null,
+    knowledge_version: 1,
+    elapsed_ms: {},
+    scanned_bytes: 0,
+  },
+});
+
+test('complete sections arrive before done, append once, and keep their DOM on completion', async () => {
+  const one = section(0, '허용된 네트워크 연결을 먼저 확인하세요.');
+  const two = section(1, '다운로드 시간대와 **저장 공간**도 확인하세요.');
+  const { container, rerender } = render(renderTurn({ narration: [preface] }));
+  await waitFor(() => expect(container.querySelector('p')).toHaveTextContent(text));
+  const prefaceNode = container.querySelector('p');
+  rerender(renderTurn({ narration: [preface], published_sections: [one] }));
+  await waitFor(() =>
+    expect(container.querySelector('[data-answer-section] p')).toHaveTextContent(one.text),
+  );
+  const firstSection = container.querySelector('[data-answer-section]');
+  const firstParagraph = firstSection?.querySelector('p');
+  expect(container.querySelector('.agent-prose')).toHaveAttribute('aria-busy', 'true');
+  expect(container.querySelector('p')).toBe(prefaceNode);
+  expect(container.querySelectorAll('.agent-answer-basis')).toHaveLength(1);
+  rerender(renderTurn({ narration: [preface], published_sections: [{ ...one }, two] }));
+  await waitFor(() => expect(container).toHaveTextContent('저장 공간'));
+  expect(container.querySelectorAll('[data-answer-section]')).toHaveLength(2);
+  expect(container.querySelector('[data-answer-section]')).toBe(firstSection);
+  expect(firstSection?.querySelector('p')).toBe(firstParagraph);
+  expect(container.querySelectorAll('.agent-answer-basis')).toHaveLength(1);
+  expect(container).not.toHaveTextContent('reference-0');
+  rerender(
+    renderTurn(
+      { status: 'completed', narration: [preface], published_sections: [one, two] },
+      completedQuestion(`**자료 기준**\n${one.text}\n\n**자료 기준**\n${two.text}`),
+    ),
+  );
+  expect(container.querySelector('[data-answer-section]')).toBe(firstSection);
+  expect(firstSection?.querySelector('p')).toBe(firstParagraph);
+  expect(container.querySelector('p')).toBe(prefaceNode);
+  expect(container.querySelectorAll('p')).toHaveLength(3);
+  expect(container.querySelector('.agent-prose')).not.toHaveAttribute('aria-busy');
+  expect(container.querySelectorAll('.agent-answer-basis')).toHaveLength(1);
+});
+
+test('basis metadata labels each contiguous group once without rewriting model prose', async () => {
+  const { container } = render(
+    renderTurn({
+      published_sections: [
+        section(0, '자료 기준이라는 표현도 원문에는 쓰여 있습니다.'),
+        section(1, '관리자 가이드의 설명입니다.'),
+        section(2, '프로젝트에서 승인한 기준입니다.', 'project'),
+        section(3, '계산한 결과입니다.', 'calculation'),
+      ],
+    }),
+  );
+  await waitFor(() =>
+    expect(container.querySelectorAll('[data-answer-section] p')).toHaveLength(4),
+  );
+  expect(
+    [...container.querySelectorAll('.agent-answer-basis')].map((node) => node.textContent),
+  ).toEqual(['자료 기준 · 미승인', '프로젝트 기준', '계산 결과']);
+  expect(container).toHaveTextContent('자료 기준이라는 표현도 원문에는 쓰여 있습니다.');
+});
+
+test.each([
+  { withheld: 'source.access' },
+  { cancel_requested: true },
+  { status: 'cancelled' as const },
+  { status: 'failed' as const },
+])('unsafe or stopped turn clears already published sections: %j', async (over) => {
+  const published_sections = [section(0, '제한된 자료의 문단')];
+  const { container, rerender } = render(renderTurn({ published_sections }));
+  await waitFor(() => expect(container).toHaveTextContent('제한된 자료의 문단'));
+  rerender(renderTurn({ published_sections, ...over }));
+  expect(container.textContent).toBe('');
+});
+
+test('a language switch hides original sections and uses the translated final answer', async () => {
+  const one = section(0, '허용된 네트워크를 확인하세요.');
+  const { container, rerender } = render(
+    renderTurn({ published_sections: [one], draft: '한국어 초안' }),
+  );
+  await waitFor(() => expect(container).toHaveTextContent(one.text));
+  await act(() => i18n.changeLanguage('en'));
+  expect(container.textContent).toBe('');
+  rerender(
+    renderTurn(
+      { status: 'completed', published_sections: [one] },
+      completedQuestion('Check the permitted network.'),
+    ),
+  );
+  await waitFor(() => expect(container).toHaveTextContent('Check the permitted network.'));
+  expect(container).not.toHaveTextContent(one.text);
+  expect(container.querySelector('[data-answer-section]')).toBeNull();
+});
+
+test('completed historical sections render in place without replaying an arrival animation', async () => {
+  const one = section(0, '허용된 네트워크를 확인하세요.');
+  const { container } = render(
+    renderTurn({ status: 'completed', published_sections: [one] }, completedQuestion(one.text)),
+  );
+  await waitFor(() => expect(container).toHaveTextContent(one.text));
+  expect(container.querySelectorAll('[data-answer-section]')).toHaveLength(1);
+  expect(container.querySelector('.agent-answer-section-arrived')).toBeNull();
+});

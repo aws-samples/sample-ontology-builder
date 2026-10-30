@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import pytest
 
@@ -31,6 +32,7 @@ def test_stream_records_connect_failure_and_usage_and_can_close_from_another_thr
     record = trace.spans[0]
     assert record["usage"]["cacheReadInputTokens"] == 12
     assert record["first_token_ms"] >= 0
+    assert record["first_text_ms"] >= record["first_token_ms"]
     assert record["closed"] and record["status"] == "completed"
 
     class Broken:
@@ -41,6 +43,90 @@ def test_stream_records_connect_failure_and_usage_and_can_close_from_another_thr
         ObservedStreamingClient(Broken()).converse_stream(modelId="model")
     assert trace.spans[-1]["status"] == "failed"
     assert "private input" not in str(trace.payload())
+
+
+def test_stream_distinguishes_first_public_text_from_private_deltas(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(
+        "adapters.models.observed.time", SimpleNamespace(monotonic=lambda: clock[0])
+    )
+    events = [
+        (0.02, {"contentBlockDelta": {"delta": {"reasoningContent": {"text": "private thought"}}}}),
+        (0.03, {"contentBlockDelta": {"delta": {"toolUse": {"input": "private argument"}}}}),
+        (0.04, {"contentBlockDelta": {"delta": {"text": ""}}}),
+        (0.07, {"contentBlockDelta": {"delta": {"text": "private customer words"}}}),
+        (0.09, {"contentBlockDelta": {"delta": {"text": "later customer words"}}}),
+        (0.12, {"messageStop": {"stopReason": "tool_use"}}),
+    ]
+
+    class Stream:
+        closed = 0
+
+        def __iter__(self):
+            for at, event in events:
+                clock[0] = at
+                yield event
+
+        def close(self):
+            self.closed += 1
+
+    source = Stream()
+
+    class Client:
+        def converse_stream(self, **request):
+            clock[0] = 0.01
+            return {"stream": source}
+
+    trace = Trace({"question_id": "q"})
+    with tracing(trace):
+        received = list(
+            ObservedStreamingClient(Client()).converse_stream(modelId="model")["stream"]
+        )
+    assert all(actual is expected for actual, (_, expected) in zip(received, events, strict=True))
+    assert source.closed == 1
+    record = trace.spans[0]
+    assert record["connect_ms"] == 10
+    assert record["first_token_ms"] == 20
+    assert record["first_text_ms"] == 70
+    assert record["stop"] == "tool_use"
+    assert record["status"] == "completed"
+    for private in (
+        "private thought",
+        "private argument",
+        "private customer words",
+        "later customer words",
+    ):
+        assert private not in str(trace.payload())
+
+
+@pytest.mark.parametrize(
+    "delta",
+    [
+        {"reasoningContent": {"text": "private thought"}},
+        {"toolUse": {"input": "private argument"}},
+        {"text": ""},
+    ],
+)
+def test_stream_without_public_text_leaves_its_timing_unknown(delta):
+    class Stream:
+        def __iter__(self):
+            yield {"contentBlockDelta": {"delta": delta}}
+            yield {"messageStop": {"stopReason": "end_turn"}}
+
+        def close(self):
+            pass
+
+    class Client:
+        def converse_stream(self, **request):
+            return {"stream": Stream()}
+
+    trace = Trace({"question_id": "q"})
+    with tracing(trace):
+        list(ObservedStreamingClient(Client()).converse_stream(modelId="model")["stream"])
+    record = trace.spans[0]
+    assert record["first_token_ms"] >= 0
+    assert "first_text_ms" not in record
+    assert record["stop"] == "end_turn"
 
 
 def test_plain_thread_pool_keeps_the_requests_trace_and_policy():

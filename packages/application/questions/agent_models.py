@@ -19,7 +19,7 @@ from core.query.answer import Answer
 from core.query.spec import Clarification, Option
 from core.response_language import ResponseLanguage
 
-PROMPT_VERSION = "agent-chat-8"
+PROMPT_VERSION = "agent-chat-9"
 TurnStatus = Literal["queued", "running", "waiting", "completed", "cancelled", "failed"]
 CallStatus = Literal["planned", "waiting", "running", "completed", "failed"]
 ENDED = frozenset({"completed", "cancelled", "failed"})
@@ -109,6 +109,20 @@ class DocumentPassage(BaseModel):
     source_url: str = ""
     uri: str = ""
     via: Literal["search_documents", "get_document_evidence"]
+
+
+class PublishedSection(BaseModel):
+    """Complete source paragraph whose references and live access were checked."""
+
+    id: str
+    index: int
+    text: str
+    kinds: list[Literal["source", "project", "calculation"]]
+    references: list[dict[str, Any]]
+
+
+class BeginAnswerInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
 
 class ChoiceInput(BaseModel):
@@ -225,6 +239,11 @@ class AgentTurn(BaseModel):
         default_factory=dict, exclude_if=lambda v: not v
     )
     answer_sections: list[dict[str, Any]] = Field(default_factory=list, exclude_if=lambda v: not v)
+    published_sections: list[PublishedSection] = Field(
+        default_factory=list, exclude_if=lambda v: not v
+    )
+    composition_pending: bool = Field(default=False, exclude_if=lambda v: not v)
+    composition_id: str = Field(default="", exclude_if=lambda v: not v)
     # The texts the turn's data results that came back with rows compared a column with
     # (outside_parts.found_values): a later card asking of rows outside the default for
     # one of them is settled (its results leave the calls once in the transcript).
@@ -444,6 +463,7 @@ class TurnView(BaseModel):
     narration: list[NarrationView] = []
     # The document passages its answer cites, of documents its reader may see now.
     document_evidence: list[DocumentPassage] = []
+    published_sections: list[PublishedSection] = []
 
 
 def view(
@@ -480,6 +500,9 @@ def view(
         withheld=withheld,
         narration=[] if withheld else narration_views(turn),
         document_evidence=passages_shown(turn, readable_documents) if not withheld else [],
+        published_sections=[]
+        if withheld or turn.cancel_requested or turn.status in {"failed", "cancelled"}
+        else turn.published_sections,
     )
 
 

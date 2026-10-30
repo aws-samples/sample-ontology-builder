@@ -9,6 +9,19 @@ import type { ClarifyReply, Question } from './questions';
 /** A passage a document answer cites, as its reader may see it (agent_models.DocumentPassage). */
 export type DocumentPassage = components['schemas']['DocumentPassage'];
 
+/** Complete answer sections checked against the references read by this turn. */
+export type PublishedAnswerSection = {
+  id: string;
+  index: number;
+  text: string;
+  kinds: ('source' | 'project' | 'calculation')[];
+  references: {
+    id: string;
+    kind: 'source' | 'project' | 'calculation';
+    document_id?: string;
+  }[];
+};
+
 export type AgentTurn = {
   id: string;
   conversation_id: string;
@@ -25,6 +38,8 @@ export type AgentTurn = {
   model_usd: number | null;
   revision?: number;
   draft?: string;
+  /** Cumulative, stable sections in the question's response language. */
+  published_sections?: PublishedAnswerSection[];
   progress?: {
     sequence: number;
     phase: 'understand' | 'knowledge' | 'documents' | 'query' | 'review' | 'compose' | 'wait';

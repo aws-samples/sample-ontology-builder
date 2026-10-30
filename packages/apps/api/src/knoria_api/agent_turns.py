@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from application.projects.access import Role, require
-from application.questions.agent_models import TurnInput, TurnView, view
+from application.questions.agent_models import AgentTurn, TurnInput, TurnView, view
 from application.questions.agent_service import AgentService
 from application.questions.question_intake import conversation_or_404
 from application.questions.question_store import Question
@@ -34,6 +34,26 @@ class TurnsResponse(BaseModel):
     turns: list[TurnView]
 
 
+def _turn_response(
+    turn: AgentTurn,
+    principal: CurrentPrincipal,
+    agent: Service,
+    projects: Projects,
+    questions: Questions,
+    runner: Runner,
+) -> TurnResponse:
+    # Intake already returns the owned turn. Still read the public question through
+    # its current membership/scope checks, and recheck every private field's access.
+    question = get_question(
+        turn.project_id, turn.id, principal, projects, questions, runner, agent.presented
+    )
+    withheld = question.withheld or ("" if agent.readable(turn) else "access.narrowed")
+    return TurnResponse(
+        turn=view(turn, withheld=withheld, readable_documents=agent.passages_readable(turn)),
+        question=question,
+    )
+
+
 @router.get("/turns/{turn_id}")
 def get_turn(
     project_id: str,
@@ -45,14 +65,7 @@ def get_turn(
     runner: Runner,
 ) -> TurnResponse:
     turn = agent.get(project_id, turn_id, principal.sub)
-    question = get_question(
-        project_id, turn_id, principal, projects, questions, runner, agent.presented
-    )
-    withheld = question.withheld or ("" if agent.readable(turn) else "access.narrowed")
-    return TurnResponse(
-        turn=view(turn, withheld=withheld, readable_documents=agent.passages_readable(turn)),
-        question=question,
-    )
+    return _turn_response(turn, principal, agent, projects, questions, runner)
 
 
 @router.post("/turns", status_code=202)
@@ -71,8 +84,8 @@ def create_turn(
     require(projects, project_id, principal.sub, Role.VIEWER)
     if not project_agent_enabled(request.app, project_id, principal.sub):
         raise HTTPException(409, "에이전트 챗봇은 아직 기본 경로로 켜지지 않았습니다.")
-    turn = agent.create(project_id, principal.sub, body)
-    return get_turn(project_id, turn.id, principal, agent, projects, questions, runner)
+    turn = agent.settle(agent.create(project_id, principal.sub, body))
+    return _turn_response(turn, principal, agent, projects, questions, runner)
 
 
 @router.get("/conversations/{conversation_id}/turns")

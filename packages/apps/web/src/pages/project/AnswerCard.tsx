@@ -1099,6 +1099,13 @@ function TranslatedAnswerCard({
 }: PresentedAnswerProps & { projectId: string }) {
   const { t } = useTranslation('project');
   const wording = useAnswerWording(projectId, props.question);
+  // A wording pass can also repair an answer written in the wrong language even
+  // when the request's language matches the screen. Do not cover that translation
+  // with the original sections; normal completion keeps the published nodes intact.
+  const agent =
+    props.agent && wording.question.answer?.message !== props.question.answer?.message
+      ? { ...props.agent, turn: { ...props.agent.turn, published_sections: [] } }
+      : props.agent;
   return (
     <>
       {wording.pending && (
@@ -1115,7 +1122,7 @@ function TranslatedAnswerCard({
           </button>
         </p>
       )}
-      <AnswerCardContent {...props} question={wording.question} />
+      <AnswerCardContent {...props} question={wording.question} agent={agent} />
       <ContentReady ready={!wording.pending} onReady={onContentReady} />
     </>
   );

@@ -1,7 +1,9 @@
+import { FileText } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ModelMarkdown, preloadMarkdown } from '../../components/ModelMarkdown';
 import { locale } from '../../i18n';
-import type { AgentTurn } from '../../lib/agentChat';
+import type { AgentTurn, PublishedAnswerSection } from '../../lib/agentChat';
 import type { LiveTurn } from '../../lib/agentProgress';
 import type { Question } from '../../lib/questions';
 
@@ -20,7 +22,9 @@ export function AgentResponse({
   live?: LiveTurn;
   mode?: 'all' | 'preface' | 'answer';
 }) {
+  const { t } = useTranslation('agent');
   const language = locale();
+  const sameLanguage = !question.response_language || question.response_language === language;
   const running = question.status === 'running';
   const blocked = Boolean(
     question.withheld ||
@@ -33,7 +37,7 @@ export function AgentResponse({
     turn.status === 'cancelled',
   );
   const prefaces = new Map<number, { sequence: number; text: string }>();
-  if (!blocked && (!question.response_language || question.response_language === language))
+  if (!blocked && sameLanguage)
     for (const line of turn.narration ?? [])
       if (line.source === 'agent') prefaces.set(line.sequence, line);
   if (!blocked)
@@ -41,7 +45,9 @@ export function AgentResponse({
       if (line.source === 'agent' && line.language === language && line.turn_id === turn.id)
         prefaces.set(line.sequence, line);
   const before = Math.max(0, ...prefaces.keys());
-  const draft = blocked ? '' : (turn.draft ?? '');
+  const draft = blocked || !sameLanguage ? '' : (turn.draft ?? '');
+  const sections =
+    !blocked && sameLanguage && mode !== 'preface' ? (turn.published_sections ?? []) : [];
   const [held, setHeld] = useState({
     call: turn.model_calls,
     text: draft,
@@ -52,7 +58,7 @@ export function AgentResponse({
   if (running && !animated) setAnimated(true);
   if (
     (draft && (draft !== held.text || turn.model_calls !== held.call)) ||
-    (blocked && held.text)
+    ((blocked || !sameLanguage) && held.text)
   ) {
     const newResponse =
       turn.model_calls !== held.call || !held.text || !draft.startsWith(held.text);
@@ -90,9 +96,15 @@ export function AgentResponse({
       (line) =>
         line.sequence > held.before && normalized(line.text).startsWith(normalized(pending)),
     );
-  const pendingVisible = Boolean(pending.trim()) && !consumed && !seen.has(normalized(pending));
-  const current =
-    question.status === 'chat' ? (question.answer?.message ?? '') : pendingVisible ? pending : '';
+  const pendingVisible =
+    sameLanguage && Boolean(pending.trim()) && !consumed && !seen.has(normalized(pending));
+  const current = sections.length
+    ? ''
+    : question.status === 'chat'
+      ? (question.answer?.message ?? '')
+      : pendingVisible
+        ? pending
+        : '';
   const displayed = mode === 'answer' ? [] : parts;
   // Query intake and the accepted preface may arrive as separate events. Preserve
   // the already-public fragment in its original place during that handoff.
@@ -108,13 +120,56 @@ export function AgentResponse({
   if (mode !== 'preface' && current.trim() && (mode === 'answer' || !seen.has(normalized(current))))
     displayed.push(current);
   const text = displayed.join('\n\n');
-  if (!text) return null;
+  if (!text && !sections.length) return null;
   return (
     <div
-      className={`answer-chat-text agent-prose${mode !== 'preface' && running && pendingVisible ? ' agent-response' : ''}`}
+      className={`answer-chat-text agent-prose${mode !== 'preface' && running && (pendingVisible || sections.length) ? ' agent-response' : ''}`}
       aria-busy={running || undefined}
     >
-      <ModelMarkdown text={text} animate={animated} />
+      {text && <ModelMarkdown key="prose" text={text} animate={animated} />}
+      {sections.map((section, index) => {
+        const basis = section.kinds.join(':');
+        const previous = sections[index - 1]?.kinds.join(':');
+        return (
+          <PublishedSection
+            key={section.id}
+            section={section}
+            animate={animated}
+            label={
+              previous !== basis
+                ? section.kinds.map((kind) => t(`basis.${kind}`)).join(' · ')
+                : undefined
+            }
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+/** Only a newly mounted, complete section fades in. Its text and DOM stay put when
+ * later snapshots append sections or the final answer/evidence arrives. */
+function PublishedSection({
+  section,
+  label,
+  animate,
+}: {
+  section: PublishedAnswerSection;
+  label?: string;
+  animate: boolean;
+}) {
+  return (
+    <div
+      className={`agent-answer-section${animate ? ' agent-answer-section-arrived' : ''}`}
+      data-answer-section={section.id}
+    >
+      {label && (
+        <div className="agent-answer-basis">
+          <FileText size={13} aria-hidden="true" />
+          <span>{label}</span>
+        </div>
+      )}
+      <ModelMarkdown text={section.text} />
     </div>
   );
 }

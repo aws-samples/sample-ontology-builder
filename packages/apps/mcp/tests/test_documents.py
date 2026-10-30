@@ -5,7 +5,15 @@ import httpx
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_contract.api import ApiError, KnoriaApi
-from mcp_contract.documents import evidence, knowledge, listed, revision, search, version_revision
+from mcp_contract.documents import (
+    evidence,
+    knowledge,
+    listed,
+    revision,
+    search,
+    semantic_search,
+    version_revision,
+)
 
 from application.documents.document_store import outline_key, save_analysis, save_segment
 from core.documents.model import DocumentAnalysis, Outline, OutlineItem, Segment
@@ -211,8 +219,6 @@ def semantic_index(api_app):
 
 
 def test_semantic_search_is_a_path_mcp_may_call_and_keeps_to_the_project(api_app):
-    from mcp_contract.documents import semantic_search
-
     memory = semantic_index(api_app)
     found = run(api_app, lambda api: semantic_search(api, "alpha", "refund window", None, 5, ""))
     assert found["matches"] and {m["document_id"] for m in found["matches"]} == {"policy"}
@@ -226,8 +232,6 @@ def test_semantic_search_is_a_path_mcp_may_call_and_keeps_to_the_project(api_app
 
 @pytest.mark.parametrize("user", ["bob", "limited"])
 def test_semantic_search_stays_with_the_api_project_and_whole_data_permissions(api_app, user):
-    from mcp_contract.documents import semantic_search
-
     memory = semantic_index(api_app)
     with pytest.raises(ApiError) as refused:
         run(api_app, lambda api: semantic_search(api, "alpha", "refund", None, 5, ""), user)
@@ -308,3 +312,78 @@ def test_answer_list_withholds_rejected_extraction_but_preserves_original_eviden
     result = run(api_app, lambda api: evidence(api, "alpha", doc.id, 0, 0, 1000, ""))
     assert result["text"]
     assert result["document"]["claims_withheld"]
+
+
+class SemanticMetadataApi:
+    def __init__(self, document_ids, *, changed=None, refused=None):
+        self.matches = [
+            {"document_id": id, "analysis_version": 1, "evidence": {"segment": i}}
+            for i, id in enumerate(document_ids)
+        ]
+        self.changed = changed or {}
+        self.refused = refused
+        self.reads = []
+        self.active = 0
+        self.peak = 0
+
+    async def get(self, path, params=None):
+        if path.endswith("/search/meaning"):
+            return {"matches": self.matches, "next_cursor": "next-page"}
+        assert params == {"purpose": "answer"}
+        assert path.startswith("/projects/alpha/documents/")
+        id = path.rsplit("/", 1)[1]
+        self.reads.append(id)
+        self.active += 1
+        self.peak = max(self.peak, self.active)
+        try:
+            # Yield deterministically: overlapping reads need no timing assumption.
+            await asyncio.sleep(0)
+            if self.refused and id == "doc-2":
+                raise self.refused
+            return {
+                "project_id": "alpha",
+                "id": id,
+                "analysis_version": 1,
+                "status": "analyzed",
+                "file_version": "original",
+                "sha256": "a" * 64,
+                **self.changed.get(id, {}),
+            }
+        finally:
+            self.active -= 1
+
+    async def post(self, path, body):
+        raise AssertionError("A source search must not write")
+
+
+def test_semantic_metadata_reads_overlap_are_bounded_and_preserve_hit_order():
+    ids = [f"doc-{i}" for i in range(18)] + ["doc-2", "doc-0"]
+    api = SemanticMetadataApi(ids)
+    found = asyncio.run(semantic_search(api, "alpha", "refund window", None, 20, ""))
+    assert 1 < api.peak <= 6
+    assert api.reads == list(dict.fromkeys(ids))
+    assert api.active == 0
+    assert [hit["document_id"] for hit in found["matches"]] == ids
+    assert [hit["evidence"]["segment"] for hit in found["matches"]] == list(range(len(ids)))
+    assert all(hit["source_revision"] and hit["uri"] for hit in found["matches"])
+    assert found["matches"][2]["source_revision"] == found["matches"][-2]["source_revision"]
+    assert found["next_cursor"] == "next-page"
+
+
+@pytest.mark.parametrize("changed", [{"analysis_version": 2}, {"status": "processing"}])
+def test_semantic_parallel_metadata_still_rejects_changed_publications(changed):
+    api = SemanticMetadataApi(["doc-0", "doc-1", "doc-2"], changed={"doc-2": changed})
+    with pytest.raises(ToolError, match="changed during search"):
+        asyncio.run(semantic_search(api, "alpha", "refund window", None, 20, ""))
+    assert api.active == 0
+
+
+def test_semantic_parallel_metadata_preserves_access_refusal_and_finishes_reads():
+    refused = ApiError(403, "Document access was revoked")
+    api = SemanticMetadataApi([f"doc-{i}" for i in range(12)], refused=refused)
+    with pytest.raises(ApiError) as raised:
+        asyncio.run(semantic_search(api, "alpha", "refund window", None, 20, ""))
+    assert raised.value is refused
+    assert raised.value.status == 403
+    assert api.active == 0
+    assert all("uri" not in hit for hit in api.matches)

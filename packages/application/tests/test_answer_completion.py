@@ -142,6 +142,7 @@ def test_repair_keeps_one_result_for_every_tool_in_the_batch(compose_first):
         answer_coverage={},
         coverage_checks=0,
         coverage_repair_attempted=False,
+        published_sections=[],
         response_language="en",
         advance=lambda *_: None,
         messages=[

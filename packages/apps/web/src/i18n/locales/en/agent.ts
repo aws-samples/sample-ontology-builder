@@ -1,6 +1,11 @@
 import type { Messages } from '../../messages';
 import type ko from '../ko/agent';
 export default {
+  basis: {
+    source: 'Source-based · not approved',
+    project: 'Project definition',
+    calculation: 'Calculated result',
+  },
   thinkingLabel: 'Thinking',
   title: 'What was checked',
   seconds: '{{count}}s',

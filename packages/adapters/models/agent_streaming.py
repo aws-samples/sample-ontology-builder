@@ -4,12 +4,16 @@ import asyncio
 import json
 import threading
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from typing import Any
+from uuid import uuid4
 
-from adapters.models.agent_chat import ClaudeAgentModel, cached
+from adapters.models.agent_chat import ClaudeAgentModel, cached, tool_effort
+from adapters.models.forced_tool import asked_as, cut
 from application.questions.agent_loop import SYSTEM, ModelReply
+from application.questions.answer_grounding import AnswerPiece
 from application.questions.cost_metrics import spent
-from core.bedrock import tokens_of, usd
+from core.bedrock import model, tokens_of, usd
 from core.response_language import ResponseLanguage, StreamingResponseLanguageClient
 
 RUNS_AS = {"StreamingClaudeAgentModel": ("answerer",)}
@@ -78,6 +82,194 @@ class ResponseBlocks:
         )
 
 
+class ComposedSections:
+    """Read a JSON sections array once, releasing only complete, valid section objects.
+
+    A section's references still need the host's grounding and access checks. No JSON
+    repair is attempted; a partial string/object never leaves this parser.
+    """
+
+    def __init__(self) -> None:
+        self.buffer = ""
+        self.position = 0
+        self.size = 0
+        self.state = "start"
+        self.sections: list[AnswerPiece] = []
+        self.text_size = 0
+        self.scan: int | None = None
+        self.quoted = False
+        self.escaped = False
+        self.depth = 0
+
+    def take(self, text: str) -> list[dict[str, Any]]:
+        self.size += len(text.encode("utf-8"))
+        if self.size > 160_000:
+            raise ValueError("모델 응답이 허용 크기를 넘었습니다.")
+        self.buffer += text
+        completed = []
+        while True:
+            while self.position < len(self.buffer) and self.buffer[self.position] in " \t\r\n":
+                self.position += 1
+            if self.position == len(self.buffer):
+                break
+            char = self.buffer[self.position]
+            if self.state == "key":
+                if char != '"':
+                    raise ValueError("Invalid composed answer.")
+                end = self._token_end(key=True)
+                if end is None:
+                    break
+                if self._decoded(end) != "sections":
+                    raise ValueError("Invalid composed answer.")
+                self.state = "colon"
+            elif self.state in {"section", "next_section"}:
+                if char == "]" and self.state == "section":
+                    self.position += 1
+                    self.state = "close"
+                    continue
+                if char != "{":
+                    raise ValueError("Invalid composed answer section.")
+                end = self._token_end(key=False)
+                if end is None:
+                    break
+                value = self._decoded(end)
+                try:
+                    piece = AnswerPiece.model_validate(value, strict=True)
+                    for text_value in [piece.text, *piece.references]:
+                        text_value.encode("utf-8")
+                except ValueError:
+                    raise ValueError("Invalid composed answer section.") from None
+                if len(self.sections) >= 12 or self.text_size + len(piece.text) > 16_000:
+                    raise ValueError("Composed answer exceeds its display budget.")
+                self.sections.append(piece)
+                self.text_size += len(piece.text)
+                completed.append(piece.model_dump())
+                self.state = "separator"
+            elif self.state == "separator":
+                if char not in ",]":
+                    raise ValueError("Invalid composed answer.")
+                self.position += 1
+                self.state = "next_section" if char == "," else "close"
+            elif self.state == "done":
+                raise ValueError("Invalid composed answer.")
+            else:
+                expected, following = {
+                    "start": ("{", "key"),
+                    "colon": (":", "array"),
+                    "array": ("[", "section"),
+                    "close": ("}", "done"),
+                }[self.state]
+                if char != expected:
+                    raise ValueError("Invalid composed answer.")
+                self.position += 1
+                self.state = following
+        return completed
+
+    def _token_end(self, *, key: bool) -> int | None:
+        if self.scan is None:
+            self.scan = self.position + 1
+            self.quoted, self.escaped, self.depth = key, False, 0 if key else 1
+        while self.scan < len(self.buffer):
+            char = self.buffer[self.scan]
+            self.scan += 1
+            if self.quoted:
+                if self.escaped:
+                    self.escaped = False
+                elif char == "\\":
+                    self.escaped = True
+                elif char == '"':
+                    self.quoted = False
+                    if key:
+                        return self.scan
+            elif char == '"':
+                self.quoted = True
+            elif char == "{":
+                self.depth += 1
+            elif char == "}":
+                self.depth -= 1
+                if self.depth == 0:
+                    return self.scan
+        return None
+
+    def _decoded(self, end: int) -> Any:
+        def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+            value: dict[str, Any] = {}
+            for key, item in pairs:
+                if key in value:
+                    raise ValueError("Invalid composed answer.")
+                value[key] = item
+            return value
+
+        try:
+            value = json.loads(self.buffer[self.position : end], object_pairs_hook=unique)
+        except ValueError:
+            raise ValueError("Invalid composed answer.") from None
+        self.position, self.scan = end, None
+        return value
+
+    def answer(self) -> dict[str, Any]:
+        if self.state != "done" or not self.sections:
+            raise ValueError("Incomplete composed answer.")
+        return {"sections": [piece.model_dump() for piece in self.sections]}
+
+
+class ComposeBlocks:
+    """Consume structured output (or asked_as's chosen-call fallback) privately."""
+
+    def __init__(self, *, structured: bool) -> None:
+        self.structured = structured
+        self.blocks = ResponseBlocks()
+        self.parser = ComposedSections()
+        self.tool_index: int | None = None
+        self.tool_id = f"compose_{uuid4().hex}"
+
+    def take(self, event: dict[str, Any]) -> list[dict[str, Any]]:
+        if (start := event.get("contentBlockStart")) and (tool := start["start"].get("toolUse")):
+            if (
+                self.structured
+                or tool.get("name") != "compose_answer"
+                or self.tool_index is not None
+            ):
+                raise ValueError("Invalid composition tool.")
+            self.tool_index = start["contentBlockIndex"]
+            self.tool_id = tool["toolUseId"]
+        delta = event.get("contentBlockDelta")
+        if (
+            delta
+            and "toolUse" in delta["delta"]
+            and (self.structured or delta["contentBlockIndex"] != self.tool_index)
+        ):
+            raise ValueError("Invalid composition tool.")
+        # ResponseBlocks normally parses tool input here. Composition validates it
+        # incrementally and at message completion, so truncated input can retain its
+        # max_tokens stop reason without returning raw or repaired JSON.
+        end = event.get("contentBlockStop")
+        if not end or end["contentBlockIndex"] != self.tool_index:
+            self.blocks.take(event)
+        if delta:
+            value = delta["delta"]
+            if "toolUse" in value:
+                return self.parser.take(value["toolUse"].get("input", ""))
+            if self.structured and "text" in value:
+                return self.parser.take(value["text"])
+        return []
+
+    def reply(self, model_id: str) -> ModelReply:
+        reply = self.blocks.reply(model_id)
+        if reply.stop not in {"end_turn", "tool_use"}:
+            return replace(reply, content=[])
+        answer = self.parser.answer()
+        private = [block for block in reply.content if "reasoningContent" in block]
+        call = {
+            "toolUse": {
+                "toolUseId": self.tool_id,
+                "name": "compose_answer",
+                "input": answer,
+            }
+        }
+        return replace(reply, content=[*private, call], stop="tool_use")
+
+
 class StreamingClaudeAgentModel(ClaudeAgentModel):
     def with_language(self, language: ResponseLanguage) -> StreamingClaudeAgentModel:
         # The streaming operation is the answerer's alone (complete responses: Converse).
@@ -97,6 +289,88 @@ class StreamingClaudeAgentModel(ClaudeAgentModel):
     ) -> ModelReply:
         if model_id not in self.allowed:
             raise ValueError("허용된 Claude 모델만 사용할 수 있습니다.")
+        request = cached(
+            {
+                "modelId": model_id,
+                "system": SYSTEM,
+                "messages": messages,
+                "toolConfig": {"tools": tools, "toolChoice": {"auto": {}}},
+                "inferenceConfig": {"maxTokens": output_tokens},
+            }
+        )
+        request = tool_effort(request)
+        blocks = ResponseBlocks()
+
+        async def take(event: dict[str, Any]) -> None:
+            text = blocks.take(event)
+            if text:
+                await on_text(text)
+
+        await self._receive(request, take)
+        return blocks.reply(model_id)
+
+    async def stream_compose(
+        self,
+        model_id: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        output_tokens: int,
+        on_section: Callable[[dict[str, Any]], Awaitable[None]],
+        *,
+        low_latency: bool = False,
+    ) -> ModelReply:
+        """One final writer, with only the grounded answer schema and no public raw JSON.
+
+        The callback receives a complete section, not proof that its references are
+        authorized or known. The host must check those before publishing the section.
+        """
+        if model_id not in self.allowed:
+            raise ValueError("허용된 Claude 모델만 사용할 수 있습니다.")
+        specs = [
+            tool["toolSpec"]
+            for tool in tools
+            if tool.get("toolSpec", {}).get("name") == "compose_answer"
+        ]
+        if len(specs) != 1:
+            raise ValueError("Composition requires exactly one compose_answer schema.")
+        request = cached(
+            {
+                "modelId": model_id,
+                "system": SYSTEM,
+                "messages": messages,
+                "toolConfig": {
+                    "tools": [{"toolSpec": specs[0]}],
+                    "toolChoice": {"tool": {"name": "compose_answer"}},
+                },
+                "inferenceConfig": {"maxTokens": output_tokens},
+            }
+        )
+        prepared = asked_as(request, specs[0])
+        structured = "toolConfig" not in prepared
+        if low_latency and structured and model(model_id) == "anthropic.claude-sonnet-5-5":
+            # Opt in only after the host decides this is evidence-based composition,
+            # not a new reasoning task. Sonnet 5.5 can skip up-front thinking:
+            # https://platform.claude.com/docs/en/models/sonnet-5-5/whats-new-sonnet-5-5
+            prepared["additionalModelRequestFields"] = {
+                **prepared.get("additionalModelRequestFields", {}),
+                "thinking": {"type": "between_tools"},
+            }
+        blocks = ComposeBlocks(structured=structured)
+
+        async def take(event: dict[str, Any]) -> None:
+            for section in blocks.take(event):
+                await on_section(section)
+
+        await self._receive(prepared, take)
+        if blocks.blocks.stop == "max_tokens":
+            cut("compose_answer", request, {"usage": blocks.blocks.usage})
+        return blocks.reply(model_id)
+
+    async def _receive(
+        self,
+        request: dict[str, Any],
+        take: Callable[[dict[str, Any]], Awaitable[None]],
+    ) -> None:
         loop = asyncio.get_running_loop()
         events: asyncio.Queue[dict[str, Any] | Exception | None] = asyncio.Queue()
         stopped = threading.Event()
@@ -104,17 +378,7 @@ class StreamingClaudeAgentModel(ClaudeAgentModel):
 
         def receive() -> None:
             try:
-                response = self._open(
-                    cached(
-                        {
-                            "modelId": model_id,
-                            "system": SYSTEM,
-                            "messages": messages,
-                            "toolConfig": {"tools": tools, "toolChoice": {"auto": {}}},
-                            "inferenceConfig": {"maxTokens": output_tokens},
-                        }
-                    )
-                )
+                response = self._open(request)
                 source = response["stream"]
                 opened.append(source)
                 try:
@@ -132,16 +396,12 @@ class StreamingClaudeAgentModel(ClaudeAgentModel):
                     loop.call_soon_threadsafe(events.put_nowait, None)
 
         worker = asyncio.create_task(asyncio.to_thread(receive))
-        blocks = ResponseBlocks()
         try:
             while (event := await events.get()) is not None:
                 if isinstance(event, Exception):
                     raise event
-                text = blocks.take(event)
-                if text:
-                    await on_text(text)
+                await take(event)
             await worker
-            return blocks.reply(model_id)
         finally:
             stopped.set()
             # Disconnecting this provider stream never starts another model request.

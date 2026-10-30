@@ -1,5 +1,7 @@
 # 에이전트 채팅 진행 이벤트 (`progress`, `result_ready`, `narration`)
 
+문서 최종 답변의 `published_sections` 누적 전송은 [문단 스트리밍](DOCUMENT-ANSWER-STREAMING.md)을 참고한다.
+
 answerer runtime의 `agent_run` 스트림(`knoria_answerer.agent_stream.stream`)에 더한 두 이벤트의
 계약이다(`narration`은 나중에 더했다, 아래). 기존 이벤트(`accepted`, `agent_turn`, `stage`, `answer`, `done`, `working`, `error`)의
 이름·필드·순서는 그대로다. 새 이벤트는 그 사이에 끼어들 뿐이므로, 모르는 `type`을 무시하는 기존

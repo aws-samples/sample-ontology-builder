@@ -9,7 +9,7 @@ from adapters.models.bedrock import model_client
 from application.questions.agent_loop import SYSTEM, ModelReply
 from application.questions.cost_metrics import spent
 from application.questions.question_models import claude_only
-from core.bedrock import tokens_of, usd
+from core.bedrock import model, tokens_of, usd
 from core.response_language import ResponseLanguage, ResponseLanguageClient
 
 # The worker: a registered evaluation's agent-path answers (knoria_api.evaluation_agent).
@@ -40,6 +40,32 @@ def cached(request: dict[str, Any]) -> dict[str, Any]:
             "tools": [*request["toolConfig"]["tools"], CACHE_POINT],
         },
         "messages": messages,
+    }
+
+
+def tool_effort(request: dict[str, Any]) -> dict[str, Any]:
+    """Use moderate adaptive thinking throughout Sonnet 5.5's automatic tool loop.
+
+    Keep final composition and other models on their own policies. An explicitly
+    selected effort takes precedence. Use one setting throughout the tool loop.
+    """
+    tools = request.get("toolConfig", {})
+    if (
+        model(request["modelId"]) != "anthropic.claude-sonnet-5-5"
+        or tools.get("toolChoice") != {"auto": {}}
+        or not any("toolSpec" in tool for tool in tools.get("tools", []))
+    ):
+        return request
+    additional = request.get("additionalModelRequestFields", {})
+    output = additional.get("output_config", {})
+    if "effort" in output:
+        return request
+    return {
+        **request,
+        "additionalModelRequestFields": {
+            **additional,
+            "output_config": {**output, "effort": "medium"},
+        },
     }
 
 
@@ -80,18 +106,18 @@ class ClaudeAgentModel:
         if model_id not in self.allowed:
             raise ValueError("허용된 Claude 모델만 사용할 수 있습니다.")
         choice = {"tool": {"name": forced}} if forced else {"auto": {}}
-        response = await asyncio.to_thread(
-            self._invoke,
-            cached(
-                {
-                    "modelId": model_id,
-                    "system": SYSTEM,
-                    "messages": messages,
-                    "toolConfig": {"tools": tools, "toolChoice": choice},
-                    "inferenceConfig": {"maxTokens": output_tokens},
-                }
-            ),
+        request = cached(
+            {
+                "modelId": model_id,
+                "system": SYSTEM,
+                "messages": messages,
+                "toolConfig": {"tools": tools, "toolChoice": choice},
+                "inferenceConfig": {"maxTokens": output_tokens},
+            }
         )
+        if forced is None:
+            request = tool_effort(request)
+        response = await asyncio.to_thread(self._invoke, request)
         tokens = tokens_of(response.get("usage", {}))
         if self.engine is not None:
             spent(tokens, model_id, self.engine)
