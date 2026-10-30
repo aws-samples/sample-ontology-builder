@@ -32,7 +32,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from prompt_ab import CORE, reports, staged_changes
+from prompt_ab import CORE, agent_coverage_advisory, reports, staged_changes
 
 ROOT = Path(__file__).resolve().parents[1]
 # The run and deploy entry points (web, api, answerer, steward, mcp, ocr, ontop).
@@ -446,11 +446,12 @@ def warning_for(changed: dict[str, str], folder: Path) -> str:
 
 
 def prompt_warning(paths: list[str], folder: Path, root: Path = ROOT) -> str:
-    """When the staged change touches the core package, which answer paths' requests it
-    alters (no model is called), warned about unless a report measured them."""
-    if not any(p.startswith(f"{CORE}/") and not p.startswith(f"{CORE}/tests/") for p in paths):
-        return ""
-    return warning_for(staged_changes(root), folder)
+    """Warn about changed measured requests and separately flag uncovered agent sources.
+    Neither advisory calls a model or changes the commit's acceptance policy."""
+    notes = [agent_coverage_advisory(paths)]
+    if any(p.startswith(f"{CORE}/") and not p.startswith(f"{CORE}/tests/") for p in paths):
+        notes.append(warning_for(staged_changes(root), folder))
+    return "\n".join(note for note in notes if note)
 
 
 def main(argv: list[str]) -> int:

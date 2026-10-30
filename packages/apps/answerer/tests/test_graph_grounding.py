@@ -1,3 +1,5 @@
+import pytest
+
 from application.projects.access import Role
 from application.questions.agent_models import TurnInput
 from application.questions.answer_scope import within_scope
@@ -58,7 +60,7 @@ def test_sections_have_server_bases_and_scoped_source_answers_keep_a_legacy_guar
     assert within_scope(ordinary, scope, app.state.question_runner.relations(connected)).withheld
     path = f"/projects/{connected}/chat/questions/{turn.id}"
     current = client.get(path, headers=as_user(actor)).json()
-    assert current["answer"]["message"].startswith("**자료 기준**")
+    assert current["answer"]["message"].startswith("**자료 기준 · 미승인**")
     app.state.document_access.set_grant(
         connected,
         "alice",
@@ -75,8 +77,6 @@ def test_sections_have_server_bases_and_scoped_source_answers_keep_a_legacy_guar
 def test_unknown_references_cannot_choose_an_answer_basis():
     from types import SimpleNamespace
 
-    import pytest
-
     from application.questions.answer_grounding import resolve
 
     turn = SimpleNamespace(graph_references={}, source_revisions={}, calls=[])
@@ -86,8 +86,6 @@ def test_unknown_references_cannot_choose_an_answer_basis():
 
 def test_one_section_cannot_apply_a_project_label_to_source_prose():
     from types import SimpleNamespace
-
-    import pytest
 
     from application.questions.answer_grounding import resolve
 
@@ -137,4 +135,38 @@ def test_mixed_answer_sections_keep_their_own_scope_publication_and_calculation_
     assert sections[0].references[0]["sources"][0]["analysis_version"] == 1
     assert sections[2].references[0]["knowledge_version"] == 6
     text = rendered(sections)
-    assert "**자료 기준**" in text and "**프로젝트 기준**" in text and "**계산 결과**" in text
+    assert (
+        "**자료 기준 · 미승인**" in text and "**프로젝트 기준**" in text and "**계산 결과**" in text
+    )
+
+
+@pytest.mark.parametrize(
+    ("language", "source_label", "project_label", "calculation_label"),
+    [
+        ("ko", "자료 기준 · 미승인", "프로젝트 기준", "계산 결과"),
+        ("en", "Source-based · not approved", "Project definition", "Calculated result"),
+        ("ja", "資料に基づく · 未承認", "プロジェクト基準", "計算結果"),
+        (None, "자료 기준 · 미승인", "프로젝트 기준", "계산 결과"),
+        ("unsupported", "Source-based · not approved", "Project definition", "Calculated result"),
+    ],
+)
+def test_canonical_prose_labels_source_approval_without_changing_streamed_sections(
+    language, source_label, project_label, calculation_label
+):
+    from application.questions.answer_grounding import AnswerSection, rendered
+
+    sections = [
+        AnswerSection(text="The source condition.", kinds=["source"], references=[{"id": "doc"}]),
+        AnswerSection(
+            text="The project definition.", kinds=["project"], references=[{"id": "term"}]
+        ),
+        AnswerSection(text="The computed result.", kinds=["calculation"], references=[{"id": "q"}]),
+    ]
+    before = [section.model_dump() for section in sections]
+    assert rendered(sections, language) == (
+        f"**{source_label}**\nThe source condition.\n\n"
+        f"**{project_label}**\nThe project definition.\n\n"
+        f"**{calculation_label}**\nThe computed result."
+    )
+    # The section UI owns its badges; its paragraph text never receives this prefix.
+    assert [section.model_dump() for section in sections] == before

@@ -410,3 +410,29 @@ def test_prettier_itself_lists_a_mis_formatted_web_source(tmp_path):
     finally:
         bad.unlink()
     assert found == ["packages/apps/web/src/zz_precommit_probe.ts"]
+
+
+def test_agent_only_change_is_flagged_when_all_core_requests_are_unchanged(tmp_path):
+    import prompt_ab
+
+    root = _repo(tmp_path)
+    source = "packages/adapters/models/agent_streaming.py"
+    path = root / source
+    path.parent.mkdir(parents=True)
+    path.write_text("# changed streaming request policy\n")
+    _git(root, "add", source)
+    candidate = _git(root, "write-tree")
+    assert prompt_ab.detect("HEAD", candidate, root) == {}
+    assert prompt_ab.agent_source_changes("HEAD", candidate, root) == [source]
+    said = precommit.prompt_warning([source], tmp_path / "none", root)
+    assert "outside the measured prompt-ab paths" in said
+    assert source in said and "separate measurement" in said
+
+
+def test_measured_core_report_cannot_silence_unmeasured_agent_advisory(tmp_path, monkeypatch):
+    source = "packages/application/questions/agent_loop.py"
+    _report(tmp_path, "head", {"direct": "same"})
+    monkeypatch.setattr(precommit, "staged_changes", lambda _root: {"direct": "same"})
+    said = precommit.prompt_warning([SQL, source], tmp_path)
+    assert "ADVISORY" in said and source in said
+    assert "WARNING: prompt changed" not in said

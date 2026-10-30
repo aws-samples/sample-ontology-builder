@@ -147,3 +147,37 @@ def test_value_changing_output_is_retried_once_before_any_translation_is_used():
     assert "180" in result.translated["message"]
     service(question(), "ja")
     assert len(model.calls) == 2
+
+
+@pytest.mark.parametrize(
+    ("source_language", "target_language", "source_label", "target_label"),
+    [
+        ("ko", "en", "자료 기준 · 미승인", "Source-based · not approved"),
+        ("en", "ja", "Source-based · not approved", "資料に基づく · 未承認"),
+        ("ja", "ko", "資料に基づく · 未承認", "자료 기준 · 미승인"),
+    ],
+)
+def test_canonical_source_approval_marker_reaches_translation_and_keeps_original_fallback(
+    source_language, target_language, source_label, target_label
+):
+    from application.questions.answer_grounding import AnswerSection, rendered
+
+    q = question()
+    q.answer.message = rendered(
+        [AnswerSection(text="Wi-Fi is allowed.", kinds=["source"], references=[{"id": "doc"}])],
+        source_language,
+    )
+    q.answer.reason_shown = ""
+    q.answer.evidence = []
+    original = q.model_dump()
+    model = Model(
+        lambda items: [
+            {**item, "text": item["text"].replace(source_label, target_label)} for item in items
+        ]
+    )
+    result = AnswerTranslator(lambda: model, "test")(q, target_language)
+    assert model.calls[0]["items"][0]["text"].startswith(f"**{source_label}**")
+    assert result.original["message"] == q.answer.message
+    assert result.translated["message"].startswith(f"**{target_label}**")
+    assert result.translated["message"].count(target_label) == 1
+    assert q.model_dump() == original
