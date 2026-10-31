@@ -115,7 +115,12 @@ from core.query.scan_estimate import (
     fits,
     read_estimate,
 )
-from core.query.scope_selection import EXPLICIT_PARTS, ScopeSelection, scope_selection
+from core.query.scope_selection import (
+    EXPLICIT_PARTS,
+    PART_CHARACTERS,
+    ScopeSelection,
+    scope_selection,
+)
 from core.query.service_choice import (
     SERVICE_OPTIONS,
     empty_elsewhere,
@@ -503,10 +508,16 @@ def _split(result: Answer, parts: list[str], split: bool, part: bool = False) ->
                 "message": said,
             }
         )
-    else:
+    elif len(parts) > EXPLICIT_PARTS:
         question = (
             f"조회 항목은 최대 {EXPLICIT_PARTS}개까지 선택할 수 있습니다. "
             f"항목을 줄이거나 질문을 더 짧게 작성해 주세요: {listed}"
+        )
+    else:
+        # Not too many: a part empty or longer than one saved query holds (scope_selection).
+        question = (
+            f"나눈 조회 중 비어 있거나 {PART_CHARACTERS}자를 넘는 항목이 있어 선택지로 "
+            f"보여 드릴 수 없습니다. 질문을 더 짧게 나누어 다시 물어 주세요: {listed}"
         )
     asked = Clarification(kind="choice", term=result.question, question=question)
     return result.model_copy(

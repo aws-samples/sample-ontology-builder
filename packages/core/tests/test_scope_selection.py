@@ -197,3 +197,21 @@ def test_scope_plan_does_not_refresh_data_clocks_before_the_user_selects():
         fresh=lambda *_: pytest.fail("No data clock refresh before selection"),
     )
     assert result.scope_selection is not None
+
+
+@pytest.mark.parametrize("parts", [["첫 조회", " "], ["첫 조회", "가" * 1001]])
+def test_an_unofferable_part_is_said_as_such_not_as_too_many(parts):
+    """04ad3d533 review 5: two parts, one empty or too long, are not 'at most 16'."""
+    asked = _split(
+        Answer(question="질문", status="answered", knowledge_version=1), parts, split=True
+    )
+    assert asked.status == "needs_clarification" and asked.scope_selection is None
+    assert "최대" not in asked.message and "1000자" in asked.message
+
+
+def test_too_many_parts_say_the_most_that_can_be_chosen():
+    parts = [f"조회 {n}" for n in range(17)]
+    asked = _split(
+        Answer(question="질문", status="answered", knowledge_version=1), parts, split=True
+    )
+    assert asked.scope_selection is None and "최대 16개" in asked.message

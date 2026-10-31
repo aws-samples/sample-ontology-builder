@@ -6,12 +6,14 @@ import json
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
 EXPLICIT_PARTS = 16
+# The most characters one saved query's text may have.
+PART_CHARACTERS = 1000
 
 
 class ScopePart(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     index: StrictInt = Field(ge=0, lt=EXPLICIT_PARTS)
-    question: str = Field(min_length=1, max_length=1000)
+    question: str = Field(min_length=1, max_length=PART_CHARACTERS)
 
 
 class ScopeSelection(BaseModel):
@@ -32,7 +34,7 @@ def scope_selection(question: str, version: int, parts: list[str]) -> ScopeSelec
     if (
         not parts
         or len(parts) > EXPLICIT_PARTS
-        or any(not part.strip() or len(part) > 1000 for part in parts)
+        or any(not part.strip() or len(part) > PART_CHARACTERS for part in parts)
     ):
         return None
     payload = json.dumps(
