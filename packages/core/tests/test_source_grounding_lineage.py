@@ -235,3 +235,56 @@ def test_lifetime_proof_still_requires_reading_the_actual_evidence_table(case):
         check(found, "Registry lifetime history", {ids["registry_uploads"], ids["registry"]})
         is None
     )
+
+
+def _defined_on_the_root(revision):
+    """A term defined by a condition on the root table's own column."""
+    revision.context.bindings.append(
+        Binding(
+            id="active-flag",
+            material="doc",
+            collection=REGISTRY,
+            status="exact",
+            accepted=True,
+            claim=Claim(
+                id="active-claim",
+                collection=REGISTRY.id,
+                path=["k:value"],
+                description="A device is active when its value is on",
+                citation=Citation(segment=0, quote="active", start=0, end=6),
+            ),
+            targets=[
+                Target(
+                    dataset="registry-export",
+                    table="db.registry",
+                    column="value",
+                    path=["k:value"],
+                    type="string",
+                )
+            ],
+        )
+    )
+    revision.context.terms.append(
+        TermChoice(
+            term="Active device",
+            meaning="A registry device whose value is on",
+            collections=[REGISTRY.id],
+            requirement="definition",
+            evidence_bindings=["active-flag"],
+        )
+    )
+
+
+def test_a_term_defined_on_the_root_is_not_read_through_its_child_alone(case):
+    """04ad3d533 review 4: the child is the root's data for the term's records, never for
+    a condition the term is defined by on the root's own columns."""
+    snapshot, revision, ids = case
+    _defined_on_the_root(revision)
+    found = projected(snapshot, revision)
+    refusal = check(found, "Active device uploads", {ids["registry_uploads"]})
+    assert refusal is not None and refusal.code == "grounding.definition_unread"
+    # Joined to the root it is defined on: grounded.
+    assert check(found, "Active device uploads", {ids["registry_uploads"], ids["registry"]}) is None
+    assert check(found, "Active device", {ids["registry"]}) is None
+    # The identity-only term is still read through the child.
+    assert check(found, "Registry upload history", {ids["registry_uploads"]}) is None
