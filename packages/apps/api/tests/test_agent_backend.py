@@ -22,14 +22,16 @@ def test_dev_without_question_worker_uses_complete_local_app_once(app, monkeypat
         made.append(settings)
         return app
 
-    monkeypatch.setattr("knoria_api.app.create_app", create_app)
+    from knoria_answerer import local
+
+    monkeypatch.setattr(local, "create_app", create_app)
     monkeypatch.setattr(
         agent_setup, "backend", lambda *_: pytest.fail("remote MCP backend selected")
     )
     monkeypatch.setattr(
         agent_setup, "attach", lambda *_: pytest.fail("agent service attached twice")
     )
-    found = agent_setup.agent_backend(configured)
+    found = local.backend(configured)
     assert found is app and made == [configured]
     assert made[0].source_function_name == "remote-sql-only"
     assert isinstance(found.state.question_starter, BackgroundQuestionStarter)

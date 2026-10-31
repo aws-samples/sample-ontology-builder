@@ -3,7 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from application.projects.access import Role, require
@@ -24,6 +24,25 @@ def service(request: Request) -> AgentService:
 
 
 Service = Annotated[AgentService, Depends(service)]
+
+
+class TurnAvailability(BaseModel):
+    busy: bool
+
+
+@router.get("/availability")
+def availability(
+    project_id: str,
+    response: Response,
+    principal: CurrentPrincipal,
+    agent: Service,
+    projects: Projects,
+) -> TurnAvailability:
+    # The slot is per person across projects; expose no other project's identifiers
+    # or content. Admission remains atomic in create_turn, after this advisory read.
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    response.headers["Cache-Control"] = "no-store"
+    return TurnAvailability(busy=agent.slot_busy(principal.sub))
 
 
 class TurnResponse(BaseModel):

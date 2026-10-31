@@ -16,11 +16,12 @@ import { keys } from '../lib/query-keys';
 /** Inside a project the header carries the way back to all projects. */
 function HeaderProject({ projectId }: { projectId: string }) {
   const { t } = useTranslation();
+  const realtime = useRealtimeQuery(projectId, 'access', keys.projectDetail(projectId));
   const project = useQuery({
     queryKey: keys.projectDetail(projectId),
+    enabled: realtime !== 'connecting',
     queryFn: ({ signal }) => projectsApi.get(projectId, signal),
   });
-  const realtime = useRealtimeQuery(projectId, 'access', keys.projectDetail(projectId));
   // The initial subscription clears pre-authority reads. Show the actual name only
   // after that check, without substituting loading text. Background reads keep it.
   const pending = project.isPending || realtime === 'connecting';

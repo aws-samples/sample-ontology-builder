@@ -230,7 +230,9 @@ test('a related watcher hears its own source and changes that name none, not ano
 
 test('several topics read as one state: live only when all are', () => {
   expect(combineLive(['live', 'live'])).toBe('live');
-  expect(combineLive(['live', 'connecting'])).toBe('recovering');
+  expect(combineLive(['live', 'connecting'])).toBe('connecting');
+  expect(combineLive(['connecting', 'connecting'])).toBe('connecting');
+  expect(combineLive(['recovering', 'connecting'])).toBe('recovering');
   expect(combineLive(['denied', 'denied'])).toBe('denied');
   expect(combineLive(['off', 'off'])).toBe('off');
   expect(combineLive([])).toBe('off');
@@ -394,4 +396,28 @@ test('authority changes still reset the project and a restored topic takes a fre
   expect(access).toHaveBeenLastCalledWith('p');
   expect(changed).toHaveBeenCalledTimes(1);
   connection.close();
+});
+
+test('a read started after the subscription notification is not cancelled by its delayed refresh', async () => {
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  let resolve: (value: string) => void = () => {};
+  const queryFn = vi.fn(
+    () =>
+      new Promise<string>((done) => {
+        resolve = done;
+      }),
+  );
+  const observer = new QueryObserver(queries, { queryKey: ['late'], queryFn, enabled: false });
+  const stop = observer.subscribe(() => undefined);
+  const changes = new ChangedQueries(queries);
+  changes.changed(['late'], true);
+  observer.setOptions({ queryKey: ['late'], queryFn, enabled: true });
+  await vi.advanceTimersByTimeAsync(120);
+  expect(queryFn).toHaveBeenCalledOnce();
+  resolve('current');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(queries.getQueryData(['late'])).toBe('current');
+  changes.close();
+  stop();
+  queries.clear();
 });

@@ -23,7 +23,13 @@ import {
 export class ChangedQueries {
   private pending = new Map<
     string,
-    { key: QueryKey; exact: boolean; dirty: boolean; running: boolean }
+    {
+      key: QueryKey;
+      exact: boolean;
+      dirty: boolean;
+      running: boolean;
+      reads: Map<string, Promise<unknown> | undefined>;
+    }
   >();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
@@ -35,8 +41,16 @@ export class ChangedQueries {
     if (this.closed) return;
     const id = JSON.stringify([key, exact]);
     const pending = this.pending.get(id);
-    if (pending) pending.dirty = true;
-    else this.pending.set(id, { key, exact, dirty: true, running: false });
+    const reads = new Map(
+      this.queries
+        .getQueryCache()
+        .findAll({ queryKey: key, exact })
+        .map((query) => [query.queryHash, query.promise]),
+    );
+    if (pending) {
+      pending.dirty = true;
+      pending.reads = reads;
+    } else this.pending.set(id, { key, exact, dirty: true, running: false, reads });
     this.schedule();
   }
 
@@ -51,11 +65,24 @@ export class ChangedQueries {
         const generation = this.generation;
         void (async () => {
           try {
-            // Cancel even an initial read begun before the subscription ack. Its late
-            // response must not replace the snapshot read after the subscription.
-            await this.queries.cancelQueries({ queryKey: entry.key, exact: entry.exact });
-            if (!this.closed && generation === this.generation)
-              await this.queries.invalidateQueries({ queryKey: entry.key, exact: entry.exact });
+            // Only a read already present when the notification arrived can be old.
+            // A query enabled by that same subscription acknowledgement starts after
+            // it, and must not be cancelled again by this coalescing timer.
+            const reads = entry.reads;
+            await Promise.all(
+              this.queries
+                .getQueryCache()
+                .findAll({ queryKey: entry.key, exact: entry.exact })
+                .map(async (query) => {
+                  const predates = () =>
+                    !query.promise || query.promise === reads.get(query.queryHash);
+                  if (!predates()) return;
+                  const target = { queryKey: query.queryKey, exact: true };
+                  await this.queries.cancelQueries(target);
+                  if (!this.closed && generation === this.generation && predates())
+                    await this.queries.invalidateQueries(target);
+                }),
+            );
           } finally {
             if (generation === this.generation) {
               entry.running = false;
@@ -127,8 +154,24 @@ export function useRealtimeQuery(
   relatedId = '',
 ): LiveState {
   const realtime = useContext(Context);
-  const [state, setState] = useState<LiveState>('off');
   const stableKey = JSON.stringify(key);
+  const subscription = JSON.stringify([
+    project,
+    kind,
+    stableKey,
+    resourceId,
+    enabled,
+    exact,
+    relatedId,
+  ]);
+  const initial: LiveState =
+    enabled && project && realtime?.connection.enabled ? 'connecting' : 'off';
+  const [held, setHeld] = useState<{ subscription: string; state: LiveState }>({
+    subscription,
+    state: initial,
+  });
+  if (held.subscription !== subscription) setHeld({ subscription, state: initial });
+  const state = held.subscription === subscription ? held.state : initial;
   useEffect(() => {
     if (!realtime || !enabled || !project) return;
     const queryKey = JSON.parse(stableKey) as QueryKey;
@@ -136,9 +179,14 @@ export function useRealtimeQuery(
       project,
       { kind, resource_id: resourceId, related_id: relatedId },
       () => realtime.queries.changed(queryKey, exact),
-      setState,
+      (state) =>
+        setHeld((previous) =>
+          previous.subscription === subscription && previous.state !== state
+            ? { subscription, state }
+            : previous,
+        ),
     );
-  }, [realtime, project, kind, stableKey, resourceId, enabled, exact, relatedId]);
+  }, [realtime, project, kind, stableKey, resourceId, enabled, exact, relatedId, subscription]);
   return enabled && realtime ? state : 'off';
 }
 
@@ -149,8 +197,16 @@ export function useRealtimeQueries(
   entries: { resourceId?: string; relatedId?: string; key: QueryKey }[],
 ): LiveState {
   const realtime = useContext(Context);
-  const [state, setState] = useState<LiveState>('off');
   const signature = JSON.stringify(entries);
+  const subscription = JSON.stringify([project, kind, signature]);
+  const initial: LiveState =
+    project && entries.length && realtime?.connection.enabled ? 'connecting' : 'off';
+  const [held, setHeld] = useState<{ subscription: string; state: LiveState }>({
+    subscription,
+    state: initial,
+  });
+  if (held.subscription !== subscription) setHeld({ subscription, state: initial });
+  const state = held.subscription === subscription ? held.state : initial;
   useEffect(() => {
     const current = JSON.parse(signature) as {
       resourceId?: string;
@@ -168,7 +224,12 @@ export function useRealtimeQueries(
         (next) => {
           if (!active) return;
           states[index] = next;
-          setState(combineLive(states));
+          const state = combineLive(states);
+          setHeld((previous) =>
+            previous.subscription === subscription && previous.state !== state
+              ? { subscription, state }
+              : previous,
+          );
         },
       ),
     );
@@ -176,7 +237,7 @@ export function useRealtimeQueries(
       active = false;
       for (const stop of stops) stop();
     };
-  }, [realtime, project, kind, signature]);
+  }, [realtime, project, kind, signature, subscription]);
   return realtime && entries.length ? state : 'off';
 }
 

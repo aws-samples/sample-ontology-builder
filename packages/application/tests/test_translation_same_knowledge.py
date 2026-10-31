@@ -70,11 +70,16 @@ def turn_on(knowledge_version: int) -> AgentTurn:
     )  # fmt: skip
 
 
+def fully_rescoped(_turn, *, check_evidence=True):
+    assert check_evidence, "Without a separate validator the scope check must keep evidence checks"
+    return True
+
+
 def checked(repo: InMemoryKnowledgeRepository, turn: AgentTurn) -> None:
     service = SimpleNamespace(
         get=lambda *_: turn,
         questions=SimpleNamespace(get=lambda *_: None),
-        rescoped=lambda _: True,
+        rescoped=fully_rescoped,
         knowledge=repo,
     )
     asyncio.run(AgentLoop(service, None, None).check(turn))  # type: ignore[arg-type]
@@ -102,7 +107,7 @@ def explored(repo: InMemoryKnowledgeRepository, turn: AgentTurn) -> dict:
     service = SimpleNamespace(
         get=lambda *_: turn,
         questions=SimpleNamespace(get=lambda *_: None),
-        rescoped=lambda _: True,
+        rescoped=fully_rescoped,
         knowledge=repo,
     )
     loop = AgentLoop(service, None, None)  # type: ignore[arg-type]

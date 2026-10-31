@@ -263,7 +263,13 @@ class QuestionRunner(TermLearning, NewestData):
             with tracing(trace):
                 try:
                     with span("question") as record:
-                        ran = self._run(question, watch)
+                        try:
+                            ran = self._run(question, watch)
+                        except Exception:
+                            # Claim failures precede _run's ordinary answer-error
+                            # handling. Never leave unowned work looking in progress.
+                            held = self._fail_unstarted(question)
+                            raise
                         record["outcome"] = ran["status"]
                 finally:
                     if self.project_open(question.project_id):
@@ -276,6 +282,60 @@ class QuestionRunner(TermLearning, NewestData):
             # holds starts none: that run, ended, does.
             if question.parent_id and not held and self.project_open(question.project_id):
                 self._next_part(question)
+
+    def _fail_unstarted(self, question: Question) -> bool:
+        """Close an escaped start failure only when no live runner owns the record.
+
+        True leaves the lane with a live owner (or an unavailable store); its next
+        part must not be started by this failed delivery. The original error is
+        still raised, so unsupported/permission failures are never reclassified.
+        """
+        held = False
+
+        def failed(current: Question) -> Question | None:
+            nonlocal held
+            if current.status != "running":
+                return None
+            now = datetime.now(UTC)
+            if (
+                current.asked_by != question.asked_by
+                or current.conversation_id != question.conversation_id
+                or (current.lease is not None and current.lease.until > now)
+            ):
+                held = True
+                return None
+            cancelled = current.cancel_requested
+            return current.model_copy(
+                update={
+                    "status": "cancelled" if cancelled else "failed",
+                    "error": CANCELLED if cancelled else START_FAILED,
+                    "finished_at": now,
+                    "stage": "",
+                    "step": "",
+                    "tried": [],
+                    "planned": None,
+                    "lease": None,
+                }
+            )
+
+        try:
+            if not self.project_open(question.project_id):
+                return True
+            update(
+                self.questions,
+                question.project_id,
+                question.id,
+                failed,
+                tries=FINISH_TRIES,
+            )
+        except Exception as error:
+            log.error(
+                "question.start_failure_not_saved question=%s error=%s",
+                question.id,
+                type(error).__name__,
+            )
+            return True
+        return held
 
     def _run(self, question: Question, watch: Watch | None = None) -> dict[str, Any]:
         if question.status != "running":

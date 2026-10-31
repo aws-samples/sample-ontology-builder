@@ -267,3 +267,227 @@ test('a turn whose access narrowed shows nothing early', () => {
   const { container } = render(view(running, narrowed, [], ready(part('east', '7', 0, 1))));
   expect(container.querySelector('.agent-results')).toBeNull();
 });
+
+const pendingSibling: Question = {
+  ...result,
+  id: 'still-running',
+  question: 'Count the remaining demo shops',
+  status: 'running',
+  stage: 'queryspec',
+  step: 'query',
+  answer: null,
+};
+const choiceSibling: Question = {
+  ...result,
+  id: 'needs-choice',
+  status: 'needs_clarification',
+  answer: {
+    ...result.answer!,
+    status: 'needs_clarification',
+    rows: [],
+    columns: [],
+    sql: '',
+    clarification: {
+      kind: 'choice',
+      term: 'region',
+      question: 'Which demo region?',
+      options: [{ label: 'East', description: '', meaning: '', refers: [] }],
+    },
+  },
+};
+
+test('an actionable child appears before parent completion with siblings, but waits for slot release', async () => {
+  const runningParent = { ...parent, status: 'running' as const, answer: null };
+  const children = [result, choiceSibling, pendingSibling];
+  const { container, rerender } = render(
+    view(runningParent, { ...turn, status: 'running' }, children),
+  );
+  await waitFor(() =>
+    expect(container.querySelectorAll('.agent-results .answer-slot')).toHaveLength(3),
+  );
+  expect(screen.getByText('Which demo region?')).toBeVisible();
+  expect(screen.getByRole('radio', { name: /East/ })).toBeDisabled();
+  expect(screen.getByText(pendingSibling.question)).toBeVisible();
+  const readyCard = container.querySelector('[data-result-id="calculation"] .answer-slot');
+  const workingCard = container.querySelector('[data-result-id="still-running"] .answer-slot');
+  expect(workingCard?.querySelector('.question-progress')).not.toBeNull();
+  // The private turn may be final before its public parent projection catches up.
+  rerender(view(runningParent, turn, children));
+  expect(screen.getByRole('radio', { name: /East/ })).toBeEnabled();
+  expect(container.querySelector('.agent-turn[data-active]')).toBeNull();
+  expect(container.querySelector('[data-result-id="calculation"] .answer-slot')).toBe(readyCard);
+  expect(container.querySelector('[data-result-id="still-running"] .answer-slot')).toBe(
+    workingCard,
+  );
+  rerender(
+    view(parent, turn, [
+      result,
+      choiceSibling,
+      {
+        ...pendingSibling,
+        status: 'answered',
+        answer: { ...result.answer!, columns: ['Remaining shops'], rows: [['5']] },
+      },
+    ]),
+  );
+  expect(container.querySelector('[data-result-id="calculation"] .answer-slot')).toBe(readyCard);
+  expect(container.querySelector('[data-result-id="still-running"] .question-progress')).toBeNull();
+  expect(screen.getByText('Remaining shops')).toBeVisible();
+});
+
+test('fresh running and clarified child states replace stale ready-event copies', async () => {
+  const stale = part(pendingSibling.id, '999', 0);
+  const { container, rerender } = render(
+    view(parent, turn, [pendingSibling, choiceSibling], ready(stale)),
+  );
+  expect(container.querySelectorAll('.agent-results .answer-slot')).toHaveLength(2);
+  expect(
+    container.querySelector('[data-result-id="still-running"] .question-progress'),
+  ).not.toBeNull();
+  expect(container.textContent).not.toContain('999');
+  rerender(
+    view(parent, turn, [pendingSibling, { ...choiceSibling, status: 'clarified' }], ready(stale)),
+  );
+  expect(screen.getByRole('radio', { name: /East/ })).toBeDisabled();
+  expect(
+    container.querySelector('[data-result-id="still-running"] .question-progress'),
+  ).not.toBeNull();
+});
+
+test.each(['question', 'turn'])(
+  'a fresh %s access refusal hides stored and cached child results',
+  (refused) => {
+    const { container } = render(
+      view(
+        refused === 'question' ? { ...parent, withheld: 'access.narrowed' } : parent,
+        refused === 'turn' ? { ...turn, withheld: 'access.narrowed' } : turn,
+        [result, pendingSibling, choiceSibling],
+        ready(part('stale', '999', 0)),
+      ),
+    );
+    expect(container.querySelector('.agent-results')).toBeNull();
+    expect(container.textContent).not.toContain('999');
+    expect(container.textContent).not.toContain(pendingSibling.question);
+  },
+);
+
+test.each(['failed', 'cancelled'] as const)(
+  'a merely %s parent keeps independently readable results',
+  (status) => {
+    const { container } = render(view({ ...parent, status }, { ...turn, status }, [result]));
+    expect(container.querySelector('.agent-results')).not.toBeNull();
+    expect(screen.getByText('Demo shops')).toBeVisible();
+  },
+);
+
+test('multiple pending children share one form while finished and running siblings retain their cards', async () => {
+  const choice = (id: string): Question => ({
+    ...result,
+    id,
+    status: 'needs_clarification',
+    question: `${id} purchase scope`,
+    answer: {
+      ...result.answer!,
+      status: 'needs_clarification',
+      clarification: {
+        kind: 'choice',
+        term: 'purchase',
+        question: `Which ${id}?`,
+        options: [{ label: 'Supplies', description: '', meaning: '', refers: [] }],
+      },
+    },
+  });
+  const south = choice('south');
+  const north = choice('north');
+  const running: Question = {
+    ...result,
+    id: 'west',
+    question: 'West purchase count',
+    status: 'running',
+    answer: null,
+  };
+  const batchActions = { ...actions, replyBatch: vi.fn() };
+  const draw = (children: Question[], hidden = false) => (
+    <AgentExchange
+      exchange={{
+        question: { ...parent, withheld: hidden ? 'access.narrowed' : undefined },
+        turn,
+        results: children,
+      }}
+      replying={false}
+      canEdit={false}
+      suggestions={[]}
+      snapshot={undefined}
+      act={batchActions}
+    />
+  );
+  const { container, rerender } = render(draw([result, south, north, running]));
+  expect(screen.getAllByRole('region', { name: '확인할 사항' })).toHaveLength(1);
+  expect(container.querySelectorAll('.clarify')).toHaveLength(0);
+  expect(container.querySelector('[data-result-id="calculation"]')).toBeInTheDocument();
+  expect(container.querySelector('[data-result-id="west"] .question-progress')).toBeInTheDocument();
+  rerender(draw([result, { ...south, status: 'clarified' }, north, running]));
+  expect(screen.getAllByRole('region', { name: '확인할 사항' })).toHaveLength(1);
+  expect(container.querySelectorAll('.clarify')).toHaveLength(0);
+  rerender(draw([result, south, north, running], true));
+  expect(screen.queryByRole('region', { name: '확인할 사항' })).toBeNull();
+  expect(container.querySelectorAll('.agent-result')).toHaveLength(0);
+});
+
+test('a sequential batch shows completed children while its remaining reply still runs', () => {
+  const active: AgentTurn = {
+    ...turn,
+    status: 'running',
+    calls: [
+      { id: 'reply-1', name: 'reply', status: 'completed', elapsed_ms: 10 },
+      { id: 'reply-2', name: 'reply', status: 'running', elapsed_ms: 0 },
+    ],
+  };
+  const { container, rerender } = render(
+    view({ ...parent, status: 'running', answer: null }, active, [result]),
+  );
+  expect(container.querySelector('[data-result-id="calculation"]')).toBeInTheDocument();
+  rerender(
+    view({ ...parent, status: 'running', answer: null, withheld: 'access.narrowed' }, active, [
+      result,
+    ]),
+  );
+  expect(container.querySelector('[data-result-id="calculation"]')).toBeNull();
+});
+
+test('unrecognized scope metadata keeps both single cards when only one child can join a group', () => {
+  const pending: Question = {
+    ...result,
+    status: 'needs_clarification',
+    answer: {
+      ...result.answer!,
+      status: 'needs_clarification',
+      clarification: {
+        kind: 'choice',
+        term: 'scope',
+        question: 'Which purchase scope?',
+        options: [],
+      },
+    },
+  };
+  const invalid: Question = {
+    ...pending,
+    id: 'unknown-scope',
+    answer: {
+      ...pending.answer!,
+      scope_selection: { id: '', parts: [], max_selected: 0 },
+    },
+  };
+  const { container } = render(
+    <AgentExchange
+      exchange={{ question: parent, turn, results: [pending, invalid] }}
+      replying={false}
+      canEdit={false}
+      suggestions={[]}
+      snapshot={undefined}
+      act={{ ...actions, replyBatch: vi.fn() }}
+    />,
+  );
+  expect(container.querySelectorAll('.clarify')).toHaveLength(2);
+  expect(container.querySelector('.clarification-group')).toBeNull();
+});

@@ -11,6 +11,7 @@ from typing import Any, cast
 from fastapi import FastAPI, HTTPException
 
 from application.observing import polling_watch
+from application.projects.access import Role, require
 from application.questions.agent_loop import AgentModel
 from application.questions.agent_models import (
     ENDED,
@@ -28,8 +29,9 @@ from application.questions.agent_steps import (
     step_documents,
 )
 from application.questions.agent_store import TurnChanged
+from application.questions.answer_scope import SAID_QUESTION, within_scope
 from application.questions.execution_trace import keep as keep_trace
-from application.questions.question_store import Question
+from application.questions.question_store import Question, as_served
 from application.refusals import Refused
 from knoria_answerer.stream import Services
 from knoria_api.agent_run import earlier_context, run_turn, validate_sources
@@ -42,6 +44,9 @@ __all__ = ["AgentServices", "earlier_context", "launch", "stream", "validate_sou
 _RUNNING: dict[str, asyncio.Task[None]] = {}
 _OBSERVERS: dict[tuple[str, str], set[asyncio.Queue[TurnView]]] = {}
 log = logging.getLogger(__name__)
+# A private terminal save precedes its public projection. Wait briefly for that
+# write; a missing projection is a reconnectable read failure, never an empty success.
+PROJECTION_WAIT_SECONDS = 10.0
 
 
 async def changed(turn: AgentTurn) -> None:
@@ -176,6 +181,157 @@ async def read_current(
     return turn, question
 
 
+def terminal_projected(turn: AgentTurn, question: Question) -> bool:
+    """A terminal private write may be visible before its Question write completes."""
+    if turn.status not in ENDED:
+        return True
+    expected = turn.display()
+    status = question.status == expected.status or (
+        question.status == "clarified" and expected.status == "needs_clarification"
+    )
+    return (
+        status
+        and question.finished_at == expected.finished_at
+        and question.answer == expected.answer
+        and question.parts == expected.parts
+        and question.error == expected.error
+        and question.source_access_guard == expected.source_access_guard
+        and question.answered_within == expected.answered_within
+        and (question.cancel_requested or not expected.cancel_requested)
+    )
+
+
+class ProjectionPending(Exception):
+    """A terminal turn's separate Question write has not reached the reader yet."""
+
+
+@dataclass(frozen=True)
+class SourceFrame:
+    turn: AgentTurn
+    question: Question
+    readable: bool
+    projection_ready: bool = True
+
+
+def withheld_source(question: Question, reason: str = "source.access") -> Question:
+    """A failed private source fence also removes words from the final Question."""
+    hidden = {
+        name: Question.model_fields[name].get_default(call_default_factory=True)
+        for name in SAID_QUESTION
+    }
+    return as_served(
+        question,
+        {**hidden, "answer": None, "ontop": None, "parts": [], "withheld": reason},
+    )
+
+
+async def read_source_frame(
+    services: AgentServices, principal: Principal, project: str, turn_id: str
+) -> SourceFrame:
+    """Read a source or terminal projection before its authoritative private owner.
+
+    The turn repository uses a strongly consistent read, and the writer saves its
+    private turn before its public Question. Reading in this order prevents a new
+    source answer being re-scoped with an older private source_scope.
+    """
+    agent = services.agent
+    try:
+        question = await asyncio.to_thread(services.base.api.state.questions.get, project, turn_id)
+    except Exception as error:
+        question = error
+    # Ownership/role errors keep precedence over a missing/failed Question read.
+    turn = await asyncio.to_thread(agent.get, project, turn_id, principal.sub)
+    if (turn.id, turn.project_id, turn.user) != (turn_id, project, principal.sub):
+        raise Refused(404, "턴을 찾을 수 없습니다.")
+    if turn.status in ENDED:
+        # get() can finish terminal cleanup and update a previously absent projection.
+        question = await asyncio.to_thread(services.base.api.state.questions.get, project, turn_id)
+    if isinstance(question, Exception):
+        raise question
+    if question is None and turn.status in ENDED:
+        raise ProjectionPending()
+    if question is None or (
+        question.id,
+        question.project_id,
+        question.conversation_id,
+        question.asked_by,
+    ) != (turn_id, project, turn.conversation_id, principal.sub):
+        raise HTTPException(404, "질문을 찾을 수 없습니다.")
+
+    def checked() -> SourceFrame:
+        for _ in range(2):
+            scope = agent.projects.scope_of(project, principal.sub)
+            readable = agent.readable(turn, scope)
+            shown = question
+            if not readable:
+                reason = (
+                    "source.access"
+                    if turn.source_scope is not None or turn.published_sections
+                    else "access.narrowed"
+                )
+                shown = withheld_source(question, reason)
+            elif question.source_access_guard:
+                shown = (
+                    question.model_copy(update={"answered_within": turn.source_scope})
+                    if turn.source_scope is not None
+                    else withheld_source(question)
+                )
+            shown = within_scope(
+                shown, scope, services.base.api.state.question_runner.relations(project)
+            )
+            # No old grant survives a role/scope change during the evidence reads.
+            current_scope = agent.projects.scope_of(project, principal.sub)
+            require(agent.projects, project, principal.sub, Role.VIEWER)
+            if current_scope == scope:
+                return SourceFrame(turn, shown, readable, terminal_projected(turn, question))
+        # Do not manufacture a partially redacted Question when authority keeps
+        # changing: fail the observation and let an ordinary reconnect recheck it.
+        raise Refused(409, "답변을 준비하는 동안 접근 범위가 바뀌었습니다. 다시 연결해 주세요.")
+
+    return await asyncio.to_thread(checked)
+
+
+async def source_frame(
+    services: AgentServices, principal: Principal, project: str, turn_id: str
+) -> SourceFrame:
+    """A bounded read retry, never a model retry or an observer-written projection."""
+    deadline = asyncio.get_running_loop().time() + PROJECTION_WAIT_SECONDS
+    while True:
+        try:
+            frame = await read_source_frame(services, principal, project, turn_id)
+        except ProjectionPending:
+            frame = None
+        if frame is not None and (
+            frame.projection_ready or frame.question.withheld or not frame.readable
+        ):
+            return frame
+        if asyncio.get_running_loop().time() >= deadline:
+            raise Refused(503, "답변 저장을 확인하지 못했습니다. 잠시 후 다시 연결해 주세요.")
+        await asyncio.sleep(min(0.25, max(0.01, services.base.poll_seconds)))
+
+
+def matches_frame(turn: AgentTurn, candidate: TurnView) -> bool:
+    """A queued public shape cannot authorize its own newer revision or sections."""
+    if (
+        candidate.id != turn.id
+        or candidate.conversation_id != turn.conversation_id
+        or candidate.revision < 0
+        or candidate.revision > turn.revision
+        or candidate.model_calls > turn.model_calls
+        or (candidate.status in ENDED and candidate.status != turn.status)
+    ):
+        return False
+    current = view(turn)
+    if not set(candidate.question_ids).issubset(current.question_ids):
+        return False
+    if (
+        candidate.published_sections
+        != current.published_sections[: len(candidate.published_sections)]
+    ):
+        return False
+    return not candidate.document_evidence
+
+
 def ready_event(
     api: FastAPI, principal: Principal, turn: AgentTurn, part: ReadyPart
 ) -> dict[str, Any] | None:
@@ -281,16 +437,20 @@ async def stream(
         changes = await observers.enter_async_context(
             watch("agent_turn", turn_id, services.base.poll_seconds)
         )
-        shown = await asyncio.to_thread(
-            get_question,
-            project,
-            turn_id,
-            principal,
-            api.state.projects,
-            api.state.questions,
-            api.state.question_runner,
-            services.agent.presented,
-        )
+        if turn.status in ENDED or turn.source_scope is not None or turn.published_sections:
+            initial = await source_frame(services, principal, project, turn_id)
+            turn, shown = initial.turn, initial.question
+        else:
+            shown = await asyncio.to_thread(
+                get_question,
+                project,
+                turn_id,
+                principal,
+                api.state.projects,
+                api.state.questions,
+                api.state.question_runner,
+                services.agent.presented,
+            )
         yield {
             "type": "accepted",
             "question_id": turn_id,
@@ -306,16 +466,40 @@ async def stream(
         narrated = 0
         offered: set[str] = set()
         while True:
-            turn, shown = await read_current(services, principal, project, turn_id)
+            frame: SourceFrame | None = None
+            if turn.status in ENDED or turn.source_scope is not None or turn.published_sections:
+                frame = await source_frame(services, principal, project, turn_id)
+                turn, shown = frame.turn, frame.question
+            else:
+                # First public text keeps the existing overlapping startup reads.
+                turn, shown = await read_current(services, principal, project, turn_id)
+                # Source work can start/finish while this first parallel read runs.
+                # Its new private context needs the same frame/terminal checks.
+                if turn.status in ENDED or turn.source_scope is not None or turn.published_sections:
+                    frame = await source_frame(services, principal, project, turn_id)
+                    turn, shown = frame.turn, frame.question
             current = take_update(updates, pending, view(turn))
             pending = None
-            # A first section may have arrived while the durable turn was being read.
-            # Validate the newer private pins before publishing that newer snapshot.
-            if current.published_sections and current.revision > turn.revision:
-                turn, shown = await read_current(services, principal, project, turn_id)
+            # A first section or completion may arrive during the durable read.
+            # Check its private pins and projection before publishing or enriching it.
+            if current.revision > turn.revision and (
+                frame or current.published_sections or current.status in ENDED
+            ):
+                frame = await source_frame(services, principal, project, turn_id)
+                turn, shown = frame.turn, frame.question
                 if current.revision > turn.revision:
                     current = view(turn)
-            readable = await asyncio.to_thread(services.agent.readable, turn)
+            if frame and not matches_frame(turn, current):
+                current = view(turn)
+            if turn.status in ENDED and updates.empty():
+                terminal = view(turn)
+                if current != terminal:
+                    # Keep the older queued transition, then deliver the checked end
+                    # before answer/done. Emptying the queue is not completion.
+                    updates.put_nowait(terminal)
+            readable = (
+                frame.readable if frame else await asyncio.to_thread(services.agent.readable, turn)
+            )
             withheld = shown.withheld or ("" if readable else "access.narrowed")
             if withheld or turn.cancel_requested or turn.status in {"failed", "cancelled"}:
                 current = view(turn, withheld=withheld)

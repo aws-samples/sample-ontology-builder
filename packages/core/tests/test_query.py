@@ -3594,9 +3594,8 @@ def test_the_engine_s_question_back_is_said_in_labels_never_ids():
     assert got.clarification.options[0].refers == [TermRef(**ref)]
 
 
-def test_a_question_asking_independent_computations_is_split_and_goes_no_further():
-    """Two computations of different shapes are two questions: the answer is their split,
-    not a fall-through (a later path would answer one of them under both labels)."""
+def test_independent_computations_wait_for_selection_and_go_no_further():
+    """Two computations are offered together before either runs, with no fall-through."""
     parts = ["7월 매출 전후 비교", "7월 20일 국가별 매출"]
     called = []
     split = {"answerable": False, "reason": "두 계산", "parts": parts}
@@ -3605,8 +3604,14 @@ def test_a_question_asking_independent_computations_is_split_and_goes_no_further
         lambda *_: result_rows(),
         [Path("direct", lambda *_: called.append(1) or PathAnswer(status="failed"))],
     )
-    assert (result.status, result.parts, result.fallthrough, called) == ("split", parts, [], [])
-    # More than four are asked back; one being answered as a part does not split again.
+    assert (result.status, result.parts, result.fallthrough, called) == (
+        "needs_clarification",
+        [],
+        [],
+        [],
+    )
+    assert [item.question for item in result.scope_selection.parts] == parts
+    # Larger proposals require the same explicit choice before execution.
     many = {**split, "parts": [f"질문 {i}" for i in range(5)]}
     assert ask(FakeModel(many), lambda *_: result_rows()).status == "needs_clarification"
     again = answer(
@@ -3642,7 +3647,8 @@ def test_a_question_not_split_says_whether_it_is_one_or_a_part_that_splits_again
     off = asked(split=False)
     assert off.startswith("이 질문은 여러 계산으로 나뉩니다:") and "다시" not in off
     again = asked(split=False, part=True)
-    assert again.startswith("이 질문은 다시 여러 계산으로 나뉩니다:")
+    assert again.startswith("이 항목은 2개 조회로 나뉩니다.")
+    assert "제출" in again
 
 
 def test_a_retried_reading_says_why_in_words_never_the_model_s_output():

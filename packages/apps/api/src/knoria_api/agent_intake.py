@@ -13,6 +13,7 @@ from application.questions.agent_models import AgentTurn, ToolCall
 from application.questions.agent_service import AgentService
 from application.questions.question_intake import ClarificationReply, QuestionInput, asked, replied
 from application.questions.question_store import Question, update
+from application.questions.reply_batch import validate_batch_item
 from application.refusals import Refused
 from core.query.asker import stated_asker
 from core.query.firewall import DataScope
@@ -184,8 +185,44 @@ def reply(
     agent: Binding,
 ) -> Question:
     call = agent.check(principal.sub, project_id)
-    if agent.turn.reply_to != question_id or agent.turn.reply is None:
-        raise Refused(403, "사용자가 답한 되묻기만 이어갈 수 있습니다.")
+    item = next(
+        (
+            item
+            for index, item in enumerate(agent.turn.reply_batch)
+            if call.id == f"user-reply-{index}"
+        ),
+        None,
+    )
+    if agent.turn.reply_batch:
+        if item is None or call.name != "reply" or item.question_id != question_id:
+            raise Refused(403, "사용자가 답한 되묻기만 이어갈 수 있습니다.")
+        original = questions.get(project_id, question_id)
+        if (
+            original is None
+            or original.asked_by != principal.sub
+            or original.conversation_id != agent.turn.conversation_id
+        ):
+            raise Refused(404, "이 대화의 확인 질문을 찾을 수 없습니다.")
+        original = _seen(
+            projects,
+            agent.service.relations,
+            principal.sub,
+            agent.service.presented(original, principal.sub),
+        )
+        accepted = questions.get(project_id, call.question_id)
+        replay = bool(
+            accepted
+            and accepted.asked_by == principal.sub
+            and accepted.agent_turn_id == agent.turn.id
+            and accepted.term_answer
+            and accepted.term_answer.question_id == question_id
+        )
+        validate_batch_item(original, item, allow_clarified=replay)
+        chosen = item.reply
+    else:
+        if agent.turn.reply_to != question_id or agent.turn.reply is None:
+            raise Refused(403, "사용자가 답한 되묻기만 이어갈 수 있습니다.")
+        chosen = agent.turn.reply
     q = replied(
         projects,
         conversations,
@@ -193,7 +230,7 @@ def reply(
         project_id,
         question_id,
         principal.sub,
-        agent.turn.reply.model_copy(update={"response_language": agent.turn.response_language}),
+        chosen.model_copy(update={"response_language": agent.turn.response_language}),
         agent.turn.model_id,
         again_id=call.question_id,
         agent_turn_id=agent.turn.id,

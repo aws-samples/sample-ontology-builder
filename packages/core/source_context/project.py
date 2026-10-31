@@ -450,6 +450,41 @@ def bound_twins(
     return found
 
 
+def _record_roots(
+    snapshot: KnowledgeSnapshot, revision: Revision, context: BoundContext
+) -> dict[str, str]:
+    """Visible array tables' exact roots in this snapshot's approved dataset revision.
+
+    A shared collection name or a measured join does not establish ownership. Only
+    the persisted dataset membership does; conflicting memberships establish none.
+    """
+    if (
+        revision.project_id != snapshot.project_id
+        or revision.context.source_id != revision.source_id
+        or snapshot.source_context.get(revision.source_id) != revision.id
+    ):
+        return {}
+    owned = {table.id for table in snapshot.tables if table.source_id == revision.source_id}
+    collections = {collection.id for collection in context.collections}
+    candidates: dict[str, set[str]] = defaultdict(set)
+    for dataset in context.datasets:
+        if (
+            dataset.source_id != revision.source_id
+            or dataset.collection_id not in collections
+            or dataset.root_table not in owned
+            or dataset.root_table not in dataset.tables
+        ):
+            continue
+        for table in dataset.tables:
+            if table in owned:
+                candidates[table].add(dataset.root_table)
+    return {
+        table: next(iter(roots))
+        for table, roots in candidates.items()
+        if len(roots) == 1 and table not in roots
+    }
+
+
 def runtime_view(
     snapshot: KnowledgeSnapshot, revisions: list[Revision], *, whole: bool
 ) -> dict[str, object]:
@@ -464,9 +499,13 @@ def runtime_view(
         by_id = {c.id: c for c in context.collections}
         bindings = {b.id: b for b in context.bindings if b.accepted and b.status == "exact"}
         named = identities(context)
+        roots = _record_roots(snapshot, revision, context)
         for table_id, identity in named.items():
             if table_id in visible:
-                tables[table_id] = identity
+                tables[table_id] = {
+                    **identity,
+                    **({"root_table": roots[table_id]} if table_id in roots else {}),
+                }
         by_collection: dict[str, list[str]] = defaultdict(list)
         for dataset in context.datasets:
             if dataset.collection_id and dataset.root_table in visible:

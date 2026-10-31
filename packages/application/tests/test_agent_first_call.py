@@ -42,10 +42,14 @@ def run(cancel_on_save: int | None = None) -> tuple[list[str], AgentTurn]:
         if cancel_on_save is not None and events.count("save") == cancel_on_save:
             t.cancel_requested = True
 
+    def rescoped(_turn, *, check_evidence=True):
+        assert check_evidence
+        return True
+
     service = SimpleNamespace(
         get=get,
         questions=SimpleNamespace(get=lambda *_: None),
-        rescoped=lambda _: True,
+        rescoped=rescoped,
         knowledge=InMemoryKnowledgeRepository(),
         save=save,
         settle=lambda t: t,

@@ -2,16 +2,21 @@ import { Check, HelpCircle, PenLine } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import type { ClarifyReply, Question } from '../../lib/questions';
+import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { RevealWords } from './RevealWords';
 import { readScopeSelection, ScopeSelectionCard } from './ScopeSelectionCard';
 
-export function ClarifyCard(props: Parameters<typeof SingleClarifyCard>[0]) {
+export function ClarifyCard({
+  snapshot,
+  ...props
+}: Parameters<typeof SingleClarifyCard>[0] & { snapshot?: KnowledgeSnapshot }) {
   const selection = readScopeSelection(props.question.answer?.scope_selection);
   return selection ? (
     <ScopeSelectionCard
       key={`${props.question.id}:${selection.id}`}
       {...props}
       selection={selection}
+      snapshot={snapshot}
     />
   ) : (
     <SingleClarifyCard {...props} />

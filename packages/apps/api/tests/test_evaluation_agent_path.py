@@ -7,6 +7,7 @@ import threading
 from datetime import UTC, datetime
 
 import pytest
+from mcp_contract.agent import ALLOWED
 
 from adapters.execution.evaluations import execution_config
 from adapters.models.observed import ObservedClient
@@ -78,6 +79,11 @@ class Routed:
 
 
 def tool(name, arguments, id="call-1"):
+    if name in ALLOWED:
+        arguments = {
+            "commentary": "I will check the information needed for this question.",
+            **arguments,
+        }
     return [{"toolUse": {"toolUseId": id, "name": name, "input": arguments}}]
 
 

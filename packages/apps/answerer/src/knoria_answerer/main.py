@@ -16,9 +16,10 @@ from functools import cache
 from typing import Any
 
 from bedrock_agentcore.runtime import BedrockAgentCoreApp, RequestContext
+from fastapi import FastAPI
 
 from adapters.models.agent_streaming import StreamingClaudeAgentModel
-from application.settings import get_settings
+from application.settings import Settings, get_settings
 from knoria_answerer.agent_stream import AgentServices
 from knoria_answerer.agent_stream import stream as agent_stream
 from knoria_answerer.stream import Services, ask
@@ -28,6 +29,7 @@ from knoria_api.auth import Authenticator, Unauthenticated, build_authenticator
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
 
 app = BedrockAgentCoreApp()
+_backend_factory: Callable[[Settings], FastAPI] = agent_backend
 
 
 def _busy() -> Callable[[], None]:
@@ -42,12 +44,22 @@ def _busy() -> Callable[[], None]:
 
 @cache
 def services() -> Services:
-    return Services(api=agent_backend(get_settings()), busy=_busy)
+    return Services(api=_backend_factory(get_settings()), busy=_busy)
 
 
 @cache
 def agent_services() -> AgentServices:
     return AgentServices(services(), StreamingClaudeAgentModel(get_settings().model_choices))
+
+
+def configure_local_backend(factory: Callable[[Settings], FastAPI]) -> None:
+    """Install the explicit local entry point's backend before any request starts."""
+    if get_settings().auth_mode != "dev":
+        raise ValueError("A local answerer backend requires dev authentication.")
+    if services.cache_info().currsize or agent_services.cache_info().currsize:
+        raise RuntimeError("The answerer backend cannot change after startup.")
+    global _backend_factory
+    _backend_factory = factory
 
 
 @cache

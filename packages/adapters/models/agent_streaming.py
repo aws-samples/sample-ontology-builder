@@ -8,7 +8,7 @@ from dataclasses import replace
 from typing import Any
 from uuid import uuid4
 
-from adapters.models.agent_chat import ClaudeAgentModel, cached, tool_effort
+from adapters.models.agent_chat import ClaudeAgentModel, cached, provider_error, tool_effort
 from adapters.models.forced_tool import asked_as, cut
 from application.questions.agent_loop import SYSTEM, ModelReply
 from application.questions.answer_grounding import AnswerPiece
@@ -400,7 +400,7 @@ class StreamingClaudeAgentModel(ClaudeAgentModel):
                     source.close()
             except Exception as error:
                 if not stopped.is_set():
-                    loop.call_soon_threadsafe(events.put_nowait, error)
+                    loop.call_soon_threadsafe(events.put_nowait, provider_error(error))
             finally:
                 if not stopped.is_set():
                     loop.call_soon_threadsafe(events.put_nowait, None)

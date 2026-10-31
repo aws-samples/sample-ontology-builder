@@ -60,3 +60,38 @@ test("the engine's clarification under an agent turn is shown once, on its own c
   expect(exchange.question.answer?.message).toBe('');
   expect(exchange.results).toEqual([asked]);
 });
+
+test('replying to one split child keeps completed and running siblings under the original turn', () => {
+  const original = { ...parent, status: 'chat' as const, parts: ['split'] };
+  const split = { ...child, id: 'split', status: 'split' as const, agent_turn_id: original.id };
+  const done = { ...child, id: 'done', parent_id: split.id, status: 'answered' as const };
+  const pending = { ...child, id: 'pending', parent_id: split.id, status: 'running' as const };
+  const clarified = {
+    ...child,
+    id: 'clarified',
+    parent_id: split.id,
+    status: 'clarified' as const,
+  };
+  const followup = { ...parent, id: 'reply-turn', status: 'chat' as const };
+  const replied = {
+    ...child,
+    id: 'reply-result',
+    agent_turn_id: followup.id,
+    status: 'answered' as const,
+  };
+  const turns = [
+    { id: original.id, question_ids: [split.id, done.id, pending.id, clarified.id] },
+    { id: followup.id, question_ids: [replied.id] },
+  ] as AgentTurn[];
+  const exchanges = exchangesOf(
+    [original, split, done, pending, clarified, followup, replied],
+    turns,
+  );
+  expect(exchanges.map((exchange) => exchange.question.id)).toEqual([original.id, followup.id]);
+  expect(exchanges[0].results.map((question) => [question.id, question.status])).toEqual([
+    ['done', 'answered'],
+    ['pending', 'running'],
+    ['clarified', 'clarified'],
+  ]);
+  expect(exchanges[1].results).toEqual([replied]);
+});

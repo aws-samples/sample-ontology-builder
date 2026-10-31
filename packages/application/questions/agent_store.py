@@ -3,9 +3,11 @@
 import builtins
 import threading
 from datetime import UTC, datetime, timedelta
-from typing import Protocol
+from typing import Any, Protocol
 
-from application.questions.agent_models import ENDED, AgentTurn
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator
+
+from application.questions.agent_models import ENDED, AgentTurn, TurnStatus
 from application.refusals import Refused
 
 # How long a taken-in turn may wait for a runner to start it (AgentService.claim) before
@@ -26,6 +28,31 @@ class TurnChanged(Exception):
     pass
 
 
+class TurnGuard(BaseModel):
+    """Private admission/checkpoint fields; never an answer or a scope snapshot."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    id: StrictStr
+    project_id: StrictStr
+    user: StrictStr
+    revision: int = Field(ge=0)
+    lease: StrictStr
+    cancel_requested: StrictBool
+    status: TurnStatus
+    cleanup_pending: StrictBool
+
+    @field_validator("revision", mode="before")
+    @classmethod
+    def numeric_revision(cls, value: Any) -> Any:
+        if isinstance(value, (bool, str)):
+            raise ValueError("Guard revision must be numeric")
+        return value
+
+    @classmethod
+    def of(cls, turn: AgentTurn) -> TurnGuard:
+        return cls(**{name: getattr(turn, name) for name in cls.model_fields})
+
+
 class TurnRepository(Protocol):
     def create(self, turn: AgentTurn) -> AgentTurn: ...
     def get(self, project_id: str, turn_id: str) -> AgentTurn | None: ...
@@ -40,6 +67,25 @@ class TurnRepository(Protocol):
     def list(
         self, project_id: str, conversation_id: str, user: str
     ) -> builtins.list[AgentTurn]: ...
+
+
+def read_guard(
+    turns: TurnRepository, project: str, turn_id: str, *, user: str | None = None
+) -> TurnGuard | None:
+    """Use the optional small read, falling back for older repositories or bad identity."""
+    reader = getattr(turns, "guard", None)
+    if callable(reader):
+        found = reader(project, turn_id)
+        if found is None:
+            return None
+        if (
+            isinstance(found, TurnGuard)
+            and (found.project_id, found.id) == (project, turn_id)
+            and (user is None or found.user == user)
+        ):
+            return found
+    full = turns.get(project, turn_id)
+    return TurnGuard.of(full) if full is not None else None
 
 
 def stalled(turn: AgentTurn, now: datetime) -> str:
@@ -106,6 +152,11 @@ class InMemoryTurnRepository:
         with self._lock:
             turn = self._items.get((project_id, turn_id))
             return turn.model_copy(deep=True) if turn else None
+
+    def guard(self, project_id: str, turn_id: str) -> TurnGuard | None:
+        with self._lock:
+            turn = self._items.get((project_id, turn_id))
+            return TurnGuard.of(turn) if turn is not None else None
 
     def requested(self, project_id: str, user: str, request_id: str) -> AgentTurn | None:
         with self._lock:

@@ -473,3 +473,99 @@ def test_a_plan_crash_record_is_stored_with_its_answer_and_never_served(repo, ro
     assert repo.get("p", "question-1").answer.plan_crash == crash
     served = question.model_dump(mode="json")
     assert "plan_crash" not in served["answer"] and "check.py" not in json.dumps(served)
+
+
+@pytest.mark.parametrize(
+    ("code", "reasons", "attempts"),
+    [
+        ("TransactionCanceledException", ["None", "TransactionConflict"], 6),
+        ("TransactionConflictException", [], 6),
+        ("TransactionCanceledException", [], 1),
+        ("TransactionCanceledException", ["None", "ValidationError"], 1),
+        ("TransactionCanceledException", ["TransactionConflict", "ConditionalCheckFailed"], 1),
+        ("TransactionCanceledException", ["TransactionConflict", "ValidationError"], 1),
+        ("AccessDeniedException", ["None", "TransactionConflict"], 1),
+    ],
+)
+def test_only_recognized_transaction_conflicts_receive_bounded_retries(
+    repo, monkeypatch, code, reasons, attempts
+):
+    from botocore.exceptions import ClientError
+
+    error = ClientError(
+        {
+            "Error": {"Code": code, "Message": "test failure"},
+            "CancellationReasons": [{"Code": reason} for reason in reasons],
+        },
+        "TransactWriteItems",
+    )
+    calls = []
+
+    def fail(**request):
+        calls.append(request)
+        raise error
+
+    monkeypatch.setattr(repo._dynamo.meta.client, "transact_write_items", fail)
+    monkeypatch.setattr("adapters.persistence.question_store.random.uniform", lambda *_: 0)
+    with pytest.raises(ClientError) as raised:
+        repo._transaction([])
+    assert raised.value is error
+    assert len(calls) == attempts
+
+
+def test_transaction_failure_logs_codes_without_provider_messages_or_values(
+    repo, monkeypatch, caplog
+):
+    from botocore.exceptions import ClientError
+
+    error = ClientError(
+        {
+            "Error": {
+                "Code": "TransactionCanceledException",
+                "Message": "private provider SQL SELECT secret",
+            },
+            "CancellationReasons": [
+                {"Code": "None"},
+                {
+                    "Code": "ValidationError",
+                    "Message": "private-value",
+                    "Item": {"secret": "customer"},
+                },
+            ],
+        },
+        "TransactWriteItems",
+    )
+
+    def fail(**_request):
+        raise error
+
+    monkeypatch.setattr(repo._dynamo.meta.client, "transact_write_items", fail)
+    with pytest.raises(ClientError):
+        repo._transaction([])
+    assert "question.transaction_failed code=TransactionCanceledException" in caplog.text
+    assert "reasons=None,ValidationError attempts=1" in caplog.text
+    assert (
+        "private" not in caplog.text
+        and "secret" not in caplog.text
+        and "customer" not in caplog.text
+    )
+
+
+def test_expected_revision_conflict_does_not_log_transaction_failure(repo, monkeypatch, caplog):
+    from botocore.exceptions import ClientError
+
+    error = ClientError(
+        {
+            "Error": {"Code": "TransactionCanceledException"},
+            "CancellationReasons": [{"Code": "ConditionalCheckFailed"}, {"Code": "None"}],
+        },
+        "TransactWriteItems",
+    )
+
+    def fail(**_request):
+        raise error
+
+    monkeypatch.setattr(repo._dynamo.meta.client, "transact_write_items", fail)
+    with pytest.raises(ClientError):
+        repo._transaction([])
+    assert "question.transaction_failed" not in caplog.text

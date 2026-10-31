@@ -3458,3 +3458,10 @@ button.sources-panel-preview:hover .mini-graph circle {
 .answer-wording-status button {
   text-decoration: underline;
 }
+
+.composer-notice {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}

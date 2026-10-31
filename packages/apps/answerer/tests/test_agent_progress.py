@@ -8,7 +8,7 @@ import pytest
 
 from application.questions.agent_loop import ModelReply
 from application.questions.agent_models import AgentLimits, TurnView
-from packages.apps.answerer.tests.test_agent import SALES, Model, create, run, tool
+from packages.apps.answerer.tests.test_agent import SALES, TEST_COMMENTARY, Model, create, run, tool
 from packages.apps.answerer.tests.test_answerer import CLARIFY, COUNTED
 
 # What the stream sent before these events: an old client's whole contract.
@@ -119,7 +119,10 @@ def test_narration_accumulates_the_agents_preface_and_the_data_facts(
     said = [e for e in events if e["type"] == "narration"]
     assert said and kinds(events).index("narration") < kinds(events).index("answer")
     assert [e["sequence"] for e in said] == list(range(1, len(said) + 1))
-    assert (said[0]["source"], said[0]["text"], said[0]["final"]) == ("agent", preface, True)
+    assert [(line["text"], line["final"]) for line in said if line["source"] == "agent"] == [
+        (TEST_COMMENTARY, True),
+        (preface, True),
+    ]
     host = {e["kind"]: e for e in said if e["source"] == "host"}
     assert host["metric"]["words"]["metric"] == "건수" and "'건수'" in host["metric"]["text"]
     assert {"rows", "no_rows"} & set(host)
@@ -204,11 +207,11 @@ def test_a_split_shows_its_settled_part_alone_never_the_part_that_asks_back(
 
     class Asking(type(model)):
         def converse(self, **request):
-            text = json.dumps(request["messages"], ensure_ascii=False)
-            if ambiguous in text and "결제 건수와" not in text:
+            text = json.loads(request["messages"][-1]["content"][0]["text"])["question"]
+            if text == ambiguous:
                 asked = {"kind": "choice", "term": "그 게임", "question": "어느 게임인가요?"}
                 spec = {"answerable": False, "clarify": asked}
-            elif "결제 건수와" in text:
+            elif text == compound:
                 spec = {"answerable": False, "reason": "두 계산", "parts": ["결제 건수", ambiguous]}
             else:
                 spec = scoped(connected, COUNTED)
@@ -220,8 +223,26 @@ def test_a_split_shows_its_settled_part_alone_never_the_part_that_asks_back(
     app.state.question_runner.model_client = Asking
     app.state.question_runner.split_questions = True
     receipt = create(client, as_user, connected, question=compound)
-    events = run(app, Model(tool("ask", {"question": compound})), connected, receipt["turn"]["id"])
-    turn = enabled.get(connected, receipt["turn"]["id"], "alice")
+    offered = run(app, Model(tool("ask", {"question": compound})), connected, receipt["turn"]["id"])
+    first = enabled.get(connected, receipt["turn"]["id"], "alice")
+    gate = app.state.questions.get(connected, first.question_ids[0])
+    assert gate.status == "needs_clarification" and gate.parts == []
+    assert gate.answer.scope_selection is not None
+    assert "result_ready" not in kinds(offered) and first.ready == []
+    confirmed = create(
+        client,
+        as_user,
+        connected,
+        nonce="split-progress-confirm",
+        question=compound,
+        conversation_id=first.conversation_id,
+        reply_to=gate.id,
+        reply={"scope_selection_id": gate.answer.scope_selection.id, "selected_parts": [0, 1]},
+    )
+    after_choice = Model()
+    events = run(app, after_choice, connected, confirmed["turn"]["id"])
+    assert after_choice.requests == []
+    turn = enabled.get(connected, confirmed["turn"]["id"], "alice")
     parent = app.state.questions.get(connected, turn.question_ids[0])
     parts = {id: app.state.questions.get(connected, id) for id in parent.parts}
     answered = [id for id, part in parts.items() if part.status == "answered"]
@@ -259,7 +280,7 @@ def test_a_withheld_turn_sends_no_progress_or_results(
         receipt["turn"]["id"],
     )
     readable = enabled.readable
-    enabled.readable = lambda turn: False
+    enabled.readable = lambda turn, scope=None: False
     try:
         events = run(app, Model(), connected, receipt["turn"]["id"])
     finally:

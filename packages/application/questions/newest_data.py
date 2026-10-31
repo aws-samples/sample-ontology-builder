@@ -359,20 +359,19 @@ class NewestData(ScopedSql):
     def _measured_beside(
         self, project_id: str, snapshot: KnowledgeSnapshot, kept: dict[str, dict[str, Any]]
     ) -> Callable[[], dict[str, dict[str, Any]]] | None:
-        """The newest data of `snapshot`'s tables measured in a thread of its own, when
-        any is due, to be waited for when it is read; None: nothing is due, the kept is
-        the newest (2026-10-05: measured before the model was asked, it held a greeting
-        5 seconds)."""
+        """Measure due data clocks only when execution needs them, then reuse the result.
+
+        A multi-query proposal must reach its selection screen without starting
+        source reads in the background. The model can plan from the saved clock;
+        an executable query still refreshes it before compilation.
+        """
         if not any(self._newest_due(kept.get(t.id), snapshot.version) for t in snapshot.tables):
             return None
-        pool = ThreadPoolExecutor(max_workers=1)
-        measuring = pool.submit(self._newest, project_id, snapshot)
-        pool.shutdown(wait=False)
 
         @cache
         def measured() -> dict[str, dict[str, Any]]:
             try:
-                return measuring.result()
+                return self._newest(project_id, snapshot)
             except Exception:
                 log.warning("newest data of project %s not measured", project_id, exc_info=True)
                 return kept

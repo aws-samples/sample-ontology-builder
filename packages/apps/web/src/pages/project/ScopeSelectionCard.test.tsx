@@ -41,8 +41,10 @@ test('tab selections stay local until one review submission with saved indexes o
   const { user, onReply } = setup();
   expect(screen.queryByText('기존의 긴 설명입니다.')).toBeNull();
   expect(screen.queryByText('긴 원래 질문')).toBeNull();
-  expect(screen.getByText('5 / 5개 포함')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: '제출' })).toBeNull();
+  expect(screen.getByText('5 / 5개 선택')).toBeInTheDocument();
+  expect(screen.getByText(/제출해야 선택한 항목의 조회가 시작/)).toBeInTheDocument();
+  expect(onReply).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: '선택한 항목 조회' })).toBeNull();
   await user.click(screen.getByRole('tab', { name: '질문 2' }));
   await user.click(screen.getByRole('radio', { name: /제외/ }));
   await user.click(screen.getByRole('tab', { name: '질문 4' }));
@@ -50,7 +52,7 @@ test('tab selections stay local until one review submission with saved indexes o
   await user.click(screen.getByRole('tab', { name: '검토' }));
   expect(screen.getAllByRole('listitem')).toHaveLength(5);
   expect(screen.getByText('질문 2 · 제외됨')).toBeInTheDocument();
-  await user.dblClick(screen.getByRole('button', { name: '제출' }));
+  await user.dblClick(screen.getByRole('button', { name: '선택한 항목 조회' }));
   expect(onReply).toHaveBeenCalledExactlyOnceWith({
     scope_selection_id: 'a'.repeat(64),
     selected_parts: [2, 9, 12, 20],
@@ -60,10 +62,10 @@ test('tab selections stay local until one review submission with saved indexes o
 
 test('a maximum-limited scope starts empty and prevents empty or excessive submissions', async () => {
   const { user, onReply } = setup({ ...scope, max_selected: 2 });
-  expect(screen.getByText('0 / 5개 포함')).toBeInTheDocument();
+  expect(screen.getByText('0 / 5개 선택')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '모두 포함' })).toBeNull();
   await user.click(screen.getByRole('tab', { name: '검토' }));
-  expect(screen.getByRole('button', { name: '제출' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '선택한 항목 조회' })).toBeDisabled();
   await user.click(screen.getByRole('tab', { name: '질문 1' }));
   await user.click(screen.getByRole('radio', { name: /^포함/ }));
   await user.click(screen.getByRole('tab', { name: '질문 2' }));
@@ -72,7 +74,7 @@ test('a maximum-limited scope starts empty and prevents empty or excessive submi
   expect(screen.getByRole('radio', { name: /^포함/ })).toBeDisabled();
   expect(screen.getByText(/최대 2개를 선택했습니다/)).toBeInTheDocument();
   await user.click(screen.getByRole('tab', { name: '검토' }));
-  await user.click(screen.getByRole('button', { name: '제출' }));
+  await user.click(screen.getByRole('button', { name: '선택한 항목 조회' }));
   expect(onReply).toHaveBeenCalledExactlyOnceWith({
     scope_selection_id: 'a'.repeat(64),
     selected_parts: [2, 7],
@@ -83,16 +85,16 @@ test('failure restores submission while keeping the chosen scope, and a new ID r
   const { user, onReply, rerender, props } = setup();
   await user.click(screen.getByRole('radio', { name: /제외/ }));
   await user.click(screen.getByRole('tab', { name: '검토' }));
-  await user.click(screen.getByRole('button', { name: '제출' }));
+  await user.click(screen.getByRole('button', { name: '선택한 항목 조회' }));
   rerender(<ClarifyCard {...props} failed />);
   expect(screen.getByRole('alert')).toHaveTextContent('선택은 유지');
-  expect(screen.getByText('4 / 5개 포함')).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: '제출' }));
+  expect(screen.getByText('4 / 5개 선택')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '선택한 항목 조회' }));
   expect(onReply).toHaveBeenCalledTimes(2);
   expect(onReply.mock.calls[1][0]).toEqual(onReply.mock.calls[0][0]);
   rerender(<ClarifyCard {...props} question={asked({ ...scope, id: 'b'.repeat(64) })} />);
   expect(screen.getByRole('tab', { name: '질문 1' })).toHaveAttribute('aria-selected', 'true');
-  expect(screen.getByText('5 / 5개 포함')).toBeInTheDocument();
+  expect(screen.getByText('5 / 5개 선택')).toBeInTheDocument();
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
@@ -149,17 +151,65 @@ test.each([
 test('historical submitted scope does not invent which parts were selected', () => {
   const { props, rerender } = setup();
   rerender(<ClarifyCard {...props} question={{ ...props.question, status: 'clarified' }} />);
-  expect(screen.getByRole('status')).toHaveTextContent('답변 범위를 제출했습니다.');
+  expect(screen.getByRole('status')).toHaveTextContent('선택한 항목의 조회를 요청했습니다.');
   expect(screen.queryByRole('tablist')).toBeNull();
-  expect(screen.queryByText('5 / 5개 포함')).toBeNull();
+  expect(screen.queryByText('5 / 5개 선택')).toBeNull();
 });
 
 test('review lists skipped questions too and include-all stays a local shortcut', async () => {
   const { user, onReply } = setup();
   await user.click(screen.getByRole('radio', { name: /제외/ }));
   await user.click(screen.getByRole('button', { name: '모두 포함' }));
-  expect(screen.getByText('5 / 5개 포함')).toBeInTheDocument();
+  expect(screen.getByText('5 / 5개 선택')).toBeInTheDocument();
   await user.click(screen.getByRole('tab', { name: '검토' }));
   expect(within(screen.getByRole('tabpanel')).getAllByRole('listitem')).toHaveLength(5);
   expect(onReply).not.toHaveBeenCalled();
+});
+
+test('a locally submitted scope collapses immediately when clarified, even while other work is busy', async () => {
+  const { props, user, rerender } = setup();
+  await user.click(screen.getByRole('tab', { name: '검토' }));
+  await user.click(screen.getByRole('button', { name: '선택한 항목 조회' }));
+  rerender(<ClarifyCard {...props} busy question={{ ...props.question, status: 'clarified' }} />);
+  expect(screen.getByRole('status')).toHaveTextContent('선택한 항목의 조회를 요청했습니다.');
+  expect(screen.queryByText('조회 요청 중…')).toBeNull();
+  expect(screen.queryByRole('tablist')).toBeNull();
+});
+
+test('known identifiers are displayed as labels while the saved scope stays unchanged', async () => {
+  const id = `table_${'a'.repeat(32)}`;
+  const original = `구매 요청(${id})의 요청 상태(state)를 확인합니다.`;
+  const selection = {
+    id: 'c'.repeat(64),
+    max_selected: 1,
+    parts: [{ index: 8, question: original }],
+  };
+  const snapshot = {
+    tables: [
+      {
+        id,
+        name: 'requests',
+        label: '구매 요청',
+        columns: [{ name: 'state', label: '요청 상태' }],
+      },
+    ],
+  } as unknown as import('../../lib/knowledge').KnowledgeSnapshot;
+  const onReply = vi.fn();
+  const user = userEvent.setup();
+  const saved = asked(selection);
+  render(
+    <ClarifyCard question={saved} snapshot={snapshot} canReply busy={false} onReply={onReply} />,
+  );
+  expect(
+    screen.getByRole('heading', { name: '구매 요청의 요청 상태를 확인합니다.' }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(original)).toBeNull();
+  await user.click(screen.getByRole('tab', { name: '검토' }));
+  expect(screen.getByText('구매 요청의 요청 상태를 확인합니다.')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '선택한 항목 조회' }));
+  expect(onReply).toHaveBeenCalledExactlyOnceWith({
+    scope_selection_id: selection.id,
+    selected_parts: [8],
+  });
+  expect(saved.answer?.scope_selection?.parts[0].question).toBe(original);
 });

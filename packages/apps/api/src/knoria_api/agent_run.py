@@ -274,7 +274,10 @@ async def run_turn(
             review_coverage=coverage,
             can_publish_sections=lambda t: not needs_coverage(t),
         )
-        if not turn.messages:
+        # A reviewed batch contains its exact questions and replies. It runs only
+        # host tools, so unrelated conversation/model evidence is neither needed nor
+        # inherited. The loop still checks its scope and any already pinned sources.
+        if not turn.messages and not turn.reply_batch:
             # Discovery is independent of the conversation. Overlap these required
             # reads; ModelTools keeps the schemas for the loop's later access.
             # Collect both outcomes so a failed read leaves no sibling running after

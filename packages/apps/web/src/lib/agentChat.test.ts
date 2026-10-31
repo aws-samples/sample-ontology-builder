@@ -166,3 +166,54 @@ test('an agent turn records the current screen language', async () => {
     await i18n.changeLanguage('ko');
   }
 });
+
+test('a reviewed group uses one POST with exact snapshots and the first reply as compatibility anchor', async () => {
+  const posts: { url: string; body: Record<string, unknown> }[] = [];
+  const batch = ['first', 'second'].map((id, index) => ({
+    question_id: id,
+    knowledge_version: 12,
+    clarification: {
+      kind: 'choice' as const,
+      term: 'purchase type',
+      question: `Choose ${id}`,
+      options: [{ label: 'Supplies', description: '', meaning: '', refers: [] }],
+    },
+    scope_selection: null,
+    reply:
+      index === 0
+        ? { option: 0, remember: false }
+        : { text: 'Only approved purchases', remember: false },
+  }));
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init: RequestInit) => {
+      posts.push({ url, body: JSON.parse(String(init.body)) });
+      return url.endsWith('/turns')
+        ? Response.json({ turn, question })
+        : new Response('data: {"type":"done"}\n\n', {
+            headers: { 'content-type': 'text/event-stream' },
+          });
+    }),
+  );
+  const ended = vi.fn();
+  await askAgent(
+    {
+      projectId: 'p',
+      question: 'Count purchases by team',
+      conversationId: 'c1',
+      replyTo: batch[0].question_id,
+      reply: batch[0].reply,
+      replyBatch: batch,
+    },
+    { changed: vi.fn(), ended },
+  );
+  await waitUntil(() => expect(ended).toHaveBeenCalledOnce());
+  const intake = posts.filter((post) => post.url.endsWith('/turns'));
+  expect(intake).toHaveLength(1);
+  expect(intake[0].body).toMatchObject({
+    reply_to: 'first',
+    reply: batch[0].reply,
+    reply_batch: batch,
+  });
+  expect(posts.filter((post) => post.body.action === 'agent_run')).toHaveLength(1);
+});

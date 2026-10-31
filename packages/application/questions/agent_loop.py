@@ -11,6 +11,9 @@ from datetime import UTC, datetime
 from typing import Any, Protocol, runtime_checkable
 
 from application.knowledge.knowledge_store import same_knowledge
+from application.questions import agent_commentary
+from application.questions.agent_batch import BatchTools
+from application.questions.agent_batch import run as run_batch
 from application.questions.agent_context import (
     COMPACT_AT,
     COMPACT_TO,
@@ -23,6 +26,7 @@ from application.questions.agent_context import (
     sources_read,
 )
 from application.questions.agent_counts import row_cuts, sections_held, text_held
+from application.questions.agent_errors import ModelUnavailable
 from application.questions.agent_evidence import cited
 from application.questions.agent_models import AgentTurn, Phase, PublishedSection, ToolCall
 from application.questions.agent_service import AgentService, renew_due
@@ -32,14 +36,16 @@ from application.questions.agent_steps import (
     first_result_ms,
     narrate_agent,
     narrate_data,
+    narrate_plan,
     note_ready,
+    split_done,
     step_to,
     thinking,
     total_ms,
     unsay_compose,
     writing_answer,
 )
-from application.questions.agent_store import TurnChanged
+from application.questions.agent_store import TurnChanged, TurnGuard
 from application.questions.agent_words import leaks, names_read, untrusted
 from application.questions.answer_grounding import AnswerSection, references, rendered, resolve
 from application.questions.emf import say
@@ -136,6 +142,17 @@ SYSTEM = [
             "Use the result's resolved period and data coverage as authoritative. Missing data "
             "is not zero activity. Offer an available date as a follow-up, only query it when "
             "the person asks. Never subtract another day from the newest available date.\n"
+            "Research tools include a required commentary argument. Write one brief "
+            "user-facing sentence there in the requested response language, describing the "
+            "next check for this particular question and its purpose. The host publishes "
+            "this note before the first research action if no spoken preface was shown. "
+            "Prefer ordinary response text for the preface so it can stream immediately; "
+            "commentary is a fallback copy of that intended sentence, not a second explanation. "
+            "It is public prose, not private reasoning: never put results, guessed facts, "
+            "internal names, SQL, or completion-time promises in it. Preserve the user's "
+            "relative-period words exactly (such as 'last month' or 'yesterday'); do not "
+            "expand them into dates, month names, filter values, or other interpretations. "
+            "The data engine will resolve the period after the requested action. "
             "Before starting tools, write one brief user-facing sentence explaining what "
             "you will check for this particular question, then call the tools in the same "
             "response. This sentence is streamed while you write it, before the tools run. "
@@ -607,6 +624,177 @@ class AgentLoop:
                 measured[part_id] = [m.metric for m in spec.measures if m.metric]
         narrate_data(turn, result, measured)
 
+    async def _finish_child_reply(self, turn: AgentTurn, call: ToolCall) -> bool:
+        """A child or explicit scope reply completes only its saved selected calculations."""
+        original = await asyncio.to_thread(
+            self.service.questions.get, turn.project_id, turn.reply_to
+        )
+        if original is None:
+            return False
+        if not original.parent_id and not (
+            turn.reply
+            and turn.reply.scope_selection_id
+            and original.answer
+            and original.answer.scope_selection
+            and turn.reply.scope_selection_id == original.answer.scope_selection.id
+        ):
+            return False
+        if original.asked_by != turn.user or original.conversation_id != turn.conversation_id:
+            raise Refused(404, "선택한 질문을 찾을 수 없습니다.")
+        result = call.result or {}
+        if result.get("withheld"):
+            raise Refused(403, "선택한 질문의 결과를 현재 권한으로 볼 수 없습니다.")
+        if result.get("tool_error"):
+            status = result.get("status_code", 502)
+            raise Refused(
+                status if isinstance(status, int) and 400 <= status <= 599 else 502,
+                str(result.get("message") or "선택한 질문의 결과를 불러오지 못했습니다.")[:800],
+            )
+        if result.get("status") not in {"answered", "split", "chat"}:
+            return False
+        # The full answer is its permission-checked result card. The compact tool
+        # preview must not become a claim that the original multi-service ask is done.
+        # Persist the terminal decision so reconnect cannot restart the broad planner.
+        turn.reply_applied, turn.completion_ready = True, True
+        turn.text = ""
+        await self.checkpoint(turn)
+        return True
+
+    @staticmethod
+    def _guard_batch_result(result: dict[str, Any]) -> None:
+        """A checkpointed refusal or cancellation is still terminal after a restart."""
+        code = result.get("status_code")
+        if result.get("withheld") or code in {401, 403}:
+            raise Refused(
+                code if code in {401, 403} else 403,
+                "현재 권한으로 확인 질문에 답할 수 없습니다.",
+            )
+        if result.get("status") == "cancelled":
+            raise StopTurn()
+
+    async def _reply_batch(self, turn: AgentTurn) -> None:
+        """Apply only reviewed choices; ordinary replies may occupy two query slots."""
+        if isinstance(self.tools, BatchTools) and all(
+            item.clarification.kind == "choice" and item.reply.selected_parts is None
+            for item in turn.reply_batch
+        ):
+            await run_batch(
+                turn,
+                self.tools,
+                check=self.check,
+                checkpoint=self.checkpoint,
+                guard=self._guard_batch_result,
+                observe=self._observe_batch_call,
+                finish=self._finish_batch_call,
+            )
+        else:
+            # A scope selection may start two child lanes under one root slot.
+            # Keep those batches, and older tool implementations, on the serial path.
+            await self._reply_batch_serial(turn)
+        failed = any(call.status == "failed" for call in turn.calls)
+        turn.reply_applied, turn.completion_ready = True, True
+        notices = {
+            "ko": "일부 항목을 완료하지 못했습니다. 결과와 남아 있는 확인 항목을 확인해 주세요.",
+            "en": (
+                "Some items could not be completed. "
+                "Check their results and the remaining questions."
+            ),
+            "ja": "一部の項目を完了できませんでした。結果と残りの確認項目を確認してください。",
+        }
+        turn.text = notices.get(turn.response_language or "ko", notices["ko"]) if failed else ""
+        await self.checkpoint(turn)
+
+    async def _observe_batch_call(
+        self, turn: AgentTurn, call: ToolCall, result: dict[str, Any]
+    ) -> None:
+        if result.get("tool_error"):
+            return
+        phase: Phase = "review" if result.get("step") == "review" else "query"
+        stage, step = str(result.get("stage", "")), str(result.get("step", ""))
+        previous = next((p for p in reversed(turn.progress) if p.call_id == call.id), None)
+        # Polling two unchanged jobs must not alternate the visible step or emit
+        # fresh checkpoints just because their snapshots are visited in order.
+        changed = previous is None or (previous.phase, previous.stage, previous.step) != (
+            phase,
+            stage,
+            step,
+        )
+        if changed:
+            turn.advance(phase, call.id, stage=stage, step=step)
+        changed = narrate_plan(turn, result) or changed
+        if result.get("status") == "split":
+            known = len(turn.question_ids)
+            for child in result.get("parts", []):
+                if child not in turn.question_ids:
+                    turn.question_ids.append(child)
+            parts = result.get("part_results", [])
+            changed = split_done(turn, call.id, parts) or changed
+            for part in parts:
+                changed = narrate_plan(turn, part) or changed
+            changed = note_ready(turn, call.id, result) or changed
+            changed = len(turn.question_ids) != known or changed
+        if changed or renew_due(turn, datetime.now(UTC)):
+            await self.checkpoint(turn)
+
+    async def _finish_batch_call(
+        self, turn: AgentTurn, call: ToolCall, result: dict[str, Any]
+    ) -> None:
+        code = result.get("status_code")
+        forbidden = bool(result.get("withheld")) or code in {401, 403}
+        cancelled = result.get("status") == "cancelled"
+        call.status = (
+            "failed"
+            if forbidden
+            or result.get("tool_error")
+            or result.get("status") in {"failed", "cancelled", "not_answerable"}
+            else "completed"
+        )
+        # Full results stay in their scoped Question resources, not duplicated
+        # once per batch item in the turn's bounded checkpoint.
+        call.result = model_result(result, min(turn.limits.result_bytes, 2000))
+        # These small fields determine whether a reclaimed batch may continue;
+        # no context-budget fallback is allowed to erase a terminal refusal.
+        for field in ("status", "status_code"):
+            if field in result:
+                call.result[field] = result[field]
+        if result.get("withheld"):
+            call.result["withheld"] = str(result["withheld"])[:200]
+        call.finished_at = datetime.now(UTC)
+        call.elapsed_ms = int(
+            (call.finished_at - (call.started_at or call.finished_at)).total_seconds() * 1000
+        )
+        if not forbidden and not cancelled:
+            note_ready(turn, call.id, result)
+            await self._narrate(turn, result)
+        await self.checkpoint(turn)
+        self._guard_batch_result(result)
+
+    async def _reply_batch_serial(self, turn: AgentTurn) -> None:
+        for index, _item in enumerate(turn.reply_batch):
+            await self.check(turn)
+            call_id = f"user-reply-{index}"
+            call = next((value for value in turn.calls if value.id == call_id), None)
+            if call is None:
+                call = ToolCall(
+                    id=call_id,
+                    name="reply",
+                    arguments={},
+                    question_id=turn.question_id_for(call_id),
+                )
+                turn.calls.append(call)
+            if call.finished_at is not None and call.status in {"completed", "failed"}:
+                self._guard_batch_result(call.result or {})
+                continue
+            turn.status = "running"
+            call.status, call.started_at = "running", call.started_at or datetime.now(UTC)
+            turn.advance("query", call.id)
+            # The durable intent and result ID precede the POST. A resumed unfinished
+            # item uses that same ID, and intake recovers an already accepted reply.
+            await self.checkpoint(turn)
+            result = await self.tools.execute(turn, call)
+            await self.check(turn)
+            await self._finish_batch_call(turn, call, result)
+
     async def checkpoint(self, turn: AgentTurn) -> None:
         await asyncio.to_thread(self.service.save, turn)
         if self.changed:
@@ -785,10 +973,15 @@ class AgentLoop:
             if self.validate_sources:
                 await self.validate_sources(turn)
 
+        guarded: Callable[[str, str, str], AgentTurn | TurnGuard] = getattr(
+            self.service, "guard", self.service.get
+        )
         latest, shown, rescoped, same, sourced = await asyncio.gather(
-            asyncio.to_thread(self.service.get, turn.project_id, turn.id, turn.user),
+            asyncio.to_thread(guarded, turn.project_id, turn.id, turn.user),
             asyncio.to_thread(self.service.questions.get, turn.project_id, turn.id),
-            asyncio.to_thread(self.service.rescoped, turn),
+            asyncio.to_thread(
+                self.service.rescoped, turn, check_evidence=self.validate_sources is None
+            ),
             # A translation of the turn's knowledge is the same knowledge (same_knowledge).
             asyncio.to_thread(
                 same_knowledge, self.service.knowledge, turn.project_id, turn.knowledge_version
@@ -896,6 +1089,9 @@ class AgentLoop:
                         said(turn)
                         break
                     continue
+                if turn.reply_batch:
+                    await self._reply_batch(turn)
+                    break
                 if turn.continuation_of and not turn.reply_applied and turn.reply is not None:
                     checked = False
                     parent = await asyncio.to_thread(
@@ -978,20 +1174,22 @@ class AgentLoop:
                             # A reply has the same terminal choice contract as ask.
                             # Keep its question resource; never feed the card to a model
                             # which could issue the original ask again.
-                            turn.reply_applied = True
+                            turn.reply_applied, turn.completion_ready = True, True
                             turn.text = str(asked.get("question", ""))
                             await self.checkpoint(turn)
                             break
                         if (call.result or {}).get("status") == "cancelled":
                             raise StopTurn()
                         if (call.result or {}).get("status") in {"failed", "not_answerable"}:
-                            turn.reply_applied = True
+                            turn.reply_applied, turn.completion_ready = True, True
                             turn.text = str(
                                 (call.result or {}).get("message")
                                 or (call.result or {}).get("error")
                                 or "선택한 조건으로 계산을 완료하지 못했습니다."
                             )
                             await self.checkpoint(turn)
+                            break
+                        if await self._finish_child_reply(turn, call):
                             break
                     # Reply is not advertised to the model. Give the host-executed reply's
                     # result as untrusted context, not a fake toolUse of an unavailable tool.
@@ -1088,7 +1286,26 @@ class AgentLoop:
                     use = block["toolUse"]
                     if any(c.id == use["toolUseId"] for c in turn.calls):
                         raise ValueError("중복된 도구 호출 ID입니다.")
-                    call = ToolCall(id=use["toolUseId"], name=use["name"], arguments=use["input"])
+                    contract = agent_commentary.offered(schemas, use["name"])
+                    arguments = use["input"]
+                    commentary = None
+                    if contract and isinstance(arguments, dict):
+                        arguments = dict(arguments)
+                        if agent_commentary.FIELD in arguments:
+                            value = arguments.pop(agent_commentary.FIELD)
+                            # Invalid notes remain repairable tool errors, not model crashes.
+                            commentary = value if isinstance(value, str) else ""
+                    call = ToolCall(
+                        id=use["toolUseId"],
+                        name=use["name"],
+                        arguments=arguments,
+                        commentary=commentary,
+                        commentary_required=(
+                            contract
+                            and not turn.source_revisions
+                            and not agent_commentary.spoken(turn)
+                        ),
+                    )
                     if call.name == "ask":
                         call.question_id = turn.question_id_for(call.id)
                     turn.calls.append(call)
@@ -1110,15 +1327,23 @@ class AgentLoop:
             if interrupted_review:
                 turn.model_usd = None
             turn.status, turn.text = "cancelled", ""
-        except Exception:
+        except Exception as error:
             log.exception("agent.turn_failed turn=%s", turn.id)
+            if isinstance(error, ModelUnavailable):
+                # The provider may have processed the request even without returning usage.
+                turn.model_usd = None
             if await self._composed_before(turn):
                 # The repair's call failed (a provider timeout, a tool error raised): the
                 # answer composed before it stands, its missing parts said (b94768e6c
                 # review #7), as when the repair runs out of model calls.
                 turn.status = "completed"
             else:
-                turn.status, turn.error = "failed", "에이전트 실행을 완료하지 못했습니다."
+                turn.status = "failed"
+                turn.error = (
+                    error.message(turn.response_language)
+                    if isinstance(error, ModelUnavailable)
+                    else "에이전트 실행을 완료하지 못했습니다."
+                )
         finally:
             if turn.status in {"failed", "cancelled"}:
                 turn.text = ""
@@ -1138,8 +1363,12 @@ class AgentLoop:
                 turn.document_evidence = (
                     cited(turn) if turn.status == "completed" and turn.clarification is None else []
                 )
+                batch_calls = {f"user-reply-{index}" for index in range(len(turn.reply_batch))}
                 for call in turn.calls:
-                    call.result = None  # results are in the transcript or their scoped resources
+                    if call.id not in batch_calls:
+                        call.result = None  # results are in the transcript or scoped resources
+                # Batch failures before intake have no Question resource. Their small
+                # checkpointed receipts remain private so each outcome is recoverable.
                 turn.finished_at = datetime.now(UTC)
                 close(turn, turn.finished_at)
                 # Its end is written only while this runner holds the turn, and its

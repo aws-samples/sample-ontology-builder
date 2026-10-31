@@ -66,6 +66,7 @@ export const keys = {
   conversations: (projectId: string) => [...project(projectId), 'conversations'] as const,
   conversation: (projectId: string, conversationId: string | null) =>
     [...project(projectId), 'conversations', conversationId] as const,
+  agentAvailability: (projectId: string) => [...project(projectId), 'agent-availability'] as const,
   agentTurns: (projectId: string, conversationId: string | null) =>
     [...project(projectId), 'agent-turns', conversationId] as const,
   /** What the composer offers: the models a question may be answered with, and stopping. */

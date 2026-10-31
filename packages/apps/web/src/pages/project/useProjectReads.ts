@@ -15,8 +15,10 @@ import { useKnowledgeRead } from '../../lib/useKnowledge';
  * Project access gates the page; secondary reads keep their own loading and error states.
  */
 export function useProjectReads(projectId: string) {
+  const { query: knowledge, realtime: knowledgeRealtime } = useKnowledgeRead(projectId);
   const project = useQuery({
     queryKey: keys.projectDetail(projectId),
+    enabled: knowledgeRealtime !== 'connecting',
     queryFn: ({ signal }) => projectsApi.get(projectId, signal),
   });
   const sources = useQuery({
@@ -24,7 +26,6 @@ export function useProjectReads(projectId: string) {
     queryFn: ({ signal }) => sourcesApi.list(projectId, signal),
     enabled: project.isSuccess,
   });
-  const { query: knowledge, realtime: knowledgeRealtime } = useKnowledgeRead(projectId);
   const documents = useDocuments(projectId);
   const collections = useCollections(projectId, project.isSuccess);
   const webSources = useWebSources(projectId, project.isSuccess);

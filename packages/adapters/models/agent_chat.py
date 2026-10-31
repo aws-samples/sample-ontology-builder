@@ -6,10 +6,12 @@ from typing import Any
 from botocore.config import Config
 
 from adapters.models.bedrock import model_client
+from application.questions.agent_errors import ModelUnavailable
 from application.questions.agent_loop import SYSTEM, ModelReply
 from application.questions.cost_metrics import spent
 from application.questions.question_models import claude_only
 from core.bedrock import model, tokens_of, usd
+from core.outside_errors import error_code, sdk_failed
 from core.response_language import ResponseLanguage, ResponseLanguageClient
 
 # The worker: a registered evaluation's agent-path answers (knoria_api.evaluation_agent).
@@ -75,6 +77,28 @@ def tool_effort(request: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def provider_error(error: Exception) -> Exception:
+    """Classify only recognized provider transport/service failures, never request text."""
+    if sdk_failed(error, "ReadTimeoutError") or error_code(error) == "ModelTimeoutException":
+        return ModelUnavailable("timeout")
+    if sdk_failed(
+        error,
+        "ConnectionError",
+        "ConnectionClosedError",
+        "ConnectTimeoutError",
+        "EndpointConnectionError",
+    ):
+        return ModelUnavailable("connection")
+    if error_code(error) in {
+        "ThrottlingException",
+        "ServiceUnavailableException",
+        "ModelNotReadyException",
+        "InternalServerException",
+    }:
+        return ModelUnavailable("unavailable")
+    return error
+
+
 class ClaudeAgentModel:
     def __init__(
         self, allowed: tuple[str, ...], client: Any = None, *, engine: str | None = "agent_chat"
@@ -137,4 +161,10 @@ class ClaudeAgentModel:
         )
 
     def _invoke(self, request: dict[str, Any]) -> Any:
-        return self.client.converse(**request)
+        try:
+            return self.client.converse(**request)
+        except Exception as error:
+            classified = provider_error(error)
+            if classified is error:
+                raise
+            raise classified from None

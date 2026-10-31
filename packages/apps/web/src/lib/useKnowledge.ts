@@ -31,6 +31,7 @@ export function useKnowledgeRead(projectId: string) {
         throw error;
       }
     },
+    enabled: realtime !== 'connecting',
     retry: false,
     // The whole snapshot, and what is drawn from it (the concept graph, its layout): read
     // again when a change or a finished run invalidates it, not each time the tab is

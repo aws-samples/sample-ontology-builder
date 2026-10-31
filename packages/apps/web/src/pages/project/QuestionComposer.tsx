@@ -14,6 +14,7 @@ export function QuestionComposer({
   ready,
   answering,
   followUp,
+  busyNotice,
   text,
   onText,
   onSend,
@@ -33,6 +34,8 @@ export function QuestionComposer({
   answering: boolean;
   /** In a conversation open: what is written follows up on it. */
   followUp: boolean;
+  /** Another conversation currently owns the user's agent slot. */
+  busyNotice?: string;
   text: string;
   onText: (text: string) => void;
   onSend: (text: string) => void;
@@ -93,6 +96,11 @@ export function QuestionComposer({
           }
         />
       </div>
+      {busyNotice && (
+        <p className="composer-notice" role="status">
+          {busyNotice}
+        </p>
+      )}
       {error && (
         <p className="form-error composer-error" role="alert">
           {error.message}

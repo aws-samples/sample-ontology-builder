@@ -11,6 +11,7 @@ name: two quiet days would read a state as a total. Too little movement, or fewe
 two pairs, is `unknown`, shown as unknown and never guessed.
 """
 
+from collections import defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -527,17 +528,29 @@ def catalog_counts(snapshot: KnowledgeSnapshot) -> dict[str, str]:
         return UNMEASURED_SNAPSHOT if roles.get(m.table) == "snapshot" else None
 
     words = {m.id: said(m) for m in valid}
+    # Index the same exact namesake relation once. A pair needs a label/alias on
+    # at least one side: two metrics sharing only a synonym are not namesakes.
+    # Index count meanings, not metric pairs, so large catalogs stay linear in
+    # their names and retain the same result even when a label has many metrics.
+    by_head: dict[str, set[str]] = defaultdict(set)
+    by_name: dict[str, set[str]] = defaultdict(set)
+    named = []
+    for metric in valid:
+        word = words[metric.id]
+        if word is None:
+            continue
+        heads = _heads(metric)
+        names = heads | {_norm(synonym) for synonym in metric.synonyms}
+        named.append((metric.id, word, heads, names))
+        for head in heads:
+            by_head[head].add(word)
+        for name in names:
+            by_name[name].add(word)
     return {
-        m.id: words[m.id]  # type: ignore[misc]
-        for m in valid
-        if words[m.id] is not None
-        and any(
-            o.id != m.id
-            and words[o.id] is not None
-            and words[o.id] != words[m.id]
-            and namesakes(m, o)
-            for o in valid
-        )
+        id: word
+        for id, word, heads, names in named
+        if any(other != word for head in heads for other in by_name[head])
+        or any(other != word for name in names for other in by_head[name])
     }
 
 

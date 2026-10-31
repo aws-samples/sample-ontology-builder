@@ -54,7 +54,7 @@ export function useDocuments(projectId: string, enabled = true) {
   useRealtimeQuery(projectId, 'source', keys.documents(projectId), '', enabled);
   return useQuery({
     queryKey: keys.documents(projectId),
-    enabled,
+    enabled: enabled && live !== 'connecting',
     queryFn: async ({ signal }) => {
       const { documents } = await documentsApi.list(projectId, signal);
       return { documents: documents.map(asRead) };

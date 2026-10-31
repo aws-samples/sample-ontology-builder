@@ -907,6 +907,7 @@ function AnswerCardContent({
           </p>
         ) : asking ? (
           <ClarifyCard
+            snapshot={snapshot}
             question={question}
             canReply={canReply}
             busy={replying}

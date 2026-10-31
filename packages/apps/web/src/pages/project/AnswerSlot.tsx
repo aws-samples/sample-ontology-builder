@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
-import type { ClarifyReply, Question } from '../../lib/questions';
+import type { ClarificationBatchItem, ClarifyReply, Question } from '../../lib/questions';
 import type { AnswerTrace } from '../source/knowledge-search';
 import { AnswerCard } from './AnswerCard';
 import type { AgentConnection, AgentTurn } from '../../lib/agentChat';
@@ -13,6 +13,7 @@ export type SlotActions = {
   untrace: () => void;
   openDesk: (id: string) => void;
   reply: (id: string, answer: ClarifyReply) => void;
+  replyBatch?: (items: ClarificationBatchItem[]) => void;
   remember: (id: string, index: number) => void;
   compare: (id: string) => void;
   verify: (id: string) => void;
@@ -39,6 +40,7 @@ export const AnswerSlot = memo(function AnswerSlot({
   question,
   picked,
   replying,
+  canReply = true,
   replyFailed,
   canEdit,
   suggestions,
@@ -51,10 +53,12 @@ export const AnswerSlot = memo(function AnswerSlot({
   onContentReady,
   responseMode = 'all',
   showHistory = true,
+  showProgress = true,
 }: {
   question: Question;
   picked: boolean;
   replying: boolean;
+  canReply?: boolean;
   replyFailed: boolean;
   canEdit: boolean;
   suggestions: string[];
@@ -67,6 +71,8 @@ export const AnswerSlot = memo(function AnswerSlot({
   onContentReady?: (ready: boolean) => void;
   responseMode?: 'all' | 'preface' | 'answer';
   showHistory?: boolean;
+  /** A completed parent with actionable child choices has no work left to indicate. */
+  showProgress?: boolean;
 }) {
   const answered = question.status === 'answered' && Boolean(question.answer);
   return (
@@ -88,6 +94,7 @@ export const AnswerSlot = memo(function AnswerSlot({
         draft={turn?.withheld || turn?.cancel_requested ? '' : turn?.draft}
         agent={turn ? { turn, live, mode: responseMode } : undefined}
         progress={
+          showProgress &&
           turn &&
           question.status === 'running' &&
           !turn.cancel_requested &&
@@ -103,7 +110,7 @@ export const AnswerSlot = memo(function AnswerSlot({
             />
           )
         }
-        canReply
+        canReply={canReply}
         replying={replying}
         replyFailed={replyFailed}
         onReply={(answer) => act.reply(question.id, answer)}

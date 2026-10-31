@@ -7,13 +7,19 @@ import { KnowledgeMark } from '../../components/KnowledgeMark';
 import { ToEndButton, useStickToBottom } from '../../components/StickToBottom';
 import type { AnalysisRun } from '../../lib/analyses';
 import { answerTables } from '../../lib/answer-basis';
-import { agentChat } from '../../lib/agentChat';
+import { agentChat, turnActive } from '../../lib/agentChat';
 import { useDraft } from '../../lib/draft';
 import { useModelChoice } from '../../lib/model-choice';
 import { keys } from '../../lib/query-keys';
-import { questionsApi, type ClarifyReply, type Question } from '../../lib/questions';
+import {
+  questionsApi,
+  type ClarificationBatchItem,
+  type ClarifyReply,
+  type Question,
+} from '../../lib/questions';
 import type { AnswerTrace } from '../source/knowledge-search';
 import { useKnowledge } from '../../lib/useKnowledge';
+import { useAgentAvailability } from '../../lib/useAgentAvailability';
 import { AnswerDesk } from './AnswerDesk';
 import type { SlotActions } from './AnswerSlot';
 import { AgentExchange } from './AgentExchange';
@@ -116,6 +122,7 @@ export function Conversation({
     connections,
     live,
   } = useQuestionLifecycle({ projectId, enabled, current, setCurrent, model, setText, useAgent });
+  const availability = useAgentAvailability(projectId, current, useAgent && enabled);
   const last = thread.at(-1);
   const exchanges = useMemo(() => exchangesOf(thread, turns), [thread, turns]);
   const answered = thread.filter((q) => q.status === 'answered' && q.answer);
@@ -155,7 +162,15 @@ export function Conversation({
   // No source yet, or no knowledge applied from them yet.
   const starting = !hasDocuments && (!enabled || (knowledge.isError && isAbsent(knowledge.error)));
   // One question at a time: the next waits for this one's answer.
-  const answering = ask.isPending || reply.isPending || thread.some((q) => q.status === 'running');
+  const localAgentBusy = turns.some(turnActive);
+  const answering =
+    availability.busy ||
+    ask.isPending ||
+    reply.isPending ||
+    thread.some((q) => q.status === 'running');
+  // Child queries can continue after orchestration ends. They must not block a
+  // clarification, but another active agent still owns this user's one agent slot.
+  const clarificationBusy = availability.busy || ask.isPending || reply.isPending || localAgentBusy;
   const stoppable = stoppableOf(thread, options.data?.stop);
   const send = (question: string) => {
     if (ready && question.trim() && !answering) {
@@ -166,7 +181,13 @@ export function Conversation({
   // What a card does, through one stable object: a card is drawn again only when its own
   // question changes, not on every keystroke in the box or every poll of another answer.
   const replyWhenReady = (id: string, answer: ClarifyReply) => {
-    if (routeReady) reply.mutate({ id, answer });
+    if (routeReady && !clarificationBusy) reply.mutate({ id, answer });
+  };
+  const replyBatchWhenReady = (batch: ClarificationBatchItem[]) => {
+    const first = batch[0];
+    if (first && useAgent && routeReady && !clarificationBusy) {
+      reply.mutate({ id: first.question_id, answer: first.reply, batch });
+    }
   };
   const resumeWhenReady = (id: string) => {
     if (routeReady) resume(id);
@@ -178,6 +199,7 @@ export function Conversation({
     onOpenKnowledge,
     resume: resumeWhenReady,
     reply: replyWhenReady,
+    replyBatch: replyBatchWhenReady,
   });
   useLayoutEffect(() => {
     latest.current = {
@@ -187,6 +209,7 @@ export function Conversation({
       onOpenKnowledge,
       resume: resumeWhenReady,
       reply: replyWhenReady,
+      replyBatch: replyBatchWhenReady,
     };
   });
   const act = useMemo<SlotActions>(
@@ -195,6 +218,7 @@ export function Conversation({
       untrace: () => onTrace(null),
       openDesk: (id) => latest.current.openDesk(id),
       reply: (id, answer) => latest.current.reply(id, answer),
+      replyBatch: (items) => latest.current.replyBatch(items),
       remember: (id, index) => remember.mutate({ id, index }),
       compare: (id) => compare.mutate(id),
       verify: (id) => verify.mutate(id),
@@ -296,7 +320,8 @@ export function Conversation({
                 connection={connections[exchange.question.id]}
                 live={live[exchange.question.id]}
                 pickedId={onDesk?.id}
-                replying={reply.isPending}
+                replying={clarificationBusy}
+                batchReplies={useAgent}
                 replyFailedFor={reply.isError ? reply.variables?.id : undefined}
                 canEdit={canEdit}
                 suggestions={suggestions}
@@ -319,6 +344,7 @@ export function Conversation({
             ready={ready}
             answering={answering}
             followUp={Boolean(current)}
+            busyNotice={availability.busy && !localAgentBusy ? t('page.otherResponse') : undefined}
             text={text}
             onText={setText}
             onSend={send}
