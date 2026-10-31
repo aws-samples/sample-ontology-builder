@@ -162,10 +162,13 @@ class ModelTools:
         return list(self._specs.values())
 
     @staticmethod
-    def _commentary_error(call: ToolCall) -> dict[str, Any]:
+    def _commentary_error(turn: AgentTurn, call: ToolCall) -> dict[str, Any]:
         # Rejected before dispatch: its preallocated ID names no data question.
         # Do not leave a nonexistent result card beside the repaired call's result.
         call.question_id = ""
+        # Sent back once: the next call goes on without a note (a model that keeps
+        # writing an ungrounded one would otherwise spend the turn's model calls).
+        turn.commentary_rejected = True
         return {
             "tool_error": True,
             "code": "agent.commentary_required",
@@ -220,13 +223,24 @@ class ModelTools:
             if call.name == "get_question" and args.get("question_id") not in turn.question_ids:
                 return {"tool_error": True, "message": "이 턴의 데이터 질문만 조회할 수 있습니다."}
             needs_note = call.commentary_required and not agent_commentary.spoken(turn)
+            if (
+                needs_note
+                and turn.commentary_rejected
+                and not (
+                    supplied
+                    and agent_commentary.valid(commentary)
+                    and agent_commentary.grounded(commentary, turn.question)
+                )
+            ):
+                # Sent back once for its note already: research goes on without one.
+                supplied = needs_note = False
             if (supplied and not agent_commentary.valid(commentary)) or (
                 needs_note and not supplied
             ):
-                return self._commentary_error(call)
+                return self._commentary_error(turn, call)
             if needs_note:
                 if not agent_commentary.grounded(commentary, turn.question):
-                    return self._commentary_error(call)
+                    return self._commentary_error(turn, call)
                 # A valid tool input still needs current authority before any public words.
                 await self.check(turn)
                 if not narrate_agent(
@@ -236,7 +250,7 @@ class ModelTools:
                         {"toolUse": {"toolUseId": call.id, "name": call.name, "input": args}},
                     ],
                 ):
-                    return self._commentary_error(call)
+                    return self._commentary_error(turn, call)
                 # Durable before dispatch: reconnects reuse this one accepted sentence.
                 await self.checkpoint(turn)
         # Data calls recheck immediately before every POST, including admission

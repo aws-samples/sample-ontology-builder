@@ -298,3 +298,66 @@ def test_wrong_calendar_expansion_is_rejected_before_note_or_data_dispatch():
         assert call.question_id == ""
 
     asyncio.run(scenario())
+
+
+def test_after_one_rejection_research_goes_on_without_the_note():
+    """04ad3d533 review 3: a model that writes an ungrounded note again is not sent back
+    again (each send-back costs a model call, until the limit failed the turn)."""
+
+    async def scenario():
+        invented = "지난달(2026년 10월) 승인 건수를 확인하겠습니다."
+        tools, turn, call, client, _checks, _saved = prepared(invented)
+        turn.question = "지난달 승인 건수를 조회해 주세요."
+        first = await tools.execute(turn, call)
+        assert first["code"] == "agent.commentary_required" and turn.commentary_rejected
+        again = ToolCall(
+            id="call-2",
+            name="ask",
+            arguments={"question": "승인 건수", "commentary": invented},
+            commentary_required=True,
+            question_id="answer",
+        )
+        result = await tools.execute(turn, again)
+        assert not result.get("tool_error")
+        assert client.calls[0][0] == "ask" and turn.narration == []
+
+    asyncio.run(scenario())
+
+
+def test_a_repaired_note_after_the_rejection_is_still_spoken():
+    async def scenario():
+        tools, turn, call, client, _checks, _saved = prepared(None)
+        assert (await tools.execute(turn, call))["code"] == "agent.commentary_required"
+        repaired = ToolCall(
+            id="call-2",
+            name="ask",
+            arguments={"question": "승인 건수", "commentary": NOTE},
+            commentary_required=True,
+            question_id="answer",
+        )
+        result = await tools.execute(turn, repaired)
+        assert not result.get("tool_error") and client.calls[0][0] == "ask"
+        assert [line.text for line in turn.narration] == [NOTE]
+
+    asyncio.run(scenario())
+
+
+def test_an_ungrounded_note_written_twice_costs_one_model_call_not_the_turn(
+    app, client, as_user, connected, model, source_queries, enabled
+):
+    model.spec = COUNTED
+    source_queries.sql.clear()
+    invented = {"question": "결제 건수", "commentary": "결제 기록 120건을 확인하겠습니다."}
+    routing = Model(
+        raw_call(invented, "first"),
+        raw_call(invented, "second"),
+        ModelReply([{"text": "조회를 마쳤습니다."}]),
+    )
+    receipt = create(client, as_user, connected)
+    run(app, routing, connected, receipt["turn"]["id"])
+    stored = enabled.get(connected, receipt["turn"]["id"], "alice")
+    assert stored.status == "completed" and len(routing.requests) == 3
+    assert len(source_queries.sql) == 1
+    assert [c.status for c in stored.calls] == ["failed", "completed"]
+    assert str(routing.requests[2]["messages"]).count("agent.commentary_required") == 1
+    assert not [line for line in stored.narration if line.source == "agent" and "120" in line.text]
