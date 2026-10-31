@@ -282,6 +282,9 @@ class AgentTurn(BaseModel):
         default_factory=list, exclude_if=lambda v: not v
     )
     composition_pending: bool = Field(default=False, exclude_if=lambda v: not v)
+    # A research call was sent back once for its action note (agent.commentary_required):
+    # the turn's later calls go on without one rather than spend model calls on it again.
+    commentary_rejected: bool = Field(default=False, exclude_if=lambda v: not v)
     composition_id: str = Field(default="", exclude_if=lambda v: not v)
     # The texts the turn's data results that came back with rows compared a column with
     # (outside_parts.found_values): a later card asking of rows outside the default for
