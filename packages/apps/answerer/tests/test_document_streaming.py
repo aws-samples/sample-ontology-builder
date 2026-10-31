@@ -15,6 +15,12 @@ from knoria_answerer.stream import Services
 from packages.apps.answerer.tests.test_agent import Model, create, run, tool
 from packages.apps.answerer.tests.test_source_answer_continuity import document, project
 
+# Hang guards only: these scenarios finish in well under a second locally, but a shared CI
+# runner under the full suite can stall the loop for seconds (a [realtime-revoke] case hit
+# the old 8 s bound on 2026-10-31). No assertion depends on these values.
+HANG_GUARD = 60
+STEP_GUARD = 20
+
 
 class SectionModel(Model):
     def __init__(self, document_id, *, after_first=None, reference=None, cut=False):
@@ -66,7 +72,7 @@ def test_a_complete_source_section_reaches_the_observer_before_the_writer_finish
     received = asyncio.Event()
 
     async def pause():
-        await asyncio.wait_for(received.wait(), 2)
+        await asyncio.wait_for(received.wait(), STEP_GUARD)
 
     model = SectionModel(doc.id, after_first=pause)
 
@@ -107,7 +113,7 @@ def test_a_complete_source_section_reaches_the_observer_before_the_writer_finish
                 received.set()
         return events
 
-    events = asyncio.run(asyncio.wait_for(scenario(), 8))
+    events = asyncio.run(asyncio.wait_for(scenario(), HANG_GUARD))
     assert received.is_set()
     ended = snapshots(events)[-1]
     assert ended["status"] == "completed"
@@ -143,7 +149,7 @@ def test_running_sections_disappear_from_both_routes_before_an_invalidated_write
     invalidated = asyncio.Event()
 
     async def pause():
-        await asyncio.wait_for(invalidated.wait(), 2)
+        await asyncio.wait_for(invalidated.wait(), STEP_GUARD)
 
     model = SectionModel(doc.id, after_first=pause)
 
@@ -190,7 +196,7 @@ def test_running_sections_disappear_from_both_routes_before_an_invalidated_write
             invalidated.set()
         return events
 
-    events = asyncio.run(asyncio.wait_for(scenario(), 8))
+    events = asyncio.run(asyncio.wait_for(scenario(), HANG_GUARD))
     assert invalidated.is_set()
     ended = snapshots(events)[-1]
     assert ended["status"] == ("cancelled" if action == "cancel" else "failed")
@@ -312,7 +318,7 @@ def test_a_queued_section_newer_than_the_read_checkpoint_is_rechecked_before_del
                     assert event["turn"]["published_sections"] == []
                     break
 
-    asyncio.run(asyncio.wait_for(scenario(), 8))
+    asyncio.run(asyncio.wait_for(scenario(), HANG_GUARD))
     assert injected
 
 
@@ -346,7 +352,7 @@ def test_a_reclaimed_writer_keeps_the_published_prefix_or_fails_without_replacin
                     return event["turn"]["published_sections"]
         raise AssertionError("The initial writer never published its first section")
 
-    prefix = asyncio.run(asyncio.wait_for(interrupted(), 8))
+    prefix = asyncio.run(asyncio.wait_for(interrupted(), HANG_GUARD))
     checkpoint = service.get(p, turn_id, "alice")
     assert checkpoint.status == "running" and checkpoint.composition_pending
     checkpoint.lease_until = datetime.now(UTC) - timedelta(seconds=1)
