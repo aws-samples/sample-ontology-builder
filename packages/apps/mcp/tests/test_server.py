@@ -3,6 +3,7 @@ import json
 import anyio
 import httpx
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp_contract import server as mcp_server
 from mcp_contract.api import KnoriaApi
 from mcp_contract.client import refused
@@ -206,3 +207,89 @@ def test_a_tool_whose_api_does_not_answer_ends_at_its_time_limit(monkeypatch):
     # search past its limit, 2026-10-28), not a service failure.
     said = refused(str(raised.value))
     assert said.status == 504 and "took too long" in said.detail
+
+
+def test_mcp_returns_scope_selection_and_forwards_only_the_explicit_selection():
+    selection = {
+        "id": "b" * 64,
+        "parts": [{"index": index, "question": f"Saved query {index}"} for index in range(6)],
+        "max_selected": 16,
+    }
+    asked_back = {
+        "id": "q1",
+        "status": "needs_clarification",
+        "answer": {"message": "Choose query scopes", "scope_selection": selection},
+    }
+    server, seen = serve(
+        [asked_back, asked_back, {"id": "q1", "status": "split", "parts": ["q-a", "q-b"]}]
+    )
+    first = call(server, "ask", project_id="p1", question="Compare all six scopes")
+    assert first["scope_selection"] == selection
+    checked = call(server, "get_question", project_id="p1", question_id="q1")
+    assert checked["scope_selection"] == selection
+    assert len([request for request in seen if request[0] == "POST"]) == 1
+    replied = call(
+        server,
+        "reply",
+        project_id="p1",
+        question_id="q1",
+        scope_selection_id=selection["id"],
+        selected_parts=[4, 1],
+    )
+    assert replied["status"] == "split" and replied["parts"] == ["q-a", "q-b"]
+    posts = [request for request in seen if request[0] == "POST"]
+    assert len(posts) == 2
+    assert posts[-1][1] == "/projects/p1/questions/q1/reply"
+    assert json.loads(posts[-1][2]) == {
+        "scope_selection_id": selection["id"],
+        "selected_parts": [4, 1],
+        "remember": False,
+    }
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"selected_parts": [0]},
+        {"scope_selection_id": "b" * 64},
+        {"scope_selection_id": "bad-id", "selected_parts": [0]},
+        *[
+            {"scope_selection_id": "b" * 64, "selected_parts": parts}
+            for parts in ([], [True], ["0"], [0.0], [0, 0], [-1], list(range(17)))
+        ],
+        *[
+            {"scope_selection_id": "b" * 64, "selected_parts": [0], **other}
+            for other in ({"remember": True}, {"option": 0}, {"text": "first"})
+        ],
+    ],
+)
+def test_invalid_scope_replies_are_rejected_before_any_api_request(fields):
+    server, seen = serve([])
+    with pytest.raises(ToolError, match="Error executing tool reply"):
+        call(server, "reply", project_id="p1", question_id="q1", **fields)
+    assert seen == []
+
+
+def test_scope_reply_schema_is_shared_with_intake_and_not_offered_to_the_first_party_model():
+    from mcp_contract.agent import model_schemas
+
+    from application.questions.question_intake import ClarificationReply
+
+    server, _ = serve([])
+    tools = anyio.run(server.list_tools)
+    reply = next(tool for tool in tools if tool.name == "reply")
+    intake = ClarificationReply.model_json_schema()["properties"]
+    for field in ("scope_selection_id", "selected_parts"):
+        assert reply.input_schema["properties"][field] == intake[field]
+    first_party = model_schemas(
+        [
+            {
+                "name": tool.name,
+                "description": tool.description or "",
+                "inputSchema": tool.input_schema,
+            }
+            for tool in tools
+        ]
+    )
+    assert "reply" not in first_party
+    assert "explicit choice" in reply.description

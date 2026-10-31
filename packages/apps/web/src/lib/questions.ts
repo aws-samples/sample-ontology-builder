@@ -53,7 +53,20 @@ export type Clarification = {
 };
 
 /** How a clarification is answered; `remember` keeps it as a term, for review. */
-export type ClarifyReply = { option?: number; text?: string; remember?: boolean };
+export type ClarifyReply = {
+  option?: number;
+  text?: string;
+  remember?: boolean;
+  scope_selection_id?: string;
+  selected_parts?: number[];
+};
+
+/** Saved subquestions; selections refer to these indexes, never parsed display text. */
+export type ScopeSelection = {
+  id: string;
+  parts: { index: number; question: string }[];
+  max_selected: number;
+};
 
 export type Answer = {
   question: string;
@@ -105,6 +118,7 @@ export type Answer = {
   /** Why it was not answered, coded (core/query/refusals.py); none when it was. */
   refusal?: { code: string; params?: Record<string, unknown> } | null;
   clarification: Clarification | null;
+  scope_selection?: ScopeSelection | null;
   knowledge_version: number;
   elapsed_ms: Record<string, number>;
   scanned_bytes: number;

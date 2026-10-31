@@ -236,6 +236,19 @@ def answer_view(
             "holding the same thing. Ask the same calculation for each service listed here "
             "and answer them side by side, or ask the person which service they mean."
         )
+    if question["status"] == "needs_clarification" and isinstance(
+        answer.get("scope_selection"), dict
+    ):
+        # The scoped API owns this form and its exact saved indices. Never infer or
+        # shorten it from prose: each selected index must name the original query.
+        found["scope_selection"] = answer["scope_selection"]
+        found["next_action"] = (
+            "Ask the person which listed query scopes to include, up to max_selected. "
+            "Only after their explicit choice, call reply with "
+            "scope_selection_id=scope_selection.id and selected_parts containing the "
+            "chosen returned indices. Do not choose for them, resubmit ask, or include "
+            "option/text; leave remember false."
+        )
     # A large evidence object must not make an otherwise useful answer disappear.
     if len(json.dumps(found, ensure_ascii=False).encode()) > MAX_TOOL_BYTES:
         found["evidence"] = []

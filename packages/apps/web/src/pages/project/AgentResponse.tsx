@@ -6,6 +6,12 @@ import { locale } from '../../i18n';
 import type { AgentTurn, PublishedAnswerSection } from '../../lib/agentChat';
 import type { LiveTurn } from '../../lib/agentProgress';
 import type { Question } from '../../lib/questions';
+import {
+  sectionDocuments,
+  type DocumentReference,
+  type DocumentReferenceSelection,
+} from './document-references';
+import './document-references.css';
 
 const normalized = (text: string) => text.replace(/\s+/g, ' ').trim();
 
@@ -16,11 +22,13 @@ export function AgentResponse({
   turn,
   live,
   mode = 'all',
+  citations,
 }: {
   question: Question;
   turn: AgentTurn;
   live?: LiveTurn;
   mode?: 'all' | 'preface' | 'answer';
+  citations?: DocumentReferenceSelection;
 }) {
   const { t } = useTranslation('agent');
   const language = locale();
@@ -135,6 +143,8 @@ export function AgentResponse({
             key={section.id}
             section={section}
             animate={animated}
+            citations={citations}
+            documents={citations ? sectionDocuments(section, citations.documents) : []}
             label={
               previous !== basis
                 ? section.kinds.map((kind) => t(`basis.${kind}`)).join(' · ')
@@ -153,11 +163,16 @@ function PublishedSection({
   section,
   label,
   animate,
+  documents,
+  citations,
 }: {
   section: PublishedAnswerSection;
   label?: string;
   animate: boolean;
+  documents: DocumentReference[];
+  citations?: DocumentReferenceSelection;
 }) {
+  const { t } = useTranslation('project');
   return (
     <div
       className={`agent-answer-section${animate ? ' agent-answer-section-arrived' : ''}`}
@@ -170,6 +185,28 @@ function PublishedSection({
         </div>
       )}
       <ModelMarkdown text={section.text} animate={animate} stagger />
+      {citations && documents.length > 0 && (
+        <span className="agent-document-citations" role="group" aria-label={t('evidence.button')}>
+          {documents.map((document) => (
+            <button
+              key={document.id}
+              type="button"
+              className="agent-document-citation"
+              title={document.name}
+              aria-label={t('documentAnswer.openReference', {
+                number: document.number,
+                name: document.name,
+              })}
+              aria-haspopup="dialog"
+              aria-controls={citations.dialogId}
+              aria-expanded={citations.selectedId === document.id}
+              onClick={() => citations.onSelect(document.id)}
+            >
+              [{document.number}]
+            </button>
+          ))}
+        </span>
+      )}
     </div>
   );
 }

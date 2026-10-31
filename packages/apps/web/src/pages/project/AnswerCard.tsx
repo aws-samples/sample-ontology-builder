@@ -17,7 +17,14 @@ import {
   FileText,
   CalendarRange,
 } from 'lucide-react';
-import { useContext, useLayoutEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  useContext,
+  useId,
+  useLayoutEffect,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Dialog } from '../../components/Dialog';
 import { pickText, textForms } from '../../lib/display-text';
@@ -60,6 +67,7 @@ import { jobError } from '../../lib/jobs';
 import { withheldReason } from '../../lib/questions';
 import { SaveReference } from '../evaluation/SaveReference';
 import { DocumentAnswerCard } from './DocumentAnswerCard';
+import { documentReferences, type DocumentReferenceSelection } from './document-references';
 import { sayNote } from '../../lib/notes';
 
 /** Rows few enough that the table is the answer even under a chart. */
@@ -752,6 +760,8 @@ function AnswerCardContent({
   finishing?: boolean;
 }) {
   const { t } = useTranslation('project');
+  const documentDialogId = useId();
+  const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null);
   const [lastDraft, setLastDraft] = useState(draft);
   if (draft && draft !== lastDraft) setLastDraft(draft);
   const shownDraft = draft || (finishing ? lastDraft : '');
@@ -781,6 +791,15 @@ function AnswerCardContent({
     !agent.turn.question_ids.length
       ? (agent.turn.document_evidence ?? [])
       : [];
+  const documents = documentReferences(passages, t('documentAnswer.unnamed'));
+  if (selectedDocumentId && !documents.some((document) => document.id === selectedDocumentId))
+    setSelectedDocumentId(null);
+  const documentSelection: DocumentReferenceSelection = {
+    documents,
+    selectedId: selectedDocumentId,
+    dialogId: documentDialogId,
+    onSelect: setSelectedDocumentId,
+  };
   // The plan's own mistake (core/query/answer.py _PLAN_CRASHED) is said as what it is, in
   // the reader's language: an internal error, kept with the question.
   const crashed = PLAN_MISTAKES.has(answer?.refusal?.code ?? '');
@@ -859,6 +878,7 @@ function AnswerCardContent({
               turn={agent.turn}
               live={agent.live}
               mode={agent.mode}
+              citations={documentSelection}
             />
           )}
         {!question.withheld && progress}
@@ -1059,6 +1079,7 @@ function AnswerCardContent({
             passages={passages}
             projectId={snapshot?.project_id}
             canSave={Boolean(onVerify)}
+            selection={documentSelection}
           />
         )}
         {onDiscuss &&

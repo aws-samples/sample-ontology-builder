@@ -1,0 +1,283 @@
+.scope-selection {
+  min-width: 0;
+  padding: 17px;
+  border: 1px solid rgb(var(--teal-rgb) / 23%);
+  border-radius: 16px;
+  background: rgb(var(--teal-rgb) / 3%);
+}
+.scope-selection-heading,
+.scope-selection-heading > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.scope-selection-heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.scope-selection-heading svg {
+  color: var(--brand);
+  flex: none;
+}
+.scope-selection-heading h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 15px;
+}
+.scope-selection-heading output {
+  color: var(--brand);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.scope-selection-description {
+  margin: 9px 0 17px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.scope-selection-controls {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.scope-selection-tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--teal-rgb) / 35%) transparent;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.scope-selection-tabs > button {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  min-height: 36px;
+  max-width: 160px;
+  padding: 7px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.scope-selection-tabs > button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scope-selection-tabs > button[aria-selected='true'] {
+  border-color: rgb(var(--teal-rgb) / 30%);
+  background: rgb(var(--teal-rgb) / 12%);
+  color: var(--ink);
+}
+.scope-selection-tabs > button svg {
+  color: var(--brand);
+}
+.scope-selection button:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.scope-selection-panel {
+  height: min(300px, 40dvh);
+  min-height: 220px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+  scrollbar-color: rgb(var(--teal-rgb) / 35%) transparent;
+  padding: 21px 4px 18px;
+  animation: scope-selection-appear 140ms ease-out;
+}
+.scope-selection-panel:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px rgb(var(--teal-rgb) / 30%);
+}
+.scope-selection-position {
+  margin: 0 0 9px;
+  color: var(--brand);
+  font-size: 11px;
+}
+.scope-selection-panel h4 {
+  margin: 0 0 20px;
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.scope-selection-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.scope-selection-options > button {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgb(var(--surface-rgb) / 35%);
+  color: var(--muted);
+  text-align: start;
+  cursor: pointer;
+}
+.scope-selection-options > button[aria-checked='true'] {
+  border-color: rgb(var(--teal-rgb) / 65%);
+  background: rgb(var(--teal-rgb) / 10%);
+  color: var(--ink);
+}
+.scope-selection-options > button svg {
+  flex: none;
+  margin-top: 2px;
+}
+.scope-selection-options > button span {
+  display: grid;
+  gap: 5px;
+}
+.scope-selection-options strong {
+  font-size: 13px;
+}
+.scope-selection-options small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.scope-selection-limit {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+.scope-selection-summary {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.scope-selection-summary li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 0;
+  color: var(--muted);
+}
+.scope-selection-summary li + li {
+  border-top: 1px solid var(--line);
+}
+.scope-selection-summary li > span {
+  flex: none;
+  padding-top: 2px;
+}
+.scope-selection-summary li[data-included] > span {
+  color: var(--brand);
+}
+.scope-selection-summary button {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.scope-selection-summary button small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.scope-selection-summary button > span {
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.scope-selection-summary li[data-included] button > span {
+  color: var(--ink);
+}
+.scope-selection-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-height: 55px;
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+}
+.scope-selection-shortcuts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 11px;
+}
+.scope-selection-shortcuts > button {
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: var(--link);
+  font: inherit;
+  cursor: pointer;
+}
+.scope-selection-navigation {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.scope-selection-navigation .button {
+  min-height: 36px;
+  padding: 7px 12px;
+  font-size: 12px;
+}
+.scope-selection-feedback {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.scope-selection button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+@keyframes scope-selection-appear {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (max-width: 600px) {
+  .scope-selection {
+    padding: 13px;
+  }
+  .scope-selection-heading h3 {
+    font-size: 14px;
+  }
+  .scope-selection-tabs > button {
+    min-height: 40px;
+    padding-inline: 10px;
+  }
+  .scope-selection-options {
+    grid-template-columns: 1fr;
+  }
+  .scope-selection-panel {
+    height: 280px;
+  }
+  .scope-selection-footer {
+    align-items: flex-end;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scope-selection-panel {
+    animation: none;
+  }
+}

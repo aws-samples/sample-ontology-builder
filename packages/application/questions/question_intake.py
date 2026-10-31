@@ -7,9 +7,9 @@ itself, streaming its steps (knoria_answerer).
 """
 
 from datetime import UTC, date, datetime
-from typing import Annotated
+from typing import Annotated, Self
 
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StrictInt, StringConstraints, model_validator
 
 from application.knowledge.knowledge_store import KnowledgeRepository
 from application.projects.access import Role, require
@@ -30,6 +30,7 @@ from application.questions.small_talk import reply as small_talk_reply
 from application.refusals import Refused
 from core.query.answer import Answer
 from core.query.asker import stated_asker
+from core.query.scope_selection import EXPLICIT_PARTS, selected_parts
 from core.response_language import ResponseLanguage
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
@@ -59,6 +60,26 @@ class ClarificationReply(BaseModel):
     remember: bool = False
     # The model the question asked again is answered with; none: the one it was asked with.
     model_id: ModelId | None = None
+    scope_selection_id: Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")] | None = None
+    selected_parts: list[StrictInt] | None = Field(
+        default=None, min_length=1, max_length=EXPLICIT_PARTS
+    )
+
+    @model_validator(mode="after")
+    def scope_reply(self) -> Self:
+        if self.scope_selection_id is None and self.selected_parts is None:
+            return self
+        if self.scope_selection_id is None or self.selected_parts is None:
+            raise ValueError(
+                "A scope selection ID and selected query indices are required together"
+            )
+        if self.option is not None or self.text is not None or self.remember:
+            raise ValueError("A query scope selection cannot also teach a term or answer in text")
+        if len(set(self.selected_parts)) != len(self.selected_parts) or any(
+            i < 0 for i in self.selected_parts
+        ):
+            raise ValueError("Select distinct nonnegative query indices")
+        return self
 
 
 def conversation_or_404(
@@ -211,6 +232,12 @@ def replied(
             or old.agent_turn_id != agent_turn_id
         ):
             raise Refused(409, "이 실행 ID는 다른 질문에 사용되었습니다.")
+        if (
+            old.term_answer.scope_selection_id != body.scope_selection_id
+            or old.term_answer.selected_parts
+            != (sorted(body.selected_parts) if body.selected_parts is not None else None)
+        ):
+            raise Refused(409, "같은 실행 ID로 다른 조회 범위를 선택할 수 없습니다.")
         return old
     asked_back = questions.get(project_id, question_id)
     if asked_back is None or asked_back.asked_by != user:
@@ -224,10 +251,21 @@ def replied(
     clarification = seen.answer.clarification if seen.answer else None
     if asked_back.status != "needs_clarification" or clarification is None:
         raise Refused(409, "되묻는 중인 질문이 아닙니다.")
-    if body.option is None and not body.text:
-        raise Refused(422, "선택지를 고르거나 직접 입력하세요.")
-    if body.option is not None and not 0 <= body.option < len(clarification.options):
-        raise Refused(422, "없는 선택지입니다.")
+    if body.selected_parts is not None:
+        selection = seen.answer.scope_selection if seen.answer else None
+        if selection is None:
+            raise Refused(422, "이 질문은 조회 범위 선택을 기다리고 있지 않습니다.")
+        if body.scope_selection_id != selection.id:
+            raise Refused(409, "조회 범위 선택지가 바뀌었습니다. 다시 확인해 주세요.")
+        try:
+            selected_parts(selection, body.scope_selection_id, body.selected_parts)
+        except ValueError as error:
+            raise Refused(422, "제시된 조회 범위 중에서 선택해 주세요.") from error
+    else:
+        if body.option is None and not body.text:
+            raise Refused(422, "선택지를 고르거나 직접 입력하세요.")
+        if body.option is not None and not 0 <= body.option < len(clarification.options):
+            raise Refused(422, "없는 선택지입니다.")
     now = datetime.now(UTC)
     again = Question(
         id=again_id or new_id("question"),
@@ -239,7 +277,12 @@ def replied(
         asked_at=now,
         status="running",
         term_answer=TermAnswer(
-            question_id=asked_back.id, option=body.option, text=body.text, remember=body.remember
+            question_id=asked_back.id,
+            option=body.option,
+            text=body.text,
+            remember=body.remember,
+            scope_selection_id=body.scope_selection_id,
+            selected_parts=sorted(body.selected_parts) if body.selected_parts is not None else None,
         ),
         model_id=model_id or asked_back.model_id,
         agent_turn_id=agent_turn_id,

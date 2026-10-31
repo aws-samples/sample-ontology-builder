@@ -32,6 +32,7 @@ from application.refusals import Refused
 from core.knowledge.model import TermKnowledge
 from core.query.answer import Answer
 from core.query.firewall import DataScope
+from core.query.scope_selection import selected_parts
 
 LEASE_SECONDS = 120
 # A runner renews its lease once less than this is left of it: from any work it does, a
@@ -187,6 +188,16 @@ class AgentService:
                 ).withheld
             ):
                 raise Refused(409, "이 대화에서 답할 수 있는 되묻기가 아닙니다.")
+            if body.reply.scope_selection_id is not None:
+                selection = original.answer.scope_selection if original.answer else None
+                if selection is None:
+                    raise Refused(422, "이 질문에는 선택할 조회 항목이 없습니다.")
+                try:
+                    selected_parts(
+                        selection, body.reply.scope_selection_id, body.reply.selected_parts or []
+                    )
+                except ValueError as error:
+                    raise Refused(422, str(error)) from error
             selected_model = selected_model or original.model_id
             calendar_day = original.reference_day
             parent = self.turns.get(project, body.reply_to)

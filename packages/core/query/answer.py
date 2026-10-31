@@ -115,6 +115,7 @@ from core.query.scan_estimate import (
     fits,
     read_estimate,
 )
+from core.query.scope_selection import ScopeSelection, scope_selection
 from core.query.service_choice import (
     SERVICE_OPTIONS,
     empty_elsewhere,
@@ -225,6 +226,10 @@ class Answer(BaseModel):
     knowledge_version: int
     # Asked back: a word the knowledge does not know, with candidates to choose from.
     clarification: Clarification | None = None
+    # A host-generated form for explicitly choosing saved queries beyond automatic splitting.
+    scope_selection: ScopeSelection | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     # Split (status split): the independent questions it asks, each answered on its own.
     parts: list[str] = []
     elapsed_ms: dict[str, int] = {}
@@ -266,6 +271,39 @@ class Answer(BaseModel):
     @model_validator(mode="after")
     def _types_parallel(self) -> Self:
         parallel_types(self.columns, self.column_types)
+        return self
+
+    @model_validator(mode="after")
+    def _legacy_scope_selection(self) -> Self:
+        """Restore only the exact old host overflow shape from its saved query parts.
+
+        This adds read metadata without changing the historical wording or storage.
+        The old limit is deliberately literal: a future automatic limit must not
+        change which historical answers qualify. Redacted answers lack this shape.
+        """
+        spec, asked = self.spec, self.clarification
+        if (
+            self.scope_selection is not None
+            or self.status != "needs_clarification"
+            or spec is None
+            or spec.answerable
+            or spec.clarify is not None
+            or len(spec.parts) <= 4
+            or self.parts
+            or asked is None
+            or asked.kind != "choice"
+            or asked.options
+            or asked.term != self.question
+        ):
+            return self
+        legacy = (
+            "한 번에 4가지까지 나눠 답합니다. 먼저 알고 싶은 것을 "
+            "4가지 이하로 물어 주세요: " + " / ".join(spec.parts)
+        )
+        if self.message == legacy and asked.question == legacy:
+            self.scope_selection = scope_selection(
+                self.question, self.knowledge_version, spec.parts
+            )
         return self
 
 
@@ -437,11 +475,14 @@ def _split(result: Answer, parts: list[str], split: bool, part: bool = False) ->
         said = f"이 질문은 {again}여러 계산으로 나뉩니다: {listed}. 하나씩 물어 주세요."
         return result.model_copy(update={"status": "not_answerable", "message": said})
     if len(parts) > MOST_PARTS:
+        selection = scope_selection(result.question, result.knowledge_version, parts)
         asked = Clarification(
             kind="choice",
             term=result.question,
             question=(
-                f"한 번에 {MOST_PARTS}가지까지 나눠 답합니다. 먼저 알고 싶은 것을 "
+                f"이 질문은 {len(parts)}개 조회로 나뉩니다. 확인할 항목을 선택해 주세요: {listed}"
+                if selection is not None
+                else f"한 번에 {MOST_PARTS}가지까지 나눠 답합니다. 먼저 알고 싶은 것을 "
                 f"{MOST_PARTS}가지 이하로 물어 주세요: {listed}"
             ),
         )
@@ -449,6 +490,7 @@ def _split(result: Answer, parts: list[str], split: bool, part: bool = False) ->
             update={
                 "status": "needs_clarification",
                 "clarification": asked,
+                "scope_selection": selection,
                 "message": asked.question,
             }
         )

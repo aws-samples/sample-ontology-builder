@@ -150,6 +150,18 @@ def test_requirement_judgments_are_not_carried_into_a_narrower_read_scope():
     assert "private policy" not in served.model_dump_json()
 
 
+def test_scope_selection_is_removed_when_the_original_data_scope_is_no_longer_covered():
+    from core.query.scope_selection import scope_selection
+
+    selection = scope_selection("Compare service records", 1, ["Public records", "Private records"])
+    question = answered(f"SELECT sum(amount) FROM {SALES}", scope_selection=selection)
+    assert within_scope(question, EVERYTHING).answer.scope_selection == selection
+    served = within_scope(question, kept_to(SALES))
+    assert served.answer.rows == [["4242"]]
+    assert served.answer.scope_selection is None
+    assert "Private records" not in served.model_dump_json()
+
+
 def test_a_question_served_withheld_is_never_written():
     served = within_scope(answered("SELECT x FROM dw.secret"), kept_to())
     with pytest.raises(ValueError):

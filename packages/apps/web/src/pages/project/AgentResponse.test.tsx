@@ -4,6 +4,7 @@ import i18n from '../../i18n';
 import type { AgentTurn, PublishedAnswerSection } from '../../lib/agentChat';
 import type { Question } from '../../lib/questions';
 import { AgentResponse } from './AgentResponse';
+import type { DocumentReferenceSelection } from './document-references';
 
 const question: Question = {
   id: 'q1',
@@ -285,4 +286,30 @@ test('completed historical sections render in place without replaying an arrival
   expect(container.querySelectorAll('[data-answer-section]')).toHaveLength(1);
   expect(container.querySelector('.agent-answer-section-arrived')).toBeNull();
   expect(container.querySelector('.model-word-passage')).toBeNull();
+});
+
+test('adding verified document buttons preserves existing paragraph and word nodes', async () => {
+  const saved = section(0, '구매 요청의 승인 기준을 확인하세요.');
+  const citations: DocumentReferenceSelection = {
+    documents: [{ id: 'admin-guide', number: 2, name: 'Approval guide', quotes: [] }],
+    selectedId: null,
+    dialogId: 'source-popup',
+    onSelect: vi.fn(),
+  };
+  const { container, rerender } = render(renderTurn({ published_sections: [saved] }));
+  await waitFor(() => expect(container.querySelector('.model-word-passage')).not.toBeNull());
+  const paragraph = container.querySelector('p');
+  const word = container.querySelector('.model-word-passage');
+  rerender(
+    <AgentResponse
+      question={question}
+      turn={{ ...turn, published_sections: [saved] }}
+      citations={citations}
+    />,
+  );
+  expect(container.querySelector('p')).toBe(paragraph);
+  expect(container.querySelector('.model-word-passage')).toBe(word);
+  expect(container.querySelector('.agent-document-citation')).toHaveTextContent('[2]');
+  await act(() => i18n.changeLanguage('en'));
+  expect(container.querySelector('.agent-document-citation')).toBeNull();
 });
