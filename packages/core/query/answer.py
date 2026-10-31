@@ -115,7 +115,7 @@ from core.query.scan_estimate import (
     fits,
     read_estimate,
 )
-from core.query.scope_selection import ScopeSelection, scope_selection
+from core.query.scope_selection import EXPLICIT_PARTS, ScopeSelection, scope_selection
 from core.query.service_choice import (
     SERVICE_OPTIONS,
     empty_elsewhere,
@@ -459,43 +459,65 @@ def _rest_compiled(
     return rest, compiled, replace(reading, spec=rest, read=read), said
 
 
-# At most this many independent questions are answered from one: more are asked back.
+# Historical automatic fan-out size, retained for old part-wait budget compatibility.
+# New model-proposed multi-query work always waits for an explicit selection.
 MOST_PARTS = 4
 
 
 def _split(result: Answer, parts: list[str], split: bool, part: bool = False) -> Answer:
-    """A question asking independent computations: split in its parts (status split),
-    each asked on its own by the runner; more than MOST_PARTS asked back to be narrowed.
-    Not split (`split` false), it is not answered, its parts named: as a part that splits
-    again (`part`), or as a question splitting is off for. Neither is a fall-through: a
-    later path would answer one of them, or all under one label."""
+    """Offer every independent query before execution, including a child's subqueries.
+
+    Only an explicit saved selection in the application runner starts split jobs.
+    Disabled splitting and unbounded proposals never fall through to a path that
+    could execute just one query under the whole question's label.
+    """
     listed = " / ".join(parts)
-    if not split:
-        again = "다시 " if part else ""
-        said = f"이 질문은 {again}여러 계산으로 나뉩니다: {listed}. 하나씩 물어 주세요."
-        return result.model_copy(update={"status": "not_answerable", "message": said})
-    if len(parts) > MOST_PARTS:
-        selection = scope_selection(result.question, result.knowledge_version, parts)
-        asked = Clarification(
-            kind="choice",
-            term=result.question,
-            question=(
-                f"이 질문은 {len(parts)}개 조회로 나뉩니다. 확인할 항목을 선택해 주세요: {listed}"
-                if selection is not None
-                else f"한 번에 {MOST_PARTS}가지까지 나눠 답합니다. 먼저 알고 싶은 것을 "
-                f"{MOST_PARTS}가지 이하로 물어 주세요: {listed}"
-            ),
-        )
+    if not split and not part:
+        said = f"이 질문은 여러 계산으로 나뉩니다: {listed}. 하나씩 물어 주세요."
         return result.model_copy(
             update={
-                "status": "needs_clarification",
-                "clarification": asked,
-                "scope_selection": selection,
-                "message": asked.question,
+                "status": "not_answerable",
+                "parts": [],
+                "scope_selection": None,
+                "message": said,
             }
         )
-    said = f"{len(parts)}개의 질문으로 나눠 답합니다: {listed}"
-    return result.model_copy(update={"status": "split", "parts": parts, "message": said})
+    selection = (
+        scope_selection(result.question, result.knowledge_version, parts)
+        if len(parts) > 1
+        else None
+    )
+    if selection is not None:
+        subject = "이 항목" if part else "이 질문"
+        question = (
+            f"{subject}은 {len(parts)}개 조회로 나뉩니다. "
+            f"확인할 항목을 선택한 뒤 제출해 주세요: {listed}"
+        )
+    elif not split:
+        said = f"이 질문은 다시 여러 계산으로 나뉩니다: {listed}. 하나씩 물어 주세요."
+        return result.model_copy(
+            update={
+                "status": "not_answerable",
+                "parts": [],
+                "scope_selection": None,
+                "message": said,
+            }
+        )
+    else:
+        question = (
+            f"조회 항목은 최대 {EXPLICIT_PARTS}개까지 선택할 수 있습니다. "
+            f"항목을 줄이거나 질문을 더 짧게 작성해 주세요: {listed}"
+        )
+    asked = Clarification(kind="choice", term=result.question, question=question)
+    return result.model_copy(
+        update={
+            "status": "needs_clarification",
+            "parts": [],
+            "clarification": asked,
+            "scope_selection": selection,
+            "message": asked.question,
+        }
+    )
 
 
 def _by_spec(
@@ -593,6 +615,138 @@ def failure_of(error: BaseException) -> dict[str, Any]:
     return {"error": type(error).__name__, "frames": frames}
 
 
+def _row_scope_before_fresh(
+    result: Answer,
+    spec: QuerySpec,
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    today: date,
+    chosen: Sequence[str],
+    *,
+    split: bool,
+    part: bool,
+    replayed: bool,
+    answered: list[dict[str, str]] | None,
+) -> tuple[Answer, Fallthrough | None] | None:
+    """A plain row listing can ask whose rows before measuring the data's dates.
+
+    Earlier family/service/definition gates keep their order. If they would probe,
+    ask, or rewrite the plan, the normal fresh-data path remains authoritative.
+    This preflight never executes SQL or skips refresh for an approved query.
+    """
+    from core.query.alike_tables import _read as spec_tables
+    from core.query.data_availability import DataUnavailable, ensure_available
+    from core.query.scope_choice import scope_choice
+    from core.query.settle import _dated
+    from core.query.words import contained_term
+
+    if (
+        not spec.answerable
+        or not spec.dimensions
+        or spec.measures
+        or spec.time_sense != "unstated"
+        or any(
+            (
+                spec.period,
+                spec.period_relative,
+                spec.over,
+                spec.funnel,
+                spec.during,
+                spec.windows,
+                spec.rows_in,
+                spec.top,
+                spec.top_per_group,
+                spec.top_share,
+                spec.compare,
+                spec.combined,
+                spec.offset,
+                spec.clarify,
+                spec.parts,
+                spec.chat,
+                spec.unsupported,
+            )
+        )
+        or any(d.rows_in or d.bins is not None or d.time_grain or d.fill for d in spec.dimensions)
+        or any(
+            c.code_set
+            or c.reading
+            or c.op not in {"=", "in", "like"}
+            or (c.op == "like" and (not isinstance(c.value, str) or contained_term(c.value)))
+            for c in spec.filters
+        )
+    ):
+        return None
+    candidate = canonical_tables(spec.model_copy(deep=True), snapshot.table_aliases)
+    tables = {table.id: table for table in snapshot.tables}
+    references = [(d.table, d.column) for d in candidate.dimensions]
+    references.extend((c.table, c.column) for c in candidate.filters)
+    for table_id, column_name in references:
+        table = tables.get(table_id)
+        column = next((c for c in table.columns if c.name == column_name), None) if table else None
+        if column is None or _dated(column):
+            return None
+    service = requested_service(snapshot, question, chosen)
+    if service is not None and service.mismatch(snapshot, candidate):
+        return None
+    if not replayed and (
+        days_not_stated(question, candidate)
+        or calendar_guessed(snapshot, candidate, answered, question)
+    ):
+        return None
+    try:
+        dated, period_said = resolved(snapshot, candidate, today, question, chosen)
+    except PeriodAsked, ResolveError:
+        return None
+    if dated != candidate or period_said:
+        return None
+    reading = by_sense(snapshot, settle(snapshot, candidate))
+    if reading.refused or reading.spec != candidate:
+        return None
+    scratch = result.model_copy(deep=True)
+    needed_data = False
+
+    def would_probe(_table: str, _column: str, _value: str) -> None:
+        nonlocal needed_data
+        needed_data = True
+
+    deferred: list[bool] = []
+    prepared, ended = _what_it_asks(
+        scratch,
+        candidate,
+        snapshot,
+        question,
+        chosen,
+        split,
+        part,
+        would_probe,
+        [],
+        deferred,
+    )
+    if ended is not None or needed_data:
+        return None
+    prepared, ended, _said = _service_asks(
+        scratch, prepared, snapshot, question, chosen, would_probe
+    )
+    if ended is not None or needed_data:
+        return None
+    if deferred:
+        prepared, ended = _metric_asks(scratch, prepared, snapshot, question, chosen)
+    if ended is not None or prepared != candidate:
+        return None
+    try:
+        ensure_available(snapshot, spec_tables(snapshot, prepared, scope_refs=True))
+    except DataUnavailable:
+        return None
+    held = with_default_filters(snapshot, prepared, question)
+    scope = scope_choice(
+        snapshot, held, prepared, [question, person_words() or ""], None, question, remember=False
+    )
+    if scope is None:
+        return None
+    scratch.spec = held
+    return _asked_back(scratch, snapshot, scope)
+
+
 def _spec_path(
     result: Answer,
     question: str,
@@ -676,8 +830,25 @@ def _spec_path(
                 (time.monotonic() - started) * 1000
             )
         spec = written = authored.spec
-        if fresh is not None:
-            snapshot = fresh(hinted)
+        if (
+            fresh is not None
+            and (
+                early_scope := _row_scope_before_fresh(
+                    result,
+                    spec,
+                    hinted,
+                    question,
+                    today,
+                    chosen,
+                    split=split,
+                    part=part,
+                    replayed=authored.replayed,
+                    answered=answered,
+                )
+            )
+            is not None
+        ):
+            return early_scope
         spec = canonical_tables(spec, snapshot.table_aliases)
         service = requested_service(snapshot, question, chosen)
         if service is not None and (service_mismatch := service.mismatch(snapshot, spec)):
@@ -699,6 +870,10 @@ def _spec_path(
                 ), None
             failed, why = (spec, service_mismatch), "compile"
             continue
+        # A multi-query plan needs the person's selection before any data-clock
+        # reads. Its saved parts are validated below without executing a query.
+        if fresh is not None and not (not spec.answerable and len(spec.parts) >= 2):
+            snapshot = fresh(hinted)
         if not authored.replayed and days_not_stated(question, spec):
             # Days the question does not state (a relative phrase, a date without its
             # year, no quote of its words): code's to find, never the model's
@@ -3670,12 +3845,12 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     reading = READER.set(question_language(question, snapshot.base_language))
     # A default the person picked every one of its kind for, asked back of this question
     # (outside_default): lifted on every path, only it.
-    from core.query.outside_default import lifted
+    from core.query.outside_default import lifting
 
-    snapshot, chosen_all = lifted(snapshot, question)
     try:
-        given = _rows_said(_answer(question, snapshot, **options))
-        given = _outside_asked(snapshot, question, given, bool(options.get("part")))
+        with lifting(snapshot, question) as (snapshot, chosen_all):
+            given = _rows_said(_answer(question, snapshot, **options))
+            given = _outside_asked(snapshot, question, given, bool(options.get("part")))
     finally:
         READER.reset(reading)
     if chosen_all and given.status == "answered":

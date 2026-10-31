@@ -2,6 +2,7 @@ import asyncio
 import json
 
 import pytest
+from mcp_contract.agent import ALLOWED
 
 from application.questions.agent_loop import ModelReply
 from application.questions.agent_models import AgentLimits
@@ -17,7 +18,14 @@ SALES = "game_dw.sales_txn.sales_txn_rows"
 USERS = "game_dw.user_mst.user_mst_rows"
 
 
+TEST_COMMENTARY = "질문에 필요한 자료를 확인하겠습니다."
+
+
 def tool(name, arguments, id="call-1"):
+    # New model responses satisfy the internal research-tool narration contract.
+    # Raw/persisted ToolCall fixtures deliberately retain their legacy behavior.
+    if name in ALLOWED:
+        arguments = {"commentary": TEST_COMMENTARY, **arguments}
     return ModelReply([{"toolUse": {"toolUseId": id, "name": name, "input": arguments}}])
 
 
@@ -848,11 +856,11 @@ def test_a_split_part_that_asks_back_ends_the_turn_on_its_card(
 
     class Asking(type(model)):
         def converse(self, **request):
-            text = json.dumps(request["messages"], ensure_ascii=False)
-            if ambiguous in text and "결제 건수와" not in text:
+            text = json.loads(request["messages"][-1]["content"][0]["text"])["question"]
+            if text == ambiguous:
                 asked = {"kind": "choice", "term": "그 게임", "question": "어느 게임인가요?"}
                 spec = {"answerable": False, "clarify": asked}
-            elif "결제 건수와" in text:
+            elif text == compound:
                 spec = {"answerable": False, "reason": "두 계산", "parts": ["결제 건수", ambiguous]}
             else:
                 spec = scoped(connected, COUNTED)
@@ -865,9 +873,27 @@ def test_a_split_part_that_asks_back_ends_the_turn_on_its_card(
     app.state.question_runner.split_questions = True
     routing = Model(tool("ask", {"question": compound}))
     receipt = create(client, as_user, connected, question=compound)
-    events = run(app, routing, connected, receipt["turn"]["id"])
-    turn = enabled.get(connected, receipt["turn"]["id"], "alice")
-    assert turn.status == "completed" and len(routing.requests) == 1
+    offered = run(app, routing, connected, receipt["turn"]["id"])
+    first = enabled.get(connected, receipt["turn"]["id"], "alice")
+    assert first.status == "completed" and len(routing.requests) == 1
+    gate = app.state.questions.get(connected, first.question_ids[0])
+    assert gate.status == "needs_clarification" and gate.parts == []
+    assert [part.question for part in gate.answer.scope_selection.parts] == ["결제 건수", ambiguous]
+    assert not any(event["type"] == "result_ready" for event in offered)
+    confirmed = create(
+        client,
+        as_user,
+        connected,
+        nonce="split-child-choice-confirm",
+        question=compound,
+        conversation_id=first.conversation_id,
+        reply_to=gate.id,
+        reply={"scope_selection_id": gate.answer.scope_selection.id, "selected_parts": [0, 1]},
+    )
+    after_choice = Model()
+    events = run(app, after_choice, connected, confirmed["turn"]["id"])
+    turn = enabled.get(connected, confirmed["turn"]["id"], "alice")
+    assert turn.status == "completed" and after_choice.requests == []
     assert events[-2]["question"]["answer"]["message"] == "어느 게임인가요?"
     parent = app.state.questions.get(connected, turn.question_ids[0])
     parts = [app.state.questions.get(connected, id) for id in parent.parts]
@@ -1875,7 +1901,7 @@ def test_scope_selection_runs_saved_parts_via_the_host_reply_without_model_repla
     current = enabled.get(connected, second["turn"]["id"], "alice")
     assert current.status == "completed" and current.reply_applied
     assert events[-1]["type"] == "done"
-    assert len(second_routing.requests) == 1
+    assert second_routing.requests == []
     reply_call = next(call for call in current.calls if call.id == "user-reply")
     parent = app.state.questions.get(connected, reply_call.question_id)
     assert parent.status == "split" and len(parent.parts) == 6

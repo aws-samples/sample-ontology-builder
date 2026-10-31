@@ -29,22 +29,33 @@ calculation leaving the words out or not.
 """
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any
 
 import sqlglot
 from sqlglot import exp
 
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, TermRef
-from core.knowledge.semantics import _norm
 from core.query.asked_words import asked as asked_sentence
 from core.query.asker import asker
-from core.query.default_filter import _conditions, _kinds, _said, default_filters, own_value_said
+from core.query.default_filter import _conditions, default_filters
+from core.query.default_reading import (
+    Decision,
+    Reading,
+    applying,
+    approved,
+    current_scope,
+    decision,
+    default_kinds,
+    scope_kind,
+    word_said,
+)
+from core.query.default_reading import meanings as default_meanings
 from core.query.notes import Note, note
 from core.query.spec import Clarification, Option, QuerySpec
 
-Reading = Literal["ours", "all"]
 # Why an answer was asked back instead (its fall-through's kind).
 OUTSIDE = "scope.default_filter_outside"
 # The shortest value read as naming one entity: a shorter one is a word, not an id.
@@ -96,25 +107,6 @@ def copies_of(snapshot: KnowledgeSnapshot, table: str, term: TermKnowledge) -> l
     return []
 
 
-def scope_kind(snapshot: KnowledgeSnapshot, ref: TermRef) -> str | None:
-    """The word of the column's kind when the default holds whose rows they are (an
-    identifier column, or one bound to a concept: a customer id), else None: a default
-    of another kind (a state read by default) is no asker's scope."""
-    table = next((t for t in snapshot.tables if t.id == ref.table), None)
-    column = next((c for c in table.columns if c.name == ref.column), None) if table else None
-    if column is None:
-        return None
-    bound = any(
-        b.table == ref.table and ref.column in b.columns
-        for k in snapshot.concepts
-        for b in k.bindings
-    )
-    if column.role != "identifier" and not bound:
-        return None
-    kinds = _kinds(snapshot, ref)
-    return kinds[0] if kinds else ""
-
-
 def scope_defaults(
     snapshot: KnowledgeSnapshot, held: list[tuple[TermKnowledge, TermRef]]
 ) -> list[tuple[TermKnowledge, TermRef, str]]:
@@ -133,14 +125,7 @@ def _values(term: TermKnowledge) -> str:
 
 def meanings(word: str, term: TermKnowledge, kind: str) -> dict[Reading, str]:
     """What each reading makes the asked word mean, as the conversation keeps it."""
-    values = _values(term)
-    return {
-        "ours": f"'{word}'은(는) 기본 필터 '{term.term}'({values})의 행에서 찾음",
-        "all": (
-            f"'{word}'은(는) 기본 필터 '{term.term}'를 걸지 않고 볼 수 있는 전체 {kind}의 "
-            "행에서 찾음"
-        ).replace("  ", " "),
-    }
+    return default_meanings(word, term, kind, "rows")
 
 
 _OURS_MEANING = re.compile(
@@ -178,37 +163,32 @@ def read_values(sql: str) -> set[str]:
     }
 
 
-def picks(snapshot: KnowledgeSnapshot, question: str) -> dict[str, Reading]:
-    """Each default the conversation picked a reading of for this question: a term of the
-    conversation whose word the question says (or who the person said they are: asker),
-    meaning one of this module's readings."""
-    asked = _norm(question)
-    who = _norm(asker())
-    found: dict[str, Reading] = {}
-    defaults = [
-        (term, kind)
-        for term, ref in default_filters(snapshot)
-        if (kind := scope_kind(snapshot, ref)) is not None
-    ]
-    for t in snapshot.terms:
-        word = _norm(t.term)
-        if not t.source.startswith("conversation:") or not word:
-            continue
-        if word not in asked and word != who:
+def selections(snapshot: KnowledgeSnapshot, question: str) -> dict[str, Decision]:
+    """Saved decisions of this question's word or exact asked identity, by current default."""
+    found: dict[str, Decision] = {}
+    defaults = default_kinds(snapshot)
+    for taught in snapshot.terms:
+        if not taught.source.startswith("conversation:") or not word_said(
+            taught.term, question, asker()
+        ):
             continue
         for term, kind in defaults:
-            for reading, meaning in meanings(t.term, term, kind).items():
-                if t.meaning.strip() == meaning:
-                    found[term.term] = reading
+            chosen = decision(snapshot, taught, term, kind, "rows", question=question)
+            if chosen is not None:
+                found[term.term] = chosen
     return found
 
 
-def lifted(snapshot: KnowledgeSnapshot, question: str) -> tuple[KnowledgeSnapshot, list[Note]]:
-    """The knowledge the question is read with on every path, each default the
-    conversation picked every one of its kind for no longer a default (a term still),
-    and what the answer says of it. Only that default: the person's knowledge (what they
-    may read), their row rules and every other default are as they were."""
-    every = {t for t, reading in picks(snapshot, question).items() if reading == "all"}
+def picks(snapshot: KnowledgeSnapshot, question: str) -> dict[str, Reading]:
+    """The selected reading of each default, independent of which host path asked it."""
+    return {name: chosen.choice for name, chosen in selections(snapshot, question).items()}
+
+
+def _lifted(
+    snapshot: KnowledgeSnapshot, choices: dict[str, Decision]
+) -> tuple[KnowledgeSnapshot, list[Note]]:
+    """Lift only explicitly selected defaults, retaining every other rule and scope."""
+    every = {name: chosen for name, chosen in choices.items() if chosen.choice == "all"}
     if not every:
         return snapshot, []
     terms = [
@@ -216,11 +196,33 @@ def lifted(snapshot: KnowledgeSnapshot, question: str) -> tuple[KnowledgeSnapsho
         for t in snapshot.terms
     ]
     said = [
-        note("scope.default_filter_chosen_all", term=t.term, values=_values(t))
+        note(
+            "scope.default_filter_picked_all"
+            if every[t.term].form == "criteria"
+            else "scope.default_filter_chosen_all",
+            term=t.term,
+            values=_values(t),
+            **({"asked_as": every[t.term].word} if every[t.term].form == "criteria" else {}),
+        )
         for t in snapshot.terms
         if t.term in every
     ]
     return snapshot.model_copy(update={"terms": terms}), said
+
+
+def lifted(snapshot: KnowledgeSnapshot, question: str) -> tuple[KnowledgeSnapshot, list[Note]]:
+    """The current question's selected view, without changing execution context."""
+    return _lifted(snapshot, selections(snapshot, question))
+
+
+@contextmanager
+def lifting(
+    snapshot: KnowledgeSnapshot, question: str
+) -> Iterator[tuple[KnowledgeSnapshot, list[Note]]]:
+    """Use the selected view while preserving the original order of default decisions."""
+    choices = selections(snapshot, question)
+    with applying(snapshot, question, choices):
+        yield _lifted(snapshot, choices)
 
 
 def without_term(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> KnowledgeSnapshot:
@@ -237,8 +239,8 @@ def without_term(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> KnowledgeS
 
 
 def said_value(value: str, question: str) -> str:
-    """The value as the question writes it ("B2taPjWC" of 'B2taPjWC%' for a question
-    writing "B2taPjWC…"), "" when it does not, or is too short to name one thing."""
+    """The value as the question writes it ("AbC42xyz" of 'AbC42xyz%' for a question
+    writing "AbC42xyz…"), "" when it does not, or is too short to name one thing."""
     bare = value.strip().strip("%").strip()
     bare = bare.rstrip("…").rstrip(".").strip()
     if len(bare) < _SHORTEST or "%" in bare:
@@ -357,7 +359,9 @@ def asks(snapshot: KnowledgeSnapshot, outside: Outside, question: str) -> bool:
     """Whether the answer may be asked back of rows outside its default at all: not when
     the question says the default's own word or value (its customer's id: whose rows
     they are is said), nor once the person picked a reading."""
-    if _said(outside.term, question.lower(), question) or own_value_said(outside.term, question):
+    if current_scope(snapshot, outside.term, question) == "own":
+        return False
+    if approved(snapshot, outside.term, outside.ref, outside.kind, question):
         return False
     return outside.term.term not in picks(snapshot, question)
 

@@ -3,7 +3,7 @@ from datetime import date
 
 import pytest
 
-from core.query.answer import MOST_PARTS, Answer, _split
+from core.query.answer import Answer, _split
 from core.query.scope_selection import EXPLICIT_PARTS, scope_selection, selected_parts
 from core.query.spec import QuerySpec
 
@@ -28,16 +28,26 @@ def test_large_split_offers_saved_choices_without_changing_the_model_schema():
     assert scope_selection(result.question, 4, parts).id != result.scope_selection.id
 
 
-def test_automatic_splits_keep_the_original_limit_and_legacy_shape():
+@pytest.mark.parametrize("count", [2, 3, 4, 5, 16])
+def test_every_bounded_multi_query_waits_for_explicit_selection(count):
     result = Answer(question="q", status="running", knowledge_version=1)
-    offered = _split(result, [str(i) for i in range(MOST_PARTS)], True)
-    assert offered.status == "split" and offered.scope_selection is None
-    assert "scope_selection" not in offered.model_dump()
-    too_many = _split(result, [str(i) for i in range(EXPLICIT_PARTS + 1)], True)
-    assert too_many.status == "needs_clarification" and too_many.scope_selection is None
-    assert "4가지 이하" in too_many.message
+    parts = [f"Query {index}" for index in range(count)]
+    offered = _split(result, parts, True)
+    assert offered.status == "needs_clarification" and offered.parts == []
+    assert [part.question for part in offered.scope_selection.parts] == parts
+    assert "제출" in offered.message
+
+
+def test_unbounded_or_disabled_proposals_never_start_split_queries():
+    result = Answer(question="q", status="running", knowledge_version=1)
+    for parts in ([str(i) for i in range(EXPLICIT_PARTS + 1)], ["x" * 1001, "second"]):
+        offered = _split(result, parts, True)
+        assert offered.status == "needs_clarification" and offered.scope_selection is None
+        assert offered.parts == []
     assert scope_selection("q", 1, ["x" * 1001]) is None
-    assert _split(result, [str(i) for i in range(7)], False).scope_selection is None
+    disabled = _split(result, ["one", "two"], False)
+    assert disabled.status == "not_answerable" and disabled.scope_selection is None
+    assert disabled.parts == []
 
 
 def test_selection_returns_saved_questions_in_saved_order_without_rewriting():
@@ -62,11 +72,12 @@ def test_a_selection_from_another_offer_is_not_accepted():
         selected_parts(selected, "0" * 64, [0])
 
 
-def test_model_proposed_long_split_reaches_the_answer_as_host_owned_selection():
+@pytest.mark.parametrize("count", [2, 4, 7, 16])
+def test_model_proposed_split_reaches_selection_without_running_sql(count):
     from core.query.answer import answer
     from packages.core.tests.test_service_choice import FakeModel, knowing
 
-    parts = [f"Requested calculation {i}" for i in range(7)]
+    parts = [f"Requested calculation {i}" for i in range(count)]
     result = answer(
         "Compare the requested calculations",
         knowing(),
@@ -155,3 +166,34 @@ def test_legacy_recovery_never_splits_delimiters_inside_a_saved_query():
     parts = ["Compare A / B within one scope", "two", "three", "four", "five"]
     restored = Answer.model_validate(legacy_overflow(parts))
     assert [part.question for part in restored.scope_selection.parts] == parts
+
+
+def test_a_child_split_offers_bounded_subquestions_without_running_them():
+    result = Answer(question="Compare both regions", status="running", knowledge_version=3)
+    parts = ["Read region A / service records", "Read region B records"]
+    offered = _split(result, parts, False, part=True)
+    assert offered.status == "needs_clarification" and offered.parts == []
+    assert offered.clarification.kind == "choice"
+    assert [item.question for item in offered.scope_selection.parts] == parts
+    assert selected_parts(offered.scope_selection, offered.scope_selection.id, [1]) == [parts[1]]
+    assert "하나씩 물어" not in offered.message
+    assert _split(result, parts, False).status == "not_answerable"
+    assert _split(result, ["x"] * 17, False, part=True).scope_selection is None
+
+
+def test_scope_plan_does_not_refresh_data_clocks_before_the_user_selects():
+    from core.query.answer import answer
+    from packages.core.tests.test_service_choice import FakeModel, knowing
+
+    result = answer(
+        "Compare the requested calculations",
+        knowing(),
+        client=FakeModel(
+            {"answerable": False, "parts": ["Calculate A", "Calculate B"], "reason": "Two scopes"}
+        ),
+        model_id="m",
+        today=date(2026, 10, 31),
+        run_sql=lambda *_: pytest.fail("No query before selection"),
+        fresh=lambda *_: pytest.fail("No data clock refresh before selection"),
+    )
+    assert result.scope_selection is not None

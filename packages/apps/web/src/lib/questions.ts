@@ -68,6 +68,15 @@ export type ScopeSelection = {
   max_selected: number;
 };
 
+/** The exact offered choices reviewed together; the server revalidates each snapshot. */
+export type ClarificationBatchItem = {
+  question_id: string;
+  knowledge_version: number;
+  clarification: Clarification | null;
+  scope_selection: ScopeSelection | null;
+  reply: ClarifyReply;
+};
+
 export type Answer = {
   question: string;
   /**

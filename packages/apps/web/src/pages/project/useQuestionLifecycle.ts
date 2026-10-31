@@ -16,11 +16,13 @@ import {
   type Following,
 } from '../../lib/answerStream';
 import { keys } from '../../lib/query-keys';
+import { ApiError } from '../../lib/api';
 import {
   isRunning,
   pollEvery,
   questionsApi,
   sending,
+  type ClarificationBatchItem,
   type ClarifyReply,
   type Question,
 } from '../../lib/questions';
@@ -105,7 +107,7 @@ export function useQuestionLifecycle({
       return { turns: mergeTurns(read.turns, kept?.turns ?? []) };
     },
     // Read only where agent chat is on: off, the screen asks what it asked before.
-    enabled: enabled && current !== null && useAgent,
+    enabled: enabled && current !== null && useAgent && liveTurns !== 'connecting',
     refetchInterval: (q) => {
       const running = Boolean(
         q.state.data?.turns?.some(
@@ -184,6 +186,8 @@ export function useQuestionLifecycle({
       queryClient.setQueryData<{ turns: AgentTurn[] }>(key, (kept) => ({
         turns: [...(kept?.turns ?? []).filter((t) => t.id !== turn.id), turn],
       }));
+      if (!previous || previous.status !== turn.status)
+        void queryClient.invalidateQueries({ queryKey: keys.agentAvailability(projectId) });
       // Text chunks do not reload every table in the conversation.
       if (
         !previous ||
@@ -271,14 +275,24 @@ export function useQuestionLifecycle({
       setCurrent(asked.conversation_id);
       refresh(asked.conversation_id);
     },
-    onError: (_, question) => {
+    onError: (error, question) => {
+      if (error instanceof ApiError && error.status === 429)
+        void queryClient.invalidateQueries({ queryKey: keys.agentAvailability(projectId) });
       setSent(null);
       // What was written comes back to be sent again, unless something new was begun.
       setText((written) => written || question);
     },
   });
   const reply = useMutation({
-    mutationFn: ({ id, answer }: { id: string; answer: ClarifyReply }) =>
+    mutationFn: ({
+      id,
+      answer,
+      batch,
+    }: {
+      id: string;
+      answer: ClarifyReply;
+      batch?: ClarificationBatchItem[];
+    }) =>
       useAgent
         ? askAgent(
             {
@@ -287,6 +301,7 @@ export function useQuestionLifecycle({
               conversationId: current,
               replyTo: id,
               reply: answer,
+              ...(batch ? { replyBatch: batch } : {}),
             },
             following,
           )
@@ -296,6 +311,10 @@ export function useQuestionLifecycle({
     onSuccess: (asked) => {
       refresh(asked.conversation_id);
       void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
+    },
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 429)
+        void queryClient.invalidateQueries({ queryKey: keys.agentAvailability(projectId) });
     },
   });
   // A question stopped: held stopped on the screen at once (asShown), as the API records it;
@@ -311,7 +330,9 @@ export function useQuestionLifecycle({
   const stop = useMutation({
     mutationFn: async (id: string) => {
       const turn = turns.data?.turns?.find((t) => t.id === id || t.question_ids.includes(id));
-      if (!turn) return questionsApi.cancel(projectId, id);
+      // Once orchestration has ended, independently running children own their
+      // cancellation. Cancelling their completed parent would not stop that work.
+      if (!turn || !turnActive(turn)) return questionsApi.cancel(projectId, id);
       const receipt = await agentTurns.cancel(projectId, turn.id);
       following.agent?.(receipt.turn);
       return receipt.question;

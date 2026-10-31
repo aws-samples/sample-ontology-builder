@@ -104,13 +104,14 @@ export function DocumentAnswerCard({
   const date = modified(selected?.quotes.find((quote) => quote.last_modified)?.last_modified ?? '');
   const first = passages[0];
   const message = (question.answer?.message ?? '').slice(0, 16000);
-  if (
+  const unavailable =
     !first ||
-    question.withheld ||
-    question.cancel_requested ||
-    ['failed', 'cancelled'].includes(question.status)
-  )
-    return null;
+    Boolean(question.withheld) ||
+    Boolean(question.cancel_requested) ||
+    ['failed', 'cancelled'].includes(question.status);
+  // A later refresh restoring access must not reopen a dismissed source selection.
+  if (!selection && localSelectedId && (unavailable || !selected)) setLocalSelectedId(null);
+  if (unavailable) return null;
   return (
     <section
       className="qa-answer qa-card document-answer-card document-answer-compact"

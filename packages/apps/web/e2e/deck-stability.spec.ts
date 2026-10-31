@@ -141,6 +141,7 @@ test('refresh reveals the deck after realtime authority and keeps it during back
   let acknowledge = () => {};
   let notify: (message: object) => void = () => {};
   let granted = false;
+  let subscribed = false;
   let reads = 0;
   let releaseRead = () => {};
   let holdRead: Promise<void> | undefined;
@@ -168,6 +169,7 @@ test('refresh reveals the deck after realtime authority and keeps it during back
         const message = JSON.parse(String(raw));
         if (message.action === 'ping') notify({ type: 'pong' });
         if (message.action !== 'subscribe') return;
+        subscribed = true;
         acknowledge = () => {
           granted = true;
           notify({
@@ -196,8 +198,9 @@ test('refresh reveals the deck after realtime authority and keeps it during back
     const title = page.locator('.header-project strong');
     const deck = page.locator('.knowledge-deck');
     const graph = deck.locator('canvas.graph-glance');
-    // REST has arrived, but the first authority will discard and reread it.
-    await expect.poll(() => reads).toBeGreaterThan(0);
+    // Wait for authority before starting work that would otherwise be discarded.
+    await expect.poll(() => subscribed).toBe(true);
+    expect(reads).toBe(0);
     await expect(page.getByLabel('질문', { exact: true })).toBeDisabled();
     await expect(deck).toHaveAttribute('aria-busy', 'true');
     await expect(deck.locator('.drill-card')).toHaveCount(0);
@@ -213,7 +216,7 @@ test('refresh reveals the deck after realtime authority and keeps it during back
     acknowledge();
     await expect.poll(() => checkingProject).toBe(true);
     await expect(page.locator('.glass-workspace')).toHaveAttribute('data-arriving', 'true');
-    // Initial reads and the authority reread both leave this space quiet.
+    // The one authoritative initial read leaves this space quiet until complete.
     await expect(deck).toBeEmpty();
     await expect(page.getByText('지식 요약을 불러오는 중', { exact: true })).toHaveCount(0);
     releaseProject();
@@ -232,6 +235,7 @@ test('refresh reveals the deck after realtime authority and keeps it during back
     await expect(deck).toHaveCSS('translate', 'none');
     const shape = await deck.boundingBox();
     const settled = reads;
+    expect(settled).toBe(1);
     holdRead = new Promise<void>((resolve) => {
       releaseRead = resolve;
     });

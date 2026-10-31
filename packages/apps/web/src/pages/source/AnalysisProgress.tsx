@@ -182,6 +182,7 @@ export function useLatestAnalysis(projectId: string, sourceId: string) {
   return useQuery({
     queryKey: keys.latestAnalysis(projectId, sourceId),
     queryFn: ({ signal }) => analysesApi.latest(projectId, sourceId, signal),
+    enabled: live !== 'connecting',
     select: (data) => data.analyses[0],
     refetchInterval: (query) => {
       const running = query.state.data?.analyses[0]?.status === 'running';

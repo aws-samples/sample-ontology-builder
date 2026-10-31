@@ -166,6 +166,8 @@ test.each([
   rerender(<DocumentAnswerCard question={{ ...question, ...change }} passages={[passage({})]} />);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.queryByText(passage({}).text)).not.toBeInTheDocument();
+  rerender(<DocumentAnswerCard question={question} passages={[passage({})]} />);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
 
 test('a removed selected document never leaves its excerpts open', async () => {
@@ -180,6 +182,8 @@ test('a removed selected document never leaves its excerpts open', async () => {
   );
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.queryByText(passage({}).text)).not.toBeInTheDocument();
+  rerender(<DocumentAnswerCard question={question} passages={[passage({})]} />);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
 
 test('opening the original uses the authorized endpoint and reports errors without unsafe links', async () => {

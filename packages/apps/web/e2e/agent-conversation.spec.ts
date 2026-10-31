@@ -8,7 +8,7 @@ type Channel = {
   agentConnections: number;
 };
 
-async function conversation(page: Page) {
+async function conversation(page: Page, question = '어제 표준 AU / 사업 AU 알려줘') {
   const created = await page.request.post('/api/projects', {
     data: { name: 'Agent conversation' },
   });
@@ -18,7 +18,7 @@ async function conversation(page: Page) {
   const root = {
     id: 'turn-original',
     conversation_id: 'agent-conversation',
-    question: '어제 표준 AU / 사업 AU 알려줘',
+    question,
     status: 'running',
     response_language: 'ko',
     asked_at: new Date().toISOString(),
@@ -1085,6 +1085,345 @@ test('document sections stream into stable paragraphs before completion', async 
     await expect(sections.first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     await page.screenshot({ path: info.outputPath('document-mobile.png'), animations: 'disabled' });
+  } finally {
+    await c.clean();
+  }
+});
+
+test('split choices submit together while independent siblings keep running and partial failures stay retryable', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const c = await conversation(page, '팀별 비품 구매 현황과 선택한 항목의 건수를 확인해 주세요.');
+  try {
+    const split = {
+      ...c.root,
+      id: 'partial-split',
+      agent_turn_id: c.root.id,
+      status: 'split',
+      parts: ['ready-east', 'choose-south', 'choose-north', 'pending-west'],
+    };
+    const ready = {
+      ...c.child,
+      id: 'ready-east',
+      parent_id: split.id,
+      answer: { ...c.child.answer, columns: ['완료된 동부 구매'], rows: [['12']] },
+    };
+    const makeChoice = (id: string, label: string) => ({
+      ...c.child,
+      id,
+      parent_id: split.id,
+      question: `${label} 구매 범위`,
+      status: 'needs_clarification',
+      answer: {
+        ...c.child.answer,
+        status: 'needs_clarification',
+        sql: '',
+        rows: [],
+        columns: [],
+        clarification: {
+          kind: 'choice',
+          term: label,
+          question: `${label}에서 어떤 품목을 확인할까요?`,
+          options: [
+            { label: '일반 비품', description: '일반 비품의 구매 건수', meaning: '', refers: [] },
+            {
+              label: '업무용 장비',
+              description: '업무용 장비의 구매 건수',
+              meaning: '',
+              refers: [],
+            },
+          ],
+        },
+      },
+    });
+    const south = makeChoice('choose-south', '남부 팀');
+    const north = makeChoice('choose-north', '북부 팀');
+    const pending = {
+      ...c.root,
+      id: 'pending-west',
+      agent_turn_id: c.root.id,
+      parent_id: split.id,
+      question: '서부 팀의 구매 건수를 조회합니다.',
+      stage: 'queryspec',
+      step: 'query',
+      parts: [],
+    };
+    type FixtureQuestion = Record<string, unknown> & {
+      id: string;
+      question: string;
+      status: string;
+      answer: Record<string, unknown> | null;
+    };
+    const records = new Map<string, FixtureQuestion>([
+      [ready.id, ready],
+      [south.id, south],
+      [north.id, north],
+      [pending.id, pending],
+    ]);
+    let parent: FixtureQuestion = c.root;
+    let replyRoot: FixtureQuestion | undefined;
+    let replyTurn: typeof c.turn | undefined;
+    let replies = 0;
+    let pendingReads = 0;
+    const sync = () =>
+      c.setQuestions([parent, split, ...records.values(), ...(replyRoot ? [replyRoot] : [])]);
+    await page.route(
+      `**/api/projects/${c.id}/chat/conversations/agent-conversation/turns`,
+      (route) => route.fulfill({ json: { turns: [c.turn, ...(replyTurn ? [replyTurn] : [])] } }),
+    );
+    await page.route(`**/api/projects/${c.id}/chat/questions/*`, (route) => {
+      const id = new URL(route.request().url()).pathname.split('/').at(-1)!;
+      if (id === pending.id) pendingReads++;
+      const question = records.get(id) ?? (id === c.root.id ? parent : replyRoot);
+      return route.fulfill({ json: question });
+    });
+    sync();
+    await c.progress({
+      status: 'running',
+      question_ids: [split.id, ready.id, south.id, north.id, pending.id],
+    });
+    const oldExchange = page.locator(`[data-turn="${c.root.id}"]`);
+    const group = oldExchange.getByRole('region', { name: '확인할 사항' });
+    const pendingCard = oldExchange.locator(`[data-result-id="${pending.id}"]`);
+    await expect(group.getByRole('radio', { name: /일반 비품/ })).toBeVisible();
+    await expect(group.getByRole('radio', { name: /일반 비품/ })).toBeDisabled();
+    await expect(oldExchange.getByText('완료된 동부 구매', { exact: true })).toBeVisible();
+    await expect(pendingCard.locator('.question-progress')).toBeVisible();
+    await expect(pendingCard.getByText(pending.question, { exact: true })).toBeVisible();
+
+    // The private completion arrives before the public parent projection.
+    await c.progress({ status: 'completed' });
+    await expect(group.getByRole('radio', { name: /일반 비품/ })).toBeEnabled();
+    parent = {
+      ...c.root,
+      status: 'chat',
+      parts: [split.id],
+      answer: {
+        ...c.child.answer,
+        status: 'chat',
+        sql: '',
+        columns: [],
+        rows: [],
+        message: '선택이 필요한 항목을 확인해 주세요. 다른 조회는 계속 진행합니다.',
+      },
+    };
+    sync();
+    await c.emit({
+      type: 'answer',
+      question_id: parent.id,
+      question: parent,
+      answer: parent.answer,
+    });
+    await c.emit({ type: 'done', question_id: parent.id });
+    await expect.poll(() => pendingReads).toBeGreaterThan(1);
+    await pendingCard.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: '/tmp/knoria-partial-split-ready.png',
+      animations: 'disabled',
+    });
+    await group.getByRole('radio', { name: /일반 비품/ }).click();
+    await group.getByRole('tab', { name: north.question, exact: true }).click();
+    await group.getByRole('radio', { name: /업무용 장비/ }).click();
+    await group.getByRole('tab', { name: '검토', exact: true }).click();
+    expect(replies).toBe(0);
+
+    await page.route(`**/api/projects/${c.id}/chat/turns`, (route) => {
+      const body = route.request().postDataJSON();
+      expect(body.reply_to).toBe(south.id);
+      expect(body.question).toBe(parent.question);
+      expect(body.reply).toEqual({ option: 0, remember: false });
+      expect(body.reply_batch).toEqual(
+        [south, north].map((item, index) => ({
+          question_id: item.id,
+          knowledge_version: item.answer.knowledge_version,
+          clarification: item.answer.clarification,
+          scope_selection: null,
+          reply: { option: index, remember: false },
+        })),
+      );
+      replies++;
+      records.set(south.id, { ...south, status: 'clarified' });
+      replyRoot = {
+        ...c.root,
+        id: 'south-reply',
+        status: 'running',
+        parts: ['south-result'],
+        term_answer: { question_id: south.id, option: 0, text: null, remember: false },
+      };
+      replyTurn = {
+        ...c.turn,
+        id: replyRoot.id,
+        status: 'running',
+        revision: 1,
+        question_ids: ['south-result'],
+      };
+      records.set('south-result', {
+        ...pending,
+        id: 'south-result',
+        agent_turn_id: replyRoot.id,
+        parent_id: '',
+        question: '선택한 남부 구매 건수',
+      });
+      sync();
+      return route.fulfill({ status: 202, json: { question: replyRoot, turn: replyTurn } });
+    });
+    await group.getByRole('button', { name: '답변 제출하고 계속', exact: true }).click();
+    await expect.poll(() => replies).toBe(1);
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as Channel).agentConnections))
+      .toBe(2);
+    await expect(group.locator('.clarification-group-submitted')).toBeVisible();
+    await expect(pendingCard.locator('.question-progress')).toBeVisible();
+    replyTurn = { ...replyTurn, status: 'waiting', revision: 2 };
+    await c.emit({ type: 'agent_turn', turn: replyTurn });
+    await expect(group.locator('.clarification-group-submitted')).toBeVisible();
+
+    records.set('south-result', {
+      ...ready,
+      id: 'south-result',
+      agent_turn_id: replyRoot.id,
+      parent_id: '',
+      answer: { ...ready.answer, columns: ['선택한 남부 구매'], rows: [['7']] },
+    });
+    replyRoot = { ...replyRoot, status: 'chat', answer: { ...parent.answer, message: '' } };
+    replyTurn = { ...replyTurn, status: 'completed', revision: 3 };
+    sync();
+    await c.emit({ type: 'agent_turn', turn: replyTurn });
+    await c.emit({
+      type: 'answer',
+      question_id: replyRoot.id,
+      question: replyRoot,
+      answer: replyRoot.answer,
+    });
+    await c.emit({ type: 'done', question_id: replyRoot.id });
+    await expect(page.getByText('선택한 남부 구매', { exact: true })).toBeVisible();
+    await expect(group.getByRole('alert')).toBeVisible();
+    await group.getByRole('tab', { name: north.question, exact: true }).click();
+    await expect(group.getByRole('radio', { name: /업무용 장비/ })).toBeChecked();
+    await group.getByRole('tab', { name: '검토', exact: true }).click();
+    await expect(
+      group.getByRole('button', { name: '답변 제출하고 계속', exact: true }),
+    ).toBeEnabled();
+    await expect(oldExchange.getByText('완료된 동부 구매', { exact: true })).toBeVisible();
+    await expect(pendingCard.locator('.question-progress')).toBeVisible();
+    await expect(group.getByText('반영됨', { exact: true })).toBeVisible();
+
+    records.set(pending.id, {
+      ...pending,
+      status: 'answered',
+      answer: { ...ready.answer, columns: ['완료된 서부 구매'], rows: [['5']] },
+    });
+    await expect(pendingCard.getByText('완료된 서부 구매', { exact: true })).toBeVisible();
+    await expect(pendingCard.locator('.question-progress')).toHaveCount(0);
+    expect(replies).toBe(1);
+    expect(c.posts()).toBe(1);
+    expect(await page.evaluate(() => (window as unknown as Channel).agentConnections)).toBe(2);
+  } finally {
+    await c.clean();
+  }
+});
+
+test('server availability protects another conversation and a racing rejection preserves choices and draft', async ({
+  page,
+}) => {
+  const c = await conversation(page, '동부 구매 요청을 집계해 주세요.');
+  try {
+    let serverBusy = true;
+    await page.route(`**/api/projects/${c.id}/chat/availability`, (route) =>
+      route.fulfill({ json: { busy: serverBusy } }),
+    );
+    const parent = {
+      ...c.root,
+      id: 'other-parent',
+      conversation_id: 'c1',
+      status: 'chat',
+      parts: [],
+      question: '서부 구매 요청을 확인해 주세요.',
+      answer: { ...c.child.answer, status: 'chat', rows: [], columns: [], sql: '', message: '' },
+    };
+    const children = [0, 1].map((index) => ({
+      ...c.child,
+      id: `other-choice-${index}`,
+      conversation_id: 'c1',
+      agent_turn_id: parent.id,
+      status: 'needs_clarification',
+      question: `서부 ${index + 1}팀 구매 요청`,
+      answer: {
+        ...c.child.answer,
+        status: 'needs_clarification',
+        rows: [],
+        columns: [],
+        sql: '',
+        clarification: {
+          kind: 'choice',
+          term: '집계 범위',
+          question: '포함할 범위를 선택하세요.',
+          options: [
+            { label: '승인된 요청', description: '', meaning: '', refers: [] },
+            { label: '모든 요청', description: '', meaning: '', refers: [] },
+          ],
+        },
+      },
+    }));
+    await page.route(`**/api/projects/${c.id}/chat/conversations/c1/questions`, (route) =>
+      route.fulfill({ json: { questions: [parent, ...children] } }),
+    );
+    await page.route(`**/api/projects/${c.id}/chat/conversations/c1/turns`, (route) =>
+      route.fulfill({
+        json: {
+          turns: [
+            {
+              ...c.turn,
+              id: parent.id,
+              conversation_id: 'c1',
+              status: 'completed',
+              question_ids: children.map((child) => child.id),
+            },
+          ],
+        },
+      }),
+    );
+    let refused = 0;
+    await page.route(`**/api/projects/${c.id}/chat/turns`, (route) => {
+      refused++;
+      serverBusy = true;
+      return route.fulfill({
+        status: 429,
+        json: { detail: '에이전트가 이전 질문을 처리 중입니다. 완료한 뒤 다시 질문하세요.' },
+      });
+    });
+    await page.getByRole('button', { name: '대화 이력', exact: true }).click();
+    await page.locator('.conversation-history-item').first().click();
+    const group = page.getByRole('region', { name: '확인할 사항' });
+    await expect(group).toBeVisible();
+    await expect(page.locator('.composer-notice')).toContainText('다른 응답이 진행 중');
+    await expect(group.getByRole('radio', { name: '승인된 요청', exact: true })).toBeDisabled();
+    await c.box.fill('다음 질문으로 남길 구매 요청 설명');
+    await page.screenshot({ path: '/private/tmp/knoria-cross-conversation-busy-protected.png' });
+    expect(refused).toBe(0);
+    serverBusy = false;
+    await c.finish([], '동부 요청 확인을 마쳤습니다.');
+    await expect(group.getByRole('radio', { name: '승인된 요청', exact: true })).toBeEnabled();
+    await expect(page.locator('.composer-notice')).toHaveCount(0);
+    await group.getByRole('radio', { name: '승인된 요청', exact: true }).check();
+    await group.getByRole('tab', { name: children[1].question, exact: true }).click();
+    await group.getByRole('radio', { name: '모든 요청', exact: true }).check();
+    await group.getByRole('tab', { name: '검토', exact: true }).click();
+    await c.box.fill('다음 질문으로 남길 구매 요청 설명');
+    await expect(
+      group.getByRole('button', { name: '답변 제출하고 계속', exact: true }),
+    ).toBeEnabled();
+    await page.screenshot({ path: '/private/tmp/knoria-cross-conversation-busy-before.png' });
+    await group.getByRole('button', { name: '답변 제출하고 계속', exact: true }).click();
+    await expect.poll(() => refused).toBe(1);
+    await expect(page.locator('.composer-error')).toContainText('이전 질문을 처리 중');
+    await expect(page.locator('.composer-notice')).toContainText('다른 응답이 진행 중');
+    await expect(c.box).toHaveValue('다음 질문으로 남길 구매 요청 설명');
+    await expect(group.getByText('2 / 2개 준비됨', { exact: true })).toBeVisible();
+    await group.getByRole('tab', { name: children[0].question, exact: true }).click();
+    await expect(group.getByRole('radio', { name: '승인된 요청', exact: true })).toBeChecked();
+    expect(await page.evaluate(() => (window as unknown as Channel).agentConnections)).toBe(1);
   } finally {
     await c.clean();
   }

@@ -8,12 +8,19 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from application.knowledge.change_store import ChangeRepository
-from application.knowledge.knowledge_store import KnowledgeRepository
+from application.knowledge.knowledge_store import KnowledgeRepository, same_knowledge
 from application.projects.access import Role, require
 from application.projects.repository import ProjectRepository
 from application.questions.agent_choices import taught_term
 from application.questions.agent_models import ENDED, AgentLimits, AgentTurn, TurnInput
-from application.questions.agent_store import TurnChanged, TurnRepository, supersede_stalled
+from application.questions.agent_store import (
+    TurnChanged,
+    TurnGuard,
+    TurnRepository,
+    read_guard,
+    stalled,
+    supersede_stalled,
+)
 from application.questions.answer_scope import Relations, within_scope
 from application.questions.question_intake import conversation_or_404
 from application.questions.question_models import claude_only, picked
@@ -28,6 +35,7 @@ from application.questions.question_store import (
     update,
 )
 from application.questions.question_terms import proposed
+from application.questions.reply_batch import validate_batch_item
 from application.refusals import Refused
 from core.knowledge.model import TermKnowledge
 from core.query.answer import Answer
@@ -79,6 +87,28 @@ class AgentService:
             set()
         )
 
+    def slot_busy(self, user: str) -> bool:
+        """Whether this person's slot blocks a new intake, without reclaiming it.
+
+        Intake can settle a terminal cleanup or supersede a stalled runner. A status
+        read must leave both to that write path, and cannot reserve future admission.
+        """
+        held = self.turns.active(user)
+        return bool(
+            held is not None and not held.cleanup_pending and not stalled(held, datetime.now(UTC))
+        )
+
+    def guard(self, project: str, turn_id: str, user: str) -> TurnGuard:
+        """The same membership/ownership fence with no full answer transfer."""
+        require(self.projects, project, user, Role.VIEWER)
+        found = read_guard(self.turns, project, turn_id, user=user)
+        if found is None or (found.project_id, found.id, found.user) != (project, turn_id, user):
+            raise Refused(404, "턴을 찾을 수 없습니다.")
+        if found.cleanup_pending:
+            # Full get owns cleanup and may advance the stored revision.
+            return TurnGuard.of(self.get(project, turn_id, user))
+        return found
+
     def get(self, project: str, turn_id: str, user: str) -> AgentTurn:
         require(self.projects, project, user, Role.VIEWER)
         turn = self.turns.get(project, turn_id)
@@ -86,7 +116,9 @@ class AgentService:
             raise Refused(404, "턴을 찾을 수 없습니다.")
         return self.settle(turn)
 
-    def readable(self, turn: AgentTurn, scope: DataScope | None = None) -> bool:
+    def readable(
+        self, turn: AgentTurn, scope: DataScope | None = None, *, check_evidence: bool = True
+    ) -> bool:
         # Even a running turn has read context; check a message against the scope its
         # reads were made within, through the same filter that serves every question.
         probe = turn.display().model_copy(
@@ -101,10 +133,12 @@ class AgentService:
             }
         )
         now = self.projects.scope_of(turn.project_id, turn.user) if scope is None else scope
-        return (
-            not within_scope(probe, now, self.relations(turn.project_id)).withheld
-            and (turn.source_scope is None or self.source_readable(turn))
-            and (not turn.published_sections or self.sections_readable(turn))
+        return not within_scope(probe, now, self.relations(turn.project_id)).withheld and (
+            not check_evidence
+            or (
+                (turn.source_scope is None or self.source_readable(turn))
+                and (not turn.published_sections or self.sections_readable(turn))
+            )
         )
 
     def passages_readable(self, turn: AgentTurn) -> set[str]:
@@ -127,16 +161,17 @@ class AgentService:
             )
         return question.model_copy(update={"answered_within": turn.source_scope})
 
-    def rescoped(self, turn: AgentTurn) -> bool:
+    def rescoped(self, turn: AgentTurn, *, check_evidence: bool = True) -> bool:
         """Whether the turn may go on reading: its reader's scope now covers the one its
         reads so far were made within. A scope widened since is the one it reads within
         from here on, so what it says is held to that one (the widest it read within), as
         a question's answer is to the scope it was computed within (answered_within).
         The one recorded is the one its tools then read within (knoria_api.agent_intake
         TurnScoped), never read again per request: no change between this check and the
-        next makes a read the record does not cover."""
+        next makes a read the record does not cover. The execution loop may check
+        evidence once alongside this data-scope check; other callers keep both checks."""
         now = self.projects.scope_of(turn.project_id, turn.user)
-        if not self.readable(turn, now):
+        if not self.readable(turn, now, check_evidence=check_evidence):
             return False
         turn.scope = AnsweredScope.of(now)
         return True
@@ -214,7 +249,39 @@ class AgentService:
                     raise Refused(422, "없는 선택지입니다.")
                 continuation_of = parent.id
                 calendar_day = parent.reference_day
+        if body.reply_batch:
+            if continuation_of:
+                raise Refused(422, "에이전트 자체 확인 질문은 묶어서 답할 수 없습니다.")
+            batch_scope = self.projects.scope_of(project, user)
+            names = self.relations(project)
+            family: tuple[str, str] | None = None
+            for item in body.reply_batch:
+                pending = self.questions.get(project, item.question_id)
+                if (
+                    pending is None
+                    or pending.asked_by != user
+                    or pending.conversation_id != conversation.id
+                ):
+                    raise Refused(404, "이 대화의 확인 질문을 찾을 수 없습니다.")
+                pending = within_scope(self.presented(pending, user), batch_scope, names)
+                validate_batch_item(pending, item)
+                current_family = (
+                    ("agent", pending.agent_turn_id)
+                    if pending.agent_turn_id
+                    else ("parent", pending.parent_id)
+                )
+                if not current_family[1] or (family is not None and current_family != family):
+                    raise Refused(422, "같은 조회에서 나온 확인 질문만 함께 답할 수 있습니다.")
+                family = current_family
         active = self.knowledge.active(project)
+        if body.reply_batch and (
+            active is None
+            or any(
+                not same_knowledge(self.knowledge, project, version, active.version)
+                for version in {item.knowledge_version for item in body.reply_batch}
+            )
+        ):
+            raise Refused(409, "지식이 바뀌었습니다. 확인할 항목을 다시 불러와 주세요.")
         turn = AgentTurn(
             id=new_id("question"),
             project_id=project,
@@ -231,6 +298,7 @@ class AgentService:
             limits=self.limits,
             reply_to=body.reply_to,
             reply=body.reply,
+            reply_batch=body.reply_batch,
             continuation_of=continuation_of,
             calendar_day=calendar_day,
         )
@@ -287,6 +355,7 @@ class AgentService:
             or turn.response_language != body.response_language
             or turn.reply_to != body.reply_to
             or turn.reply != body.reply
+            or turn.reply_batch != body.reply_batch
             or (body.conversation_id is not None and turn.conversation_id != body.conversation_id)
             or (
                 body.model_id is not None
@@ -393,7 +462,7 @@ class AgentService:
 
     def save(self, turn: AgentTurn, *, project: bool = True) -> None:
         # Reload cancellation, but do not let an old lease merge over a newer writer.
-        latest = self.turns.get(turn.project_id, turn.id)
+        latest = read_guard(self.turns, turn.project_id, turn.id, user=turn.user)
         if latest is None or latest.lease != turn.lease:
             raise TurnChanged()
         turn.cancel_requested |= latest.cancel_requested

@@ -105,18 +105,6 @@ def detail(
     snapshot = with_row_rules(snapshot)
     keep = rule_tables(snapshot, tables)
     required_terms = {term["term"] for term in requirements(snapshot, question)}
-    terms = [
-        term
-        for term in snapshot.terms
-        if term.term in required_terms
-        or named([term.term, *term.synonyms], question)
-        # A person's default scope or default filter holds over every question reading
-        # its tables, named or not: the model writing SQL must see the condition.
-        or (
-            (term.default_scope or term.default_filter)
-            and any(ref.table in keep for ref in term.refers)
-        )
-    ]
     metrics = [
         metric for metric in snapshot.metrics if metric.table in keep and metric.status == "valid"
     ]
@@ -149,6 +137,20 @@ def detail(
                 pending.append(dependency)
                 keep.add(by_id[dependency].table)
     keep = rule_tables(snapshot, keep)
+    # Metric dependencies can add tables, then their policy dependencies add more.
+    # Their default scopes and filter columns are mandatory prompt detail too.
+    terms = [
+        term
+        for term in snapshot.terms
+        if term.term in required_terms
+        or named([term.term, *term.synonyms], question)
+        # A person's default scope or default filter holds over every question reading
+        # its tables, named or not: the model writing SQL must see the condition.
+        or (
+            (term.default_scope or term.default_filter)
+            and any(ref.table in keep for ref in term.refers)
+        )
+    ]
     shown = restricted(snapshot, keep)
     shown.terms = sorted(terms, key=lambda term: term.term)
     shown.metrics = sorted((by_id[id] for id in selected_metrics), key=lambda metric: metric.id)
@@ -198,8 +200,8 @@ def detail(
             if ref.table and ref.column:
                 fields[ref.table].add(ref.column)
                 values[f"{ref.table}.{ref.column}"].update(ref.values)
-    for table_id, columns in joined_columns(snapshot).items():
-        fields[table_id] |= columns
+    for table_id, joined in joined_columns(snapshot).items():
+        fields[table_id] |= joined
     coded: dict[str, set[str]] = defaultdict(set)
     tables_shown = []
     for table in sorted(shown.tables, key=lambda table: table.id):

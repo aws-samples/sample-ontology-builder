@@ -16,7 +16,7 @@ export function useCollections(projectId: string, enabled = true) {
   return useQuery({
     queryKey: collectionKeys.all(projectId),
     queryFn: ({ signal }) => collectionApi.list(projectId, signal),
-    enabled,
+    enabled: enabled && live !== 'connecting',
     refetchInterval: (query) => {
       const running =
         query.state.data?.collections?.some((c) =>

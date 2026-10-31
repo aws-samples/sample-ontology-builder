@@ -27,6 +27,7 @@ export function useProjectActivity(projectId: string, sourceIds: string[]) {
   const runs = useQueries({
     queries: sourceIds.map((sourceId) => ({
       queryKey: keys.latestAnalysis(projectId, sourceId),
+      enabled: live !== 'connecting',
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         analysesApi.latest(projectId, sourceId, signal),
       refetchInterval: (query: { state: { data?: { analyses: AnalysisRun[] } } }) => {

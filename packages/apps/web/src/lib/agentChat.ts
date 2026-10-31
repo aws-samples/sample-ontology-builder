@@ -4,7 +4,7 @@ import { invocationsOf, invokeRuntime, runtimeSession } from './agentcore';
 import type { AnswerEvent, Following } from './answerStream';
 import type { LiveEvent } from './agentProgress';
 import type { components } from './api/schema.gen';
-import type { ClarifyReply, Question } from './questions';
+import type { ClarificationBatchItem, ClarifyReply, Question } from './questions';
 
 /** A passage a document answer cites, as its reader may see it (agent_models.DocumentPassage). */
 export type DocumentPassage = components['schemas']['DocumentPassage'];
@@ -84,6 +84,8 @@ export function mergeTurns(incoming: AgentTurn[], kept: AgentTurn[]): AgentTurn[
 const base = (project: string) => `/projects/${encodeURIComponent(project)}/chat`;
 
 export const agentTurns = {
+  availability: (project: string, signal?: AbortSignal) =>
+    request<{ busy: boolean }>(`${base(project)}/availability`, { signal, cache: 'no-store' }),
   list: (project: string, conversation: string) =>
     request<{ turns: AgentTurn[] }>(
       `${base(project)}/conversations/${encodeURIComponent(conversation)}/turns`,
@@ -211,6 +213,7 @@ export async function askAgent(
     modelId?: string;
     replyTo?: string;
     reply?: ClarifyReply;
+    replyBatch?: ClarificationBatchItem[];
   },
   following: Following,
 ): Promise<Question> {
@@ -226,6 +229,7 @@ export async function askAgent(
       model_id: input.modelId,
       reply_to: input.replyTo ?? '',
       reply: input.reply ?? null,
+      ...(input.replyBatch ? { reply_batch: input.replyBatch } : {}),
     }),
   });
   following.agent?.(received.turn);

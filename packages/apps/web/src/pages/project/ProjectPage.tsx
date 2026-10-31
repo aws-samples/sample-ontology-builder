@@ -54,15 +54,7 @@ export function ProjectPage() {
   const [registryOpen, setRegistryOpen] = useState(false);
   const [decisionTarget, setDecisionTarget] = useState<string | null>(null);
   const [proposalTarget, setProposalTarget] = useState<string>();
-  const registrySettings = useQuery({
-    queryKey: ['knowledge-review-settings', projectId],
-    queryFn: ({ signal }) =>
-      request<{ enabled: boolean; mode: string; manual_review?: boolean }>(
-        `/projects/${projectId}/knowledge/review/settings`,
-        { signal },
-      ),
-    retry: false,
-  });
+
   const {
     modal,
     setModal,
@@ -97,6 +89,16 @@ export function ProjectPage() {
     knowledgeRealtime,
     failed,
   } = useProjectReads(projectId);
+  const registrySettings = useQuery({
+    queryKey: ['knowledge-review-settings', projectId],
+    queryFn: ({ signal }) =>
+      request<{ enabled: boolean; mode: string; manual_review?: boolean }>(
+        `/projects/${projectId}/knowledge/review/settings`,
+        { signal },
+      ),
+    enabled: knowledgeRealtime !== 'connecting',
+    retry: false,
+  });
   const sourceKnowledge = useSourceKnowledge(
     projectId,
     project.isSuccess && !knowledge.isPending && !knowledge.data?.snapshot.tables.length,

@@ -155,7 +155,8 @@ def fit(
     before = estimated_tokens(around + text)
     if before <= TARGET_TOKENS:
         return Fitted(text)
-    shown, taken = snapshot, ()
+    shown = snapshot
+    taken: tuple[str, ...] = ()
     size = before
     for kind in kinds:
         step = _TAKEN[kind]
@@ -222,6 +223,11 @@ def _fit_linked(
             break
     if size > target and linked.question:
         shown = selected_detail(snapshot, linked.tables, linked.question, compact=True)
+        # Compact detail starts from the original snapshot. Keep the previous cuts,
+        # rather than restoring values and synonyms already recorded as removed.
+        for kind in taken:
+            if (step := _TAKEN.get(kind)) is not None:
+                shown = step(shown)
         taken = (*taken, "column_details")
         detail = repair + _LINKED + render(shown, frozenset(taken))
         size = estimated_tokens(around + tier + detail)

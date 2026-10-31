@@ -1,9 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { showcase } from './showcase';
 
-test('saved question tabs keep choices local and submit the entire scope once', async ({
-  page,
-}, info) => {
+test('four planned queries remain unstarted until one scope submission', async ({ page }, info) => {
   const project = 'scope-selection-preview';
   const date = '2026-10-31T09:00:00Z';
   const parts = [
@@ -11,8 +9,6 @@ test('saved question tabs keep choices local and submit the entire scope once', 
     '이번 달 승인 대기 중인 요청 금액을 알려 주세요.',
     '담당자별 완료한 구매 요청 건수를 비교해 주세요.',
     '부서별로 구입한 일반 비품과 업무용 소프트웨어의 구매 금액을 각각 비교하고, 집계 기간과 제외된 취소 요청의 기준을 함께 확인해 주세요.',
-    '최근 분기의 월별 계약 완료 건수를 확인해 주세요.',
-    '구매 요청 유형별 평균 승인 소요 시간을 알려 주세요.',
   ].map((question, index) => ({ index, question }));
   const original = {
     id: 'scope-question',
@@ -44,7 +40,7 @@ test('saved question tabs keep choices local and submit the entire scope once', 
         question: '이전의 긴 안내문은 표시하지 않습니다.',
         options: [],
       },
-      scope_selection: { id: 'a'.repeat(64), parts, max_selected: 6 },
+      scope_selection: { id: 'a'.repeat(64), parts, max_selected: 4 },
     },
   };
   const turn = {
@@ -77,7 +73,34 @@ test('saved question tabs keep choices local and submit the entire scope once', 
       message: '선택한 질문을 접수했습니다.',
     },
   };
-  const nextTurn = { ...turn, id: completed.id };
+  const children = parts.map((part) => ({
+    ...original,
+    id: `scope-child-${part.index}`,
+    agent_turn_id: completed.id,
+    question: part.question,
+    status: part.index === 0 ? 'needs_clarification' : 'running',
+    finished_at: part.index === 0 ? date : null,
+    stage: part.index === 0 ? '' : 'queryspec',
+    step: part.index === 0 ? '' : 'query',
+    answer:
+      part.index === 0
+        ? {
+            ...original.answer,
+            scope_selection: null,
+            message: '',
+            clarification: {
+              kind: 'choice',
+              term: '구매 유형',
+              question: '어떤 구매 유형을 확인할까요?',
+              options: [
+                { label: '일반 비품', description: '일반 비품 구매', meaning: '', refers: [] },
+                { label: '업무용 장비', description: '업무용 장비 구매', meaning: '', refers: [] },
+              ],
+            },
+          }
+        : null,
+  }));
+  const nextTurn = { ...turn, id: completed.id, question_ids: children.map((child) => child.id) };
   let questions: unknown[] = [original];
   let turns: unknown[] = [turn];
   const posted: Record<string, unknown>[] = [];
@@ -134,9 +157,14 @@ test('saved question tabs keep choices local and submit the entire scope once', 
   await page.route(`**/api/projects/${project}/chat/turns`, (route) => {
     const body = route.request().postDataJSON();
     posted.push(body);
-    questions = [{ ...original, status: 'clarified' }, completed];
+    questions = [{ ...original, status: 'clarified' }, completed, ...children];
     turns = [turn, nextTurn];
     return route.fulfill({ status: 202, json: { turn: nextTurn, question: completed } });
+  });
+  await page.route(`**/api/projects/${project}/chat/questions/scope-child-*`, (route) => {
+    expect(posted).toHaveLength(1);
+    const id = new URL(route.request().url()).pathname.split('/').at(-1);
+    return route.fulfill({ json: children.find((child) => child.id === id) });
   });
   await page.route('**/answerer/**', (route) => {
     runtimeCalls.push(route.request().postDataJSON());
@@ -149,11 +177,16 @@ test('saved question tabs keep choices local and submit the entire scope once', 
   page.on('pageerror', (error) => errors.push(error.message));
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`/projects/${project}?conversation=c1`);
-  const scope = page.getByRole('region', { name: '답변할 질문을 골라 주세요' });
+  const scope = page.getByRole('region', { name: '조회할 항목 선택' });
   await expect(scope).toBeVisible();
-  await expect(scope.getByText('6 / 6개 포함', { exact: true })).toBeVisible();
+  await expect(scope.getByText('4 / 4개 선택', { exact: true })).toBeVisible();
   await expect(page.getByText('이전의 긴 안내문은 표시하지 않습니다.')).toHaveCount(0);
-  await expect(scope.getByRole('button', { name: '제출', exact: true })).toHaveCount(0);
+  await expect(scope.getByRole('button', { name: '선택한 항목 조회', exact: true })).toHaveCount(0);
+  await expect(scope.getByText(/제출해야 선택한 항목의 조회가 시작/)).toBeVisible();
+  await expect(page.locator('[data-result-id]')).toHaveCount(0);
+  await expect(page.locator('.question-progress')).toHaveCount(0);
+  expect(posted).toHaveLength(0);
+  expect(runtimeCalls).toHaveLength(0);
   const height = (await scope.boundingBox())!.height;
   await scope.getByRole('tab', { name: '질문 2', exact: true }).click();
   await scope.getByRole('radio', { name: /제외/ }).click();
@@ -164,11 +197,6 @@ test('saved question tabs keep choices local and submit the entire scope once', 
   await expect(scope.getByRole('tab', { name: '검토', exact: true })).toBeFocused();
   expect(Math.abs((await scope.boundingBox())!.height - height)).toBeLessThanOrEqual(1);
   await expect(scope.getByText('질문 2 · 제외됨', { exact: true })).toBeVisible();
-  const panel = scope.getByRole('tabpanel');
-  expect(await panel.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
-  await panel.hover();
-  await page.mouse.wheel(0, 400);
-  await expect.poll(() => panel.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
   await scope.screenshot({ path: info.outputPath('scope-review-desktop.png') });
   expect(posted).toHaveLength(0);
 
@@ -180,18 +208,30 @@ test('saved question tabs keep choices local and submit the entire scope once', 
   expect(posted).toHaveLength(0);
   await expect(scope.getByRole('radio', { name: /제외/ })).toBeChecked();
   await scope.getByRole('tab', { name: '검토', exact: true }).click();
+  await scope.getByRole('button', { name: '모두 포함', exact: true }).click();
+  await expect(scope.getByText('4 / 4개 선택', { exact: true })).toBeVisible();
+  await expect(scope.getByRole('listitem')).toHaveCount(4);
+  await expect(page.locator('[data-result-id]')).toHaveCount(0);
+  await expect(page.locator('.question-progress')).toHaveCount(0);
+  expect(runtimeCalls).toHaveLength(0);
   await scope.locator('.scope-selection-footer').scrollIntoViewIfNeeded();
-  await expect(scope.getByRole('button', { name: '제출', exact: true })).toBeInViewport();
+  await expect(
+    scope.getByRole('button', { name: '선택한 항목 조회', exact: true }),
+  ).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   if (await page.locator('button.to-end').isVisible()) await page.locator('button.to-end').click();
   await scope.screenshot({ path: info.outputPath('scope-review-mobile.png') });
-  await scope.getByRole('button', { name: '제출', exact: true }).click();
+  await scope.getByRole('button', { name: '선택한 항목 조회', exact: true }).click();
   await expect.poll(() => posted.length).toBe(1);
   expect(posted[0].reply).toEqual({
     scope_selection_id: 'a'.repeat(64),
-    selected_parts: [2, 3, 4, 5],
+    selected_parts: [0, 1, 2, 3],
   });
   expect(posted[0].reply_to).toBe(original.id);
   await expect.poll(() => runtimeCalls.length).toBe(1);
+  await expect(page.locator('[data-result-id]')).toHaveCount(4);
+  await expect(page.locator('.agent-results .question-progress')).toHaveCount(3);
+  await expect(page.getByText('어떤 구매 유형을 확인할까요?', { exact: true })).toBeVisible();
+  expect(posted).toHaveLength(1);
   expect(errors).toEqual([]);
 });

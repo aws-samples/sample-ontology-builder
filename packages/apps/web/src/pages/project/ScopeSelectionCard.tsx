@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { panelId, TabList, tabId } from '../../components/Tabs';
 import type { ClarifyReply, Question, ScopeSelection } from '../../lib/questions';
+import type { KnowledgeSnapshot } from '../../lib/knowledge';
+import { questionLabels } from './question-labels';
 import './scope-selection.css';
 
 /** Unknown/old metadata stays on the existing single-clarification path. */
@@ -39,6 +41,7 @@ export function readScopeSelection(value: unknown): ScopeSelection | undefined {
 export function ScopeSelectionCard({
   question,
   selection,
+  snapshot,
   canReply,
   busy,
   failed = false,
@@ -46,6 +49,7 @@ export function ScopeSelectionCard({
 }: {
   question: Question;
   selection: ScopeSelection;
+  snapshot?: KnowledgeSnapshot;
   canReply: boolean;
   busy: boolean;
   failed?: boolean;
@@ -106,7 +110,7 @@ export function ScopeSelectionCard({
     setSent(true);
     onReply({ scope_selection_id: selection.id, selected_parts: picked.map((item) => item.index) });
   };
-  if (question.status === 'clarified' && !sent) {
+  if (question.status === 'clarified') {
     return (
       <section className="scope-selection" aria-label={t('scopeSelection.title')}>
         <p className="scope-selection-feedback" role="status">
@@ -156,7 +160,7 @@ export function ScopeSelectionCard({
                 ) : (
                   <Minus size={13} aria-hidden="true" />
                 )}
-                <span title={item.question}>
+                <span title={questionLabels(item.question, snapshot)}>
                   {t('scopeSelection.questionTab', { number: index + 1 })}
                 </span>
               </>
@@ -187,7 +191,7 @@ export function ScopeSelectionCard({
                           ? t('scopeSelection.included')
                           : t('scopeSelection.skipped')}
                       </small>
-                      <span>{item.question}</span>
+                      <span>{questionLabels(item.question, snapshot)}</span>
                     </button>
                   </li>
                 ))}
@@ -199,7 +203,9 @@ export function ScopeSelectionCard({
                 <p className="scope-selection-position">
                   {t('scopeSelection.questionTab', { number: at + 1 })}
                 </p>
-                <h4 className="scope-selection-question">{part.question}</h4>
+                <h4 className="scope-selection-question">
+                  {questionLabels(part.question, snapshot)}
+                </h4>
                 <div
                   className="scope-selection-options"
                   role="radiogroup"
@@ -280,7 +286,7 @@ export function ScopeSelectionCard({
             </Button>
             {reviewing ? (
               <Button disabled={!ready || locked} onClick={submit}>
-                {busy || sent ? t('scopeSelection.submitting') : t('scopeSelection.submit')}
+                {sent ? t('scopeSelection.submitting') : t('scopeSelection.submit')}
               </Button>
             ) : (
               <Button onClick={() => move(tabs[at + 1])}>
@@ -296,10 +302,10 @@ export function ScopeSelectionCard({
           {t('scopeSelection.failed')}
         </p>
       )}
-      {answered && (
+      {sent && (
         <p className="scope-selection-feedback" role="status">
           <Check size={14} aria-hidden="true" />
-          {t('scopeSelection.sent')}
+          {t('scopeSelection.submitting')}
         </p>
       )}
     </section>

@@ -72,6 +72,11 @@ export class RealtimeClient {
       new WebSocket(url, protocols),
   ) {}
 
+  /** Whether first reads need a subscription authority before they start. */
+  get enabled(): boolean {
+    return this.active;
+  }
+
   watch(project: string, topic: Topic, changed: () => void, state: Watcher['state']): () => void {
     const watcher = { project, topic, changed, state };
     this.watchers.add(watcher);
@@ -389,6 +394,8 @@ export function combineLive(states: LiveState[]): LiveState {
   if (states.every((s) => s === 'live')) return 'live';
   if (states.every((s) => s === 'denied')) return 'denied';
   if (states.every((s) => s === 'off')) return 'off';
+  if (states.includes('connecting') && states.every((s) => s === 'connecting' || s === 'live'))
+    return 'connecting';
   return 'recovering';
 }
 

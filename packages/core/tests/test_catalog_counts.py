@@ -78,3 +78,44 @@ def test_the_spec_writer_s_catalog_says_what_each_namesake_counts():
     listed = {m["id"]: m for m in catalog(snapshot([TXN, DAILY], [], [EVENT, BY_ALIAS]))["metrics"]}
     assert listed[EVENT.id]["counts"] == COUNTS["event"]
     assert listed[BY_ALIAS.id]["counts"] == UNMEASURED_SNAPSHOT
+
+
+def test_indexed_counts_equal_pairwise_namesakes_across_mixed_catalogs():
+    """Different labels, aliases, synonyms and missing semantics keep their meaning."""
+    import random
+
+    from core.knowledge.semantics import effective_semantics
+
+    rng = random.Random(1101)
+    labels = ["ARPPU", "arppu", "유저 수", " 유저  수 ", "금액(ARPPU)", "다른 값"]
+    tables = [TXN, DAILY, TXN.model_copy(update={"id": "dw.other", "role": "dimension"})]
+    for _ in range(60):
+        metrics = [
+            metric(
+                f"{rng.choice(tables).id}.m{i}",
+                rng.choice(labels),
+                synonyms=rng.sample(labels, rng.randrange(4)),
+                semantics=rng.choice([None, "unknown", "event", "state", "cumulative"]),
+            ).model_copy(update={"status": rng.choice(["valid", "valid", "invalid"])})
+            for i in range(45)
+        ]
+        known = snapshot(tables, [], metrics)
+        valid = [m for m in metrics if m.status == "valid"]
+        words = {
+            m.id: COUNTS.get(effective_semantics(known, m))
+            or (UNMEASURED_SNAPSHOT if m.table == DAILY.id else None)
+            for m in valid
+        }
+        expected = {
+            m.id: words[m.id]
+            for m in valid
+            if words[m.id] is not None
+            and any(
+                other.id != m.id
+                and words[other.id] is not None
+                and words[other.id] != words[m.id]
+                and namesakes(m, other)
+                for other in valid
+            )
+        }
+        assert catalog_counts(known) == expected

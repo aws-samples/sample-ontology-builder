@@ -571,5 +571,6 @@ def test_a_question_its_spec_splits_probes_nothing_its_parts_do():
         today=date(2026, 10, 22),
         split=True,
     )
-    assert result.status == "split" and len(result.parts) == 2
+    assert result.status == "needs_clarification" and result.parts == []
+    assert [item.question for item in result.scope_selection.parts] == splits.parts
     assert probed == []

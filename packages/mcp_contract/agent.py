@@ -4,19 +4,25 @@ import asyncio
 import copy
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
 from typing import Any
 
 from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 
+from application.observing import ChangeWaiter
+from application.questions import agent_commentary
+from application.questions.agent_batch import terminal
 from application.questions.agent_choices import asked_back
 from application.questions.agent_evidence import kept_from
 from application.questions.agent_models import AgentTurn, BeginAnswerInput, ClarifyInput, ToolCall
 from application.questions.agent_service import renew_due
-from application.questions.agent_steps import narrate_plan, note_ready, split_done
+from application.questions.agent_steps import narrate_agent, narrate_plan, note_ready, split_done
 from application.questions.answer_grounding import GroundedAnswer, references, rendered, resolve
 from application.questions.outside_parts import settled
 from mcp_contract.client import McpCallError, ProjectClient
+
+QUESTION_READS = 4
 
 ALLOWED = frozenset(
     {
@@ -82,9 +88,13 @@ def clarification_schema() -> dict[str, Any]:
 def model_schema(source: dict[str, Any]) -> dict[str, Any]:
     schema = copy.deepcopy(source["inputSchema"])
     schema["properties"] = {
-        k: v for k, v in schema.get("properties", {}).items() if k not in HIDDEN
+        agent_commentary.FIELD: agent_commentary.schema(),
+        **{k: v for k, v in schema.get("properties", {}).items() if k not in HIDDEN},
     }
-    schema["required"] = [k for k in schema.get("required", []) if k not in HIDDEN]
+    schema["required"] = [
+        agent_commentary.FIELD,
+        *(k for k in schema.get("required", []) if k not in HIDDEN),
+    ]
     schema["additionalProperties"] = False
     note = FIRST_SCREEN.get(source["name"], "")
     return {
@@ -151,21 +161,88 @@ class ModelTools:
             self._specs = model_schemas(await self.client.tool_schemas())
         return list(self._specs.values())
 
+    @staticmethod
+    def _commentary_error(call: ToolCall) -> dict[str, Any]:
+        # Rejected before dispatch: its preallocated ID names no data question.
+        # Do not leave a nonexistent result card beside the repaired call's result.
+        call.question_id = ""
+        return {
+            "tool_error": True,
+            "code": "agent.commentary_required",
+            "message": (
+                "Before starting research, retry with commentary: one short, single-line "
+                "sentence in the requested response language saying what you will check "
+                "for this question. Do not include results, private reasoning, tool names, "
+                "internal IDs, SQL, or formulas. Preserve the user's relative-period words; "
+                "do not add numeric dates, month names, counts, or filter interpretations. "
+                "This tool call has not been started."
+            ),
+        }
+
     async def execute(self, turn: AgentTurn, call: ToolCall) -> dict[str, Any]:
         await self.schemas()
         args = dict(call.arguments)
-        if call.name == "reply" and call.id == "user-reply" and turn.reply is not None:
+        batch_item = next(
+            (
+                item
+                for index, item in enumerate(turn.reply_batch)
+                if call.id == f"user-reply-{index}"
+            ),
+            None,
+        )
+        if call.name == "reply" and batch_item is not None:
+            args = batch_item.reply.model_dump(mode="json")
+            args["question_id"] = batch_item.question_id
+        elif (
+            call.name == "reply"
+            and call.id == "user-reply"
+            and turn.reply is not None
+            and not turn.reply_batch
+        ):
             args = turn.reply.model_dump(mode="json")
             args["question_id"] = turn.reply_to
         else:
             spec = self._specs.get(call.name)
-            if spec is None or any(
-                Draft202012Validator(spec["toolSpec"]["inputSchema"]["json"]).iter_errors(args)
+            if spec is None:
+                return {"tool_error": True, "message": "도구 이름 또는 인자가 허용되지 않습니다."}
+            schema = spec["toolSpec"]["inputSchema"]["json"]
+            private_note = agent_commentary.FIELD in schema.get("properties", {})
+            supplied = private_note and (
+                call.commentary is not None or agent_commentary.FIELD in args
+            )
+            commentary = args.pop(agent_commentary.FIELD, call.commentary) if private_note else None
+            if any(
+                Draft202012Validator(
+                    agent_commentary.execution_schema(schema) if private_note else schema
+                ).iter_errors(args)
             ):
                 return {"tool_error": True, "message": "도구 이름 또는 인자가 허용되지 않습니다."}
             if call.name == "get_question" and args.get("question_id") not in turn.question_ids:
                 return {"tool_error": True, "message": "이 턴의 데이터 질문만 조회할 수 있습니다."}
-        await self.check(turn)
+            needs_note = call.commentary_required and not agent_commentary.spoken(turn)
+            if (supplied and not agent_commentary.valid(commentary)) or (
+                needs_note and not supplied
+            ):
+                return self._commentary_error(call)
+            if needs_note:
+                if not agent_commentary.grounded(commentary, turn.question):
+                    return self._commentary_error(call)
+                # A valid tool input still needs current authority before any public words.
+                await self.check(turn)
+                if not narrate_agent(
+                    turn,
+                    [
+                        {"text": commentary},
+                        {"toolUse": {"toolUseId": call.id, "name": call.name, "input": args}},
+                    ],
+                ):
+                    return self._commentary_error(call)
+                # Durable before dispatch: reconnects reuse this one accepted sentence.
+                await self.checkpoint(turn)
+        # Data calls recheck immediately before every POST, including admission
+        # retries, below. Only local argument preparation precedes that boundary.
+        if call.name not in {"ask", "reply"}:
+            await self.check(turn)
         if call.name == "begin_answer":
             if sum("toolUse" in block for block in turn.messages[-1]["content"]) != 1:
                 return {"tool_error": True, "message": "begin_answer must be the only final call"}
@@ -232,7 +309,19 @@ class ModelTools:
             call.status, turn.status = "running", "running"
             turn.advance("query", call.id)
             await self.checkpoint(turn)
-            return await self._wait_question(turn, call)
+            try:
+                return await self._wait_question(turn, call)
+            except McpCallError as error:
+                if batch_item is None:
+                    raise
+                # Keep an accepted job's fixed ID even when a later read fails.
+                # The host batch records this item and can continue independent replies.
+                return {
+                    "tool_error": True,
+                    "status_code": error.status,
+                    "question_id": call.question_id,
+                    "message": error.detail,
+                }
         if call.name in {"list_metrics", "get_metric", "describe_knowledge", "get_source_context"}:
             args["version"] = turn.knowledge_version
         if call.name == "explore_project_knowledge":
@@ -404,6 +493,122 @@ class ModelTools:
         except McpCallError as error:
             return {"tool_error": True, "status_code": error.status, "message": error.detail}
 
+    def watch_replies(self) -> AbstractAsyncContextManager[ChangeWaiter]:
+        return self.client.watch("question", "", self.poll_seconds)
+
+    async def start_reply(self, turn: AgentTurn, call: ToolCall) -> dict[str, Any]:
+        """One private batch POST; no wait or retry may hold up other accepted jobs."""
+        item = next(
+            (
+                item
+                for index, item in enumerate(turn.reply_batch)
+                if call.id == f"user-reply-{index}"
+            ),
+            None,
+        )
+        if call.name != "reply" or item is None:
+            raise ValueError("기록된 묶음 응답이 아닙니다.")
+        args = item.reply.model_dump(mode="json")
+        args.update(
+            question_id=item.question_id,
+            model_id=turn.model_id,
+            response_language=turn.response_language,
+        )
+        await self.check(turn)
+        self.bind(call)
+        try:
+            return await self.client.call("reply", **args)
+        except McpCallError as error:
+            if error.status >= 500:
+                try:
+                    return await self.client.call("get_question", question_id=call.question_id)
+                except McpCallError as recovery:
+                    if recovery.status in {401, 403}:
+                        return self._read_error(recovery, call.question_id)
+            return self._read_error(error, call.question_id)
+
+    @staticmethod
+    def _read_error(error: BaseException, question_id: str) -> dict[str, Any]:
+        if not isinstance(error, McpCallError):
+            raise error
+        return {
+            "tool_error": True,
+            "status_code": error.status,
+            "question_id": question_id,
+            "message": error.detail,
+        }
+
+    async def poll_replies(self, calls: list[ToolCall]) -> list[dict[str, Any]]:
+        """One joined fresh sweep, without binding a call or changing host state."""
+        roots = await self._read_outcomes([call.question_id for call in calls])
+        child_ids = list(
+            dict.fromkeys(
+                child
+                for root in roots
+                if isinstance(root, dict) and root.get("status") == "split"
+                for child in root.get("parts", [])
+            )
+        )
+        children = dict(zip(child_ids, await self._read_outcomes(child_ids), strict=True))
+        results = []
+        for call, root in zip(calls, roots, strict=True):
+            if isinstance(root, BaseException):
+                results.append(self._read_error(root, call.question_id))
+                continue
+            result = dict(root)
+            if root.get("status") == "split" and not root.get("withheld"):
+                parts = [children[child] for child in root.get("parts", [])]
+                # A recoverable earlier child read must not hide a later denial
+                # in this joined sweep. The host fences fatal outcomes first.
+                denied = next(
+                    (
+                        p
+                        for p in parts
+                        if (isinstance(p, McpCallError) and p.status in {401, 403})
+                        or (isinstance(p, dict) and terminal(p))
+                    ),
+                    None,
+                )
+                failure = next((p for p in parts if isinstance(p, BaseException)), None)
+                if denied is not None:
+                    result = (
+                        self._read_error(denied, call.question_id)
+                        if isinstance(denied, BaseException)
+                        else dict(denied)
+                    )
+                    result.update(question_id=call.question_id, parts=root.get("parts", []))
+                elif failure is not None:
+                    result = self._read_error(failure, call.question_id)
+                    result["parts"] = root.get("parts", [])
+                else:
+                    result["part_results"] = settled([p for p in parts if isinstance(p, dict)])
+            results.append(result)
+        return results
+
+    async def _read_outcomes(self, question_ids: list[str]) -> list[dict[str, Any] | BaseException]:
+        unique = list(dict.fromkeys(question_ids))
+        limit = asyncio.Semaphore(QUESTION_READS)
+
+        async def read(question_id: str) -> dict[str, Any]:
+            async with limit:
+                return await self.client.call("get_question", question_id=question_id)
+
+        values = await asyncio.gather(
+            *(read(question_id) for question_id in unique), return_exceptions=True
+        )
+        found = dict(zip(unique, values, strict=True))
+        return [found[question_id] for question_id in question_ids]
+
+    async def _read_questions(self, question_ids: list[str]) -> list[dict[str, Any]]:
+        """One fresh poll, joined before any results change the turn or its progress."""
+        results = []
+        for value in await self._read_outcomes(question_ids):
+            if isinstance(value, BaseException):
+                # Await every started read, then preserve the previous input-order error.
+                raise value
+            results.append(value)
+        return results
+
     async def _wait_question(self, turn: AgentTurn, call: ToolCall) -> dict[str, Any]:
         # Observe this user's questions, including split children whose IDs arrive later.
         # Only durable reads follow a wake-up; ask/reply is never repeated by this loop.
@@ -413,6 +618,12 @@ class ModelTools:
                 result = await self.client.call("get_question", question_id=call.question_id)
                 if result.get("withheld"):
                     return result
+                # No child result or progress is published from a partly failed poll.
+                parts = (
+                    await self._read_questions(result.get("parts", []))
+                    if result["status"] == "split"
+                    else None
+                )
                 advanced = turn.advance(
                     "review" if result.get("step") == "review" else "query",
                     call.id,
@@ -424,14 +635,11 @@ class ModelTools:
                 # Keeping a worker lease is independent of how often UI progress changes.
                 if advanced or renew_due(turn, datetime.now(UTC)):
                     await self.checkpoint(turn)
-                if result["status"] == "split":
+                if parts is not None:
+                    known_parts = len(turn.question_ids)
                     for part in result.get("parts", []):
                         if part not in turn.question_ids:
                             turn.question_ids.append(part)
-                    parts = [
-                        await self.client.call("get_question", question_id=part)
-                        for part in result.get("parts", [])
-                    ]
                     # A part settled is shown as it settles, its siblings still running.
                     counted = split_done(turn, call.id, parts)
                     planned = [narrate_plan(turn, part) for part in parts]
@@ -439,16 +647,24 @@ class ModelTools:
                         note_ready(turn, call.id, {"status": "split", "part_results": parts})
                         or counted
                         or any(planned)
+                        or len(turn.question_ids) != known_parts
                     ):
                         await self.checkpoint(turn)
+                    # A completed sibling can already settle an outside-default ask.
+                    # Otherwise the person's choice must not wait for a slow sibling.
+                    # Every child remains durable and owned by this turn; completing
+                    # orchestration on the choice does not cancel those worker jobs.
+                    result["part_results"] = settled(parts)
+                    if any(
+                        p.get("status") == "needs_clarification" and not p.get("withheld")
+                        for p in result["part_results"]
+                    ):
+                        return result
                     if any(p["status"] == "running" for p in parts):
                         await changes.wait(
                             max(0, (turn.deadline - datetime.now(UTC)).total_seconds())
                         )
                         continue
-                    # A part asking of rows outside the default that another part found
-                    # within it answers nothing instead (outside_parts).
-                    result["part_results"] = settled(parts)
                     return result
                 if result["status"] != "running":
                     return result

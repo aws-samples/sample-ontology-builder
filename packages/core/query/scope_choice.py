@@ -18,16 +18,27 @@ own value (its customer's id) asks nothing either: the person said whose rows.
 """
 
 from collections.abc import Callable
-from typing import Literal
 
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.knowledge.semantics import _norm
 from core.query.asked_words import asked as asked_sentence
-from core.query.default_filter import _kinds, own_value_said, placed_refs, with_default_filters
+from core.query.asker import asker
+from core.query.default_filter import (
+    _kinds,
+    placed_refs,
+    with_default_filters,
+)
+from core.query.default_reading import (
+    Reading,
+    acknowledge,
+    applied,
+    current_scope,
+    meanings,
+    reading,
+    word_said,
+)
 from core.query.notes import Note, note
 from core.query.spec import Clarification, Option, QuerySpec
-
-Reading = Literal["ours", "all"]
 
 
 def _said(asked_as: str, words: list[str]) -> bool:
@@ -37,14 +48,7 @@ def _said(asked_as: str, words: list[str]) -> bool:
 
 
 def _meanings(asked_as: str, term: TermKnowledge, kind: str) -> dict[Reading, str]:
-    values = ", ".join(sorted({v for r in term.refers for v in r.values}))
-    return {
-        "ours": f"'{asked_as}'은(는) 기본 필터 '{term.term}'({values}) 기준",
-        "all": (
-            f"'{asked_as}'은(는) 전체 {kind} 기준: 기본 필터 '{term.term}'만 걸지 않고 "
-            "다른 기본 조건은 그대로"
-        ),
-    }
+    return meanings(asked_as, term, kind, "criteria")
 
 
 def _defaults(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[tuple[TermKnowledge, str]]:
@@ -93,10 +97,11 @@ def picked(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Reading | None:
             continue
         if _norm(t.term) not in {_norm(asked), _norm(asked.strip("()[] "))}:
             continue
+        if not word_said(t.term, asked, asker()):
+            continue
         for term, kind in defaults:
-            for reading, meaning in _meanings(t.term, term, kind).items():
-                if t.meaning.strip() == meaning:
-                    return reading
+            if (chosen := reading(snapshot, t, term, kind, "criteria")) is not None:
+                return chosen
     return None
 
 
@@ -107,6 +112,8 @@ def scope_choice(
     words: list[str],
     rows: Callable[[QuerySpec], list[list[str | None]] | None] | None = None,
     question: str = "",
+    *,
+    remember: bool = True,
 ) -> Clarification | None:
     """The question back for a spec counted with a default filter whose question says who
     asks (`asked_as`, the person's own words: `words`): the default's reading or every
@@ -115,19 +122,43 @@ def scope_choice(
     asked = spec.asked_as.strip()
     if not asked or not spec.defaulted or not _said(asked, words):
         return None
-    if picked(snapshot, spec) is not None:
+    selected = picked(snapshot, spec)
+    if selected is not None:
+        if remember:
+            defaults = _defaults(snapshot, spec)
+            if defaults:
+                term, kind = defaults[0]
+                refs = [ref for default, ref in placed_refs(snapshot, spec) if default == term]
+                acknowledge(snapshot, term, kind, refs, selected, question)
         return None
+    # A choice may already have lifted the original first default for another path.
+    # Keep every other default, instead of treating the next one as a new first choice.
+    before = applied(snapshot)
+    if before is not None and before.lifted:
+        original = with_default_filters(before.original, spec, question)
+        prior = _defaults(before.original, original)
+        if prior and prior[0][0].term in before.lifted:
+            return None
     defaults = _defaults(snapshot, spec)
     if not defaults:
         return None
-    if any(own_value_said(defaults[0][0], w) for w in words if w):
+    if (
+        current_scope(
+            snapshot,
+            defaults[0][0],
+            question or (words[0] if words else ""),
+            original="\n".join(words[1:]) or None,
+        )
+        == "own"
+    ):
         # The question names the default's own customer: whose rows is said, not asked
         # (2026-10-28: "(관리자 계정 기준)" beside the customer's own id asked ours or all).
         return None
     figures: dict[Reading, str] = {}
     if rows is not None and not spec.dimensions and len(spec.measures) == 1:
         every = every_reading(snapshot, spec, undefaulted, question)
-        for reading, read in (("ours", spec), ("all", every)):
+        readings: tuple[tuple[Reading, QuerySpec], ...] = (("ours", spec), ("all", every))
+        for reading, read in readings:
             found = rows(read)
             if found and len(found) == 1 and found[0] and found[0][-1] is not None:
                 figures[reading] = str(found[0][-1])

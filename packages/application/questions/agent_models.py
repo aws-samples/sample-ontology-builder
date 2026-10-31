@@ -2,9 +2,9 @@
 
 import hashlib
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 from application.questions.local_time import LOCAL_ZONE
 from application.questions.question_intake import ClarificationReply, QuestionInput
@@ -16,6 +16,7 @@ from application.questions.question_store import (
     TermAnswer,
 )
 from core.query.answer import Answer
+from core.query.scope_selection import ScopeSelection
 from core.query.spec import Clarification, Option
 from core.response_language import ResponseLanguage
 
@@ -182,11 +183,44 @@ class ChoiceGround(BaseModel):
     column: str = ""
 
 
+class ClarificationBatchItem(BaseModel):
+    """One explicit choice and the exact pending question the person reviewed."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    question_id: str = Field(min_length=1, max_length=240)
+    knowledge_version: int = Field(ge=0)
+    clarification: Clarification
+    scope_selection: ScopeSelection | None = None
+    reply: ClarificationReply
+
+    @model_validator(mode="after")
+    def bounded(self) -> Self:
+        if len(self.model_dump_json().encode()) > 32_000:
+            raise ValueError("A clarification reply item is too large")
+        return self
+
+
 class TurnInput(QuestionInput):
     model_config = ConfigDict(extra="forbid")
     request_id: str = Field(min_length=16, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
     reply_to: str = Field(default="", max_length=240)
     reply: ClarificationReply | None = None
+    reply_batch: list[ClarificationBatchItem] = Field(default_factory=list, max_length=16)
+
+    @model_validator(mode="after")
+    def valid_batch(self) -> Self:
+        if not self.reply_batch:
+            return self
+        if len(self.reply_batch) < 2:
+            raise ValueError("A reply batch needs at least two pending questions")
+        if len({item.question_id for item in self.reply_batch}) != len(self.reply_batch):
+            raise ValueError("A pending question can occur only once in a reply batch")
+        first = self.reply_batch[0]
+        if self.reply_to != first.question_id or self.reply != first.reply:
+            raise ValueError("The first batch reply must match the reply anchor")
+        if sum(len(item.model_dump_json().encode()) for item in self.reply_batch) > 128_000:
+            raise ValueError("The clarification reply batch is too large")
+        return self
 
 
 class AgentLimits(BaseModel):
@@ -205,6 +239,11 @@ class ToolCall(BaseModel):
     id: str
     name: str
     arguments: dict[str, Any]
+    # Only newly admitted first research calls require the private action note.
+    # Persisted calls from an older release resume under their original contract.
+    commentary_required: bool = False
+    # Kept apart from shared MCP arguments so an older runner can resume the call.
+    commentary: str | None = Field(default=None, exclude_if=lambda value: value is None)
     status: CallStatus = "planned"
     question_id: str = ""
     started_at: datetime | None = None
@@ -314,6 +353,9 @@ class AgentTurn(BaseModel):
     prompt_version: str = PROMPT_VERSION
     reply_to: str = ""
     reply: ClarificationReply | None = None
+    reply_batch: list[ClarificationBatchItem] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     reply_applied: bool = False
     clarification: Clarification | None = None
     # What each option of `clarification` stands for, in its order (agent_choices).

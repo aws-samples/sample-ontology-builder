@@ -166,9 +166,13 @@ async function readPages<T>(path: string, compressed: boolean, signal?: AbortSig
     ) {
       throw incomplete();
     }
-    const chunk = Uint8Array.from(atob(page.chunk), (c) => c.charCodeAt(0));
+    const chunk = atob(page.chunk);
     if (filled + chunk.length > bytes.length) throw incomplete();
-    bytes.set(chunk, filled);
+    // Copy directly: a per-byte Uint8Array.from callback blocks the main thread
+    // for large knowledge pages and creates another full-size intermediate array.
+    for (let index = 0; index < chunk.length; index++) {
+      bytes[filled + index] = chunk.charCodeAt(index);
+    }
     filled += chunk.length;
     if ((page.next_offset === null) !== last || (!last && page.next_offset !== filled)) {
       throw incomplete();

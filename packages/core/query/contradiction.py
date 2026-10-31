@@ -47,9 +47,13 @@ def _equalities(condition: exp.Expression | None) -> dict[str, set[str]]:
     """column (as qualified) -> the literals the condition requires it to equal."""
     found: dict[str, set[str]] = {}
     for c in _conjuncts(condition):
-        if not isinstance(c, exp.EQ):
+        if isinstance(c, exp.EQ):
+            pairs = ((c.this, c.expression), (c.expression, c.this))
+        elif isinstance(c, exp.In) and len(c.expressions) == 1:
+            pairs = ((c.this, c.expressions[0]),)
+        else:
             continue
-        for column, value in ((c.this, c.expression), (c.expression, c.this)):
+        for column, value in pairs:
             if isinstance(column, exp.Column) and (literal := _literal(value)) is not None:
                 found.setdefault(column.sql(dialect=DIALECT).lower(), set()).add(literal)
     return found
@@ -59,7 +63,11 @@ def _cases(select: exp.Select) -> Iterator[exp.Expression]:
     """Each figure's own condition: a CASE WHEN inside an aggregate of the select."""
     for item in select.expressions:
         for agg in item.find_all(exp.AggFunc):
+            if agg.find_ancestor(exp.Select) is not select:
+                continue
             for case in agg.find_all(exp.Case):
+                if case.find_ancestor(exp.Select) is not select:
+                    continue
                 for when in case.args.get("ifs") or []:
                     yield when.this
 
@@ -122,4 +130,7 @@ def in_spec(snapshot, spec) -> str | None:
         for key, values in _asked_equal(own).items():
             if len(values) > 1 or (key in asked and not values <= asked[key]):
                 return f"{key[0]}.{key[1]}"
-    return None
+    # Inner rows obey their own conditions before the outer query counts them.
+    # Check that scope independently; equal column names at different levels do not mix.
+    inner = getattr(spec, "over", None)
+    return in_spec(snapshot, inner) if inner is not None else None

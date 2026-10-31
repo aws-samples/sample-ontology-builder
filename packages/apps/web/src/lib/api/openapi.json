@@ -4398,6 +4398,48 @@
     }
    }
   },
+  "/projects/{project_id}/chat/availability": {
+   "get": {
+    "tags": [
+     "agent-turns"
+    ],
+    "summary": "Availability",
+    "operationId": "availability_projects__project_id__chat_availability_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TurnAvailability"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/chat/turns/{turn_id}": {
    "get": {
     "tags": [
@@ -14965,6 +15007,47 @@
      "question"
     ],
     "title": "Clarification"
+   },
+   "ClarificationBatchItem": {
+    "properties": {
+     "question_id": {
+      "type": "string",
+      "maxLength": 240,
+      "minLength": 1,
+      "title": "Question Id"
+     },
+     "knowledge_version": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Knowledge Version"
+     },
+     "clarification": {
+      "$ref": "#/components/schemas/Clarification"
+     },
+     "scope_selection": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ScopeSelection"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "reply": {
+      "$ref": "#/components/schemas/ClarificationReply"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "question_id",
+     "knowledge_version",
+     "clarification",
+     "reply"
+    ],
+    "title": "ClarificationBatchItem",
+    "description": "One explicit choice and the exact pending question the person reviewed."
    },
    "ClarificationReply": {
     "properties": {
@@ -32035,6 +32118,19 @@
     ],
     "title": "Trust"
    },
+   "TurnAvailability": {
+    "properties": {
+     "busy": {
+      "type": "boolean",
+      "title": "Busy"
+     }
+    },
+    "type": "object",
+    "required": [
+     "busy"
+    ],
+    "title": "TurnAvailability"
+   },
    "TurnInput": {
     "properties": {
      "response_language": {
@@ -32098,6 +32194,14 @@
         "type": "null"
        }
       ]
+     },
+     "reply_batch": {
+      "items": {
+       "$ref": "#/components/schemas/ClarificationBatchItem"
+      },
+      "type": "array",
+      "maxItems": 16,
+      "title": "Reply Batch"
      }
     },
     "additionalProperties": false,

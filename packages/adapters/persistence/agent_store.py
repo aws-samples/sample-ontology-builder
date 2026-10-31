@@ -8,9 +8,10 @@ from typing import Any
 import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
+from pydantic import ValidationError
 
 from application.questions.agent_models import AgentTurn
-from application.questions.agent_store import TurnChanged
+from application.questions.agent_store import TurnChanged, TurnGuard
 from application.refusals import Refused
 from core.knowledge.model import STORED
 
@@ -39,6 +40,30 @@ class DynamoTurnReader:
 
 
 class DynamoTurnRepository(DynamoTurnReader):
+    def guard(self, project_id: str, turn_id: str) -> TurnGuard | None:
+        item = self._table.get_item(
+            Key={"PK": f"PROJECT#{project_id}", "SK": f"AGENTTURN#{turn_id}"},
+            ConsistentRead=True,
+            ProjectionExpression="#guard, #revision, #user",
+            ExpressionAttributeNames={"#guard": "guard", "#revision": "revision", "#user": "user"},
+        ).get("Item")
+        if item is None:
+            return None
+        try:
+            guard = TurnGuard.model_validate(item["guard"])
+            if (
+                (guard.project_id, guard.id) == (project_id, turn_id)
+                and guard.revision == item["revision"]
+                and guard.user == item["user"]
+            ):
+                return guard
+        except KeyError, TypeError, ValueError, ValidationError:
+            pass
+        # An old writer replaces the whole item without guard metadata. A partial
+        # or mismatched guard is equally untrusted; read its authoritative JSON.
+        full = self.get(project_id, turn_id)
+        return TurnGuard.of(full) if full is not None else None
+
     def requested(self, project_id: str, user: str, request_id: str) -> AgentTurn | None:
         item = self._table.get_item(
             Key={"PK": f"PROJECT#{project_id}", "SK": request_key(user, request_id)},
@@ -54,6 +79,7 @@ class DynamoTurnRepository(DynamoTurnReader):
             "PK": f"PROJECT#{turn.project_id}",
             "SK": f"AGENTTURN#{turn.id}",
             "turn": body,
+            "guard": TurnGuard.of(turn).model_dump(mode="json"),
             "revision": turn.revision,
             "conversation_id": turn.conversation_id,
             "user": turn.user,

@@ -31,6 +31,7 @@ from core.query.evaluate import (
     same_result,
 )
 from core.query.path import Fallthrough, PathAnswer, PathRun, StatedPeriod
+from core.query.scope_selection import selected_parts
 from core.query.sparql import construct_refusal
 from core.query.spec import QuerySpec, spec_hash
 
@@ -745,8 +746,14 @@ def _case(
             "after_pick_refusal": picked.refusal,
             "after_pick_sql": picked.sql,
             "matched_alternative": which,
-            "parts_asked": answer.parts if answer.status == "split" else [],
-            "false_split": answer.status == "split",
+            "parts_asked": (
+                [part.question for part in answer.scope_selection.parts]
+                if answer.scope_selection is not None
+                else answer.parts
+                if answer.status == "split"
+                else []
+            ),
+            "false_split": answer.scope_selection is not None or answer.status == "split",
         }
     )
 
@@ -916,6 +923,21 @@ def _compound(
         answer = runner.ask(
             project_id, case.question, snapshot, pins=pins, split=runner.split_questions
         )
+        if answer.status == "needs_clarification" and answer.scope_selection is not None:
+            # This evaluation case explicitly declares its component calculations.
+            # Confirm that saved plan here; interactive requests still require the
+            # person's submitted selection and cannot use this evaluation-only path.
+            selection = answer.scope_selection
+            answer = answer.model_copy(
+                update={
+                    "status": "split",
+                    "parts": selected_parts(
+                        selection, selection.id, [part.index for part in selection.parts]
+                    ),
+                    "scope_selection": None,
+                    "clarification": None,
+                }
+            )
         if answer.status != "split":
             return result.model_copy(
                 update={

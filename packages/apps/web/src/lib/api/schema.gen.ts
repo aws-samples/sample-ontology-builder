@@ -1363,6 +1363,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/chat/availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Availability */
+        get: operations["availability_projects__project_id__chat_availability_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/chat/turns/{turn_id}": {
         parameters: {
             query?: never;
@@ -4448,6 +4465,19 @@ export interface components {
              * @default []
              */
             options: components["schemas"]["Option"][];
+        };
+        /**
+         * ClarificationBatchItem
+         * @description One explicit choice and the exact pending question the person reviewed.
+         */
+        ClarificationBatchItem: {
+            /** Question Id */
+            question_id: string;
+            /** Knowledge Version */
+            knowledge_version: number;
+            clarification: components["schemas"]["Clarification"];
+            scope_selection?: components["schemas"]["ScopeSelection"] | null;
+            reply: components["schemas"]["ClarificationReply"];
         };
         /**
          * ClarificationReply
@@ -12271,6 +12301,11 @@ export interface components {
             /** Worker Role Arn */
             worker_role_arn: string | null;
         };
+        /** TurnAvailability */
+        TurnAvailability: {
+            /** Busy */
+            busy: boolean;
+        };
         /** TurnInput */
         TurnInput: {
             response_language?: components["schemas"]["ResponseLanguage"] | null;
@@ -12288,6 +12323,8 @@ export interface components {
              */
             reply_to: string;
             reply?: components["schemas"]["ClarificationReply"] | null;
+            /** Reply Batch */
+            reply_batch?: components["schemas"]["ClarificationBatchItem"][];
         };
         /**
          * TurnProgress
@@ -15867,6 +15904,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnswerWording"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    availability_projects__project_id__chat_availability_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TurnAvailability"];
                 };
             };
             /** @description Validation Error */

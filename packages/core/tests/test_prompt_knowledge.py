@@ -112,3 +112,104 @@ def test_a_default_filter_on_a_shown_table_stays_visible_unnamed():
     assert [t.term for t in shown.terms] == ["ours"]
     compact = detail(known, [orders.id], "how many orders last week", compact=True)
     assert "customer" in {c.name for c in compact.tables[0].columns}
+
+
+def _denominator_dependencies():
+    numerator = table("d.numerator", [column("amount", "double", "measure")])
+    denominator = table(
+        "d.denominator",
+        [
+            column("id", "string", "identifier"),
+            column("policy_id", "string", "identifier"),
+            column("tenant", "string", "attribute", values=["tenant-a", "tenant-b"]),
+        ],
+        key_columns=["id"],
+        key_verified=True,
+    )
+    policy = table(
+        "d.policy",
+        [
+            column("id", "string", "identifier"),
+            column("team", "string", "attribute", values=["team-a", "team-b"]),
+            column("test_yn", "string", "code", excludes_rows_when="Y"),
+        ],
+        role="dimension",
+        key_columns=["id"],
+        key_verified=True,
+    )
+    unrelated = table("d.unrelated", [column("id", "string", "identifier")])
+    known = snapshot(
+        [numerator, denominator, policy, unrelated],
+        [join(denominator.id, policy.id, ("policy_id", "id"))],
+    )
+    known.metrics = [
+        MetricKnowledge(
+            id="ratio",
+            name="ratio",
+            label="Ratio",
+            table=numerator.id,
+            aggregation="sum",
+            target_column="amount",
+            time_column=None,
+            divide_by="denominator",
+        ),
+        MetricKnowledge(
+            id="denominator",
+            name="denominator",
+            label="Denominator",
+            table=denominator.id,
+            aggregation="count",
+            target_column=None,
+            time_column=None,
+        ),
+    ]
+    for name, target, field, value in [
+        ("denominator tenant", denominator.id, "tenant", "tenant-a"),
+        ("policy team", policy.id, "team", "team-a"),
+        ("unrelated default", unrelated.id, "id", "unrelated-a"),
+    ]:
+        known.terms.append(
+            TermKnowledge(
+                term=name,
+                meaning="Required default",
+                refers=[TermRef(table=target, column=field, values=[value])],
+                default_filter=True,
+                source="synthetic",
+                added_by="tester",
+                added_at=datetime.now(UTC),
+            )
+        )
+    return known
+
+
+def test_defaults_on_added_denominator_and_rule_dependencies_remain_in_compact_detail():
+    known = _denominator_dependencies()
+    before = known.model_dump_json()
+    shown = detail(known, ["d.numerator"], "conversion ratio", compact=True)
+    assert {t.id for t in shown.tables} == {"d.numerator", "d.denominator", "d.policy"}
+    assert {m.id for m in shown.metrics} == {"ratio", "denominator"}
+    assert {t.term for t in shown.terms} == {"denominator tenant", "policy team"}
+    assert all(t.default_filter for t in shown.terms)
+    denominator = {c.name: c for c in shown.table("d.denominator").columns}
+    policy = {c.name: c for c in shown.table("d.policy").columns}
+    assert denominator["tenant"].values == ["tenant-a"]
+    assert policy["team"].values == ["team-a"]
+    assert policy["test_yn"].excludes_rows_when == "Y"
+    assert shown.joins == known.joins
+    assert known.model_dump_json() == before
+
+
+def test_default_table_scope_on_a_late_dependency_is_kept_without_unrelated_terms():
+    known = _denominator_dependencies()
+    scope = known.terms[0].model_copy(
+        update={
+            "term": "preferred denominator",
+            "default_filter": False,
+            "default_scope": True,
+            "refers": [TermRef(table="d.denominator")],
+        }
+    )
+    known.terms.append(scope)
+    shown = detail(known, ["d.numerator"], "conversion ratio")
+    assert scope in shown.terms
+    assert "unrelated default" not in {term.term for term in shown.terms}

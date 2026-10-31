@@ -25,6 +25,16 @@ class RequestedService:
     outside: frozenset[str]
 
     def mismatch(self, snapshot: KnowledgeSnapshot, spec: QuerySpec) -> str | None:
+        if not spec.answerable and spec.clarify is None:
+            missing = self._missing_parts(snapshot, spec.parts)
+            if missing:
+                return (
+                    f"The person explicitly selected service(s) {', '.join(self.names)}. "
+                    f"The proposed independent queries omit: {', '.join(missing)}. "
+                    "Read the request again and cover every expressly selected service. "
+                    "Do not invent a service or silently drop one. If a selected service "
+                    "cannot be answered, keep it in an explicit clarification."
+                )
         metrics = {m.id: m for m in snapshot.metrics}
         read: set[str] = set()
         for measure in spec.measures:
@@ -52,6 +62,27 @@ class RequestedService:
             "Do not ask the person to select an unrelated service. If its definition is "
             "ambiguous, ask only about alternatives within the requested service."
         )
+
+    def _missing_parts(self, snapshot: KnowledgeSnapshot, parts: Sequence[str]) -> list[str]:
+        """Check only an unambiguous split into named service queries.
+
+        Generic calculations and document steps need not name a service themselves;
+        their meaning remains the planner's. Never generate replacement query text.
+        """
+        if len(parts) < 2:
+            return []
+        named = [named_scopes(snapshot, part) for part in parts]
+        if any(not scopes for scopes in named):
+            return []
+        offered = {table for scopes in named for tables in scopes.values() for table in tables}
+        requested = {
+            term.term: {ref.table for ref in term.refers if ref.table}
+            for term in scope_terms(snapshot)
+            if term.term in self.names
+        }
+        return [
+            name for name in self.names if requested.get(name) and not requested[name] & offered
+        ]
 
 
 def requested_service(

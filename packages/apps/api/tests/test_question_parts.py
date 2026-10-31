@@ -58,6 +58,28 @@ def ask(client, project_id, text, who, conversation=None):
     return client.post(f"/projects/{project_id}/questions", json=body, headers=who).json()
 
 
+def submit_scopes(client, project_id, offered, who):
+    """No child exists until the person submits the saved complete list."""
+    assert offered["status"] == "needs_clarification"
+    assert offered["parts"] == []
+    selection = offered["answer"]["scope_selection"]
+    before = client.get(
+        f"/projects/{project_id}/conversations/{offered['conversation_id']}/questions",
+        headers=who,
+    ).json()["questions"]
+    assert not any(question["parent_id"] == offered["id"] for question in before)
+    submitted = client.post(
+        f"/projects/{project_id}/questions/{offered['id']}/reply",
+        headers=who,
+        json={
+            "scope_selection_id": selection["id"],
+            "selected_parts": [part["index"] for part in selection["parts"]],
+        },
+    )
+    assert submitted.status_code == 202, submitted.text
+    return submitted.json()
+
+
 def test_a_compound_question_is_split_and_each_part_answered_in_its_conversation(
     app, client, as_user, scoped
 ):
@@ -66,6 +88,7 @@ def test_a_compound_question_is_split_and_each_part_answered_in_its_conversation
     project_id = project(client, as_user, scoped)
     alice = as_user("alice")
     parent = ask(client, project_id, COMPOUND, alice)
+    parent = submit_scopes(client, project_id, parent, alice)
     got = client.get(f"/projects/{project_id}/questions/{parent['id']}", headers=alice).json()
     assert got["status"] == "split" and len(got["parts"]) == 2
     listed = client.get(
@@ -92,6 +115,7 @@ def test_each_part_is_read_within_the_askers_scope_as_if_asked_alone(app, client
     )
     assert put.status_code == 200, put.text
     parent = ask(client, project_id, COMPOUND, vera)
+    parent = submit_scopes(client, project_id, parent, vera)
     listed = client.get(
         f"/projects/{project_id}/conversations/{parent['conversation_id']}/questions",
         headers=vera,
@@ -160,9 +184,14 @@ def test_a_question_split_whose_gold_is_one_question_is_wrong_and_counted_a_fals
     case = EvalCase(id="one", question=COMPOUND, gold_sql="SELECT count(*) FROM game_dw.sales_txn")
     report = evaluate(app.state.question_starter._runner, project_id, [case], workers=1)
     [got] = report.cases
-    assert (got.status, got.match, got.match_v2, got.false_split) == ("split", False, False, True)
+    assert (got.status, got.match, got.match_v2, got.false_split) == (
+        "needs_clarification",
+        False,
+        False,
+        True,
+    )
     assert got.parts_asked == ["결제 건수", "유저 수"]
-    assert report.false_splits == 1 and report.split == 1 and report.scored == 1
+    assert report.false_splits == 1 and report.split == 0 and report.scored == 1
 
 
 def test_a_part_that_names_nothing_the_knowledge_decides_is_asked_back_on_its_own(
@@ -193,6 +222,7 @@ def test_a_part_that_names_nothing_the_knowledge_decides_is_asked_back_on_its_ow
     project_id = project(client, as_user, scoped)
     alice = as_user("alice")
     parent = ask(client, project_id, COMPOUND, alice)
+    parent = submit_scopes(client, project_id, parent, alice)
     listed = client.get(
         f"/projects/{project_id}/conversations/{parent['conversation_id']}/questions",
         headers=alice,
@@ -253,6 +283,7 @@ def test_a_split_question_starts_two_parts_and_each_part_starts_the_one_two_afte
     runner.start_part = start
     project_id = project(client, as_user, scoped)
     parent = ask(client, project_id, three, as_user("alice"))
+    parent = submit_scopes(client, project_id, parent, as_user("alice"))
     assert PARTS_AT_ONCE == 2
     assert started == [("결제 건수", ""), ("환불 건수", "결제 건수"), ("유저 수", "")]
     got = client.get(f"/projects/{project_id}/questions/{parent['id']}", headers=as_user("alice"))
@@ -290,6 +321,7 @@ def test_a_waiting_part_is_started_once_however_often_it_is_handed_on(app, clien
     runner = _split_runner(app, lambda part: started.append(part.question))
     project_id = project(client, as_user, scoped)
     parent = ask(client, project_id, THREE, as_user("alice"))
+    parent = submit_scopes(client, project_id, parent, as_user("alice"))
     first, _, third = parent["parts"]
     assert started == ["결제 건수", "유저 수"]
     part = runner.questions.get(project_id, first)
@@ -311,6 +343,7 @@ def test_a_part_that_cannot_be_started_fails_and_the_line_goes_on(app, client, a
     runner = _split_runner(app, start)
     project_id = project(client, as_user, scoped)
     parent = ask(client, project_id, THREE, as_user("alice"))
+    parent = submit_scopes(client, project_id, parent, as_user("alice"))
     first = runner.questions.get(project_id, parent["parts"][0])
     assert (first.status, first.error) == ("failed", "job.start_failed")
     assert started == ["환불 건수", "유저 수"]  # the part after the one that failed, then its own
@@ -331,6 +364,7 @@ def test_a_split_that_cannot_be_kept_fails_its_parts_and_starts_none(
     monkeypatch.setattr(runner, "_finish", full)
     project_id = project(client, as_user, scoped)
     parent = ask(client, project_id, THREE, as_user("alice"))
+    parent = submit_scopes(client, project_id, parent, as_user("alice"))
     assert parent["status"] == "failed" and started == []
     parts = [q for q in runner.questions.list(project_id, 50) if q.parent_id == parent["id"]]
     assert len(parts) == 3
@@ -369,7 +403,7 @@ def test_an_operator_s_evaluation_splits_compound_questions_for_its_run_alone(
     assert kept["split_questions"] is False and kept["cases"][0]["status"] != "split"
 
 
-def test_a_part_that_splits_again_is_said_so_and_a_question_splitting_is_off_for_is_not(
+def test_a_part_that_splits_again_offers_selected_subqueries_while_splitting_off_does_not(
     app, client, as_user, scoped
 ):
     class Splits(Routed):
@@ -388,10 +422,30 @@ def test_a_part_that_splits_again_is_said_so_and_a_question_splitting_is_off_for
     assert off["answer"]["message"].startswith("이 질문은 여러 계산으로 나뉩니다:")
     runner.split_questions = True
     parent = ask(client, project_id, COMPOUND, as_user("alice"))
+    parent = submit_scopes(client, project_id, parent, as_user("alice"))
     part = client.get(
         f"/projects/{project_id}/questions/{parent['parts'][0]}", headers=as_user("alice")
     ).json()
-    assert part["answer"]["message"].startswith("이 질문은 다시 여러 계산으로 나뉩니다:")
+    assert part["status"] == "needs_clarification"
+    selection = part["answer"]["scope_selection"]
+    assert [item["question"] for item in selection["parts"]] == ["가 계산", "나 계산"]
+    assert part["parts"] == []
+    # Choosing the saved subqueries begins one bounded new split, without re-reading
+    # the original broad question or recursively expanding anything before selection.
+    runner.model_client = Routed
+    response = client.post(
+        f"/projects/{project_id}/questions/{part['id']}/reply",
+        headers=as_user("alice"),
+        json={"scope_selection_id": selection["id"], "selected_parts": [0, 1]},
+    )
+    assert response.status_code == 202, response.text
+    continued = response.json()
+    assert continued["status"] == "split" and len(continued["parts"]) == 2
+    children = [app.state.questions.get(project_id, id) for id in continued["parts"]]
+    assert [child.question for child in children] == ["가 계산", "나 계산"]
+    assert all(child.status == "answered" for child in children)
+    sibling = app.state.questions.get(project_id, parent["parts"][1])
+    assert sibling.status == "needs_clarification" and sibling.parts == []
 
 
 def test_parts_answered_here_together_run_two_at_a_time_as_the_worker_runs_them(
@@ -420,6 +474,7 @@ def test_parts_answered_here_together_run_two_at_a_time_as_the_worker_runs_them(
     runner.run = answering
     project_id = project(client, as_user, scoped)
     parent = ask(client, project_id, THREE, as_user("alice"))
+    parent = submit_scopes(client, project_id, parent, as_user("alice"))
     assert sorted(answered) == ["결제 건수", "유저 수", "환불 건수"]
     for part_id in parent["parts"]:
         assert runner.questions.get(project_id, part_id).status == "answered"

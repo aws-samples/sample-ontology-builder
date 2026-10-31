@@ -4,6 +4,7 @@ the repositories of application.questions.question_store."""
 import builtins
 import hashlib
 import json
+import random
 import time
 from typing import Any
 
@@ -33,6 +34,63 @@ RUNS_AS = {
     "DynamoQuestionRepository": ("answerer", "api", "steward", "worker", "mcp"),
     "hold_in_conversations": ("operator",),
 }
+
+
+# A short conflict on the shared conversation record must not abandon a claim.
+TRANSACTION_TRIES = 6
+
+
+def _transaction_conflict(error: ClientError) -> bool:
+    code = error.response.get("Error", {}).get("Code")
+    if code == "TransactionConflictException":
+        return True
+    details = error.response.get("CancellationReasons") or []
+    if not isinstance(details, list) or any(not isinstance(reason, dict) for reason in details):
+        return False
+    reasons = [reason.get("Code") for reason in details]
+    return (
+        code == "TransactionCanceledException"
+        and "TransactionConflict" in reasons
+        and all(reason in {"None", "TransactionConflict"} for reason in reasons)
+    )
+
+
+def _log_transaction_failure(error: ClientError, attempts: int) -> None:
+    """Only bounded symbolic codes; provider messages can contain customer values."""
+
+    def code(value: Any) -> str:
+        return (
+            value
+            if isinstance(value, str)
+            and 0 < len(value) <= 80
+            and value.isascii()
+            and value.replace("_", "").isalnum()
+            else "Unknown"
+        )
+
+    kind = code(error.response.get("Error", {}).get("Code"))
+    details = error.response.get("CancellationReasons") or []
+    reasons = (
+        [code(part.get("Code")) if isinstance(part, dict) else "Unknown" for part in details[:8]]
+        if isinstance(details, list)
+        else ["Unknown"]
+    )
+    # Routine revision races are handled by the existing reread-and-update loop.
+    if (
+        kind == "TransactionCanceledException"
+        and "ConditionalCheckFailed" in reasons
+        and all(
+            reason in {"None", "ConditionalCheckFailed", "TransactionConflict"}
+            for reason in reasons
+        )
+    ):
+        return
+    log.warning(
+        "question.transaction_failed code=%s reasons=%s attempts=%s",
+        kind,
+        ",".join(reasons) or "NotProvided",
+        attempts,
+    )
 
 
 def question_folder(project_id: str, question_id: str) -> str:
@@ -83,6 +141,19 @@ class DynamoQuestionRepository:
     def reserve(self, question: Question) -> None:
         self._admission.reserve(question)
 
+    def _transaction(self, writes: builtins.list[dict[str, Any]]) -> None:
+        # A canceled transaction wrote nothing. Retry only a positively identified
+        # transient conflict; every condition and its original error mapping remain.
+        for attempt in range(TRANSACTION_TRIES):
+            try:
+                self._dynamo.meta.client.transact_write_items(TransactItems=writes)
+                return
+            except ClientError as error:
+                if not _transaction_conflict(error) or attempt + 1 == TRANSACTION_TRIES:
+                    _log_transaction_failure(error, attempt + 1)
+                    raise
+                time.sleep(random.uniform(0.05, 0.2) * (attempt + 1))
+
     def put(self, question: Question) -> None:
         body = stored_json(question)
         item: dict[str, Any] = {
@@ -126,8 +197,8 @@ class DynamoQuestionRepository:
     def _put_alone(self, question: Question, item: dict[str, Any]) -> dict[str, Any]:
         if question._admitted and question.rev == 0:
             try:
-                self._dynamo.meta.client.transact_write_items(
-                    TransactItems=[
+                self._transaction(
+                    [
                         self._admission_books.confirm(question),
                         {
                             "Put": {
@@ -260,7 +331,7 @@ class DynamoQuestionRepository:
         if admitted:
             writes.append(self._admission_books.confirm(question))
         try:
-            self._dynamo.meta.client.transact_write_items(TransactItems=writes)
+            self._transaction(writes)
         except ClientError as error:
             reasons = error.response.get("CancellationReasons") or []
             if admitted and reasons and reasons[-1].get("Code") == "ConditionalCheckFailed":

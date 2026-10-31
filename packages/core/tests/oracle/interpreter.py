@@ -3673,17 +3673,57 @@ def _derived_value(d, values, key, required, t_i, grain, series, covers, ctx, ze
         parts = [x for x in (num(r) for r in raw) if x is not None]
         return _loosened(sum(parts) if parts else None, raw)
     figure = d.figure_of
+
+    def row_buckets(n):
+        # The public QuerySpec defines previous as the previous time-ordered row,
+        # and periods as a row count. D9 removes excluded dates from that calendar;
+        # do not reintroduce them as zero-valued rows in a window.
+        raw = [shift(b, grain, -i) for i in range(n)]
+        dim = ctx.spec.dimensions[t_i]
+        if all(_bucket_kept(ctx.data, ctx.spec, dim, day, grain) for day in raw):
+            return raw
+        rest = key[:t_i] + key[t_i + 1 :]
+        shown = {k[t_i] for k in values if k[t_i] is not None and k[:t_i] + k[t_i + 1 :] == rest}
+        first = bucket(ctx.period.start, grain) if ctx.period else min(shown, default=b)
+        back = max(
+            (
+                (m.derive.periods or 1) - 1 if m.derive.op == "moving_average" else 1
+                for m in ctx.spec.measures
+                if m.derive
+                and (
+                    m.derive.op in READ_BACK_OPS
+                    or (m.derive.op == "change_rate" and m.derive.other is None)
+                )
+            ),
+            default=0,
+        )
+        candidates = shown | {shift(first, grain, -i) for i in range(1, back + 1)}
+        return sorted(
+            (
+                day
+                for day in candidates
+                if day <= b and _bucket_kept(ctx.data, ctx.spec, dim, day, grain)
+            ),
+            reverse=True,
+        )[:n]
+
+    def previous():
+        rows = row_buckets(2)
+        return series(figure, key, rows[1]) if len(rows) == 2 else None
+
     if op == "previous":
-        before = series(figure, key, shift(b, grain, -1))
+        before = previous()
         return before if isinstance(before, Loose) else num(before)
     if op == "change_rate":
-        raw = [v, series(figure, key, shift(b, grain, -1))]
+        raw = [v, previous()]
         now, before = num(raw[0]), num(raw[1])
         return _loosened(None if now is None or not before else (now - before) / before, raw)
     if op == "moving_average":
         # D10: a value only when all n buckets are covered (BEFORE: covered in the reading
         # of 0, not in the reading of NULL).
-        window_buckets = [shift(b, grain, -n) for n in range(d.derive.periods)]
+        window_buckets = row_buckets(d.derive.periods)
+        if len(window_buckets) != d.derive.periods:
+            return None
         cover = [covers(figure, key, x) for x in window_buckets]
         if "ma_counts_calendar" in ctx.data.readings:
             if any(c is None for c in cover):  # the compiler's: n buckets of its calendar

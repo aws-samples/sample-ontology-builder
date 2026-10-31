@@ -104,6 +104,16 @@ def check(
     tables: set[str] | None = None,
     used: tuple[str, ...] = (),
 ) -> MissingEvidence | None:
+    # An approved dataset's flattened array is its own source data too. This
+    # lineage never substitutes for the actual tables holding lifetime proof.
+    source_tables = set(tables or ())
+    if tables is not None:
+        identities = context(snapshot).get("tables", {})
+        source_tables.update(
+            root
+            for table in tables
+            if isinstance(root := identities.get(table, {}).get("root_table"), str)
+        )
     for term in requirements(snapshot, question, used):
         name = term["term"]
         if not term["available"]:
@@ -131,7 +141,7 @@ def check(
                 "현재 상태나 보존 기간 내에 이벤트가 없다는 사실만으로는 판단할 수 없습니다.",
             )
         expected = set(term["tables"])
-        if tables is not None and expected and not expected & tables:
+        if tables is not None and expected and not expected & source_tables:
             return MissingEvidence(
                 "grounding.reference_only",
                 name,
