@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from collections import OrderedDict
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass
@@ -47,6 +48,10 @@ log = logging.getLogger(__name__)
 # A private terminal save precedes its public projection. Wait briefly for that
 # write; a missing projection is a reconnectable read failure, never an empty success.
 PROJECTION_WAIT_SECONDS = 10.0
+# Ended turns (project, id, revision) whose settled Question was served as stored after
+# the wait: read again (the next frame of the stream, a reconnect), not waited for again.
+_SERVED_AS_STORED: OrderedDict[tuple[str, str, int], None] = OrderedDict()
+_SERVED_AS_STORED_MOST = 1024
 
 
 async def changed(turn: AgentTurn) -> None:
@@ -301,11 +306,25 @@ async def source_frame(
             frame = await read_source_frame(services, principal, project, turn_id)
         except ProjectionPending:
             frame = None
-        if frame is not None and (
-            frame.projection_ready or frame.question.withheld or not frame.readable
-        ):
-            return frame
-        if asyncio.get_running_loop().time() >= deadline:
+        late = asyncio.get_running_loop().time() >= deadline
+        if frame is not None:
+            if frame.projection_ready or frame.question.withheld or not frame.readable:
+                return frame
+            if frame.question.status != "running":
+                # A settled Question that is not this release's display() of the turn: an
+                # ended turn an older release wrote, or a Question changed since. Served as
+                # stored after the wait; a running (or missing) one never stands for a
+                # finished turn.
+                served = (project, turn_id, frame.turn.revision)
+                if served in _SERVED_AS_STORED:
+                    return frame
+                if late:
+                    log.warning("agent.projection_differs turn=%s", turn_id)
+                    _SERVED_AS_STORED[served] = None
+                    while len(_SERVED_AS_STORED) > _SERVED_AS_STORED_MOST:
+                        _SERVED_AS_STORED.popitem(last=False)
+                    return frame
+        if late:
             raise Refused(503, "답변 저장을 확인하지 못했습니다. 잠시 후 다시 연결해 주세요.")
         await asyncio.sleep(min(0.25, max(0.01, services.base.poll_seconds)))
 
