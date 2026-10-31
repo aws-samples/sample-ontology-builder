@@ -870,8 +870,8 @@ def _spec_path(
                 ), None
             failed, why = (spec, service_mismatch), "compile"
             continue
-        # A multi-query plan needs the person's selection before any data-clock
-        # reads. Its saved parts are validated below without executing a query.
+        # A multi-query plan needs the person's selection first: it never waits for the
+        # data clocks. Its saved parts are validated below without executing a query.
         if fresh is not None and not (not spec.answerable and len(spec.parts) >= 2):
             snapshot = fresh(hinted)
         if not authored.replayed and days_not_stated(question, spec):
