@@ -66,6 +66,20 @@ def attach(app: FastAPI, settings: Settings, turns: TurnRepository | None = None
 
 
 def agent_backend(settings: Settings) -> FastAPI:
+    if settings.auth_mode == "dev" and not settings.question_function_name:
+        # Run query orchestration from this checkout too. create_app already attaches
+        # the agent service and delegates only source SQL when source_function_name is set.
+        from application.questions.question_starters import BackgroundQuestionStarter
+        from knoria_api.app import create_app
+
+        app = create_app(settings=settings)
+        # MCP has a short request deadline. Intake returns immediately and its usual
+        # observer waits for these durable records while local code runs the queries.
+        starter = BackgroundQuestionStarter(app.state.question_runner)
+        app.state.question_starter = starter
+        app.state.question_runner.start_part = starter.start
+        app.router.add_event_handler("shutdown", lambda: starter.close(wait=False))
+        return app
     app = backend(settings)
     attach(app, settings)
     return app

@@ -19,6 +19,9 @@ export type PublishedAnswerSection = {
     id: string;
     kind: 'source' | 'project' | 'calculation';
     document_id?: string;
+    /** Source graph references may name more than one underlying document. */
+    documents?: string[];
+    sources?: { document_id: string }[];
   }[];
 };
 

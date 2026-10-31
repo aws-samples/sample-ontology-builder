@@ -220,14 +220,38 @@ API·answerer·MCP가 같은 사용자별 자리를 사용한다. 프로젝트�
 | `get_document_knowledge` | 문서에서 추출한 규칙·사실·개체·관계 |
 | `get_document_evidence` | 원본 페이지·시트·구간의 텍스트 |
 | `ask` | 자연어 질문 접수. `model_id`, `conversation_id` 지정 가능. 조회 비용이 생길 수 있음 |
-| `get_question` | 진행 상태, 되묻기, 분할 질문 ID, 결과·SQL·근거 읽기. 모델은 이것으로 답한다 |
-| `reply` | 되묻기에 응답. `model_id`로 모델 변경 가능. `remember=true`는 사용자 요청 시에만 |
+| `get_question` | 진행 상태, 되묻기·조회 범위 선택, 분할 질문 ID, 결과·SQL·근거 읽기. 모델은 이것으로 답한다 |
+| `reply` | 되묻기 또는 명시적으로 선택한 조회 범위에 응답. `model_id`로 모델 변경 가능. 용어 학습의 `remember=true`는 사용자 요청 시에만 |
 | `cancel_question` | 배포에서 중지가 켜져 있을 때 자신의 질문 중지 |
 
 `ask`와 `reply`의 인자는 질문 접수 모델(`QuestionInput`, `ClarificationReply`,
 `application/questions/question_intake.py`)의 필드·타입·기본값·길이 제한에서 만든다(`server.intake`).
 MCP는 전송 형식만 바꾸며, 접수 모델에 필드가 생기면 도구 인자도 같이 생긴다.
-선택지·직접 입력의 판단(둘 다 없으면 422)도 접수가 한다.
+선택지·직접 입력·조회 범위 선택의 검증도 접수가 한다.
+
+자동 분할 범위를 넘는 질문은 `status=needs_clarification`과 `scope_selection`을 반환할 수 있다.
+이 객체의 `id`는 저장된 선택안을 식별하고, `parts`는 `{index, question}` 목록이며,
+`max_selected`는 선택 가능한 최대 개수다. 문구에서 항목을 추출하거나 새로 번호를 매기지 말고
+반환된 전체 목록을 사용자에게 보여 준다. 사용자가 포함할 항목을 선택한 뒤에만 다음처럼
+`reply`한다. `selected_parts`에는 반환된 정수 인덱스를 보내며, `option`, `text`,
+`remember=true`와 함께 보낼 수 없다.
+
+```python
+await client.call_tool(
+    "reply",
+    {
+        "project_id": project_id,
+        "question_id": answer["question_id"],
+        "scope_selection_id": answer["scope_selection"]["id"],
+        "selected_parts": chosen_indices,  # 사용자가 직접 선택한 반환 인덱스
+    },
+)
+```
+
+서버는 저장된 질문을 원래 순서로 실행하며 새 용어를 학습하지 않는다. 선택안이 바뀌었거나
+현재 권한으로 답을 볼 수 없으면 기존 선택안을 재사용하지 않는다. `withheld` 응답에는
+선택 목록도 포함되지 않는다. 에이전트가 대신 선택하거나 `ask`를 다시 호출해 이 확인을
+우회해서는 안 된다.
 
 `version`이 있는 지식 도구는 버전을 지정할 수 있다. 지정하지 않으면 현재 적용 지식을
 읽는다. 명시한 버전이 후보이면 `knowledge_status=candidate`로 표시하며 운영 정의로

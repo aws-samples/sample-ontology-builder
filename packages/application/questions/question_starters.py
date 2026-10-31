@@ -2,7 +2,10 @@
 its comparison through Ontop, the graph a knowledge version is loaded into.
 """
 
-from typing import Protocol
+import logging
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextvars import copy_context
+from typing import Any, Protocol
 
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import OntopRun, Question, update
@@ -38,3 +41,29 @@ class InlineQuestionStarter:
             question.id,
             lambda q: q.model_copy(update={"ontop": none}),
         )
+
+
+class BackgroundQuestionStarter(InlineQuestionStarter):
+    """Local development: keep a slow query run outside the MCP request timeout."""
+
+    def __init__(self, runner: QuestionRunner) -> None:
+        super().__init__(runner)
+        self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="local-question")
+
+    def start(self, question: Question) -> None:
+        future = self._pool.submit(
+            copy_context().run,
+            self._runner.run,
+            {"project_id": question.project_id, "question_id": question.id},
+        )
+        future.add_done_callback(self._finished)
+
+    @staticmethod
+    def _finished(future: Future[dict[str, Any]]) -> None:
+        if not future.cancelled() and (error := future.exception()) is not None:
+            logging.getLogger(__name__).error(
+                "local.question_failed error=%s", type(error).__name__
+            )
+
+    def close(self, *, wait: bool = True) -> None:
+        self._pool.shutdown(wait=wait, cancel_futures=True)

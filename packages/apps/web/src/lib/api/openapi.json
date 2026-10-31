@@ -12820,6 +12820,16 @@
        }
       ]
      },
+     "scope_selection": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ScopeSelection"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "parts": {
       "items": {
        "type": "string"
@@ -15007,6 +15017,34 @@
        }
       ],
       "title": "Model Id"
+     },
+     "scope_selection_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scope Selection Id"
+     },
+     "selected_parts": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "integer"
+        },
+        "type": "array",
+        "maxItems": 16,
+        "minItems": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Selected Parts"
      }
     },
     "type": "object",
@@ -29169,6 +29207,29 @@
     "title": "ScopeInput",
     "description": "What of the data a member may read. `tables` None: every table; else only these."
    },
+   "ScopePart": {
+    "properties": {
+     "index": {
+      "type": "integer",
+      "exclusiveMaximum": 16.0,
+      "minimum": 0.0,
+      "title": "Index"
+     },
+     "question": {
+      "type": "string",
+      "maxLength": 1000,
+      "minLength": 1,
+      "title": "Question"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "index",
+     "question"
+    ],
+    "title": "ScopePart"
+   },
    "ScopeRead": {
     "properties": {
      "members": {
@@ -29247,6 +29308,38 @@
     ],
     "title": "ScopeRead",
     "description": "One containment query of an analysis: the family's members, the table across it,\nwhat it scanned, and how it ended (`measured`, or why the family stays unmeasured)."
+   },
+   "ScopeSelection": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "title": "Id"
+     },
+     "parts": {
+      "items": {
+       "$ref": "#/components/schemas/ScopePart"
+      },
+      "type": "array",
+      "maxItems": 16,
+      "minItems": 1,
+      "title": "Parts"
+     },
+     "max_selected": {
+      "type": "integer",
+      "maximum": 16.0,
+      "minimum": 1.0,
+      "title": "Max Selected",
+      "default": 16
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "id",
+     "parts"
+    ],
+    "title": "ScopeSelection"
    },
    "ScopeValue": {
     "properties": {
@@ -31331,6 +31424,31 @@
       "type": "boolean",
       "title": "Remember",
       "default": false
+     },
+     "scope_selection_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scope Selection Id"
+     },
+     "selected_parts": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "integer"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Selected Parts"
      }
     },
     "type": "object",
@@ -33674,6 +33792,19 @@
       "type": "string",
       "title": "Parent Id",
       "default": ""
+     },
+     "part_index": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 15.0,
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Part Index"
      },
      "agent_turn_id": {
       "type": "string",

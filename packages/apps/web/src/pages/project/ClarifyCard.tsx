@@ -3,13 +3,27 @@ import { useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import type { ClarifyReply, Question } from '../../lib/questions';
 import { RevealWords } from './RevealWords';
+import { readScopeSelection, ScopeSelectionCard } from './ScopeSelectionCard';
+
+export function ClarifyCard(props: Parameters<typeof SingleClarifyCard>[0]) {
+  const selection = readScopeSelection(props.question.answer?.scope_selection);
+  return selection ? (
+    <ScopeSelectionCard
+      key={`${props.question.id}:${selection.id}`}
+      {...props}
+      selection={selection}
+    />
+  ) : (
+    <SingleClarifyCard {...props} />
+  );
+}
 
 /**
  * The system asks back instead of refusing: the options come from the knowledge. The
  * answer serves this question; a word the knowledge did not know may also be kept as a
  * term of it, for review, when the user says so.
  */
-export function ClarifyCard({
+function SingleClarifyCard({
   question,
   canReply,
   busy,

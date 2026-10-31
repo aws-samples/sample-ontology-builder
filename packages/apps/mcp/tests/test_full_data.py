@@ -297,10 +297,25 @@ def test_ask_and_reply_take_exactly_intakes_fields_and_pass_every_one():
         question="sales", conversation_id="c", model_id="chosen-model", response_language="en"
     )
     replied = ClarificationReply(
-        option=1, text="mine", remember=True, model_id="other", response_language="ja"
+        option=1,
+        text="mine",
+        remember=True,
+        model_id="other",
+        response_language="ja",
+        scope_selection_id=None,
+        selected_parts=None,
+    )
+    scoped = ClarificationReply(
+        option=None,
+        text=None,
+        remember=False,
+        model_id=None,
+        response_language=None,
+        scope_selection_id="c" * 64,
+        selected_parts=[4, 1],
     )
     # Every field set: a field added to intake without a value here fails this test.
-    for value in (asked, replied):
+    for value in (asked, replied, scoped):
         assert value.model_fields_set == set(type(value).model_fields), type(value)
 
     async def scenario():
@@ -321,11 +336,13 @@ def test_ask_and_reply_take_exactly_intakes_fields_and_pass_every_one():
             client = ProjectClient(sdk, "p")
             await client.ask(asked)
             await client.reply("q", replied)
+            await client.reply("q", scoped)
             too_long = await sdk.call_tool("ask", {"project_id": "p", "question": "x" * 1001})
             assert too_long.is_error
         assert api.posts == [
             ("/projects/p/questions", asked.model_dump(mode="json")),
-            ("/projects/p/questions/q/reply", replied.model_dump(mode="json")),
+            ("/projects/p/questions/q/reply", replied.model_dump(mode="json", exclude_none=True)),
+            ("/projects/p/questions/q/reply", scoped.model_dump(mode="json", exclude_none=True)),
         ]
 
     asyncio.run(scenario())

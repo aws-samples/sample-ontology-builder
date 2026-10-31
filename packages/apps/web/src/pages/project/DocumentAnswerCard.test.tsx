@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -100,9 +100,11 @@ test('document references stay compact and open only the selected document excer
     within(card).getByRole('button', { name: '[2] Enrollment page 인용한 구절 보기' }),
   );
   const dialog = await screen.findByRole('dialog', { name: '인용한 구절' });
-  expect(within(dialog).getByText(/Enrollment needs an active license\./).textContent).toBe(
-    'Enrollment needs an active license. '.repeat(20),
-  );
+  expect(
+    within(dialog)
+      .getByText(/Enrollment needs an active license\./)
+      .textContent?.trimEnd(),
+  ).toBe('Enrollment needs an active license. '.repeat(20).trimEnd());
   expect(within(dialog).queryByText(passage({}).text)).not.toBeInTheDocument();
   const link = within(dialog).getByRole('link', { name: '원본 페이지 열기' });
   expect(link).toHaveAttribute('href', 'https://docs.example.com/enroll');
@@ -225,4 +227,116 @@ test('an editor may still keep the document answer as an evaluation reference', 
   const card = screen.getByRole('region', { name: '자료에서 찾은 답' });
   expect(within(card).getByRole('button', { name: '기준으로 저장' })).toBeInTheDocument();
   expect(within(card).queryByText('이 답이 맞아요 · 예시로 남기기')).not.toBeInTheDocument();
+});
+
+test('body and footer use the same document numbers and open the same selected source popup', async () => {
+  const user = userEvent.setup();
+  const published = [
+    {
+      id: 'saved-section-1',
+      index: 0,
+      text: 'This paragraph cites the second document.',
+      kinds: ['source' as const],
+      references: [{ id: 'site', kind: 'source' as const }],
+    },
+    {
+      id: 'saved-section-2',
+      index: 1,
+      text: 'This paragraph cites both documents.',
+      kinds: ['source' as const],
+      references: [
+        { id: 'graph-guide', kind: 'source' as const, document_id: 'guide' },
+        { id: 'site', kind: 'source' as const },
+      ],
+    },
+  ];
+  const { container } = render(
+    <AnswerCard question={question} agent={{ turn: turn({ published_sections: published }) }} />,
+  );
+  await waitFor(() =>
+    expect(container.querySelectorAll('[data-answer-section] p')).toHaveLength(2),
+  );
+  const firstSection = container.querySelector(
+    '[data-answer-section="saved-section-1"]',
+  ) as HTMLElement;
+  const paragraph = firstSection.querySelector('p');
+  const bodyButton = within(firstSection).getByRole('button', {
+    name: '[2] Enrollment page 인용한 구절 보기',
+  });
+  expect(within(firstSection).queryByRole('button', { name: /^\[1\]/ })).not.toBeInTheDocument();
+  const footer = screen.getByRole('region', { name: '자료에서 찾은 답' });
+  const footerButton = within(footer).getByRole('button', {
+    name: '[2] Enrollment page 인용한 구절 보기',
+  });
+  expect(bodyButton).toHaveAttribute('aria-controls', footerButton.getAttribute('aria-controls'));
+  await user.click(bodyButton);
+  const popup = screen.getByRole('dialog', { name: '인용한 구절' });
+  expect(within(popup).getByRole('heading', { name: 'Enrollment page' })).toBeInTheDocument();
+  expect(within(popup).queryByText(passage({}).text)).not.toBeInTheDocument();
+  expect(firstSection.querySelector('p')).toBe(paragraph);
+  expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  await user.click(within(popup).getByRole('button', { name: '닫기' }));
+  await user.click(
+    within(footer).getByRole('button', { name: '[1] Setup guide.pdf 인용한 구절 보기' }),
+  );
+  expect(within(screen.getByRole('dialog')).getByText(passage({}).text)).toBeInTheDocument();
+});
+
+test('legacy prose keeps footer references without guessing body citations', async () => {
+  const { container } = render(<AnswerCard question={question} agent={{ turn: turn({}) }} />);
+  expect(container.querySelectorAll('.agent-document-citation')).toHaveLength(0);
+  expect(
+    screen.getByRole('button', { name: '[1] Setup guide.pdf 인용한 구절 보기' }),
+  ).toBeInTheDocument();
+});
+
+test('body citations disappear with their readable passages and close an open popup', async () => {
+  const user = userEvent.setup();
+  const saved = {
+    id: 'saved-section',
+    index: 0,
+    text: 'This paragraph cites the document.',
+    kinds: ['source' as const],
+    references: [{ id: 'guide', kind: 'source' as const }],
+  };
+  const { container, rerender } = render(
+    <AnswerCard question={question} agent={{ turn: turn({ published_sections: [saved] }) }} />,
+  );
+  const section = container.querySelector('[data-answer-section]') as HTMLElement;
+  await user.click(
+    within(section).getByRole('button', { name: '[1] Setup guide.pdf 인용한 구절 보기' }),
+  );
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+  rerender(
+    <AnswerCard
+      question={question}
+      agent={{ turn: turn({ published_sections: [saved], document_evidence: [] }) }}
+    />,
+  );
+  expect(container.querySelector('.agent-document-citation')).toBeNull();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.queryByText(passage({}).text)).not.toBeInTheDocument();
+  rerender(
+    <AnswerCard question={question} agent={{ turn: turn({ published_sections: [saved] }) }} />,
+  );
+  expect(container.querySelector('.agent-document-citation')).not.toBeNull();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+});
+
+test('a calculation-bearing turn never gets document-only inline citations', () => {
+  const saved = {
+    id: 'saved-section',
+    index: 0,
+    text: 'The existing calculated result.',
+    kinds: ['source' as const],
+    references: [{ id: 'guide', kind: 'source' as const }],
+  };
+  const { container } = render(
+    <AnswerCard
+      question={question}
+      agent={{ turn: turn({ question_ids: ['data-question'], published_sections: [saved] }) }}
+    />,
+  );
+  expect(container.querySelector('.agent-document-citation')).toBeNull();
+  expect(screen.queryByRole('region', { name: '자료에서 찾은 답' })).not.toBeInTheDocument();
 });

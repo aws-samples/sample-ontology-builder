@@ -86,6 +86,8 @@ class TermAnswer(BaseModel):
     # Kept as a term of the knowledge (waiting for review) only when the user says so;
     # otherwise the answer serves this question alone.
     remember: bool = False
+    scope_selection_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    selected_parts: list[int] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class KnowledgeAdded(BaseModel):
@@ -270,6 +272,10 @@ class Question(BaseModel):
     # conversation, by its person: it reads that day and that history, and its scope.
     parts: list[str] = []
     parent_id: str = ""
+    # Explicitly selected long splits keep a bounded waiting budget per queue position.
+    part_index: int | None = Field(
+        default=None, ge=0, le=15, exclude_if=lambda value: value is None
+    )
     # A calculation requested inside an agent turn, not another message from its user.
     # Separate from parent_id, which belongs to the query engine's split/admission rules.
     agent_turn_id: str = ""

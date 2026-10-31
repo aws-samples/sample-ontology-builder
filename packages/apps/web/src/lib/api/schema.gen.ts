@@ -3625,6 +3625,7 @@ export interface components {
             /** Knowledge Version */
             knowledge_version: number;
             clarification?: components["schemas"]["Clarification"] | null;
+            scope_selection?: components["schemas"]["ScopeSelection"] | null;
             /**
              * Parts
              * @default []
@@ -4465,6 +4466,10 @@ export interface components {
             remember: boolean;
             /** Model Id */
             model_id?: string | null;
+            /** Scope Selection Id */
+            scope_selection_id?: string | null;
+            /** Selected Parts */
+            selected_parts?: number[] | null;
         };
         /** ClassProposal */
         ClassProposal: {
@@ -11020,6 +11025,13 @@ export interface components {
              */
             denied_columns: string[];
         };
+        /** ScopePart */
+        ScopePart: {
+            /** Index */
+            index: number;
+            /** Question */
+            question: string;
+        };
         /**
          * ScopeRead
          * @description One containment query of an analysis: the family's members, the table across it,
@@ -11054,6 +11066,18 @@ export interface components {
              * @default
              */
             reason: string;
+        };
+        /** ScopeSelection */
+        ScopeSelection: {
+            /** Id */
+            id: string;
+            /** Parts */
+            parts: components["schemas"]["ScopePart"][];
+            /**
+             * Max Selected
+             * @default 16
+             */
+            max_selected: number;
         };
         /**
          * ScopeValue
@@ -11938,6 +11962,10 @@ export interface components {
              * @default false
              */
             remember: boolean;
+            /** Scope Selection Id */
+            scope_selection_id?: string | null;
+            /** Selected Parts */
+            selected_parts?: number[] | null;
         };
         /** TermChoice */
         TermChoice: {
@@ -13057,6 +13085,8 @@ export interface components {
              * @default
              */
             parent_id: string;
+            /** Part Index */
+            part_index?: number | null;
             /**
              * Agent Turn Id
              * @default

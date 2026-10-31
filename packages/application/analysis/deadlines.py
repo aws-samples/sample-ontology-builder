@@ -96,6 +96,11 @@ def question(found: Question, now: datetime) -> Question:
     since = found.started_at or found.asked_at
     waiting = found.parent_id and found.started_at is None  # a part not yet handed on
     deadline = PART_WAITING_DEADLINE if waiting else QUESTION_DEADLINE
+    if waiting and found.part_index is not None:
+        deadline = max(
+            PART_WAITING_DEADLINE,
+            QUESTION_DEADLINE * (2 + found.part_index // PARTS_AT_ONCE),
+        )
     if found.status == "running" and _past(since, deadline, now):
         found = found.model_copy(
             update={

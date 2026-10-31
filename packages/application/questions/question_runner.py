@@ -66,6 +66,7 @@ from application.questions.verified_store import (
     VerifiedRepository,
     similar,
 )
+from application.refusals import Refused
 from core.knowledge.document_definitions import (
     DocumentDefinition,
     still_held,
@@ -77,7 +78,7 @@ from core.knowledge.sql import row_rules
 from core.knowledge.steward import Check, MeasureInput, measure
 from core.query import linking
 from core.query.alike_tables import selected_scope
-from core.query.answer import Answer, answer, early_choice, early_missing
+from core.query.answer import MOST_PARTS, Answer, answer, early_choice, early_missing
 from core.query.asker import asked_as_person
 from core.query.choices import decision_key
 from core.query.direct import answer_directly
@@ -87,6 +88,7 @@ from core.query.execution_trace import Trace, fingerprint, span, tracing
 from core.query.firewall import EVERYTHING, DataScope, visible
 from core.query.notes import Note
 from core.query.path import Fallthrough, Path, PathAnswer, PathRun, StatedPeriod
+from core.query.scope_selection import scope_selection, selected_parts
 from core.query.service_choice import asked_by_person
 from core.query.spec import QuerySpec
 from core.query.spec_running import hearing_plans, hearing_specs
@@ -413,7 +415,7 @@ class QuestionRunner(TermLearning, NewestData):
         conversation in the same write): asked at its time, in its conversation, by its
         person. Each is new: its first write names no rev (none is stored)."""
         found = []
-        for text in answer.parts:
+        for index, text in enumerate(answer.parts):
             part = Question(
                 id=new_id("question"),
                 project_id=question.project_id,
@@ -423,7 +425,16 @@ class QuestionRunner(TermLearning, NewestData):
                 asked_at=question.asked_at,
                 status="running",
                 parent_id=question.id,
+                part_index=index if len(answer.parts) > MOST_PARTS else None,
                 agent_turn_id=question.agent_turn_id,
+                # The selected saved query is now the person's explicit choice,
+                # not an agent's assumed service. Identity remains separately pinned.
+                person_words=(
+                    "\n".join([question.person_words or question.question, text])
+                    if question.term_answer and question.term_answer.selected_parts is not None
+                    else question.person_words
+                ),
+                asked_as=question.asked_as,
                 reference_day=question.reference_day,
                 response_language=question.response_language,
                 model_id=question.model_id,
@@ -594,6 +605,8 @@ class QuestionRunner(TermLearning, NewestData):
             "knowledge.prepare", scope_hash=fingerprint(AnsweredScope.of(scope).model_dump())
         ):
             snapshot = self.snapshot(question.project_id, question.asked_by, scope)
+        if question.term_answer and question.term_answer.selected_parts is not None:
+            return self._selected_scopes(question, snapshot, scope, stop)
         added = applied = None
         answered: list[TermKnowledge] = []
         if question.term_answer:
@@ -778,6 +791,74 @@ class QuestionRunner(TermLearning, NewestData):
             "knowledge_added": added,
             "applied_answer": applied,
             # What it was computed within: all it says is held to it when shown again.
+            "answered_within": AnsweredScope.of(scope),
+        }
+
+    def _selected_scopes(
+        self, question: Question, snapshot: KnowledgeSnapshot, scope: DataScope, stop: Stop
+    ) -> dict[str, Any]:
+        """Apply the person's exact saved query choices without interpreting or teaching them."""
+        reply = question.term_answer
+        assert reply is not None and reply.selected_parts is not None
+        original = self.questions.get(question.project_id, reply.question_id)
+        if (
+            original is None
+            or original.asked_by != question.asked_by
+            or original.conversation_id != question.conversation_id
+            or original.question != question.question
+        ):
+            raise Refused(404, "조회 범위를 선택한 질문을 찾을 수 없습니다.")
+        if (
+            not self.split_questions
+            or question.parent_id
+            or original.status not in {"needs_clarification", "clarified"}
+        ):
+            raise Refused(409, "이 질문의 조회 범위를 이어 실행할 수 없습니다.")
+        shown = within_scope(original, scope, self.relations(question.project_id))
+        offered = shown.answer.scope_selection if shown.answer and not shown.withheld else None
+        if offered is None or original.answer is None:
+            raise Refused(409, "현재 권한으로 선택한 조회 범위를 사용할 수 없습니다.")
+        expected = scope_selection(
+            original.question,
+            original.answer.knowledge_version,
+            [part.question for part in offered.parts],
+        )
+        if (
+            expected is None
+            or expected.id != offered.id
+            or not same_knowledge(
+                self.knowledge,
+                question.project_id,
+                original.answer.knowledge_version,
+                snapshot.version,
+            )
+        ):
+            raise Refused(409, "지식 또는 조회 범위 선택지가 바뀌었습니다. 다시 질문해 주세요.")
+        if reply.option is not None or reply.text is not None or reply.remember:
+            raise Refused(422, "조회 범위 선택은 용어 학습과 함께 처리할 수 없습니다.")
+        try:
+            parts = selected_parts(offered, reply.scope_selection_id or "", reply.selected_parts)
+        except ValueError as error:
+            raise Refused(409, "저장된 조회 범위 선택을 확인할 수 없습니다.") from error
+        check_stopped(stop.requested)
+        if self.scopes(question.project_id, question.asked_by) != scope or not same_knowledge(
+            self.knowledge, question.project_id, snapshot.version
+        ):
+            raise Refused(409, "접근 범위 또는 지식이 바뀌었습니다. 다시 질문해 주세요.")
+        result = Answer(
+            question=question.question,
+            status="split",
+            parts=parts,
+            message=f"선택한 {len(parts)}개 조회 범위를 각각 확인합니다.",
+            knowledge_version=snapshot.version,
+            model_id=self.model_id,
+        )
+        return {
+            "status": result.status,
+            "answer": result,
+            "error": result.message,
+            "knowledge_added": None,
+            "applied_answer": None,
             "answered_within": AnsweredScope.of(scope),
         }
 

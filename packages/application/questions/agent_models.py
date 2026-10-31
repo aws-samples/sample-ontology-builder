@@ -400,6 +400,8 @@ class AgentTurn(BaseModel):
                 question_id=self.reply_to,
                 option=self.reply.option,
                 text=self.reply.text,
+                scope_selection_id=self.reply.scope_selection_id,
+                selected_parts=self.reply.selected_parts,
             )
             if self.reply_to and self.reply
             else None,

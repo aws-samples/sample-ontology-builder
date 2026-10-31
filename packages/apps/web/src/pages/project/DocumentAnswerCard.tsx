@@ -3,12 +3,14 @@ import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router';
 import { Dialog } from '../../components/Dialog';
+import { ModelMarkdown } from '../../components/ModelMarkdown';
 import { locale } from '../../i18n';
 import type { DocumentPassage } from '../../lib/agentChat';
 import { documentsApi } from '../../lib/documents';
 import type { Question } from '../../lib/questions';
 import { SaveReference } from '../evaluation/SaveReference';
 import { newCheck } from '../evaluation/reference-form';
+import { documentReferences, type DocumentReferenceSelection } from './document-references';
 import './document-references.css';
 
 /** A date the document says it was last changed (or was uploaded). */
@@ -77,30 +79,25 @@ export function DocumentAnswerCard({
   passages,
   projectId: given,
   canSave = false,
+  selection,
 }: {
   question: Question;
   passages: DocumentPassage[];
   projectId?: string;
   /** An editor may keep the question and this answer as an evaluation reference. */
   canSave?: boolean;
+  selection?: DocumentReferenceSelection;
 }) {
   const { t } = useTranslation('project');
   const routed = useParams<{ projectId: string }>().projectId;
   const projectId = given ?? routed;
-  const dialogId = useId();
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const grouped = new Map<string, DocumentPassage[]>();
-  for (const passage of passages) {
-    const group = grouped.get(passage.document_id) ?? [];
-    group.push(passage);
-    grouped.set(passage.document_id, group);
-  }
-  const documents = [...grouped].map(([id, quotes], index) => ({
-    id,
-    number: index + 1,
-    name: quotes.find((quote) => quote.document_name)?.document_name || t('documentAnswer.unnamed'),
-    quotes,
-  }));
+  const localDialogId = useId();
+  const [localSelectedId, setLocalSelectedId] = useState<string | null>(null);
+  const dialogId = selection?.dialogId ?? localDialogId;
+  const selectedId = selection ? selection.selectedId : localSelectedId;
+  const selectDocument = selection?.onSelect ?? setLocalSelectedId;
+  const documents =
+    selection?.documents ?? documentReferences(passages, t('documentAnswer.unnamed'));
   const selected = documents.find((document) => document.id === selectedId);
   const original =
     selected?.quotes.find((quote) => sourceUrl(quote.source_url)) ?? selected?.quotes[0];
@@ -138,7 +135,7 @@ export function DocumentAnswerCard({
               aria-controls={dialogId}
               aria-expanded={selected?.id === document.id}
               title={document.name}
-              onClick={() => setSelectedId(document.id)}
+              onClick={() => selectDocument(document.id)}
             >
               <span className="document-reference-number">[{document.number}]</span>
               <span className="document-reference-name">{document.name}</span>
@@ -164,7 +161,7 @@ export function DocumentAnswerCard({
         id={dialogId}
         open={Boolean(selected)}
         title={t('documentAnswer.citedTitle')}
-        onClose={() => setSelectedId(null)}
+        onClose={() => selectDocument(null)}
         className="document-reference-dialog"
       >
         {selected && (
@@ -196,7 +193,9 @@ export function DocumentAnswerCard({
                         <span>{t('documentAnswer.page', { page: quote.page })}</span>
                       )}
                     </div>
-                    <blockquote>{quote.text}</blockquote>
+                    <blockquote className="document-reference-markdown">
+                      <ModelMarkdown text={quote.text} />
+                    </blockquote>
                     <p className="document-reference-provenance">
                       {[
                         quote.path,

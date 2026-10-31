@@ -59,7 +59,10 @@ ask in plain words rather than inventing SQL. A running question has an ID: use 
 never repeat ask to poll it. A split answer names part IDs; read each part.
 An intake refused with Knoria 429 has not started work: wait for current questions and their parts
 to finish instead of retrying ask in a loop.
-When it asks back, show the clarification and use reply.
+When it asks back, show the clarification and use reply. If scope_selection is present,
+show its listed query scopes and ask the person which to include. Pass its exact id and chosen
+indices to reply only after their choice; never choose for them or resubmit ask to bypass it.
+A scope selection does not learn a term: leave remember false and omit option/text.
 Only set remember when the person asks to propose learning.
 If a response is withheld, current permissions no longer allow that answer; do not use cached
 rows, SQL or evidence from an earlier read.
@@ -458,8 +461,8 @@ def build_server(api: Api, *, wait_s: float = ANSWER_WAIT_S, **options: Any) -> 
         row_offset: Offset = 0,
         row_limit: Annotated[int, Field(ge=1, le=MAX_ROWS)] = MAX_ROWS,
     ) -> dict[str, Any]:
-        """Read a question's progress, clarification, split part IDs, evidence and rows, sized
-        for a model: answer from this. This never starts the question again. next_offset pages
+        """Read progress, clarification/scope selection, split part IDs, evidence and rows,
+        sized for a model: answer from this. This never starts the question again. next_offset pages
         the stored rows; read only the pages the answer needs. Its uri is the complete data, for
         display or programs."""
         question = await api.get(project_path(project_id) + f"/questions/{segment(question_id)}")
@@ -470,7 +473,11 @@ def build_server(api: Api, *, wait_s: float = ANSWER_WAIT_S, **options: Any) -> 
     @intake(ClarificationReply)
     async def reply(project_id: Id, question_id: Id, **fields: Any) -> dict[str, Any]:
         """Answer a clarification by option number or the person's own text, then resume answering.
-        Set remember only at the person's request: the learned meaning waits for Knoria review."""
+        For scope_selection, first obtain the person's explicit choice. Pass the returned id
+        as scope_selection_id and only their chosen indices as selected_parts. Do not rewrite
+        saved questions, choose indices yourself, or combine this with option/text/remember=true.
+        For term clarification only, set remember at the person's request;
+        learning awaits review."""
         return await wait(
             project_id,
             await api.post(

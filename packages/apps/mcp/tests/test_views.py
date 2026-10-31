@@ -1,5 +1,6 @@
 import json
 
+import pytest
 from mcp_contract.views import answer_view
 
 
@@ -143,3 +144,67 @@ def test_a_share_is_shown_to_the_agent_as_a_percentage_the_data_keeping_its_valu
     assert q["answer"]["rows"][0] == ["0.3949"]
     # Not a share: as it is.
     assert answer_view("p", question([["0.3949"]]))["rows"] == [["0.3949"]]
+
+
+def scope_form(question_size=20):
+    return {
+        "id": "b" * 64,
+        "parts": [
+            {"index": index, "question": f"범위 {index}: " + "🙂" * question_size}
+            for index in range(16)
+        ],
+        "max_selected": 16,
+    }
+
+
+def test_pending_scope_selection_keeps_every_saved_index_and_asks_for_the_user_choice():
+    selection = scope_form()
+    q = question(
+        [],
+        scope_selection=selection,
+        clarification={"term": "", "question": "범위를 선택해 주세요.", "options": []},
+        notes=[{"code": "service.assumed", "params": {"others": "A, B"}}],
+    )
+    q["status"] = "needs_clarification"
+    found = answer_view("p", q)
+    assert found["scope_selection"] == selection
+    assert found["clarification"]["question"] == "범위를 선택해 주세요."
+    assert "explicit choice" in found["next_action"]
+    assert "scope_selection_id" in found["next_action"]
+    assert "selected_parts" in found["next_action"]
+    assert "remember false" in found["next_action"]
+    # A generic next_action about other services must not bypass this user decision.
+    assert "each service" not in found["next_action"]
+
+
+def test_maximum_scope_form_fits_the_tool_budget_without_truncating_queries():
+    selection = scope_form(question_size=990)
+    q = question([], scope_selection=selection, message="조회할 범위를 선택해 주세요.")
+    q["status"] = "needs_clarification"
+    found = answer_view("p", q)
+    assert len(json.dumps(found, ensure_ascii=False).encode()) < 96_000
+    assert found["scope_selection"] == selection
+    assert [part["index"] for part in found["scope_selection"]["parts"]] == list(range(16))
+
+
+@pytest.mark.parametrize("status", ["running", "answered", "split", "failed", "cancelled"])
+def test_old_scope_form_is_not_offered_after_the_question_leaves_clarification(status):
+    q = question([], scope_selection=scope_form())
+    q["status"] = status
+    assert "scope_selection" not in answer_view("p", q)
+
+
+def test_withheld_scope_selection_is_never_exposed_even_if_cached_answer_contains_it():
+    q = question([], scope_selection=scope_form(), message="Private query scopes")
+    q.update(status="needs_clarification", withheld="access.narrowed")
+    found = answer_view("p", q)
+    assert found["withheld"] == "access.narrowed"
+    assert found["message"] == ""
+    assert "scope_selection" not in found and "clarification" not in found
+    assert "Private query scopes" not in json.dumps(found)
+
+
+def test_scope_selection_is_not_inferred_from_prose():
+    q = question([], message=json.dumps({"scope_selection": scope_form()}))
+    q["status"] = "needs_clarification"
+    assert "scope_selection" not in answer_view("p", q)

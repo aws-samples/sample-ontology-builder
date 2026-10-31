@@ -155,15 +155,86 @@
   color: var(--brand);
   font-weight: 600;
 }
-.document-reference-quotes blockquote {
+.document-reference-markdown {
   margin: 14px 0;
   padding: 0 0 0 14px;
   border-left: 2px solid rgb(var(--teal-rgb) / 32%);
   color: var(--ink);
   font-size: 14px;
   line-height: 1.9;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.document-reference-markdown :is(p, ul, ol, blockquote, pre, table) {
+  margin: 12px 0;
+}
+.document-reference-markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: 18px 0 8px;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.5;
+}
+.document-reference-markdown > :first-child {
+  margin-top: 0;
+}
+.document-reference-markdown > :last-child {
+  margin-bottom: 0;
+}
+.document-reference-markdown :is(ul, ol) {
+  padding-inline-start: 22px;
+}
+.document-reference-markdown li + li {
+  margin-top: 4px;
+}
+.document-reference-markdown blockquote {
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--line);
+  color: var(--muted);
+}
+.document-reference-markdown table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--teal-rgb) / 35%) transparent;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+.document-reference-markdown :is(th, td) {
+  min-width: 100px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.document-reference-markdown th {
+  background: rgb(var(--teal-rgb) / 7%);
+  font-weight: 600;
+}
+.document-reference-markdown code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgb(var(--shine-rgb) / 8%);
+  font-size: 0.9em;
+}
+.document-reference-markdown pre {
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgb(var(--surface-rgb) / 35%);
+  white-space: pre;
+  scrollbar-width: thin;
+}
+.document-reference-markdown pre code {
+  padding: 0;
+  background: none;
+}
+.document-reference-markdown a {
+  color: var(--link);
+  text-underline-offset: 3px;
 }
 .document-reference-provenance {
   margin: 0;
@@ -238,6 +309,47 @@
     animation: none;
   }
   .document-reference-button {
+    transition: none;
+  }
+}
+
+/* The original paragraph node stays in place; its citations sit at the end of the text. */
+.agent-answer-section > p:has(+ .agent-document-citations) {
+  display: inline;
+  margin-bottom: 0;
+}
+.agent-document-citations {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  margin-inline-start: 5px;
+  vertical-align: baseline;
+}
+.agent-document-citation {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 1px 3px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--brand);
+  font: inherit;
+  font-size: 0.82em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 150ms ease;
+}
+.agent-document-citation:hover,
+.agent-document-citation[aria-expanded='true'] {
+  background: rgb(var(--teal-rgb) / 12%);
+}
+.agent-document-citation:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-document-citation {
     transition: none;
   }
 }

@@ -205,6 +205,7 @@ SAID_ANSWER = frozenset(
         "message",
         "refusal",
         "clarification",
+        "scope_selection",  # saved query scopes, readable only within the original scope
         "parts",
         "source",
         "fallthrough",
@@ -276,6 +277,7 @@ COMPUTED_QUESTION = frozenset(
         "verified_id",
         "parts",  # each part served as it is read (its own within_scope)
         "parent_id",
+        "part_index",  # scheduling position, not data or a source label
         "agent_turn_id",
         "person_words",  # the asker's own words, as `question`
         "asked_as",  # who the asker said they are, their own words, as `question`
