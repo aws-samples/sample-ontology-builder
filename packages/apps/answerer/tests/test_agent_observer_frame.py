@@ -421,6 +421,46 @@ def test_absent_terminal_projection_fails_as_read_retry_never_empty_success(monk
     assert ("project", "turn") not in agent_stream._OBSERVERS
 
 
+def test_a_settled_projection_another_release_wrote_is_served_as_stored_after_the_wait(
+    monkeypatch,
+):
+    """04ad3d533 review 2: a turn an older release ended (or a Question changed since)
+    never equals this release's display(); after the wait it is served as stored, not
+    refused 503, and read again without waiting again."""
+    from collections import OrderedDict
+
+    h = Harness(status="completed")
+    final = h.turn.display()
+    stored = final.model_copy(
+        update={
+            "answer": final.answer.model_copy(update={"message": "older release's words"}),
+            "finished_at": final.finished_at - timedelta(seconds=1),
+        }
+    )
+    assert not agent_stream.terminal_projected(h.turn, stored)
+    h.question = stored
+    h.services.base.poll_seconds = 0.01
+    h.services.base.heartbeat = 0.01
+    monkeypatch.setattr(agent_stream, "PROJECTION_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(agent_stream, "_SERVED_AS_STORED", OrderedDict())
+    monkeypatch.setattr("knoria_api.chat_capabilities.project_agent_enabled", lambda *_: True)
+
+    async def scenario():
+        return [
+            event async for event in agent_stream.stream(h.services, "reader", "project", "turn")
+        ]
+
+    events = asyncio.run(scenario())
+    assert events[-1]["type"] == "done"
+    assert events[-2]["answer"]["message"] == "older release's words"
+    assert not any(event["type"] == "error" for event in events)
+    # Reconnected: served at once, with no second wait.
+    monkeypatch.setattr(agent_stream, "PROJECTION_WAIT_SECONDS", 30.0)
+    started = datetime.now(UTC)
+    again = asyncio.run(scenario())
+    assert again[-1]["type"] == "done" and datetime.now(UTC) - started < timedelta(seconds=5)
+
+
 def test_private_source_fence_redacts_an_older_projection_without_its_guard_marker(monkeypatch):
     h = Harness(status="completed")
     h.scope = EVERYTHING
