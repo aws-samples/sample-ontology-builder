@@ -114,6 +114,11 @@ def check(
             for table in tables
             if isinstance(root := identities.get(table, {}).get("root_table"), str)
         )
+    # The tables of the columns each term is defined on (its declared fields, the columns
+    # holding it as a value), apart from the tables naming only its records.
+    defined_tables = {
+        t.term: {r.table for r in t.refers if r.table and r.column} for t in snapshot.terms
+    }
     for term in requirements(snapshot, question, used):
         name = term["term"]
         if not term["available"]:
@@ -155,5 +160,16 @@ def check(
                     "grounding.history_unverified",
                     name,
                     f"'{name}'의 최초 상태나 전체 이력을 확인하는 데이터를 함께 읽지 못했습니다.",
+                )
+        if tables is not None and expected and not expected & tables:
+            # Its records read through an owned child alone: the child is the root's data,
+            # but a condition the term is defined by on the root's own columns is not in it.
+            defined_on = defined_tables.get(name, set())
+            if defined_on and not defined_on <= tables:
+                return MissingEvidence(
+                    "grounding.definition_unread",
+                    name,
+                    f"'{name}'의 기준이 정의된 원본 테이블을 함께 읽지 않았습니다. "
+                    "하위 목록만으로는 그 기준을 확인할 수 없습니다.",
                 )
     return None
