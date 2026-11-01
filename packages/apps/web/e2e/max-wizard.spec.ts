@@ -57,7 +57,7 @@ async function install(page: Page, kind: 'scope' | 'group') {
         question: `${part.index + 1}번 서비스에서 조회할 회사와 연결 기록의 포함 범위를 선택하세요. 원장과 연결 이력을 함께 확인하는 조건이며 다른 질문의 선택을 자동으로 대신하지 않습니다.`,
         options: [
           {
-            label: `${part.index + 1}번: 우리 회사(customerId-0001)의 모든 기기 원장 항목을 포함하며 업로드 이력이 없는 기기도 유지`,
+            label: `${part.index + 1}번: 우리 회사(company-0001)의 모든 기기 원장 항목을 포함하며 업로드 이력이 없는 기기도 유지`,
             description:
               '현재 사용자의 회사에 속한 기록을 기준으로 조회합니다. 실제 승인 이력이나 서비스 등록 이력이 없는 경우에는 그 사실을 별도로 표시하고 기기 원장 자체의 기록과 혼동하지 않습니다.',
             meaning: '',

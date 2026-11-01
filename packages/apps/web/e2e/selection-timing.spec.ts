@@ -73,7 +73,7 @@ for (const order of permutations)
       column_types: ['varchar', 'varchar'],
       rows: [[text, 'FOUND']],
     });
-    const planned = ['원장 조회', 'JC 조회', 'JME 조회'];
+    const planned = ['원장 조회', 'A 서비스 조회', 'B 서비스 조회'];
     const previous = q('previous', {
       question: '이전 독립 질문',
       status: 'answered',
@@ -106,7 +106,7 @@ for (const order of permutations)
         },
         ...extra,
       });
-    const root = scope('root', '시리얼 해시의 원장과 Zeno 기록을 확인해 주세요.', planned);
+    const root = scope('root', '시리얼 해시의 원장과 서비스 기록을 확인해 주세요.', planned);
     const companies = planned.map((label, index) =>
       q(`company-${index}`, {
         question: `${label}의 회사 범위`,
@@ -122,7 +122,7 @@ for (const order of permutations)
             question: `${label}에서 조회할 회사 범위`,
             options: [
               {
-                label: '우리 회사(customerId-0001)',
+                label: '우리 회사(company-0001)',
                 description: '현재 회사의 기록',
                 meaning: '',
                 refers: [],
@@ -146,16 +146,21 @@ for (const order of permutations)
       answer: row('CURRENT-LEDGER'),
     });
     const regions = [
-      scope('region-jc', 'JC 리전 선택', ['JC EU 기록', 'JC US 기록'], {
+      scope('region-alpha', 'A 서비스 리전 선택', ['A 서비스 EU 기록', 'A 서비스 US 기록'], {
         parent_id: companies[1].id,
         agent_turn_id: 'step-2',
       }),
-      scope('region-jme', 'JME 리전 선택', ['JME EU 기록', 'JME US 기록'], {
+      scope('region-bravo', 'B 서비스 리전 선택', ['B 서비스 EU 기록', 'B 서비스 US 기록'], {
         parent_id: companies[2].id,
         agent_turn_id: 'step-2',
       }),
     ];
-    const leaves = ['JC EU 기록', 'JC US 기록', 'JME EU 기록', 'JME US 기록'].map((label, index) =>
+    const leaves = [
+      'A 서비스 EU 기록',
+      'A 서비스 US 기록',
+      'B 서비스 EU 기록',
+      'B 서비스 US 기록',
+    ].map((label, index) =>
       q(`leaf-${index}`, {
         question: label,
         parent_id: regions[index < 2 ? 0 : 1].id,
@@ -170,10 +175,10 @@ for (const order of permutations)
     );
     const expected = [
       'CURRENT-LEDGER',
-      'CURRENT-JC-EU',
-      'CURRENT-JC-US',
-      'CURRENT-JME-EU',
-      'CURRENT-JME-US',
+      'CURRENT-ALPHA-EU',
+      'CURRENT-ALPHA-US',
+      'CURRENT-BRAVO-EU',
+      'CURRENT-BRAVO-US',
     ];
     const makeTurn = (id: string, fields: Partial<AgentTurn> = {}): AgentTurn => ({
       id,

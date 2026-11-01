@@ -281,9 +281,9 @@ test('summary labels and duplicate detection use the current display language', 
 });
 
 test('a leading filtered lookup value does not replace the explicitly named record subject', () => {
-  const known = snapshot([table(east, '단말 해시 목록'), table(west, 'JME 단말(EU)')]);
+  const known = snapshot([table(east, '단말 해시 목록'), table(west, 'B 서비스 단말(EU)')]);
   const found = question('lookup-first', {
-    question: 'JME 단말(EU)의 기록과 상태는 무엇인가요? (단말 해시 목록 기준)',
+    question: 'B 서비스 단말(EU)의 기록과 상태는 무엇인가요? (단말 해시 목록 기준)',
     answer: answer({
       spec: {
         measures: [],
@@ -304,7 +304,7 @@ test('a leading filtered lookup value does not replace the explicitly named reco
       } as Answer['read'],
     }),
   });
-  expect(emptyResultItems([found], known)[0].title).toBe('JME 단말(EU)');
+  expect(emptyResultItems([found], known)[0].title).toBe('B 서비스 단말(EU)');
   // Without an explicit subject in the saved question, retain the original rule.
   expect(emptyResultItems([{ ...found, question: 'Show matching records' }], known)[0].title).toBe(
     '단말 해시 목록',

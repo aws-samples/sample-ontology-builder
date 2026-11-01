@@ -11,8 +11,8 @@ const scope: ScopeSelection = {
   max_selected: 3,
   parts: [
     { index: 2, question: '공통 기기 원장의 기록과 상태' },
-    { index: 7, question: 'JME 단말의 기록과 상태' },
-    { index: 9, question: 'JC 단말의 기록과 상태' },
+    { index: 7, question: 'B 서비스 단말의 기록과 상태' },
+    { index: 9, question: 'A 서비스 단말의 기록과 상태' },
   ],
 };
 
@@ -108,8 +108,8 @@ test('each nested selection remains visible once despite duplicate wrapper and w
     id: 'nested-scope',
     max_selected: 2,
     parts: [
-      { index: 1, question: 'JC EU 단말' },
-      { index: 4, question: 'JC US 단말' },
+      { index: 1, question: 'A 서비스 EU 단말' },
+      { index: 4, question: 'A 서비스 US 단말' },
     ],
   };
   const nested = original('nested', {
@@ -136,8 +136,8 @@ test('each nested selection remains visible once despite duplicate wrapper and w
   );
   expect(screen.getAllByRole('list')).toHaveLength(2);
   expect(screen.getAllByRole('listitem')).toHaveLength(4);
-  expect(screen.getByText('JC EU 단말')).toBeVisible();
-  expect(screen.getByText('JC US 단말')).toBeVisible();
+  expect(screen.getByText('A 서비스 EU 단말')).toBeVisible();
+  expect(screen.getByText('A 서비스 US 단말')).toBeVisible();
   expect(screen.getByText(scope.parts[0].question)).toBeVisible();
   expect(screen.getByText(scope.parts[2].question)).toBeVisible();
 });

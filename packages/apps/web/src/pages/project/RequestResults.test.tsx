@@ -69,16 +69,16 @@ function family() {
       status: 'split',
       agent_turn_id: 'selected',
       term_answer: reply('scope'),
-      parts: ['jdms', 'jc', 'jme', 'jai', 'jfm'],
+      parts: ['delta', 'alpha', 'bravo', 'charlie', 'echo'],
     }),
-    ...['jdms', 'jc', 'jme'].map((id) =>
+    ...['delta', 'alpha', 'bravo'].map((id) =>
       q(id, {
         status: 'clarified',
         parent_id: 'split',
         agent_turn_id: 'selected',
       }),
     ),
-    ...['jai', 'jfm'].map((id) =>
+    ...['charlie', 'echo'].map((id) =>
       q(id, {
         parent_id: 'split',
         agent_turn_id: 'selected',
@@ -87,15 +87,15 @@ function family() {
     ),
     q('lookup', {
       status: 'chat',
-      term_answer: reply('jdms'),
-      parts: ['jdms-result', 'jc-split', 'jme-split'],
+      term_answer: reply('delta'),
+      parts: ['delta-result', 'alpha-split', 'bravo-split'],
     }),
-    q('jdms-result', {
+    q('delta-result', {
       agent_turn_id: 'lookup',
-      term_answer: reply('jdms'),
+      term_answer: reply('delta'),
       applied_answer: applied,
     }),
-    ...['jc', 'jme'].flatMap((id) => [
+    ...['alpha', 'bravo'].flatMap((id) => [
       q(`${id}-split`, {
         status: 'split',
         agent_turn_id: 'lookup',
@@ -114,8 +114,8 @@ function family() {
   ];
   const turns = [
     t('request', ['scope'], '00'),
-    t('selected', ['split', 'jai', 'jfm'], '01'),
-    t('lookup', ['jdms-result', 'jc-split', 'jme-split'], '02'),
+    t('selected', ['split', 'charlie', 'echo'], '01'),
+    t('lookup', ['delta-result', 'alpha-split', 'bravo-split'], '02'),
   ];
   return { questions, turns };
 }
@@ -139,14 +139,22 @@ const shared = {
   snapshot: undefined,
   act: actions,
 };
-const expected = ['jdms-result', 'jc-eu', 'jc-us', 'jme-eu', 'jme-us', 'jai', 'jfm'];
+const expected = [
+  'delta-result',
+  'alpha-eu',
+  'alpha-us',
+  'bravo-eu',
+  'bravo-us',
+  'charlie',
+  'echo',
+];
 
 test('all completed turns inherit original selected branch and region order, regardless of arrival', () => {
   const { questions, turns } = family();
   const reverse = [...questions].reverse();
   const plan = requestResults(reverse, turns, conversationProgress(reverse, turns))!;
   expect(plan.questions.map((item) => item.id)).toEqual(expected);
-  expect(plan.questions[0]).toBe(questions.find((item) => item.id === 'jdms-result'));
+  expect(plan.questions[0]).toBe(questions.find((item) => item.id === 'delta-result'));
   expect(plan.conditions).toHaveLength(1);
   expect(plan.conditions[0].targets).toHaveLength(7);
   expect(questions.map((item) => item.id)).not.toEqual(reverse.map((item) => item.id));
@@ -158,11 +166,11 @@ test('nothing is extracted during selection, background work or the final public
     requestResults(questions, turns, conversationProgress(questions, turns), true),
   ).toBeUndefined();
   const running = questions.map((item) =>
-    item.id === 'jfm' ? { ...item, status: 'running' as const } : item,
+    item.id === 'echo' ? { ...item, status: 'running' as const } : item,
   );
   expect(requestResults(running, turns, conversationProgress(running, turns))).toBeUndefined();
   const pending = questions.map((item) =>
-    item.id === 'jfm' ? { ...item, status: 'needs_clarification' as const } : item,
+    item.id === 'echo' ? { ...item, status: 'needs_clarification' as const } : item,
   );
   expect(requestResults(pending, turns, conversationProgress(pending, turns))).toBeUndefined();
   const projecting = questions.map((item) =>
@@ -178,9 +186,9 @@ test('withheld lineage and failed rows are never extracted, and unrelated older 
   const protectedQuestions = [
     q('unrelated', { asked_at: '2026-10-31T00:00:00Z' }),
     ...questions.map((item) =>
-      item.id === 'jc'
+      item.id === 'alpha'
         ? { ...item, withheld: 'access.narrowed' }
-        : item.id === 'jfm'
+        : item.id === 'echo'
           ? { ...item, status: 'failed' as const, error: 'failed detail' }
           : item,
     ),
@@ -190,10 +198,15 @@ test('withheld lineage and failed rows are never extracted, and unrelated older 
     turns,
     conversationProgress(protectedQuestions, turns),
   )!;
-  expect(plan.questions.map((item) => item.id)).toEqual(['jdms-result', 'jme-eu', 'jme-us', 'jai']);
-  for (const id of ['jc-eu', 'jc-us', 'jfm', 'unrelated'])
+  expect(plan.questions.map((item) => item.id)).toEqual([
+    'delta-result',
+    'bravo-eu',
+    'bravo-us',
+    'charlie',
+  ]);
+  for (const id of ['alpha-eu', 'alpha-us', 'echo', 'unrelated'])
     expect(plan.resultIds.has(id)).toBe(false);
-  expect(plan.conditionIds.has('jc-eu')).toBe(false);
+  expect(plan.conditionIds.has('alpha-eu')).toBe(false);
   const blockedTurns = turns.map((turn) =>
     turn.id === 'lookup' ? { ...turn, withheld: 'source.access' } : turn,
   );
@@ -202,13 +215,13 @@ test('withheld lineage and failed rows are never extracted, and unrelated older 
     blockedTurns,
     conversationProgress(questions, blockedTurns),
   )!;
-  expect(blocked.questions.map((item) => item.id)).toEqual(['jai', 'jfm']);
+  expect(blocked.questions.map((item) => item.id)).toEqual(['charlie', 'echo']);
 });
 
 test('unconfirmed rows and their exact notes remain data cards; distinct conditions retain their targets', () => {
   const { questions, turns } = family();
   const changed = questions.map((item) =>
-    item.id === 'jdms-result'
+    item.id === 'delta-result'
       ? {
           ...item,
           answer: {
@@ -227,30 +240,30 @@ test('unconfirmed rows and their exact notes remain data cards; distinct conditi
       : item,
   );
   const plan = requestResults(changed, turns, conversationProgress(changed, turns))!;
-  expect(plan.questions[0]).toBe(changed.find((item) => item.id === 'jdms-result'));
+  expect(plan.questions[0]).toBe(changed.find((item) => item.id === 'delta-result'));
   expect(plan.questions[0].answer?.fallthrough?.[0].reason).toBe('Needs review');
   expect(plan.conditions).toHaveLength(2);
   expect(
     plan.conditions
       .find((condition) => condition.meaning === 'our company')
       ?.targets.map((item) => item.id),
-  ).toEqual(['jdms-result']);
+  ).toEqual(['delta-result']);
 });
 
 test('regional results inherit only their own answered branch conditions', () => {
   const { questions, turns } = family();
   const changed = questions.map((item) => {
-    if (['jc-eu', 'jc-us', 'jme-eu', 'jme-us'].includes(item.id))
+    if (['alpha-eu', 'alpha-us', 'bravo-eu', 'bravo-us'].includes(item.id))
       return { ...item, applied_answer: undefined };
-    if (item.id === 'jc-split')
+    if (item.id === 'alpha-split')
       return {
         ...item,
-        applied_answer: { term: 'company', meaning: 'JC customer scope' },
+        applied_answer: { term: 'company', meaning: 'Alpha customer scope' },
       };
-    if (item.id === 'jme-split')
+    if (item.id === 'bravo-split')
       return {
         ...item,
-        applied_answer: { term: 'company', meaning: 'JME customer scope' },
+        applied_answer: { term: 'company', meaning: 'Bravo customer scope' },
       };
     if (item.id === 'lookup')
       return {
@@ -263,14 +276,14 @@ test('regional results inherit only their own answered branch conditions', () =>
   const plan = requestResults(changed, turns, conversationProgress(changed, turns))!;
   expect(
     plan.conditions
-      .find((condition) => condition.meaning === 'JC customer scope')
+      .find((condition) => condition.meaning === 'Alpha customer scope')
       ?.targets.map((item) => item.id),
-  ).toEqual(['jc-eu', 'jc-us']);
+  ).toEqual(['alpha-eu', 'alpha-us']);
   expect(
     plan.conditions
-      .find((condition) => condition.meaning === 'JME customer scope')
+      .find((condition) => condition.meaning === 'Bravo customer scope')
       ?.targets.map((item) => item.id),
-  ).toEqual(['jme-eu', 'jme-us']);
+  ).toEqual(['bravo-eu', 'bravo-us']);
   expect(plan.conditions.some((condition) => condition.term === 'discarded')).toBe(false);
   expect(plan.conditionIds.has('lookup')).toBe(false);
 });
@@ -300,25 +313,25 @@ test('the unified view renders one four-row empty table and keeps original detai
     [...container.querySelectorAll('.empty-results-row')].map((row) =>
       row.getAttribute('data-question-id'),
     ),
-  ).toEqual(['jc-eu', 'jc-us', 'jme-eu', 'jme-us']);
+  ).toEqual(['alpha-eu', 'alpha-us', 'bravo-eu', 'bravo-us']);
   expect(
     [...container.querySelectorAll('.request-result')].map((row) =>
       row.getAttribute('data-result-id'),
     ),
-  ).toEqual(['jdms-result', 'jai', 'jfm']);
-  expect(screen.getByText('jdms-result value')).toBeVisible();
+  ).toEqual(['delta-result', 'charlie', 'echo']);
+  expect(screen.getByText('delta-result value')).toBeVisible();
   const row = container.querySelector('.empty-results-row')! as HTMLElement;
   await userEvent.click(within(row).getByRole('button'));
   expect(
-    within(screen.getByRole('region', { name: 'jc-eu' })).getByText(
+    within(screen.getByRole('region', { name: 'alpha-eu' })).getByText(
       '선택한 조회 범위에서 일치하는 기록이 없습니다.',
     ),
   ).toBeVisible();
-  const details = within(screen.getByRole('region', { name: 'jc-eu' })).getByRole('button', {
+  const details = within(screen.getByRole('region', { name: 'alpha-eu' })).getByRole('button', {
     name: '자세히 보기',
   });
   await userEvent.click(details);
-  expect(actions.openDesk).toHaveBeenLastCalledWith('jc-eu');
+  expect(actions.openDesk).toHaveBeenLastCalledWith('alpha-eu');
 });
 
 test('extracted cards and conditions disappear only from their original places; prompts and history remain', () => {
@@ -339,7 +352,7 @@ test('extracted cards and conditions disappear only from their original places; 
   );
   expect(container.querySelectorAll('.applied-conditions')).toHaveLength(0);
   expect(container.querySelectorAll('.empty-results')).toHaveLength(0);
-  expect(container.querySelector('[data-result-id="jai"]')).toBeNull();
+  expect(container.querySelector('[data-result-id="charlie"]')).toBeNull();
   expect(container.querySelectorAll('.agent-turn-history')).toHaveLength(3);
   expect(screen.getByText('request', { selector: '.qa-question' })).toBeVisible();
 });

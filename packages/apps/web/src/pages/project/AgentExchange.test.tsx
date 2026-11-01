@@ -806,16 +806,16 @@ test('current choices follow saved source branches across replies and reversed r
     id: 'original-split',
     status: 'split' as const,
     agent_turn_id: original.id,
-    parts: ['source-ledger', 'source-jc', 'source-jme'],
+    parts: ['source-ledger', 'source-alpha', 'source-bravo'],
   };
-  const sources = ['ledger', 'jc', 'jme'].map((id) => ({
+  const sources = ['ledger', 'alpha', 'bravo'].map((id) => ({
     ...result,
     id: `source-${id}`,
     parent_id: split.id,
     agent_turn_id: original.id,
     status: 'clarified' as const,
   }));
-  const choices = ['ledger', 'jc', 'jme'].map((id) => ({
+  const choices = ['ledger', 'alpha', 'bravo'].map((id) => ({
     ...result,
     id,
     question: `Choose ${id}`,
@@ -861,7 +861,7 @@ test('current choices follow saved source branches across replies and reversed r
     [...container.querySelectorAll('.clarification-group-tab-content[data-question-id]')].map(
       (tab) => tab.getAttribute('data-question-id'),
     );
-  expect(shownIds()).toEqual(['ledger', 'jc', 'jme']);
+  expect(shownIds()).toEqual(['ledger', 'alpha', 'bravo']);
   expect(screen.getByRole('tab', { name: choices[0].question })).toHaveAttribute(
     'aria-selected',
     'true',
@@ -870,7 +870,7 @@ test('current choices follow saved source branches across replies and reversed r
   await userEvent.click(screen.getByRole('radio', { name: 'Our company' }));
   // A refreshed stored list and a replayed stream retain the active tab and its local draft.
   rerender(draw(reversed, ready(...events.reverse())));
-  expect(shownIds()).toEqual(['ledger', 'jc', 'jme']);
+  expect(shownIds()).toEqual(['ledger', 'alpha', 'bravo']);
   expect(screen.getByRole('tab', { name: choices[1].question })).toHaveAttribute(
     'aria-selected',
     'true',
