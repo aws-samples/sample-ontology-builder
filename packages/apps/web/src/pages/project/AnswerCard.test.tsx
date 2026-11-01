@@ -104,6 +104,152 @@ test('an internal calculation keeps its result without pretending the person ask
   expect(container.querySelector('.answer-figure strong')).toHaveTextContent('1');
 });
 
+const unconfirmedEmpty =
+  '조회 결과를 확정하지 못했습니다. 이 결과만으로 기록이 없다고 판단할 수 없습니다.';
+const confirmedEmpty = '선택한 조회 범위에서 일치하는 기록이 없습니다.';
+
+test('an empty retained result with a current SQL doubt cannot claim no matching records', () => {
+  const held: Answer = {
+    ...answer,
+    engine: undefined,
+    sql: '  SELECT 1  ',
+    rows: [],
+    fallthrough: [
+      {
+        engine: 'queryspec',
+        kind: 'doubted',
+        sql: 'SELECT 1',
+        reason: 'A required population was not retained.',
+      },
+      { engine: 'direct', kind: 'failed', reason: 'No alternative result.' },
+    ],
+  };
+  const { container } = render(<AnswerCard question={question({ answer: held })} />);
+  expect(screen.getByText(unconfirmedEmpty)).toBeVisible();
+  expect(screen.queryByText(confirmedEmpty)).toBeNull();
+  expect(container.querySelector('.answer-empty')).toHaveAttribute('data-quality', 'unconfirmed');
+  expect(screen.getByRole('button', { name: /만들어진 과정|근거|계산/ })).toBeInTheDocument();
+  expect(held.status).toBe('answered');
+});
+
+test('an ordinary empty result names only the selected query scope', () => {
+  const { container } = render(
+    <AnswerCard question={question({ answer: { ...answer, rows: [], fallthrough: [] } })} />,
+  );
+  expect(screen.getByText(confirmedEmpty)).toBeVisible();
+  expect(screen.queryByText(unconfirmedEmpty)).toBeNull();
+  expect(container.querySelector('.answer-empty')).not.toHaveAttribute('data-quality');
+});
+
+test('a scalar zero remains a visible result instead of an empty-result message', () => {
+  const { container } = render(
+    <AnswerCard question={question({ answer: { ...answer, rows: [['0']], fallthrough: [] } })} />,
+  );
+  expect(container.querySelector('.answer-figure strong')).toHaveTextContent('0');
+  expect(screen.queryByText(confirmedEmpty)).toBeNull();
+  expect(screen.queryByText(unconfirmedEmpty)).toBeNull();
+});
+
+test.each([
+  { name: 'another engine', engine: 'direct' as const, sql: 'SELECT 1' },
+  { name: 'an earlier SQL statement', engine: 'queryspec' as const, sql: 'SELECT 2' },
+])('a doubt about $name does not mark the returned empty result unconfirmed', ({ engine, sql }) => {
+  const { container } = render(
+    <AnswerCard
+      question={question({
+        answer: {
+          ...answer,
+          engine,
+          sql,
+          rows: [],
+          fallthrough: [
+            {
+              engine: 'queryspec',
+              kind: 'doubted',
+              sql: 'SELECT 1',
+              reason: 'The earlier query differed.',
+            },
+          ],
+        },
+      })}
+    />,
+  );
+  expect(screen.getByText(confirmedEmpty)).toBeVisible();
+  expect(screen.queryByText(unconfirmedEmpty)).toBeNull();
+  expect(container.querySelector('.answer-empty')).not.toHaveAttribute('data-quality');
+});
+
+test('a successful retry note alone does not make an empty result unconfirmed', () => {
+  render(
+    <AnswerCard
+      question={question({
+        answer: {
+          ...answer,
+          rows: [],
+          fallthrough: [],
+          notes: [
+            { code: 'answer.retried_doubted', params: {}, text: 'The earlier query was retried.' },
+          ],
+        },
+      })}
+    />,
+  );
+  expect(screen.getByText(confirmedEmpty)).toBeVisible();
+  expect(screen.queryByText(unconfirmedEmpty)).toBeNull();
+});
+
+test('an unresolved-empty refusal keeps the unconfirmed explanation after status changes', () => {
+  render(
+    <AnswerCard
+      question={question({
+        status: 'not_answerable',
+        answer: {
+          ...answer,
+          status: 'not_answerable',
+          rows: [],
+          refusal: { code: 'review.unresolved_empty' },
+          fallthrough: [],
+        },
+      })}
+    />,
+  );
+  expect(screen.getByText(unconfirmedEmpty)).toBeVisible();
+  expect(screen.queryByText(confirmedEmpty)).toBeNull();
+});
+
+test('a current empty-result doubt takes priority over a no-data period note', () => {
+  const { container } = render(
+    <AnswerCard
+      question={question({
+        answer: {
+          ...answer,
+          engine: 'queryspec',
+          rows: [],
+          fallthrough: [
+            {
+              engine: 'queryspec',
+              kind: 'doubted',
+              sql: answer.sql,
+              reason: 'The query does not retain the requested population.',
+            },
+          ],
+          notes: [
+            {
+              code: 'period.no_data',
+              params: { start: '2026-10-10', end: '2026-10-10', newest: '2026-07-29' },
+              text: '요청한 날짜의 데이터가 아직 없습니다.',
+            },
+          ],
+        },
+      })}
+    />,
+  );
+  expect(screen.getByText(unconfirmedEmpty)).toBeVisible();
+  expect(screen.queryByText(confirmedEmpty)).toBeNull();
+  expect(container.querySelector('.answer-availability')).toBeNull();
+  expect(container.querySelector('.answer-figure strong')).toBeNull();
+});
+
 test('a zero over unloaded days is shown as unavailable data, with its evidence still accessible', () => {
   const { container } = render(
     <AnswerCard
@@ -999,3 +1145,56 @@ test('the process opens with readable interpretation and result while exact SQL 
     'metric_internal_long_id',
   );
 });
+
+test('a newly refused unconfirmed result keeps every technical attempt behind its details', async () => {
+  render(
+    <AnswerCard
+      question={question({
+        status: 'not_answerable',
+        answer: {
+          ...answer,
+          status: 'not_answerable',
+          engine: 'queryspec',
+          rows: [],
+          refusal: { code: 'review.unresolved_empty' },
+          fallthrough: [
+            {
+              engine: 'queryspec',
+              kind: 'doubted',
+              sql: answer.sql,
+              reason: 'Different population was read.',
+            },
+            { engine: 'direct', kind: 'empty', reason: 'No alternative rows were returned.' },
+          ],
+        },
+      })}
+    />,
+  );
+  expect(
+    screen.getByText(
+      '조회 결과를 확정하지 못했습니다. 이 결과만으로 기록이 없다고 판단할 수 없습니다.',
+    ),
+  ).toBeVisible();
+  expect(screen.getByText('No alternative rows were returned.')).not.toBeVisible();
+  await userEvent.click(screen.getByText('검토 사유와 근거 보기'));
+  expect(screen.getByText('No alternative rows were returned.')).toBeVisible();
+});
+
+test.each(['records.source_required', 'records.population_unverified'])(
+  '%s explains the unconfirmed record scope without exposing internal plan fields',
+  (code) => {
+    const q = question({
+      status: 'not_answerable',
+      error: 'Set records_from.table and use LEFT JOIN or EXISTS.',
+      answer: { ...answer, status: 'not_answerable', rows: [], refusal: { code } },
+    });
+    render(<AnswerCard question={q} />);
+    expect(
+      screen.getByText(
+        '요청한 기록 범위를 유지하는 조회를 확정하지 못했습니다. 이 결과만으로 기록 유무를 판단할 수 없습니다.',
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/records_from/)).toBeNull();
+    expect(screen.queryByText('선택한 조회 범위에서 일치하는 기록이 없습니다.')).toBeNull();
+  },
+);

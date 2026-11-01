@@ -119,6 +119,40 @@ resolve가 정하는 것과 그 규칙은 1단계에서 절차로 넣은 것을 
   아니다. 그런 조인이 하나가 아니면 지금처럼 거절한다(`rows_in.tie`).
 - 가산성: 아래 3장의 의미 모델에서 읽는다.
 
+#### 기록 목록의 기준: `records_from`
+
+측정값 없는 기록 목록은 `records_from.table`이 지정한 테이블의 기록을 읽는다. 새 작성 도구의
+`records_from` 필드는 필수이며, 기록 목록에는 카탈로그 테이블 ID를, 집계·인사·확인 질문에는
+`null`을 쓴다. 첫 출력 차원이나 표 이름으로 기준을 추측하지 않는다. 예를 들어 원장 기록과
+업로드 상태를 묻는다면 기준은 원장이고, 업로드가 없는 원장 기록도 대상이다. 업로드 이력 자체를
+묻는 별도 질문은 업로드 테이블이 기준이다.
+
+저장된 이전 spec과 `ReplayEngine`은 필드가 없으면 기존 해석을 유지한다(`None`). 새 작성의
+누락·잘못된 선언은 한 번 수정하도록 요청한 뒤 `records.source_required`로 끝내며, 선언이
+없는 직접 SQL로 넘어가지 않는다. 새 필드를 무시하는 이전 reader로 되돌리면 이 계약은
+보장되지 않으므로 writer와 reader를 함께 배포한다.
+
+`resolve_fields._counted`가 명시한 기준을 사용하고, Scan은 `records_from` 출처를 가진다.
+`compile_plan`은 재작성 전후의 실제 자체 스캔을 확인한다. 사용자가 승인한 리전 통합은
+`combined_view`의 검증된 구성원 전체가 기준이다. 이 기준은 출력에 없더라도 기본 조회 범위,
+서비스·리전 선택, 읽는 테이블과 시계 계산에 참여한다. 권한별 응답 투영에서는 아직 읽지 못한
+의도를 나타낼 수 있으므로 `answer_scope.SAID_SPEC`에 속한다.
+
+현재 컴파일러가 지원하지 않는 부모→자식 출력은 기준을 자식으로 바꾸지 않고
+`Unsupported(plan.unplanned, field=records_from)`를 반환한다. 이 경우 불필요한 재작성을
+건너뛰고 기존 Direct 경로에 요청·프로젝트별 기준을 전달한다. 계약을 전달하지 못하는 Ontop
+경로는 쓰지 않는다. `query/record_source.py`가 SQL 실행 전과 fallback 채택 전에 실제 기준을
+검증하며, 확인할 수 없는 모양은 `records.population_unverified`로 끝낸다.
+
+Direct가 검증하는 모양은 기준 테이블의 직접 SELECT, 선택적인 LEFT JOIN, 기준 테이블의
+바깥 WHERE와 관련 기록 조건의 EXISTS다. 통합 리전은 각 구성원을 정확히 한 번씩 읽는
+UNION ALL이어야 한다. CTE·원본 서브쿼리·샘플링·SEMI/ANTI 조인·바깥 집계 등은 확인하지
+못한 것으로 처리한다. 숨은 행 정책이 만드는 원본 서브쿼리도 현재는 보수적으로 거절한다.
+이 검사는 **선언한 기준과 지원하는 SQL 구조**를 보장한다. 선언 자체가 질문에 맞는지,
+필터가 올바른지, DISTINCT/GROUP BY가 식별자를 합치지 않는지, 행 상한 밖까지 전부 조회했는지는
+별도 검토 대상이다. `test_record_source_contract.py`와 `test_record_source_dependencies.py`는
+무자식 부모 보존, 이력 조회, 범위 유지, 리전 누락과 fallback 우회를 검증한다.
+
 #### 기간: 상대 표현은 코드가 달력으로 푼다
 
 QuerySpec의 기간은 두 가지 중 하나다.

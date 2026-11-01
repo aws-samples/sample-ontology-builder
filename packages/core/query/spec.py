@@ -6,10 +6,11 @@ The model writes only this; the compiler decides tables, joins and SQL.
 import hashlib
 import json
 from datetime import date
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, ValidationInfo, model_validator
 from pydantic.json_schema import SkipJsonSchema
+from pydantic_core import PydanticCustomError
 
 from core.analysis.interpret import Aggregation, FilterOp
 from core.knowledge.identifiers import TABLE_ID, column_parts
@@ -535,6 +536,12 @@ class Top(BaseModel):
     lowest: bool = Field(default=False, description="true: 가장 낮은 n개 (하위 n)")
 
 
+class RecordSource(BaseModel):
+    """The table whose records a plain list is about, explicitly selected by its author."""
+
+    table: str = Field(min_length=1, description="기록 목록의 기준 테이블: 카탈로그의 table id")
+
+
 class QuerySpec(BaseModel):
     answerable: bool = Field(description="지식으로 답할 수 있으면 true")
     reason: str = Field(default="", description="답할 수 없거나 가정한 것이 있으면 한국어로")
@@ -557,6 +564,12 @@ class QuerySpec(BaseModel):
     )
     measures: list[Measure] = []
     dimensions: list[Dimension] = []
+    records_from: RecordSource | None = Field(
+        default=None,
+        description="측정값 없는 기록 목록의 기준 테이블. 관련 테이블의 기록이 없어도 이 "
+        "테이블의 해당 기록을 목록에 남깁니다. 집계·인사·확인 질문에는 null. 출력 컬럼 순서로 "
+        "정하지 말고 질문이 어떤 기록을 묻는지로 정합니다.",
+    )
     filters: list[Condition] = []
     # Which figure in time the question asks for, in its own words: a count over the
     # period ("7월 활성 유저 수"), the state of each day ("그날 기준", "보유"), a total
@@ -659,6 +672,37 @@ class QuerySpec(BaseModel):
     # (정의 표 scope.default_filter, query/default_filter.py); said by a note. Never the
     # model's: its schema leaves it out. The conditions themselves are in the spec's own.
     defaulted: SkipJsonSchema[list[str]] = []
+
+    @model_validator(mode="after")
+    def _record_source_authored(self, info: ValidationInfo) -> Self:
+        if (
+            (info.context or {}).get("model")
+            and self.records_from is not None
+            and (
+                not self.answerable
+                or self.measures
+                or self.over is not None
+                or self.funnel is not None
+                or not self.dimensions
+            )
+        ):
+            raise PydanticCustomError(
+                "record_source_forbidden", "records_from must be null outside a plain record list"
+            )
+        if (
+            (info.context or {}).get("model")
+            and self.answerable
+            and self.dimensions
+            and not self.measures
+            and self.over is None
+            and self.funnel is None
+            and self.records_from is None
+        ):
+            raise PydanticCustomError(
+                "record_source_required",
+                "A newly authored record list must declare records_from.table",
+            )
+        return self
 
     @property
     def limit(self) -> int:

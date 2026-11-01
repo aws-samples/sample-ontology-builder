@@ -11,7 +11,7 @@ from core.query.spec import Clarification, Measure, QuerySpec
 
 def primary_tables(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> set[str]:
     metrics = {metric.id: metric for metric in snapshot.metrics}
-    found = set()
+    found = {spec.records_from.table} if spec.records_from is not None else set()
     for measure in spec.measures:
         metric = metrics.get(measure.metric or "")
         if table := metric.table if metric else measure.table:

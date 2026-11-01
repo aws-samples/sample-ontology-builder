@@ -1,6 +1,6 @@
 """Each table's newest data as it is now: a dated table's newest partition, another's newest
-day, measured at most once an hour and kept beside the project; a question's model reads
-it as kept while what is due is measured beside it.
+day, measured at most once an hour and kept beside the project. A question's model reads
+what is kept; executable plans refresh only their required data before using it.
 """
 
 import contextlib
@@ -11,7 +11,6 @@ import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
-from functools import cache
 from typing import Any
 from typing import cast as typed_cast
 
@@ -356,34 +355,44 @@ class NewestData(ScopedSql):
             return kept
         return {}
 
-    def _measured_beside(
+    def _measure_on_demand(
         self, project_id: str, snapshot: KnowledgeSnapshot, kept: dict[str, dict[str, Any]]
-    ) -> Callable[[], dict[str, dict[str, Any]]] | None:
-        """The newest data of `snapshot`'s tables measured in a thread of its own while the
-        model writes the plan, when any is due, waited for only when it is read; None:
-        nothing is due, the kept is the newest.
+    ) -> Callable[[KnowledgeSnapshot], dict[str, dict[str, Any]]] | None:
+        """A request-local refresh. Merely planning or asking a choice starts no SQL.
 
-        2026-10-05: measured before the model was asked, it held a greeting 5 seconds;
-        measured after the plan (2026-11-01), every executable query with an hour-old
-        clock waited for it after planning. A multi-part proposal and an early scope ask
-        never read it: they return without waiting, and what was measured is kept for
-        the hour, read by the parts or the scope chosen next.
+        ``kept`` accumulates measurements for answer notes without triggering another
+        refresh. Later plans can add dependencies; ones already read are reused.
+        The caller retains the complete execution knowledge, passing a subset here
+        only when its dependency set is known.
         """
         if not any(self._newest_due(kept.get(t.id), snapshot.version) for t in snapshot.tables):
             return None
-        pool = ThreadPoolExecutor(max_workers=1)
-        measuring = pool.submit(self._newest, project_id, snapshot)
-        pool.shutdown(wait=False)
+        allowed = {t.id for t in snapshot.tables}
+        measured = {
+            t.id for t in snapshot.tables if not self._newest_due(kept.get(t.id), snapshot.version)
+        }
 
-        @cache
-        def measured() -> dict[str, dict[str, Any]]:
+        def read(over: KnowledgeSnapshot) -> dict[str, dict[str, Any]]:
+            needed = [t for t in over.tables if t.id in allowed and t.id not in measured]
+            if not needed:
+                return kept
+            selected = over.model_copy(update={"tables": needed})
             try:
-                return measuring.result()
+                from core.query.execution_trace import span
+
+                with span("data.clock", tables=len(needed)):
+                    found = self._newest(project_id, selected)
+                # An aggregate cache may contain other requests' scopes or versions.
+                # Only the requested, authorized tables update this request's view.
+                for table in needed:
+                    if table.id in found:
+                        kept[table.id] = found[table.id]
             except Exception:
                 log.warning("newest data of project %s not measured", project_id, exc_info=True)
-                return kept
+            measured.update(t.id for t in needed)
+            return kept
 
-        return measured
+        return read
 
     def _newest(self, project_id: str, snapshot: KnowledgeSnapshot) -> dict[str, dict[str, Any]]:
         """table -> what was measured newest of it, for the tables of `snapshot` (the ones

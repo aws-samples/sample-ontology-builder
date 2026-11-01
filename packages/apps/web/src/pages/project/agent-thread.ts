@@ -34,12 +34,18 @@ export function exchangesOf(questions: Question[], turns: AgentTurn[]): Exchange
     }
     if (!changed) break;
   }
+  const resultsByOwner = new Map<string, Question[]>();
+  for (const question of questions) {
+    const owner = owners.get(question.id);
+    if (owner === undefined || question.status === 'split') continue;
+    const results = resultsByOwner.get(owner) ?? [];
+    results.push(question);
+    resultsByOwner.set(owner, results);
+  }
   return questions
     .filter((q) => !owners.has(q.id))
     .map((question) => {
-      const results = questions.filter(
-        (q) => owners.get(q.id) === question.id && q.status !== 'split',
-      );
+      const results = resultsByOwner.get(question.id) ?? [];
       // Older orchestration repeats the data engine's clarification as its own text.
       // Its actual choice card is shown below, once, with all original reply actions.
       const repeatedChoice =

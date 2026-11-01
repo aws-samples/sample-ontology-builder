@@ -5,6 +5,7 @@ import { resumeAgent, type AgentTurn } from '../../lib/agentChat';
 import type { LiveTurn } from '../../lib/agentProgress';
 import { questionsApi, type Question } from '../../lib/questions';
 import { keys } from '../../lib/query-keys';
+import { conversationEpoch } from '../../lib/conversation-read';
 import { useQuestionLifecycle } from './useQuestionLifecycle';
 
 // The screen kept while the project changes under it (REVIEW 4b350ef47 #2): a stream of
@@ -92,7 +93,13 @@ test("a project's stream never writes another project's cache when the screen ch
   const view = render(page('project-a'));
   await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
   // Another observer of A's stream: what goes on reading it once the screen left A.
-  const other = { live: vi.fn(), agent: vi.fn(), changed: noop, ended: vi.fn() };
+  const other = {
+    accessEpoch: conversationEpoch(client, 'project-a', parent.conversation_id),
+    live: vi.fn(),
+    agent: vi.fn(),
+    changed: noop,
+    ended: vi.fn(),
+  };
   const done = resumeAgent('project-a', parent, other);
   const send = async (event: object) =>
     act(async () => {

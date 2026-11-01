@@ -72,7 +72,13 @@ Rules:
   Name the dimension by one of its columns; the pair is found for you. With no such
   way, say so instead of guessing.
 - A question asking which ones, not how many (who, which items, list them) is the
-  dimensions naming them and no measures, with filters and rows_in as usual.
+  dimensions naming them and no measures, with filters and rows_in as usual. Always
+  declare records_from.table as the catalog table whose records the question asks for.
+  Related status/history columns do not change that population: asking for ledger
+  records with an optional upload status means ledger records, including those with
+  no upload. Do not choose the population from the first projected column and do not
+  replace it with a child table to make a join compile. For aggregates, chat and
+  clarification responses, records_from is null.
 - A measure's `label` names what it computes: a ratio is labelled as the ratio, not as
   its numerator.
 - A question about the groups where figures disagree or pass a line (a count stored in a
@@ -480,6 +486,9 @@ def fitted_catalog(snapshot: KnowledgeSnapshot) -> Fitted:
 def tool_spec(snapshot: KnowledgeSnapshot | None = None) -> dict[str, Any]:
     schema = QuerySpec.model_json_schema()
     schema.pop("title", None)
+    # The authoring tool always asks for the nullable declaration. Stored legacy
+    # QuerySpecs still default to None; only fresh record lists require a table.
+    schema["required"] = list(dict.fromkeys([*schema.get("required", []), "records_from"]))
     if snapshot and snapshot.identifier_format == "scoped-v1":
         for model in [schema, *schema.get("$defs", {}).values()]:
             field = model.get("properties", {}).get("table")
@@ -500,9 +509,22 @@ def tool_spec(snapshot: KnowledgeSnapshot | None = None) -> dict[str, Any]:
 class IntentError(ValueError):
     """`raw`: what the model answered, when it answered out of shape, to send back."""
 
-    def __init__(self, message: str, raw: str = "") -> None:
+    def __init__(self, message: str, raw: str = "", *, code: str = "intent") -> None:
         super().__init__(message)
         self.raw = raw
+        self.code = code
+
+
+def _missing_record_source(found: Any) -> bool:
+    return (
+        isinstance(found, dict)
+        and found.get("answerable") is True
+        and bool(found.get("dimensions"))
+        and not found.get("measures")
+        and not found.get("over")
+        and not found.get("funnel")
+        and not found.get("records_from")
+    )
 
 
 def _unwrapped(found: Any, depth: int = 0) -> Any:
@@ -601,6 +623,22 @@ def _sent_back(spec: QuerySpec | None, error: str) -> list[dict[str, Any]]:
             f"이 spec으로는 답하지 못했습니다: {error}\n"
             "카탈로그에 있는 지표 id와 컬럼만 써서 다시 답하세요."
         )
+    if (
+        isinstance(given, dict)
+        and given.get("records_from")
+        and (
+            given.get("measures")
+            or given.get("over")
+            or given.get("funnel")
+            or not given.get("dimensions")
+        )
+    ):
+        retry += " 집계·인사·확인 질문에는 records_from을 null로 두세요."
+    if _missing_record_source(given):
+        retry += (
+            " 기록 목록의 기준 테이블을 records_from.table에 명시하세요. "
+            "출력 컬럼 순서로 추측하지 마세요."
+        )
     call = {"toolUseId": _SENT_BACK_ID, "name": "record_query", "input": given}
     result = {"toolUseId": _SENT_BACK_ID, "content": [{"text": retry}], "status": "error"}
     return [
@@ -660,6 +698,14 @@ def to_spec(
     if tool is None:
         raise IntentError("모델이 질문을 해석하지 못했습니다.")
     answer = _unwrapped(tool["input"])
+    if _missing_record_source(answer):
+        from core.query.record_source import MISSING, REQUIRED
+
+        raise IntentError(
+            MISSING,
+            raw=json.dumps(tool["input"], ensure_ascii=False, default=str)[:4000],
+            code=REQUIRED,
+        )
     try:
         spec = QuerySpec.model_validate(answer, context=MODEL)
         if (
@@ -673,6 +719,30 @@ def to_spec(
         return spec, tokens
     except ValidationError as error:
         raw = json.dumps(tool["input"], ensure_ascii=False, default=str)[:4000]
+        if (
+            isinstance(answer, dict)
+            and (
+                answer.get("records_from")
+                or (
+                    answer.get("dimensions")
+                    and not answer.get("measures")
+                    and not answer.get("over")
+                    and not answer.get("funnel")
+                )
+            )
+        ) or any(
+            error["type"] in {"record_source_required", "record_source_forbidden"}
+            or error["loc"][:1] == ("records_from",)
+            for error in error.errors()
+        ):
+            from core.query.record_source import FORBIDDEN, MISSING, REQUIRED
+
+            message = (
+                FORBIDDEN
+                if any(item["type"] == "record_source_forbidden" for item in error.errors())
+                else MISSING
+            )
+            raise IntentError(message, raw=raw, code=REQUIRED) from error
         # Which fields, never the values the model wrote in them (its raw output).
         fields = sorted({".".join(str(p) for p in e["loc"]) or "(전체)" for e in error.errors()})
         said = f"해석 결과가 형식에 맞지 않습니다(필드: {', '.join(fields[:5])})."

@@ -1,13 +1,14 @@
 import { expect, test } from '@playwright/test';
 import { showcase } from './showcase';
+import { expectChoiceThreadScroll } from './choice-scroll';
 
 test('four planned queries remain unstarted until one scope submission', async ({ page }, info) => {
   const project = 'scope-selection-preview';
   const date = '2026-10-31T09:00:00Z';
   const parts = [
-    '지난달 팀별 구매 요청 건수를 확인해 주세요.',
-    '이번 달 승인 대기 중인 요청 금액을 알려 주세요.',
-    '담당자별 완료한 구매 요청 건수를 비교해 주세요.',
+    '지난달 팀별 구매 요청 건수를 확인해 주세요. 요청을 접수한 팀과 실제 물품을 사용하는 팀이 다른 경우 어떤 팀에 포함할지 구분하고, 재접수와 취소 후 다시 등록된 요청을 각각 한 건으로 셀지 확인해 주세요.',
+    '이번 달 승인 대기 중인 요청 금액을 알려 주세요. 최초 요청 금액과 현재 결재 문서의 금액이 다르면 현재 금액을 기준으로 비교하고, 부가세 및 배송비를 포함하는 범위도 다른 항목과 일치시켜 주세요.',
+    '담당자별 완료한 구매 요청 건수를 비교해 주세요. 담당자가 중간에 변경되었거나 다른 담당자가 대신 처리한 요청의 귀속 기준을 확인하고, 완료 이후 반품 또는 정정된 요청의 집계 기준도 함께 표시해 주세요.',
     '부서별로 구입한 일반 비품과 업무용 소프트웨어의 구매 금액을 각각 비교하고, 집계 기간과 제외된 취소 요청의 기준을 함께 확인해 주세요.',
   ].map((question, index) => ({ index, question }));
   const original = {
@@ -64,7 +65,13 @@ test('four planned queries remain unstarted until one scope submission', async (
     ...original,
     id: 'scope-answer',
     status: 'chat',
-    term_answer: { question_id: original.id, option: null, text: null },
+    term_answer: {
+      question_id: original.id,
+      option: null,
+      text: null,
+      scope_selection_id: original.answer.scope_selection.id,
+      selected_parts: [0, 1, 2, 3],
+    },
     answer: {
       ...original.answer,
       status: 'chat',
@@ -177,8 +184,72 @@ test('four planned queries remain unstarted until one scope submission', async (
   page.on('pageerror', (error) => errors.push(error.message));
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`/projects/${project}?conversation=c1`);
-  const scope = page.getByRole('region', { name: '조회할 항목 선택' });
+  const currentChoices = page.locator('.conversation-choices');
+  const history = page.locator('.agent-exchange > .answer-slot, .agent-exchange > .agent-results');
+  const activity = page.locator('details.conversation-activity');
+  const activitySummary = activity.locator(':scope > summary');
+  const activityInputs = activity.locator(
+    'input:enabled, textarea:enabled, button[role=radio]:enabled, button[role=tab]:enabled',
+  );
+  const scope = currentChoices.getByRole('region', { name: '조회할 항목 선택' });
+  const wheelCurrentForm = async (
+    viewport: { width: number; height: number },
+    tabName = '검토',
+  ) => {
+    await page.setViewportSize(viewport);
+    const tab = scope.getByRole('tab', { name: tabName, exact: true });
+    await tab.click();
+    const reveal = await scope.getByRole('tabpanel').evaluate((panel) => {
+      const footer = panel.parentElement!.querySelector('.scope-selection-footer')!;
+      return Math.max(
+        0,
+        panel.getBoundingClientRect().top - footer.getBoundingClientRect().top + 30,
+      );
+    });
+    if (reveal > 0) {
+      const before = await page.locator('.question-thread').evaluate((node) => node.scrollTop);
+      const box = (await tab.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.wheel(0, reveal);
+      await expect
+        .poll(() => page.locator('.question-thread').evaluate((node) => node.scrollTop))
+        .toBeGreaterThan(before);
+    }
+    expect(posted).toHaveLength(0);
+    expect(runtimeCalls).toHaveLength(0);
+    await expectChoiceThreadScroll(page, scope, viewport, tabName);
+  };
   await expect(scope).toBeVisible();
+  await expect(activity).toHaveCount(1);
+  await expect(activity).toHaveJSProperty('open', false);
+  await expect(activitySummary).toHaveText('진행·선택 기록');
+  await expect(activity.locator('summary:visible')).toHaveCount(1);
+  await expect(activity.locator('[data-kind=process]')).toHaveCount(1);
+  await expect(activity.locator('[data-kind=selection]')).toHaveCount(0);
+  await expect(history.locator('.agent-turn-history')).toHaveCount(0);
+  await activitySummary.click();
+  await expect(activity.locator('.agent-turn-history > summary')).toBeVisible();
+  await activity.locator('.agent-turn-history > summary').click();
+  await expect(activity.locator('.progress-step-list')).toBeVisible();
+  await expect(activityInputs).toHaveCount(0);
+  await expect(scope).toBeVisible();
+  await activitySummary.click();
+  await expect(activity).toHaveJSProperty('open', false);
+  await expect(activity.locator('.progress-step-list')).not.toBeVisible();
+  await expect(activity.locator('summary:visible')).toHaveCount(1);
+  expect(
+    await activity.evaluate((node) =>
+      Boolean(
+        node.compareDocumentPosition(document.querySelector('.conversation-choices')!) &
+        Node.DOCUMENT_POSITION_PRECEDING,
+      ),
+    ),
+  ).toBe(true);
+  await expect(history.locator('.choice-history-note')).toHaveCount(0);
+  await expect(
+    history.locator('input:enabled, textarea:enabled, button[role=radio]:enabled'),
+  ).toHaveCount(0);
+  await expect(currentChoices.getByRole('radiogroup')).toHaveCount(1);
   await expect(scope.getByText('4 / 4개 선택', { exact: true })).toBeVisible();
   await expect(page.getByText('이전의 긴 안내문은 표시하지 않습니다.')).toHaveCount(0);
   await expect(scope.getByRole('button', { name: '선택한 항목 조회', exact: true })).toHaveCount(0);
@@ -187,7 +258,6 @@ test('four planned queries remain unstarted until one scope submission', async (
   await expect(page.locator('.question-progress')).toHaveCount(0);
   expect(posted).toHaveLength(0);
   expect(runtimeCalls).toHaveLength(0);
-  const height = (await scope.boundingBox())!.height;
   await scope.getByRole('tab', { name: '질문 2', exact: true }).click();
   await scope.getByRole('radio', { name: /제외/ }).click();
   expect(posted).toHaveLength(0);
@@ -195,13 +265,14 @@ test('four planned queries remain unstarted until one scope submission', async (
   await scope.getByRole('tab', { name: '질문 2', exact: true }).focus();
   await page.keyboard.press('End');
   await expect(scope.getByRole('tab', { name: '검토', exact: true })).toBeFocused();
-  expect(Math.abs((await scope.boundingBox())!.height - height)).toBeLessThanOrEqual(1);
+  await expect(scope.getByRole('tabpanel')).toContainText(parts[3].question);
   await expect(scope.getByText('질문 2 · 제외됨', { exact: true })).toBeVisible();
   await scope.screenshot({ path: info.outputPath('scope-review-desktop.png') });
   expect(posted).toHaveLength(0);
 
-  await page.setViewportSize({ width: 390, height: 844 });
-  await scope.getByRole('tab', { name: '질문 1', exact: true }).click();
+  await wheelCurrentForm({ width: 390, height: 640 }, '질문 1');
+  expect(posted).toHaveLength(0);
+  expect(runtimeCalls).toHaveLength(0);
   await scope.getByRole('radio', { name: /^포함/ }).focus();
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Enter');
@@ -214,13 +285,16 @@ test('four planned queries remain unstarted until one scope submission', async (
   await expect(page.locator('[data-result-id]')).toHaveCount(0);
   await expect(page.locator('.question-progress')).toHaveCount(0);
   expect(runtimeCalls).toHaveLength(0);
-  await scope.locator('.scope-selection-footer').scrollIntoViewIfNeeded();
-  await expect(
-    scope.getByRole('button', { name: '선택한 항목 조회', exact: true }),
-  ).toBeInViewport();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  if (await page.locator('button.to-end').isVisible()) await page.locator('button.to-end').click();
-  await scope.screenshot({ path: info.outputPath('scope-review-mobile.png') });
+  for (const viewport of [
+    { width: 1440, height: 1000 },
+    { width: 900, height: 650 },
+    { width: 390, height: 640 },
+  ]) {
+    await wheelCurrentForm(viewport);
+    expect(posted).toHaveLength(0);
+    expect(runtimeCalls).toHaveLength(0);
+    await page.screenshot({ path: info.outputPath(`scope-selection-wheel-${viewport.width}.png`) });
+  }
   await scope.getByRole('button', { name: '선택한 항목 조회', exact: true }).click();
   await expect.poll(() => posted.length).toBe(1);
   expect(posted[0].reply).toEqual({
@@ -229,9 +303,94 @@ test('four planned queries remain unstarted until one scope submission', async (
   });
   expect(posted[0].reply_to).toBe(original.id);
   await expect.poll(() => runtimeCalls.length).toBe(1);
-  await expect(page.locator('[data-result-id]')).toHaveCount(4);
-  await expect(page.locator('.agent-results .question-progress')).toHaveCount(3);
-  await expect(page.getByText('어떤 구매 유형을 확인할까요?', { exact: true })).toBeVisible();
+  await expect(page.locator('[data-result-id]')).toHaveCount(0);
+  await expect(page.locator('.agent-results .question-progress')).toHaveCount(0);
+  await expect(page.locator('.request-work .thinking-indicator')).toHaveCount(1);
+  await expect(currentChoices).toHaveCount(1);
+  await expect(currentChoices).toBeHidden();
+  await expect(page.getByText('어떤 구매 유형을 확인할까요?', { exact: true })).not.toBeVisible();
   expect(posted).toHaveLength(1);
+  await expect(currentChoices.getByRole('radiogroup', { includeHidden: true })).toHaveCount(1);
+  await expect(
+    history.locator('input:enabled, textarea:enabled, button[role=radio]:enabled'),
+  ).toHaveCount(0);
+  const submittedScope = activity.locator('[data-kind=selection][data-record-id="scope-question"]');
+  await expect(submittedScope).toHaveCount(1);
+  await expect(submittedScope).not.toBeVisible();
+  await activitySummary.click();
+  await expect(submittedScope.locator('.scope-selection-complete')).toBeVisible();
+  await expect(activity.locator('[data-kind=process]')).toHaveCount(2);
+  await expect(activityInputs).toHaveCount(0);
+  await expect(currentChoices).toBeHidden();
+  await expect(currentChoices.getByRole('radio')).toHaveCount(0);
+  await activitySummary.click();
+  await expect(activity.locator('summary:visible')).toHaveCount(1);
+  await expect(submittedScope).not.toBeVisible();
+
+  // A durable split child proves the original selection was accepted even if its
+  // old needs_clarification projection is returned on the next page load.
+  const acceptedSplit = {
+    ...original,
+    id: 'accepted-scope-split',
+    agent_turn_id: completed.id,
+    status: 'split',
+    parts: children.map((child) => child.id),
+    term_answer: {
+      question_id: original.id,
+      option: null,
+      text: null,
+      scope_selection_id: original.answer.scope_selection.id,
+      selected_parts: [0, 1, 2, 3],
+    },
+    answer: {
+      ...original.answer,
+      status: 'split',
+      message: '',
+      clarification: null,
+      scope_selection: null,
+    },
+  };
+  questions = [
+    original,
+    completed,
+    acceptedSplit,
+    ...children.map((child) => ({ ...child, parent_id: acceptedSplit.id })),
+  ];
+  turns = [turn, { ...nextTurn, question_ids: [acceptedSplit.id, ...nextTurn.question_ids] }];
+  await page.reload();
+  await expect(currentChoices).toHaveCount(1);
+  await expect(
+    currentChoices.getByRole('region', { name: '조회할 항목 선택', includeHidden: true }),
+  ).toHaveCount(0);
+  await expect(
+    currentChoices.getByRole('radiogroup', {
+      name: '어떤 구매 유형을 확인할까요?',
+      includeHidden: true,
+    }),
+  ).toHaveCount(1);
+  await expect(currentChoices).toBeHidden();
+  await expect(currentChoices.getByRole('radio')).toHaveCount(0);
+  await expect(activity).toHaveJSProperty('open', false);
+  await expect(activity.locator('summary:visible')).toHaveCount(1);
+  await expect(submittedScope).toHaveCount(1);
+  await expect(submittedScope).not.toBeVisible();
+  await activitySummary.click();
+  await expect(submittedScope.locator('.scope-selection-complete')).toBeVisible();
+  await expect(activity.locator('[data-kind=process]')).toHaveCount(2);
+  await expect(activityInputs).toHaveCount(0);
+  await expect(currentChoices).toBeHidden();
+  await expect(currentChoices.getByRole('radio')).toHaveCount(0);
+  await activitySummary.click();
+  await expect(activity.locator('summary:visible')).toHaveCount(1);
+  await expect(submittedScope).not.toBeVisible();
+  await expect(
+    history.locator('input:enabled, textarea:enabled, button[role=radio]:enabled'),
+  ).toHaveCount(0);
+  await expect(page.locator('[data-result-id]')).toHaveCount(0);
+  await expect(page.locator('.agent-results .question-progress')).toHaveCount(0);
+  await expect(page.locator('.request-work .thinking-indicator')).toHaveCount(1);
+  expect(posted).toHaveLength(1);
+  expect(runtimeCalls).toHaveLength(1);
+  await page.screenshot({ path: info.outputPath('scope-current-after-reload.png') });
   expect(errors).toEqual([]);
 });

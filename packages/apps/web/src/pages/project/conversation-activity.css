@@ -1,0 +1,54 @@
+.conversation-activity {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.conversation-activity:not(:has(.conversation-activity-entry)) {
+  display: none;
+}
+.conversation-activity > summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 32px;
+  cursor: pointer;
+  list-style: none;
+}
+.conversation-activity > summary::-webkit-details-marker {
+  display: none;
+}
+.conversation-activity > summary:hover,
+.conversation-activity[open] > summary {
+  color: var(--ink);
+}
+.conversation-activity > summary:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+.conversation-activity > summary svg {
+  flex: none;
+}
+.conversation-activity-chevron {
+  transition: transform 140ms ease;
+}
+.conversation-activity[open] > summary .conversation-activity-chevron {
+  transform: rotate(180deg);
+}
+.conversation-activity-body {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 0 8px;
+}
+.conversation-activity-entry {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .conversation-activity-chevron {
+    transition: none;
+  }
+}

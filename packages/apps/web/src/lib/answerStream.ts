@@ -75,6 +75,8 @@ export function streamed(question: Question, event: AnswerEvent): Question {
 }
 
 export type Following = {
+  /** Isolate a resumed connection from replay captured before an access change. */
+  accessEpoch?: symbol;
   agent?: (turn: AgentTurn) => void;
   /** An agent turn's current step, or one of its data results settled before its words. */
   live?: (event: LiveEvent) => void;

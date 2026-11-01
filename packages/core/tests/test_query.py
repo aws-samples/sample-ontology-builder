@@ -31,6 +31,7 @@ from core.query.spec import (
     Measure,
     Period,
     QuerySpec,
+    RecordSource,
     RowsIn,
     Top,
     TopPerGroup,
@@ -3811,6 +3812,7 @@ def test_a_listing_asked_with_a_sense_of_time_is_read_again_never_a_crash():
     model is told so once, and its listing of no sense is answered."""
     listing = QuerySpec(
         answerable=True,
+        records_from=RecordSource(table="dw.sales"),
         dimensions=[Dimension(table="dw.sales", column="guid", label="유저")],
         time_sense="period",
     )

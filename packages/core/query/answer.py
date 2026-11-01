@@ -88,7 +88,7 @@ from core.query.plan.errors import ResolveError
 from core.query.plan.resolve_tables import DATA_UNMET, dead_joins, scope_orphans
 from core.query.plan_only import plan_only
 from core.query.read import Read, answer_read
-from core.query.refusals import KO
+from core.query.refusals import KO, UNRESOLVED_EMPTY
 from core.query.relative_days import (
     PeriodAsked,
     as_written,
@@ -160,6 +160,30 @@ log = logging.getLogger(__name__)
 
 # The knowledge given, with each table's newest data as measured now (answer's `fresh`).
 Fresh = Callable[[KnowledgeSnapshot], KnowledgeSnapshot]
+
+
+def _fresh_for_plan(
+    fresh: Fresh,
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    question: str,
+    today: date,
+    chosen: Sequence[str] = (),
+) -> KnowledgeSnapshot:
+    """Measure a proven dependency subset while retaining the full execution catalog."""
+    from core.query.clock_tables import clock_tables
+
+    needed = clock_tables(snapshot, spec, question, today, chosen=chosen)
+    known = {table.id for table in snapshot.tables}
+    if needed is None or not needed <= known:
+        return fresh(snapshot)
+    selected = snapshot.model_copy(
+        update={"tables": [table for table in snapshot.tables if table.id in needed]}
+    )
+    found = {table.id: table for table in fresh(selected).tables}
+    return snapshot.model_copy(
+        update={"tables": [found.get(table.id, table) for table in snapshot.tables]}
+    )
 
 
 class Refusal(BaseModel):
@@ -418,10 +442,14 @@ def _compiled(
         )
     except plan_compiler.PlanRefusal as error:
         params = dict(error.params)
+        record_shape = error.code == "plan.unplanned" and params.get("field") == "records_from"
+        if record_shape:
+            from core.query.record_source import UNVERIFIED, public_message
         return _Compile(
             told=f"[{error.code}] {error.text}",
-            said=error.text,
-            refusal=_refusal(error.code, params),
+            said=public_message() if record_shape else error.text,
+            refusal=_refusal(UNVERIFIED, {}) if record_shape else _refusal(error.code, params),
+            ended=record_shape,
             figures=error.figures if isinstance(error, plan_compiler.PartUnmet) else (),
         )
     except Exception as error:  # the plan's mistake: coded, kept, a later path tries
@@ -626,6 +654,61 @@ def failure_of(error: BaseException) -> dict[str, Any]:
     return {"error": type(error).__name__, "frames": frames}
 
 
+def _combined_scope_tables(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> set[str] | None:
+    """The combined family members, only when each has the same registered row scope.
+
+    A family marker expands one reference to several tables. It can be acknowledged
+    before refreshing dates only when no member adds a different customer/owner view.
+    The actual query still refreshes and compiles every member after the person picks.
+    """
+    from core.knowledge.partitions import confirmed
+    from core.query.alike_tables import _read
+    from core.query.default_filter import default_filters
+    from core.query.default_reading import scope_kind
+
+    if not spec.combined:
+        return set()
+    families = confirmed(snapshot)
+    read = set(_read(snapshot, spec, scope_refs=True))
+    if any(table not in read or table not in families for table in spec.combined):
+        return None
+    members = {member for table in spec.combined for member in families[table]}
+    scopes: dict[str, set[tuple[object, ...]]] = {member: set() for member in members}
+    owners: set[str] = set()
+    for term, ref in default_filters(snapshot):
+        if ref.table is None or ref.table not in members:
+            continue
+        kind = scope_kind(snapshot, ref)
+        bindings = [
+            (concept.name, binding)
+            for concept in snapshot.concepts
+            for binding in concept.bindings
+            if binding.table == ref.table and binding.columns == [ref.column]
+        ]
+        if any(not binding.aligned for _, binding in bindings):
+            return None
+        domains = frozenset((name, binding.identity_scope) for name, binding in bindings)
+        scopes[ref.table].add(
+            (
+                term.term,
+                term.source,
+                term.meaning,
+                ref.column,
+                tuple(sorted(set(ref.values))),
+                kind,
+                domains,
+            )
+        )
+        if kind is not None:
+            owners.add(ref.table)
+    for table in spec.combined:
+        if any(
+            member not in owners or scopes[member] != scopes[table] for member in families[table]
+        ):
+            return None
+    return members
+
+
 def _row_scope_before_fresh(
     result: Answer,
     spec: QuerySpec,
@@ -641,8 +724,9 @@ def _row_scope_before_fresh(
 ) -> tuple[Answer, Fallthrough | None] | None:
     """A plain row listing can ask whose rows before measuring the data's dates.
 
-    Earlier family/service/definition gates keep their order. If they would probe,
-    ask, or rewrite the plan, the normal fresh-data path remains authoritative.
+    Earlier family/service/definition gates keep their order. Only a confirmed
+    family expansion with identical row scopes may change the combined markers;
+    probes, questions and other rewrites keep the normal fresh-data path.
     This preflight never executes SQL or skips refresh for an approved query.
     """
     from core.query.alike_tables import _read as spec_tables
@@ -669,7 +753,6 @@ def _row_scope_before_fresh(
                 spec.top_per_group,
                 spec.top_share,
                 spec.compare,
-                spec.combined,
                 spec.offset,
                 spec.clarify,
                 spec.parts,
@@ -742,10 +825,16 @@ def _row_scope_before_fresh(
         return None
     if deferred:
         prepared, ended = _metric_asks(scratch, prepared, snapshot, question, chosen)
-    if ended is not None or prepared != candidate:
+    if (
+        ended is not None
+        or prepared.model_copy(update={"combined": candidate.combined}) != candidate
+    ):
+        return None
+    combined = _combined_scope_tables(snapshot, prepared)
+    if combined is None:
         return None
     try:
-        ensure_available(snapshot, spec_tables(snapshot, prepared, scope_refs=True))
+        ensure_available(snapshot, set(spec_tables(snapshot, prepared, scope_refs=True)) | combined)
     except DataUnavailable:
         return None
     held = with_default_filters(snapshot, prepared, question)
@@ -827,8 +916,15 @@ def _spec_path(
             if attempt or not error.raw:
                 if doubted:
                     return doubted
+                from core.query.record_source import REQUIRED, public_message
+
+                if error.code == REQUIRED:
+                    message = public_message(REQUIRED)
+                    return result.model_copy(
+                        update={"message": message, "refusal": _refusal(REQUIRED, {})}
+                    ), _fell(REQUIRED, message)
                 message = str(error)
-                return result.model_copy(update={"message": message}), _fell("intent", message)
+                return result.model_copy(update={"message": message}), _fell(error.code, message)
             # An answer out of shape is sent back once, as a spec that does not compile is:
             # the call it made and an error result. The call's bare template too
             # ({"$PARAMETER_NAME": "answerable"}): asked afresh, the same request, it came
@@ -841,6 +937,21 @@ def _spec_path(
                 (time.monotonic() - started) * 1000
             )
         spec = written = authored.spec
+        from core.query.record_source import record_list
+
+        if not authored.replayed and (
+            (record_list(spec) and spec.records_from is None)
+            or (not record_list(spec) and spec.records_from is not None)
+        ):
+            from core.query.record_source import FORBIDDEN, MISSING, REQUIRED, public_message
+
+            if attempt:
+                message = public_message(REQUIRED)
+                return result.model_copy(
+                    update={"message": message, "spec": spec, "refusal": _refusal(REQUIRED, {})}
+                ), _fell(REQUIRED, message)
+            failed, why = (spec, MISSING if record_list(spec) else FORBIDDEN), "unreadable"
+            continue
         if (
             fresh is not None
             and (
@@ -883,8 +994,11 @@ def _spec_path(
             continue
         # A multi-query plan needs the person's selection first: it never waits for the
         # data clocks. Its saved parts are validated below without executing a query.
-        if fresh is not None and not (not spec.answerable and len(spec.parts) >= 2):
-            snapshot = fresh(hinted)
+        no_data = not spec.answerable and (
+            len(spec.parts) >= 2 or (spec.chat.strip() and not spec.clarify)
+        )
+        if fresh is not None and not no_data:
+            snapshot = _fresh_for_plan(fresh, hinted, spec, question, today, chosen)
         if not authored.replayed and days_not_stated(question, spec):
             # Days the question does not state (a relative phrase, a date without its
             # year, no quote of its words): code's to find, never the model's
@@ -2440,6 +2554,7 @@ _DOUBTED = (
 DATA = "data"
 _FINAL = {
     "not_answerable",
+    "records.source_required",
     "plan_refused",
     "cost.cap",
     "cost.estimate",
@@ -2597,12 +2712,50 @@ def _not_a_rule(column: str, read: Read | None) -> bool:
     return not any(same_column(column, f"{rule.table}.{rule.column}") for rule in read.rules)
 
 
+def unresolved_empty_answer(answer: Answer) -> Answer:
+    """An empty result whose own SQL is still doubted is not confirmed absence.
+
+    This read-only projection also protects stored answers written before this gate.
+    Earlier engines or different SQL are diagnostics, not doubts about this result.
+    Keep the SQL, evidence and other diagnostics; never choose or rerun another path.
+    """
+    if (
+        answer.status != "answered"
+        or answer.rows
+        or not answer.sql.strip()
+        or not answer.engine
+        or answer.refusal is not None
+    ):
+        return answer
+    doubt = next(
+        (
+            failed
+            for failed in reversed(answer.fallthrough)
+            if failed.kind == "doubted"
+            and failed.engine == answer.engine
+            and failed.sql == answer.sql
+        ),
+        None,
+    )
+    if doubt is None:
+        return answer
+    refusal = _refusal(UNRESOLVED_EMPTY, {"stated": doubt.stated, "problem": doubt.reason})
+    return answer.model_copy(
+        update={
+            "status": "not_answerable",
+            "message": KO[refusal.code].format(**refusal.params),
+            "refusal": refusal,
+            "total_rows": None,
+        }
+    )
+
+
 def _gated(answer: Answer, doubt: Fallthrough | None) -> Answer:
     """`answer` served, or, doubted in a difference refused_by_doubt refuses, not answerable
     with the doubt's words: its SQL kept, its rows not shown."""
     refusal = refused_by_doubt(doubt, answer.read) if answer.status == "answered" else None
     if refusal is None:
-        return answer
+        return unresolved_empty_answer(answer)
     return answer.model_copy(
         update={
             "status": "not_answerable",
@@ -3267,7 +3420,7 @@ def _cascade(
     ends inside the worker's time with the reasons it has. A question asking independent
     computations is split (status split, `parts`), each asked on its own by the runner;
     `split` false (a part being answered) does not split it again. `fresh`: the
-    knowledge with the newest data measured beside the model's reading (_by_spec): every
+    knowledge with the newest data refreshed for its execution (_by_spec): every
     step after it reads that. `stopped`: whether the question's asker stopped it, asked
     before each path (a query its run_sql runs asks it too): Cancelled is raised.
     """
@@ -3296,6 +3449,33 @@ def _cascade(
     first, fell = _held(first, fell)
     if fell is None or not goes_on(fell) or not later:
         return _gated(first.model_copy(update={"fallthrough": [fell] if fell else []}), fell)
+    population = None
+    if first.spec is not None and first.spec.records_from is not None:
+        from core.query.record_source import record_list
+
+        if not record_list(first.spec):
+            return _gated(first.model_copy(update={"fallthrough": [fell]}), fell)
+        from core.query.record_source import (
+            UNVERIFIED,
+            PopulationUnverified,
+            population_for,
+            population_paths,
+        )
+
+        try:
+            population = population_for(snapshot, first.spec)
+        except PopulationUnverified as error:
+            return first.model_copy(
+                update={
+                    "status": "not_answerable",
+                    "message": error.public_message,
+                    "refusal": _refusal(UNVERIFIED, {}),
+                    "fallthrough": [fell],
+                }
+            )
+        later = population_paths(later, snapshot.project_id, population.anchor, population.tables)
+        if not later:
+            return _gated(first.model_copy(update={"fallthrough": [fell]}), fell)
     passed = [fell]
     tokens = dict(first.tokens)
     elapsed = dict(first.elapsed_ms)
@@ -3379,6 +3559,27 @@ def _cascade(
             cut = [note("answer.truncated", limit=ROWS_SHOWN)] if _cut(got) else []
             got = got.model_copy(update={"rows": got.rows[:ROWS_SHOWN]}) if cut else got
             tokens = {k: tokens.get(k, 0) + got.tokens.get(k, 0) for k in {*tokens, *got.tokens}}
+            # A fallback cannot silently replace an explicit record population.
+            if got.status == "answered" and population is not None:
+                from core.query.record_source import (
+                    UNVERIFIED,
+                    PopulationUnverified,
+                    verify_population,
+                )
+
+                try:
+                    verify_population(seen, got.sql, population.anchor, population.tables)
+                except PopulationUnverified as error:
+                    passed.append(
+                        Fallthrough(
+                            engine=path.engine,
+                            kind=UNVERIFIED,
+                            code=UNVERIFIED,
+                            reason=error.public_message,
+                            sql=got.sql,
+                        )
+                    )
+                    continue
             # Check before any route can keep this answer (including a period or
             # review fallback). Read metadata is optional; the SQL is authoritative.
             if got.failure_code == DEFAULT_UNAPPLIED:

@@ -4,6 +4,7 @@ import json
 from typing import Any
 
 from core.query.readings import percent_text
+from core.query.refusals import UNRESOLVED_EMPTY
 from mcp_contract.api import MAX_TOOL_BYTES, bounded, segment
 
 MAX_ROWS = 200
@@ -106,6 +107,50 @@ def answer_view(
             "This answer is withheld under current permissions. Do not reuse its earlier contents."
         )
         return bounded(found)
+    if (
+        question["status"] == "answered"
+        and not question.get("cancel_requested")
+        and not answer.get("rows")
+        and answer.get("refusal") is None
+        and isinstance(answer.get("fallthrough"), list)
+    ):
+        # Old diagnostics may be partial or contain fields a newer writer added.
+        # Only string review metadata is needed, never the whole legacy model.
+        reviews = [
+            {
+                key: value if isinstance(value := item.get(key), str) else ""
+                for key in ("engine", "kind", "sql", "reason", "difference", "stated", "column")
+            }
+            for item in answer["fallthrough"]
+            if isinstance(item, dict) and item.get("kind") == "doubted"
+        ]
+        engine, sql = answer.get("engine", "queryspec"), answer.get("sql", "")
+        if reviews and isinstance(engine, str) and isinstance(sql, str):
+            # Keep ordinary MCP reads independent of the query execution module.
+            from core.query.answer import Answer, unresolved_empty_answer
+
+            status = answer.get("status")
+            candidate = Answer.model_validate(
+                {
+                    "question": "",
+                    "status": status if isinstance(status, str) else question["status"],
+                    "knowledge_version": 0,
+                    "engine": engine,
+                    "sql": sql,
+                    "fallthrough": reviews,
+                }
+            )
+            checked = unresolved_empty_answer(candidate)
+            if checked is not candidate:
+                answer = {
+                    **answer,
+                    "status": checked.status,
+                    "message": checked.message,
+                    "refusal": checked.refusal.model_dump() if checked.refusal else None,
+                    "total_rows": None,
+                }
+                question = {**question, "status": checked.status, "answer": answer}
+                found.update(status=checked.status, message=checked.message[:8000])
     if question["status"] == "running":
         found["next_action"] = "Call get_question with this question_id; do not submit it again."
         # What its calculation is about to compute, for the host to say while it runs.
@@ -248,6 +293,42 @@ def answer_view(
             "scope_selection_id=scope_selection.id and selected_parts containing the "
             "chosen returned indices. Do not choose for them, resubmit ask, or include "
             "option/text; leave remember false."
+        )
+    refusal = answer.get("refusal")
+    if isinstance(refusal, dict) and refusal.get("code") == UNRESOLVED_EMPTY:
+        found["refusal"] = answer["refusal"]
+        # The SQL returned no rows; the requested population's count is not known.
+        found["total_rows"] = None
+        found["row_count"] = (
+            "The SQL returned no rows, but its match to the question is unresolved. "
+            "This is not a confirmed zero or proof that no matching records exist."
+        )
+        found["next_action"] = (
+            "Explain that the query could not confirm the requested result. "
+            "Do not claim that the requested records do not exist or that their count is zero."
+        )
+    population = (answer.get("read") or {}).get("population")
+    if (
+        isinstance(population, dict)
+        and population.get("kind") == "related_records_only"
+        and question["status"] == "answered"
+    ):
+        found["population"] = population
+        found["containing_record_total"] = None
+        found["population_notice"] = (
+            "This query starts from related records. Containing records without a related "
+            "record are not included; their existence and total are not established by this query."
+        )
+        if not original:
+            found["row_count"] = (
+                "No matching related records were found. This is not evidence that matching "
+                "containing records do not exist."
+            )
+        found.setdefault(
+            "next_action",
+            "State the related-record scope explicitly. If the person requested containing "
+            "records, a query preserving those records is still needed. Do not turn missing "
+            "related records into a claim that the containing records are absent.",
         )
     # A large evidence object must not make an otherwise useful answer disappear.
     if len(json.dumps(found, ensure_ascii=False).encode()) > MAX_TOOL_BYTES:

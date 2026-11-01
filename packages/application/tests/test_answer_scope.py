@@ -711,3 +711,36 @@ def test_response_language_is_kept_without_exposing_a_withheld_answer():
     served = within_scope(question, kept_to("dw.other"))
     assert served.answer is None and served.withheld
     assert served.response_language == "ja"
+
+
+def test_parallel_relation_lookups_load_one_catalog_without_sharing_authorization():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, Event, Lock
+
+    from application.questions.answer_scope import lazily
+
+    start = Barrier(8)
+    entered = Event()
+    release = Event()
+    calls = []
+    calls_lock = Lock()
+
+    def load():
+        with calls_lock:
+            calls.append(True)
+        entered.set()
+        assert release.wait(2)
+        return None
+
+    resolve = lazily(load)
+
+    def read():
+        start.wait()
+        return resolve("dw.records")
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futures = [pool.submit(read) for _ in range(8)]
+        assert entered.wait(2)
+        release.set()
+        assert [future.result(timeout=2) for future in futures] == [None] * 8
+    assert calls == [True]

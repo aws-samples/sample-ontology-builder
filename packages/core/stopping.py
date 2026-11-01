@@ -71,6 +71,12 @@ class StoppedClient:
     def __getattr__(self, name: str) -> Any:
         return getattr(self.client, name)
 
+    def table_pick_cache_key(self, request: dict[str, Any]) -> Any:
+        from core.query.table_pick_cache import request_key
+
+        check(self.stopped)
+        return request_key(self.client, request)
+
     def converse(self, **request: Any) -> Any:
         check(self.stopped)
         try:

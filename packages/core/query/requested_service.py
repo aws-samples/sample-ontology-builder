@@ -36,7 +36,7 @@ class RequestedService:
                     "cannot be answered, keep it in an explicit clarification."
                 )
         metrics = {m.id: m for m in snapshot.metrics}
-        read: set[str] = set()
+        read: set[str] = {spec.records_from.table} if spec.records_from is not None else set()
         for measure in spec.measures:
             metric = metrics.get(measure.metric or "")
             if metric is not None:

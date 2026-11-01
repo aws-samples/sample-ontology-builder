@@ -393,7 +393,12 @@ SPEC = {
         "{measure}: 분자는 {numerator}(으)로, 분모는 {denominator}(으)로 세어 서로 다른 것을 "
         "셉니다. 분자와 분모를 같은 컬럼(또는 같은 행을 세는 키)으로 세세요."
     ),
+    "records.population_unverified": "요청한 기록 범위를 유지하는 조회를 확정하지 못했습니다.",
+    "records.source_required": "요청한 기록의 기준을 확정하지 못했습니다.",
 }
+
+UNRESOLVED_EMPTY = "review.unresolved_empty"
+
 
 # The answer reviewer's (query/review.py): an answer doubted in a difference no doubted
 # answer was found right in (review.REFUSED_KINDS), refused with the doubt's {problem}
@@ -407,6 +412,9 @@ REVIEW = {
     ),
     "review.figure": (
         "답을 질문과 대조해 보니 질문이 묻는 것과 다른 수치를 계산했습니다: {problem}"
+    ),
+    "review.unresolved_empty": (
+        "조회가 질문에 맞는지 확인하지 못해, 빈 결과를 자료 없음으로 확정할 수 없습니다: {problem}"
     ),
 }
 

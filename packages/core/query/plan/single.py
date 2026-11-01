@@ -581,7 +581,8 @@ def rows_of(
     plan: Plan = Scan(
         table=table,
         days=days,
-        source=frozenset({"period"}) if isinstance(days, Within) else frozenset(),
+        source=(frozenset({"period"}) if isinstance(days, Within) else frozenset())
+        | (frozenset({"records_from"}) if "records_from.table" in spec.set_fields else frozenset()),
     )
     for chain in _chains(spec, keys):
         plan = JoinN1(input=plan, via=chain)

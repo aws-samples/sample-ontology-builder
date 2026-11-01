@@ -304,10 +304,13 @@ def test_each_block_is_written_sorted_by_code():
 
 
 def test_the_reviewer_s_block_holds_a_code_for_each_difference_it_refuses():
-    """The gate (answer.refused_by_doubt) refuses as review.<difference>, nothing else."""
+    """Hard differences and an unresolved empty answer have distinct refusal codes."""
     from core.query.review import REFUSED_KINDS
 
-    assert set(refusals.REVIEW) == {f"review.{kind}" for kind in REFUSED_KINDS}
+    assert set(refusals.REVIEW) == {
+        *(f"review.{kind}" for kind in REFUSED_KINDS),
+        "review.unresolved_empty",
+    }
     for words in refusals.REVIEW.values():
         assert "{problem}" in words
 

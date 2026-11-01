@@ -24,7 +24,7 @@ from core.query.answer import answer
 from core.query.direct import answer_directly
 from core.query.path import Path as AnswerPath
 from core.query.path import PathAnswer
-from core.query.spec import Condition, Dimension, QuerySpec
+from core.query.spec import Condition, Dimension, QuerySpec, RecordSource
 from core.query.terms import term_from_option
 
 sys.path.insert(0, str(Path(__file__).parents[2] / "core" / "tests"))
@@ -227,6 +227,7 @@ def test_the_queryspec_path_asks_back_too(database):
 
     spec = QuerySpec(
         answerable=True,
+        records_from=RecordSource(table=DEVICES),
         dimensions=[
             Dimension(table=DEVICES, column="serial", label="시리얼"),
             Dimension(table=DEVICES, column="model", label="모델"),

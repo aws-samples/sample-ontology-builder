@@ -71,7 +71,7 @@ def world(query_factory):
     runner.snapshot = lambda *_: SNAPSHOT
     runner.relations = lambda *_: {}
     runner._kept_newest = lambda *_: {}
-    runner._measured_beside = lambda *_: None
+    runner._measure_on_demand = lambda *_: None
     return runner, questions, question
 
 

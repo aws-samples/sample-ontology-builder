@@ -1,8 +1,10 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { expect, test, vi } from 'vitest';
 import { sending, type Question, type ScopeSelection } from '../../lib/questions';
 import { ClarificationGroup } from './ClarificationGroup';
+import { ConversationActivity, HistoryHost } from './ConversationActivity';
 
 function question(id: string, scope?: ScopeSelection): Question {
   return {
@@ -56,7 +58,9 @@ async function chooseBoth(user: ReturnType<typeof userEvent.setup>) {
 
 test('independent choices submit exact snapshots once, only after final review', async () => {
   const { user, props } = setup();
-  expect(screen.getByText('0 / 2개 준비됨')).toBeInTheDocument();
+  expect(screen.getByText('선택 완료 0 / 2')).toBeInTheDocument();
+  expect(screen.getByText('답변 선택을 기다리고 있습니다.')).toBeInTheDocument();
+  expect(screen.getByText(/선택만으로는 전송되지 않습니다/)).toBeInTheDocument();
   expect(screen.getAllByRole('radio').some((input) => (input as HTMLInputElement).checked)).toBe(
     false,
   );
@@ -121,7 +125,7 @@ test('new questions and changed offers preserve unrelated drafts but invalidate 
     'aria-selected',
     'true',
   );
-  expect(screen.getByText('2 / 3개 준비됨')).toBeInTheDocument();
+  expect(screen.getByText('선택 완료 2 / 3')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '답변 제출하고 계속' })).toBeNull();
   await user.click(screen.getByRole('radio', { name: /^일반 비품/ }));
   await user.click(screen.getByRole('tab', { name: '검토' }));
@@ -131,7 +135,7 @@ test('new questions and changed offers preserve unrelated drafts but invalidate 
     'aria-selected',
     'true',
   );
-  expect(screen.getByText('2 / 3개 준비됨')).toBeInTheDocument();
+  expect(screen.getByText('선택 완료 2 / 3')).toBeInTheDocument();
   await user.click(screen.getByRole('tab', { name: north.question }));
   expect(screen.getByRole('radio', { name: /^업무용 장비/ })).toBeChecked();
   expect(props.onReplyBatch).not.toHaveBeenCalled();
@@ -143,7 +147,7 @@ test('failed intake keeps drafts for a reviewed retry', async () => {
   await user.click(screen.getByRole('button', { name: '답변 제출하고 계속' }));
   rerender(<ClarificationGroup {...props} failed />);
   expect(screen.getByRole('alert')).toHaveTextContent('선택은 유지');
-  expect(screen.getByText('2 / 2개 준비됨')).toBeInTheDocument();
+  expect(screen.getByText('선택 완료 2 / 2')).toBeInTheDocument();
   await user.click(screen.getByRole('tab', { name: '검토' }));
   await user.click(screen.getByRole('button', { name: '답변 제출하고 계속' }));
   expect(props.onReplyBatch).toHaveBeenCalledTimes(2);
@@ -162,7 +166,7 @@ test('sequential acknowledgements stay grouped and unaccepted dispatch retries o
   // The batch turn can finish with a per-item error after HTTP intake succeeded.
   rerender(<ClarificationGroup {...props} questions={[accepted, north]} />);
   expect(screen.getByRole('alert')).toHaveTextContent('아직 반영되지 않은');
-  expect(screen.getByText('1 / 1개 준비됨')).toBeInTheDocument();
+  expect(screen.getByText('선택 완료 1 / 1')).toBeInTheDocument();
   await user.click(screen.getByRole('tab', { name: '검토' }));
   await user.click(screen.getByRole('button', { name: '답변 제출하고 계속' }));
   expect(props.onReply).toHaveBeenCalledExactlyOnceWith(north.id, { option: 1, remember: false });
@@ -194,6 +198,10 @@ test.each([{ busy: true }, { canReply: false }])(
     await chooseBoth(user);
     rerender(<ClarificationGroup {...props} {...overrides} />);
     expect(screen.getByRole('button', { name: '답변 제출하고 계속' })).toBeDisabled();
+    expect(
+      screen.getByText(/이전 요청이 끝날 때까지 선택·제출이 잠겨 있습니다/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('답변 선택을 기다리고 있습니다.')).not.toBeInTheDocument();
     await user.click(screen.getByRole('tab', { name: south.question }));
     for (const input of within(screen.getByRole('tabpanel')).getAllByRole('radio'))
       expect(input).toBeDisabled();
@@ -245,3 +253,275 @@ test('readable group subjects do not rewrite the exact scope snapshot sent to th
   expect(props.onReplyBatch.mock.calls[0][0][0].scope_selection.parts[0].question).toBe(raw);
   expect(JSON.stringify(scoped)).toBe(before);
 });
+
+test('new sibling offers keep the active item and its unsubmitted choice in place', async () => {
+  const { user, props, rerender } = setup();
+  await user.click(screen.getByRole('radio', { name: /^일반 비품/ }));
+  await user.click(screen.getByRole('tab', { name: north.question }));
+  await user.click(screen.getByRole('radio', { name: /^업무용 장비/ }));
+  const added = question('동부');
+  rerender(<ClarificationGroup {...props} questions={[south, north, added]} />);
+  expect(screen.getByRole('tab', { name: north.question })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  expect(screen.getByRole('heading', { name: north.question })).toBeInTheDocument();
+  expect(screen.getByRole('radio', { name: /^업무용 장비/ })).toBeChecked();
+  expect(screen.getByText('선택 완료 2 / 3')).toBeInTheDocument();
+  expect(props.onReply).not.toHaveBeenCalled();
+  expect(props.onReplyBatch).not.toHaveBeenCalled();
+});
+
+test('four long questions use short numbered tabs with their full accessible subjects', async () => {
+  const questions = ['북부', '남부', '동부', '서부'].map((name) => ({
+    ...question(name),
+    question: `같은 긴 설명으로 시작하는 구매 요청의 여러 조건을 확인합니다. ${name}의 적용 기준은 무엇인가요?`,
+  }));
+  const { user, props } = setup(questions);
+  expect(screen.getAllByRole('tab')).toHaveLength(5);
+  for (const [index, item] of questions.entries()) {
+    const tab = screen.getByRole('tab', { name: item.question });
+    expect(within(tab).getByText(`항목 ${index + 1}`)).toBeInTheDocument();
+    expect(within(tab).getByTitle(item.question)).toHaveAttribute('data-question-id', item.id);
+  }
+  await user.click(screen.getByRole('radio', { name: /^일반 비품/ }));
+  expect(screen.getByText('선택 완료 1 / 4')).toBeInTheDocument();
+  await user.click(screen.getByRole('tab', { name: '검토' }));
+  expect(
+    screen.getByRole('button', {
+      name: new RegExp(questions[0].question.replace(/[.?]/g, '\\$&')),
+    }),
+  ).toHaveTextContent('선택 완료');
+  expect(screen.getByRole('button', { name: '답변 제출하고 계속' })).toBeDisabled();
+  expect(props.onReplyBatch).not.toHaveBeenCalled();
+});
+
+test('untouched choices start at the first displayed item as asynchronous offers arrive and reorder', () => {
+  const east = question('동부');
+  const { props, rerender } = setup([north, east]);
+  expect(screen.getByRole('tab', { name: north.question })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  rerender(<ClarificationGroup {...props} questions={[south, east, north]} />);
+  expect(screen.getByRole('tab', { name: south.question })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  expect(screen.getByRole('heading', { name: south.question })).toBeInTheDocument();
+  expect(screen.getByText('선택 완료 0 / 3')).toBeInTheDocument();
+  expect(props.onReply).not.toHaveBeenCalled();
+  expect(props.onReplyBatch).not.toHaveBeenCalled();
+});
+
+test('explicitly visiting a tab keeps that item through later arrivals even before choosing an answer', async () => {
+  const east = question('동부');
+  const { user, props, rerender } = setup([south, north]);
+  await user.click(screen.getByRole('tab', { name: north.question }));
+  rerender(<ClarificationGroup {...props} questions={[east, south, north]} />);
+  expect(screen.getByRole('tab', { name: north.question })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  expect(screen.getByRole('heading', { name: north.question })).toBeInTheDocument();
+  expect(screen.getByText('선택 완료 0 / 3')).toBeInTheDocument();
+  expect(props.onReply).not.toHaveBeenCalled();
+  expect(props.onReplyBatch).not.toHaveBeenCalled();
+});
+
+test('editing an answer keeps its tab when earlier items arrive', async () => {
+  const { user, props, rerender } = setup([north]);
+  await user.click(screen.getByRole('radio', { name: '직접 입력' }));
+  await user.type(screen.getByRole('textbox'), '작성 중인 답변');
+  rerender(<ClarificationGroup {...props} questions={[south, north]} />);
+  expect(screen.getByRole('tab', { name: north.question })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  expect(screen.getByRole('textbox')).toHaveValue('작성 중인 답변');
+  expect(props.onReply).not.toHaveBeenCalled();
+  expect(props.onReplyBatch).not.toHaveBeenCalled();
+});
+
+function LocatedGroup(props: Parameters<typeof ClarificationGroup>[0]) {
+  const [choiceHost, setChoiceHost] = useState<HTMLDivElement | null>(null);
+  const [historyHost, setHistoryHost] = useState<HTMLDivElement | null>(null);
+  return (
+    <HistoryHost.Provider value={historyHost}>
+      <ClarificationGroup
+        {...props}
+        choiceHost={choiceHost}
+        historyId="located-group"
+        historyLabel="Submitted purchase choices"
+      />
+      <div data-testid="current-choices" ref={setChoiceHost} />
+      <ConversationActivity onHost={setHistoryHost} />
+    </HistoryHost.Provider>
+  );
+}
+
+test('submitted choices move into history immediately and failed partial intake restores their drafts', async () => {
+  const props = {
+    questions: [south, north],
+    canReply: true,
+    busy: false,
+    failed: false,
+    onReply: vi.fn(),
+    onReplyBatch: vi.fn(),
+  };
+  const user = userEvent.setup();
+  const { container, rerender } = render(<LocatedGroup {...props} />);
+  const choices = screen.getByTestId('current-choices');
+  const history = container.querySelector<HTMLDetailsElement>('.conversation-activity')!;
+  expect(within(choices).getByRole('region', { name: '확인할 사항' })).toBeVisible();
+  expect(history.querySelector('[data-kind="selection"]')).toBeNull();
+  await chooseBoth(user);
+  await user.click(screen.getByRole('button', { name: '답변 제출하고 계속' }));
+
+  expect(choices).toBeEmptyDOMElement();
+  expect(history.open).toBe(false);
+  const record = history.querySelector('[data-record-id="located-group"]')!;
+  expect(record).toHaveAttribute('aria-label', 'Submitted purchase choices');
+  expect(record.querySelector('.clarification-group')).toHaveAttribute('aria-label', '답변 제출됨');
+  expect(record.querySelector('.clarification-group-submitted')).toHaveTextContent('답변 반영 중');
+  expect(record).not.toBeVisible();
+  expect(record.querySelector('input, textarea, button')).toBeNull();
+  expect(props.onReplyBatch).toHaveBeenCalledOnce();
+
+  const accepted = { ...south, status: 'clarified' as const };
+  rerender(<LocatedGroup {...props} questions={[accepted, north]} busy />);
+  expect(choices).toBeEmptyDOMElement();
+  expect(history.querySelector('[data-record-id="located-group"]')).toBe(record);
+  expect(record.querySelectorAll('.clarification-group-submitted small')[0]).toHaveTextContent(
+    '반영됨',
+  );
+  expect(record.querySelectorAll('.clarification-group-submitted small')[1]).toHaveTextContent(
+    '답변 반영 중',
+  );
+
+  rerender(<LocatedGroup {...props} questions={[accepted, north]} failed />);
+  expect(history.querySelector('[data-kind="selection"]')).toBeNull();
+  expect(within(choices).getByRole('region', { name: '확인할 사항' })).toBeVisible();
+  expect(within(choices).getByRole('alert')).toHaveTextContent('선택은 유지');
+  expect(within(choices).getByText('선택 완료 1 / 1')).toBeVisible();
+  await user.click(within(choices).getByRole('tab', { name: north.question }));
+  expect(within(choices).getByRole('radio', { name: /^업무용 장비/ })).toBeChecked();
+  await user.click(within(choices).getByRole('tab', { name: '검토' }));
+  await user.click(within(choices).getByRole('button', { name: '답변 제출하고 계속' }));
+  expect(props.onReply).toHaveBeenCalledExactlyOnceWith(north.id, {
+    option: 1,
+    remember: false,
+  });
+  expect(props.onReplyBatch).toHaveBeenCalledOnce();
+  expect(choices).toBeEmptyDOMElement();
+  expect(history.querySelectorAll('[data-record-id="located-group"]')).toHaveLength(1);
+});
+
+test('groups containing only scope questions name the current task before becoming a submitted receipt', async () => {
+  const scopes = [south, north].map((item, index) =>
+    question(item.id, {
+      id: String(index + 1).repeat(64),
+      max_selected: 1,
+      parts: [{ index, question: `${item.id} 조회 항목` }],
+    }),
+  );
+  const { user, props } = setup(scopes);
+  expect(screen.getByText('선택 2 / 2 · 제출 전')).toBeVisible();
+  expect(screen.getByText('아래 항목의 조회 범위는 아직 제출하지 않았습니다.')).toBeVisible();
+  expect(screen.queryByText('선택 완료 2 / 2')).toBeNull();
+  expect(props.onReply).not.toHaveBeenCalled();
+  expect(props.onReplyBatch).not.toHaveBeenCalled();
+  expect(screen.getByRole('region', { name: '조회할 항목 선택' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: '조회할 항목 선택' })).toBeVisible();
+  expect(screen.queryByRole('region', { name: '확인할 사항' })).toBeNull();
+  await user.click(screen.getByRole('tab', { name: '검토' }));
+  expect(props.onReplyBatch).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: '선택한 항목 조회' }));
+  expect(props.onReplyBatch).toHaveBeenCalledOnce();
+  expect(screen.getByRole('region', { name: '답변 제출됨' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: '답변 제출됨' })).toBeVisible();
+});
+
+test('an explicit shared-choice action fills only untouched identical offers and still requires review', async () => {
+  const same = {
+    ...north,
+    answer: { ...north.answer!, clarification: south.answer!.clarification },
+  };
+  const onPreview = vi.fn();
+  const props = {
+    questions: [south, same],
+    canReply: true,
+    busy: false,
+    onReply: vi.fn(),
+    onReplyBatch: vi.fn(),
+    onPreview,
+  };
+  render(<ClarificationGroup {...props} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('radio', { name: /^일반 비품/ }));
+  await user.click(screen.getByRole('button', { name: '같은 답을 1개 항목에도 적용' }));
+  expect(screen.getByText('선택 완료 2 / 2')).toBeVisible();
+  expect(onPreview).toHaveBeenLastCalledWith(north.id, { option: 0, remember: false });
+  expect(props.onReplyBatch).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('tab', { name: '검토' }));
+  expect(screen.getAllByText('일반 비품', { exact: true })).toHaveLength(2);
+  await user.click(screen.getByRole('button', { name: '답변 제출하고 계속' }));
+  expect(props.onReplyBatch).toHaveBeenCalledExactlyOnceWith(
+    [south, same].map((q) => ({
+      question_id: q.id,
+      knowledge_version: 12,
+      clarification: q.answer!.clarification,
+      scope_selection: null,
+      reply: { option: 0, remember: false },
+    })),
+  );
+});
+
+test('shared choices never overwrite another selected answer or infer equivalence from matching labels', async () => {
+  const same = {
+    ...north,
+    answer: { ...north.answer!, clarification: south.answer!.clarification },
+  };
+  const different = question('다른 기준');
+  different.answer!.clarification = {
+    ...south.answer!.clarification!,
+    options: south.answer!.clarification!.options.map((option) => ({
+      ...option,
+      meaning: 'Different population',
+    })),
+  };
+  const { user } = setup([south, same, different]);
+  await user.click(screen.getByRole('tab', { name: same.question }));
+  await user.click(screen.getByRole('radio', { name: /^업무용 장비/ }));
+  await user.click(screen.getByRole('tab', { name: south.question }));
+  await user.click(screen.getByRole('radio', { name: /^일반 비품/ }));
+  expect(screen.queryByRole('button', { name: /같은 답을/ })).toBeNull();
+  await user.click(screen.getByRole('tab', { name: same.question }));
+  expect(screen.getByRole('radio', { name: /^업무용 장비/ })).toBeChecked();
+  await user.click(screen.getByRole('tab', { name: different.question }));
+  expect(screen.getByRole('radio', { name: /^일반 비품/ })).not.toBeChecked();
+});
+
+test.each(['version', 'term', 'text'] as const)(
+  'shared choices exclude %s differences',
+  async (kind) => {
+    const first = {
+      ...south,
+      answer: { ...south.answer!, clarification: { ...south.answer!.clarification! } },
+    };
+    const same = {
+      ...north,
+      answer: { ...north.answer!, clarification: { ...south.answer!.clarification! } },
+    };
+    if (kind === 'version') same.answer.knowledge_version += 1;
+    if (kind === 'term') {
+      first.answer.clarification.kind = 'term';
+      same.answer.clarification.kind = 'term';
+    }
+    const { user } = setup([first, same]);
+    await user.click(
+      screen.getByRole('radio', { name: kind === 'text' ? '직접 입력' : /^일반 비품/ }),
+    );
+    expect(screen.queryByRole('button', { name: /같은 답을/ })).toBeNull();
+  },
+);

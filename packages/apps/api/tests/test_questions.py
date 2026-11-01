@@ -2226,12 +2226,10 @@ def test_an_evaluation_reads_a_key_s_alternatives_a_name_one_to_one_with_its_cod
     assert found == {"keyed": True, "plain": False}
 
 
-def test_the_newest_data_is_measured_beside_the_model_s_reading_and_read_after_it(
+def test_the_newest_data_is_measured_on_demand_after_the_model_reads_cached_dates(
     app, client, project_id, as_user, model, source_queries, monkeypatch
 ):
-    """2026-10-05: a greeting waited 5 s for 16 tables' newest data before the model was
-    asked. The model reads the newest data as kept; what is due is measured in a thread
-    beside it, and the steps after the reading get it (answer's `fresh`)."""
+    """The model reads cached dates; execution's explicit fresh call measures them."""
     import threading
     from datetime import UTC, datetime
 
@@ -2290,11 +2288,10 @@ def test_the_newest_data_is_measured_beside_the_model_s_reading_and_read_after_i
     assert seen[-1] == {"read": {"base_dt": "2026-09-26"}, "after": None}
 
 
-def test_a_reply_in_words_never_waits_for_the_newest_data_measured_beside_it(
+def test_a_reply_in_words_never_starts_a_data_clock_measurement(
     app, client, project_id, as_user, model, source_queries, monkeypatch
 ):
-    """79's check: an answer that read no data (a chat reply past the greeting list) is
-    returned while the newest data is still being measured."""
+    """A chat reply starts no source query, even when every clock is stale."""
     import threading
 
     from application.questions import newest_data, question_runner
@@ -2303,11 +2300,13 @@ def test_a_reply_in_words_never_waits_for_the_newest_data_measured_beside_it(
     connected(client, project_id, as_user)
     runner = app.state.question_runner
     released = threading.Event()
-    monkeypatch.setattr(newest_data, "_due", lambda *_a: True)  # always measured beside
+    monkeypatch.setattr(newest_data, "_due", lambda *_a: True)  # all clocks are stale
     measure = runner._newest
+    started_measurements = []
 
     def held(*args):
-        released.wait(10)  # measuring until the test lets it go
+        started_measurements.append(args)
+        released.wait(10)  # a regression would block for ten seconds
         return measure(*args)
 
     monkeypatch.setattr(runner, "_newest", held)
@@ -2326,6 +2325,7 @@ def test_a_reply_in_words_never_waits_for_the_newest_data_measured_beside_it(
     released.set()
     # Returned while the measurement was held: it did not wait for it (10 s if it had).
     assert replied.status == "chat" and waited < 2
+    assert started_measurements == []
 
 
 def test_a_source_not_reached_is_said_in_its_own_words_and_no_later_path_tries(

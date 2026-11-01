@@ -91,6 +91,8 @@ export type Answer = {
   spec: {
     measures: Measure[];
     dimensions: Dimension[];
+    /** The declared population of a record list; absent in older answers. */
+    records_from?: { table: string } | null;
     filters?: { table: string; column: string; op: string; value: string | string[] }[];
     period: { start: string; end: string } | null;
     /** The first or last n, when the question asked for them. */
@@ -198,6 +200,8 @@ export type Question = {
     option: number | null;
     text: string | null;
     remember?: boolean;
+    scope_selection_id?: string;
+    selected_parts?: number[];
   } | null;
   /** The answer to a clarification this question was answered with, kept nowhere else. */
   applied_answer?: { term: string; meaning: string } | null;
@@ -220,6 +224,8 @@ export type Question = {
    * reader's data access no longer covers what it read. '' or absent: served whole.
    */
   withheld?: string;
+  /** Opaque evidence that the served row had fields removed for the reader's scope. */
+  projection_scope?: string;
 };
 
 /** The reasons an answer is withheld that this screen says in its own words. */

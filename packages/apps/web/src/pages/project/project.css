@@ -3465,3 +3465,112 @@ button.sources-panel-preview:hover .mini-graph circle {
   font-size: 12px;
   line-height: 1.5;
 }
+
+/* Keep the chat usable at narrow phone widths without changing other pages. */
+@media (max-width: 359px) {
+  body:has(.question-main) {
+    min-width: 320px;
+  }
+  .project-canvas:has(.question-main) {
+    padding-inline: 8px;
+  }
+}
+
+/* A short viewport reserves room for the active choice body and its controls. */
+@media (max-height: 600px) {
+  body:has(.question-thread[data-has-choices]) {
+    --header-height: 48px;
+    --project-content-top: 4px;
+  }
+  .project-canvas:has(.question-thread[data-has-choices]) {
+    padding-bottom: 8px;
+  }
+  .glass-workspace:has(.question-thread[data-has-choices]) {
+    height: calc(100dvh - var(--header-height) - 8px);
+    row-gap: 4px;
+  }
+  .glass-workspace:has(.question-thread[data-has-choices]) .knowledge-deck {
+    --deck-top-space: 4px;
+    --deck-gutter: 4px;
+  }
+  .glass-workspace:has(.question-thread[data-has-choices]) .deck-fold {
+    padding: 6px 10px;
+  }
+  .question-main:has(.question-thread[data-has-choices]) {
+    padding-bottom: 4px;
+  }
+  .question-thread[data-has-choices] {
+    padding-block: 8px;
+    scroll-padding-block: 8px;
+  }
+  .question-main:has(.question-thread[data-has-choices]) .question-compose-area {
+    padding-top: 6px;
+  }
+  .question-main:has(.question-thread[data-has-choices]) .conversation-progress {
+    flex-wrap: nowrap;
+    gap: 6px;
+    margin-bottom: 6px;
+    padding: 6px 8px;
+  }
+  .question-main:has(.question-thread[data-has-choices]) .conversation-progress-copy {
+    gap: 6px;
+  }
+  .question-main:has(.question-thread[data-has-choices]) .conversation-progress-actions {
+    margin-left: 0;
+  }
+  .question-main:has(.question-thread[data-has-choices]) .composer-input {
+    padding: 7px 10px 0;
+  }
+  .question-main:has(.question-thread[data-has-choices]) .question-composer textarea {
+    max-height: 48px;
+  }
+  .question-main:has(.question-thread[data-has-choices]) .composer-footer {
+    padding: 4px 8px 7px;
+    gap: 6px;
+  }
+  .question-main:has(.question-thread[data-has-choices]) .send-button {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+@media (min-width: 600px) and (max-height: 600px) {
+  .question-main:has(.question-thread[data-has-choices]) .question-compose-area {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+    align-items: center;
+  }
+  .question-main:has(.question-thread[data-has-choices]) .conversation-progress {
+    margin: 0;
+  }
+  .question-main:has(.question-thread[data-has-choices]) .question-composer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    min-width: 0;
+    border-radius: 14px;
+  }
+  .question-main:has(.question-thread[data-has-choices]) .composer-input {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+    padding: 7px 10px;
+  }
+  .question-main:has(.question-thread[data-has-choices]) .composer-footer {
+    grid-column: 2;
+    grid-row: 1;
+    padding: 7px 8px 7px 0;
+  }
+  .question-main:has(.question-thread[data-has-choices]) .composer-notice,
+  .question-main:has(.question-thread[data-has-choices]) .composer-error,
+  .question-main:has(.question-thread[data-has-choices])
+    .question-compose-area
+    > .conversation-refresh,
+  .question-main:has(.question-thread[data-has-choices]) .question-compose-area > .load-error {
+    grid-column: 1 / -1;
+  }
+  .question-main:has(.question-thread[data-has-choices]) .composer-hint {
+    display: none;
+  }
+}

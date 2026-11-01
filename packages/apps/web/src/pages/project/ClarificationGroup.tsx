@@ -6,14 +6,17 @@ import { panelId, TabList, tabId } from '../../components/Tabs';
 import type { ClarificationBatchItem, ClarifyReply, Question } from '../../lib/questions';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { questionLabels } from './question-labels';
+import { ChoiceLocation } from './ChoiceLocation';
+import { HistoryRecord } from './ConversationActivity';
 import {
   clarificationOffer,
   clarificationReply,
-  emptyClarificationDraft,
   isPendingClarification,
   type ClarificationDraft,
   type ClarificationOffer,
 } from './clarification-batch';
+import { useChoiceLayout } from './useChoiceLayout';
+import { useChoiceDrafts } from './ChoiceDrafts';
 import './scope-selection.css';
 import './clarification-group.css';
 
@@ -21,6 +24,7 @@ type GroupState = {
   offers: string;
   drafts: Record<string, ClarificationDraft>;
   active: string;
+  interacted: boolean;
   reviewed: string;
   wasBusy: boolean;
   sawOwnBusy: boolean;
@@ -32,21 +36,30 @@ type GroupState = {
 export function ClarificationGroup({
   questions,
   snapshot,
+  choiceHost,
+  historyId,
+  historyLabel,
   canReply,
   busy,
   failed = false,
   onReply,
   onReplyBatch,
+  onPreview,
 }: {
   questions: Question[];
   snapshot?: KnowledgeSnapshot;
+  choiceHost?: HTMLElement | null;
+  historyId?: string;
+  historyLabel?: string;
   canReply: boolean;
   busy: boolean;
   failed?: boolean;
   onReply: (id: string, reply: ClarifyReply) => void;
   onReplyBatch: (items: ClarificationBatchItem[]) => void;
+  onPreview?: (id: string, reply: ClarifyReply | undefined) => void;
 }) {
   const { t } = useTranslation('project');
+  const retained = useChoiceDrafts();
   const label = (text: string, context = text) => questionLabels(text, snapshot, context);
   const id = useId();
   const offers = questions
@@ -55,10 +68,9 @@ export function ClarificationGroup({
   const offerKey = offers.map((offer) => offer.signature).join('\n');
   const [state, setState] = useState<GroupState>(() => ({
     offers: offerKey,
-    drafts: Object.fromEntries(
-      offers.map((offer) => [offer.question.id, emptyClarificationDraft(offer)]),
-    ),
+    drafts: Object.fromEntries(offers.map((offer) => [offer.question.id, retained.read(offer)])),
     active: offers[0]?.question.id ?? 'review',
+    interacted: false,
     reviewed: '',
     wasBusy: busy,
     sawOwnBusy: false,
@@ -74,7 +86,7 @@ export function ClarificationGroup({
         const previous = state.drafts[offer.question.id];
         return [
           offer.question.id,
-          previous?.signature === offer.signature ? previous : emptyClarificationDraft(offer),
+          previous?.signature === offer.signature ? previous : retained.read(offer),
         ];
       }),
     );
@@ -99,11 +111,13 @@ export function ClarificationGroup({
       sawOwnBusy: retry ? false : state.sawOwnBusy || (hadSent && busy),
       retry: state.retry || (retry && remaining.length > 0),
       reviewed: changed || retry ? '' : state.reviewed,
+      // Until the reader starts, asynchronous arrival order must not leave a later tab selected.
       active: changed
-        ? (newOffer?.question.id ??
-          (offers.some((offer) => offer.question.id === state.active)
+        ? !state.interacted
+          ? (offers[0]?.question.id ?? 'review')
+          : offers.some((offer) => offer.question.id === state.active)
             ? state.active
-            : (offers[0]?.question.id ?? 'review')))
+            : (newOffer?.question.id ?? offers[0]?.question.id ?? 'review')
         : state.active,
     };
     setState(current);
@@ -120,42 +134,80 @@ export function ClarificationGroup({
   const locked = busy || !canReply;
   const allSubmitted = offers.length > 0 && candidates.length === 0;
   const allConfirmed = offers.every((offer) => offer.question.status === 'clarified');
+  const scopeOnly = offers.every((offer) => offer.snapshot.scope_selection);
+  const title = t(
+    allSubmitted
+      ? 'clarificationGroup.submitted'
+      : scopeOnly
+        ? 'scopeSelection.title'
+        : 'clarificationGroup.title',
+  );
   const tabs = [...offers.map((offer) => offer.question.id), 'review'];
   const active = tabs.includes(current.active) ? current.active : tabs[0];
+  const choiceLayout = useChoiceLayout(active, !allSubmitted);
   const at = tabs.indexOf(active);
   const offer = offers.find((item) => item.question.id === active);
   const draft = offer ? current.drafts[offer.question.id] : undefined;
+  // Reuse a choice only after an explicit action, for identical questions about
+  // the same value. Existing drafts and different meanings remain independent.
+  const sameChoiceOffers =
+    offer &&
+    draft &&
+    typeof draft.choice === 'number' &&
+    !offer.snapshot.scope_selection &&
+    offer.snapshot.clarification?.kind === 'choice'
+      ? candidates.filter((item) => {
+          const target = current.drafts[item.question.id];
+          return (
+            item.question.id !== offer.question.id &&
+            item.question.conversation_id === offer.question.conversation_id &&
+            item.snapshot.knowledge_version === offer.snapshot.knowledge_version &&
+            !item.snapshot.scope_selection &&
+            target.choice === null &&
+            target.text === '' &&
+            JSON.stringify(item.snapshot.clarification) ===
+              JSON.stringify(offer.snapshot.clarification)
+          );
+        })
+      : [];
+  const applySameChoice = () => {
+    if (locked || !draft || draft.sent || typeof draft.choice !== 'number') return;
+    const changed = Object.fromEntries(
+      sameChoiceOffers.map((item) => {
+        const next = { ...current.drafts[item.question.id], choice: draft.choice, remember: false };
+        retained.write(item, next);
+        onPreview?.(item.question.id, clarificationReply(item, next));
+        return [item.question.id, next];
+      }),
+    );
+    setState((previous) => ({
+      ...previous,
+      interacted: true,
+      reviewed: '',
+      drafts: { ...previous.drafts, ...changed },
+    }));
+  };
   useEffect(() => {
     if (!allSubmitted) submitted.current = '';
   }, [allSubmitted, current.retry]);
-  useEffect(() => {
-    const button = document.getElementById(tabId(id, active));
-    const list = button?.parentElement;
-    if (!button || !list || allSubmitted) return;
-    // Keep the selected tab visible without moving the surrounding conversation.
-    const reveal = () => {
-      const target = button.getBoundingClientRect();
-      const bounds = list.getBoundingClientRect();
-      if (target.left < bounds.left) list.scrollLeft -= bounds.left - target.left;
-      else if (target.right > bounds.right) list.scrollLeft += target.right - bounds.right;
-    };
-    reveal();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(reveal);
-    observer.observe(list);
-    return () => observer.disconnect();
-  }, [active, allSubmitted, id]);
   const move = (next: string) => {
     setState((previous) => ({
       ...previous,
       active: next,
+      interacted: true,
       reviewed: next === 'review' ? reviewKey : '',
     }));
   };
   const update = (change: Partial<ClarificationDraft>) => {
     if (!offer || locked || offer.question.status === 'clarified' || draft?.sent) return;
+    onPreview?.(
+      offer.question.id,
+      clarificationReply(offer, { ...current.drafts[offer.question.id], ...change }),
+    );
+    retained.write(offer, { ...current.drafts[offer.question.id], ...change });
     setState((previous) => ({
       ...previous,
+      interacted: true,
       reviewed: '',
       drafts: {
         ...previous.drafts,
@@ -199,21 +251,25 @@ export function ClarificationGroup({
           ? t('clarificationGroup.ready')
           : t('clarificationGroup.choose');
   if (!offers.length) return null;
-  return (
+  const content = (
     <section
+      ref={choiceLayout}
       className="scope-selection clarification-group"
-      aria-label={t('clarificationGroup.title')}
+      aria-label={title}
       aria-busy={busy || undefined}
     >
       <header className="scope-selection-heading">
         <div>
           <HelpCircle size={18} aria-hidden="true" />
-          <h3>{t('clarificationGroup.title')}</h3>
+          <h3>{title}</h3>
         </div>
         <output aria-live="polite">
           {allSubmitted
             ? t(allConfirmed ? 'clarificationGroup.submitted' : 'clarificationGroup.sending')
-            : t('clarificationGroup.count', { ready: batch.length, total: candidates.length })}
+            : t(scopeOnly ? 'clarificationGroup.scopeCount' : 'clarificationGroup.count', {
+                ready: batch.length,
+                total: candidates.length,
+              })}
         </output>
       </header>
       {allSubmitted ? (
@@ -233,7 +289,20 @@ export function ClarificationGroup({
         </div>
       ) : (
         <>
-          <p className="scope-selection-description">{t('clarificationGroup.description')}</p>
+          <div className="clarification-group-guidance">
+            <p className="clarification-group-waiting" role="status">
+              {t(
+                locked
+                  ? 'clarificationGroup.busy'
+                  : scopeOnly
+                    ? 'clarificationGroup.scopeWaiting'
+                    : 'clarificationGroup.waiting',
+              )}
+            </p>
+            <p className="scope-selection-description">
+              {t(scopeOnly ? 'scopeSelection.description' : 'clarificationGroup.description')}
+            </p>
+          </div>
           <TabList
             label={t('clarificationGroup.tabs')}
             tabs={tabs}
@@ -243,18 +312,29 @@ export function ClarificationGroup({
             className="scope-selection-tabs clarification-group-tabs"
             render={(key) => {
               const item = offers.find((candidate) => candidate.question.id === key);
-              return item ? (
-                <>
-                  <span className="clarification-group-tab-number" aria-hidden="true">
-                    {offers.indexOf(item) + 1}
+              if (!item) return <span>{t('scopeSelection.review')}</span>;
+              const complete =
+                item.question.status === 'clarified' ||
+                Boolean(clarificationReply(item, current.drafts[item.question.id]));
+              const subject = label(item.question.question);
+              return (
+                <span
+                  className="clarification-group-tab-content"
+                  title={subject}
+                  data-question-id={item.question.id}
+                >
+                  <span className="clarification-group-tab-label" aria-hidden="true">
+                    {t('clarificationGroup.item', { number: offers.indexOf(item) + 1 })}
                   </span>
-                  <span title={label(item.question.question)}>{label(item.question.question)}</span>
-                  {clarificationReply(item, current.drafts[item.question.id]) && (
-                    <Check size={13} aria-hidden="true" />
-                  )}
-                </>
-              ) : (
-                <span>{t('scopeSelection.review')}</span>
+                  <span className="visually-hidden">{subject}</span>
+                  <span
+                    className="clarification-group-tab-check"
+                    data-complete={complete || undefined}
+                    aria-hidden="true"
+                  >
+                    {complete && <Check size={13} />}
+                  </span>
+                </span>
               );
             }}
           />
@@ -397,6 +477,24 @@ export function ClarificationGroup({
                             </span>
                           </label>
                         </div>
+                        {sameChoiceOffers.length > 0 && (
+                          <div className="clarification-group-shared">
+                            <button type="button" onClick={applySameChoice}>
+                              {t('clarificationGroup.applySame', {
+                                count: sameChoiceOffers.length,
+                              })}
+                            </button>
+                            <span>
+                              {sameChoiceOffers
+                                .map((item) =>
+                                  t('clarificationGroup.item', {
+                                    number: offers.indexOf(item) + 1,
+                                  }),
+                                )
+                                .join(' · ')}
+                            </span>
+                          </div>
+                        )}
                         {draft.choice === 'text' && (
                           <textarea
                             className="clarify-text"
@@ -448,7 +546,7 @@ export function ClarificationGroup({
                   disabled={locked || !ready || current.reviewed !== reviewKey}
                   onClick={submit}
                 >
-                  {t('clarificationGroup.submit')}
+                  {t(scopeOnly ? 'scopeSelection.submit' : 'clarificationGroup.submit')}
                 </Button>
               ) : (
                 <Button onClick={() => move(tabs[at + 1])}>
@@ -466,5 +564,18 @@ export function ClarificationGroup({
         </>
       )}
     </section>
+  );
+  // Keep the drafts mounted while their presentation moves between current choices and history.
+  return (
+    <HistoryRecord
+      kind="selection"
+      id={historyId ?? `group-${id}`}
+      label={historyLabel}
+      active={allSubmitted}
+    >
+      <ChoiceLocation active={!allSubmitted} host={choiceHost}>
+        {content}
+      </ChoiceLocation>
+    </HistoryRecord>
   );
 }

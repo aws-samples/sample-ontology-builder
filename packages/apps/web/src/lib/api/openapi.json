@@ -26421,6 +26421,17 @@
       "title": "Dimensions",
       "default": []
      },
+     "records_from": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RecordSource"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "측정값 없는 기록 목록의 기준 테이블. 관련 테이블의 기록이 없어도 이 테이블의 해당 기록을 목록에 남깁니다. 집계·인사·확인 질문에는 null. 출력 컬럼 순서로 정하지 말고 질문이 어떤 기록을 묻는지로 정합니다."
+     },
      "filters": {
       "items": {
        "$ref": "#/components/schemas/Condition"
@@ -26917,6 +26928,16 @@
       "type": "array",
       "title": "Ratios",
       "default": []
+     },
+     "population": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReadPopulation"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",
@@ -27137,6 +27158,29 @@
     "title": "ReadPeriod",
     "description": "The partitions of a table read, from `start` to `end` as the SQL keeps them (None:\nnot kept on that side, every partition when both are); `how`, the note code they\nwere chosen with (\"\" the question's period)."
    },
+   "ReadPopulation": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "const": "related_records_only",
+      "title": "Kind",
+      "default": "related_records_only"
+     },
+     "rows_from": {
+      "$ref": "#/components/schemas/ReadTable"
+     },
+     "containing_records": {
+      "$ref": "#/components/schemas/ReadTable"
+     }
+    },
+    "type": "object",
+    "required": [
+     "rows_from",
+     "containing_records"
+    ],
+    "title": "ReadPopulation",
+    "description": "A query driven by related records, not all of their containing records.\n\nBoth tables occur in the SQL and were visible when read. This structural fact\nsays nothing about which population the person wanted or whether data is absent."
+   },
    "ReadRatio": {
     "properties": {
      "column": {
@@ -27326,6 +27370,22 @@
     },
     "type": "object",
     "title": "ReconcileInput"
+   },
+   "RecordSource": {
+    "properties": {
+     "table": {
+      "type": "string",
+      "minLength": 1,
+      "title": "Table",
+      "description": "기록 목록의 기준 테이블: 카탈로그의 table id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "table"
+    ],
+    "title": "RecordSource",
+    "description": "The table whose records a plain list is about, explicitly selected by its author."
    },
    "ReferenceCase": {
     "properties": {
@@ -33950,6 +34010,11 @@
      "withheld": {
       "type": "string",
       "title": "Withheld",
+      "default": ""
+     },
+     "projection_scope": {
+      "type": "string",
+      "title": "Projection Scope",
       "default": ""
      }
     },

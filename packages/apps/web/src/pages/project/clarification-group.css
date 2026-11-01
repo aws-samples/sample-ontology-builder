@@ -1,16 +1,60 @@
 .clarification-group {
+  display: flex;
+  flex-direction: column;
   margin-bottom: 18px;
 }
-.clarification-group-tabs > button {
-  max-width: min(220px, 45vw);
+.clarification-group-guidance {
+  margin: 12px 0 16px;
 }
-.clarification-group-tab-number {
-  flex: none;
-  color: var(--brand);
+.clarification-group-waiting {
+  margin: 0;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.65;
+}
+.clarification-group-guidance .scope-selection-description {
+  margin: 4px 0 0;
+  line-height: 1.6;
+}
+.clarification-group-tabs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
+  gap: 6px;
+  overflow: visible;
+}
+.clarification-group-tabs > button {
+  position: relative;
+  justify-content: center;
+  min-width: 0;
+  max-width: none;
+  padding-inline: 8px;
+}
+.clarification-group-tab-content {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+}
+.clarification-group-tab-label {
   font-variant-numeric: tabular-nums;
 }
-.clarification-group-panel {
-  height: min(360px, 46dvh);
+.clarification-group-tab-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+}
+.clarification-group-tab-check[data-complete] {
+  border-color: transparent;
+  background: rgb(var(--teal-rgb) / 14%);
+}
+.clarification-group > .scope-selection-footer {
+  flex-shrink: 0;
 }
 .clarification-group-prompt {
   margin: 0 0 15px;
@@ -135,12 +179,69 @@
   flex: none;
 }
 @media (max-width: 600px) {
-  .clarification-group-panel {
-    height: clamp(180px, calc(100dvh - 640px), 280px);
-    min-height: 180px;
-  }
   .clarification-group-review button {
     display: grid;
     gap: 4px;
+  }
+}
+
+@media (max-width: 600px), (max-height: 760px) {
+  .clarification-group-guidance {
+    margin: 8px 0 10px;
+  }
+  .clarification-group-guidance .clarification-group-waiting {
+    display: none;
+  }
+  .clarification-group > .scope-selection-footer > .clarification-group-note {
+    display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .clarification-group-tabs {
+    grid-template-columns: repeat(auto-fit, minmax(54px, 1fr));
+    gap: 4px;
+  }
+  .clarification-group-tabs > button {
+    padding-inline: 4px;
+    font-size: 11px;
+  }
+  .clarification-group-tab-content {
+    gap: 3px;
+  }
+  .clarification-group-tab-check {
+    width: 12px;
+    height: 12px;
+  }
+}
+
+.clarification-group-shared {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.clarification-group-shared button {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--link);
+  font: inherit;
+  cursor: pointer;
+}
+
+/* Many steps remain reachable without consuming the short viewport vertically. */
+@media (max-height: 600px), (max-width: 359px) {
+  .clarification-group-tabs {
+    display: flex;
+    overflow-x: auto;
+  }
+  .clarification-group-tabs > button {
+    min-width: 58px;
   }
 }

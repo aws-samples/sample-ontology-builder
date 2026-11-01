@@ -17,6 +17,11 @@ from core.response_language import ResponseLanguage, ResponseLanguageClient
 # The worker: a registered evaluation's agent-path answers (knoria_api.evaluation_agent).
 RUNS_AS = {"ClaudeAgentModel": ("answerer", "worker")}
 
+# Give a slow first response more time before failing the transport. This does not
+# reduce first-token latency or add a retry. The loop renews its 120 s lease before
+# each model call; keep a 30 s margin instead of allowing a silent call to outlive it.
+AGENT_READ_TIMEOUT_SECONDS = 90
+
 CACHE_POINT = {"cachePoint": {"type": "default"}}
 
 
@@ -110,7 +115,7 @@ class ClaudeAgentModel:
         self.client = client or model_client(
             Config(
                 connect_timeout=5,
-                read_timeout=60,
+                read_timeout=AGENT_READ_TIMEOUT_SECONDS,
                 retries={"total_max_attempts": 1, "mode": "standard"},
             ),
             streaming=True,

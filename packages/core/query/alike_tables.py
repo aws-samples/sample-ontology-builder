@@ -152,7 +152,7 @@ def _read(snapshot: KnowledgeSnapshot, spec: QuerySpec, *, scope_refs: bool = Fa
     `scope_refs`, the tables its conditions, nested figures and windows read too. Never
     the tables a term it assumed or a question back refers to."""
     metrics = {m.id: m for m in snapshot.metrics}
-    tables: list[str] = []
+    tables: list[str] = [spec.records_from.table] if spec.records_from is not None else []
     for measure in spec.measures:
         metric = metrics.get(measure.metric) if measure.metric else None
         tables += [t for t in (metric.table if metric else measure.table,) if t]

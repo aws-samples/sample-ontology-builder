@@ -41,6 +41,11 @@ class ResponseLanguageClient:
             "system": [*request.get("system", []), {"text": response_instruction(self.language)}],
         }
 
+    def table_pick_cache_key(self, request: dict[str, Any]) -> Any:
+        from core.query.table_pick_cache import request_key
+
+        return request_key(self.client, self._request(request))
+
     def converse(self, **request: Any) -> Any:
         return self.client.converse(**self._request(request))
 

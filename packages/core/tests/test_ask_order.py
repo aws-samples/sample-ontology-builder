@@ -20,7 +20,7 @@ from core.knowledge.model import ColumnKnowledge, MetricKnowledge, TableKnowledg
 from core.knowledge.name_collisions import with_name_collisions
 from core.query.answer import answer
 from core.query.metric_choice import metric_choice, namesake_choice
-from core.query.spec import AssumedTerm, Condition, Dimension, Measure, QuerySpec
+from core.query.spec import AssumedTerm, Condition, Dimension, Measure, QuerySpec, RecordSource
 from core.query.value_probe import forget_measured
 
 # --- 1. The service first, then its own metrics ---------------------------------------
@@ -298,6 +298,7 @@ def _profiles() -> tuple:
     )
     spec = QuerySpec(
         answerable=True,
+        records_from=RecordSource(table="dw.fleet_devices"),
         dimensions=[Dimension(table="dw.fleet_devices", column="device_id", label="단말")],
         filters=[
             Condition(table="dw.fleet_devices", column="profile_name", op="=", value="Kiosk-Plan")

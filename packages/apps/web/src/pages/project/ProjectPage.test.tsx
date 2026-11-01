@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { HeaderSlotContext } from '../../app/HeaderSlot';
 import { setAnswerer } from '../../lib/answerStream';
 import { setAgentChat } from '../../lib/agentChat';
+import { keys } from '../../lib/query-keys';
 import { ProjectPage } from './ProjectPage';
 import { sideKnowledge, knowledgePage } from '../../test-knowledge';
 import { waitUntil } from '../../test-wait';
@@ -81,6 +82,7 @@ function renderPage(
   questions: Question[] = [],
   analyses: unknown[] = [],
   entry = '/projects/p1',
+  client = new QueryClient(),
 ) {
   vi.stubGlobal(
     'fetch',
@@ -123,8 +125,27 @@ function renderPage(
           : Response.json({ detail: '아직 적용된 지식이 없습니다.' }, { status: 404 });
       }
       if (url.endsWith('/reply')) {
-        replies.push(JSON.parse(String(init?.body)));
-        return Response.json({ ...questions[0], id: 'q2', status: 'running' }, { status: 202 });
+        const body = JSON.parse(String(init?.body));
+        replies.push(body);
+        const id = /\/questions\/([\w-]+)\/reply$/.exec(url)![1];
+        const at = questions.findIndex((question) => question.id === id);
+        const original = questions[at];
+        questions[at] = { ...original, status: 'clarified' };
+        const continued = {
+          ...original,
+          id: `${id}-reply`,
+          asked_at: new Date().toISOString(),
+          status: 'running',
+          answer: null,
+          term_answer: {
+            question_id: id,
+            option: body.option ?? null,
+            text: body.text ?? null,
+            remember: body.remember ?? false,
+          },
+        };
+        questions.push(continued);
+        return Response.json(continued, { status: 202 });
       }
       if (url.endsWith('/conversations')) {
         return Response.json({
@@ -140,7 +161,15 @@ function renderPage(
             : [],
         });
       }
-      if (url.endsWith('/conversations/c1/questions')) return Response.json({ questions });
+      if (url.endsWith('/conversations/c1/questions')) {
+        if (conversationReadFailure instanceof Error) throw conversationReadFailure;
+        if (conversationReadFailure)
+          return Response.json(
+            { detail: 'Conversation unavailable' },
+            { status: conversationReadFailure },
+          );
+        return Response.json({ questions });
+      }
       const one = /\/questions\/([\w-]+)$/.exec(url);
       if (one && !init?.method) return Response.json(questions.find((q) => q.id === one[1]));
       if (url.endsWith('/questions') && init?.method === 'POST') {
@@ -167,7 +196,7 @@ function renderPage(
     initialEntries: [entry],
   });
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
@@ -199,6 +228,7 @@ let optionsFail = false;
 // When set, what the page reads on the side fails or never answers.
 let failing = false;
 let collectionItems: unknown[] = [];
+let conversationReadFailure: number | Error | null = null;
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -213,6 +243,7 @@ afterEach(() => {
   optionsFail = false;
   failing = false;
   collectionItems = [];
+  conversationReadFailure = null;
   setAgentChat(undefined, false);
   vi.useRealTimers();
   setAnswerer(undefined, undefined);
@@ -642,9 +673,12 @@ test('an unknown word is asked back; the answer serves the question, kept only w
   expect(keep).not.toBeChecked();
   await userEvent.click(keep);
   await userEvent.click(screen.getByRole('button', { name: '답하기' }));
-  // Answered at once: the button goes, and the card says it is finding the answer.
+  // The submitted choice stays visible while one shared indicator tracks its continuation.
   expect(screen.queryByRole('button', { name: '답하기' })).toBeNull();
-  expect(screen.getByText('답을 찾는 중')).toBeInTheDocument();
+  const selected = (await screen.findByText('선택한 내용')).closest('details')!;
+  expect(selected).toBeVisible();
+  expect(within(selected).getByText('아스트라리 나이트메어')).toBeVisible();
+  expect(screen.getByRole('status', { name: '생각 중' })).toBeVisible();
   await waitUntil(() =>
     expect(replies).toEqual([{ option: 0, remember: true, response_language: 'ko' }]),
   );
@@ -877,4 +911,403 @@ test('server document capability enables questions when the global client agent 
   expect(
     screen.queryByRole('heading', { name: '먼저 데이터를 이어 주세요' }),
   ).not.toBeInTheDocument();
+});
+
+test('an older pending request keeps its choice with its own prompt after a newer independent question', async () => {
+  const old = {
+    id: 'older-request',
+    conversation_id: 'c1',
+    question: 'Earlier device lookup',
+    asked_at: '2026-11-01T00:00:00Z',
+    status: 'needs_clarification',
+    error: '',
+    answer: {
+      status: 'needs_clarification',
+      clarification: {
+        kind: 'choice',
+        term: 'customer scope',
+        question: 'Which scope for the earlier lookup?',
+        options: [{ label: 'Earlier company only', description: '', meaning: '', refers: [] }],
+      },
+    },
+  };
+  const later = {
+    id: 'newer-request',
+    conversation_id: 'c1',
+    question: 'A different independent question',
+    asked_at: '2026-11-01T00:01:00Z',
+    status: 'chat',
+    error: '',
+    answer: { status: 'chat', message: 'Different question answer.' },
+  };
+  renderPage([source], 'owner', [old, later]);
+  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
+  await userEvent.click(
+    await screen.findByRole('button', { name: /^(?!.* 삭제$).*Earlier device lookup/ }),
+  );
+  const scope = await screen.findByText('Which scope for the earlier lookup?');
+  expect(scope.closest('.agent-exchange')?.querySelector('.qa-question')).toHaveTextContent(
+    old.question,
+  );
+});
+
+test('an older request still waiting for choices does not reveal partial rows when a new request starts', async () => {
+  const old = {
+    id: 'older-request',
+    conversation_id: 'c1',
+    question: 'Earlier device lookup',
+    asked_at: '2026-11-01T00:00:00Z',
+    status: 'chat',
+    error: '',
+    parts: ['older-choice', 'older-result'],
+    answer: { status: 'chat', message: 'Earlier lookup preparation.' },
+  };
+  const pending = {
+    ...old,
+    id: 'older-choice',
+    question: 'Earlier scope selection',
+    status: 'needs_clarification',
+    parts: undefined,
+    agent_turn_id: old.id,
+    answer: {
+      status: 'needs_clarification',
+      clarification: {
+        kind: 'choice',
+        term: 'scope',
+        question: 'Choose the earlier scope',
+        options: [{ label: 'Earlier company only', description: '', meaning: '', refers: [] }],
+      },
+    },
+  };
+  const partial = {
+    ...old,
+    id: 'older-result',
+    question: 'Partial earlier record',
+    status: 'answered',
+    parts: undefined,
+    agent_turn_id: old.id,
+    answer: {
+      question: 'Partial earlier record',
+      status: 'answered',
+      spec: null,
+      sql: 'SELECT id FROM records',
+      columns: ['Record'],
+      rows: [['partial record token']],
+      notes: [],
+      message: '',
+      clarification: null,
+      knowledge_version: 1,
+      elapsed_ms: {},
+      scanned_bytes: 0,
+    },
+  };
+  const latest = {
+    id: 'newer-request',
+    conversation_id: 'c1',
+    question: 'A different independent question',
+    asked_at: '2026-11-01T00:01:00Z',
+    status: 'chat',
+    error: '',
+    answer: { status: 'chat', message: 'Different question answer.' },
+  };
+  renderPage([source], 'owner', [old, pending, partial, latest]);
+  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
+  await userEvent.click(
+    await screen.findByRole('button', { name: /^(?!.* 삭제$).*Earlier device lookup/ }),
+  );
+  await screen.findByText('Choose the earlier scope');
+  expect(screen.queryByText('partial record token')).toBeNull();
+});
+
+test('saved choices remain beside their completed request after a newer independent question', async () => {
+  const original = {
+    id: 'older-choice',
+    conversation_id: 'c1',
+    question: 'Earlier choice request',
+    asked_at: '2026-11-01T00:00:00Z',
+    status: 'clarified',
+    error: '',
+    answer: {
+      status: 'needs_clarification',
+      clarification: {
+        kind: 'choice',
+        term: 'scope',
+        question: 'Which earlier customer scope?',
+        options: [
+          { label: 'Our company only', description: '', meaning: '', refers: [] },
+          { label: 'All selected customers', description: '', meaning: '', refers: [] },
+        ],
+      },
+    },
+  };
+  const receipt = {
+    id: 'older-receipt',
+    conversation_id: 'c1',
+    question: original.question,
+    asked_at: '2026-11-01T00:01:00Z',
+    status: 'chat',
+    error: '',
+    term_answer: { question_id: original.id, option: 1, text: null },
+    answer: { status: 'chat', message: 'Earlier request complete.' },
+  };
+  const newer = {
+    id: 'newer-request',
+    conversation_id: 'c1',
+    question: 'New unrelated question',
+    asked_at: '2026-11-01T00:02:00Z',
+    status: 'chat',
+    error: '',
+    answer: { status: 'chat', message: 'New independent answer.' },
+  };
+  renderPage([source], 'owner', [original, receipt, newer]);
+  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
+  await userEvent.click(
+    await screen.findByRole('button', { name: /^(?!.* 삭제$).*Earlier choice request/ }),
+  );
+  const chosen = await screen.findByText('All selected customers');
+  expect(chosen.closest('.request-selection-summary')).toBeVisible();
+  expect(chosen.closest('.agent-exchange')?.querySelector('.qa-question')).toHaveTextContent(
+    original.question,
+  );
+});
+
+test('an unsent older choice draft keeps its DOM and summary while a newer request finishes', async () => {
+  const original = {
+    id: 'older-choice',
+    conversation_id: 'c1',
+    question: 'Earlier draft request',
+    asked_at: '2026-11-01T00:00:00Z',
+    status: 'needs_clarification',
+    error: '',
+    answer: {
+      status: 'needs_clarification',
+      clarification: {
+        kind: 'choice',
+        term: 'scope',
+        question: 'Which earlier customer scope?',
+        options: [{ label: 'Keep this earlier choice', description: '', meaning: '', refers: [] }],
+      },
+    },
+  };
+  const questions: Question[] = [original];
+  renderPage([source], 'owner', questions);
+  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
+  await userEvent.click(
+    await screen.findByRole('button', { name: /^(?!.* 삭제$).*Earlier draft request/ }),
+  );
+  const radio = await screen.findByRole('radio', { name: /Keep this earlier choice/ });
+  await userEvent.click(radio);
+  const oldHost = radio.closest('.conversation-choices');
+  const box = screen.getByLabelText('질문', { exact: true });
+  await userEvent.type(box, 'A newer independent request{Enter}');
+  await waitUntil(() => expect(asks).toHaveLength(1));
+  const at = questions.findIndex((question) => question.id === 'q1');
+  questions[at] = {
+    ...questions[at],
+    status: 'chat',
+    answer: { status: 'chat', message: 'The newer request is complete.' },
+  };
+  await screen.findByText(saying('The newer request is complete.'));
+  const restored = await screen.findByRole('radio', { name: /Keep this earlier choice/ });
+  expect(restored).toBe(radio);
+  expect(restored.closest('.conversation-choices')).toBe(oldHost);
+  expect(restored).toHaveAttribute('aria-checked', 'true');
+  const summary = restored.closest('.agent-exchange')?.querySelector('.request-selection-summary');
+  expect(summary).toHaveTextContent('Keep this earlier choice');
+  expect(summary).toHaveTextContent('제출 전');
+  expect(replies).toEqual([]);
+});
+
+test('returning to a conversation restores the unsent choice shown in its retained draft summary', async () => {
+  const original = {
+    id: 'draft-choice',
+    conversation_id: 'c1',
+    question: 'A draft choice to revisit',
+    asked_at: '2026-11-01T00:00:00Z',
+    status: 'needs_clarification',
+    error: '',
+    answer: {
+      status: 'needs_clarification',
+      clarification: {
+        kind: 'choice',
+        term: 'scope',
+        question: 'Which customer scope?',
+        options: [
+          { label: 'Remembered first choice', description: '', meaning: '', refers: [] },
+          { label: 'Another choice', description: '', meaning: '', refers: [] },
+        ],
+      },
+    },
+  };
+  const router = renderPage([source], 'owner', [original], [], '/projects/p1?conversation=c1');
+  const held = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, init) =>
+    String(url).endsWith('/conversations/c2/questions')
+      ? Response.json({ questions: [] })
+      : held(url, init),
+  );
+  await userEvent.click(await screen.findByRole('radio', { name: /Remembered first choice/ }));
+  await act(() => router.navigate('/projects/p1?conversation=c2'));
+  await waitUntil(() =>
+    expect(screen.queryByRole('radio', { name: /Remembered first choice/ })).toBeNull(),
+  );
+  await act(() => router.navigate('/projects/p1?conversation=c1'));
+  const restored = await screen.findByRole('radio', { name: /Remembered first choice/ });
+  expect(
+    restored.closest('.agent-exchange')?.querySelector('.request-selection-summary'),
+  ).toHaveTextContent('Remembered first choice');
+  expect(restored).toHaveAttribute('aria-checked', 'true');
+  expect(replies).toEqual([]);
+});
+
+const refreshChoice = () => ({
+  id: 'refresh-choice',
+  conversation_id: 'c1',
+  question: 'Keep the current choice visible',
+  asked_at: '2026-11-01T00:00:00Z',
+  status: 'needs_clarification',
+  error: '',
+  answer: {
+    status: 'needs_clarification',
+    clarification: {
+      kind: 'choice',
+      term: 'scope',
+      question: 'Which scope should survive a refresh?',
+      options: [{ label: 'Keep this selected scope', description: '', meaning: '', refers: [] }],
+    },
+  },
+});
+
+test.each([408, 429, 500, 502, 503, 504, new TypeError('Network request timed out')])(
+  'a transient background read failure preserves the same choice DOM and draft: %s',
+  async (failure) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderPage([source], 'owner', [refreshChoice()], [], '/projects/p1?conversation=c1', client);
+    const radio = await screen.findByRole('radio', { name: /Keep this selected scope/ });
+    await userEvent.click(radio);
+    const host = radio.closest('.conversation-choices');
+    const summary = radio.closest('.agent-exchange')?.querySelector('.request-selection-summary');
+    conversationReadFailure = failure;
+    await act(() =>
+      client.invalidateQueries({ queryKey: keys.conversation('p1', 'c1'), exact: true }),
+    );
+    await waitUntil(() =>
+      expect(client.getQueryState(keys.conversation('p1', 'c1'))?.status).toBe('error'),
+    );
+    await screen.findByText(
+      '최신 대화를 불러오지 못했습니다. 마지막으로 확인한 내용을 표시합니다.',
+    );
+    expect(radio).toBeInTheDocument();
+    expect(radio.closest('.conversation-choices')).toBe(host);
+    expect(radio).toHaveAttribute('aria-checked', 'true');
+    expect(summary).toBeInTheDocument();
+    conversationReadFailure = null;
+    await userEvent.click(screen.getByRole('button', { name: '다시 불러오기' }));
+    await waitUntil(() =>
+      expect(
+        screen.queryByText('최신 대화를 불러오지 못했습니다. 마지막으로 확인한 내용을 표시합니다.'),
+      ).toBeNull(),
+    );
+    expect(radio).toBeInTheDocument();
+    expect(radio).toHaveAttribute('aria-checked', 'true');
+  },
+);
+
+test.each([401, 403, 404])(
+  'an authoritative conversation denial hides the open result desk too: %s',
+  async (failure) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const saved = {
+      id: 'private-result',
+      conversation_id: 'c1',
+      question: 'Saved private result',
+      asked_at: '2026-11-01T00:00:00Z',
+      status: 'answered',
+      error: '',
+      answer: {
+        question: 'Saved private result',
+        status: 'answered',
+        spec: null,
+        sql: 'SELECT id FROM records',
+        columns: ['Record'],
+        rows: [['PRIVATE-BEFORE']],
+        notes: [],
+        message: '',
+        clarification: null,
+        knowledge_version: 3,
+        elapsed_ms: {},
+        scanned_bytes: 0,
+      },
+    };
+    renderPage([source], 'owner', [saved], [], '/projects/p1?conversation=c1', client);
+    await userEvent.click(await screen.findByRole('button', { name: '자세히 보기' }));
+    expect(screen.getAllByText('PRIVATE-BEFORE').length).toBeGreaterThan(0);
+    conversationReadFailure = failure;
+    await act(() =>
+      client.invalidateQueries({ queryKey: keys.conversation('p1', 'c1'), exact: true }),
+    );
+    await waitUntil(() => expect(screen.queryAllByText('PRIVATE-BEFORE')).toHaveLength(0));
+    expect(screen.getByLabelText('질문', { exact: true })).toBeDisabled();
+    conversationReadFailure = 504;
+    await act(() =>
+      client.invalidateQueries({ queryKey: keys.conversation('p1', 'c1'), exact: true }),
+    );
+    await waitUntil(() =>
+      expect(client.getQueryState(keys.conversation('p1', 'c1'))?.status).toBe('error'),
+    );
+    expect(screen.queryAllByText('PRIVATE-BEFORE')).toHaveLength(0);
+    conversationReadFailure = null;
+    saved.answer.rows = [['AUTHORIZED-AGAIN']];
+    await userEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await screen.findAllByText('AUTHORIZED-AGAIN');
+    expect(screen.queryAllByText('PRIVATE-BEFORE')).toHaveLength(0);
+  },
+);
+
+test('an initial list failure without cached content keeps the full load error', async () => {
+  conversationReadFailure = 504;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  renderPage([source], 'owner', [refreshChoice()], [], '/projects/p1?conversation=c1', client);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Conversation unavailable');
+  expect(screen.queryByRole('radio')).toBeNull();
+  expect(
+    screen.queryByText('최신 대화를 불러오지 못했습니다. 마지막으로 확인한 내용을 표시합니다.'),
+  ).toBeNull();
+});
+
+test('a denied conversation drops cached titles and closes an open delete confirmation', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const question = { ...refreshChoice(), question: 'PRIVATE-METADATA-TITLE' };
+  renderPage([source], 'owner', [question], [], '/projects/p1?conversation=c1', client);
+  const history = await screen.findByRole('button', { name: '대화 이력' });
+  await waitUntil(() =>
+    expect(history).toHaveAttribute('title', '대화 이력: PRIVATE-METADATA-TITLE'),
+  );
+  await userEvent.click(history);
+  await userEvent.click(await screen.findByRole('button', { name: 'PRIVATE-METADATA-TITLE 삭제' }));
+  expect(await screen.findByRole('dialog', { name: '대화 삭제' })).toHaveTextContent(
+    'PRIVATE-METADATA-TITLE',
+  );
+  conversationReadFailure = 403;
+  await act(() =>
+    client.invalidateQueries({ queryKey: keys.conversation('p1', 'c1'), exact: true }),
+  );
+  await waitUntil(() => expect(screen.queryByRole('dialog', { name: '대화 삭제' })).toBeNull());
+  expect(screen.queryByRole('dialog', { name: '대화 이력' })).toBeNull();
+  expect(screen.getByRole('button', { name: '대화 이력' })).not.toHaveAttribute(
+    'title',
+    '대화 이력: PRIVATE-METADATA-TITLE',
+  );
+  expect(screen.queryByText(/PRIVATE-METADATA-TITLE/)).toBeNull();
+  expect(client.getQueryData(keys.conversations('p1'))).toEqual({ conversations: [] });
+  conversationReadFailure = null;
+  question.question = 'AUTHORIZED-METADATA-TITLE';
+  await userEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+  await waitUntil(() =>
+    expect(screen.getByRole('button', { name: '대화 이력' })).toHaveAttribute(
+      'title',
+      '대화 이력: AUTHORIZED-METADATA-TITLE',
+    ),
+  );
+  expect(screen.queryByText(/PRIVATE-METADATA-TITLE/)).toBeNull();
 });

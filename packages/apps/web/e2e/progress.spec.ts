@@ -65,7 +65,7 @@ async function watching(page: Page, question: ReturnType<typeof running>) {
     .getByRole('button', { name: new RegExp(question.question) })
     .first()
     .click();
-  const card = page.locator('.qa-answer').first();
+  const card = page.locator('.request-work').first();
   await expect(card).toBeVisible();
   await page.waitForTimeout(1200);
   return card;

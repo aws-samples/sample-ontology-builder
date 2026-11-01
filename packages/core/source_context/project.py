@@ -184,33 +184,84 @@ _VALUE_ROLES = {"code", "dimension", "attribute"}
 _VALUE_COLUMNS = 3
 
 
+class _ValueIndex:
+    """Source-qualified value postings for one exact set of visible tables."""
+
+    def __init__(self, tables: list[TableKnowledge]) -> None:
+        self._tables = tables
+        self._sources: dict[
+            str, tuple[list[tuple[str, str]], dict[str, list[tuple[int, int, str]]]]
+        ] = {}
+
+    def refs(self, choice: TermChoice, source_id: str) -> list[TermRef]:
+        if choice.requirement != "definition" or OTHER_DEFINITION in choice.meaning:
+            return []
+        words = {
+            key
+            for word in [choice.term, *choice.synonyms]
+            if len(key := normalized(word)) >= 3 and not key.isdigit()
+        }
+        if not words:
+            return []
+        indexed = self._sources.get(source_id)
+        if indexed is None:
+            columns: list[tuple[str, str]] = []
+            postings: dict[str, list[tuple[int, int, str]]] = defaultdict(list)
+            for table in self._tables:
+                if table.source_id != source_id:
+                    continue
+                for column in table.columns:
+                    if column.role not in _VALUE_ROLES:
+                        continue
+                    at = len(columns)
+                    columns.append((table.id, column.name))
+                    for order, value in enumerate(
+                        dict.fromkeys([*column.values, *column.value_labels])
+                    ):
+                        postings[normalized(value)].append((at, order, value))
+            indexed = (columns, postings)
+            self._sources[source_id] = indexed
+        columns, postings = indexed
+        matched: dict[int, dict[int, str]] = defaultdict(dict)
+        for word in words:
+            for at, order, value in postings.get(word, []):
+                matched[at][order] = value
+                if len(matched) > _VALUE_COLUMNS:
+                    return []
+        # Posting lookup order follows the query words; public refs must keep the
+        # original table/column order and each column's profiled/code-label order.
+        return [
+            TermRef(
+                table=columns[at][0],
+                column=columns[at][1],
+                values=[value for _, value in sorted(values.items())],
+            )
+            for at, values in sorted(matched.items())
+        ]
+
+
+class _ContextRefs:
+    """Reuse catalog normalization only inside one projection or runtime-view call."""
+
+    def __init__(self, tables: list[TableKnowledge]) -> None:
+        self._known = {table.id for table in tables}
+        self._values = _ValueIndex(tables)
+
+    def for_choice(
+        self, context: BoundContext, choice: TermChoice, source_id: str
+    ) -> list[TermRef]:
+        return [
+            *(ref for ref in term_refs(context, choice) if ref.table in self._known),
+            *self._values.refs(choice, source_id),
+        ]
+
+
 def value_refs(tables: list[TableKnowledge], choice: TermChoice, source_id: str) -> list[TermRef]:
     """The columns of the source's tables holding the term's word (or a synonym) as a
     value, as profiled or as a code table lists it: what the term is on each. A word of
     one or two letters, a number, or one too many columns hold is no such value; nor is
     a term still waiting for one definition."""
-    if choice.requirement != "definition" or OTHER_DEFINITION in choice.meaning:
-        return []
-    words = {
-        normalized(w): w
-        for w in [choice.term, *choice.synonyms]
-        if len(normalized(w)) >= 3 and not normalized(w).isdigit()
-    }
-    found = []
-    for table in tables:
-        if table.source_id != source_id:
-            continue
-        for column in table.columns:
-            if column.role not in _VALUE_ROLES:
-                continue
-            held = [
-                value
-                for value in dict.fromkeys([*column.values, *column.value_labels])
-                if normalized(value) in words
-            ]
-            if held:
-                found.append(TermRef(table=table.id, column=column.name, values=held))
-    return found if len(found) <= _VALUE_COLUMNS else []
+    return _ValueIndex(tables).refs(choice, source_id)
 
 
 def context_refs(
@@ -218,11 +269,7 @@ def context_refs(
 ) -> list[TermRef]:
     """What a source-context term refers to: its declared columns or collections' tables,
     and the columns holding it as a value."""
-    known = {t.id for t in tables}
-    return [
-        *(ref for ref in term_refs(context, choice) if ref.table in known),
-        *value_refs(tables, choice, source_id),
-    ]
+    return _ContextRefs(tables).for_choice(context, choice, source_id)
 
 
 def enrich_catalog(catalog: Catalog, revision: Revision) -> Catalog:
@@ -369,10 +416,11 @@ def apply_context(snapshot: KnowledgeSnapshot, revision: Revision) -> KnowledgeS
         t.term: t for t in snapshot.terms if not t.source.startswith(prefix) or t.term in edited
     }
     labelled: dict[tuple[str, str], dict[str, ValueLabel]] = defaultdict(dict)
+    references = _ContextRefs(tables)
     for choice in context.terms:
         if choice.term in terms:
             continue
-        refs = context_refs(context, choice, tables, revision.source_id)
+        refs = references.for_choice(context, choice, revision.source_id)
         for ref in refs:
             for value in ref.values:
                 # The term's meaning, the label of the value it is, where no code table
@@ -491,6 +539,7 @@ def runtime_view(
     """Only facts about visible bindings; full inventory/citations are editor-only."""
     visible = {table.id: table for table in snapshot.tables}
     known_terms = {term.term: term for term in snapshot.terms}
+    references = _ContextRefs(snapshot.tables)
     tables = {}
     terms = []
     collections = []
@@ -530,7 +579,7 @@ def runtime_view(
                 continue
             expected = sorted(
                 (r.table, r.column or "")
-                for r in context_refs(context, choice, snapshot.tables, revision.source_id)
+                for r in references.for_choice(context, choice, revision.source_id)
                 if r.table in visible
                 and (r.column is None or r.column in {c.name for c in visible[r.table].columns})
             )

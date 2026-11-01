@@ -13,6 +13,8 @@ from core.query.terms import term_from_option, term_from_text
 
 # How many answers to one question's clarifications are followed back.
 _MOST_REPLIES = 6
+# Split levels may each have their own replies; never walk an unbounded stored chain.
+_MOST_ANCESTORS = 64
 
 
 class TermLearning:
@@ -75,14 +77,91 @@ class TermLearning:
             added_at=holder.asked_at,
         )
 
+    def _inherited_terms(
+        self, question: Question, snapshot: KnowledgeSnapshot, turns: list[Question]
+    ) -> tuple[KnowledgeSnapshot, list[TermKnowledge]]:
+        """Replay this split branch's prior answers, from already scope-filtered turns.
+
+        A selected region remains part of the question whose customer scope was chosen.
+        No other branch or conversation contributes choices, and old free-text answers
+        use their saved interpretation rather than asking the model to interpret again.
+        """
+        available = {
+            q.id: q
+            for q in turns
+            if not q.withheld and not q.cancel_requested and q.status != "cancelled"
+        }
+        chain: list[tuple[Question, Question]] = []
+        current, crossed_split = question, False
+        visited = {question.id}
+        for _ in range(_MOST_ANCESTORS):
+            reply = current.term_answer
+            previous_id = reply.question_id if reply else current.parent_id
+            if not previous_id:
+                break
+            previous = available.get(previous_id)
+            if (
+                previous is None
+                or previous.id in visited
+                or (
+                    previous.project_id,
+                    previous.conversation_id,
+                    previous.asked_by,
+                )
+                != (question.project_id, question.conversation_id, question.asked_by)
+            ):
+                return snapshot, []
+            visited.add(previous.id)
+            if reply is not None:
+                if current.question != previous.question:
+                    return snapshot, []
+                if crossed_split:
+                    chain.append((current, previous))
+            else:
+                if (
+                    previous.status != "split"
+                    or previous.answer is None
+                    or previous.answer.status != "split"
+                    or current.id not in previous.parts
+                ):
+                    return snapshot, []
+                index = previous.parts.index(current.id)
+                if index >= len(previous.answer.parts) or (
+                    previous.answer.parts[index] != current.question
+                ):
+                    return snapshot, []
+                crossed_split = True
+            current = previous
+        else:
+            return snapshot, []
+        terms: dict[str, TermKnowledge] = {}
+        for holder, asked in reversed(chain):
+            reply = holder.term_answer
+            clarification = asked.answer.clarification if asked.answer else None
+            if reply is None or reply.selected_parts is not None or clarification is None:
+                continue
+            if reply.option is not None and not 0 <= reply.option < len(clarification.options):
+                return snapshot, []
+            kept = holder.applied_answer or holder.knowledge_added
+            if reply.option is None and kept is not None and kept.term != clarification.term:
+                return snapshot, []
+            term = self._term(holder, asked, snapshot, now=False)
+            if term is not None:
+                _add_term(terms, term)
+        inherited = list(terms.values())
+        return apply_changes(snapshot, [TermAdd(term=t) for t in inherited]), inherited
+
     def _learn(
-        self, question: Question, snapshot: KnowledgeSnapshot
+        self,
+        question: Question,
+        snapshot: KnowledgeSnapshot,
+        inherited: list[TermKnowledge] | None = None,
     ) -> tuple[KnowledgeSnapshot, TermKnowledge, list[TermKnowledge]]:
         """The user's answers to this question's clarifications, read as terms: the
         knowledge this question is answered with. Answers about one word add up (the
         game, then which of its patches). Whether the newest is kept is the caller's to
         decide; it is returned alone, with every word as answered."""
-        terms: dict[str, TermKnowledge] = {}
+        terms = {t.term: t for t in inherited or []}
         found: TermKnowledge | None = None
         for holder, asked in self._replies(question):
             now = holder is question
@@ -93,18 +172,7 @@ class TermLearning:
                 continue
             if now:
                 found = term
-            before = terms.get(term.term)
-            if before:
-                term = term.model_copy(
-                    update={
-                        "meaning": f"{before.meaning} · {term.meaning}",
-                        "refers": [
-                            *before.refers,
-                            *(r for r in term.refers if r not in before.refers),
-                        ],
-                    }
-                )
-            terms[term.term] = term
+            _add_term(terms, term)
         if found is None:
             raise LookupError("되물은 질문을 찾을 수 없습니다.")
         answered = list(terms.values())
@@ -113,6 +181,18 @@ class TermLearning:
     def learn(self, snapshot: KnowledgeSnapshot, term: TermKnowledge) -> KnowledgeAdded:
         """`term` as a pending change: its teacher uses it now, everyone once it is applied."""
         return proposed(self.changes, snapshot.project_id, snapshot.version, term)
+
+
+def _add_term(terms: dict[str, TermKnowledge], term: TermKnowledge) -> None:
+    before = terms.get(term.term)
+    if before:
+        term = term.model_copy(
+            update={
+                "meaning": f"{before.meaning} · {term.meaning}",
+                "refers": [*before.refers, *(r for r in term.refers if r not in before.refers)],
+            }
+        )
+    terms[term.term] = term
 
 
 def proposed(

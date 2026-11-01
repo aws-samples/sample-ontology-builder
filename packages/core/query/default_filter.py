@@ -346,6 +346,8 @@ def _level_tables(snapshot: KnowledgeSnapshot, level: Any) -> set[str]:
     found |= {d.table for d in level.dimensions}
     found |= {c.table for c in level.filters}
     if isinstance(level, QuerySpec):
+        if level.records_from is not None:
+            found.add(level.records_from.table)
         if level.funnel is not None:
             found.add(level.funnel.table)
             found |= {s.table for s in level.funnel.steps if s.table}

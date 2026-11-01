@@ -9681,6 +9681,8 @@ export interface components {
              * @default []
              */
             dimensions: components["schemas"]["Dimension"][];
+            /** @description 측정값 없는 기록 목록의 기준 테이블. 관련 테이블의 기록이 없어도 이 테이블의 해당 기록을 목록에 남깁니다. 집계·인사·확인 질문에는 null. 출력 컬럼 순서로 정하지 말고 질문이 어떤 기록을 묻는지로 정합니다. */
+            records_from?: components["schemas"]["RecordSource"] | null;
             /**
              * Filters
              * @default []
@@ -9906,6 +9908,7 @@ export interface components {
              * @default []
              */
             ratios: components["schemas"]["ReadRatio"][];
+            population?: components["schemas"]["ReadPopulation"] | null;
         };
         /**
          * ReadCounted
@@ -10024,6 +10027,23 @@ export interface components {
             how: string;
         };
         /**
+         * ReadPopulation
+         * @description A query driven by related records, not all of their containing records.
+         *
+         *     Both tables occur in the SQL and were visible when read. This structural fact
+         *     says nothing about which population the person wanted or whether data is absent.
+         */
+        ReadPopulation: {
+            /**
+             * Kind
+             * @default related_records_only
+             * @constant
+             */
+            kind: "related_records_only";
+            rows_from: components["schemas"]["ReadTable"];
+            containing_records: components["schemas"]["ReadTable"];
+        };
+        /**
          * ReadRatio
          * @description An answer column that is a division, and what it divides by: "X인 Y의 비율" over
          *     every Y or over a part of them is said here, whatever the question's words.
@@ -10124,6 +10144,17 @@ export interface components {
             after: string;
             /** Document Ids */
             document_ids?: string[];
+        };
+        /**
+         * RecordSource
+         * @description The table whose records a plain list is about, explicitly selected by its author.
+         */
+        RecordSource: {
+            /**
+             * Table
+             * @description 기록 목록의 기준 테이블: 카탈로그의 table id
+             */
+            table: string;
         };
         /** ReferenceCase */
         ReferenceCase: {
@@ -13156,6 +13187,11 @@ export interface components {
              * @default
              */
             withheld: string;
+            /**
+             * Projection Scope
+             * @default
+             */
+            projection_scope: string;
         };
         /**
          * Question

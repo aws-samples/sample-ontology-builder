@@ -213,3 +213,41 @@ test('known identifiers are displayed as labels while the saved scope stays unch
   });
   expect(saved.answer?.scope_selection?.parts[0].question).toBe(original);
 });
+
+test('accepted transport with failed runtime intake restores the submitted scope for retry', async () => {
+  const { user, onReply, rerender, props } = setup();
+  await user.click(screen.getByRole('radio', { name: /제외/ }));
+  await user.click(screen.getByRole('tab', { name: '검토' }));
+  await user.click(screen.getByRole('button', { name: '선택한 항목 조회' }));
+  // HTTP 202 succeeded, but its runtime ended before admitting the original choice.
+  rerender(<ClarifyCard {...props} busy />);
+  rerender(<ClarifyCard {...props} />);
+  const retry = screen.getByRole('button', { name: '선택한 항목 조회' });
+  expect(retry).toBeEnabled();
+  expect(screen.getByText('4 / 5개 선택')).toBeVisible();
+  await user.dblClick(retry);
+  expect(onReply).toHaveBeenCalledTimes(2);
+  expect(onReply.mock.calls[1][0]).toEqual(onReply.mock.calls[0][0]);
+});
+
+test('successful admission never reopens a submitted scope when the request becomes idle', async () => {
+  const { user, onReply, rerender, props } = setup();
+  await user.click(screen.getByRole('tab', { name: '검토' }));
+  await user.click(screen.getByRole('button', { name: '선택한 항목 조회' }));
+  rerender(<ClarifyCard {...props} busy />);
+  const accepted = { ...props.question, status: 'clarified' as const };
+  rerender(<ClarifyCard {...props} question={accepted} busy />);
+  rerender(<ClarifyCard {...props} question={accepted} />);
+  expect(screen.queryByRole('button', { name: '선택한 항목 조회' })).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(onReply).toHaveBeenCalledOnce();
+});
+
+test('unrelated work does not mark an untouched scope as a failed submission', () => {
+  const { rerender, props, onReply } = setup();
+  rerender(<ClarifyCard {...props} busy />);
+  rerender(<ClarifyCard {...props} />);
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByRole('tab', { name: '질문 1' })).toHaveAttribute('aria-selected', 'true');
+  expect(onReply).not.toHaveBeenCalled();
+});

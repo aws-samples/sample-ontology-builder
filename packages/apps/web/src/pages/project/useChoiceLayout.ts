@@ -1,0 +1,127 @@
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+
+const MIN_BODY_HEIGHT = 120;
+
+/** Keep wizard controls in place while each question or review scrolls independently. */
+export function useChoiceLayout(activeKey: string, enabled = true) {
+  const [card, setCard] = useState<HTMLElement | null>(null);
+  const layout = useRef<(() => void) | null>(null);
+  const attach = useCallback((node: HTMLElement | null) => setCard(node), []);
+
+  useLayoutEffect(() => {
+    if (!card || !enabled) return;
+    const thread = card.closest<HTMLElement>('.question-thread');
+    const view = card.ownerDocument.defaultView;
+    if (!thread || !view) return;
+    let observedPanel: HTMLElement | null = null;
+
+    const measure = () => {
+      const panel = card.querySelector<HTMLElement>('.scope-selection-panel');
+      // Detached/hidden cards and DOM-only tests have no usable layout yet.
+      if (!panel || thread.clientHeight <= 0 || card.getBoundingClientRect().height <= 0)
+        return false;
+      if (panel !== observedPanel) {
+        if (observedPanel) observer?.unobserve(observedPanel);
+        observedPanel = panel;
+        observer?.observe(panel);
+      }
+      const style = view.getComputedStyle(thread);
+      const inset =
+        (parseFloat(style.scrollPaddingTop) || 0) + (parseFloat(style.scrollPaddingBottom) || 0);
+      const chrome = card.getBoundingClientRect().height - panel.getBoundingClientRect().height;
+      const tabs = card.querySelector<HTMLElement>('[role="tablist"]');
+      const footer = card.querySelector<HTMLElement>('.scope-selection-footer');
+      const controls =
+        (tabs?.getBoundingClientRect().height ?? 0) + (footer?.getBoundingClientRect().height ?? 0);
+      // Keep the focused tab and the footer together on short screens, with at
+      // least a few readable lines in the independently scrolling body.
+      const minimumBody = Math.max(
+        72,
+        Math.min(MIN_BODY_HEIGHT, thread.clientHeight - inset - controls),
+      );
+      const height = `${Math.ceil(Math.max(thread.clientHeight - inset, chrome + minimumBody))}px`;
+      if (card.style.getPropertyValue('--choice-layout-height') !== height)
+        card.style.setProperty('--choice-layout-height', height);
+      if (!card.hasAttribute('data-choice-layout')) card.dataset.choiceLayout = '';
+      return true;
+    };
+    const revealControls = () => {
+      const footer = card.querySelector<HTMLElement>('.scope-selection-footer');
+      if (!footer) return;
+      const outer = thread.getBoundingClientRect();
+      const controls = footer.getBoundingClientRect();
+      const style = view.getComputedStyle(thread);
+      const top = outer.top + thread.clientTop + (parseFloat(style.scrollPaddingTop) || 0);
+      const bottom =
+        outer.top +
+        thread.clientTop +
+        thread.clientHeight -
+        (parseFloat(style.scrollPaddingBottom) || 0);
+      // Move only the conversation, never the page. Very short screens can keep
+      // a readable body and let the title scroll slightly above the conversation.
+      let delta =
+        controls.bottom > bottom + 1
+          ? controls.bottom - bottom
+          : controls.top < top - 1
+            ? controls.top - top
+            : 0;
+      const focused = card.ownerDocument.activeElement;
+      if (
+        focused instanceof HTMLElement &&
+        card.contains(focused) &&
+        focused.matches(':focus-visible')
+      ) {
+        const bounds = focused.getBoundingClientRect();
+        if (bounds.height <= thread.clientHeight) {
+          const visibleTop = outer.top + thread.clientTop;
+          const visibleBottom = visibleTop + thread.clientHeight;
+          // On very short panes, the scroll-padding margin must not push the
+          // focused tab or input outside the actual visible conversation.
+          delta = Math.max(bounds.bottom - visibleBottom, Math.min(bounds.top - visibleTop, delta));
+        }
+      }
+      if (Math.abs(delta) > 1) thread.scrollTop += delta;
+    };
+    const fit = () => {
+      if (measure()) revealControls();
+    };
+    layout.current = fit;
+    const observer: ResizeObserver | undefined =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(fit);
+    observer?.observe(thread);
+    observer?.observe(card);
+    fit();
+    // The parent's initial choice reveal runs after layout effects. Once it has
+    // positioned the card, keep controls reachable on short conversation panes.
+    const frame = view.requestAnimationFrame?.(fit);
+    return () => {
+      if (frame !== undefined) view.cancelAnimationFrame?.(frame);
+      observer?.disconnect();
+      if (layout.current === fit) layout.current = null;
+      delete card.dataset.choiceLayout;
+      card.style.removeProperty('--choice-layout-height');
+    };
+  }, [card, enabled]);
+
+  useLayoutEffect(() => {
+    if (!card || !enabled) return;
+    const panel = card.querySelector<HTMLElement>('.scope-selection-panel');
+    if (panel) panel.scrollTop = 0;
+    const selected = card.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    const strip = selected?.closest<HTMLElement>('[role="tablist"]');
+    if (selected && strip) {
+      const item = selected.getBoundingClientRect();
+      const start = strip.getBoundingClientRect().left + strip.clientLeft;
+      const end = start + strip.clientWidth;
+      // Footer navigation changes the selected step without moving focus. Reveal
+      // only its horizontal strip; scrollIntoView would also move the page.
+      if (item.left < start) strip.scrollLeft += item.left - start;
+      else if (item.right > end) strip.scrollLeft += item.right - end;
+    }
+    // Keep the fixed height between tabs so a temporary auto-height layout cannot
+    // clamp the outer scroll position before the next panel is measured.
+    layout.current?.();
+  }, [activeKey, card, enabled]);
+
+  return attach;
+}

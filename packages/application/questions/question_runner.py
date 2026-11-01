@@ -73,7 +73,7 @@ from core.knowledge.document_definitions import (
     with_document_labels,
 )
 from core.knowledge.edit import TermAdd, apply_changes
-from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
+from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.sql import row_rules
 from core.knowledge.steward import Check, MeasureInput, measure
 from core.query import linking
@@ -92,6 +92,7 @@ from core.query.scope_selection import scope_selection, selected_parts
 from core.query.service_choice import asked_by_person
 from core.query.spec import QuerySpec
 from core.query.spec_running import hearing_plans, hearing_specs
+from core.query.table_pick_cache import TablePickCache
 from core.response_language import ResponseLanguageClient
 from core.source_context.project import runtime_view
 from core.sources import scope_policy
@@ -144,6 +145,11 @@ class QuestionRunner(TermLearning, NewestData):
     # The model client its calls go through, as the app assembles it (adapters.models.bedrock
     # question_client: bounded waits, adaptive retries; or a test's own).
     model_client: Callable[[], Any] = field(kw_only=True)
+    # Shared by this runner's shallow per-model/per-language views; every entry is
+    # separately keyed by exact provider request, project and current permission scope.
+    table_pick_cache: TablePickCache | None = field(
+        default_factory=TablePickCache, repr=False, compare=False, kw_only=True
+    )
     # The models a person may pick for a question beside model_id, the default
     # (Settings.model_choices); a question names its own (Question.model_id).
     models: tuple[str, ...] = ()
@@ -667,14 +673,6 @@ class QuestionRunner(TermLearning, NewestData):
             snapshot = self.snapshot(question.project_id, question.asked_by, scope)
         if question.term_answer and question.term_answer.selected_parts is not None:
             return self._selected_scopes(question, snapshot, scope, stop)
-        added = applied = None
-        answered: list[TermKnowledge] = []
-        if question.term_answer:
-            snapshot, found, answered = self._learn(question, snapshot)
-            if question.term_answer.remember:
-                added = self.learn(snapshot, found)
-            else:
-                applied = KnowledgeAdded(term=found.term, meaning=found.meaning)
         # The turns before it as its person may see them now (answer_scope): an answer
         # that read data their scope no longer covers says nothing to the model.
         names = self.relations(question.project_id)
@@ -682,6 +680,14 @@ class QuestionRunner(TermLearning, NewestData):
             within_scope(q, scope, names)
             for q in self.questions.in_conversation(question.project_id, question.conversation_id)
         ]
+        added = applied = None
+        snapshot, answered = self._inherited_terms(question, snapshot, turns)
+        if question.term_answer:
+            snapshot, found, answered = self._learn(question, snapshot, answered)
+            if question.term_answer.remember:
+                added = self.learn(snapshot, found)
+            else:
+                applied = KnowledgeAdded(term=found.term, meaning=found.meaning)
         earlier = history_of(turns, question)
         # A member of a family the person picked earlier in the conversation (a choice
         # asked back): kept for the questions after it that name none.
@@ -1029,13 +1035,12 @@ class QuestionRunner(TermLearning, NewestData):
         stopped = stop.requested if stop is not None else None
         fresh: Callable[[KnowledgeSnapshot], KnowledgeSnapshot] | None = None
         if pins is None:
-            # The model reads the newest data as kept; what is due is measured beside it,
-            # and the spec's days, its compile and its answer read that (answer's `fresh`):
-            # the days are code's, measured, whatever the model was shown.
+            # Plan against the cached knowledge. Only a plan that needs to execute
+            # refreshes its clocks; choices and proposals start no background scans.
             kept = self._kept_newest(project_id)
-            measured = self._measured_beside(project_id, snapshot, kept)
+            measured = self._measure_on_demand(project_id, snapshot, kept)
             if measured is not None:
-                fresh = lambda over: _with_newest(over, measured())  # noqa: E731
+                fresh = lambda over: _with_newest(over, measured(over))  # noqa: E731
             snapshot = _with_newest(snapshot, kept)
         else:
             snapshot, newest, today = pinned(snapshot, pins), pins.unmeasured(), pins.today
@@ -1102,7 +1107,7 @@ class QuestionRunner(TermLearning, NewestData):
                 return found
             if pins is not None:
                 return _with_unmeasured(found, snapshot, newest)
-            return _with_unmeasured(found, snapshot, measured() if measured else kept)
+            return _with_unmeasured(found, snapshot, kept)
 
         # A question back or a refusal the knowledge alone decides is said before any
         # model call, the tables' linking too (answer.early_choice, answer.early_missing).
@@ -1117,8 +1122,19 @@ class QuestionRunner(TermLearning, NewestData):
         # question those tables do not answer is linked once more with twice as many,
         # then said a miss; its answer is compiled and checked on the whole view.
         # Its own name: `chosen` is what the person picked before, which every answer reads.
+        check_stopped(stopped)
+        link_scope = fingerprint(
+            {"project": project_id, "scope": AnsweredScope.of(scope).model_dump()}
+        )
         with span("search.tables", attempt=1):
-            tables = linking.link(text, snapshot, client, self.model_id)
+            tables = linking.link(
+                text,
+                snapshot,
+                client,
+                self.model_id,
+                cache=self.table_pick_cache,
+                scope_key=link_scope,
+            )
         found = asked(linking.linked(snapshot, tables))
         # What the question cost is every call it made: the tables picked, each answer.
         spent = [tables.tokens, found.tokens]
@@ -1153,7 +1169,13 @@ class QuestionRunner(TermLearning, NewestData):
                     )
                 else:
                     wider = linking.link(
-                        text, snapshot, client, self.model_id, most=2 * linking.MOST
+                        text,
+                        snapshot,
+                        client,
+                        self.model_id,
+                        most=2 * linking.MOST,
+                        cache=self.table_pick_cache,
+                        scope_key=link_scope,
                     )
                     if flow and (repair.codes or repair.tables):
                         # A name the tables shown lack (MISSING) lives on a table not

@@ -360,10 +360,11 @@ def test_several_copies_holding_it_are_asked_which(named_database):
     from test_query import FakeModel
     from trino_duckdb import to_duckdb
 
-    from core.query.spec import Condition, Dimension, QuerySpec
+    from core.query.spec import Condition, Dimension, QuerySpec, RecordSource
 
     spec = QuerySpec(
         answerable=True,
+        records_from=RecordSource(table="dw.named_us"),
         dimensions=[Dimension(table="dw.named_us", column="doc_id", label="문서 ID")],
         filters=[Condition(table="dw.named_us", column="name", op="=", value="license-name-0002")],
     )

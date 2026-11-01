@@ -1,4 +1,7 @@
-import { useState, type ComponentProps } from 'react';
+import { useState, type ComponentProps, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { ChevronDown, MessageSquareReply } from 'lucide-react';
+import type { Question } from '../../lib/questions';
 import type { LiveTurn } from '../../lib/agentProgress';
 import type { Exchange } from './agent-thread';
 import { AnswerSlot } from './AnswerSlot';
@@ -6,6 +9,9 @@ import { AgentTurnPanel } from './AgentTurnPanel';
 import { ClarificationGroup } from './ClarificationGroup';
 import { clarificationOffer, isPendingClarification } from './clarification-batch';
 import { questionLabels } from './question-labels';
+import { emptyResultItems } from './result-summary';
+import { EmptyResults } from './EmptyResults';
+import type { RequestResultsPlan } from './request-results';
 
 type Shared = Pick<
   ComponentProps<typeof AnswerSlot>,
@@ -22,6 +28,13 @@ export function AgentExchange({
   replyFailedFor,
   live,
   batchReplies = true,
+  holdResults = false,
+  choiceHost,
+  choiceHostRef,
+  choicesHidden = false,
+  requestHeader,
+  consolidated,
+  questionOrder,
   ...shared
 }: Shared & {
   exchange: Exchange;
@@ -29,7 +42,15 @@ export function AgentExchange({
   replyFailedFor?: string;
   live?: LiveTurn;
   batchReplies?: boolean;
+  holdResults?: boolean;
+  choiceHost?: HTMLElement | null;
+  choiceHostRef?: (host: HTMLDivElement | null) => void;
+  choicesHidden?: boolean;
+  requestHeader?: ReactNode;
+  consolidated?: Pick<RequestResultsPlan, 'resultIds' | 'conditionIds'>;
+  questionOrder?: ReadonlyMap<string, number>;
 }) {
+  const { t } = useTranslation('project');
   const [groupedIds, setGroupedIds] = useState<string[]>([]);
   // A clarification is actionable immediately, even while sibling queries finish.
   // The completed turn can arrive just before its public Question projection.
@@ -71,27 +92,119 @@ export function AgentExchange({
     .filter((result) => isPendingClarification(result) && clarificationOffer(result))
     .map((result) => result.id);
   // Keep an accepted item in its group while the server acknowledges its siblings.
+  const ordinaryChoice = shown.some(
+    (result) => pendingIds.includes(result.id) && !result.answer?.scope_selection,
+  );
   const groupIds =
-    batchReplies && shared.act.replyBatch && (pendingIds.length >= 2 || groupedIds.length)
+    batchReplies &&
+    shared.act.replyBatch &&
+    (pendingIds.length >= 2 || groupedIds.length || ordinaryChoice)
       ? [...new Set([...groupedIds, ...pendingIds])].filter((id) =>
           shown.some((result) => result.id === id && clarificationOffer(result)),
         )
       : [];
   if (groupIds.join('|') !== groupedIds.join('|')) setGroupedIds(groupIds);
-  const grouped = shown.filter((result) => groupIds.includes(result.id));
+  const grouped = shown
+    .filter((result) => groupIds.includes(result.id))
+    .sort(
+      (left, right) =>
+        (questionOrder?.get(left.id) ?? Number.MAX_SAFE_INTEGER) -
+        (questionOrder?.get(right.id) ?? Number.MAX_SAFE_INTEGER),
+    );
+  const applied = new Map<string, { term: string; meaning: string; targets: Set<string> }>();
+  for (const item of [...(readable ? [question] : []), ...shown]) {
+    if (
+      item.withheld ||
+      item.cancel_requested ||
+      !item.applied_answer ||
+      consolidated?.conditionIds.has(item.id)
+    )
+      continue;
+    const { term, meaning } = item.applied_answer;
+    const key = JSON.stringify([term, meaning]);
+    const condition = applied.get(key) ?? { term, meaning, targets: new Set<string>() };
+    condition.targets.add(questionLabels(item.question, shared.snapshot));
+    applied.set(key, condition);
+  }
+  const empties =
+    !holdResults && settled && !shown.some((item) => item.status === 'running')
+      ? emptyResultItems(
+          shown.filter((item) => !consolidated?.resultIds.has(item.id)),
+          shared.snapshot,
+        )
+      : [];
+  const compact = empties.length > 1;
+  const emptyIds = new Set(compact ? empties.map((item) => item.question.id) : []);
+  const resultSlot = (result: Question) => (
+    <AnswerSlot
+      {...shared}
+      question={result}
+      choiceHost={choiceHost}
+      showAppliedAnswer={!applied.size && !consolidated?.conditionIds.has(result.id)}
+      canReply={canSubmitChoice}
+      embedded
+      picked={result.id === pickedId}
+      replyFailed={replyFailedFor === result.id}
+    />
+  );
   return (
     <div className="agent-exchange" data-turn={turn ? question.id : undefined}>
       <AnswerSlot
         {...shared}
         question={question}
+        showAppliedAnswer={!applied.size && !consolidated?.conditionIds.has(question.id)}
+        choiceHost={choiceHost}
         turn={turn}
         showHistory={false}
+        hideAnswer={
+          consolidated?.resultIds.has(question.id) ||
+          (holdResults &&
+            ['answered', 'not_answerable', 'failed', 'cancelled'].includes(question.status))
+        }
+        responseMode={
+          holdResults && (question.status === 'chat' || results.length > 1 || question.term_answer)
+            ? 'preface'
+            : 'all'
+        }
         canReply={canSubmitChoice}
-        showProgress={!(turn?.status === 'completed' && needsChoice)}
+        showProgress={!holdResults && !(turn?.status === 'completed' && needsChoice)}
         picked={question.id === pickedId}
         replyFailed={replyFailedFor === question.id}
         live={turn?.withheld ? undefined : live}
       />
+      {requestHeader}
+      {choiceHostRef && (
+        <div
+          className="conversation-choices"
+          ref={choiceHostRef}
+          hidden={choicesHidden}
+          style={choicesHidden ? { display: 'none' } : undefined}
+        />
+      )}
+      {!holdResults && applied.size > 0 && (
+        <details className="applied-answer-note applied-conditions">
+          <summary>
+            <MessageSquareReply size={13} aria-hidden="true" />
+            <span>{t('answer.appliedConditions')}</span>
+            <ChevronDown size={12} className="applied-answer-chevron" aria-hidden="true" />
+          </summary>
+          <div className="applied-answer-detail">
+            {[...applied].map(([key, item]) => (
+              <p key={key}>
+                <strong>{item.term}</strong> · {item.meaning}
+                {applied.size > 1 && (
+                  <span className="applied-condition-targets">
+                    {t('answer.appliedConditionTargets', {
+                      targets: [...item.targets].join(' · '),
+                    })}
+                  </span>
+                )}
+              </p>
+            ))}
+            <small>{t('answer.appliedAnswerNote')}</small>
+          </div>
+        </details>
+      )}
       {shown.length > 0 && (
         <div className="agent-results">
           {grouped.length > 0 && shared.act.replyBatch && (
@@ -103,37 +216,56 @@ export function AgentExchange({
               failed={groupIds.includes(replyFailedFor ?? '')}
               onReply={shared.act.reply}
               onReplyBatch={shared.act.replyBatch}
+              onPreview={shared.act.preview}
+              choiceHost={choiceHost}
+              historyId={`group-${question.id}`}
+              historyLabel={question.question}
             />
           )}
           {shown
-            .filter((result) => !groupIds.includes(result.id))
-            .map((result) => (
-              <div className="agent-result" key={result.id} data-result-id={result.id}>
-                {result.status === 'running' && !result.withheld && (
-                  <p className="agent-result-pending-subject">
-                    {questionLabels(result.question, shared.snapshot)}
-                  </p>
-                )}
-                <AnswerSlot
-                  {...shared}
-                  question={result}
-                  canReply={canSubmitChoice}
-                  embedded
-                  picked={result.id === pickedId}
-                  replyFailed={replyFailedFor === result.id}
-                />
-              </div>
-            ))}
+            .filter(
+              (result) =>
+                !groupIds.includes(result.id) &&
+                !consolidated?.resultIds.has(result.id) &&
+                (!holdResults || ['needs_clarification', 'clarified'].includes(result.status)),
+            )
+            .map((result) => {
+              if (emptyIds.has(result.id))
+                return result.id === empties[0]?.question.id ? (
+                  <EmptyResults
+                    key="empty-results"
+                    items={empties}
+                    renderDetails={resultSlot}
+                    onTrace={shared.act.trace}
+                    onUntrace={shared.act.untrace}
+                  />
+                ) : null;
+              return (
+                <div className="agent-result" key={result.id} data-result-id={result.id}>
+                  {result.status === 'running' && !result.withheld && (
+                    <p className="agent-result-pending-subject">
+                      {questionLabels(result.question, shared.snapshot)}
+                    </p>
+                  )}
+                  {resultSlot(result)}
+                </div>
+              );
+            })}
         </div>
       )}
-      {settled && turn && !question.withheld && !turn.withheld && (
-        <AgentTurnPanel
-          turn={turn}
-          live={live}
-          connection={shared.connection}
-          onResume={() => shared.act.resume(question.id)}
-        />
-      )}
+      {settled &&
+        turn &&
+        !(holdResults && ['queued', 'running', 'waiting'].includes(turn.status)) &&
+        !question.withheld &&
+        !turn.withheld && (
+          <AgentTurnPanel
+            turn={turn}
+            historyLabel={results.length ? t('progress.history') : undefined}
+            live={live}
+            connection={shared.connection}
+            onResume={() => shared.act.resume(question.id)}
+          />
+        )}
     </div>
   );
 }

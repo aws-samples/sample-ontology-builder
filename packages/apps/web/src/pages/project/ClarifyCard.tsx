@@ -1,25 +1,32 @@
-import { Check, HelpCircle, PenLine } from 'lucide-react';
+import { Check, ChevronDown, HelpCircle, PenLine } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import type { ClarifyReply, Question } from '../../lib/questions';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { RevealWords } from './RevealWords';
 import { readScopeSelection, ScopeSelectionCard } from './ScopeSelectionCard';
+import { useChoiceSubmission } from './useChoiceSubmission';
+import { useChoiceDrafts } from './ChoiceDrafts';
+import { clarificationOffer } from './clarification-batch';
 
 export function ClarifyCard({
   snapshot,
   ...props
 }: Parameters<typeof SingleClarifyCard>[0] & { snapshot?: KnowledgeSnapshot }) {
   const selection = readScopeSelection(props.question.answer?.scope_selection);
+  const signature = clarificationOffer(props.question)?.signature ?? props.question.id;
   return selection ? (
     <ScopeSelectionCard
-      key={`${props.question.id}:${selection.id}`}
+      key={`${props.question.conversation_id}:${props.question.id}:${signature}`}
       {...props}
       selection={selection}
       snapshot={snapshot}
     />
   ) : (
-    <SingleClarifyCard {...props} />
+    <SingleClarifyCard
+      key={`${props.question.conversation_id}:${props.question.id}:${signature}`}
+      {...props}
+    />
   );
 }
 
@@ -35,6 +42,7 @@ function SingleClarifyCard({
   failed = false,
   arrived = false,
   onReply,
+  onPreview,
 }: {
   question: Question;
   canReply: boolean;
@@ -44,38 +52,65 @@ function SingleClarifyCard({
   /** Asked back just now: its words come in as they arrive. */
   arrived?: boolean;
   onReply: (reply: ClarifyReply) => void;
+  onPreview?: (reply: ClarifyReply | undefined) => void;
 }) {
   const { t } = useTranslation('project');
   const clarification = question.answer?.clarification;
-  const [choice, setChoice] = useState<number | 'text' | null>(
-    clarification && clarification.options.length === 0 ? 'text' : null,
+  const retained = useChoiceDrafts();
+  const offer = clarificationOffer(question);
+  const seed = offer && retained.read(offer);
+  const [choice, setChoiceState] = useState<number | 'text' | null>(
+    seed ? seed.choice : clarification && clarification.options.length === 0 ? 'text' : null,
   );
-  const [text, setText] = useState('');
-  const [remember, setRemember] = useState(false);
+  const [text, setTextState] = useState(seed?.text ?? '');
+  const [remember, setRememberState] = useState(seed?.remember ?? false);
   const options = useRef<(HTMLButtonElement | null)[]>([]);
   // One's own words take the focus when chosen on purpose (a click, Enter), not when the
   // arrows pass over them on the way round the options.
   const [write, setWrite] = useState(false);
-  // Sent: the card says so at once, not once the thread is fetched again; a failure
-  // gives the choice back.
-  const [sent, setSent] = useState(false);
-  const [failedBefore, setFailedBefore] = useState(failed);
-  if (failed !== failedBefore) {
-    setFailedBefore(failed);
-    if (failed) setSent(false);
-  }
+  const { sent, retry, submitted, begin } = useChoiceSubmission(question.status, busy, failed);
   if (!clarification) return null;
   // A value the question left open is this question's; only an unknown word is kept.
   const keepable = clarification.kind !== 'choice';
   const answered = question.status === 'clarified' || sent;
+  const readonly = !canReply || answered;
   type Choice = number | 'text';
   const choices: Choice[] = [...clarification.options.map((_, index) => index), 'text'];
   const readyWith = (c: Choice | null) => (c === 'text' ? text.trim().length > 0 : c !== null);
+  const preview = (nextChoice: Choice | null, nextText: string, nextRemember: boolean) => {
+    onPreview?.(
+      nextChoice === 'text'
+        ? nextText.trim()
+          ? { text: nextText.trim(), remember: keepable && nextRemember }
+          : undefined
+        : nextChoice !== null
+          ? { option: nextChoice, remember: keepable && nextRemember }
+          : undefined,
+    );
+    if (offer)
+      retained.write(offer, {
+        ...retained.read(offer),
+        choice: nextChoice,
+        text: nextText,
+        remember: nextRemember,
+      });
+  };
+  const choose = (next: Choice) => {
+    setChoiceState(next);
+    preview(next, text, remember);
+  };
+  const updateText = (next: string) => {
+    setTextState(next);
+    preview(choice, next, remember);
+  };
+  const updateRemember = (next: boolean) => {
+    setRememberState(next);
+    preview(choice, text, next);
+  };
   // What is sent is the choice named, when a key names one, else the one checked.
   const send = (c: Choice | null = choice) => {
-    if (!readyWith(c) || busy) return;
+    if (!readyWith(c) || busy || readonly || !begin()) return;
     const kept = keepable && remember;
-    setSent(true);
     onReply(
       c === 'text'
         ? { text: text.trim(), remember: kept }
@@ -86,17 +121,29 @@ function SingleClarifyCard({
   const stop = choice ?? 0;
   const move = (from: Choice, by: number) => {
     const at = (choices.indexOf(from) + by + choices.length) % choices.length;
-    setChoice(choices[at]);
+    choose(choices[at]);
     options.current[at]?.focus();
   };
 
+  if (question.status === 'clarified') {
+    return (
+      <details className="clarification-receipt">
+        <summary>
+          <Check size={14} aria-hidden="true" />
+          <span>{t('clarify.submitted')}</span>
+          <ChevronDown size={13} className="clarification-receipt-chevron" aria-hidden="true" />
+        </summary>
+        <p>{clarification.question}</p>
+      </details>
+    );
+  }
   return (
     <div
       className="clarify"
       onKeyDown={(event) => {
-        if (answered || event.target instanceof HTMLTextAreaElement) return;
+        if (readonly || submitted.current || event.target instanceof HTMLTextAreaElement) return;
         const index = Number(event.key) - 1;
-        if (index >= 0 && index < clarification.options.length) setChoice(index);
+        if (index >= 0 && index < clarification.options.length) choose(index);
         const focused = (event.target as HTMLElement).closest<HTMLElement>('[data-choice]');
         const named: Choice | null = focused
           ? focused.dataset.choice === 'text'
@@ -115,7 +162,7 @@ function SingleClarifyCard({
         // Enter on an option means that option, whatever was checked before it.
         if (named !== null) {
           event.preventDefault();
-          setChoice(named);
+          choose(named);
           if (named === 'text') setWrite(true);
           send(named);
         } else if (!(event.target instanceof HTMLButtonElement)) {
@@ -158,9 +205,9 @@ function SingleClarifyCard({
             data-choice={index}
             aria-checked={choice === index}
             tabIndex={stop === index ? 0 : -1}
-            disabled={answered || !canReply}
+            disabled={readonly}
             className="clarify-option"
-            onClick={() => setChoice(index)}
+            onClick={() => choose(index)}
           >
             <span className="clarify-key">{index + 1}</span>
             <span className="clarify-body">
@@ -191,10 +238,10 @@ function SingleClarifyCard({
           data-choice="text"
           aria-checked={choice === 'text'}
           tabIndex={stop === 'text' ? 0 : -1}
-          disabled={answered || !canReply}
+          disabled={readonly}
           className="clarify-option"
           onClick={() => {
-            setChoice('text');
+            choose('text');
             setWrite(true);
           }}
         >
@@ -214,8 +261,8 @@ function SingleClarifyCard({
           autoFocus={write}
           aria-label={t('clarify.meaningOf', { term: clarification.term })}
           value={text}
-          disabled={!canReply}
-          onChange={(event) => setText(event.target.value)}
+          disabled={readonly}
+          onChange={(event) => updateText(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
@@ -228,12 +275,10 @@ function SingleClarifyCard({
         <p className="clarify-done">
           <Check size={14} aria-hidden="true" />
           {t('clarify.answered')}
-          {question.status !== 'clarified' && (
-            <span className="clarify-working">
-              <span className="activity-dot" aria-hidden="true" />
-              {t('clarify.working')}
-            </span>
-          )}
+          <span className="clarify-working">
+            <span className="activity-dot" aria-hidden="true" />
+            {t('clarify.working')}
+          </span>
         </p>
       ) : (
         <div className="clarify-actions">
@@ -242,8 +287,8 @@ function SingleClarifyCard({
               <input
                 type="checkbox"
                 checked={remember}
-                disabled={!canReply}
-                onChange={(event) => setRemember(event.target.checked)}
+                disabled={readonly}
+                onChange={(event) => updateRemember(event.target.checked)}
               />
               <span>
                 <strong>{t('clarify.remember', { term: clarification.term })}</strong>
@@ -256,12 +301,17 @@ function SingleClarifyCard({
           <button
             type="button"
             className="button button-primary"
-            disabled={!readyWith(choice) || busy || !canReply}
+            disabled={!readyWith(choice) || busy || readonly}
             onClick={() => send()}
           >
             {busy ? t('clarify.saving') : t('clarify.answerAndAsk')}
           </button>
         </div>
+      )}
+      {(failed || retry) && !answered && (
+        <p className="scope-selection-feedback" role="alert">
+          {t('clarificationGroup.retry')}
+        </p>
       )}
     </div>
   );

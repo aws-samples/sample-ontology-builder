@@ -1,4 +1,4 @@
-"""History access checks overlap without reusing authority or reordering answers."""
+"""History source checks overlap; response authority stays fresh and order is preserved."""
 
 from datetime import UTC, datetime, timedelta
 from threading import Barrier, Event, Lock
@@ -10,7 +10,6 @@ from application.questions.agent_models import AgentTurn
 from application.questions.question_store import AnsweredScope, Conversation, Question
 from core.query.answer import Answer
 from core.query.firewall import EVERYTHING, DataScope
-from knoria_api import questions as question_routes
 
 
 @pytest.fixture
@@ -67,13 +66,13 @@ def history(app, client, as_user):
 
 def install_check(app, monkeypatch, kind, check):
     if kind == "questions":
-        original = question_routes._seen
+        original = app.state.agent_service.presented
 
-        def checked(projects, relations, user, question):
+        def checked(question, user):
             check(question.id)
-            return original(projects, relations, user, question)
+            return original(question, user)
 
-        monkeypatch.setattr(question_routes, "_seen", checked)
+        monkeypatch.setattr(app.state.agent_service, "presented", checked)
     else:
         original = app.state.agent_service.readable
 
@@ -126,13 +125,15 @@ def test_history_checks_are_bounded_parallel_fresh_and_ordered(
     response = client.get(endpoint(history, kind), headers=as_user("alice"))
     assert response.status_code == 200, response.text
     assert peak == 4
-    assert scopes == 8
+    # Questions share one scope during presentation and revalidate it at the end.
+    # Turn readers still check their own scope for each turn.
+    assert scopes == (2 if kind == "questions" else 8)
     assert completed == [f"question-{i}" for i in (3, 2, 1, 0, 7, 6, 5, 4)]
     assert [item["id"] for item in response.json()[kind]] == [f"question-{i}" for i in range(8)]
 
 
 @pytest.mark.parametrize("kind", ["questions", "turns"])
-def test_history_rereads_narrowed_scope_for_every_item(
+def test_history_applies_mid_read_scope_narrowing_to_every_item(
     app, client, as_user, history, monkeypatch, kind
 ):
     project, _ = history
