@@ -26,8 +26,8 @@ from core.query.spec import Clarification, Option
 from packages.core.tests.test_default_filter import DEVICES, OURS, devices, knowing
 
 WHO = "I am userId-0764"
-PARENT_TEXT = "KME 단말(EU, US) 기록과 상태"
-REGION_TEXTS = ["KME EU 기록 (EU 해시 목록 기준)", "KME US 기록 (US 해시 기준)"]
+PARENT_TEXT = "B 서비스 단말(EU, US) 기록과 상태"
+REGION_TEXTS = ["B 서비스 EU 기록 (EU 해시 목록 기준)", "B 서비스 US 기록 (US 해시 기준)"]
 
 
 def question(id, text, **fields):
@@ -85,16 +85,16 @@ def branch(app, monkeypatch):
             "root",
             "원장과 서비스 기록",
             status="split",
-            parts=["kme", "kc"],
+            parts=["bravo", "alpha"],
             answer=Answer(
                 question="원장과 서비스 기록",
                 status="split",
                 knowledge_version=known.version,
-                parts=[PARENT_TEXT, "KC 단말 기록"],
+                parts=[PARENT_TEXT, "A 서비스 단말 기록"],
             ),
         )
-        kme = question(
-            "kme",
+        bravo = question(
+            "bravo",
             PARENT_TEXT,
             status="clarified",
             parent_id=root.id,
@@ -105,20 +105,20 @@ def branch(app, monkeypatch):
                 clarification=scope_question(known),
             ),
         )
-        kc = question("kc", "KC 단말 기록", status="running", parent_id=root.id)
+        alpha = question("alpha", "A 서비스 단말 기록", status="running", parent_id=root.id)
         asked = _split(
             Answer(question=PARENT_TEXT, status="running", knowledge_version=known.version),
             REGION_TEXTS,
             True,
         )
-        chosen = kme.answer.clarification.options[option].meaning
+        chosen = bravo.answer.clarification.options[option].meaning
         scoped = question(
             "scoped",
             PARENT_TEXT,
             status="clarified",
             answer=asked,
             term_answer=TermAnswer(
-                question_id=kme.id, **({"text": "전체 고객사"} if text else {"option": option})
+                question_id=bravo.id, **({"text": "전체 고객사"} if text else {"option": option})
             ),
             applied_answer=KnowledgeAdded(term=WHO, meaning=chosen),
         )
@@ -143,7 +143,7 @@ def branch(app, monkeypatch):
             question(id, words, status="running", parent_id=selected.id)
             for id, words in zip(("eu", "us"), REGION_TEXTS, strict=True)
         ]
-        turns = [root, kme, kc, scoped, selected, eu, us]
+        turns = [root, bravo, alpha, scoped, selected, eu, us]
         for turn in turns:
             runner.questions.put(turn)
         return SimpleNamespace(
@@ -151,8 +151,8 @@ def branch(app, monkeypatch):
             known=known,
             turns=turns,
             root=root,
-            kme=kme,
-            kc=kc,
+            bravo=bravo,
+            alpha=alpha,
             scoped=scoped,
             selected=selected,
             eu=eu,
@@ -187,7 +187,7 @@ def test_regional_children_keep_the_parent_choice_without_changing_saved_texts(
 
 def test_a_choice_never_leaks_to_an_unselected_sibling_or_independent_question(branch):
     b = branch()
-    for q in (b.kc, question("unrelated", "다음 질문", status="running")):
+    for q in (b.alpha, question("unrelated", "다음 질문", status="running")):
         known, answers = inherited(b, q)
         assert answers == [] and reading(known, q) == {}
 
@@ -237,7 +237,7 @@ def test_a_new_direct_reply_overrides_the_inherited_scope(branch):
 def test_explicit_current_company_words_take_precedence_over_the_inherited_all_scope(branch):
     b = branch()
     known, _ = inherited(b, b.eu)
-    current = b.eu.model_copy(update={"question": "우리 회사의 KME EU 기록"})
+    current = b.eu.model_copy(update={"question": "우리 회사의 B 서비스 EU 기록"})
     assert reading(known, current) == {}
     spec = with_default_filters(known, devices(), current.question)
     assert any(c.column == "customer_id" and c.value == "c-001" for c in spec.filters)

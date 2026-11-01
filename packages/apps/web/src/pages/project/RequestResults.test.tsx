@@ -69,16 +69,16 @@ function family() {
       status: 'split',
       agent_turn_id: 'selected',
       term_answer: reply('scope'),
-      parts: ['kdms', 'kc', 'kme', 'kai', 'kfm'],
+      parts: ['delta', 'alpha', 'bravo', 'charlie', 'echo'],
     }),
-    ...['kdms', 'kc', 'kme'].map((id) =>
+    ...['delta', 'alpha', 'bravo'].map((id) =>
       q(id, {
         status: 'clarified',
         parent_id: 'split',
         agent_turn_id: 'selected',
       }),
     ),
-    ...['kai', 'kfm'].map((id) =>
+    ...['charlie', 'echo'].map((id) =>
       q(id, {
         parent_id: 'split',
         agent_turn_id: 'selected',
@@ -87,15 +87,15 @@ function family() {
     ),
     q('lookup', {
       status: 'chat',
-      term_answer: reply('kdms'),
-      parts: ['kdms-result', 'kc-split', 'kme-split'],
+      term_answer: reply('delta'),
+      parts: ['delta-result', 'alpha-split', 'bravo-split'],
     }),
-    q('kdms-result', {
+    q('delta-result', {
       agent_turn_id: 'lookup',
-      term_answer: reply('kdms'),
+      term_answer: reply('delta'),
       applied_answer: applied,
     }),
-    ...['kc', 'kme'].flatMap((id) => [
+    ...['alpha', 'bravo'].flatMap((id) => [
       q(`${id}-split`, {
         status: 'split',
         agent_turn_id: 'lookup',
@@ -114,8 +114,8 @@ function family() {
   ];
   const turns = [
     t('request', ['scope'], '00'),
-    t('selected', ['split', 'kai', 'kfm'], '01'),
-    t('lookup', ['kdms-result', 'kc-split', 'kme-split'], '02'),
+    t('selected', ['split', 'charlie', 'echo'], '01'),
+    t('lookup', ['delta-result', 'alpha-split', 'bravo-split'], '02'),
   ];
   return { questions, turns };
 }
@@ -139,14 +139,22 @@ const shared = {
   snapshot: undefined,
   act: actions,
 };
-const expected = ['kdms-result', 'kc-eu', 'kc-us', 'kme-eu', 'kme-us', 'kai', 'kfm'];
+const expected = [
+  'delta-result',
+  'alpha-eu',
+  'alpha-us',
+  'bravo-eu',
+  'bravo-us',
+  'charlie',
+  'echo',
+];
 
 test('all completed turns inherit original selected branch and region order, regardless of arrival', () => {
   const { questions, turns } = family();
   const reverse = [...questions].reverse();
   const plan = requestResults(reverse, turns, conversationProgress(reverse, turns))!;
   expect(plan.questions.map((item) => item.id)).toEqual(expected);
-  expect(plan.questions[0]).toBe(questions.find((item) => item.id === 'kdms-result'));
+  expect(plan.questions[0]).toBe(questions.find((item) => item.id === 'delta-result'));
   expect(plan.conditions).toHaveLength(1);
   expect(plan.conditions[0].targets).toHaveLength(7);
   expect(questions.map((item) => item.id)).not.toEqual(reverse.map((item) => item.id));
@@ -158,11 +166,11 @@ test('nothing is extracted during selection, background work or the final public
     requestResults(questions, turns, conversationProgress(questions, turns), true),
   ).toBeUndefined();
   const running = questions.map((item) =>
-    item.id === 'kfm' ? { ...item, status: 'running' as const } : item,
+    item.id === 'echo' ? { ...item, status: 'running' as const } : item,
   );
   expect(requestResults(running, turns, conversationProgress(running, turns))).toBeUndefined();
   const pending = questions.map((item) =>
-    item.id === 'kfm' ? { ...item, status: 'needs_clarification' as const } : item,
+    item.id === 'echo' ? { ...item, status: 'needs_clarification' as const } : item,
   );
   expect(requestResults(pending, turns, conversationProgress(pending, turns))).toBeUndefined();
   const projecting = questions.map((item) =>
@@ -178,9 +186,9 @@ test('withheld lineage and failed rows are never extracted, and unrelated older 
   const protectedQuestions = [
     q('unrelated', { asked_at: '2026-10-31T00:00:00Z' }),
     ...questions.map((item) =>
-      item.id === 'kc'
+      item.id === 'alpha'
         ? { ...item, withheld: 'access.narrowed' }
-        : item.id === 'kfm'
+        : item.id === 'echo'
           ? { ...item, status: 'failed' as const, error: 'failed detail' }
           : item,
     ),
@@ -190,10 +198,15 @@ test('withheld lineage and failed rows are never extracted, and unrelated older 
     turns,
     conversationProgress(protectedQuestions, turns),
   )!;
-  expect(plan.questions.map((item) => item.id)).toEqual(['kdms-result', 'kme-eu', 'kme-us', 'kai']);
-  for (const id of ['kc-eu', 'kc-us', 'kfm', 'unrelated'])
+  expect(plan.questions.map((item) => item.id)).toEqual([
+    'delta-result',
+    'bravo-eu',
+    'bravo-us',
+    'charlie',
+  ]);
+  for (const id of ['alpha-eu', 'alpha-us', 'echo', 'unrelated'])
     expect(plan.resultIds.has(id)).toBe(false);
-  expect(plan.conditionIds.has('kc-eu')).toBe(false);
+  expect(plan.conditionIds.has('alpha-eu')).toBe(false);
   const blockedTurns = turns.map((turn) =>
     turn.id === 'lookup' ? { ...turn, withheld: 'source.access' } : turn,
   );
@@ -202,13 +215,13 @@ test('withheld lineage and failed rows are never extracted, and unrelated older 
     blockedTurns,
     conversationProgress(questions, blockedTurns),
   )!;
-  expect(blocked.questions.map((item) => item.id)).toEqual(['kai', 'kfm']);
+  expect(blocked.questions.map((item) => item.id)).toEqual(['charlie', 'echo']);
 });
 
 test('unconfirmed rows and their exact notes remain data cards; distinct conditions retain their targets', () => {
   const { questions, turns } = family();
   const changed = questions.map((item) =>
-    item.id === 'kdms-result'
+    item.id === 'delta-result'
       ? {
           ...item,
           answer: {
@@ -227,30 +240,30 @@ test('unconfirmed rows and their exact notes remain data cards; distinct conditi
       : item,
   );
   const plan = requestResults(changed, turns, conversationProgress(changed, turns))!;
-  expect(plan.questions[0]).toBe(changed.find((item) => item.id === 'kdms-result'));
+  expect(plan.questions[0]).toBe(changed.find((item) => item.id === 'delta-result'));
   expect(plan.questions[0].answer?.fallthrough?.[0].reason).toBe('Needs review');
   expect(plan.conditions).toHaveLength(2);
   expect(
     plan.conditions
       .find((condition) => condition.meaning === 'our company')
       ?.targets.map((item) => item.id),
-  ).toEqual(['kdms-result']);
+  ).toEqual(['delta-result']);
 });
 
 test('regional results inherit only their own answered branch conditions', () => {
   const { questions, turns } = family();
   const changed = questions.map((item) => {
-    if (['kc-eu', 'kc-us', 'kme-eu', 'kme-us'].includes(item.id))
+    if (['alpha-eu', 'alpha-us', 'bravo-eu', 'bravo-us'].includes(item.id))
       return { ...item, applied_answer: undefined };
-    if (item.id === 'kc-split')
+    if (item.id === 'alpha-split')
       return {
         ...item,
-        applied_answer: { term: 'company', meaning: 'KC customer scope' },
+        applied_answer: { term: 'company', meaning: 'Alpha customer scope' },
       };
-    if (item.id === 'kme-split')
+    if (item.id === 'bravo-split')
       return {
         ...item,
-        applied_answer: { term: 'company', meaning: 'KME customer scope' },
+        applied_answer: { term: 'company', meaning: 'Bravo customer scope' },
       };
     if (item.id === 'lookup')
       return {
@@ -263,14 +276,14 @@ test('regional results inherit only their own answered branch conditions', () =>
   const plan = requestResults(changed, turns, conversationProgress(changed, turns))!;
   expect(
     plan.conditions
-      .find((condition) => condition.meaning === 'KC customer scope')
+      .find((condition) => condition.meaning === 'Alpha customer scope')
       ?.targets.map((item) => item.id),
-  ).toEqual(['kc-eu', 'kc-us']);
+  ).toEqual(['alpha-eu', 'alpha-us']);
   expect(
     plan.conditions
-      .find((condition) => condition.meaning === 'KME customer scope')
+      .find((condition) => condition.meaning === 'Bravo customer scope')
       ?.targets.map((item) => item.id),
-  ).toEqual(['kme-eu', 'kme-us']);
+  ).toEqual(['bravo-eu', 'bravo-us']);
   expect(plan.conditions.some((condition) => condition.term === 'discarded')).toBe(false);
   expect(plan.conditionIds.has('lookup')).toBe(false);
 });
@@ -300,25 +313,25 @@ test('the unified view renders one four-row empty table and keeps original detai
     [...container.querySelectorAll('.empty-results-row')].map((row) =>
       row.getAttribute('data-question-id'),
     ),
-  ).toEqual(['kc-eu', 'kc-us', 'kme-eu', 'kme-us']);
+  ).toEqual(['alpha-eu', 'alpha-us', 'bravo-eu', 'bravo-us']);
   expect(
     [...container.querySelectorAll('.request-result')].map((row) =>
       row.getAttribute('data-result-id'),
     ),
-  ).toEqual(['kdms-result', 'kai', 'kfm']);
-  expect(screen.getByText('kdms-result value')).toBeVisible();
+  ).toEqual(['delta-result', 'charlie', 'echo']);
+  expect(screen.getByText('delta-result value')).toBeVisible();
   const row = container.querySelector('.empty-results-row')! as HTMLElement;
   await userEvent.click(within(row).getByRole('button'));
   expect(
-    within(screen.getByRole('region', { name: 'kc-eu' })).getByText(
+    within(screen.getByRole('region', { name: 'alpha-eu' })).getByText(
       '선택한 조회 범위에서 일치하는 기록이 없습니다.',
     ),
   ).toBeVisible();
-  const details = within(screen.getByRole('region', { name: 'kc-eu' })).getByRole('button', {
+  const details = within(screen.getByRole('region', { name: 'alpha-eu' })).getByRole('button', {
     name: '자세히 보기',
   });
   await userEvent.click(details);
-  expect(actions.openDesk).toHaveBeenLastCalledWith('kc-eu');
+  expect(actions.openDesk).toHaveBeenLastCalledWith('alpha-eu');
 });
 
 test('extracted cards and conditions disappear only from their original places; prompts and history remain', () => {
@@ -339,7 +352,7 @@ test('extracted cards and conditions disappear only from their original places; 
   );
   expect(container.querySelectorAll('.applied-conditions')).toHaveLength(0);
   expect(container.querySelectorAll('.empty-results')).toHaveLength(0);
-  expect(container.querySelector('[data-result-id="kai"]')).toBeNull();
+  expect(container.querySelector('[data-result-id="charlie"]')).toBeNull();
   expect(container.querySelectorAll('.agent-turn-history')).toHaveLength(3);
   expect(screen.getByText('request', { selector: '.qa-question' })).toBeVisible();
 });
