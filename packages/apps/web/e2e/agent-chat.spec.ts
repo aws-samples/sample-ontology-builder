@@ -114,6 +114,7 @@ test('an agent turn shows its tool history and its markdown, with no starters an
     await expect(reply).not.toContainText('**');
     // The project's starters are about other metrics: not offered under an answer that read one.
     await expect(page.locator('.question-thread .answer-suggestions')).toHaveCount(0);
+    await page.locator('.conversation-activity > summary').click();
     await page.getByText('확인한 과정', { exact: false }).click();
     await expect(page.getByText('지표 정의 확인', { exact: true })).toBeVisible();
     await expect(page.locator('.agent-turn li').first()).toContainText('관련 지표 찾기2회');

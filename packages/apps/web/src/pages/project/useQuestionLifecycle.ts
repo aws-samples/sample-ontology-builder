@@ -17,6 +17,15 @@ import {
 } from '../../lib/answerStream';
 import { keys } from '../../lib/query-keys';
 import { ApiError } from '../../lib/api';
+import { mergeQuestionSnapshot, newestQuestion } from '../../lib/question-cache';
+import {
+  blockedConversationRead,
+  conversationEpoch,
+  revokeConversationEpoch,
+  snapshotConversationEpochs,
+  transientConversationError,
+  type ConversationRead,
+} from '../../lib/conversation-read';
 import {
   isRunning,
   pollEvery,
@@ -25,6 +34,7 @@ import {
   type ClarificationBatchItem,
   type ClarifyReply,
   type Question,
+  type Conversation,
 } from '../../lib/questions';
 import { threadOf } from './question-thread';
 import {
@@ -40,6 +50,17 @@ import {
 import { advanceLive, type LiveTurn } from '../../lib/agentProgress';
 import { useRealtimeQueries, useRealtimeQuery } from '../../lib/useRealtime';
 import { liveInterval } from '../../lib/realtime';
+
+type Access = {
+  conversationId: string | null;
+  epoch: symbol;
+  allowed: boolean;
+};
+type Observation = {
+  access: Access;
+  ids: Set<string>;
+  following: Following;
+};
 
 /**
  * The questions of the conversation open, from asked to settled: the conversations and
@@ -68,6 +89,9 @@ export function useQuestionLifecycle({
   // Each turn's state is held under its project and its id (scoped): what a screen shows
   // of a project is that project's alone, whichever it showed before.
   const scoped = (id: string) => `${projectId}/${id}`;
+  const admitted = useRef(new Set<string>());
+  const observations = useRef(new Map<string, Set<Observation>>());
+  const [sent, setSent] = useState<Question | null>(null);
   const [connectionsHeld, setConnections] = useState<Record<string, AgentConnection>>({});
   // What each agent turn's stream said it is doing, and the results it settled early. Kept
   // across reconnects (a replay changes nothing) and after the turn ends (parts stay put).
@@ -89,21 +113,105 @@ export function useQuestionLifecycle({
   );
   const conversations = useQuery({
     queryKey: keys.conversations(projectId),
-    queryFn: () => questionsApi.conversations(projectId),
+    queryFn: async () => {
+      const began = snapshotConversationEpochs(queryClient, projectId);
+      const read = await questionsApi.conversations(projectId);
+      return {
+        ...read,
+        conversations: read.conversations.filter(
+          (conversation) =>
+            began(conversation.id) === conversationEpoch(queryClient, projectId, conversation.id) &&
+            !queryClient.getQueryData<ConversationRead>(
+              keys.conversation(projectId, conversation.id),
+            )?.blockedRead,
+        ),
+      };
+    },
     enabled,
   });
-  const questions = useQuery({
+  const questions = useQuery<ConversationRead>({
     queryKey: keys.conversation(projectId, current),
-    queryFn: () => questionsApi.inConversation(projectId, current!),
+    queryFn: async ({ signal }) => {
+      const key = keys.conversation(projectId, current);
+      let began = queryClient.getQueryData<ConversationRead>(key);
+      const previousError = queryClient.getQueryState(key)?.error;
+      // Also adopt a protected error already in a shared query cache on mount.
+      if (!began?.blockedRead && previousError && !transientConversationError(previousError)) {
+        began = denyConversation(current!, previousError);
+      }
+      const beganEpoch = conversationEpoch(queryClient, projectId, current);
+      const startedWith = new Map(
+        (began?.questions ?? []).map((question) => [question.id, question]),
+      );
+      let read: { questions: Question[] };
+      try {
+        read = await questionsApi.inConversation(projectId, current!);
+      } catch (error) {
+        const now = queryClient.getQueryData<ConversationRead>(key);
+        // A cancelled or older read cannot revoke a newer successful projection.
+        if (signal.aborted || conversationEpoch(queryClient, projectId, current) !== beganEpoch) {
+          return (
+            now ?? {
+              questions: [],
+              accessEpoch: conversationEpoch(queryClient, projectId, current),
+            }
+          );
+        }
+        if (!transientConversationError(error)) denyConversation(current!, error);
+        throw error;
+      }
+      const kept = queryClient.getQueryData<ConversationRead>(key);
+      // A read begun before an access denial cannot revive its stale projection.
+      if (signal.aborted || conversationEpoch(queryClient, projectId, current) !== beganEpoch)
+        return (
+          kept ?? { questions: [], accessEpoch: conversationEpoch(queryClient, projectId, current) }
+        );
+      if (kept?.blockedRead) {
+        void queryClient.invalidateQueries({ queryKey: keys.agentTurns(projectId, current) });
+        void queryClient.invalidateQueries({
+          queryKey: keys.conversations(projectId),
+          exact: true,
+        });
+      }
+      const epoch = fenceProjection(current!, read.questions, kept?.questions ?? []);
+      if (epoch !== beganEpoch) {
+        const returned = new Set(read.questions.map((question) => question.id));
+        setSent((held) =>
+          held?.conversation_id === current && !returned.has(held.id) ? null : held,
+        );
+      }
+      return {
+        ...read,
+        accessEpoch: epoch,
+        // A complete list at a new projection boundary is authoritative. Missing
+        // old-scope admissions must not be appended to the freshly served rows.
+        questions:
+          epoch !== beganEpoch
+            ? read.questions
+            : mergeQuestionSnapshot(
+                read.questions,
+                kept?.questions ?? [],
+                (question) =>
+                  admitted.current.has(scoped(question.id)) ||
+                  startedWith.get(question.id) !== question,
+              ),
+      };
+    },
     enabled: enabled && current !== null,
   });
   const turns = useQuery({
     queryKey: keys.agentTurns(projectId, current),
     queryFn: async () => {
+      const key = keys.conversation(projectId, current);
+      const beganEpoch = conversationEpoch(queryClient, projectId, current);
       const read = await agentTurns.list(projectId, current!);
+      const now = queryClient.getQueryData<ConversationRead>(key);
       const kept = queryClient.getQueryData<{ turns: AgentTurn[] }>(
         keys.agentTurns(projectId, current),
       );
+      if (now?.blockedRead) return { turns: [] };
+      if (conversationEpoch(queryClient, projectId, current) !== beganEpoch)
+        return kept ?? { turns: [] };
       return { turns: mergeTurns(read.turns, kept?.turns ?? []) };
     },
     // Read only where agent chat is on: off, the screen asks what it asked before.
@@ -124,7 +232,7 @@ export function useQuestionLifecycle({
   // conversation with every answer's rows; each reading takes its place in the
   // conversation, and a question settled is read no more.
   const runningQuestions = (questions.data?.questions ?? []).filter(
-    (q) => isRunning(q) && !streaming.has(scoped(q.id)),
+    (q) => !q.withheld && isRunning(q) && !streaming.has(scoped(q.id)),
   );
   const liveQuestions = useRealtimeQueries(
     projectId,
@@ -138,15 +246,29 @@ export function useQuestionLifecycle({
     queries: runningQuestions.map((running) => ({
       queryKey: keys.question(projectId, running.conversation_id, running.id),
       queryFn: async ({ signal }) => {
+        const beganEpoch = conversationEpoch(queryClient, projectId, running.conversation_id);
         const read = await questionsApi.question(projectId, running.id, signal);
-        if (!signal.aborted) {
-          queryClient.setQueryData<{ questions: Question[] }>(
-            keys.conversation(projectId, read.conversation_id),
-            (held) =>
-              held && { questions: held.questions.map((q) => (q.id === read.id ? read : q)) },
-          );
+        let projected = read;
+        const key = keys.conversation(projectId, read.conversation_id);
+        const held = queryClient.getQueryData<ConversationRead>(key);
+        if (
+          !signal.aborted &&
+          held &&
+          !held.blockedRead &&
+          conversationEpoch(queryClient, projectId, running.conversation_id) === beganEpoch
+        ) {
+          const epoch = fenceProjection(read.conversation_id, [read], held.questions);
+          queryClient.setQueryData<ConversationRead>(key, {
+            ...held,
+            accessEpoch: epoch,
+            questions: held.questions.map((q) => {
+              if (q.id !== read.id) return q;
+              projected = epoch !== beganEpoch ? read : newestQuestion(read, q);
+              return projected;
+            }),
+          });
         }
-        return read;
+        return projected;
       },
       initialData: running,
       initialDataUpdatedAt: questions.dataUpdatedAt,
@@ -167,8 +289,20 @@ export function useQuestionLifecycle({
     void queryClient.invalidateQueries({ queryKey: keys.conversations(projectId) });
     void queryClient.invalidateQueries({ queryKey: keys.agentTurns(projectId, conversationId) });
   };
-  // The question just sent, shown at once until the conversation read back holds it.
-  const [sent, setSent] = useState<Question | null>(null);
+  const retainAccepted = (question: Question) => {
+    admitted.current.add(scoped(question.id));
+    queryClient.setQueryData<ConversationRead>(
+      keys.conversation(projectId, question.conversation_id),
+      (held) =>
+        held?.blockedRead || held?.questions.some((item) => item.id === question.id)
+          ? held
+          : {
+              ...held,
+              accessEpoch: conversationEpoch(queryClient, projectId, question.conversation_id),
+              questions: [...(held?.questions ?? []), question],
+            },
+    );
+  };
   // The question just asked: its answer goes on the desk when it comes.
   const [follow, setFollow] = useState<string | null>(null);
   // A question sent keeps the card it was shown in once the API names it.
@@ -178,6 +312,12 @@ export function useQuestionLifecycle({
   // the API again, read as any other.
   const thisRender: Following = {
     agent: (turn) => {
+      if (
+        queryClient.getQueryData<ConversationRead>(
+          keys.conversation(projectId, turn.conversation_id),
+        )?.blockedRead
+      )
+        return;
       const key = keys.agentTurns(projectId, turn.conversation_id);
       const previous = queryClient
         .getQueryData<{ turns: AgentTurn[] }>(key)
@@ -199,22 +339,54 @@ export function useQuestionLifecycle({
           queryKey: keys.conversation(projectId, turn.conversation_id),
         });
     },
-    live: (event) =>
+    live: (event) => {
+      if (event.type === 'result_ready') {
+        const question = event.question;
+        const key = keys.conversation(projectId, question.conversation_id);
+        const held = queryClient.getQueryData<ConversationRead>(key);
+        const before = conversationEpoch(queryClient, projectId, question.conversation_id);
+        const epoch = fenceProjection(question.conversation_id, [question], held?.questions ?? []);
+        if (held && !held.blockedRead && epoch !== before) {
+          // The event contains a fresh scoped GET. Update its cached child before
+          // cached-result precedence can hide the newly restricted/restored fields.
+          queryClient.setQueryData<ConversationRead>(key, {
+            ...held,
+            accessEpoch: epoch,
+            questions: held.questions.map((previous) =>
+              previous.id === question.id ? question : previous,
+            ),
+          });
+        }
+      }
+      // A projection boundary clears the old owner's live state first. Keep this
+      // current event after that fence without restoring its earlier ready siblings.
       setLive((kept) => {
         const key = scoped(event.turn_id);
         const next = advanceLive(kept[key], event, Date.now());
         return next === kept[key] ? kept : { ...kept, [key]: next };
-      }),
+      });
+    },
     connection: (question, state) => {
       const key = scoped(question.id);
       setConnections((kept) => (kept[key] === state ? kept : { ...kept, [key]: state }));
     },
-    accepted: (taken) => setStreaming((held) => new Set(held).add(scoped(taken.id))),
+    accepted: (taken) => {
+      retainAccepted(taken);
+      setStreaming((held) => new Set(held).add(scoped(taken.id)));
+    },
     changed: (taken, event: AnswerEvent) => {
-      const step = (q: Question) => (q.id === taken.id ? streamed(q, event) : q);
-      queryClient.setQueryData<{ questions: Question[] }>(
-        keys.conversation(projectId, taken.conversation_id),
-        (held) => held && { questions: held.questions.map(step) },
+      const key = keys.conversation(projectId, taken.conversation_id);
+      const previous = queryClient.getQueryData<ConversationRead>(key);
+      const epoch = fenceProjection(
+        taken.conversation_id,
+        event.type === 'answer' ? [event.question] : [],
+        previous?.questions ?? [],
+      );
+      const step = (q: Question) => (q.id === taken.id ? newestQuestion(streamed(q, event), q) : q);
+      queryClient.setQueryData<ConversationRead>(key, (held) =>
+        held && !held.blockedRead
+          ? { ...held, accessEpoch: epoch, questions: held.questions.map(step) }
+          : held,
       );
       setSent((held) => held && step(held));
     },
@@ -223,28 +395,210 @@ export function useQuestionLifecycle({
       refresh(taken.conversation_id);
     },
   };
-  // One observer per project this screen shows, telling its latest render while that
-  // render is of the same project: a stream it joins again is joined once
-  // (agentChat.resumeAgent). The screen moved to another project, or gone, it leaves the
-  // project's streams, which go on (REVIEW 4b350ef47 #2: A's events went to B's cache).
+  // An observer belongs to one project's conversation and access epoch. It can tell
+  // the latest render only while both remain valid; switching projects or revoking
+  // access never lets the old stream overwrite the new projection.
   const latest = useRef({ project: projectId, told: thisRender });
   useLayoutEffect(() => {
     latest.current = { project: projectId, told: thisRender };
   });
-  const following = useMemo<Following>(() => {
-    const told = () => (latest.current.project === projectId ? latest.current.told : null);
+  function captureAccess(conversationId: string | null): Access {
+    const key = keys.conversation(projectId, conversationId);
+    const read = queryClient.getQueryData<ConversationRead>(key);
+    const error = queryClient.getQueryState(key)?.error;
     return {
-      agent: (turn) => told()?.agent?.(turn),
-      live: (event) => told()?.live?.(event),
-      connection: (question, state) => told()?.connection?.(question, state),
-      accepted: (question) => told()?.accepted?.(question),
-      changed: (question, event) => told()?.changed(question, event),
-      ended: (question) => told()?.ended(question),
+      conversationId,
+      epoch: conversationEpoch(queryClient, projectId, conversationId),
+      allowed: !read?.blockedRead && !(error && !transientConversationError(error)),
     };
-  }, [projectId]);
+  }
+  function hasAccess(access: Access, arrived = access.conversationId): boolean {
+    if (!access.allowed || latest.current.project !== projectId) return false;
+    if (access.conversationId !== null && arrived !== access.conversationId) return false;
+    if (arrived === null) return true;
+    const now = queryClient.getQueryData<ConversationRead>(keys.conversation(projectId, arrived));
+    return !now?.blockedRead && conversationEpoch(queryClient, projectId, arrived) === access.epoch;
+  }
+  function observe(access: Access): Following {
+    let registered = observations.current.get(projectId);
+    if (!registered) {
+      registered = new Set<Observation>();
+      observations.current.set(projectId, registered);
+    }
+    if (access.conversationId !== null) {
+      for (const observation of registered)
+        if (
+          observation.access.conversationId === access.conversationId &&
+          observation.access.epoch === access.epoch
+        )
+          return observation.following;
+    }
+    const ids = new Set<string>();
+    const observation: Observation = { access: { ...access }, ids, following: null! };
+    const know = (question: Pick<Question, 'id' | 'conversation_id'>) => {
+      if (observation.access.conversationId === null)
+        observation.access.conversationId = question.conversation_id;
+      if (!hasAccess(observation.access, question.conversation_id)) return false;
+      ids.add(question.id);
+      return true;
+    };
+    const told = () => (hasAccess(observation.access) ? latest.current.told : null);
+    observation.following = {
+      accessEpoch: access.epoch,
+      agent: (turn) => {
+        if (know(turn)) told()?.agent?.(turn);
+      },
+      live: (event) => {
+        if (!told()) return;
+        ids.add(event.turn_id);
+        told()?.live?.(event);
+      },
+      connection: (question, state) => {
+        if (know(question)) told()?.connection?.(question, state);
+      },
+      accepted: (question) => {
+        if (know(question)) told()?.accepted?.(question);
+      },
+      changed: (question, event) => {
+        if (know(question)) told()?.changed(question, event);
+      },
+      ended: (question) => {
+        if (know(question)) told()?.ended(question);
+      },
+    };
+    registered.add(observation);
+    return observation.following;
+  }
+  function fenceProjection(
+    conversationId: string,
+    incoming: Question[],
+    previous: Question[],
+  ): symbol {
+    const prior = new Map(previous.map((question) => [question.id, question]));
+    const changed = new Set(
+      incoming
+        .filter(
+          (question) =>
+            (question.withheld && question.withheld !== prior.get(question.id)?.withheld) ||
+            (question.projection_scope &&
+              question.projection_scope !== prior.get(question.id)?.projection_scope) ||
+            (prior.get(question.id)?.projection_scope && !question.projection_scope) ||
+            (prior.get(question.id)?.withheld && !question.withheld),
+        )
+        .map((question) => question.id),
+    );
+    if (!changed.size) return conversationEpoch(queryClient, projectId, conversationId);
+    // Markers certify the returned row, not sibling access. A full GET or answer
+    // projection removing a marker also fences older narrow observers after recovery.
+    // Retain other rows and drafts, but no older request or observer may replace this view.
+    const epoch = revokeConversationEpoch(queryClient, projectId, conversationId);
+    const turns = queryClient.getQueryData<{ turns: AgentTurn[] }>(
+      keys.agentTurns(projectId, conversationId),
+    );
+    const owners = new Set(changed);
+    for (const question of [...previous, ...incoming])
+      if (changed.has(question.id) && question.agent_turn_id) owners.add(question.agent_turn_id);
+    for (const turn of turns?.turns ?? [])
+      if (turn.question_ids.some((id) => changed.has(id))) owners.add(turn.id);
+    const ids = new Set([
+      ...previous.map((question) => question.id),
+      ...(turns?.turns ?? []).map((turn) => turn.id),
+    ]);
+    for (const observation of observations.current.get(projectId) ?? []) {
+      if (observation.access.conversationId !== conversationId) continue;
+      for (const id of observation.ids) ids.add(id);
+      leaveAgent(observation.following);
+    }
+    const scopedIds = new Set([...ids].map(scoped));
+    const keep = <T>(held: Record<string, T>) =>
+      Object.fromEntries(Object.entries(held).filter(([key]) => !scopedIds.has(key)));
+    setConnections(keep);
+    setLive((held) =>
+      Object.fromEntries(
+        Object.entries(held).filter(
+          ([key, value]) =>
+            ![...owners].some((id) => key === scoped(id)) &&
+            !value.ready.some(
+              (part) =>
+                part.question.conversation_id === conversationId && changed.has(part.part_id),
+            ),
+        ),
+      ),
+    );
+    queryClient.setQueryData<{ turns: AgentTurn[] }>(
+      keys.agentTurns(projectId, conversationId),
+      (held) => held && { turns: held.turns.filter((turn) => !owners.has(turn.id)) },
+    );
+    setStreaming((held) => new Set([...held].filter((key) => !scopedIds.has(key))));
+    setSent((held) => (held && owners.has(held.id) ? null : held));
+    setFollow((held) => (held && owners.has(held) ? null : held));
+    void queryClient.invalidateQueries({
+      queryKey: keys.agentTurns(projectId, conversationId),
+      exact: true,
+    });
+    return epoch;
+  }
+  function denyConversation(conversationId: string, error: unknown): ConversationRead {
+    const key = keys.conversation(projectId, conversationId);
+    const prior = queryClient.getQueryData<ConversationRead>(key);
+    const turns = queryClient.getQueryData<{ turns: AgentTurn[] }>(
+      keys.agentTurns(projectId, conversationId),
+    );
+    const ids = new Set([
+      ...(prior?.questions ?? []).map((question) => question.id),
+      ...(turns?.turns ?? []).map((turn) => turn.id),
+    ]);
+    for (const observation of observations.current.get(projectId) ?? []) {
+      if (observation.access.conversationId !== conversationId) continue;
+      for (const id of observation.ids) ids.add(id);
+      leaveAgent(observation.following);
+    }
+    const scopedIds = new Set([...ids].map(scoped));
+    const keep = <T>(held: Record<string, T>) =>
+      Object.fromEntries(Object.entries(held).filter(([key]) => !scopedIds.has(key)));
+    setConnections(keep);
+    setLive(keep);
+    setStreaming((held) => new Set([...held].filter((key) => !scopedIds.has(key))));
+    setSent((held) => (held?.conversation_id === conversationId ? null : held));
+    setFollow((held) => (held && ids.has(held) ? null : held));
+    const blocked = blockedConversationRead(
+      error,
+      revokeConversationEpoch(queryClient, projectId, conversationId),
+    );
+    queryClient.setQueryData<ConversationRead>(key, blocked);
+    queryClient.setQueryData<{ conversations: Conversation[] }>(
+      keys.conversations(projectId),
+      (held) =>
+        held && {
+          ...held,
+          conversations: held.conversations.filter(
+            (conversation) => conversation.id !== conversationId,
+          ),
+        },
+    );
+    queryClient.setQueryData(keys.agentTurns(projectId, conversationId), { turns: [] });
+    return blocked;
+  }
+  // A mutation keeps the access snapshot of its request, including its stream callbacks.
+  // Success/error delivery after an access change is ignored, not inserted into fresh data.
+  async function withinAccess(
+    access: Access,
+    request: (following: Following) => Promise<Question>,
+  ): Promise<{ question: Question; access: Access } | null> {
+    if (!hasAccess(access)) return null;
+    try {
+      const question = await request(observe(access));
+      return hasAccess(access, question.conversation_id) ? { question, access } : null;
+    } catch (error) {
+      if (!hasAccess(access)) return null;
+      throw error;
+    }
+  }
   useEffect(
     () => () => {
-      leaveAgent(following);
+      for (const observation of observations.current.get(projectId) ?? [])
+        leaveAgent(observation.following);
+      observations.current.delete(projectId);
       // What it held of the project left: joined again, its streams tell it anew.
       const kept = <T>(held: Record<string, T>) =>
         Object.fromEntries(
@@ -253,29 +607,46 @@ export function useQuestionLifecycle({
       setConnections(kept);
       setLive(kept);
     },
-    [following, projectId],
+    [projectId],
   );
   const ask = useMutation({
     mutationFn: (question: string) =>
-      useAgent
-        ? askAgent({ projectId, question, conversationId: current, modelId: model }, following)
-        : answersStream()
-          ? askStreamed({ projectId, question, conversationId: current, modelId: model }, following)
-          : questionsApi.ask(projectId, question, current ?? undefined, model),
+      withinAccess(captureAccess(current), (following) =>
+        useAgent
+          ? askAgent({ projectId, question, conversationId: current, modelId: model }, following)
+          : answersStream()
+            ? askStreamed(
+                { projectId, question, conversationId: current, modelId: model },
+                following,
+              )
+            : questionsApi.ask(projectId, question, current ?? undefined, model),
+      ),
     onMutate: (question) => {
       setText('');
       const shown = sending(question, current);
       setSent(shown);
-      return shown.id;
+      return { shown: shown.id, access: captureAccess(current) };
     },
-    onSuccess: (asked, _, shown) => {
-      if (shown) setCards((known) => ({ ...known, [asked.id]: shown }));
-      setSent(asked);
+    onSuccess: (received, _, context) => {
+      if (!received || !hasAccess(received.access, received.question.conversation_id)) {
+        setSent((held) => (held?.id === context?.shown ? null : held));
+        return;
+      }
+      const asked = received.question;
+      if (context) setCards((known) => ({ ...known, [asked.id]: context.shown }));
+      setSent(
+        queryClient.getQueryData<ConversationRead>(
+          keys.conversation(projectId, asked.conversation_id),
+        )?.blockedRead
+          ? null
+          : asked,
+      );
       setFollow(asked.id);
       setCurrent(asked.conversation_id);
       refresh(asked.conversation_id);
     },
-    onError: (error, question) => {
+    onError: (error, question, context) => {
+      if (!context || !hasAccess(context.access)) return;
       if (error instanceof ApiError && error.status === 429)
         void queryClient.invalidateQueries({ queryKey: keys.agentAvailability(projectId) });
       setSent(null);
@@ -293,26 +664,33 @@ export function useQuestionLifecycle({
       answer: ClarifyReply;
       batch?: ClarificationBatchItem[];
     }) =>
-      useAgent
-        ? askAgent(
-            {
-              projectId,
-              question: originalQuestion(id),
-              conversationId: current,
-              replyTo: id,
-              reply: answer,
-              ...(batch ? { replyBatch: batch } : {}),
-            },
-            following,
-          )
-        : answersStream()
-          ? askStreamed({ projectId, replyTo: id, reply: answer }, following)
-          : questionsApi.reply(projectId, id, answer),
-    onSuccess: (asked) => {
+      withinAccess(captureAccess(current), (following) =>
+        useAgent
+          ? askAgent(
+              {
+                projectId,
+                question: originalQuestion(id),
+                conversationId: current,
+                replyTo: id,
+                reply: answer,
+                ...(batch ? { replyBatch: batch } : {}),
+              },
+              following,
+            )
+          : answersStream()
+            ? askStreamed({ projectId, replyTo: id, reply: answer }, following)
+            : questionsApi.reply(projectId, id, answer),
+      ),
+    onMutate: () => captureAccess(current),
+    onSuccess: (received) => {
+      if (!received || !hasAccess(received.access, received.question.conversation_id)) return;
+      const asked = received.question;
+      retainAccepted(asked);
       refresh(asked.conversation_id);
       void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
     },
-    onError: (error) => {
+    onError: (error, _, access) => {
+      if (!access || !hasAccess(access)) return;
       if (error instanceof ApiError && error.status === 429)
         void queryClient.invalidateQueries({ queryKey: keys.agentAvailability(projectId) });
     },
@@ -321,26 +699,44 @@ export function useQuestionLifecycle({
   // its run ends at its next path or query. One that ended first comes back as it ended.
   const held = (id: string, change: (q: Question) => Question) => {
     const step = (q: Question) => (q.id === id ? change(q) : q);
-    queryClient.setQueriesData<{ questions: Question[] }>(
+    queryClient.setQueriesData<ConversationRead>(
       { queryKey: keys.conversations(projectId) },
-      (kept) => (kept && 'questions' in kept ? { questions: kept.questions.map(step) } : kept),
+      (kept) =>
+        kept && 'questions' in kept && !kept.blockedRead
+          ? { ...kept, questions: kept.questions.map(step) }
+          : kept,
     );
     setSent((kept) => kept && step(kept));
   };
   const stop = useMutation({
-    mutationFn: async (id: string) => {
-      const turn = turns.data?.turns?.find((t) => t.id === id || t.question_ids.includes(id));
-      // Once orchestration has ended, independently running children own their
-      // cancellation. Cancelling their completed parent would not stop that work.
-      if (!turn || !turnActive(turn)) return questionsApi.cancel(projectId, id);
-      const receipt = await agentTurns.cancel(projectId, turn.id);
-      following.agent?.(receipt.turn);
-      return receipt.question;
+    mutationFn: (id: string) =>
+      withinAccess(captureAccess(current), async (following) => {
+        const turn = turns.data?.turns?.find((t) => t.id === id || t.question_ids.includes(id));
+        // Once orchestration has ended, independently running children own their
+        // cancellation. Cancelling their completed parent would not stop that work.
+        if (!turn || !turnActive(turn)) return questionsApi.cancel(projectId, id);
+        const receipt = await agentTurns.cancel(projectId, turn.id);
+        following.agent?.(receipt.turn);
+        return receipt.question;
+      }),
+    onMutate: (id) => {
+      const access = captureAccess(current);
+      if (hasAccess(access))
+        held(id, (q) => ({
+          ...q,
+          status: 'cancelled',
+          cancel_requested: true,
+          stage: '',
+          step: '',
+        }));
+      return access;
     },
-    onMutate: (id) =>
-      held(id, (q) => ({ ...q, status: 'cancelled', cancel_requested: true, stage: '', step: '' })),
-    onSuccess: (question) => held(question.id, () => question),
-    onError: (_, id) => {
+    onSuccess: (received) => {
+      if (!received || !hasAccess(received.access, received.question.conversation_id)) return;
+      held(received.question.id, () => received.question);
+    },
+    onError: (_, id, access) => {
+      if (!access || !hasAccess(access)) return;
       const question = thread.find((q) => q.id === id);
       if (question) refresh(question.conversation_id);
     },
@@ -353,8 +749,13 @@ export function useQuestionLifecycle({
       void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
     },
   });
-  const fetched = current ? (questions.data?.questions ?? []) : [];
-  const { pending, thread } = threadOf(fetched, sent, current);
+  const readUnavailable = Boolean(
+    questions.data?.blockedRead ||
+    (questions.isError && !transientConversationError(questions.error)),
+  );
+  const readError = questions.data?.blockedRead?.error ?? questions.error;
+  const fetched = current && !readUnavailable ? (questions.data?.questions ?? []) : [];
+  const { pending, thread } = threadOf(fetched, readUnavailable ? null : sent, current);
   function originalQuestion(id: string) {
     // A split part's card belongs to the turn that asked its parent (its agent_turn_id).
     const owner =
@@ -365,9 +766,14 @@ export function useQuestionLifecycle({
   // Opening a conversation resumes observing its saved turn, not asking it again.
   useEffect(() => {
     for (const turn of turns.data?.turns ?? []) {
-      if (!turnActive(turn) || connections[turn.id]) continue;
+      if (!turnActive(turn) || turn.withheld || connections[turn.id]) continue;
       const question = thread.find((q) => q.id === turn.id);
-      if (question) void resumeAgent(projectId, question, following).catch(() => {});
+      if (question && !question.withheld)
+        void resumeAgent(
+          projectId,
+          question,
+          observe(captureAccess(question.conversation_id)),
+        ).catch(() => {});
     }
     // Following writes the shared query cache; reconnect only on turn/connection changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -378,15 +784,20 @@ export function useQuestionLifecycle({
     if (learned) void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
   }, [learned, projectId, queryClient]);
   return {
-    turns: turns.data?.turns ?? [],
+    turns: readUnavailable ? [] : (turns.data?.turns ?? []),
     connections,
-    live,
+    live: readUnavailable ? {} : live,
+    readUnavailable,
+    readError,
+    accessEpoch: conversationEpoch(queryClient, projectId, current),
     resume: (id: string) => {
       const question = thread.find((q) => q.id === id);
-      if (question)
-        void resumeAgent(projectId, question, following).catch(() =>
-          refresh(question.conversation_id),
-        );
+      if (question && !question.withheld)
+        void resumeAgent(
+          projectId,
+          question,
+          observe(captureAccess(question.conversation_id)),
+        ).catch(() => refresh(question.conversation_id));
     },
     conversations,
     questions,

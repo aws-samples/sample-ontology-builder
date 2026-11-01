@@ -1,0 +1,12 @@
+.request-results {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.request-result-title {
+  margin: 0 0 0.75rem;
+  color: var(--ink);
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.5;
+}

@@ -31,16 +31,25 @@ export function useAnswerDesk(answered: Question[], follow: string | null, unfol
  * again (nor a step's seconds). Only a question seen running, or the one just asked, is
  * news when it settles; the answers of a conversation opened are not.
  */
-export function useArrivalNews(thread: Question[], follow: string | null): string {
+export function useArrivalNews(
+  thread: Question[],
+  follow: string | null,
+  boundary?: unknown,
+): string {
   const { t } = useTranslation('project');
   const waiting = thread.filter((q) => q.status === 'running').map((q) => q.id);
   const waitingKey = [...waiting, follow ?? ''].join(',');
   const [told, setTold] = useState(() => ({
+    boundary,
     key: '',
     waited: new Set<string>(),
     said: new Set<string>(),
     text: '',
   }));
+  if (told.boundary !== boundary) {
+    setTold({ boundary, key: '', waited: new Set(), said: new Set(), text: '' });
+    return '';
+  }
   if (told.key !== waitingKey) {
     const waited = new Set([...told.waited, ...waiting, ...(follow ? [follow] : [])]);
     setTold({ ...told, key: waitingKey, waited });

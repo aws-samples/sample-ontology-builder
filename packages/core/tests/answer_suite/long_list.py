@@ -9,7 +9,7 @@ count not run, that there are more than shown.
 
 from datetime import date, datetime, timedelta
 
-from core.query.spec import Condition, Dimension
+from core.query.spec import Condition, Dimension, RecordSource
 
 from .builders import column, knowledge, read, table
 from .model import Case, World
@@ -27,6 +27,7 @@ DEVICES = table(
 KNOWN = knowledge([DEVICES])
 READING = read(
     "unseen_since",
+    records_from=RecordSource(table=DEVICES.id),
     dimensions=[
         Dimension(table=DEVICES.id, column="device_id", label="단말 ID"),
         Dimension(table=DEVICES.id, column="last_seen", label="최종 접속 일시"),

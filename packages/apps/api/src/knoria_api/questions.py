@@ -30,6 +30,7 @@ from application.questions.conversation_deletion import (
 )
 from application.questions.fallthroughs import FallthroughReport, report
 from application.questions.local_time import LOCAL_ZONE
+from application.questions.population_presentation import population_snapshot, with_population
 from application.questions.question_intake import (
     ClarificationReply,
     QuestionInput,
@@ -223,21 +224,56 @@ def conversation_questions(
     require(projects, project_id, principal.sub, Role.VIEWER)
     conversation_or_404(conversations, project_id, conversation_id, principal.sub)
     held = questions.in_conversation(project_id, conversation_id)
+    # One coherent scope for this response, revalidated after presentation below.
+    # Neither permission state nor relation names are reused by a later request.
+    scope = projects.scope_of(project_id, principal.sub)
+    names = runner.relations(project_id)
 
     def presented(question: Question) -> Question:
-        return _seen(
-            projects,
-            runner.relations,
-            principal.sub,
-            presentation(question, principal.sub) if presentation else question,
+        source = presentation(question, principal.sub) if presentation else question
+        return within_scope(
+            source,
+            scope
+            if source.project_id == project_id
+            else projects.scope_of(source.project_id, principal.sub),
+            names if source.project_id == project_id else runner.relations(source.project_id),
         )
 
     if len(held) < 2:
-        return QuestionList(questions=[presented(question) for question in held])
-    # Every item keeps its fresh scope/source checks. Independent reads overlap;
-    # map preserves conversation order even when later checks finish first.
-    with ThreadPoolExecutor(max_workers=min(4, len(held))) as pool:
-        return QuestionList(questions=list(pool.map(presented, held)))
+        shown = [presented(question) for question in held]
+    else:
+        # Source guards still run for every item. Independent reads overlap;
+        # map preserves conversation order even when later checks finish first.
+        with ThreadPoolExecutor(max_workers=min(4, len(held))) as pool:
+            shown = list(pool.map(presented, held))
+    annotated = with_population(
+        shown,
+        lambda project, version: population_snapshot(
+            runner.knowledge,
+            runner.artifacts,
+            project,
+            version,
+            projects.scope_of(project, principal.sub),
+        ),
+    )
+    # Document/source grants can change independently of DataScope while metadata
+    # loads. Recheck only guarded rows, keeping any annotation on the served copy.
+    if presentation:
+        annotated = [
+            presentation(question, principal.sub) if question.source_access_guard else question
+            for question in annotated
+        ]
+    # A scope or membership change during a slow source/metadata read must apply
+    # to the whole response, including rows presented before that change.
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    latest_scope = projects.scope_of(project_id, principal.sub)
+    annotated = [
+        within_scope(question, latest_scope, names)
+        if latest_scope != scope or (presentation and question.source_access_guard)
+        else question
+        for question in annotated
+    ]
+    return QuestionList(questions=annotated)
 
 
 @router.post("/questions", status_code=202)
@@ -577,4 +613,21 @@ def get_question(
         raise HTTPException(404, "질문을 찾을 수 없습니다.")
     if presentation:
         question = presentation(question, principal.sub)
-    return _seen(projects, runner.relations, principal.sub, question)
+    names = runner.relations(question.project_id)
+    before = within_scope(question, projects.scope_of(question.project_id, principal.sub), names)
+    [shown] = with_population(
+        [before],
+        lambda project, version: population_snapshot(
+            runner.knowledge,
+            runner.artifacts,
+            project,
+            version,
+            projects.scope_of(project, principal.sub),
+        ),
+    )
+    if presentation and shown.source_access_guard:
+        shown = presentation(shown, principal.sub)
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    # The metadata read can outlast a scope change even when it adds no fact or fails.
+    # Keep names request-local, but always read permission state again before returning.
+    return within_scope(shown, projects.scope_of(shown.project_id, principal.sub), names)

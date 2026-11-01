@@ -1,4 +1,5 @@
-import { act as flush, render, screen, waitFor } from '@testing-library/react';
+import { act as flush, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, vi } from 'vitest';
 import i18n from '../../i18n';
@@ -6,6 +7,7 @@ import type { AgentTurn } from '../../lib/agentChat';
 import { advanceLive, type LiveTurn, type ResultReadyEvent } from '../../lib/agentProgress';
 import type { Question } from '../../lib/questions';
 import { AgentExchange } from './AgentExchange';
+import { orderRequestResults } from './request-results';
 import type { SlotActions } from './AnswerSlot';
 import { AnswerWordingProject, answerTexts } from './AnswerWording';
 
@@ -344,11 +346,12 @@ test('fresh running and clarified child states replace stale ready-event copies'
   expect(
     container.querySelector('[data-result-id="still-running"] .question-progress'),
   ).not.toBeNull();
-  expect(container.textContent).not.toContain('999');
+  expect(screen.queryByText('999', { exact: true })).toBeNull();
   rerender(
     view(parent, turn, [pendingSibling, { ...choiceSibling, status: 'clarified' }], ready(stale)),
   );
-  expect(screen.getByRole('radio', { name: /East/ })).toBeDisabled();
+  expect(screen.queryByRole('radio', { name: /East/ })).toBeNull();
+  expect(screen.getByText('선택한 답변을 제출했습니다.')).toBeInTheDocument();
   expect(
     container.querySelector('[data-result-id="still-running"] .question-progress'),
   ).not.toBeNull();
@@ -366,7 +369,7 @@ test.each(['question', 'turn'])(
       ),
     );
     expect(container.querySelector('.agent-results')).toBeNull();
-    expect(container.textContent).not.toContain('999');
+    expect(screen.queryByText('999', { exact: true })).toBeNull();
     expect(container.textContent).not.toContain(pendingSibling.question);
   },
 );
@@ -455,7 +458,7 @@ test('a sequential batch shows completed children while its remaining reply stil
   expect(container.querySelector('[data-result-id="calculation"]')).toBeNull();
 });
 
-test('unrecognized scope metadata keeps both single cards when only one child can join a group', () => {
+test('unrecognized scope metadata keeps its fallback while a valid single choice uses the group', () => {
   const pending: Question = {
     ...result,
     status: 'needs_clarification',
@@ -488,6 +491,389 @@ test('unrecognized scope metadata keeps both single cards when only one child ca
       act={{ ...actions, replyBatch: vi.fn() }}
     />,
   );
-  expect(container.querySelectorAll('.clarify')).toHaveLength(2);
-  expect(container.querySelector('.clarification-group')).toBeNull();
+  expect(container.querySelectorAll('.clarify')).toHaveLength(1);
+  expect(container.querySelector('[data-result-id="unknown-scope"] .clarify')).toBeInTheDocument();
+  expect(
+    container.querySelector('.clarification-group [data-question-id="calculation"]'),
+  ).toBeInTheDocument();
+  expect(
+    container.querySelector('.clarification-group [data-question-id="unknown-scope"]'),
+  ).toBeNull();
+});
+
+const emptyResult = (id: string, label: string): Question => ({
+  ...result,
+  id,
+  question: label,
+  answer: {
+    ...result.answer!,
+    question: label,
+    engine: 'queryspec',
+    rows: [],
+    notes: [{ code: 'saved.row_scope', params: {}, text: `Saved scope for ${label}` }],
+  },
+});
+
+const resultView = (
+  children: Question[],
+  act: SlotActions = actions,
+  own: Question = parent,
+  ownTurn: AgentTurn = turn,
+) => (
+  <AgentExchange
+    exchange={{ question: own, turn: ownTurn, results: children }}
+    replying={false}
+    canEdit={false}
+    suggestions={[]}
+    snapshot={undefined}
+    act={act}
+  />
+);
+
+test('normal empty results share a table and mount only the requested original detail card', async () => {
+  const user = userEvent.setup();
+  const east = emptyResult('empty-east', 'East purchase records');
+  const west = emptyResult('empty-west', 'West purchase records');
+  const openDesk = vi.fn();
+  const { container } = render(resultView([east, west], { ...actions, openDesk }));
+  const compact = container.querySelector<HTMLElement>('.empty-results')!;
+  expect(within(compact).getByRole('table')).toBeVisible();
+  expect(compact.querySelectorAll('.empty-results-row')).toHaveLength(2);
+  expect(compact.querySelector<HTMLElement>('.answer-slot')).toBeNull();
+  const eastRow = compact.querySelector<HTMLElement>('[data-question-id="empty-east"]')!;
+  await user.click(within(eastRow).getByRole('button'));
+  const eastDetails = within(compact).getByRole('region', { name: east.question });
+  expect(eastDetails.querySelector<HTMLElement>('.answer-slot')).toBeInTheDocument();
+  expect(compact.querySelectorAll('.answer-slot')).toHaveLength(1);
+  await user.click(within(eastDetails).getByRole('button', { name: '해석 노트 1' }));
+  const notes = await screen.findByRole('dialog', { name: '이 답을 어떻게 읽고 셌는지' });
+  expect(within(notes).getByText(east.answer!.notes[0].text)).toBeVisible();
+  expect(within(notes).queryByText(west.answer!.notes[0].text)).toBeNull();
+  await user.click(within(notes).getByRole('button', { name: '닫기' }));
+  await user.click(within(eastDetails).getByRole('button', { name: '자세히 보기' }));
+  expect(openDesk).toHaveBeenLastCalledWith(east.id);
+
+  const westRow = compact.querySelector<HTMLElement>('[data-question-id="empty-west"]')!;
+  await user.click(within(westRow).getByRole('button'));
+  expect(eastDetails.querySelector<HTMLElement>('.answer-slot')).toBeNull();
+  const westDetails = within(compact).getByRole('region', { name: west.question });
+  await user.click(within(westDetails).getByRole('button', { name: '자세히 보기' }));
+  expect(openDesk).toHaveBeenLastCalledWith(west.id);
+  expect(openDesk).toHaveBeenCalledTimes(2);
+});
+
+test.each(['period.no_data', 'period.covered_until'])(
+  'unconfirmed and %s results retain visible warnings outside the compact empty table',
+  (code) => {
+    const east = emptyResult('empty-east', 'East purchase records');
+    const west = emptyResult('empty-west', 'West purchase records');
+    const doubtful: Question = {
+      ...emptyResult('doubtful', 'Unconfirmed purchase records'),
+      answer: {
+        ...result.answer!,
+        engine: 'queryspec',
+        rows: [],
+        fallthrough: [
+          {
+            engine: 'queryspec',
+            kind: 'doubted',
+            sql: result.answer!.sql,
+            reason: 'The selected population differs.',
+          },
+        ],
+      },
+    };
+    const missing: Question = {
+      ...emptyResult('missing-period', 'Unavailable period'),
+      answer: {
+        ...result.answer!,
+        rows: [],
+        notes: [
+          {
+            code,
+            params: { start: '2026-07-01', end: '2026-10-10', newest: '2026-07-29' },
+            text: 'The requested period is not fully loaded.',
+          },
+        ],
+      },
+    };
+    const { container } = render(resultView([east, doubtful, missing, west]));
+    expect(
+      [...container.querySelectorAll('.empty-results-row')].map((row) =>
+        row.getAttribute('data-question-id'),
+      ),
+    ).toEqual([east.id, west.id]);
+    expect(
+      container.querySelector<HTMLElement>('[data-result-id="doubtful"] .answer-slot'),
+    ).toBeInTheDocument();
+    expect(
+      container.querySelector<HTMLElement>(
+        '[data-result-id="doubtful"] [data-quality="unconfirmed"]',
+      ),
+    ).toBeVisible();
+    expect(
+      container.querySelector<HTMLElement>(
+        '[data-result-id="missing-period"] .answer-availability',
+      ),
+    ).toBeVisible();
+  },
+);
+
+test('revoking an expanded empty result removes its row, original detail, and open note dialog', async () => {
+  const user = userEvent.setup();
+  const east = emptyResult('empty-east', 'East purchase records');
+  const west = emptyResult('empty-west', 'West purchase records');
+  const north = emptyResult('empty-north', 'North purchase records');
+  const { container, rerender } = render(resultView([east, west, north]));
+  const row = container.querySelector<HTMLElement>(
+    '.empty-results-row[data-question-id="empty-east"]',
+  )!;
+  await user.click(within(row).getByRole('button'));
+  const detail = screen.getByRole('region', { name: east.question });
+  await user.click(within(detail).getByRole('button', { name: '해석 노트 1' }));
+  expect(await screen.findByText(east.answer!.notes[0].text)).toBeVisible();
+  rerender(resultView([{ ...east, withheld: 'source.access' }, west, north]));
+  expect(
+    container.querySelector<HTMLElement>('.empty-results-row[data-question-id="empty-east"]'),
+  ).toBeNull();
+  expect(container.querySelectorAll('.empty-results-row')).toHaveLength(2);
+  expect(screen.queryByText(east.answer!.notes[0].text)).toBeNull();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(container.textContent).not.toContain(east.question);
+});
+
+test('one applied condition replaces three repeated individual condition blocks', async () => {
+  const applied = { term: 'Purchase scope', meaning: 'Only the selected account.' };
+  const own = { ...parent, applied_answer: applied };
+  const first = { ...result, id: 'first', applied_answer: applied };
+  const second = { ...result, id: 'second', applied_answer: applied };
+  const { container } = render(resultView([first, second], actions, own));
+  const summary = container.querySelector<HTMLDetailsElement>('.applied-conditions')!;
+  expect(container.querySelectorAll('.applied-answer-note')).toHaveLength(1);
+  expect(summary.open).toBe(false);
+  expect(summary.querySelectorAll('.applied-answer-detail p')).toHaveLength(1);
+  expect(screen.queryByText('이 질문에만 쓴 답')).toBeNull();
+  await userEvent.click(within(summary).getByText('이번 조회에 적용한 조건'));
+  expect(within(summary).getByText(applied.term)).toBeVisible();
+  expect(summary).toHaveTextContent(applied.meaning);
+});
+
+test('different applied meanings remain distinct and separate exchanges never merge conditions', async () => {
+  const first = {
+    ...result,
+    id: 'first',
+    question: 'Count approved requests',
+    applied_answer: { term: 'Scope', meaning: 'Only approved requests.' },
+  };
+  const second = {
+    ...result,
+    id: 'second',
+    question: 'Count all readable requests',
+    applied_answer: { term: 'Scope', meaning: 'All readable requests.' },
+  };
+  const other = { ...result, id: 'other', applied_answer: first.applied_answer };
+  const { container } = render(
+    <>
+      {resultView([first, second])}
+      {resultView(
+        [other],
+        actions,
+        { ...parent, id: 'another-turn' },
+        { ...turn, id: 'another-turn' },
+      )}
+    </>,
+  );
+  const summaries = [...container.querySelectorAll<HTMLDetailsElement>('.applied-conditions')];
+  expect(summaries).toHaveLength(2);
+  expect(summaries[0].querySelectorAll('.applied-answer-detail p')).toHaveLength(2);
+  expect(summaries[1].querySelectorAll('.applied-answer-detail p')).toHaveLength(1);
+  await userEvent.click(summaries[0].querySelector<HTMLElement>('summary')!);
+  const firstCondition = within(summaries[0])
+    .getByText(`적용 대상: ${first.question}`)
+    .closest('p')!;
+  const secondCondition = within(summaries[0])
+    .getByText(`적용 대상: ${second.question}`)
+    .closest('p')!;
+  expect(firstCondition).toBeVisible();
+  expect(firstCondition).toHaveTextContent(first.applied_answer.meaning);
+  expect(firstCondition).not.toHaveTextContent(second.applied_answer.meaning);
+  expect(secondCondition).toBeVisible();
+  expect(secondCondition).toHaveTextContent(second.applied_answer.meaning);
+  expect(secondCondition).not.toHaveTextContent(first.applied_answer.meaning);
+  expect(summaries[1].open).toBe(false);
+});
+
+test('an unconfirmed result keeps its warning visible while reason, reviewer and actions are folded', async () => {
+  const user = userEvent.setup();
+  const openDesk = vi.fn();
+  const reason =
+    'The result used a broader request population. The grouping also included requests whose approval status was not established. These saved details need review before this empty result can be used.';
+  const issue = 'The query did not retain the requested approval condition.';
+  const doubtful: Question = {
+    ...result,
+    id: 'doubtful',
+    question: 'Review these purchase records',
+    answer: {
+      ...result.answer!,
+      engine: 'queryspec',
+      rows: [],
+      reason_shown: reason,
+      fallthrough: [
+        { engine: 'queryspec', kind: 'doubted', sql: result.answer!.sql, reason: issue },
+      ],
+    },
+  };
+  const { container } = render(resultView([doubtful], { ...actions, openDesk }));
+  const card = container.querySelector<HTMLElement>('[data-result-id="doubtful"]')!;
+  expect(
+    within(card).getByText(
+      '조회 결과를 확정하지 못했습니다. 이 결과만으로 기록이 없다고 판단할 수 없습니다.',
+    ),
+  ).toBeVisible();
+  const disclosure = card.querySelector<HTMLDetailsElement>('.answer-review-details')!;
+  const explanation = disclosure.querySelector<HTMLElement>('.answer-reason')!;
+  const reviewedBy = disclosure.querySelector<HTMLElement>('.answer-engine')!;
+  const footer = disclosure.querySelector<HTMLElement>('.answer-footer')!;
+  expect(disclosure.open).toBe(false);
+  expect(explanation).toHaveTextContent(reason);
+  expect(reviewedBy).toHaveTextContent(issue);
+  expect(explanation).not.toBeVisible();
+  expect(reviewedBy).not.toBeVisible();
+  expect(footer).not.toBeVisible();
+  await user.click(within(card).getByText('검토 사유와 근거 보기'));
+  expect(explanation).toBeVisible();
+  expect(reviewedBy).toBeVisible();
+  expect(footer).toBeVisible();
+  await user.click(within(footer).getByRole('button', { name: '자세히 보기' }));
+  expect(openDesk).toHaveBeenCalledExactlyOnceWith(doubtful.id);
+});
+
+test('a pending request keeps completed and cached results hidden until the whole request settles', () => {
+  const first = part('east', '7', 0);
+  const second = part('west', '5', 1);
+  const draw = (holdResults: boolean) => (
+    <AgentExchange
+      exchange={{
+        question: parent,
+        turn,
+        results: [first.question, second.question, choiceSibling, pendingSibling],
+      }}
+      live={ready(first, second)}
+      holdResults={holdResults}
+      replying={false}
+      canEdit={false}
+      suggestions={[]}
+      snapshot={undefined}
+      act={actions}
+    />
+  );
+  const { container, rerender } = render(draw(true));
+  expect(screen.queryByText('Shops east')).toBeNull();
+  expect(screen.queryByText('Shops west')).toBeNull();
+  expect(screen.queryByText('There are twelve demo shops.')).toBeNull();
+  expect(
+    container.querySelector(`[data-result-id="${pendingSibling.id}"] .question-progress`),
+  ).toBeNull();
+  expect(container.querySelector(`[data-result-id="${choiceSibling.id}"]`)).toBeInTheDocument();
+  rerender(draw(false));
+  expect(screen.getByText('Shops east')).toBeVisible();
+  expect(screen.getByText('Shops west')).toBeVisible();
+});
+
+test('holding a direct answer keeps the original question without exposing its result', () => {
+  const draw = (holdResults: boolean) => (
+    <AgentExchange
+      exchange={{ question: result, results: [] }}
+      holdResults={holdResults}
+      replying={false}
+      canEdit={false}
+      suggestions={[]}
+      snapshot={undefined}
+      act={actions}
+    />
+  );
+  const { rerender } = render(draw(true));
+  expect(screen.getByText(result.question)).toBeVisible();
+  expect(screen.queryByText('Demo shops')).toBeNull();
+  rerender(draw(false));
+  expect(screen.getByText('Demo shops')).toBeVisible();
+});
+
+test('current choices follow saved source branches across replies and reversed ready events', async () => {
+  const original = { ...parent, id: 'original', parts: ['original-split'] };
+  const split = {
+    ...parent,
+    id: 'original-split',
+    status: 'split' as const,
+    agent_turn_id: original.id,
+    parts: ['source-ledger', 'source-kc', 'source-kme'],
+  };
+  const sources = ['ledger', 'kc', 'kme'].map((id) => ({
+    ...result,
+    id: `source-${id}`,
+    parent_id: split.id,
+    agent_turn_id: original.id,
+    status: 'clarified' as const,
+  }));
+  const choices = ['ledger', 'kc', 'kme'].map((id) => ({
+    ...result,
+    id,
+    question: `Choose ${id}`,
+    term_answer: { question_id: `source-${id}`, option: 0, text: null },
+    status: 'needs_clarification' as const,
+    answer: {
+      ...result.answer!,
+      status: 'needs_clarification' as const,
+      clarification: {
+        kind: 'choice' as const,
+        term: 'scope',
+        question: `Which scope for ${id}?`,
+        options: [{ label: 'Our company', description: '', meaning: '', refers: [] }],
+      },
+    },
+  }));
+  const reversed = [...choices].reverse();
+  const chosen = { ...parent, parts: reversed.map((choice) => choice.id) };
+  const completed = { ...turn, question_ids: chosen.parts };
+  const fullThread = [original, split, ...sources, chosen, ...choices];
+  const questionOrder = new Map(
+    orderRequestResults(choices, fullThread).map((choice, index) => [choice.id, index]),
+  );
+  const events = reversed.map((choice, index) => ({
+    ...part(choice.id, '', index, choices.length),
+    question: choice,
+  }));
+  const draw = (results: Question[], live: LiveTurn | undefined) => (
+    <AgentExchange
+      exchange={{ question: chosen, turn: completed, results }}
+      questionOrder={questionOrder}
+      holdResults
+      live={live}
+      replying={false}
+      canEdit={false}
+      suggestions={[]}
+      snapshot={undefined}
+      act={{ ...actions, replyBatch: vi.fn() }}
+    />
+  );
+  const { container, rerender } = render(draw(choices, ready(...events)));
+  const shownIds = () =>
+    [...container.querySelectorAll('.clarification-group-tab-content[data-question-id]')].map(
+      (tab) => tab.getAttribute('data-question-id'),
+    );
+  expect(shownIds()).toEqual(['ledger', 'kc', 'kme']);
+  expect(screen.getByRole('tab', { name: choices[0].question })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await userEvent.click(screen.getByRole('tab', { name: choices[1].question }));
+  await userEvent.click(screen.getByRole('radio', { name: 'Our company' }));
+  // A refreshed stored list and a replayed stream retain the active tab and its local draft.
+  rerender(draw(reversed, ready(...events.reverse())));
+  expect(shownIds()).toEqual(['ledger', 'kc', 'kme']);
+  expect(screen.getByRole('tab', { name: choices[1].question })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  expect(screen.getByRole('radio', { name: 'Our company' })).toBeChecked();
 });

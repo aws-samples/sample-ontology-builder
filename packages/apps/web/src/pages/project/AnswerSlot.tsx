@@ -13,6 +13,7 @@ export type SlotActions = {
   untrace: () => void;
   openDesk: (id: string) => void;
   reply: (id: string, answer: ClarifyReply) => void;
+  preview?: (id: string, answer: ClarifyReply | undefined) => void;
   replyBatch?: (items: ClarificationBatchItem[]) => void;
   remember: (id: string, index: number) => void;
   compare: (id: string) => void;
@@ -54,6 +55,9 @@ export const AnswerSlot = memo(function AnswerSlot({
   responseMode = 'all',
   showHistory = true,
   showProgress = true,
+  choiceHost,
+  showAppliedAnswer = true,
+  hideAnswer = false,
 }: {
   question: Question;
   picked: boolean;
@@ -73,12 +77,16 @@ export const AnswerSlot = memo(function AnswerSlot({
   showHistory?: boolean;
   /** A completed parent with actionable child choices has no work left to indicate. */
   showProgress?: boolean;
+  choiceHost?: HTMLElement | null;
+  showAppliedAnswer?: boolean;
+  hideAnswer?: boolean;
 }) {
   const answered = question.status === 'answered' && Boolean(question.answer);
   return (
     <div
       className={`answer-slot${responseMode === 'answer' ? ' agent-answer-tail' : ''}`}
       data-picked={picked || undefined}
+      data-question-id={question.id}
       // Pointed at or focused, an answer lights what it was counted from in the
       // knowledge beside it.
       onPointerEnter={() => act.trace(question)}
@@ -111,9 +119,14 @@ export const AnswerSlot = memo(function AnswerSlot({
           )
         }
         canReply={canReply}
+        choiceHost={choiceHost}
+        showAppliedAnswer={showAppliedAnswer}
+        showProgress={showProgress}
+        hideAnswer={hideAnswer}
         replying={replying}
         replyFailed={replyFailed}
         onReply={(answer) => act.reply(question.id, answer)}
+        onPreview={(answer) => act.preview?.(question.id, answer)}
         onRemember={(index) => act.remember(question.id, index)}
         onCompare={() => act.compare(question.id)}
         onVerify={canEdit ? () => act.verify(question.id) : undefined}

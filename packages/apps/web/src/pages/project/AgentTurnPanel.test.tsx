@@ -97,6 +97,21 @@ test('one fixed Knoria indicator updates its actual activity without rebuilding 
   expect(container.querySelector('details')).toBeNull();
 });
 
+test('data activity omits counts from individual split calls', () => {
+  const progress = (completed: number) =>
+    told(2, '데이터를 조회하고 있습니다', [
+      earlier,
+      { ...reading, words: { done: completed, total: 3 } },
+    ]);
+  const { rerender } = render(<AgentTurnPanel turn={turn} onResume={vi.fn()} live={progress(0)} />);
+  expect(screen.getByRole('status')).toHaveTextContent('데이터 조회');
+  expect(screen.getByRole('status')).not.toHaveTextContent('0/3');
+
+  rerender(<AgentTurnPanel turn={turn} onResume={vi.fn()} live={progress(1)} />);
+  expect(screen.getByRole('status')).toHaveTextContent('데이터 조회');
+  expect(screen.getByRole('status')).not.toHaveTextContent('1/3');
+});
+
 test('recovery remains available when the connection breaks', () => {
   const resume = vi.fn();
   render(<AgentTurnPanel turn={turn} onResume={resume} connection="disconnected" />);

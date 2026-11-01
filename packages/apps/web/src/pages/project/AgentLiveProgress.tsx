@@ -16,7 +16,8 @@ const FILLED: Record<string, readonly string[]> = {
   checking_definition: ['metric', 'table'],
   choosing_service: [],
   reading_documents: ['document'],
-  reading_data: ['total'],
+  // These counts describe one internal split, not the whole request.
+  reading_data: [],
   waiting_for_data: [],
   reviewing_results: [],
   composing: [],
@@ -31,11 +32,7 @@ function named(t: TFunction<'agent'>, step: ProgressStep): { name: string; targe
   const slot = slots.find((s) => s in step.words);
   const name = t(`steps.${step.step}.${slot ?? 'plain'}` as 'steps.understanding.plain');
   if (!slot) return { name };
-  const target =
-    slot === 'total'
-      ? `${step.words.done ?? 0}/${step.words.total}`
-      : `'${String(step.words[slot])}'`;
-  return { name, target };
+  return { name, target: `'${String(step.words[slot])}'` };
 }
 
 /**

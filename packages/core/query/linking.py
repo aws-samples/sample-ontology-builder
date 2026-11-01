@@ -33,6 +33,7 @@ from core.knowledge.model import (
     TermKnowledge,
 )
 from core.query.context import ContextTooLarge, converse_within, estimated_tokens
+from core.query.table_pick_cache import TablePickCache, digest, request_key
 
 log = logging.getLogger(__name__)
 
@@ -293,14 +294,14 @@ def pick_tables(
     *,
     most: int = 8,
     among: list[str] | None = None,
+    cache: TablePickCache | None = None,
+    scope_key: str | None = None,
 ) -> tuple[list[str], dict[str, int]]:
     """The tables the model picks for `question`, of those `among` (default: every
     table), in its order; ids it names that are not offered are left out."""
     offered = [line for line in tier0(snapshot) if among is None or line[0] in set(among)]
     ids = {line[0] for line in offered}
-    response = converse_within(
-        client,
-        "linking",
+    request = dict(
         modelId=model_id,
         system=[
             {"text": PICK_SYSTEM},
@@ -337,12 +338,46 @@ def pick_tables(
         },
         inferenceConfig={"maxTokens": SHORT_ANSWER_TOKENS},
     )
+    key = None
+    if cache is not None and scope_key is not None:
+        # Only the provider-visible table-pick request is reused. The full current
+        # snapshot still drives BM25, dependencies, compilation and scope checks.
+        namespace = request_key(client, request)
+        if namespace is not None:
+            try:
+                key = (
+                    namespace,
+                    snapshot.project_id,
+                    scope_key,
+                    digest(request),
+                )
+            except TypeError, ValueError:
+                key = None
+        if key is not None and (saved := cache.get(key)) is not None:
+            if saved and len(saved) <= most and all(table in ids for table in saved):
+                from core.query.execution_trace import annotate
+
+                annotate(table_pick_cache_hit=True)
+                return list(saved), {}
+            cache.discard(key)
+    response = converse_within(client, "linking", **request)
     usage = response.get("usage", {})
     tokens = tokens_of(usage)
     blocks = response["output"]["message"]["content"]
     tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
     named = (tool or {}).get("input", {}).get("tables", []) if tool else []
     picked = list(dict.fromkeys(t for t in named if isinstance(t, str) and t in ids))
+    valid = (
+        isinstance(named, list)
+        and 0 < len(named) <= most
+        and len(picked) == len(named)
+        and tool is not None
+        and tool.get("name") == "record_tables"
+        and sum("toolUse" in block for block in blocks) == 1
+        and response.get("stopReason") in {"end_turn", "tool_use"}
+    )
+    if cache is not None and key is not None and valid:
+        cache.put(key, picked)
     return picked[:most], tokens
 
 
@@ -394,7 +429,14 @@ def needed(snapshot: KnowledgeSnapshot) -> bool:
 
 
 def link(
-    question: str, snapshot: KnowledgeSnapshot, client: Any, model_id: str, *, most: int = MOST
+    question: str,
+    snapshot: KnowledgeSnapshot,
+    client: Any,
+    model_id: str,
+    *,
+    most: int = MOST,
+    cache: TablePickCache | None = None,
+    scope_key: str | None = None,
 ) -> Linked:
     """The question's tables: BM25's top `most` and the model's pick of as many (R1 + R2,
     the one that found every answer's tables at every size measured), with what they need
@@ -408,7 +450,9 @@ def link(
     picked: list[str] = []
     tokens: dict[str, int] = {}
     try:
-        picked, tokens = pick_tables(question, snapshot, client, model_id, most=most)
+        picked, tokens = pick_tables(
+            question, snapshot, client, model_id, most=most, cache=cache, scope_key=scope_key
+        )
     except ContextTooLarge:
         raise
     except Exception as error:  # the pick is a help: BM25's tables are sent without it

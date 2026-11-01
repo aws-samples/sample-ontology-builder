@@ -23,6 +23,7 @@ opening on a question, the turns a follow-up is read in the light of.
 """
 
 from collections.abc import Callable
+from threading import Lock
 
 import sqlglot
 from pydantic import BaseModel
@@ -34,6 +35,7 @@ from application.questions.question_store import AnsweredScope, OntopRun, Questi
 from core.knowledge.identifiers import column_parts, physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.answer import Answer
+from core.query.execution_trace import fingerprint
 from core.query.firewall import EVERYTHING, DataScope
 from core.query.notes import Note
 
@@ -63,10 +65,13 @@ def lazily(load: Callable[[], KnowledgeSnapshot | None]) -> Relations:
     """`relations` of the snapshot `load` reads, read once, when a relation is first
     asked: a question with no SQL (a greeting, a choice asked back) reads none."""
     found: list[Relations] = []
+    lock = Lock()
 
     def resolve(relation: str) -> str | None:
         if not found:
-            found.append(relations(load()))
+            with lock:
+                if not found:
+                    found.append(relations(load()))
         return found[0](relation)
 
     return resolve
@@ -238,6 +243,8 @@ COMPUTED_SPEC = frozenset(
 )
 SAID_SPEC = frozenset(
     {
+        # An author's requested population can name a table the failed query never read.
+        "records_from",
         "reason",
         "chat",
         "unsupported",
@@ -289,6 +296,7 @@ COMPUTED_QUESTION = frozenset(
         "spent",  # a failure's token and byte counts, no words of the data
         "lease",  # never served at all (Question: exclude)
         "withheld",
+        "projection_scope",  # Opaque identity of the scope that removed served fields.
     }
 )
 SAID_QUESTION = frozenset(
@@ -618,6 +626,18 @@ def _uncompared(compared: OntopRun) -> OntopRun:
     return compared.model_copy(update=_cleared(compared, SAID_ONTOP))
 
 
+def _projected(question: Question, scope: DataScope, update: dict[str, object]) -> Question:
+    """Tag only actual redactions; preserve the existing served-copy storage fence."""
+    if any(getattr(question, key) != value for key, value in update.items()):
+        canonical = {
+            "tables": None if scope.tables is None else sorted({t.lower() for t in scope.tables}),
+            "denied_columns": sorted({c.lower() for c in scope.denied_columns}),
+            "no_star": sorted({t.lower() for t in scope.no_star}),
+        }
+        update = {**update, "projection_scope": fingerprint(canonical)}
+    return as_served(question, update)
+
+
 def within_scope(question: Question, scope: DataScope, names: Relations) -> Question:
     """`question` as its reader, held to `scope` now, may see it. Its rows while every
     SQL showing them reads within `scope`; what it says beside them (a message, an error,
@@ -632,8 +652,8 @@ def within_scope(question: Question, scope: DataScope, names: Relations) -> Ques
         return question
     unsaid = _cleared(question, SAID_QUESTION)
     if not _readable(question, scope, names):
-        return as_served(
-            question, update={**unsaid, "answer": None, "ontop": None, "withheld": NARROWED}
+        return _projected(
+            question, scope, update={**unsaid, "answer": None, "ontop": None, "withheld": NARROWED}
         )
     held: dict[str, object] = {}
     compared = question.ontop
@@ -644,8 +664,9 @@ def within_scope(question: Question, scope: DataScope, names: Relations) -> Ques
     if not _made_within(question, scope):
         # Its rows read within the scope, and nothing else of it is known to.
         answer = question.answer
-        return as_served(
+        return _projected(
             question,
+            scope,
             update={**unsaid, **held, "answer": _unsaid(answer) if answer is not None else None},
         )
     answer = question.answer
@@ -667,4 +688,4 @@ def within_scope(question: Question, scope: DataScope, names: Relations) -> Ques
             held["answer"] = answer.model_copy(update=kept)
     if not held:
         return question
-    return as_served(question, update=held)
+    return _projected(question, scope, update=held)

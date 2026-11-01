@@ -35,6 +35,7 @@
   font-size: 12px;
 }
 .scope-selection-controls {
+  position: relative;
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -83,16 +84,36 @@
   outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
+/* A fixed card keeps actions in place when a short item becomes a long review. */
+.scope-selection[data-choice-layout] {
+  display: flex;
+  flex-direction: column;
+  height: var(--choice-layout-height);
+  min-height: 0;
+}
+.scope-selection[data-choice-layout] > *,
+.scope-selection[data-choice-layout] > .scope-selection-controls > * {
+  flex-shrink: 0;
+}
+.scope-selection[data-choice-layout] > .scope-selection-controls {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+}
 .scope-selection-panel {
-  height: min(300px, 40dvh);
-  min-height: 220px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-gutter: stable;
-  scrollbar-color: rgb(var(--teal-rgb) / 35%) transparent;
+  min-height: 0;
   padding: 21px 4px 18px;
   animation: scope-selection-appear 140ms ease-out;
+}
+.scope-selection[data-choice-layout] .scope-selection-panel {
+  flex: 1 1 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--teal-rgb) / 35%) transparent;
 }
 .scope-selection-panel:focus-visible {
   outline: none;
@@ -200,6 +221,7 @@
   color: var(--ink);
 }
 .scope-selection-footer {
+  /* This remains a normal-flow sibling, outside the scrolling question body. */
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -269,9 +291,6 @@
   .scope-selection-options {
     grid-template-columns: 1fr;
   }
-  .scope-selection-panel {
-    height: 280px;
-  }
   .scope-selection-footer {
     align-items: flex-end;
   }
@@ -280,4 +299,73 @@
   .scope-selection-panel {
     animation: none;
   }
+}
+
+/* Submitted choices are an acknowledgement, no longer an open task card. */
+.scope-selection-complete {
+  padding: 5px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.scope-selection-complete .scope-selection-feedback {
+  margin: 0;
+}
+.clarification-receipt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.clarification-receipt > summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: fit-content;
+  min-height: 32px;
+  cursor: pointer;
+  list-style: none;
+}
+.clarification-receipt > summary::-webkit-details-marker {
+  display: none;
+}
+.clarification-receipt > summary:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+.clarification-receipt > summary svg:first-child {
+  color: var(--brand);
+}
+.clarification-receipt-chevron {
+  transition: transform 140ms ease;
+}
+.clarification-receipt[open] .clarification-receipt-chevron {
+  transform: rotate(180deg);
+}
+.clarification-receipt > p {
+  margin: 8px 0 0 21px;
+  line-height: 1.6;
+}
+@media (prefers-reduced-motion: reduce) {
+  .clarification-receipt-chevron {
+    transition: none;
+  }
+}
+
+.choice-history-note {
+  margin: 0;
+  padding: 5px 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.conversation-choices {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+.conversation-choices:empty {
+  display: none;
+}
+.conversation-choices .clarification-group {
+  margin-bottom: 0;
 }

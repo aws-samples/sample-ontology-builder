@@ -7,6 +7,7 @@ import type { LiveTurn } from '../../lib/agentProgress';
 import { toldSteps } from './AgentLiveProgress';
 import { StepList, type ChipStep } from './ProgressChips';
 import { ThinkingIndicator } from '../../components/ThinkingIndicator';
+import { HistoryRecord } from './ConversationActivity';
 import './agent-turn.css';
 
 const toolNames = new Set([
@@ -84,6 +85,7 @@ export function AgentTurnPanel({
   connection,
   live,
   forceActive = false,
+  historyLabel,
 }: {
   turn: AgentTurn;
   onResume: () => void;
@@ -91,6 +93,7 @@ export function AgentTurnPanel({
   /** What the turn's stream says it is doing: its steps, with their names and times. */
   live?: LiveTurn;
   forceActive?: boolean;
+  historyLabel?: string;
 }) {
   const { t } = useTranslation('agent');
   const [expanded, setExpanded] = useState(false);
@@ -145,45 +148,52 @@ export function AgentTurnPanel({
       : step,
   );
   return (
-    <div
-      className="agent-turn"
-      data-active={active || undefined}
-      data-history={!active || undefined}
+    <HistoryRecord
+      kind="process"
+      id={turn.id}
+      label={historyLabel ?? t('title')}
+      active={!active && ['completed', 'failed', 'cancelled'].includes(turn.status)}
     >
-      {active ? (
-        <ThinkingIndicator
-          activity={steps.at(-1)?.name}
-          detail={steps.at(-1)?.target}
-          elapsed={seconds >= 8 ? t('seconds', { count: seconds }) : undefined}
-        />
-      ) : (
-        <details
-          className="agent-turn-history"
-          open={expanded || undefined}
-          onToggle={(event) => setExpanded(event.currentTarget.open)}
-        >
-          <summary>
-            {turn.status === 'failed' || turn.status === 'cancelled' ? (
-              <X size={14} aria-hidden="true" />
-            ) : (
-              <Check size={14} aria-hidden="true" />
-            )}
-            <span>{t('title')}</span>
-            <small>{t('seconds', { count: seconds })}</small>
-            <ChevronDown size={14} className="agent-turn-chevron" aria-hidden="true" />
-          </summary>
-          <StepList steps={steps} label={t('title')} />
-        </details>
-      )}
-      {reconnect && (
-        <div className="agent-connection" role="status">
-          <span>{t('disconnected')}</span>
-          <button type="button" onClick={onResume}>
-            <RotateCcw size={13} aria-hidden="true" />
-            {t('resume')}
-          </button>
-        </div>
-      )}
-    </div>
+      <div
+        className="agent-turn"
+        data-active={active || undefined}
+        data-history={!active || undefined}
+      >
+        {active ? (
+          <ThinkingIndicator
+            activity={steps.at(-1)?.name}
+            detail={steps.at(-1)?.target}
+            elapsed={seconds >= 8 ? t('seconds', { count: seconds }) : undefined}
+          />
+        ) : (
+          <details
+            className="agent-turn-history"
+            open={expanded || undefined}
+            onToggle={(event) => setExpanded(event.currentTarget.open)}
+          >
+            <summary>
+              {turn.status === 'failed' || turn.status === 'cancelled' ? (
+                <X size={14} aria-hidden="true" />
+              ) : (
+                <Check size={14} aria-hidden="true" />
+              )}
+              <span>{historyLabel ?? t('title')}</span>
+              <small>{t('seconds', { count: seconds })}</small>
+              <ChevronDown size={14} className="agent-turn-chevron" aria-hidden="true" />
+            </summary>
+            <StepList steps={steps} label={t('title')} />
+          </details>
+        )}
+        {reconnect && (
+          <div className="agent-connection" role="status">
+            <span>{t('disconnected')}</span>
+            <button type="button" onClick={onResume}>
+              <RotateCcw size={13} aria-hidden="true" />
+              {t('resume')}
+            </button>
+          </div>
+        )}
+      </div>
+    </HistoryRecord>
   );
 }

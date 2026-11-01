@@ -1,6 +1,4 @@
-"""The newest-date measure runs beside the model's plan: an executable query reads it
-without waiting after planning, a multi-part proposal and an early scope ask return
-without waiting for it at all (04ad3d533 review 1)."""
+"""Only executable plans request clock measurements; choices start no background SQL."""
 
 import sys
 import threading
@@ -23,29 +21,66 @@ from test_query_semantics import _ran, loaded
 from test_row_scope_preflight import QUESTION, listing
 
 
-def test_the_data_clock_is_measured_beside_the_plan_and_read_once():
-    started = threading.Event()
+def test_the_data_clock_starts_only_for_demanded_tables_and_reads_each_once():
     reads = []
+    known = knowing()
+    first, second = known.tables[:2]
+    kept = {}
 
-    def newest(*args):
-        reads.append(args)
-        started.set()
-        return {"table": {"date": "2026-10-30"}}
+    def newest(_project, selected):
+        reads.append([table.id for table in selected.tables])
+        return {table.id: {"date": "2026-10-30"} for table in selected.tables}
 
     owner = SimpleNamespace(_newest_due=lambda *_: True, _newest=newest)
-    snapshot = SimpleNamespace(version=1, tables=[SimpleNamespace(id="table")])
-    measured = NewestData._measured_beside(owner, "project", snapshot, {})
-    # Started before anything reads it: the model's plan is written meanwhile.
-    assert started.wait(2)
-    assert measured() == {"table": {"date": "2026-10-30"}}
-    assert measured() == {"table": {"date": "2026-10-30"}}
-    assert reads == [("project", snapshot)]
+    measure = NewestData._measure_on_demand(owner, "project", known, kept)
+    assert reads == []
+    only = known.model_copy(update={"tables": [first]})
+    assert measure(only)[first.id] == {"date": "2026-10-30"}
+    measure(only)
+    measure(known.model_copy(update={"tables": [first, second]}))
+    assert reads == [[first.id], [second.id]]
+    # Notes consume the accumulated cache, never another all-table measurement.
+    assert kept == {first.id: {"date": "2026-10-30"}, second.id: {"date": "2026-10-30"}}
 
 
 def test_nothing_due_measures_nothing():
     owner = SimpleNamespace(_newest_due=lambda *_: False, _newest=lambda *_: 1 / 0)
-    snapshot = SimpleNamespace(version=1, tables=[SimpleNamespace(id="table")])
-    assert NewestData._measured_beside(owner, "project", snapshot, {}) is None
+    assert NewestData._measure_on_demand(owner, "project", knowing(), {}) is None
+
+
+def test_demand_cannot_expand_the_question_view_or_adopt_unrequested_cache_entries():
+    known = knowing()
+    first, outside = known.tables[:2]
+    calls = []
+
+    def newest(_project, selected):
+        calls.append([table.id for table in selected.tables])
+        return {first.id: {"date": "2026-10-30"}, outside.id: {"date": "2026-10-29"}}
+
+    owner = SimpleNamespace(_newest_due=lambda *_: True, _newest=newest)
+    kept = {}
+    measure = NewestData._measure_on_demand(
+        owner, "project", known.model_copy(update={"tables": [first]}), kept
+    )
+    measure(known)
+    assert calls == [[first.id]]
+    assert kept == {first.id: {"date": "2026-10-30"}}
+
+
+def test_failed_measurement_is_not_retried_by_answer_notes_or_later_same_table_read():
+    known = knowing()
+    calls = []
+
+    def failed(*_args):
+        calls.append(1)
+        raise RuntimeError("offline")
+
+    kept = {known.tables[0].id: {"date": "2026-10-01"}}
+    owner = SimpleNamespace(_newest_due=lambda *_: True, _newest=failed)
+    measure = NewestData._measure_on_demand(owner, "project", known, kept)
+    assert measure(known) == kept
+    assert measure(known) == kept
+    assert calls == [1]
 
 
 def _asked(spec: QuerySpec, *, question: str = QUESTION, known=None, release_after=None):
@@ -99,7 +134,7 @@ def test_an_early_scope_ask_returns_without_waiting_for_the_data_clock():
     got, waited, measures = _asked(listing())
     assert got.status == "needs_clarification"
     # Returned while the measurement was held (10 s had it waited).
-    assert waited < 3 and "end" not in measures
+    assert waited < 3 and measures == []
 
 
 def test_a_multi_part_proposal_returns_without_waiting_for_the_data_clock():
@@ -107,10 +142,10 @@ def test_a_multi_part_proposal_returns_without_waiting_for_the_data_clock():
     spec = QuerySpec(answerable=False, parts=["단말 식별자 목록", "단말 상태 목록"])
     got, waited, measures = _asked(spec, question=question)
     assert got.scope_selection is not None
-    assert waited < 3 and "end" not in measures
+    assert waited < 3 and measures == []
 
 
-def test_an_executable_plan_reads_the_data_clock_measured_beside_it():
+def test_an_executable_plan_refreshes_its_clock_before_querying():
     offered, _, _ = _asked(listing())
     taught = term_from_option(
         offered.clarification,
@@ -120,6 +155,19 @@ def test_an_executable_plan_reads_the_data_clock_measured_beside_it():
     )
     approved = apply_change(knowing(), TermAdd(term=taught))
     got, waited, seen = _asked(listing(), known=approved, release_after=0.3)
-    # Its query waited for the measure begun beside the plan, and read it.
+    # Its query waits for its own demanded measurement and consumes it.
     assert got.status == "answered"
     assert seen == ["start", "end"] and waited >= 0.25
+
+
+def test_a_fresh_target_does_not_read_cache_again_just_because_another_table_is_stale():
+    known = knowing()
+    first = known.tables[0]
+    kept = {first.id: {"fresh": True, "date": "2026-10-30"}}
+    owner = SimpleNamespace(
+        _newest_due=lambda entry, _version: not bool(entry and entry.get("fresh")),
+        _newest=lambda *_: (_ for _ in ()).throw(AssertionError("No cache or SQL read")),
+    )
+    measure = NewestData._measure_on_demand(owner, "project", known, kept)
+    assert measure is not None
+    assert measure(known.model_copy(update={"tables": [first]})) == kept

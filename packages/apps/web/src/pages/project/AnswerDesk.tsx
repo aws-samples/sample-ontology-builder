@@ -21,6 +21,7 @@ import { useGrownOnce } from '../../lib/grown-once';
 import type { AnswerTrace } from '../source/knowledge-search';
 import { AnswerBasisDialog } from './AnswerBasisDialog';
 import { ResultTable } from './ResultTable';
+import { AnswerPopulation } from './AnswerPopulation';
 import { SqlDialog } from './SqlDialog';
 import './answer-desk.css';
 
@@ -162,6 +163,7 @@ function DataTab({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSna
   const [showSql, setShowSql] = useState(false);
   return (
     <div className="desk-data">
+      <AnswerPopulation answer={answer} snapshot={snapshot} />
       {answer.rows.length === 1 ? (
         <FigureTiles answer={answer} formats={formats} grown={grown} />
       ) : (

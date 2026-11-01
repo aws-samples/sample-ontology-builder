@@ -1,4 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
+import { QueryClient } from '@tanstack/react-query';
+import { conversationEpoch, revokeConversationEpoch } from './conversation-read';
 import {
   agentChat,
   agentTurns,
@@ -216,4 +218,105 @@ test('a reviewed group uses one POST with exact snapshots and the first reply as
     reply_batch: batch,
   });
   expect(posts.filter((post) => post.body.action === 'agent_run')).toHaveLength(1);
+});
+
+test('accepted reply metadata reaches the observer before its queued turn', async () => {
+  const reply = {
+    ...question,
+    id: 'reply-intake',
+    term_answer: { question_id: 'previous-choice', option: 0, text: null },
+  };
+  const queued = { ...turn, id: reply.id, status: 'queued' };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      url.endsWith('/turns')
+        ? Response.json({ turn: queued, question: reply })
+        : new Response('data: {"type":"done"}\n\n', {
+            headers: { 'content-type': 'text/event-stream' },
+          }),
+    ),
+  );
+  const events: string[] = [];
+  const following = {
+    accepted: () => events.push('accepted'),
+    agent: () => events.push('turn'),
+    changed: vi.fn(),
+    ended: vi.fn(),
+  };
+  await askAgent(
+    {
+      projectId: 'receipt-project',
+      question: question.question,
+      conversationId: 'c1',
+      replyTo: 'previous-choice',
+      reply: { option: 0, remember: false },
+    },
+    following,
+  );
+  await waitUntil(() => expect(following.ended).toHaveBeenCalledOnce());
+  expect(events.indexOf('accepted')).toBeLessThan(events.indexOf('turn'));
+});
+
+test('a new access epoch opens a fresh stream instead of replaying the previous scope', async () => {
+  const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
+  const fetch = vi.fn(
+    async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start: (controller) => {
+            streams.push(controller);
+          },
+        }),
+        { headers: { 'content-type': 'text/event-stream' } },
+      ),
+  );
+  vi.stubGlobal('fetch', fetch);
+  const client = new QueryClient();
+  const first = {
+    accessEpoch: conversationEpoch(client, 'scope-replay-test', 'c1'),
+    agent: vi.fn(),
+    changed: vi.fn(),
+    ended: vi.fn(),
+  };
+  const firstDone = resumeAgent('scope-replay-test', question, first);
+  await waitUntil(() => expect(streams).toHaveLength(1));
+  streams[0].enqueue(
+    new TextEncoder().encode(
+      `data: ${JSON.stringify({ type: 'agent_turn', turn: { ...turn, draft: 'OLD PRIVATE DRAFT' } })}\n\n`,
+    ),
+  );
+  await waitUntil(() => expect(first.agent).toHaveBeenCalledOnce());
+  const epoch = revokeConversationEpoch(client, 'scope-replay-test', 'c1');
+  const renewed = { accessEpoch: epoch, agent: vi.fn(), changed: vi.fn(), ended: vi.fn() };
+  const renewedDone = resumeAgent('scope-replay-test', question, renewed);
+  await waitUntil(() => expect(streams).toHaveLength(2));
+  expect(renewed.agent).not.toHaveBeenCalled();
+  const shared = { ...renewed, agent: vi.fn() };
+  const sharedDone = resumeAgent('scope-replay-test', question, shared);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(shared.agent).not.toHaveBeenCalled();
+  streams[1].enqueue(
+    new TextEncoder().encode(
+      `data: ${JSON.stringify({ type: 'agent_turn', turn: { ...turn, draft: 'FRESH AUTHORIZED DRAFT' } })}\n\n`,
+    ),
+  );
+  await waitUntil(() => expect(renewed.agent).toHaveBeenCalledOnce());
+  expect(shared.agent).toHaveBeenCalledWith(
+    expect.objectContaining({ draft: 'FRESH AUTHORIZED DRAFT' }),
+  );
+  const signedInAgain = {
+    accessEpoch: conversationEpoch(new QueryClient(), 'scope-replay-test', 'c1'),
+    agent: vi.fn(),
+    changed: vi.fn(),
+    ended: vi.fn(),
+  };
+  const newClientDone = resumeAgent('scope-replay-test', question, signedInAgain);
+  await waitUntil(() => expect(streams).toHaveLength(3));
+  expect(signedInAgain.agent).not.toHaveBeenCalled();
+  for (const stream of streams) {
+    stream.enqueue(new TextEncoder().encode('data: {"type":"done"}\n\n'));
+    stream.close();
+  }
+  await Promise.all([firstDone, renewedDone, sharedDone, newClientDone]);
 });

@@ -1,0 +1,114 @@
+.conversation-progress {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  margin: 0 0 10px;
+  border: 1px solid rgb(var(--teal-rgb) / 22%);
+  border-radius: 12px;
+  background: rgb(var(--surface-rgb) / 65%);
+}
+.conversation-progress-copy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.conversation-progress-copy > svg {
+  flex: none;
+  color: var(--brand);
+}
+.conversation-progress-copy strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.conversation-progress-copy p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.conversation-progress-actions {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+.conversation-progress-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 34px;
+  padding: 6px 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--muted);
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.conversation-progress-actions button:hover {
+  background: rgb(var(--teal-rgb) / 10%);
+  color: var(--ink);
+}
+.conversation-progress-actions button:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.conversation-progress-actions .conversation-progress-choose {
+  border-color: rgb(var(--teal-rgb) / 24%);
+  color: var(--brand);
+}
+.conversation-progress-dot {
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--brand);
+  animation: conversation-progress-pulse 1.8s ease-in-out infinite;
+}
+@keyframes conversation-progress-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+@media (max-width: 600px) {
+  .conversation-progress {
+    flex-wrap: wrap;
+    gap: 7px;
+    padding: 9px 11px;
+  }
+  .conversation-progress-actions {
+    margin-left: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .conversation-progress-dot {
+    animation: none;
+  }
+}
+
+/* Forms need a readable edge and one scroll surface. A root scope-selection
+   may be an agent wrapper rather than a pending leaf in the progress summary. */
+.question-thread[data-has-choices],
+.question-thread:has(.scope-selection-controls) {
+  --thread-fade: 0px;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+/* Status and counts share one compact line when the available width permits. */
+.conversation-progress-copy > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.conversation-progress-copy p {
+  margin: 0;
+}
+.conversation-progress-copy .conversation-progress-results-note {
+  flex-basis: 100%;
+}

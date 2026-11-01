@@ -8,6 +8,14 @@ type Channel = {
   agentConnections: number;
 };
 
+async function openConversationActivity(page: Page) {
+  const activity = page.locator('.conversation-activity');
+  if (!(await activity.count())) return;
+  await expect(activity).toBeVisible();
+  if ((await activity.getAttribute('open')) === null)
+    await activity.locator(':scope > summary').click();
+}
+
 async function conversation(page: Page, question = '어제 표준 AU / 사업 AU 알려줘') {
   const created = await page.request.post('/api/projects', {
     data: { name: 'Agent conversation' },
@@ -130,6 +138,7 @@ async function conversation(page: Page, question = '어제 표준 AU / 사업 AU
     const final = {
       ...root,
       status: 'chat',
+      parts: results.map((result) => (result as { id: string }).id),
       answer: {
         ...answer,
         status: 'chat',
@@ -341,7 +350,9 @@ test('choosing a service continues the original request without another user bub
       type: 'agent_turn',
       turn: { ...nextTurn, draft: '알파 서비스 기준으로 확인했습니다.' },
     });
-    await expect(page.locator('.agent-response')).toHaveText('알파 서비스 기준으로 확인했습니다.');
+    await expect(page.getByText('알파 서비스 기준으로 확인했습니다.', { exact: true })).toHaveCount(
+      0,
+    );
     await expect(page.locator('.question-thread .qa-question')).toHaveText([c.root.question]);
     expect(replyPosts).toBe(1);
     const final = {
@@ -360,6 +371,9 @@ test('choosing a service continues the original request without another user bub
     await c.emit({ type: 'agent_turn', turn: { ...nextTurn, status: 'completed', revision: 2 } });
     await c.emit({ type: 'answer', question_id: next.id, question: final, answer: final.answer });
     await c.emit({ type: 'done', question_id: next.id });
+    await expect(
+      page.getByText('알파 서비스의 두 지표를 확인했습니다.', { exact: true }),
+    ).toBeVisible();
     await expect(page.locator('.question-thread .qa-question')).toHaveText([c.root.question]);
   } finally {
     await c.clean();
@@ -459,8 +473,13 @@ async function shoot(page: Page, path: (name: string) => string, name: string) {
   ]) {
     await page.setViewportSize({ width, height });
     // The card's whole question, its choices and its answer button, in the thread's scroll.
-    await page.locator('.clarify .clarify-actions').first().scrollIntoViewIfNeeded();
-    await expect(page.locator('.clarify .clarify-actions button').first()).toBeInViewport();
+    const actions = page
+      .locator(
+        '.conversation-choices .clarify-actions, .conversation-choices .clarification-group > .scope-selection-footer',
+      )
+      .first();
+    await actions.scrollIntoViewIfNeeded();
+    await expect(actions.getByRole('button').first()).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width,
     );
@@ -511,7 +530,7 @@ test("a calculation's word the engine asks back is answered on its card, under t
     await c.emit({ type: 'answer', question_id: root.id, question: root, answer: root.answer });
     await c.emit({ type: 'done', question_id: root.id });
     const thread = page.locator('.question-thread');
-    const card = thread.locator('.agent-results .clarify');
+    const card = thread.locator('.conversation-choices .clarification-group');
     await expect(card.getByRole('radio')).toHaveCount(4);
     // Asked once, on the card: the turn does not repeat it in its own words.
     await expect(thread.getByText(usage.question)).toHaveCount(1);
@@ -528,12 +547,22 @@ test("a calculation's word the engine asks back is answered on its card, under t
       replies++;
       return route.fulfill({
         status: 202,
-        json: { turn: { ...c.turn, id: 'turn-picked', revision: 1 }, question: root },
+        json: {
+          turn: { ...c.turn, id: 'turn-picked', status: 'running', question_ids: [], revision: 1 },
+          question: {
+            ...c.root,
+            id: 'turn-picked',
+            parts: [],
+            answer: null,
+            term_answer: { question_id: asked.id, option: 0, text: null, remember: true },
+          },
+        },
       });
     });
     await card.getByRole('radio', { name: /평균 충전 사이클/ }).click();
     await card.getByRole('checkbox', { name: /평균 사용 기간/ }).check();
-    await card.getByRole('button', { name: '답하기' }).click();
+    await card.getByRole('tab', { name: '검토', exact: true }).click();
+    await card.getByRole('button', { name: '답변 제출하고 계속', exact: true }).click();
     await expect.poll(() => replies).toBe(1);
   } finally {
     await c.clean();
@@ -701,6 +730,7 @@ test('thinking uses the Knoria mark without changing layout and keeps all steps 
     await expect(light).toHaveCSS('animation-name', 'none');
     await c.finish();
     await expect(indicator).toHaveCount(0);
+    await openConversationActivity(page);
     const history = page.locator('.agent-turn-history');
     await expect(history).not.toHaveAttribute('open');
     await history.locator('summary').click();
@@ -769,19 +799,21 @@ test('settled results are cached while thinking and appear below the final reply
     await ready(c.child, 1);
     await ready(standard, 0);
     await ready(c.child, 1);
-    await expect(page.locator('.agent-results')).toHaveCount(0);
+    await expect(page.locator('.agent-results, .request-results')).toHaveCount(0);
     await say(3, 'reviewing_results');
     await say(4, 'composing');
     await c.progress({ draft: '확인한 **사업 AU는 12명**입니다.' });
     await expect(page.locator('.agent-response')).toContainText('사업 AU는 12명');
     await expect(page.locator('.thinking-indicator')).toHaveAttribute('aria-label', '생각 중');
-    await expect(page.locator('.agent-results')).toHaveCount(0);
+    await expect(page.locator('.agent-results, .request-results')).toHaveCount(0);
     await page.screenshot({ path: '/tmp/knoria-thinking-logo.png', animations: 'disabled' });
     await c.finish([standard, c.child]);
     await expect(page.locator('.thinking-indicator')).toHaveCount(0);
-    await expect(page.locator('.agent-results .answer-figure strong')).toHaveText(['12', '30']);
+    // The saved final branch order wins over result_ready arrival order.
+    await expect(page.locator('.request-results .answer-figure strong')).toHaveText(['30', '12']);
+    await openConversationActivity(page);
     const prose = await page.locator('.agent-prose').boundingBox();
-    const results = await page.locator('.agent-results').boundingBox();
+    const results = await page.locator('.request-results').boundingBox();
     const log = page.locator('.agent-turn-history');
     expect(results!.y).toBeGreaterThan(prose!.y + prose!.height);
     expect((await log.boundingBox())!.y).toBeGreaterThan(results!.y + results!.height);
@@ -912,6 +944,8 @@ test("going straight to another project leaves a running turn's stream to its ow
     expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
     await expect(thread.locator('.agent-response')).toContainText('A에서 이어지는 진행');
     expect(await page.evaluate(() => (window as unknown as Channel).agentConnections)).toBe(1);
+    // The test emitted revision 3 directly while away; completion must be newer.
+    c.turn.revision = 3;
     await c.finish();
     await expect(thread.locator('.answer-chat-text strong')).toHaveText('사업 AU는 12명');
     expect(c.posts()).toBe(1);
@@ -971,8 +1005,10 @@ test('LLM prose remains stable as it streams, with the Knoria indicator below an
     expect(await first!.evaluate((node) => node.isConnected)).toBe(true);
     const resultBox = (await page.locator('.agent-results').boundingBox())!;
     expect(resultBox.y).toBeGreaterThan(before!.y + before!.height);
+    await openConversationActivity(page);
+    const shownResults = (await page.locator('.agent-results').boundingBox())!;
     expect((await page.locator('.agent-turn-history').boundingBox())!.y).toBeGreaterThan(
-      resultBox.y + resultBox.height,
+      shownResults.y + shownResults.height,
     );
   } finally {
     await c.clean();
@@ -1090,7 +1126,7 @@ test('document sections stream into stable paragraphs before completion', async 
   }
 });
 
-test('split choices submit together while independent siblings keep running and partial failures stay retryable', async ({
+test('split choices hold results while independent work runs and failed replies stay retryable', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -1166,6 +1202,7 @@ test('split choices submit together while independent siblings keep running and 
     let replyTurn: typeof c.turn | undefined;
     let replies = 0;
     let pendingReads = 0;
+    let settledPendingReads = 0;
     const sync = () =>
       c.setQuestions([parent, split, ...records.values(), ...(replyRoot ? [replyRoot] : [])]);
     await page.route(
@@ -1174,7 +1211,10 @@ test('split choices submit together while independent siblings keep running and 
     );
     await page.route(`**/api/projects/${c.id}/chat/questions/*`, (route) => {
       const id = new URL(route.request().url()).pathname.split('/').at(-1)!;
-      if (id === pending.id) pendingReads++;
+      if (id === pending.id) {
+        pendingReads++;
+        if (records.get(id)?.status === 'answered') settledPendingReads++;
+      }
       const question = records.get(id) ?? (id === c.root.id ? parent : replyRoot);
       return route.fulfill({ json: question });
     });
@@ -1184,17 +1224,27 @@ test('split choices submit together while independent siblings keep running and 
       question_ids: [split.id, ready.id, south.id, north.id, pending.id],
     });
     const oldExchange = page.locator(`[data-turn="${c.root.id}"]`);
-    const group = oldExchange.getByRole('region', { name: '확인할 사항' });
+    const currentChoices = page.locator('.conversation-choices');
+    const group = currentChoices.getByRole('region', {
+      name: '확인할 사항',
+      includeHidden: true,
+    });
+    const requestWork = page.locator('.request-work .thinking-indicator');
     const pendingCard = oldExchange.locator(`[data-result-id="${pending.id}"]`);
-    await expect(group.getByRole('radio', { name: /일반 비품/ })).toBeVisible();
-    await expect(group.getByRole('radio', { name: /일반 비품/ })).toBeDisabled();
-    await expect(oldExchange.getByText('완료된 동부 구매', { exact: true })).toBeVisible();
-    await expect(pendingCard.locator('.question-progress')).toBeVisible();
-    await expect(pendingCard.getByText(pending.question, { exact: true })).toBeVisible();
+    await expect(currentChoices).toHaveCount(1);
+    await expect(currentChoices).toBeHidden();
+    await expect(group).toBeHidden();
+    await expect(page.locator('.conversation-progress-choose')).toHaveCount(0);
+    await expect(oldExchange.getByText('완료된 동부 구매', { exact: true })).toHaveCount(0);
+    await expect(pendingCard).toHaveCount(0);
+    await expect(page.locator('.agent-results .question-progress')).toHaveCount(0);
+    await expect(requestWork).toHaveCount(1);
 
     // The private completion arrives before the public parent projection.
     await c.progress({ status: 'completed' });
-    await expect(group.getByRole('radio', { name: /일반 비품/ })).toBeEnabled();
+    await expect(currentChoices).toBeHidden();
+    await expect(requestWork).toHaveCount(1);
+    await expect(page.locator('.conversation-progress-choose')).toHaveCount(0);
     parent = {
       ...c.root,
       status: 'chat',
@@ -1217,7 +1267,21 @@ test('split choices submit together while independent siblings keep running and 
     });
     await c.emit({ type: 'done', question_id: parent.id });
     await expect.poll(() => pendingReads).toBeGreaterThan(1);
-    await pendingCard.scrollIntoViewIfNeeded();
+    await expect(currentChoices).toBeHidden();
+    await expect(requestWork).toHaveCount(1);
+    records.set(pending.id, {
+      ...pending,
+      status: 'answered',
+      answer: { ...ready.answer, columns: ['완료된 서부 구매'], rows: [['5']] },
+    });
+    sync();
+    await expect.poll(() => settledPendingReads).toBeGreaterThan(0);
+    await expect(group).toBeVisible();
+    await expect(group.getByRole('radio', { name: /일반 비품/ })).toBeEnabled();
+    await expect(page.locator('.conversation-progress-choose')).toBeEnabled();
+    await expect(requestWork).toHaveCount(0);
+    await expect(oldExchange.getByText('완료된 서부 구매', { exact: true })).toHaveCount(0);
+    await group.scrollIntoViewIfNeeded();
     await page.screenshot({
       path: '/tmp/knoria-partial-split-ready.png',
       animations: 'disabled',
@@ -1273,11 +1337,23 @@ test('split choices submit together while independent siblings keep running and 
     await expect
       .poll(() => page.evaluate(() => (window as unknown as Channel).agentConnections))
       .toBe(2);
-    await expect(group.locator('.clarification-group-submitted')).toBeVisible();
-    await expect(pendingCard.locator('.question-progress')).toBeVisible();
+    await expect(
+      page.locator(
+        '.conversation-activity [data-record-id="group-turn-original"] .clarification-group-submitted',
+      ),
+    ).toHaveCount(1);
+    await expect(currentChoices).toBeHidden();
+    await expect(requestWork).toHaveCount(1);
+    await expect(page.locator('.agent-results .question-progress')).toHaveCount(0);
     replyTurn = { ...replyTurn, status: 'waiting', revision: 2 };
     await c.emit({ type: 'agent_turn', turn: replyTurn });
-    await expect(group.locator('.clarification-group-submitted')).toBeVisible();
+    await expect(
+      page.locator(
+        '.conversation-activity [data-record-id="group-turn-original"] .clarification-group-submitted',
+      ),
+    ).toHaveCount(1);
+    await expect(currentChoices).toBeHidden();
+    await expect(requestWork).toHaveCount(1);
 
     records.set('south-result', {
       ...ready,
@@ -1297,7 +1373,7 @@ test('split choices submit together while independent siblings keep running and 
       answer: replyRoot.answer,
     });
     await c.emit({ type: 'done', question_id: replyRoot.id });
-    await expect(page.getByText('선택한 남부 구매', { exact: true })).toBeVisible();
+    await expect(page.getByText('선택한 남부 구매', { exact: true })).toHaveCount(0);
     await expect(group.getByRole('alert')).toBeVisible();
     await group.getByRole('tab', { name: north.question, exact: true }).click();
     await expect(group.getByRole('radio', { name: /업무용 장비/ })).toBeChecked();
@@ -1305,16 +1381,16 @@ test('split choices submit together while independent siblings keep running and 
     await expect(
       group.getByRole('button', { name: '답변 제출하고 계속', exact: true }),
     ).toBeEnabled();
-    await expect(oldExchange.getByText('완료된 동부 구매', { exact: true })).toBeVisible();
-    await expect(pendingCard.locator('.question-progress')).toBeVisible();
+    await expect(oldExchange.getByText('완료된 동부 구매', { exact: true })).toHaveCount(0);
+    await expect(page.locator('.agent-results .question-progress')).toHaveCount(0);
     await expect(group.getByText('반영됨', { exact: true })).toBeVisible();
 
-    records.set(pending.id, {
-      ...pending,
-      status: 'answered',
-      answer: { ...ready.answer, columns: ['완료된 서부 구매'], rows: [['5']] },
-    });
-    await expect(pendingCard.getByText('완료된 서부 구매', { exact: true })).toBeVisible();
+    // The finished west and south results still wait for the unresolved north choice.
+    await expect(group).toBeVisible();
+    await expect(requestWork).toHaveCount(0);
+    await expect(page.getByText('완료된 서부 구매', { exact: true })).toHaveCount(0);
+    await expect(pendingCard).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '결과 보기', exact: true })).toHaveCount(0);
     await expect(pendingCard.locator('.question-progress')).toHaveCount(0);
     expect(replies).toBe(1);
     expect(c.posts()).toBe(1);
@@ -1395,10 +1471,10 @@ test('server availability protects another conversation and a racing rejection p
     });
     await page.getByRole('button', { name: '대화 이력', exact: true }).click();
     await page.locator('.conversation-history-item').first().click();
-    const group = page.getByRole('region', { name: '확인할 사항' });
-    await expect(group).toBeVisible();
+    const group = page.getByRole('region', { name: '확인할 사항', includeHidden: true });
+    await expect(group).toBeHidden();
     await expect(page.locator('.composer-notice')).toContainText('다른 응답이 진행 중');
-    await expect(group.getByRole('radio', { name: '승인된 요청', exact: true })).toBeDisabled();
+    await expect(page.locator('.conversation-progress-choose')).toHaveCount(0);
     await c.box.fill('다음 질문으로 남길 구매 요청 설명');
     await page.screenshot({ path: '/private/tmp/knoria-cross-conversation-busy-protected.png' });
     expect(refused).toBe(0);
@@ -1420,7 +1496,10 @@ test('server availability protects another conversation and a racing rejection p
     await expect(page.locator('.composer-error')).toContainText('이전 질문을 처리 중');
     await expect(page.locator('.composer-notice')).toContainText('다른 응답이 진행 중');
     await expect(c.box).toHaveValue('다음 질문으로 남길 구매 요청 설명');
-    await expect(group.getByText('2 / 2개 준비됨', { exact: true })).toBeVisible();
+    await expect(group).toBeHidden();
+    serverBusy = false;
+    await expect(group).toBeVisible({ timeout: 10_000 });
+    await expect(group.getByText('선택 완료 2 / 2', { exact: true })).toBeVisible();
     await group.getByRole('tab', { name: children[0].question, exact: true }).click();
     await expect(group.getByRole('radio', { name: '승인된 요청', exact: true })).toBeChecked();
     expect(await page.evaluate(() => (window as unknown as Channel).agentConnections)).toBe(1);

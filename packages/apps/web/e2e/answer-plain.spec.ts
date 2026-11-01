@@ -162,11 +162,12 @@ async function greetedLive(page: Page) {
   await expect(box).toBeEnabled();
   await box.fill('안녕');
   await box.press('Enter');
-  // On its way, the reply says it is being read in the conversation, as prose: no card.
-  const onItsWay = page.locator(".qa-answer[data-status='running']");
+  // Pending work has one request-level indicator and no empty answer card.
+  const onItsWay = page.locator('.request-work');
   await expect(onItsWay).toBeVisible();
-  await expect(onItsWay).not.toHaveClass(/\bqa-card\b/);
+  await expect(page.locator('.qa-card')).toHaveCount(0);
   await expect(onItsWay.locator('.thinking-indicator')).toBeVisible();
+  await expect(page.locator('.thinking-indicator')).toHaveCount(1);
   const reply = page.locator('.qa-answer[data-arrived]');
   await expect(reply).toHaveCount(1, { timeout: 10_000 });
   return reply;

@@ -216,3 +216,303 @@ def test_any_earlier_value_probe_declines_preflight_without_changing_input(monke
     assert attempts == ["probe", "probe"]
     assert events[0] == "fresh" and events.count("fresh") == 1
     assert spec.model_dump() == before
+
+
+EU, US = "dw.devices_eu", "dw.devices_us"
+FAMILY_QUESTION = f"{AS}. 단말 식별자와 상태를 보여줘."
+FAMILY_ROWS = {
+    EU: [
+        ("e1", "c-001", "ACTIVE", "N", "phone"),
+        ("e2", "c-002", "ACTIVE", "N", "phone"),
+        ("e3", "c-001", "ACTIVE", "Y", "phone"),
+    ],
+    US: [
+        ("u1", "c-001", "ACTIVE", "N", "phone"),
+        ("u2", "c-002", "ACTIVE", "N", "phone"),
+        ("u3", "c-002", "ACTIVE", "Y", "phone"),
+    ],
+}
+
+
+def family_known():
+    from datetime import UTC, datetime
+
+    from test_query_semantics import column, snapshot, table
+
+    from core.knowledge.model import (
+        Concept,
+        ConceptBinding,
+        FamilyPartition,
+        TermKnowledge,
+        TermRef,
+    )
+
+    tables = [
+        table(
+            name,
+            [
+                column("device_id", "string", "identifier"),
+                column("customer_id", "string", "identifier", label="Customer"),
+                column("state", "string", "code"),
+                column("test_yn", "string", "code", excludes_rows_when="Y"),
+                column("platform", "string", "code"),
+            ],
+            role="dimension",
+            key_columns=["device_id"],
+            key_verified=True,
+        )
+        for name in (EU, US)
+    ]
+    default = TermKnowledge(
+        term="우리 회사",
+        meaning="현재 고객사",
+        default_filter=True,
+        refers=[TermRef(table=name, column="customer_id", values=["c-001"]) for name in (EU, US)],
+        source="test",
+        added_by="reader",
+        added_at=datetime(2026, 11, 1, tzinfo=UTC),
+    )
+    customer = Concept(
+        name="customer",
+        label="Customer",
+        bindings=[
+            ConceptBinding(
+                table=name, columns=["customer_id"], aligned=True, identity_scope="issuer-a"
+            )
+            for name in (EU, US)
+        ],
+    )
+    return snapshot(
+        tables,
+        terms=[default],
+        partitioned_families=[
+            FamilyPartition(
+                members=[EU, US], key="device_id", held={EU: 30, US: 30}, shared=0, run="fixture"
+            ),
+        ],
+    ).model_copy(update={"concepts": [customer]})
+
+
+def family_listing(*, marked=False):
+    return QuerySpec(
+        answerable=True,
+        dimensions=[
+            Dimension(table=EU, column="device_id", label="Device"),
+            Dimension(table=EU, column="state", label="State"),
+        ],
+        asked_as=AS,
+        combined=[EU] if marked else [],
+    )
+
+
+def run_family(spec, known, *, refresh=True):
+    events = []
+    db = loaded(known, FAMILY_ROWS)
+
+    def sql(_table, text, *_checked, **_limits):
+        events.append("sql")
+        rows = [[None if value is None else str(value) for value in row] for row in _ran(db, text)]
+        return QueryResult(["Device", "State"], rows, 0)
+
+    def fresh(snapshot):
+        events.append("fresh")
+        return snapshot
+
+    try:
+        with asked_by_person(FAMILY_QUESTION):
+            result = answer(
+                FAMILY_QUESTION,
+                known,
+                engine=ReplayEngine(spec),
+                client=None,
+                model_id="fake",
+                run_sql=sql,
+                today=T,
+                fresh=fresh if refresh else None,
+            )
+        return result, events
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize("marked", [False, True])
+def test_confirmed_family_with_one_owner_asks_identically_without_measuring_dates(marked):
+    known, spec = family_known(), family_listing(marked=marked)
+    before_known, before_spec = known.model_dump(), spec.model_dump()
+    baseline, baseline_events = run_family(spec, known, refresh=False)
+    early, events = run_family(spec, known)
+    assert early.status == baseline.status == "needs_clarification"
+    assert early.clarification == baseline.clarification
+    assert early.spec == baseline.spec
+    assert early.spec.combined == [EU]
+    assert baseline_events == events == []
+    assert known.model_dump() == before_known and spec.model_dump() == before_spec
+
+
+@pytest.mark.parametrize("choice,expected_ids", [(0, {"e1", "u1"}), (1, {"e1", "e2", "u1", "u2"})])
+def test_chosen_combined_scope_still_refreshes_and_runs_both_regions_with_row_rules(
+    choice, expected_ids
+):
+    known = family_known()
+    offered, _ = run_family(family_listing(), known)
+    taught = term_from_option(
+        offered.clarification,
+        offered.clarification.options[choice],
+        source="conversation:scope",
+        added_by="reader",
+    )
+    known = apply_change(known, TermAdd(term=taught))
+    result, events = run_family(family_listing(), known)
+    assert result.status == "answered", result.message
+    assert {row[0] for row in result.rows} == expected_ids
+    assert events[0] == "fresh" and events.count("fresh") == 1
+    assert events.count("sql") == 1
+
+
+@pytest.mark.parametrize(
+    "difference", ["owner", "missing-owner", "issuer", "unaligned", "availability"]
+)
+def test_combined_family_with_different_owners_or_unavailable_data_keeps_normal_refresh(difference):
+    module = importlib.import_module("core.query.answer")
+    known = family_known()
+    if difference == "owner":
+        known.terms[0].refers[1].values = ["c-002"]
+    elif difference == "missing-owner":
+        known.terms[0].refers = known.terms[0].refers[:1]
+    elif difference == "issuer":
+        known.concepts[0].bindings[1].identity_scope = "issuer-b"
+    elif difference == "unaligned":
+        known.concepts[0].bindings[1].aligned = False
+    else:
+        known._data_availability = {US: {"state": "unknown", "as_of": str(T)}}
+    result = module.Answer(
+        question=FAMILY_QUESTION, status="running", knowledge_version=known.version
+    )
+    with asked_by_person(FAMILY_QUESTION):
+        early = module._row_scope_before_fresh(
+            result,
+            family_listing(),
+            known,
+            FAMILY_QUESTION,
+            T,
+            (),
+            split=True,
+            part=False,
+            replayed=True,
+            answered=None,
+        )
+    assert early is None
+    refreshed = []
+
+    def fresh(snapshot):
+        refreshed.append(True)
+        raise RuntimeError("Stop at the preserved refresh boundary")
+
+    _by_spec(
+        FAMILY_QUESTION,
+        known,
+        engine=ReplayEngine(family_listing()),
+        client=None,
+        model_id="fake",
+        run_sql=lambda *_: pytest.fail("No SQL before refresh"),
+        today=T,
+        history=None,
+        answered=None,
+        check=False,
+        on_step=lambda _: None,
+        split=True,
+        part=False,
+        chosen=(),
+        fresh=fresh,
+    )
+    assert refreshed == [True]
+
+
+@pytest.mark.parametrize("gate", ["_what_it_asks", "_service_asks", "_metric_asks"])
+def test_other_plan_rewrites_still_defer_combined_scope_preflight(gate, monkeypatch):
+    module = importlib.import_module("core.query.answer")
+    original = getattr(module, gate)
+
+    def changed(*args, **kwargs):
+        values = original(*args, **kwargs)
+        changed_spec = values[0].model_copy(update={"offset": 1})
+        if gate == "_what_it_asks":
+            # Include the deferred metric path in this test matrix.
+            args[-1].append(True)
+        return (changed_spec, *values[1:])
+
+    if gate == "_metric_asks":
+        first = module._what_it_asks
+
+        def defer(*args, **kwargs):
+            values = first(*args, **kwargs)
+            args[-1].append(True)
+            return values
+
+        monkeypatch.setattr(module, "_what_it_asks", defer)
+    monkeypatch.setattr(module, gate, changed)
+    result = module.Answer(question=FAMILY_QUESTION, status="running", knowledge_version=1)
+    with asked_by_person(FAMILY_QUESTION):
+        early = module._row_scope_before_fresh(
+            result,
+            family_listing(),
+            family_known(),
+            FAMILY_QUESTION,
+            T,
+            (),
+            split=True,
+            part=False,
+            replayed=True,
+            answered=None,
+        )
+    assert early is None
+
+
+@pytest.mark.parametrize("gate", ["family_choice", "definition_choice", "_service_asks"])
+def test_combined_scope_waits_for_existing_family_service_and_definition_questions(
+    gate, monkeypatch
+):
+    module = importlib.import_module("core.query.answer")
+    asking = Clarification(kind="choice", term="first", question="Resolve this earlier choice")
+    if gate == "family_choice":
+        monkeypatch.setattr(module, gate, lambda _snapshot, spec, *_args, **_kwargs: (spec, asking))
+    elif gate == "definition_choice":
+        monkeypatch.setattr(module, gate, lambda *_args, **_kwargs: asking)
+    else:
+
+        def earlier(result, spec, snapshot, *_args, **_kwargs):
+            return spec, module._asked_back(result, snapshot, asking), None
+
+        monkeypatch.setattr(module, gate, earlier)
+    result, events = run_family(family_listing(), family_known())
+    assert result.status == "needs_clarification" and result.clarification == asking
+    assert events == ["fresh"]
+
+
+def test_combined_scope_never_runs_an_earlier_required_probe_during_preflight(monkeypatch):
+    module = importlib.import_module("core.query.answer")
+    original = module._what_it_asks
+    probes = []
+
+    def probe_first(result, spec, snapshot, question, chosen, split, part, probe=None, *args):
+        assert probe is not None
+        probe(EU, "device_id", "e1")
+        probes.append(True)
+        return original(result, spec, snapshot, question, chosen, split, part, probe, *args)
+
+    monkeypatch.setattr(module, "_what_it_asks", probe_first)
+    result = module.Answer(question=FAMILY_QUESTION, status="running", knowledge_version=1)
+    with asked_by_person(FAMILY_QUESTION):
+        early = module._row_scope_before_fresh(
+            result,
+            family_listing(),
+            family_known(),
+            FAMILY_QUESTION,
+            T,
+            (),
+            split=True,
+            part=False,
+            replayed=True,
+            answered=None,
+        )
+    assert early is None and probes == [True]

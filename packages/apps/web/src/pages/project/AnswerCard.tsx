@@ -1,3 +1,5 @@
+import { relatedRecordsPopulation } from '../../lib/answer-population';
+import { AnswerPopulation } from './AnswerPopulation';
 import { AnswerWordingProject, useAnswerWording } from './AnswerWording';
 import {
   AlertTriangle,
@@ -53,6 +55,9 @@ import type {
   Question,
 } from '../../lib/questions';
 import { ClarifyCard } from './ClarifyCard';
+import { ChoiceLocation } from './ChoiceLocation';
+import { HistoryRecord } from './ConversationActivity';
+import { isPendingClarification } from './clarification-batch';
 import { RevealWords } from './RevealWords';
 import { revealedAfterMs } from '../../lib/reveal-words';
 import { QuestionProgress } from './QuestionProgress';
@@ -69,6 +74,8 @@ import { SaveReference } from '../evaluation/SaveReference';
 import { DocumentAnswerCard } from './DocumentAnswerCard';
 import { documentReferences, type DocumentReferenceSelection } from './document-references';
 import { sayNote } from '../../lib/notes';
+import { currentAnswerDoubt, outcomeOfAnswer } from '../../lib/answer-quality';
+import { questionLabels } from './question-labels';
 
 /** Rows few enough that the table is the answer even under a chart. */
 const SMALL_TABLE_ROWS = 12;
@@ -122,6 +129,21 @@ function Figures({ answer, formats }: { answer: Answer; formats: ColumnFormat[] 
   );
 }
 
+function ReviewDetails({ active, children }: { active: boolean; children: ReactNode }) {
+  const { t } = useTranslation('project');
+  if (!active) return children;
+  return (
+    <details className="answer-review-details">
+      <summary>
+        <Info size={14} aria-hidden="true" />
+        <span>{t('answer.reviewDetails')}</span>
+        <ChevronDown size={13} aria-hidden="true" />
+      </summary>
+      <div className="answer-review-details-body">{children}</div>
+    </details>
+  );
+}
+
 function Result({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSnapshot }) {
   const { t } = useTranslation('project');
   // What each column is, from the spec, the knowledge and the engine: never from its values.
@@ -137,6 +159,12 @@ function Result({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSnap
   );
   // Drawn grown once in this tab: the thread read again does not grow its bars again.
   const grown = useGrownOnce(`card-data:${answer.question}:${answer.sql ?? ''}`);
+  if (outcomeOfAnswer(answer) === 'unconfirmed' && !answer.rows.length)
+    return (
+      <p className="answer-empty" data-quality="unconfirmed">
+        {t('answer.unconfirmedEmpty')}
+      </p>
+    );
   // A zero aggregate over unloaded days is not zero activity. The availability notice
   // carries this result; its SQL and exact stored rows remain available in the desk.
   if (
@@ -144,7 +172,10 @@ function Result({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSnap
     answer.rows.every((row) => row.every((value) => value === null || Number(value) === 0))
   )
     return null;
-  if (!answer.rows.length) return <p className="answer-empty">{t('answer.empty')}</p>;
+  if (!answer.rows.length)
+    return relatedRecordsPopulation(answer) ? null : (
+      <p className="answer-empty">{t('answer.empty')}</p>
+    );
 
   // Add the exact value only when the large figure abbreviates or rounds it.
   if (answer.rows.length === 1 && answer.columns.length === 1) {
@@ -536,7 +567,7 @@ function AnsweredBy({ answer }: { answer: Answer }) {
   const { t } = useTranslation('project');
   const engine = answer.engine ?? 'queryspec';
   // The answer shown was itself doubted by its reading: it stands for want of another.
-  const doubt = answer.fallthrough?.find((f) => f.kind === 'doubted' && f.engine === engine);
+  const doubt = currentAnswerDoubt(answer);
   const doubted = doubt && (
     <p className="answer-engine" data-engine="direct">
       <AlertTriangle size={14} aria-hidden="true" />
@@ -699,6 +730,7 @@ function DocumentsSay({ evidence }: { evidence: DocumentEvidence[] }) {
  */
 /** The refusal codes of the plan's own mistake on a question (core/query/answer.py). */
 const PLAN_MISTAKES = new Set(['plan.crash', 'plan.render_mismatch']);
+const RECORD_SCOPE_REFUSALS = new Set(['records.source_required', 'records.population_unverified']);
 
 export function inCard(question: Question): boolean {
   return question.status === 'answered' && Boolean(question.answer);
@@ -710,6 +742,7 @@ function AnswerCardContent({
   replying = false,
   replyFailed = false,
   onReply,
+  onPreview,
   onRemember,
   onCompare,
   onVerify,
@@ -725,6 +758,10 @@ function AnswerCardContent({
   embedded = false,
   draft = '',
   finishing = false,
+  choiceHost,
+  showAppliedAnswer = true,
+  showProgress = true,
+  hideAnswer = false,
 }: {
   question: Question;
   canReply?: boolean;
@@ -732,6 +769,7 @@ function AnswerCardContent({
   replyFailed?: boolean;
   replying?: boolean;
   onReply?: (reply: ClarifyReply) => void;
+  onPreview?: (reply: ClarifyReply | undefined) => void;
   onRemember?: (assumption: number) => void;
   onCompare?: () => void;
   /** An editor confirms an answer a later path gave: it becomes an example. */
@@ -758,6 +796,10 @@ function AnswerCardContent({
   draft?: string;
   /** Keep already-public text during the handoff from the completed turn to its answer. */
   finishing?: boolean;
+  choiceHost?: HTMLElement | null;
+  showAppliedAnswer?: boolean;
+  showProgress?: boolean;
+  hideAnswer?: boolean;
 }) {
   const { t } = useTranslation('project');
   const documentDialogId = useId();
@@ -767,6 +809,7 @@ function AnswerCardContent({
   const shownDraft = draft || (finishing ? lastDraft : '');
   const assumed = question.answer?.spec?.assumed_terms ?? [];
   const answer = question.answer;
+  const unconfirmed = Boolean(answer && outcomeOfAnswer(answer) === 'unconfirmed');
   // Each note said in the reader's language.
   const asking = question.status === 'needs_clarification' || question.status === 'clarified';
   // A question asked again after a reply shows once: the reply above already holds it.
@@ -807,11 +850,15 @@ function AnswerCardContent({
     question.status === 'not_answerable' &&
     !answer?.refusal &&
     answer?.notes.some((note) => ['period.no_data', 'period.no_data_before'].includes(note.code));
-  const problem = crashed
-    ? t('answer.internalError')
-    : question.status === 'not_answerable'
-      ? jobError(question.error) || t('answer.cannotAnswer')
-      : t('answer.failed', { error: jobError(question.error) });
+  const problem = RECORD_SCOPE_REFUSALS.has(answer?.refusal?.code ?? '')
+    ? t('answer.recordScopeUnverified')
+    : unconfirmed && question.status === 'not_answerable'
+      ? t('answer.unconfirmedEmpty')
+      : crashed
+        ? t('answer.internalError')
+        : question.status === 'not_answerable'
+          ? jobError(question.error) || t('answer.cannotAnswer')
+          : t('answer.failed', { error: jobError(question.error) });
   // The words a reply in words alone says: what follows them comes in once they have.
   const words = question.withheld
     ? t(`answer.withheld.${withheldReason(question.withheld)}`)
@@ -822,6 +869,12 @@ function AnswerCardContent({
         : asking
           ? (answer?.clarification?.question ?? '')
           : problem;
+  if (hideAnswer)
+    return !repeated && !embedded ? (
+      <article className="qa" aria-label={question.question}>
+        <p className="qa-question">{question.question}</p>
+      </article>
+    ) : null;
   return (
     <article className="qa" aria-label={question.question}>
       {!repeated && !embedded && <p className="qa-question">{question.question}</p>}
@@ -839,7 +892,7 @@ function AnswerCardContent({
           </small>
         </button>
       )}
-      {question.applied_answer && (
+      {showAppliedAnswer && question.applied_answer && (
         <details className="applied-answer-note">
           <summary>
             <MessageSquareReply size={13} aria-hidden="true" />
@@ -882,9 +935,16 @@ function AnswerCardContent({
             />
           )}
         {!question.withheld && progress}
+        {!question.withheld &&
+          unconfirmed &&
+          ['answered', 'not_answerable'].includes(question.status) && (
+            <h3 className="answer-review-title" title={questionLabels(question.question, snapshot)}>
+              {questionLabels(question.question, snapshot)}
+            </h3>
+          )}
         {question.status === 'running' ? (
           <>
-            {!progress && !agent && (
+            {showProgress && !progress && !agent && (
               <QuestionProgress
                 since={question.asked_at}
                 label={repeated ? t('answer.relearning') : undefined}
@@ -906,102 +966,124 @@ function AnswerCardContent({
             <span>{t(`answer.withheld.${withheldReason(question.withheld)}`)}</span>
           </p>
         ) : asking ? (
-          <ClarifyCard
-            snapshot={snapshot}
-            question={question}
-            canReply={canReply}
-            busy={replying}
-            failed={replyFailed}
-            arrived={arrived}
-            onReply={(reply) => onReply?.(reply)}
-          />
+          <HistoryRecord
+            kind="selection"
+            id={question.id}
+            label={question.question}
+            active={question.status === 'clarified'}
+          >
+            <ChoiceLocation active={isPendingClarification(question)} host={choiceHost}>
+              <ClarifyCard
+                snapshot={snapshot}
+                question={question}
+                canReply={canReply}
+                busy={replying}
+                failed={replyFailed}
+                arrived={arrived}
+                onReply={(reply) => onReply?.(reply)}
+                onPreview={onPreview}
+              />
+            </ChoiceLocation>
+          </HistoryRecord>
         ) : question.status === 'answered' && answer ? (
           <>
-            <DataAvailability answer={answer} />
-            <Result answer={answer} snapshot={snapshot} />
-            <AnswerReason text={answer.reason_shown ?? ''} />
-            {/* What to heed and how it was read come after the answer, not before it. */}
-            <AnsweredBy answer={answer} />
-            <DocumentsSay evidence={answer.evidence ?? []} />
-            {assumed.length > 0 && (
-              <details className="answer-term-review">
-                <summary>
-                  <BookPlus size={13} aria-hidden="true" />
-                  <span>{t('answer.termReview', { count: assumed.length })}</span>
-                  <ChevronDown size={12} aria-hidden="true" />
-                </summary>
-                <p className="answer-term-review-help">{t('answer.termReviewHelp')}</p>
-                <ul className="answer-assumed">
-                  {assumed.map((item, index) => {
-                    const done = question.remembered?.includes(index);
-                    return (
-                      <li key={item.term}>
-                        <span>
-                          <Trans
-                            t={t}
-                            i18nKey="answer.assumedRead"
-                            values={{ term: item.term, meaning: item.meaning }}
-                            components={[<strong key="term" />]}
-                          />
-                        </span>
-                        {done ? (
-                          <small>{t('answer.saved')}</small>
-                        ) : (
-                          <span className="answer-assumed-actions">
-                            {canReply && (
-                              <button type="button" onClick={() => onRemember?.(index)}>
-                                {t('answer.remember')}
-                              </button>
-                            )}
-                            {onDiscuss && (
-                              <button
-                                type="button"
-                                className="answer-assumed-other"
-                                onClick={() =>
-                                  onDiscuss(t('answer.discussSeed', { term: item.term }))
-                                }
-                              >
-                                {t('answer.seeDifferently')}
-                              </button>
-                            )}
-                          </span>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </details>
+            {unconfirmed ? (
+              answer.rows.length > 0 && (
+                <p className="answer-quality-note">
+                  <Info size={15} aria-hidden="true" />
+                  {t('answer.unconfirmed')}
+                </p>
+              )
+            ) : (
+              <DataAvailability answer={answer} />
             )}
-            <footer className="answer-footer">
-              <div className="answer-context" role="group" aria-label={t('answer.information')}>
-                <div className="answer-context-links">
-                  <AnswerNotes notes={answer.notes ?? []} />
-                  <Evidence question={question} onCompare={onCompare} />
-                </div>
-                <span className="answer-context-version">
-                  {t('evidence.version', { version: answer.knowledge_version })}
-                </span>
-              </div>
-              <VerifyAnswer
-                answer={answer}
-                verified={Boolean(question.verified_id)}
-                onVerify={onVerify}
-              />
-              {(onOpenDesk || onDiscuss || onVerify) && (
-                <div className="answer-actions" role="group" aria-label={t('answer.actions')}>
-                  {onOpenDesk && (
-                    <button type="button" className="answer-open-desk" onClick={onOpenDesk}>
-                      <PanelRightOpen size={14} aria-hidden="true" />
-                      {t('desk.open')}
-                    </button>
-                  )}
-                  {onDiscuss && <DiscussButton onDiscuss={onDiscuss} />}
-                  {onVerify && snapshot && (
-                    <SaveReference projectId={snapshot.project_id} question={question} />
-                  )}
-                </div>
+            <AnswerPopulation answer={answer} snapshot={snapshot} />
+            <Result answer={answer} snapshot={snapshot} />
+            <ReviewDetails active={unconfirmed}>
+              <AnswerReason text={answer.reason_shown ?? ''} />
+              {/* What to heed and how it was read come after the answer, not before it. */}
+              <AnsweredBy answer={answer} />
+              <DocumentsSay evidence={answer.evidence ?? []} />
+              {assumed.length > 0 && (
+                <details className="answer-term-review">
+                  <summary>
+                    <BookPlus size={13} aria-hidden="true" />
+                    <span>{t('answer.termReview', { count: assumed.length })}</span>
+                    <ChevronDown size={12} aria-hidden="true" />
+                  </summary>
+                  <p className="answer-term-review-help">{t('answer.termReviewHelp')}</p>
+                  <ul className="answer-assumed">
+                    {assumed.map((item, index) => {
+                      const done = question.remembered?.includes(index);
+                      return (
+                        <li key={item.term}>
+                          <span>
+                            <Trans
+                              t={t}
+                              i18nKey="answer.assumedRead"
+                              values={{ term: item.term, meaning: item.meaning }}
+                              components={[<strong key="term" />]}
+                            />
+                          </span>
+                          {done ? (
+                            <small>{t('answer.saved')}</small>
+                          ) : (
+                            <span className="answer-assumed-actions">
+                              {canReply && (
+                                <button type="button" onClick={() => onRemember?.(index)}>
+                                  {t('answer.remember')}
+                                </button>
+                              )}
+                              {onDiscuss && (
+                                <button
+                                  type="button"
+                                  className="answer-assumed-other"
+                                  onClick={() =>
+                                    onDiscuss(t('answer.discussSeed', { term: item.term }))
+                                  }
+                                >
+                                  {t('answer.seeDifferently')}
+                                </button>
+                              )}
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </details>
               )}
-            </footer>
+              <footer className="answer-footer">
+                <div className="answer-context" role="group" aria-label={t('answer.information')}>
+                  <div className="answer-context-links">
+                    <AnswerNotes notes={answer.notes ?? []} />
+                    <Evidence question={question} onCompare={onCompare} />
+                  </div>
+                  <span className="answer-context-version">
+                    {t('evidence.version', { version: answer.knowledge_version })}
+                  </span>
+                </div>
+                <VerifyAnswer
+                  answer={answer}
+                  verified={Boolean(question.verified_id)}
+                  onVerify={onVerify}
+                />
+                {(onOpenDesk || onDiscuss || onVerify) && (
+                  <div className="answer-actions" role="group" aria-label={t('answer.actions')}>
+                    {onOpenDesk && (
+                      <button type="button" className="answer-open-desk" onClick={onOpenDesk}>
+                        <PanelRightOpen size={14} aria-hidden="true" />
+                        {t('desk.open')}
+                      </button>
+                    )}
+                    {onDiscuss && <DiscussButton onDiscuss={onDiscuss} />}
+                    {onVerify && snapshot && (
+                      <SaveReference projectId={snapshot.project_id} question={question} />
+                    )}
+                  </div>
+                )}
+              </footer>
+            </ReviewDetails>
           </>
         ) : question.status === 'cancelled' ? (
           // Stopped by its asker: said so, and it may be asked again.
@@ -1049,8 +1131,10 @@ function AnswerCardContent({
           </div>
         ) : question.status === 'chat' ? null : (
           <>
-            <p className={unavailableData ? 'answer-availability' : 'answer-problem'}>
-              {unavailableData ? (
+            <p
+              className={unavailableData || unconfirmed ? 'answer-availability' : 'answer-problem'}
+            >
+              {unavailableData || unconfirmed ? (
                 <Info size={16} aria-hidden="true" />
               ) : (
                 <AlertTriangle size={15} aria-hidden="true" />
@@ -1059,6 +1143,17 @@ function AnswerCardContent({
                 <RevealWords text={problem} live={arrived} />
               </span>
             </p>
+            {question.status === 'not_answerable' && answer && (
+              <AnswerPopulation answer={answer} snapshot={snapshot} confirmEmpty={false} />
+            )}
+            {unconfirmed && answer && (
+              <ReviewDetails active>
+                <AnsweredBy answer={answer} />
+                {(answer.fallthrough ?? []).length > 1 && (
+                  <Fallthroughs passed={answer.fallthrough!} />
+                )}
+              </ReviewDetails>
+            )}
             {question.status === 'failed' && onAsk && (
               <button
                 type="button"
@@ -1069,7 +1164,7 @@ function AnswerCardContent({
                 {t('answer.askAgain')}
               </button>
             )}
-            {(answer?.fallthrough ?? []).length > 1 && (
+            {!unconfirmed && (answer?.fallthrough ?? []).length > 1 && (
               <Fallthroughs passed={answer!.fallthrough!} />
             )}
           </>
@@ -1108,7 +1203,7 @@ function ContentReady({ ready, onReady }: { ready: boolean; onReady?: (ready: bo
 
 export function AnswerCard({ onContentReady, ...props }: PresentedAnswerProps) {
   const projectId = useContext(AnswerWordingProject);
-  return projectId && props.agent?.mode !== 'preface' ? (
+  return projectId && !props.hideAnswer && props.agent?.mode !== 'preface' ? (
     <TranslatedAnswerCard {...props} projectId={projectId} onContentReady={onContentReady} />
   ) : (
     <>

@@ -114,7 +114,7 @@ type Stream = {
   ready: LiveEvent[];
   narration: LiveEvent[];
 };
-const connected = new Map<string, Stream>();
+const connected = new Map<string, Map<symbol | undefined, Stream>>();
 
 function attach(stream: Stream, following: Following) {
   if (stream.observers.has(following)) return;
@@ -132,12 +132,14 @@ function attach(stream: Stream, following: Following) {
 
 /** The screen behind `following` is gone: its stream goes on for the others, and the server. */
 export function leaveAgent(following: Following) {
-  for (const stream of connected.values()) stream.observers.delete(following);
+  for (const scopes of connected.values())
+    for (const stream of scopes.values()) stream.observers.delete(following);
 }
 
 export function resumeAgent(project: string, question: Question, following: Following) {
   const key = `${project}/${question.id}`;
-  const existing = connected.get(key);
+  const scopes = connected.get(key) ?? new Map<symbol | undefined, Stream>();
+  const existing = scopes.get(following.accessEpoch);
   if (existing) {
     attach(existing, following);
     return existing.done;
@@ -198,10 +200,12 @@ export function resumeAgent(project: string, question: Question, following: Foll
       throw error;
     })
     .finally(() => {
-      connected.delete(key);
+      scopes.delete(following.accessEpoch);
+      if (scopes.size === 0) connected.delete(key);
       each((o) => o.ended(question));
     });
-  connected.set(key, stream);
+  scopes.set(following.accessEpoch, stream);
+  connected.set(key, scopes);
   return stream.done;
 }
 
@@ -232,9 +236,11 @@ export async function askAgent(
       ...(input.replyBatch ? { reply_batch: input.replyBatch } : {}),
     }),
   });
-  following.agent?.(received.turn);
+  // resumeAgent publishes the accepted question synchronously. Keep its reply
+  // relationship visible before the new turn can become the latest request.
   void resumeAgent(input.projectId, received.question, following).catch(() => {
     // connection('disconnected') made this visible; the durable turn remains readable.
   });
+  following.agent?.(received.turn);
   return received.question;
 }

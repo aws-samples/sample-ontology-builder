@@ -1,0 +1,95 @@
+.request-selection-summary {
+  margin: 14px 0;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgb(var(--surface-rgb) / 20%);
+}
+.request-selection-summary > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.5;
+  list-style: none;
+  cursor: pointer;
+}
+.request-selection-summary > summary::-webkit-details-marker {
+  display: none;
+}
+.request-selection-summary > summary svg {
+  flex: none;
+  color: var(--muted);
+}
+.request-selection-summary[open] > summary svg {
+  transform: rotate(180deg);
+}
+.request-selection-entries {
+  margin-top: 10px;
+}
+.request-selection-entry > ol {
+  margin: 0;
+  padding-inline-start: 20px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+.request-selection-summary li {
+  padding-inline-start: 3px;
+  overflow-wrap: anywhere;
+}
+.request-selection-summary li + li {
+  margin-top: 6px;
+}
+
+.request-selection-entry + .request-selection-entry {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.request-selection-subject {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.request-selection-value {
+  margin: 0;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.request-selection-draft {
+  display: inline-block;
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+/* Keep the selected values beside their original question number. */
+.request-selection-entry[data-reference] {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 2px 10px;
+  margin-top: 9px;
+  padding-top: 9px;
+}
+.request-selection-entry[data-reference] > .request-selection-subject {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  margin: 0;
+  padding-top: 2px;
+}
+.request-selection-entry[data-reference] > :not(.request-selection-subject) {
+  grid-column: 2;
+}
+.request-selection-entry[data-reference] > .request-selection-draft {
+  margin: 0;
+}

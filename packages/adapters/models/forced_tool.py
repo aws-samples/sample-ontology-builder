@@ -317,6 +317,12 @@ class ForcedToolAsOutput:
     def __getattr__(self, name: str) -> Any:
         return getattr(self._client, name)
 
+    def table_pick_cache_key(self, request: dict[str, Any]) -> Any:
+        from core.query.table_pick_cache import request_key
+
+        spec = forced_tool(request)
+        return request_key(self._client, asked_as(request, spec) if spec else request)
+
     def converse(self, **request: Any) -> Any:
         spec = forced_tool(request)
         if spec is None:

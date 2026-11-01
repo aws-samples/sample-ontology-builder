@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import type { Question } from '../../lib/questions';
@@ -106,4 +106,118 @@ test('an option shows the values it means, never the table or column it refers t
   const chips = [...container.querySelectorAll('.clarify-refers code')].map((c) => c.textContent);
   expect(chips).toEqual(['Removed']);
   expect(container.textContent).not.toMatch(/devices|device_state|\bday\b/);
+});
+
+test('an accepted clarification folds its old choices and preserves the question in history', async () => {
+  const onReply = vi.fn();
+  const { container } = render(
+    <ClarifyCard
+      question={{ ...asked, status: 'clarified' }}
+      canReply
+      busy={false}
+      onReply={onReply}
+    />,
+  );
+  expect(screen.queryByRole('radio')).toBeNull();
+  expect(screen.queryByRole('button', { name: '답하기' })).toBeNull();
+  const history = container.querySelector('details')!;
+  expect(history.open).toBe(false);
+  await userEvent.click(screen.getByText('선택한 답변을 제출했습니다.'));
+  expect(history.open).toBe(true);
+  expect(screen.getByText('활성 사용자는 무엇인가요?')).toBeVisible();
+  expect(onReply).not.toHaveBeenCalled();
+});
+
+test('a card made read-only ignores number, arrow, and Enter keys without changing its draft', async () => {
+  const onReply = vi.fn();
+  const props = { question: asked, canReply: true, busy: false, onReply };
+  const { rerender } = render(<ClarifyCard {...props} />);
+  const options = screen.getAllByRole('radio');
+  await userEvent.click(options[0]);
+  rerender(<ClarifyCard {...props} canReply={false} />);
+  for (const key of ['2', 'ArrowDown', 'Enter']) {
+    fireEvent.keyDown(options[0], { key });
+    expect(options[0]).toHaveAttribute('aria-checked', 'true');
+    expect(options[1]).toHaveAttribute('aria-checked', 'false');
+    expect(onReply).not.toHaveBeenCalled();
+  }
+  rerender(<ClarifyCard {...props} />);
+  options[0].focus();
+  await userEvent.keyboard('{Enter}');
+  expect(onReply).toHaveBeenCalledExactlyOnceWith({ option: 0, remember: false });
+});
+
+test('a read-only text draft cannot be submitted through its own Enter handler', async () => {
+  const onReply = vi.fn();
+  const props = { question: asked, canReply: true, busy: false, onReply };
+  const { rerender } = render(<ClarifyCard {...props} />);
+  await userEvent.click(screen.getAllByRole('radio')[3]);
+  const words = screen.getByRole('textbox');
+  await userEvent.type(words, '최근 일주일 안에 접속');
+  rerender(<ClarifyCard {...props} canReply={false} />);
+  fireEvent.keyDown(words, { key: 'Enter' });
+  expect(onReply).not.toHaveBeenCalled();
+  expect(words).toHaveValue('최근 일주일 안에 접속');
+  rerender(<ClarifyCard {...props} />);
+  words.focus();
+  await userEvent.keyboard('{Enter}');
+  expect(onReply).toHaveBeenCalledExactlyOnceWith({
+    text: '최근 일주일 안에 접속',
+    remember: false,
+  });
+});
+
+test('back-to-back Enter submits once, and a failed reply restores the same choice for retry', async () => {
+  const onReply = vi.fn();
+  const props = { question: asked, canReply: true, busy: false, failed: false, onReply };
+  const { rerender } = render(<ClarifyCard {...props} />);
+  const option = screen.getAllByRole('radio')[1];
+  act(() => {
+    fireEvent.keyDown(option, { key: 'Enter' });
+    fireEvent.keyDown(option, { key: 'Enter' });
+    fireEvent.keyDown(option, { key: '3' });
+    fireEvent.keyDown(option, { key: 'ArrowDown' });
+  });
+  expect(onReply).toHaveBeenCalledExactlyOnceWith({ option: 1, remember: false });
+  expect(option).toBeDisabled();
+  expect(option).toHaveAttribute('aria-checked', 'true');
+  fireEvent.keyDown(option, { key: 'Enter' });
+  expect(onReply).toHaveBeenCalledTimes(1);
+  rerender(<ClarifyCard {...props} failed />);
+  expect(option).toBeEnabled();
+  expect(option).toHaveAttribute('aria-checked', 'true');
+  option.focus();
+  await userEvent.keyboard('{Enter}');
+  expect(onReply).toHaveBeenCalledTimes(2);
+  expect(onReply.mock.calls[1][0]).toEqual(onReply.mock.calls[0][0]);
+});
+
+test('a busy pending card still allows draft navigation but waits to submit', async () => {
+  const onReply = vi.fn();
+  const props = { question: asked, canReply: true, busy: true, onReply };
+  const { rerender } = render(<ClarifyCard {...props} />);
+  const options = screen.getAllByRole('radio');
+  options[0].focus();
+  await userEvent.keyboard('2{ArrowDown}{Enter}');
+  expect(options[1]).toHaveAttribute('aria-checked', 'true');
+  expect(onReply).not.toHaveBeenCalled();
+  rerender(<ClarifyCard {...props} busy={false} />);
+  await userEvent.keyboard('{Enter}');
+  expect(onReply).toHaveBeenCalledExactlyOnceWith({ option: 1, remember: false });
+});
+
+test('runtime failure after transport acceptance restores a direct clarification without erasing its value', async () => {
+  const onReply = vi.fn();
+  const props = { question: asked, canReply: true, busy: false, onReply };
+  const { rerender } = render(<ClarifyCard {...props} />);
+  await userEvent.click(screen.getAllByRole('radio')[1]);
+  await userEvent.click(screen.getByRole('button', { name: '답하기' }));
+  rerender(<ClarifyCard {...props} busy />);
+  rerender(<ClarifyCard {...props} />);
+  expect(screen.getAllByRole('radio')[1]).toHaveAttribute('aria-checked', 'true');
+  const retry = screen.getByRole('button', { name: '답하기' });
+  expect(retry).toBeEnabled();
+  await userEvent.dblClick(retry);
+  expect(onReply).toHaveBeenCalledTimes(2);
+  expect(onReply.mock.calls[1][0]).toEqual(onReply.mock.calls[0][0]);
 });

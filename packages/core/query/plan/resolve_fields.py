@@ -711,7 +711,9 @@ def _named_column(
 
 def _counted(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
     """The tables the measures count rows of, in order (a spec of no measures: the
-    table of its first breakdown)."""
+    explicitly declared record source, or its legacy first breakdown)."""
+    if spec.records_from is not None and not spec.measures:
+        return [spec.records_from.table]
     tables = [
         (_metric(snapshot, m.metric).table if m.metric else m.table) or "" for m in spec.measures
     ]

@@ -5,6 +5,9 @@ import { denominatorName, type KnowledgeSnapshot, type MetricKnowledge } from '.
 import { laneOf, type Lane } from './knowledge-map';
 import type { Answer } from './questions';
 
+/** A deterministic restriction of the rows the query starts from. */
+export type RelatedRecordsPopulation = components['schemas']['ReadPopulation'];
+
 /** What the engine read for an answer, recorded with it (answer.read). */
 export type AnswerRead = components['schemas']['Read'];
 

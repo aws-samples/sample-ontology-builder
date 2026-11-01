@@ -435,12 +435,14 @@ def write_sql(
     ]
     from core.query.alike_tables import selection_payload
     from core.query.partitioned_scope import payload as partitioned_payload
+    from core.query.record_source import population_payload
 
     payload: dict[str, Any] = {
         "today": today.isoformat(),
         "question": question,
         **selection_payload(snapshot),
         **partitioned_payload(snapshot),
+        **population_payload(snapshot),
     }
     if periods:
         payload["periods"] = [p.payload() for p in periods]
@@ -539,6 +541,12 @@ def answer_directly(
 ) -> PathAnswer:
     """SQL the model writes, run once and, when it fails, written again once."""
     from core.query.data_availability import DataUnavailable, ensure_sql_available
+    from core.query.record_source import (
+        UNVERIFIED,
+        PopulationUnverified,
+        public_message,
+        verify_requested_population,
+    )
     from core.query.row_policy import protect_row_policies
     from core.query.text_match import insensitive_like
 
@@ -565,6 +573,13 @@ def answer_directly(
                 fitted=fitted,
                 periods=periods,
             )
+        except PopulationUnverified as error:
+            return PathAnswer(
+                status="not_answerable",
+                message=error.public_message,
+                tokens=tokens,
+                failure_code=UNVERIFIED,
+            )
         except DirectError as error:
             return PathAnswer(status="failed", message=str(error), tokens=tokens)
         tokens = {k: tokens.get(k, 0) + v for k, v in used.items()}
@@ -588,6 +603,7 @@ def answer_directly(
             # A text's containment whatever its letters' case, as the compiler reads it.
             sql = insensitive_like(sql)
             sql = protect_row_policies(snapshot, sql)
+            verify_requested_population(snapshot, sql)
             tables = read_only_tables(sql)
             logical = {known[t.lower()] for t in tables}
             if missing := grounding_check(snapshot, question, logical):
@@ -605,6 +621,10 @@ def answer_directly(
             found, values = shown(snapshot, sql, run_sql(base, sql))
         except DataUnavailable as error:
             return PathAnswer(status="not_answerable", message=str(error), tokens=tokens)
+        except PopulationUnverified as error:
+            last_error = str(error)
+            failure_code = UNVERIFIED
+            semantic = True
         except Unfiltered as error:
             last_error = str(error)
             failure_code = DEFAULT_UNAPPLIED
@@ -640,9 +660,9 @@ def answer_directly(
             )
         failed = (sql, last_error)
     return PathAnswer(
-        status="not_answerable" if failure_code == DEFAULT_UNAPPLIED else "failed",
+        status="not_answerable" if failure_code in {DEFAULT_UNAPPLIED, UNVERIFIED} else "failed",
         sql=failed[0] if failed else "",
-        message=last_error,
+        message=public_message() if failure_code == UNVERIFIED else last_error,
         tokens=tokens,
         failure_code=failure_code,
     )

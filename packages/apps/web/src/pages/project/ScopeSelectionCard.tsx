@@ -1,11 +1,15 @@
 import { ArrowLeft, ArrowRight, Check, HelpCircle, Minus } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { panelId, TabList, tabId } from '../../components/Tabs';
 import type { ClarifyReply, Question, ScopeSelection } from '../../lib/questions';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { questionLabels } from './question-labels';
+import { useChoiceLayout } from './useChoiceLayout';
+import { useChoiceSubmission } from './useChoiceSubmission';
+import { useChoiceDrafts } from './ChoiceDrafts';
+import { clarificationOffer } from './clarification-batch';
 import './scope-selection.css';
 
 /** Unknown/old metadata stays on the existing single-clarification path. */
@@ -46,6 +50,7 @@ export function ScopeSelectionCard({
   busy,
   failed = false,
   onReply,
+  onPreview,
 }: {
   question: Question;
   selection: ScopeSelection;
@@ -54,8 +59,12 @@ export function ScopeSelectionCard({
   busy: boolean;
   failed?: boolean;
   onReply: (reply: ClarifyReply) => void;
+  onPreview?: (reply: ClarifyReply | undefined) => void;
 }) {
   const { t } = useTranslation('project');
+  const retained = useChoiceDrafts();
+  const offer = clarificationOffer(question);
+  const seed = offer && retained.read(offer);
   const id = useId();
   const tabs = [...selection.parts.map((part) => `part-${part.index}`), 'review'];
   const [active, setActive] = useState(
@@ -64,29 +73,22 @@ export function ScopeSelectionCard({
   const [selected, setSelected] = useState<Set<number>>(
     () =>
       new Set(
-        selection.parts.length <= selection.max_selected
-          ? selection.parts.map((part) => part.index)
-          : [],
+        seed?.selected ??
+          (selection.parts.length <= selection.max_selected
+            ? selection.parts.map((part) => part.index)
+            : []),
       ),
   );
-  const [sent, setSent] = useState(false);
-  const [failedBefore, setFailedBefore] = useState(failed);
-  const submitted = useRef(false);
+  const { sent, retry, begin } = useChoiceSubmission(question.status, busy, failed);
   const includeButton = useRef<HTMLButtonElement>(null);
   const skipButton = useRef<HTMLButtonElement>(null);
-  if (failed !== failedBefore) {
-    setFailedBefore(failed);
-    if (failed) setSent(false);
-  }
-  useEffect(() => {
-    if (failed) submitted.current = false;
-  }, [failed]);
   const current = tabs.includes(active) ? active : 'review';
   const at = tabs.indexOf(current);
   const part = selection.parts.find((item) => `part-${item.index}` === current);
   const picked = selection.parts.filter((item) => selected.has(item.index));
   const reviewing = current === 'review';
   const answered = question.status === 'clarified' || sent;
+  const choiceLayout = useChoiceLayout(current, !answered);
   const locked = busy || !canReply || answered;
   const ready = picked.length > 0 && picked.length <= selection.max_selected;
   const allAllowed = selection.parts.length <= selection.max_selected;
@@ -95,24 +97,37 @@ export function ScopeSelectionCard({
   const move = (next: string) => {
     if (!locked) setActive(next);
   };
+  const select = (next: Set<number>) => {
+    setSelected(next);
+    onPreview?.(
+      next.size
+        ? {
+            scope_selection_id: selection.id,
+            selected_parts: selection.parts
+              .filter((item) => next.has(item.index))
+              .map((item) => item.index),
+          }
+        : undefined,
+    );
+    if (offer) retained.write(offer, { ...retained.read(offer), selected: [...next] });
+  };
   const choose = (include: boolean) => {
     if (!part || locked || (include && cannotInclude)) return;
-    setSelected((previous) => {
-      const next = new Set(previous);
-      if (include) next.add(part.index);
-      else next.delete(part.index);
-      return next;
-    });
+    const next = new Set(selected);
+    if (include) next.add(part.index);
+    else next.delete(part.index);
+    select(next);
   };
   const submit = () => {
-    if (!reviewing || !ready || locked || submitted.current) return;
-    submitted.current = true;
-    setSent(true);
+    if (!reviewing || !ready || locked || !begin()) return;
     onReply({ scope_selection_id: selection.id, selected_parts: picked.map((item) => item.index) });
   };
   if (question.status === 'clarified') {
     return (
-      <section className="scope-selection" aria-label={t('scopeSelection.title')}>
+      <section
+        className="scope-selection scope-selection-complete"
+        aria-label={t('scopeSelection.title')}
+      >
         <p className="scope-selection-feedback" role="status">
           <Check size={14} aria-hidden="true" />
           {t('scopeSelection.submitted')}
@@ -122,6 +137,7 @@ export function ScopeSelectionCard({
   }
   return (
     <section
+      ref={choiceLayout}
       className="scope-selection"
       aria-label={t('scopeSelection.title')}
       aria-busy={busy || undefined}
@@ -267,7 +283,7 @@ export function ScopeSelectionCard({
             {allAllowed && (
               <button
                 type="button"
-                onClick={() => setSelected(new Set(selection.parts.map((item) => item.index)))}
+                onClick={() => select(new Set(selection.parts.map((item) => item.index)))}
                 disabled={picked.length === selection.parts.length}
               >
                 {t('scopeSelection.includeAll')}
@@ -297,7 +313,7 @@ export function ScopeSelectionCard({
           </div>
         </footer>
       </fieldset>
-      {failed && !sent && (
+      {(failed || retry) && !sent && (
         <p className="scope-selection-feedback" role="alert">
           {t('scopeSelection.failed')}
         </p>

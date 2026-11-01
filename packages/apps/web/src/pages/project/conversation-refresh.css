@@ -1,0 +1,24 @@
+.conversation-refresh {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.conversation-refresh button {
+  flex: none;
+  padding: 5px 8px;
+  color: var(--brand);
+  cursor: pointer;
+}
+
+.conversation-refresh button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

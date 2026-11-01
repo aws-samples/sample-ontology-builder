@@ -21,6 +21,21 @@ class ObservedClient:
     def __getattr__(self, name: str) -> Any:
         return getattr(self.client, name)
 
+    def table_pick_cache_key(self, request: dict[str, Any]) -> Any:
+        from core.query.table_pick_cache import digest
+
+        meta = getattr(self.client, "meta", None)
+        config = getattr(meta, "config", None)
+        settings = {
+            "endpoint": getattr(meta, "endpoint_url", None),
+            "region": getattr(meta, "region_name", None),
+            "config": {
+                name: getattr(config, name, None)
+                for name in ("region_name", "signature_version", "retries", "read_timeout")
+            },
+        }
+        return self.client, digest([settings, request_with_ttl(request)])
+
     def converse(self, **request: Any) -> Any:
         request = request_with_ttl(request)
         with provider_call(self.client, request) as finish:

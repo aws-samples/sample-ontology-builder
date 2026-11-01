@@ -41,8 +41,11 @@ PLAIN = snapshot(
 # convention (2026-10-27, prompt-ab N=5 on the fixture: OK; N=6 on fiscal questions of a
 # date-table warehouse: intent asked back 36/36 unjoined (base guessed), filtered on the
 # fiscal column 36/36 joined; direct read the fiscal column 36/36, base 26).
+# Intent also declares the source of record lists (2026-11-01): two synthetic
+# ledger/upload-history questions through author, compile/fallback and review;
+# the optional-history case retains a ledger record with no history.
 BEFORE = {
-    intent: "705133ba8756610a0614f17a8d072ed0093a2747ef42583d98d4600e2bcfb261",
+    intent: "260f6575f12a69ba16421307f03d9fb925e7253d7e644f8e9bac7bda99c65c09",
     sparql: "03c9b6bc5bf2ba64030de006fad3246e7fbc58632ab8446d9600769d2da1812d",
     direct: "f642715cd6ccc354c51ab8b04140ece50772ae5c67a9bd7d0a87963ad7cff3d2",
 }

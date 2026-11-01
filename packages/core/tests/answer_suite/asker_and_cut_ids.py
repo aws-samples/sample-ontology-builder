@@ -15,7 +15,7 @@ on DuckDB, the model is scripted.
 from datetime import UTC, date, datetime
 
 from core.knowledge.model import JoinKnowledge, TermKnowledge, TermRef
-from core.query.spec import Condition, Dimension, Measure
+from core.query.spec import Condition, Dimension, Measure, RecordSource
 
 from .builders import column, knowledge, read, table
 from .model import Case, World
@@ -100,6 +100,8 @@ FROM demo.device_serials s JOIN demo.devices d ON s.device_id = d.device_id
 WHERE s.serial_hash LIKE '{CUT}%' AND d.customer_id = 'c-001'"""
 CUT_READING = read(
     "serial_prefix",
+    # This lookup enumerates matching hash records, then their owning device's state.
+    records_from=RecordSource(table=SERIALS.id),
     dimensions=[
         Dimension(table=SERIALS.id, column="serial_hash", label="시리얼 해시"),
         Dimension(table=DEVICES.id, column="device_id", label="단말 ID"),

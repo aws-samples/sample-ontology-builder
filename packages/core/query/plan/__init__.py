@@ -30,7 +30,7 @@ from core.query.plan.check import (
     check_plan,
     project_of,
 )
-from core.query.plan.combined import combined_notes, combined_view, with_members
+from core.query.plan.combined import Members, combined_notes, combined_view, with_members
 from core.query.plan.derived import made_after, plan_derived
 from core.query.plan.errors import PartUnmet, PlanBug, PlanRefusal, ResolveError, Unsupported
 from core.query.plan.funnel import plan_funnel
@@ -44,6 +44,7 @@ from core.query.plan.nodes import (
     Project,
     Sort,
     TimeSpine,
+    own_scans,
     walk,
 )
 from core.query.plan.periods import LOCAL_ZONE, today
@@ -159,6 +160,23 @@ def _read_with(bound: BoundSpec, read: frozenset[int]) -> BoundSpec:
     )
 
 
+def _record_population(plan: Plan, spec: QuerySpec, members: Members) -> None:
+    if spec.records_from is None:
+        return
+    anchor = spec.records_from.table
+    expected = {table.id for table in members[anchor]} if anchor in members else {anchor}
+    actual = {
+        key
+        for scan in own_scans(plan)
+        for key in [
+            *([scan.table.id] if scan.self_read else []),
+            *(member.id for member in scan.members),
+        ]
+    }
+    if actual != expected:
+        raise Unsupported("plan.unplanned", field="records_from")
+
+
 def compile_plan(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
@@ -175,6 +193,10 @@ def compile_plan(
     from core.knowledge.identifiers import canonical_tables
 
     spec = canonical_tables(spec, snapshot.table_aliases)
+    if spec.records_from is not None and (
+        spec.measures or spec.over is not None or spec.funnel is not None or not spec.dimensions
+    ):
+        raise Unsupported("plan.unplanned", field="records_from")
     try:
         ignored = misnamed_over_columns(spec)
         unnamed = unchecked_values(snapshot, spec, question)
@@ -194,7 +216,14 @@ def compile_plan(
     # 정의 표 family.combined: a table read with its family's members, planned on their
     # rows' cover together (plan/combined.py).
     view, members = combined_view(snapshot, spec)
-    bound = resolve(view, spec, today=today_is or today(), question=question)
+    try:
+        bound = resolve(view, spec, today=today_is or today(), question=question)
+    except ResolveError as error:
+        if spec.records_from is not None and error.code == "path.none":
+            # A missing parent-to-child projection is not permission to switch the
+            # requested population to the child. The direct path may express it.
+            raise Unsupported("plan.unplanned", field="records_from") from error
+        raise
     if sense_read:
         bound = _read_with(bound, frozenset(sense_read))
     if bound.steps:
@@ -203,10 +232,12 @@ def compile_plan(
         plan = plan_derived(bound) if made_after(bound) else plan_single(bound)
     if members:
         plan = with_members(plan, members, snapshot)
+    _record_population(plan, spec, members)
     check_plan(plan, bound)
     if rewrite:
         plan = share_scans(plan)
         check_plan(plan, bound, rewritten=True)
+    _record_population(plan, spec, members)
     lowered = lower(plan)
     checked = stripped = None
     if any(f.hidden for f in _filters(plan)):

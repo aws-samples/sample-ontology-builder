@@ -8,14 +8,17 @@ when the answer was read: a later version does not rename what an answer read.
 """
 
 import logging
+import re
 from collections.abc import Iterable
 from typing import Literal
 
-from pydantic import BaseModel
+import sqlglot
+from pydantic import BaseModel, Field
+from sqlglot import exp
 
 from core.knowledge.identifiers import column_parts, on_source, physical_ids
 from core.knowledge.labels import labelled, table_label
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.query.firewall import Refused, reads, source_columns
 from core.query.notes import Note
 from core.query.ratios import Counted, ratios
@@ -41,6 +44,18 @@ PERIOD_CODES = frozenset(
 class ReadTable(BaseModel):
     id: str  # database.table
     label: str
+
+
+class ReadPopulation(BaseModel):
+    """A query driven by related records, not all of their containing records.
+
+    Both tables occur in the SQL and were visible when read. This structural fact
+    says nothing about which population the person wanted or whether data is absent.
+    """
+
+    kind: Literal["related_records_only"] = "related_records_only"
+    rows_from: ReadTable
+    containing_records: ReadTable
 
 
 class ReadJoin(BaseModel):
@@ -129,6 +144,232 @@ class Read(BaseModel):
     periods: list[ReadPeriod] = []
     filters: list[ReadFilter] = []
     ratios: list[ReadRatio] = []
+    population: ReadPopulation | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+def _joined_containing_record(
+    snapshot: KnowledgeSnapshot, query: exp.Select, table: TableKnowledge, parent: TableKnowledge
+) -> bool:
+    """Require the declared parent association in this exact root JOIN's ON."""
+    alias = query.args["from_"].this.alias_or_name.casefold()
+    joins = [
+        join
+        for join in query.args.get("joins", [])
+        if isinstance(join.this, exp.Table)
+        and f"{join.this.db}.{join.this.name}".casefold()
+        == f"{parent.database}.{parent.name}".casefold()
+    ]
+    if len(joins) != 1:
+        return False
+    [joined] = joins
+    on = joined.args.get("on")
+    if on is None or on.find(exp.Or) is not None or joined.kind.upper() == "CROSS":
+        return False
+    parent_alias = joined.this.alias_or_name.casefold()
+
+    def equalities(expression: exp.Expression) -> list[exp.EQ]:
+        while isinstance(expression, exp.Paren):
+            expression = expression.this
+        if isinstance(expression, exp.And):
+            return [*equalities(expression.this), *equalities(expression.expression)]
+        return [expression] if isinstance(expression, exp.EQ) else []
+
+    pairs = set()
+    for equality in equalities(on):
+        left, right = equality.this, equality.expression
+        if not isinstance(left, exp.Column) or not isinstance(right, exp.Column):
+            continue
+        if (left.table.casefold(), right.table.casefold()) == (alias, parent_alias):
+            pairs.add((left.name.casefold(), right.name.casefold()))
+        elif (left.table.casefold(), right.table.casefold()) == (parent_alias, alias):
+            pairs.add((right.name.casefold(), left.name.casefold()))
+    return any(
+        join.child_table == table.id
+        and join.parent_table == parent.id
+        and join.pairs
+        and not join.parent_conditions
+        and join.aligned_on is None
+        and all(
+            (child.casefold(), parent_key.casefold()) in pairs for child, parent_key in join.pairs
+        )
+        for join in snapshot.joins
+    )
+
+
+def _required_identifier_lookup(
+    snapshot: KnowledgeSnapshot,
+    query: exp.Select,
+    table: TableKnowledge,
+    parent: TableKnowledge,
+    question: str,
+) -> bool:
+    """A child used only to resolve an explicitly stated identifier is required.
+
+    A foreign key back to the parent is not such a lookup. Neither are status/code
+    domains, even when an inferred concept happens to bind their columns.
+    """
+    if not question or query.find(exp.AggFunc) is not None or query.find(exp.Star) is not None:
+        return False
+    source = query.args["from_"].this
+    alias = source.alias_or_name.casefold()
+    parent_aliases = {
+        item.alias_or_name.casefold()
+        for item in query.find_all(exp.Table)
+        if f"{item.db}.{item.name}".casefold() == f"{parent.database}.{parent.name}".casefold()
+    }
+    if len(parent_aliases) != 1:
+        return False
+    where = query.args.get("where")
+    if where is None or where.find(exp.Or) is not None:
+        return False
+    joined = {
+        column.name.casefold()
+        for join in query.args.get("joins", [])
+        if join.args.get("on") is not None
+        for column in join.args["on"].find_all(exp.Column)
+        if column.table.casefold() == alias
+    }
+    identified = {
+        column.name.casefold()
+        for column in table.columns
+        if column.name.casefold() not in joined
+        and not column.code_domain
+        and not column.value_labels
+        and (
+            column.role == "identifier"
+            or (
+                column.role == "attribute"
+                and not column.values
+                and any(
+                    f"{table.id}.{column.name}" in concept.identifiers
+                    and any(
+                        binding.table == table.id
+                        and binding.columns == [column.name]
+                        and binding.aligned
+                        and binding.identity_scope
+                        for binding in concept.bindings
+                    )
+                    for concept in snapshot.concepts
+                )
+            )
+        )
+    }
+
+    def unwrap(expression: exp.Expression) -> exp.Expression:
+        while isinstance(
+            expression, (exp.Alias, exp.Paren, exp.Cast, exp.TryCast, exp.Lower, exp.Upper)
+        ):
+            expression = expression.this
+        return expression
+
+    def stated(expression: exp.Expression, *, prefix: bool = False) -> bool:
+        expression = unwrap(expression)
+        if not isinstance(expression, exp.Literal) or not expression.is_string:
+            return False
+        value = str(expression.this)
+        if prefix:
+            value = value.removesuffix("%")
+            if "%" in value or "_" in value:
+                return False
+        if len(value) < 6 or any(char.isspace() for char in value):
+            return False
+        if not any(char.isalpha() for char in value) or not any(char.isdigit() for char in value):
+            return False
+        return (
+            re.search(r"(?<![A-Za-z0-9_])" + re.escape(value) + r"(?![A-Za-z0-9_])", question)
+            is not None
+        )
+
+    def clauses(expression: exp.Expression) -> list[exp.Expression]:
+        expression = unwrap(expression)
+        if isinstance(expression, exp.And):
+            return [*clauses(expression.this), *clauses(expression.expression)]
+        return [expression]
+
+    constrained: set[str] = set()
+    for condition in clauses(where.this):
+        columns = [c for c in condition.find_all(exp.Column) if c.table.casefold() == alias]
+        if not columns:
+            continue
+        if not isinstance(condition, (exp.EQ, exp.In, exp.Like, exp.ILike)):
+            return False
+        column = unwrap(condition.this)
+        if (
+            not isinstance(column, exp.Column)
+            or column.table.casefold() != alias
+            or column.name.casefold() not in identified
+        ):
+            return False
+        values = condition.expressions if isinstance(condition, exp.In) else [condition.expression]
+        if not values or any(
+            not stated(value, prefix=isinstance(condition, (exp.Like, exp.ILike)))
+            for value in values
+        ):
+            return False
+        constrained.add(column.name.casefold())
+    if not constrained:
+        return False
+    for projected in query.expressions:
+        for column in projected.find_all(exp.Column):
+            if column.table.casefold() == alias:
+                if column.name.casefold() not in constrained or not isinstance(
+                    unwrap(projected), exp.Column
+                ):
+                    return False
+            elif column.table.casefold() not in parent_aliases:
+                return False
+    return True
+
+
+def read_population(
+    snapshot: KnowledgeSnapshot, sql: str, question: str = ""
+) -> ReadPopulation | None:
+    """Describe only proved array-driven reads of a visible containing table.
+
+    The source declaration supplies the parent, never a table-name or question
+    heuristic. Parent-preserving outer joins and complex scopes remain unclassified.
+    """
+    if not sql.strip() or not snapshot._source_context:
+        return None
+    try:
+        statements = sqlglot.parse(sql, dialect="trino")
+    except sqlglot.errors.ParseError, sqlglot.errors.TokenError:
+        return None
+    if len(statements) != 1 or not isinstance(statements[0], exp.Select):
+        return None
+    query = statements[0]
+    if query.args.get("with_") or query.find(exp.Subquery) is not None:
+        return None
+    source = query.args.get("from_")
+    if source is None or not isinstance(source.this, exp.Table):
+        return None
+    if any(join.side.upper() in {"RIGHT", "FULL"} for join in query.args.get("joins", [])):
+        return None
+    identities = physical_ids(snapshot)
+    table_id = identities.get(f"{source.this.db}.{source.this.name}".casefold())
+    tables = {table.id: table for table in snapshot.tables}
+    declared = snapshot._source_context.get("tables", {}).get(table_id, {})
+    parent_id = declared.get("root_table")
+    if declared.get("role") != "array" or table_id not in tables or parent_id not in tables:
+        return None
+    # Read metadata is retained when a wider answer is shown in a narrower scope.
+    # Naming only actual SQL reads keeps both labels within that existing guard.
+    read = {
+        identities.get(f"{table.db}.{table.name}".casefold()) for table in query.find_all(exp.Table)
+    }
+    if parent_id not in read:
+        return None
+    table, parent = tables[table_id], tables[parent_id]
+    if table.id == parent.id or table.source_id != parent.source_id:
+        return None
+    if not _joined_containing_record(snapshot, query, table, parent):
+        return None
+    if _required_identifier_lookup(snapshot, query, table, parent, question):
+        return None
+    return ReadPopulation(
+        rows_from=ReadTable(id=table.id, label=table.label or table.name),
+        containing_records=ReadTable(id=parent.id, label=parent.label or parent.name),
+    )
 
 
 def answer_read(
@@ -137,12 +378,17 @@ def answer_read(
     notes: Iterable[Note] | None,
     *,
     source_id: str | None = None,
+    question: str = "",
 ) -> Read | None:
     """What `sql` (the SQL shown to the person) read, over `snapshot` (the knowledge as
     they may see it); `notes`, what the path said of it (None: it says nothing of its
     rules). None when the firewall does not read it (never an answer's SQL: it ran)."""
     if source_id is not None:
         snapshot = on_source(snapshot, source_id)
+    if not question:
+        from core.query.service_choice import person_words
+
+        question = person_words() or ""
     keys = {f"{t.id}.{k.lower()}" for t in snapshot.tables for k in t.temporal_partition_keys}
     try:
         found = reads(sql, source_columns(snapshot), ranged=keys, conditioned=True)
@@ -152,6 +398,7 @@ def answer_read(
     said = list(notes) if notes is not None else []
     return Read(
         knowledge_version=snapshot.version,
+        population=read_population(snapshot, sql, question),
         tables=[ReadTable(id=t, label=table_label(snapshot, t)) for t in sorted(found.tables)],
         joins=[_join(snapshot, a, b) for a, b in found.joins],
         joins_complete=found.joins_complete,

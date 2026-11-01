@@ -115,14 +115,15 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
     # the question's calendar reference day instead of the data clock, an ask-back
     # option saying the words it leaves unread, words saying who asks setting no condition
     # and written in asked_as, a defined calendar read from the data, each measured by
-    # prompt-ab).
+    # prompt-ab; explicit record-list sources additionally checked through two
+    # synthetic ledger/upload-history author-to-review cases, 2026-11-01).
     # Every rule written (SYSTEM_ALL); knowledge showing no dynamics and no code set is
     # sent it without those two (test_prompt_rules_shown).
     assert COVERED in sparql.SYSTEM and COVERED not in intent.SYSTEM
     assert "Write the period the question asks" in intent.SYSTEM
     assert (
         hashlib.sha256(intent.SYSTEM_ALL.encode()).hexdigest()
-        == "f9dddd0813a1a6f281b36f89e09476da0c33c1af5721977a9953174c80729ca5"
+        == "cf2b80a5e06a8a417faba6b136e25159688363f11d45aad10cd23f2605cf2dee"
     )
 
 

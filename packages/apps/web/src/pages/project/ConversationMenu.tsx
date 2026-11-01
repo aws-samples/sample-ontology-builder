@@ -134,6 +134,15 @@ export function ConversationMenu({
       <HeaderPortal name="conversation" ready={ready}>
         <div className="conversation-header-actions">
           <button
+            type="button"
+            className="conversation-header-button"
+            aria-label={t('conversations.new')}
+            title={t('conversations.new')}
+            onClick={start}
+          >
+            <SquarePen size={17} aria-hidden="true" />
+          </button>
+          <button
             ref={trigger}
             type="button"
             className="conversation-header-button"
@@ -145,15 +154,6 @@ export function ConversationMenu({
             onClick={() => setOpen(true)}
           >
             <History size={17} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="conversation-header-button"
-            aria-label={t('conversations.new')}
-            title={t('conversations.new')}
-            onClick={start}
-          >
-            <SquarePen size={17} aria-hidden="true" />
           </button>
         </div>
       </HeaderPortal>

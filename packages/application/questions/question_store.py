@@ -300,6 +300,9 @@ class Question(BaseModel):
     # (answer_scope.NARROWED: their scope no longer covers what it read). "": served as
     # it is. Set on what is served alone, never stored.
     withheld: str = ""
+    # A digest of the effective data scope when this served copy had fields removed.
+    # It carries no table names and never belongs to a stored question.
+    projection_scope: str = Field(default="", exclude_if=lambda value: not value)
     # How many times it was written, as the store holds it: the item's own attribute,
     # never in the stored body nor what makes two questions the same (one owner). A put
     # names the rev it read, and one read before the last write is refused
@@ -525,7 +528,7 @@ def unwithheld(question: Question) -> None:
     """Refused, a question as served to one reader (answer_scope): withheld, or with what
     it said beside its rows left out, it is not the question, only what one reader may
     see of it, and written it would lose what was left out."""
-    if question.withheld or question._served:
+    if question.withheld or question.projection_scope or question._served:
         raise ValueError(f"question {question.id} as served to one reader is not written")
 
 

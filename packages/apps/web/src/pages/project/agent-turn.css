@@ -166,3 +166,43 @@
     animation: none;
   }
 }
+
+/* A portalled record leaves no empty row or nested grid gap in the conversation.
+   Content checks include every rendered answer and non-answer notice in .qa. */
+.question-thread[data-compact-history] {
+  gap: 24px;
+}
+.question-thread[data-compact-history] .agent-exchange {
+  gap: 12px;
+}
+.question-thread[data-compact-history] .agent-results {
+  gap: 10px;
+}
+.question-thread[data-compact-history] .qa-answer:empty {
+  display: none;
+}
+.question-thread[data-compact-history]
+  :is(.answer-slot, .agent-result, .agent-results, .agent-exchange):not(
+    :has(
+      .qa > :not(.qa-answer),
+      .qa-answer > *,
+      .answer-wording-status,
+      .agent-turn,
+      .clarification-group,
+      .scope-selection,
+      .agent-result-pending-subject,
+      .empty-results,
+      .applied-conditions
+    )
+  ) {
+  display: none;
+}
+
+.applied-condition-targets {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}

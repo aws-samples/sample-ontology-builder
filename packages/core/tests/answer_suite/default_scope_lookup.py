@@ -12,7 +12,7 @@ the row rule still applied; the second is answered as found.
 from datetime import UTC, date, datetime
 
 from core.knowledge.model import TermKnowledge, TermRef
-from core.query.spec import Condition, Dimension
+from core.query.spec import Condition, Dimension, RecordSource
 
 from .builders import column, knowledge, read, table
 from .model import World
@@ -49,6 +49,7 @@ def question(serial: str) -> str:
 def reading(serial: str):
     return read(
         "serial_lookup",
+        records_from=RecordSource(table=DEVICES.id),
         dimensions=[
             Dimension(table=DEVICES.id, column="serial", label="시리얼"),
             Dimension(table=DEVICES.id, column="model", label="모델"),
