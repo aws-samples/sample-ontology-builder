@@ -117,3 +117,60 @@ def test_scope_change_after_accepted_post_stops_before_reading_results(name):
         assert len(checks) == 2 and turn.question_ids == ["answer"]
 
     asyncio.run(scenario())
+
+
+class RefusingClient(Client):
+    def __init__(self, status):
+        super().__init__()
+        self.status = status
+
+    async def call(self, name, **args):
+        self.calls.append((name, args))
+        raise McpCallError(self.status, "refused")
+
+
+@pytest.mark.parametrize("status", [400, 403, 422])
+def test_an_ask_refused_before_intake_names_no_result(status):
+    # 2026-11-02: a turn listing an ask that stored no question held its whole request
+    # (the browser waits for every declared result) and hid finished answers beside it.
+    async def scenario():
+        tools, turn, call, _client, _checks = setup("ask")
+        tools.client = RefusingClient(status)
+        result = await tools.execute(turn, call)
+        assert result["tool_error"] and result["status_code"] == status
+        assert call.question_id == "" and turn.question_ids == []
+
+    asyncio.run(scenario())
+
+
+def test_an_ask_whose_answer_may_exist_keeps_its_id():
+    # A lost POST (5xx) may have stored the question under its pre-recorded ID.
+    async def scenario():
+        tools, turn, call, _client, _checks = setup("ask")
+        tools.client = RefusingClient(503)
+        result = await tools.execute(turn, call)
+        assert result["tool_error"] and call.question_id == "answer"
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("unknown", [False, True])
+def test_an_ask_rejected_before_dispatch_names_no_result(unknown):
+    async def scenario():
+        tools, turn, call, client, _checks = setup("ask")
+        if unknown:
+            tools._specs = {"other": tools._specs.pop("ask")}
+        else:
+            tools._specs["ask"]["toolSpec"]["inputSchema"]["json"] = {
+                "type": "object",
+                "properties": {"question": {"type": "string"}},
+                "required": ["question"],
+                "additionalProperties": False,
+            }
+            call.arguments["project_id"] = "another-project"
+        result = await tools.execute(turn, call)
+        assert result["tool_error"] and client.calls == []
+        assert call.question_id == "" and turn.question_ids == []
+        assert turn.result_ids() == []
+
+    asyncio.run(scenario())

@@ -162,6 +162,13 @@ class ModelTools:
         return list(self._specs.values())
 
     @staticmethod
+    def _rejected(call: ToolCall, message: str) -> dict[str, Any]:
+        # Rejected before dispatch: an ask's preallocated ID names no data question, and
+        # a turn listing it would leave its request waiting for a result never written.
+        call.question_id = ""
+        return {"tool_error": True, "message": message}
+
+    @staticmethod
     def _commentary_error(turn: AgentTurn, call: ToolCall) -> dict[str, Any]:
         # Rejected before dispatch: its preallocated ID names no data question.
         # Do not leave a nonexistent result card beside the repaired call's result.
@@ -207,7 +214,7 @@ class ModelTools:
         else:
             spec = self._specs.get(call.name)
             if spec is None:
-                return {"tool_error": True, "message": "도구 이름 또는 인자가 허용되지 않습니다."}
+                return self._rejected(call, "도구 이름 또는 인자가 허용되지 않습니다.")
             schema = spec["toolSpec"]["inputSchema"]["json"]
             private_note = agent_commentary.FIELD in schema.get("properties", {})
             supplied = private_note and (
@@ -219,7 +226,7 @@ class ModelTools:
                     agent_commentary.execution_schema(schema) if private_note else schema
                 ).iter_errors(args)
             ):
-                return {"tool_error": True, "message": "도구 이름 또는 인자가 허용되지 않습니다."}
+                return self._rejected(call, "도구 이름 또는 인자가 허용되지 않습니다.")
             if call.name == "get_question" and args.get("question_id") not in turn.question_ids:
                 return {"tool_error": True, "message": "이 턴의 데이터 질문만 조회할 수 있습니다."}
             needs_note = call.commentary_required and not agent_commentary.spoken(turn)
@@ -307,6 +314,9 @@ class ModelTools:
                                 break
                             except McpCallError:
                                 pass
+                        else:
+                            # Refused before intake: the pre-recorded ID names no question.
+                            call.question_id = ""
                         return {
                             "tool_error": True,
                             "status_code": error.status,
